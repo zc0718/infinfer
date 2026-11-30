@@ -41,25 +41,36 @@ infr_status infr_kernel_register_grad(void) {
    *
    * 与前景表同样写明字段名：`infr_kernel_desc`
    * 是公开类型、会增长，位置式写法在插入字段的那一刻 就会静默错位。 */
+    /* The reverse body is a registered kernel like any other, so the graph layer asks for
+   * it by name and `registry_gate` proves the row exists in the matrix. A reverse body
+   * nobody can find by name would be dead code wearing a `grad: done` label. Which
+   * reverse bodies exist is the matrix's answer: they are the kernels named `<op>_grad`.
+   *
+   * 反向体也是一等内核：图层按名字要它，`registry_gate` 证明矩阵里有这一行。按名字找
+   * 不到的反向体，只是挂着 `grad: done` 标签的死代码。有哪些反向体由矩阵回答——它们是
+   * 名为 `<op>_grad` 的内核。 */
     static const infr_kernel_desc builtins[] = {
-        /* The reverse body is a registered kernel like any other, so the graph
-       * layer asks for it by name and `registry_gate` proves the row exists in
-       * the matrix. A reverse body nobody can find by name would be dead code
-       * wearing a `grad: done` label.
-       *
-       * 反向体也是一等内核：图层按名字要它，`registry_gate`
-       * 证明矩阵里有这一行。一个按名字 找不到的反向体，只是挂着 `grad: done`
-       * 标签的死代码。 */
-        {.name = "relu_grad",
-         .dtype = INFR_DTYPE_F32,
-         .quant = INFR_QUANT_NONE,
-         .tier = INFR_TIER_SCALAR,
-         .fn = infr_scalar_relu_grad_f32},
+        /* INFR-REGISTRY:GENERATED-BEGIN (from src/kernel/matrix.yml; run .github/project/registry_gate.py --write) */
         {.name = "exp_grad",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_SCALAR,
          .fn = infr_scalar_exp_grad_f32},
+        {.name = "mul_grad",
+         .dtype = INFR_DTYPE_F32,
+         .quant = INFR_QUANT_NONE,
+         .tier = INFR_TIER_SCALAR,
+         .fn = infr_scalar_mul_grad_f32},
+        {.name = "relu_grad",
+         .dtype = INFR_DTYPE_F32,
+         .quant = INFR_QUANT_NONE,
+         .tier = INFR_TIER_SCALAR,
+         .fn = infr_scalar_relu_grad_f32},
+        {.name = "rsqrt_grad",
+         .dtype = INFR_DTYPE_F32,
+         .quant = INFR_QUANT_NONE,
+         .tier = INFR_TIER_SCALAR,
+         .fn = infr_scalar_rsqrt_grad_f32},
         {.name = "sigmoid_grad",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,
@@ -70,16 +81,7 @@ infr_status infr_kernel_register_grad(void) {
          .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_SCALAR,
          .fn = infr_scalar_tanh_grad_f32},
-        {.name = "rsqrt_grad",
-         .dtype = INFR_DTYPE_F32,
-         .quant = INFR_QUANT_NONE,
-         .tier = INFR_TIER_SCALAR,
-         .fn = infr_scalar_rsqrt_grad_f32},
-        {.name = "mul_grad",
-         .dtype = INFR_DTYPE_F32,
-         .quant = INFR_QUANT_NONE,
-         .tier = INFR_TIER_SCALAR,
-         .fn = infr_scalar_mul_grad_f32},
+        /* INFR-REGISTRY:GENERATED-END */
     };
     const uint32_t count = (uint32_t)(sizeof(builtins) / sizeof(builtins[0]));
     for (uint32_t index = 0U; index < count; ++index) {

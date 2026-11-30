@@ -4,6 +4,12 @@
 # parity stubs and the documentation table are all derived from it. A second
 # hand-written list anywhere in the tree is a defect.
 #
+# The `builtins[]` table of every generated tier is written FROM this file: edit a cell
+# here, then run `.github/project/registry_gate.py --write`. Rule R6 then holds each table
+# to the matrix and refuses a row typed outside the markers, so a table cannot drift back
+# into being hand-typed. `arm_m` and `vendor` keep their rows by hand (their tables are
+# split by a feature flag, which a generator would have to model); R2/R3 cover them.
+#
 # `kernels` are bodies that exist as kernels: they see (pointer, length, dtype,
 # quant) and nothing else. `composed` are operators the graph layer builds
 # out of those kernels; they have no body of their own, so declaring them as

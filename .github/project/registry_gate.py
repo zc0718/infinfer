@@ -16,9 +16,14 @@ Rules:
   R4 a row's `.fn` is `infr_<tier>_<kernel>_<dtype-suffix>`, the convention every tier
      already follows; a mismatch means the row points at some other kernel's body
   R5 no two rows in one tier share a `.fn` -- copy-paste in a table is invisible otherwise
+  R6 in a generated file the rows between the markers are exactly the rows the matrix
+     implies -- and no row exists outside them; an ungenerated registry file has to be a
+     declared exception, so a new tier cannot quietly add a fourth hand-written list
 
-`--emit <tier>` prints the rows the matrix implies, so the table can be regenerated rather
-than retyped. `--selftest` proves each rule can fail on its own fixture.
+`--emit <tier>` prints the rows the matrix implies; `--write` puts them into the tables
+that carry markers (then re-checks in the same run), so R2/R3 stop being the only thing
+standing between a typo and a shipped row. `--selftest` proves each rule can fail on its
+own fixture.
 
 **为什么它值得存在**：矩阵与 census 之间有门禁，但每个档位 `register.c` 里的 `builtins[]`
 第三份清单没有任何东西在管。它的失配是静默的——parity 测试拿不到行就 `GTEST_SKIP()`，
@@ -72,6 +77,31 @@ ROW_RE = re.compile(
     r"\.tier = (INFR_TIER_[A-Z0-9_]+)\s*,\s*"
     r"\.fn = ([A-Za-z0-9_]+)\s*,?\s*\}"
 )
+
+BEGIN = "INFR-REGISTRY:GENERATED-BEGIN"
+END = "INFR-REGISTRY:GENERATED-END"
+
+# Files whose table `--write` fills. The second element says which half of the tier's done
+# cells belongs there: a reverse body is its own kernel in the matrix (`<op>_grad`) and it
+# lives in a separate translation unit so an inference-only consumer can trim it away
+# (`trim_gate.py`).
+GENERATED = {
+    "src/kernel/scalar/register.c": ("scalar", "forward"),
+    "src/kernel/scalar/register_grad.c": ("scalar", "reverse"),
+    "src/kernel/x86/register.c": ("x86", "forward"),
+    "src/kernel/arm_neon/register.c": ("arm_neon", "forward"),
+    "src/kernel/rvv/register.c": ("rvv", "forward"),
+}
+
+# Registry files that stay hand-written, with the reason. This is not a to-do list: their
+# tables are not a partition of the tier's cells. `arm_m` splits one tier in two because
+# one half needs a different feature flag, and `vendor`'s table only exists inside the
+# library's own guard; expressing either would mean inventing a grouping model. R2/R3
+# still hold these rows to the matrix, and `--write` refuses to touch them.
+DEFERRED = {
+    "src/kernel/arm_m/register.c": "two tables, split by __ARM_FEATURE_SIMD32",
+    "src/kernel/vendor/register.c": "one table inside INFR_WITH_CMSIS_NN",
+}
 
 
 def load_yaml(path):
@@ -206,21 +236,135 @@ def read_registries(root):
     return texts
 
 
+def render_rows(matrix, tier, half):
+    """The rows the matrix implies for one table, in the order they are written.
+
+    One row per line block, sorted by (kernel, dtype, quant): the order is a property of
+    the matrix, not of whoever last typed the table, so regenerating a file that nobody
+    touched cannot produce a diff.
+
+    A row whose single-line form fits the 120-column limit is written on one line, which is
+    what clang-format would do with it -- so `--write` alone leaves the format gate green and
+    does not need a formatter on PATH to be reproducible.
+    """
+    want_reverse = half == "reverse"
+    out = []
+    for name, dtype, quant in sorted(done_cells(matrix).get(tier, set())):
+        if name.endswith("_grad") != want_reverse:
+            continue
+        fields = (
+            ('name', f'"{name}"'),
+            ("dtype", DTYPE_ENUM[dtype]),
+            ("quant", QUANT_ENUM[quant]),
+            ("tier", TIER_ENUM[tier]),
+            ("fn", f"infr_{tier}_{name}_{DTYPE_SUFFIX[dtype]}"),
+        )
+        packed = "        {" + ", ".join(f".{key} = {value}" for key, value in fields) + "},\n"
+        if len(packed) <= 121:
+            out.append(packed)
+            continue
+        out.append(
+            "        {.name = %s,\n"
+            "         .dtype = %s,\n"
+            "         .quant = %s,\n"
+            "         .tier = %s,\n"
+            "         .fn = %s},\n"
+            % tuple(value for _key, value in fields)
+        )
+    return "".join(out)
+
+
 def emit(matrix, tier):
     """The rows the matrix implies for one tier, ready to paste into register.c."""
     if tier not in TIER_DIRS:
         raise SystemExit(f"registry_gate: unknown tier '{tier}'")
-    out = []
-    for name, dtype, quant in sorted(done_cells(matrix).get(tier, set())):
-        out.append(
-            "        {.name = \"%s\",\n"
-            "         .dtype = %s,\n"
-            "         .quant = %s,\n"
-            "         .tier = %s,\n"
-            "         .fn = infr_%s_%s_%s},\n"
-            % (name, DTYPE_ENUM[dtype], QUANT_ENUM[quant], TIER_ENUM[tier], tier, name, DTYPE_SUFFIX[dtype])
-        )
-    print("".join(out), end="")
+    print(render_rows(matrix, tier, "forward") + render_rows(matrix, tier, "reverse"), end="")
+
+
+def split_region(text):
+    """(before, body, after) around the marker pair, markers included in the outer parts."""
+    lines = text.splitlines(keepends=True)
+    begin = end = None
+    for index, line in enumerate(lines):
+        if BEGIN in line:
+            if begin is not None:
+                return None
+            begin = index
+        elif END in line:
+            if begin is None:
+                return None
+            end = index
+            break
+    if begin is None or end is None:
+        return None
+    return ("".join(lines[: begin + 1]), "".join(lines[begin + 1 : end]), "".join(lines[end:]))
+
+
+def write(matrix, root):
+    """Fill every generated table from the matrix. Returns the files that changed."""
+    root = pathlib.Path(root)
+    changed = []
+    for relative, (tier, half) in sorted(GENERATED.items()):
+        path = root / relative
+        if not path.is_file():
+            raise SystemExit(f"registry_gate: {relative} is in GENERATED but missing")
+        text = path.read_text(encoding="utf-8")
+        region = split_region(text)
+        if region is None:
+            raise SystemExit(f"registry_gate: {relative} has no '{BEGIN}' / '{END}' pair to fill")
+        before, _body, after = region
+        filled = before + render_rows(matrix, tier, half) + after
+        if filled != text:
+            path.write_text(filled, encoding="utf-8")
+            changed.append(relative)
+    return changed
+
+
+def check_generated(matrix, root):
+    """R6 over {relative path: text} read from `root`."""
+    problems = []
+    root = pathlib.Path(root)
+    known = set(GENERATED) | set(DEFERRED)
+    for relative, (tier, half) in sorted(GENERATED.items()):
+        path = root / relative
+        if not path.is_file():
+            # A missing registry file is R2's problem (`tier ... has no register.c`), not
+            # a drift between a table and the matrix.
+            continue
+        text = path.read_text(encoding="utf-8")
+        region = split_region(text)
+        if region is None:
+            problems.append(
+                f"registry: {relative} has no (or more than one) '{BEGIN}' / '{END}' pair, "
+                f"so its table cannot be held to the matrix"
+            )
+            continue
+        before, body, after = region
+        want = parse_rows(render_rows(matrix, tier, half))
+        have = parse_rows(body)
+        if have != want:
+            missing = [row for row in want if row not in have]
+            extra = [row for row in have if row not in want]
+            problems.append(
+                f"registry: {relative} between the markers is not what the matrix implies "
+                f"({len(missing)} missing, {len(extra)} unexpected, {len(have)} vs {len(want)} rows); "
+                f"run .github/project/registry_gate.py --write"
+            )
+        outside = parse_rows(before) + parse_rows(after)
+        if outside:
+            problems.append(
+                f"registry: {relative} has '{outside[0]['name']}' typed outside the generated "
+                f"region -- a row in a derived file must come from the matrix"
+            )
+    for path in sorted((root / "src/kernel").glob("*/register*.c")):
+        relative = path.relative_to(root).as_posix()
+        if relative not in known:
+            problems.append(
+                f"registry: {relative} is neither generated (GENERATED) nor a declared "
+                f"exception (DEFERRED) -- triage it, or its table becomes the fourth "
+                f"hand-written list"
+            )
+    return problems
 
 
 def _matrix(fixtures):
@@ -304,6 +448,60 @@ def selftest():
             failures += 1
             print(f"[registry:selftest] FAIL {label}: expected '{phrase}', got {problems}")
 
+    # R6 reads files, so each fixture gets a throwaway tree.
+    scalar_c = "src/kernel/scalar/register.c"
+    good_region = (
+        "static const infr_kernel_desc builtins[] = {\n"
+        f"    /* {BEGIN} (generated from src/kernel/matrix.yml; do not edit) */\n"
+        + render_rows(good_matrix, "scalar", "forward")
+        + f"    /* {END} */\n}};\n"
+    )
+    stray_row = (
+        '    {.name = "max", .dtype = INFR_DTYPE_F32, .quant = INFR_QUANT_NONE, '
+        ".tier = INFR_TIER_SCALAR, .fn = infr_scalar_max_f32},\n"
+    )
+    generated_cases = [
+        ("R6 a table that matches the matrix is green", {scalar_c: good_region}, None),
+        (
+            "R6 a hand-edited row inside the markers is red",
+            {scalar_c: good_region.replace("INFR_DTYPE_F32", "INFR_DTYPE_I8")},
+            "is not what the matrix implies",
+        ),
+        (
+            "R6 a row typed outside the markers is red",
+            {scalar_c: good_region + stray_row},
+            "typed outside the generated region",
+        ),
+        ("R6 a file without markers is red", {scalar_c: "int x;\n"}, "no (or more than one)"),
+        (
+            "R6 an untriaged registry file is red",
+            {scalar_c: good_region, "src/kernel/zzz/register.c": "int y;\n"},
+            "neither generated (GENERATED) nor a declared exception",
+        ),
+    ]
+    import tempfile
+
+    for label, files, phrase in generated_cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            for relative, text in files.items():
+                path = pathlib.Path(tmp) / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            problems = check_generated(good_matrix, tmp)
+        if phrase is None:
+            if not problems:
+                print(f"[registry:selftest] PASS {label}")
+            else:
+                failures += 1
+                print(f"[registry:selftest] FAIL {label}: expected no problem, got {problems}")
+            continue
+        hit = [p for p in problems if phrase in p]
+        if hit:
+            print(f"[registry:selftest] PASS {label} -> {hit[0]}")
+        else:
+            failures += 1
+            print(f"[registry:selftest] FAIL {label}: expected '{phrase}', got {problems}")
+
     if failures:
         print(f"[registry:selftest] FAIL ({failures} fixture(s))", file=sys.stderr)
         return 1
@@ -316,6 +514,7 @@ def main():
     parser.add_argument("--matrix", default=str(MATRIX), help="matrix.yml to read")
     parser.add_argument("--root", default=str(ROOT), help="tree that holds src/kernel/*/register.c")
     parser.add_argument("--emit", metavar="TIER", help="print the rows the matrix implies for one tier")
+    parser.add_argument("--write", action="store_true", help="fill every generated table from the matrix, then check")
     parser.add_argument("--selftest", action="store_true", help="prove every rule can fail")
     args = parser.parse_args()
 
@@ -326,8 +525,11 @@ def main():
     if args.emit:
         emit(matrix, args.emit)
         return 0
+    if args.write:
+        changed = write(matrix, args.root)
+        print(f"[registry] wrote {len(changed)} table(s)" + ((": " + ", ".join(changed)) if changed else ""))
 
-    problems = check(matrix, read_registries(args.root))
+    problems = check(matrix, read_registries(args.root)) + check_generated(matrix, args.root)
     if problems:
         for problem in problems:
             print(f"[registry] {problem}", file=sys.stderr)

@@ -27,27 +27,34 @@
  */
 infr_status infr_kernel_register_arm_neon(void) {
 #if defined(__ARM_NEON)
+    /* Which cells this tier carries is the matrix's answer; the one thing a row cannot say
+   * for itself is that `dot` is the accumulator half of a quantized convolution -- see
+   * `scalar/dot.c` for why `fc` cannot serve.
+   *
+   * 这一档覆盖哪些格由矩阵回答；行本身说不出的一件事是：`dot` 是量化卷积的累加器那一
+   * 半，`fc` 顶不上的理由见 `scalar/dot.c`。 */
     static const infr_kernel_desc builtins[] = {
-        {.name = "fc",
+        /* INFR-REGISTRY:GENERATED-BEGIN (from src/kernel/matrix.yml; run .github/project/registry_gate.py --write) */
+        {.name = "add",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_ARM_NEON,
-         .fn = infr_arm_neon_fc_f32},
-        {.name = "relu",
-         .dtype = INFR_DTYPE_F32,
-         .quant = INFR_QUANT_NONE,
-         .tier = INFR_TIER_ARM_NEON,
-         .fn = infr_arm_neon_relu_f32},
-        {.name = "relu",
-         .dtype = INFR_DTYPE_I8,
-         .quant = INFR_QUANT_NONE,
-         .tier = INFR_TIER_ARM_NEON,
-         .fn = infr_arm_neon_relu_i8},
+         .fn = infr_arm_neon_add_f32},
         {.name = "dequantize",
          .dtype = INFR_DTYPE_I8,
          .quant = INFR_QUANT_PER_TENSOR,
          .tier = INFR_TIER_ARM_NEON,
          .fn = infr_arm_neon_dequantize_i8},
+        {.name = "dot",
+         .dtype = INFR_DTYPE_I8,
+         .quant = INFR_QUANT_PER_TENSOR,
+         .tier = INFR_TIER_ARM_NEON,
+         .fn = infr_arm_neon_dot_i8},
+        {.name = "fc",
+         .dtype = INFR_DTYPE_F32,
+         .quant = INFR_QUANT_NONE,
+         .tier = INFR_TIER_ARM_NEON,
+         .fn = infr_arm_neon_fc_f32},
         {.name = "fc",
          .dtype = INFR_DTYPE_I16,
          .quant = INFR_QUANT_PER_TENSOR,
@@ -58,28 +65,26 @@ infr_status infr_kernel_register_arm_neon(void) {
          .quant = INFR_QUANT_PER_TENSOR,
          .tier = INFR_TIER_ARM_NEON,
          .fn = infr_arm_neon_fc_i8},
-        /* The accumulator half of a quantized convolution; see scalar/dot.c for why
-         * `fc` cannot serve. */
-        {.name = "dot",
-         .dtype = INFR_DTYPE_I8,
-         .quant = INFR_QUANT_PER_TENSOR,
-         .tier = INFR_TIER_ARM_NEON,
-         .fn = infr_arm_neon_dot_i8},
         {.name = "max",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_ARM_NEON,
          .fn = infr_arm_neon_max_f32},
-        {.name = "add",
-         .dtype = INFR_DTYPE_F32,
-         .quant = INFR_QUANT_NONE,
-         .tier = INFR_TIER_ARM_NEON,
-         .fn = infr_arm_neon_add_f32},
         {.name = "mul",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_ARM_NEON,
          .fn = infr_arm_neon_mul_f32},
+        {.name = "relu",
+         .dtype = INFR_DTYPE_F32,
+         .quant = INFR_QUANT_NONE,
+         .tier = INFR_TIER_ARM_NEON,
+         .fn = infr_arm_neon_relu_f32},
+        {.name = "relu",
+         .dtype = INFR_DTYPE_I8,
+         .quant = INFR_QUANT_NONE,
+         .tier = INFR_TIER_ARM_NEON,
+         .fn = infr_arm_neon_relu_i8},
         {.name = "scale",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,
@@ -90,6 +95,7 @@ infr_status infr_kernel_register_arm_neon(void) {
          .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_ARM_NEON,
          .fn = infr_arm_neon_sum_f32},
+        /* INFR-REGISTRY:GENERATED-END */
     };
     uint32_t i;
 

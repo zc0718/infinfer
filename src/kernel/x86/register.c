@@ -26,24 +26,45 @@
  */
 infr_status infr_kernel_register_x86(void) {
 #if defined(__SSE2__)
+    /* Which cells this tier carries is the matrix's answer; the one thing a row cannot say
+   * for itself is that `dot` is the accumulator half of a quantized convolution -- see
+   * `scalar/dot.c` for why `fc` cannot serve.
+   *
+   * 这一档覆盖哪些格由矩阵回答；行本身说不出的一件事是：`dot` 是量化卷积的累加器那一
+   * 半，`fc` 顶不上的理由见 `scalar/dot.c`。 */
     static const infr_kernel_desc builtins[] = {
-        {.name = "fc", .dtype = INFR_DTYPE_F32, .quant = INFR_QUANT_NONE, .tier = INFR_TIER_X86, .fn = infr_x86_fc_f32},
-        {.name = "fc",
-         .dtype = INFR_DTYPE_I8,
-         .quant = INFR_QUANT_PER_TENSOR,
+        /* INFR-REGISTRY:GENERATED-BEGIN (from src/kernel/matrix.yml; run .github/project/registry_gate.py --write) */
+        {.name = "add",
+         .dtype = INFR_DTYPE_F32,
+         .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_X86,
-         .fn = infr_x86_fc_i8},
-        /* The accumulator half of a quantized convolution; see dot.c for why `fc` cannot serve. */
+         .fn = infr_x86_add_f32},
         {.name = "dot",
          .dtype = INFR_DTYPE_I8,
          .quant = INFR_QUANT_PER_TENSOR,
          .tier = INFR_TIER_X86,
          .fn = infr_x86_dot_i8},
+        {.name = "fc", .dtype = INFR_DTYPE_F32, .quant = INFR_QUANT_NONE, .tier = INFR_TIER_X86, .fn = infr_x86_fc_f32},
         {.name = "fc",
          .dtype = INFR_DTYPE_I16,
          .quant = INFR_QUANT_PER_TENSOR,
          .tier = INFR_TIER_X86,
          .fn = infr_x86_fc_i16},
+        {.name = "fc",
+         .dtype = INFR_DTYPE_I8,
+         .quant = INFR_QUANT_PER_TENSOR,
+         .tier = INFR_TIER_X86,
+         .fn = infr_x86_fc_i8},
+        {.name = "max",
+         .dtype = INFR_DTYPE_F32,
+         .quant = INFR_QUANT_NONE,
+         .tier = INFR_TIER_X86,
+         .fn = infr_x86_max_f32},
+        {.name = "mul",
+         .dtype = INFR_DTYPE_F32,
+         .quant = INFR_QUANT_NONE,
+         .tier = INFR_TIER_X86,
+         .fn = infr_x86_mul_f32},
         {.name = "relu",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,
@@ -54,21 +75,6 @@ infr_status infr_kernel_register_x86(void) {
          .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_X86,
          .fn = infr_x86_relu_i8},
-        {.name = "max",
-         .dtype = INFR_DTYPE_F32,
-         .quant = INFR_QUANT_NONE,
-         .tier = INFR_TIER_X86,
-         .fn = infr_x86_max_f32},
-        {.name = "add",
-         .dtype = INFR_DTYPE_F32,
-         .quant = INFR_QUANT_NONE,
-         .tier = INFR_TIER_X86,
-         .fn = infr_x86_add_f32},
-        {.name = "mul",
-         .dtype = INFR_DTYPE_F32,
-         .quant = INFR_QUANT_NONE,
-         .tier = INFR_TIER_X86,
-         .fn = infr_x86_mul_f32},
         {.name = "scale",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,
@@ -79,6 +85,7 @@ infr_status infr_kernel_register_x86(void) {
          .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_X86,
          .fn = infr_x86_sum_f32},
+        /* INFR-REGISTRY:GENERATED-END */
     };
     uint32_t i;
 
