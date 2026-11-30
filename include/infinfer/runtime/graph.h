@@ -740,61 +740,101 @@ infr_status infr_layer_norm_f32(const infr_tensor *input, const infr_tensor *sca
                                 const infr_layer_norm_params *params, infr_tensor *output);
 
 /**
- * @brief [en] The hidden width of one LSTM step; the gate block is `4 * hidden` wide.
- * @brief [zh] 单步 LSTM 的隐藏宽度；门块宽度是 `4 * hidden`。
+ * @brief [en] The shape and the ONNX attributes one LSTM step reads.
+ * @brief [zh] 一次 LSTM 步进要读的形状与 ONNX 属性。
+ * @note [en] Every field is named after the ONNX attribute it carries, on purpose: a reader who
+ *            knows `onnx.LSTM` should not have to learn a second vocabulary to call this.
+ * @note [zh] 每个字段都按它承载的 ONNX 属性命名，这是有意的：会 `onnx.LSTM` 的人不必再学一套
+ *            词汇才能调用它。
  * @since 0.2.0
  */
 typedef struct infr_lstm_params {
     /**
-     * @brief [en] `h`'s extents; checked against the tensors rather than trusted.
-     * @brief [zh] `h` 的长度；与张量核对，而不是直接相信。
+     * @brief [en] ONNX `hidden_size`; checked against the tensors rather than trusted.
+     * @brief [zh] ONNX 的 `hidden_size`；与张量核对，而不是直接相信。
      */
     uint32_t hidden;
+    /**
+     * @brief [en] ONNX `num_directions`. **Only 1 is implemented**; 2 is refused with
+     *            `INFR_ERR_UNSUPPORTED` rather than silently running one direction.
+     * @brief [zh] ONNX 的 `num_directions`。**只实现 1**；2 会以 `INFR_ERR_UNSUPPORTED` 被拒绝，
+     *            而不是悄悄只跑一个方向。
+     */
+    uint32_t dirs;
+    /**
+     * @brief [en] ONNX `clip`: clamp every gate's pre-activation to `[-clip, +clip]`. `0` leaves it
+     *            off, which is what ONNX means by "not specified".
+     * @brief [zh] ONNX 的 `clip`：把每个门在激活之前的输入钳到 `[-clip, +clip]`。`0` 表示不做，
+     *            也就是 ONNX 的"未指定"。
+     */
+    float clip;
 } infr_lstm_params;
 
 /**
- * @brief [en] One LSTM step: `[x, h, c, W, R, b] -> [h', c']`, ONNX gate order `i, o, f, c`.
- * @brief [zh] 一次 LSTM 步进：`[x, h, c, W, R, b] -> [h', c']`，门序为 ONNX 的 `i, o, f, c`。
- * @param x [en] fp32 input of shape `[batch, input_size]`.
- * @param x [zh] 形状为 `[batch, input_size]` 的 fp32 输入。
- * @param h [en] fp32 hidden state of shape `[batch, hidden]`.
- * @param h [zh] 形状为 `[batch, hidden]` 的 fp32 隐藏状态。
- * @param c [en] fp32 cell state of shape `[batch, hidden]`.
- * @param c [zh] 形状为 `[batch, hidden]` 的 fp32 元胞状态。
- * @param w [en] fp32 input weights of shape `[4*hidden, input_size]`.
- * @param w [zh] 形状为 `[4*hidden, input_size]` 的 fp32 输入权重。
- * @param r [en] fp32 recurrent weights of shape `[4*hidden, hidden]`.
- * @param r [zh] 形状为 `[4*hidden, hidden]` 的 fp32 循环权重。
- * @param b [en] Optional fp32 gate biases, `4*hidden` elements (`b_ih + b_hh` summed); NULL skips
- *           the add.
- * @param b [zh] 可选的 fp32 门偏置，`4*hidden` 个元素（`b_ih + b_hh` 之和）；传 NULL 跳过加法。
- * @param params [en] The hidden width.
- * @param params [zh] 隐藏宽度。
- * @param h_out [en] fp32 output of shape `[batch, hidden]`; may alias `h`.
- * @param h_out [zh] 形状为 `[batch, hidden]` 的 fp32 输出；可以与 `h` 同一块内存。
- * @param c_out [en] fp32 output of shape `[batch, hidden]`; may alias `c`.
- * @param c_out [zh] 形状为 `[batch, hidden]` 的 fp32 输出；可以与 `c` 同一块内存。
+ * @brief [en] One LSTM step, shaped exactly like `onnx.LSTM` with `seq_length == 1`.
+ * @brief [zh] 一次 LSTM 步进，形状与 `seq_length == 1` 的 `onnx.LSTM` 完全一致。
+ * @param x [en] fp32 `[batch, input_size]` — ONNX `X` is `[seq_length, batch, input_size]`, and a
+ *          single step is that at `seq_length == 1`, so the leading axis collapses.
+ * @param x [zh] fp32 `[batch, input_size]`——ONNX 的 `X` 是 `[seq_length, batch, input_size]`，
+ *          单步就是 `seq_length == 1` 的情形，于是首轴折叠掉。
+ * @param w [en] ONNX `W`: `[dirs, 4*hidden, input_size]`, gate block order `i, o, f, c`.
+ * @param w [zh] ONNX 的 `W`：`[dirs, 4*hidden, input_size]`，门块顺序 `i, o, f, c`。
+ * @param r [en] ONNX `R`: `[dirs, 4*hidden, hidden]`.
+ * @param r [zh] ONNX 的 `R`：`[dirs, 4*hidden, hidden]`。
+ * @param b [en] Optional ONNX `B`: `[dirs, 8*hidden]` = `concat(Wb[i,o,f,c], Rb[i,o,f,c])`. The
+ *          operator performs that sum, which is where ONNX puts it; NULL means all zeros.
+ * @param b [zh] 可选的 ONNX `B`：`[dirs, 8*hidden]` = `concat(Wb[i,o,f,c], Rb[i,o,f,c])`。这次相加
+ *          由算子完成——ONNX 就把它放在这里；传 NULL 表示全零。
+ * @param h [en] ONNX `initial_h`: `[dirs, batch, hidden]`.
+ * @param h [zh] ONNX 的 `initial_h`：`[dirs, batch, hidden]`。
+ * @param c [en] ONNX `initial_c`: `[dirs, batch, hidden]`.
+ * @param c [zh] ONNX 的 `initial_c`：`[dirs, batch, hidden]`。
+ * @param p [en] Optional ONNX `P` (peepholes): `[dirs, 3*hidden]`, order `i, o, f`. The `i` and `f`
+ *          terms multiply the **previous** cell state and the `o` term multiplies the **new** one,
+ *          which is the part of ONNX's equations that is easy to get backwards. NULL means zeros.
+ * @param p [zh] 可选的 ONNX `P`（窥孔）：`[dirs, 3*hidden]`，顺序 `i, o, f`。`i` 与 `f` 乘的是
+ *          **上一步**的元胞状态，`o` 乘的是**新的**那个——这是 ONNX 方程里最容易弄反的一处。
+ *          传 NULL 表示全零。
+ * @param params [en] Hidden width, direction count and clip threshold.
+ * @param params [zh] 隐藏宽度、方向数与钳位阈值。
+ * @param h_out [en] ONNX `Y_h`: `[dirs, batch, hidden]`; may alias `h`.
+ * @param h_out [zh] ONNX 的 `Y_h`：`[dirs, batch, hidden]`；可以与 `h` 同一块内存。
+ * @param c_out [en] ONNX `Y_c`: `[dirs, batch, hidden]`; may alias `c`.
+ * @param c_out [zh] ONNX 的 `Y_c`：`[dirs, batch, hidden]`；可以与 `c` 同一块内存。
  * @param workspace [en] Scratch source; must hold `8 * hidden` floats.
  * @param workspace [zh] 临时空间来源；需能放下 `8 * hidden` 个 float。
- * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a rank that is not 2, a shape
- *         that does not agree with `hidden`, or a zero extent; INFR_ERR_UNSUPPORTED for a non-fp32
- *         tensor or a gate block wider than `UINT32_MAX`; INFR_ERR_BUFFER_TOO_SMALL when the
- *         workspace cannot hold `8 * hidden` floats; INFR_ERR_NOT_IMPLEMENTED when a required
- *         kernel is missing.
- * @note [en] One step, not a sequence, and no state hidden in the operator: `h` and `c` are tensors
- *            the caller owns, so unrolling is the caller's loop and the operator needs no execution mode.
- *            The gate order is ONNX's `i, o, f, c`; PyTorch's `i, f, g, o` has to be permuted by a
- *            PyTorch importer, and the two conventions differ silently because every gate has the
- *            same shape.
- * @note [zh] 是**一步**而不是一个序列，算子内部也不藏状态：`h` 与 `c` 是调用方持有的张量，所以
- *            展开序列是调用方的循环，算子无需引入"执行模式"。门序是 ONNX 的
- *            `i, o, f, c`；PyTorch 的 `i, f, g, o` 必须由 PyTorch 导入器重排，而两种约定是
- *            **沉默地**不同的——每个门形状相同，门序错了也会产出看起来合理的数字。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a rank or extent that disagrees
+ *         with `hidden`/`dirs`, or a non-`[dirs, ...]` leading axis; `INFR_ERR_UNSUPPORTED` for a
+ *         non-fp32 tensor, `dirs != 1`, or a gate block wider than `UINT32_MAX`;
+ *         `INFR_ERR_BUFFER_TOO_SMALL` when the workspace cannot hold `8 * hidden` floats;
+ *         `INFR_ERR_NOT_IMPLEMENTED` when a required kernel is missing.
+ * @note [en] **The ONNX input list is the specification.** `X, W, R, B, initial_h, initial_c, P`
+ *            map to `x, w, r, b, h, c, p` in that order; `Y_h, Y_c` map to the two outputs. `Y` is
+ *            absent because at `seq_length == 1` it equals `Y_h`.
+ * @note [en] What is deliberately **not** modelled, so an importer knows what to do instead:
+ *            `direction != forward` — call this once per direction and flip the time axis yourself;
+ *            `sequence_lens` — mask the outputs; `layout == 1` — transpose before and after;
+ *            `input_forget == 1` — reject at import (the gate-partition rule differs between opset
+ *            versions, and guessing it would produce plausible numbers); non-default `activations`
+ *            — reject at import (this operator is fixed at `sigmoid, tanh, tanh`).
+ * @note [zh] **ONNX 的输入列表就是本算子的规格。** `X, W, R, B, initial_h, initial_c, P` 依次对应
+ *            `x, w, r, b, h, c, p`；`Y_h, Y_c` 对应两个输出。没有 `Y`，因为 `seq_length == 1` 时
+ *            它等于 `Y_h`。
+ * @note [zh] **刻意不做**的部分，写出来是为了让导入器知道该做什么：`direction != forward`——每个
+ *            方向各调一次并自己翻转时间轴；`sequence_lens`——由调用方遮罩输出；`layout == 1`
+ *            ——前后各转置一次；`input_forget == 1`——在导入阶段拒绝（门的分块规则在不同 opset 之间
+ *            不同，猜它会产出看起来合理的数字）；非默认 `activations`——在导入阶段拒绝（本算子固定
+ *            为 `sigmoid, tanh, tanh`）。
+ * @note [en] `h_out` may alias `h` and `c_out` may alias `c`, which is what a sequence loop wants.
+ *            `x` may not alias either output.
+ * @note [zh] `h_out` 可以与 `h` 同一块内存、`c_out` 可以与 `c` 同一块内存，这正是序列循环想要的。
+ *            `x` 不得与任一输出重叠。
  * @since 0.2.0
  */
-infr_status infr_lstm_f32(const infr_tensor *x, const infr_tensor *h, const infr_tensor *c, const infr_tensor *w,
-                          const infr_tensor *r, const infr_tensor *b, const infr_lstm_params *params,
-                          infr_tensor *h_out, infr_tensor *c_out, infr_workspace *workspace);
+infr_status infr_lstm_f32(const infr_tensor *x, const infr_tensor *w, const infr_tensor *r, const infr_tensor *b,
+                          const infr_tensor *h, const infr_tensor *c, const infr_tensor *p,
+                          const infr_lstm_params *params, infr_tensor *h_out, infr_tensor *c_out,
+                          infr_workspace *workspace);
 
 #ifdef __cplusplus
 }
