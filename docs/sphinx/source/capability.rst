@@ -341,7 +341,7 @@ Composed operators
    * - ``copy``
    * - SLICE
    * - Slice
-   * - pending
+   * - k4_slice
    * - ``softmax``
    * - ``max``, ``shift``, ``exp``, ``sum``, ``scale``
    * - SOFTMAX

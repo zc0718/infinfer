@@ -334,7 +334,7 @@ composed:
     tflite: [SLICE]
     onnx: [{op: Slice}]
     uses: [copy]
-    kat: pending
+    kat: k4_slice
   # The fourth layout transform, and the one that pays the strided-read bill: a nearest resize
   # walks the output in order and moves a run of input elements whenever consecutive outputs land
   # on consecutive inputs. The integer upscale real models emit therefore costs one `copy` per

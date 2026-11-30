@@ -18,9 +18,14 @@
 #if defined(KAT_CHAIN_K3)
 #include "kat_chain_k3.h"
 #endif
+#if defined(KAT_CHAIN_K4)
+#include "kat_chain_k4.h"
+#endif
 #if !defined(KAT_EMIT) && !defined(KAT_CHAIN_K3)
 #if defined(KAT_CHAIN_K2M)
 #include "generated/kat_k2m_image.h"
+#elif defined(KAT_CHAIN_K4)
+#include "generated/kat_k4_image.h"
 #elif defined(KAT_CHAIN_K2I8)
 #include "generated/kat_k2i8_image.h"
 #elif defined(KAT_CHAIN_K2)
@@ -81,6 +86,11 @@ typedef kat_k2m_result kat_result;
 #define kat_run kat_k2m_run
 #define kat_expect_len kat_k2m_expect_len
 #define kat_expect kat_k2m_expect
+#elif defined(KAT_CHAIN_K4)
+typedef kat_k4_result kat_result;
+#define kat_run kat_k4_run
+#define kat_expect_len kat_k4_expect_len
+#define kat_expect kat_k4_expect
 #elif defined(KAT_CHAIN_K2I8)
 typedef kat_k2i8_result kat_result;
 #define kat_run kat_k2i8_run
@@ -115,7 +125,7 @@ typedef kat_k0_result kat_result;
  * 带向量档的构建上（x86-64、aarch64、armv7hf+neon-vfpv4、rv64gcv），策略会在第一次
  * 调算子时变成那一档。发射器与校验器必须一致，否则 golden 在一个档下发射、在另一个档
  * 下比较——每条链末尾的 memcmp 会为了与图无关的理由变红。 */
-#if defined(KAT_CHAIN_K2) || defined(KAT_CHAIN_K2M) || defined(KAT_CHAIN_K2I8)
+#if defined(KAT_CHAIN_K2) || defined(KAT_CHAIN_K2M) || defined(KAT_CHAIN_K2I8) || defined(KAT_CHAIN_K4)
 static int kat_pin_reference_tier(void) { return infr_kernel_set_tier(INFR_TIER_SCALAR) == INFR_OK ? 0 : 1; }
 #else
 /* `k0`/`k1`/`k3` look their kernels up by name and never reach a composed
