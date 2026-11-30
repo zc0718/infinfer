@@ -238,6 +238,19 @@ kernels:
     dtype_quant: [[fp32, none]]
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
     grad: todo
+  # The third primitive, and the one layer normalisation needs to be numerically safe: `rsqrt(0)`
+  # is +inf, so the operator adds epsilon first. Scalar-only for the same reason as `exp` -- the
+  # body is a libm call, and a vector body would carry its own approximation contract (ADR-007).
+  #
+  # 第三个原语，也是 layer normalization 为了数值安全所需要的那个：`rsqrt(0)` 是 +inf，所以
+  # 算子先加 epsilon。只声明 scalar 档的理由与 `exp` 相同——体是一次 libm 调用，向量体会自带
+  # 一份近似契约（ADR-007）。
+  rsqrt:
+    tflite: []
+    onnx: []
+    dtype_quant: [[fp32, none]]
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    grad: todo
   dwconv3x3:
     tflite: []
     onnx: []
@@ -342,6 +355,20 @@ composed:
     tflite: [SOFTMAX]
     onnx: [{op: Softmax}]
     uses: [max, shift, exp, sum, scale]
+    kat: pending
+  # Layer normalisation is the reduction row's third member, and the one that shows why the
+  # trailing axes matter: normalising the *trailing* extents keeps every block contiguous, so there
+  # is no gather and no workspace -- the block is copied into the output and transformed in place.
+  # Two passes, because the one-pass variance form loses precision exactly where normalisation is
+  # most sensitive.
+  #
+  # layer normalization 是归约行的第三个成员，也是说明"末尾轴"为什么重要的那个：归一化**末尾**
+  # 那些维度让每块都连续，于是没有 gather、不需要工作区——块被复制进输出后就地变换。走两遍，
+  # 因为一遍式的方差恰好会在归一化最敏感的地方损失精度。
+  layer_norm:
+    tflite: []
+    onnx: [{op: LayerNormalization}]
+    uses: [copy, sum, shift, mul, rsqrt, scale, add]
     kat: pending
   concat:
     tflite: [CONCATENATION]

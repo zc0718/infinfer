@@ -149,6 +149,9 @@
     "requant/i32/tensor/scalar": [
       "KernelParityRequant/ScalarI32MatchesWrittenRule"
     ],
+    "rsqrt/fp32/none/scalar": [
+      "KernelParityRsqrt/ScalarFp32MatchesDoubleReference"
+    ],
     "scale/fp32/none/arm_neon": [
       "KernelParityScaleNeon/Fp32MatchesScalarBitwise"
     ],

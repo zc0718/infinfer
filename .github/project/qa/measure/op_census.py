@@ -59,6 +59,11 @@ SERVED_BY = {
     "ReduceSum": "sum",
     "GlobalMaxPool": "max",
     "Softmax": "softmax",
+    "Concat": "concat",
+    "Transpose": "transpose",
+    "Slice": "slice",
+    "Resize": "resize",
+    "LayerNormalization": "layer_norm",
     "QuantizeLinear": "quantize",
     "DequantizeLinear": "dequantize",
 }

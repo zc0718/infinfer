@@ -229,6 +229,14 @@ infr_status infr_scalar_shift_f32(const void *const *inputs, void *const *output
                                   const infr_quant *quant);
 
 /**
+ * @brief [en] Unquantized fp32 reciprocal square root over `n` floats; in-place is safe.
+ * @brief [zh] 对 `n` 个 float 做非量化 fp32 倒数平方根；就地安全。
+ * @since 0.2.0
+ */
+infr_status infr_scalar_rsqrt_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                  const infr_quant *quant);
+
+/**
  * @brief [en] Bias add plus requantization over `n` accumulators; `inputs[1]`
  * is an optional int32 bias.
  * @brief [zh] 对 `n` 个累加器做偏置相加与再量化；`inputs[1]` 是可选的 int32

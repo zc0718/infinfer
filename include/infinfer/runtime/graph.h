@@ -688,6 +688,57 @@ typedef struct infr_softmax_params {
 infr_status infr_softmax_f32(const infr_tensor *input, const infr_softmax_params *params, infr_tensor *output,
                              infr_workspace *workspace);
 
+/**
+ * @brief [en] First normalised axis, and the epsilon that keeps a flat block finite.
+ * @brief [zh] 被归一化的第一条轴，以及让平坦块保持有限的 epsilon。
+ * @since 0.2.0
+ */
+typedef struct infr_layer_norm_params {
+    /**
+     * @brief [en] Axes `axis..rank-1` are normalised together; 0..rank-1.
+     * @brief [zh] `axis..rank-1` 这几条轴一起归一化；取值 0..rank-1。
+     */
+    uint32_t axis;
+    /**
+     * @brief [en] Added to the variance before the reciprocal square root, so a block with zero
+     *            variance produces zeros instead of infinities.
+     * @brief [zh] 在取倒数平方根之前加到方差上，使零方差的块得到全零而不是无穷。
+     */
+    float epsilon;
+} infr_layer_norm_params;
+
+/**
+ * @brief [en] fp32 layer normalisation over the trailing axes, with optional scale and bias.
+ * @brief [zh] 在末尾那些轴上做 fp32 layer normalization，`scale` 与 `bias` 可选。
+ * @param input [en] fp32 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
+ * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32 张量。
+ * @param scale [en] Optional fp32 tensor whose element count equals the normalised extent (ONNX
+ *              `Scale`); NULL skips that multiply.
+ * @param scale [zh] 可选的 fp32 张量，元素个数等于被归一化的长度（ONNX 的 `Scale`）；传 NULL
+ *              即跳过这一步乘法。
+ * @param bias [en] Optional fp32 tensor of the same length (ONNX `B`); NULL skips that add.
+ * @param bias [zh] 同长度的可选 fp32 张量（ONNX 的 `B`）；传 NULL 即跳过加法。
+ * @param params [en] First normalised axis and epsilon.
+ * @param params [zh] 被归一化的第一条轴与 epsilon。
+ * @param output [en] fp32 output with the input's shape; the data is overwritten.
+ * @param output [zh] 形状与输入相同的 fp32 输出；数据会被覆盖。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, an axis out of range, a shape
+ *         mismatch, or a scale/bias length that is not the normalised extent;
+ *         INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_NOT_IMPLEMENTED when a required
+ *         kernel is missing.
+ * @note [en] The normalised axes are the trailing ones, so every block is contiguous: no gather and
+ *            no workspace. Ten kernel calls per block (plus one per optional tensor), independent
+ *            of the block length; the block is materialised twice because squaring it in place
+ *            destroys the deviations, and two copies are cheaper than making this the only operator
+ *            that needs scratch.
+ * @note [zh] 被归一化的轴是末尾那几条，所以每块都连续：没有 gather，也不需要工作区。每块十次
+ *            内核调用（每多一个可选张量再加一次），与块长无关；块被生成两次，因为就地平方会
+ *            覆盖偏差值，而两次拷贝比"只有这个算子需要临时空间"便宜。
+ * @since 0.2.0
+ */
+infr_status infr_layer_norm_f32(const infr_tensor *input, const infr_tensor *scale, const infr_tensor *bias,
+                                const infr_layer_norm_params *params, infr_tensor *output);
+
 #ifdef __cplusplus
 }
 #endif
