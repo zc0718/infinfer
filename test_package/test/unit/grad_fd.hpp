@@ -1,0 +1,90 @@
+// The finite-difference harness every gradient test shares (PLAN P6.1, INV-9).
+//
+// 每个梯度测试共用的有限差分骨架（PLAN P6.1、INV-9）。
+//
+// Why a shared helper instead of each test rolling its own difference: the tolerance is the
+// content of INV-9 ("相对误差 ≤ 1e-4"), and a hand-rolled copy is how a test quietly starts
+// comparing against something looser. It also makes the convention explicit in one place: the
+// reference is always computed by calling **the forward body through the registry**, never by
+// re-deriving the function in the test. A test that re-derives the function compares an
+// implementation with the mathematician's intent, not with the code the library ships.
+//
+// 为什么共用一个骨架、而不是每个测试自己写差分：容差就是 INV-9 的内容（"相对误差 ≤ 1e-4"），
+// 手抄一份正是"测试悄悄放宽了标准"的来路。它同时把约定集中到一处：参考值一律用**注册表里
+// 的前向体**算出来，而不是在测试里重新推导函数。重新推导的测试比的是"实现 vs 数学家的意图"，
+// 不是"实现 vs 库真正发出去的那份代码"。
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+
+#include <infinfer/infinfer.h>
+
+namespace grad_fd {
+
+// INV-9's number, stated once. Changing it here changes every gradient test at once, which is
+// the point: a per-test tolerance would let one test drift while the invariant still "holds".
+//
+// INV-9 的那个数，只写一次。改这里就是同时改所有梯度测试的判据，这正是目的：每个测试各写一个
+// 容差，会让某一个悄悄漂移而"不变量仍然成立"。
+constexpr float kTolerance = 1e-4F;
+
+/**
+ * Relative error with a denominator that cannot divide by zero.
+ *
+ * 分母不会除零的相对误差。
+ *
+ * The denominator is `max(1, |analytic|, |reference|)` rather than `|reference|`: a derivative
+ * that is legitimately zero (relu on its negative half) would otherwise divide by zero and be
+ * reported as an infinite error, or -- worse -- a body that always returns 0 would look perfect
+ * wherever the reference is also tiny. Scaling by 1 makes "both are zero" exactly zero error and
+ * makes the tolerance mean 1e-4 in absolute terms for small values.
+ *
+ * 分母取 `max(1, |analytic|, |reference|)` 而不是 `|reference|`：一个合法为零的导数（relu 的负半轴）
+ * 否则会除零、被报成无穷误差；更糟的是，一个"永远返回 0"的体在所有参考值也很小的地方会看起来完美。
+ * 用 1 兜底，使"两者都是 0"的误差恰好是 0，也使得在小数值上 1e-4 就是绝对容差。
+ */
+inline float relative_error(float analytic, float reference) {
+    const float denominator = std::fmax(1.0F, std::fmax(std::fabs(analytic), std::fabs(reference)));
+    return std::fabs(analytic - reference) / denominator;
+}
+
+/**
+ * `f(x + h) - f(x - h)` over `2h`, with `f` run through the registry by name.
+ *
+ * `f(x + h) - f(x - h)` 除以 `2h`；`f` 按名字从注册表取出并运行。
+ *
+ * `body` is the *forward* kernel's function pointer. It is passed in rather than looked up here so
+ * that a test can pin a specific tier's forward against that tier's reverse body.
+ *
+ * `body` 是**前向**内核的函数指针。由调用方传入而不是在这里查表，是为了让测试能把某一档的前向与
+ * 同一档的反向体钉在一起。
+ */
+inline float central_difference(infr_kernel_fn body, float x, float h) {
+    const float plus = x + h;
+    const float minus = x - h;
+    float out_plus = 0.0F;
+    float out_minus = 0.0F;
+    const void *in_plus[1] = {&plus};
+    const void *in_minus[1] = {&minus};
+    void *out_plus_ptr[1] = {&out_plus};
+    void *out_minus_ptr[1] = {&out_minus};
+    const infr_status a = body(in_plus, out_plus_ptr, 1, nullptr);
+    const infr_status b = body(in_minus, out_minus_ptr, 1, nullptr);
+    if (a != INFR_OK || b != INFR_OK) {
+        return std::nanf("");
+    }
+    return (out_plus - out_minus) / (2.0F * h);
+}
+
+/**
+ * The forward body registered under `name` for unquantised fp32, or nullptr.
+ *
+ * 取 `name` 在"非量化 fp32"下的前向体；没有则返回 nullptr。
+ */
+inline infr_kernel_fn forward_body(const char *name) {
+    const infr_kernel_desc *desc = infr_kernel_find_best(name, INFR_DTYPE_F32, INFR_QUANT_NONE);
+    return desc == nullptr ? nullptr : desc->fn;
+}
+
+} // namespace grad_fd

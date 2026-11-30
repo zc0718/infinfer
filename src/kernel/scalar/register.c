@@ -105,6 +105,17 @@ infr_status infr_kernel_register_scalar(void) {
          .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_SCALAR,
          .fn = infr_scalar_relu_f32},
+        /* The reverse body is a registered kernel like any other, so the graph layer asks for it
+         * by name and `registry_gate` proves the row exists in the matrix. A reverse body nobody
+         * can find by name would be dead code wearing a `grad: done` label.
+         *
+         * 反向体也是一等内核：图层按名字要它，`registry_gate` 证明矩阵里有这一行。一个按名字
+         * 找不到的反向体，只是挂着 `grad: done` 标签的死代码。 */
+        {.name = "relu_grad",
+         .dtype = INFR_DTYPE_F32,
+         .quant = INFR_QUANT_NONE,
+         .tier = INFR_TIER_SCALAR,
+         .fn = infr_scalar_relu_grad_f32},
         {.name = "relu",
          .dtype = INFR_DTYPE_I8,
          .quant = INFR_QUANT_NONE,

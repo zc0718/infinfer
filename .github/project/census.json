@@ -128,6 +128,9 @@
     "relu/fp32/none/scalar": [
       "KernelParityRelu/ScalarFp32MatchesDefinition"
     ],
+    "relu_grad/fp32/none/scalar": [
+      "GradRelu/MatchesCentralDifference"
+    ],
     "relu/fp32/none/x86": [
       "KernelParityX86/ReluFp32MatchesScalarBitwise"
     ],

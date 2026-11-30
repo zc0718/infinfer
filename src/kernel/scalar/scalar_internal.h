@@ -253,6 +253,16 @@ infr_status infr_scalar_tanh_f32(const void *const *inputs, void *const *outputs
                                  const infr_quant *quant);
 
 /**
+ * @brief [en] relu's reverse body: `dz = (z > 0) ? dy : 0`, with `inputs[0]` the pre-activation
+ *            and `inputs[1]` the incoming gradient.
+ * @brief [zh] relu 的反向体：`dz = (z > 0) ? dy : 0`，`inputs[0]` 是激活前的值，
+ *            `inputs[1]` 是上游传来的梯度。
+ * @since 0.3.0
+ */
+infr_status infr_scalar_relu_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                      const infr_quant *quant);
+
+/**
  * @brief [en] Bias add plus requantization over `n` accumulators; `inputs[1]`
  * is an optional int32 bias.
  * @brief [zh] 对 `n` 个累加器做偏置相加与再量化；`inputs[1]` 是可选的 int32

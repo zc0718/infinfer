@@ -53,7 +53,23 @@ kernels:
       # none on a nofp profile (gaps G-79).
       arm_m: { fp32/none: na, int8/none: done }
       rvv: { fp32/none: done, int8/none: done }
-    grad: todo
+    grad: done
+    grad_tests: [GradRelu/MatchesCentralDifference]
+  relu_grad:
+    tflite: []
+    onnx: []
+    dtype_quant: [[fp32, none]]
+    # Scalar only, like `copy` and `exp`: the graph layer falls back to the scalar row by name, so
+    # an unimplemented tier is `na` rather than a promise. A second tier is worth adding when a
+    # measured backward pass says this is the hot one, not before.
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    # Its own derivative is zero almost everywhere (the forward predicate is a step), so a
+    # second-order term has nothing to carry; saying that is the point of the token.
+    grad: no-grad
+    grad_why: >-
+      this is itself a reverse body: its derivative is zero almost everywhere because the forward
+      predicate is a step function, so a second-order term has nothing to carry. Declaring `todo`
+      here would put "second derivative of relu" on a work list nobody intends to build.
   fc:
     tflite: [FULLY_CONNECTED]
     onnx: [{op: Gemm}, {op: MatMul}]
