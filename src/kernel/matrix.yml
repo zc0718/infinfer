@@ -306,12 +306,14 @@ composed:
   # G-136 实测缺失的四个布局算子（concat、slice、resize、transpose）里的第一个，也用来
   # 证明这个模式加起来的代价很低：一个内核（`copy`）加一个按段的循环。
   #
-  # `kat: pending` is honest, not an omission: the operator is judged today by
-  # `GraphConcatF32/*` and by the call-count test, and the graph level chain that would put it
-  # in a KAT blob is the next step. A `pending` here is the matrix saying so out loud.
+  # The five G-136 layout/reduction gaps close here, through one chain: `k5_composed` carries one
+  # generated fixture per operator, compared on every target against the generator's own Python --
+  # and, for the three layout operators, compared **bitwise**, because a tolerance there would hide
+  # a wrong axis whose values happen to be close.
   #
-  # `kat: pending` 是诚实而不是遗漏：该算子今天由 `GraphConcatF32/*` 与调用计数测试判定，
-  # 而把它放进 KAT blob 的图层链是下一步。这里的 `pending` 就是矩阵把这件事说出来。
+  # G-136 量出的五个布局/归约缺口在这里一起收口：`k5_composed` 链每个算子带一份生成的夹具，
+  # 在每个目标上与生成器自己的 Python 比对——而三个布局算子是按位比对的，因为在那里留容差会
+  # 掩盖"某个轴转错了但数值恰好接近"。
   # The second layout transform, and the one that proves the cost model holds when no
   # contiguous run exists: NHWC to NCHW gathers into the workspace and still costs one call.
   #
@@ -321,7 +323,7 @@ composed:
     tflite: [TRANSPOSE]
     onnx: [{op: Transpose}]
     uses: [copy]
-    kat: pending
+    kat: k5_composed
   # The third layout transform. Its cost model is the one worth stating out loud: slicing the
   # channel axis of an NHWC tensor keeps the innermost axis contiguous, so the whole cut is one
   # `copy` per pixel rather than one per element -- and the case that breaks that (a strided
@@ -356,7 +358,7 @@ composed:
     tflite: [RESIZE_NEAREST_NEIGHBOR]
     onnx: [{op: Resize, where: "mode == nearest"}]
     uses: [copy]
-    kat: pending
+    kat: k5_composed
   # The reduction row's second member, and the first composed operator that needs numerical care
   # rather than only layout: the slice is gathered, its max subtracted, `exp`, `sum`, `scale` --
   # four registry calls plus one gather, so the slice's own arithmetic is entirely in kernels.
@@ -367,7 +369,7 @@ composed:
     tflite: [SOFTMAX]
     onnx: [{op: Softmax}]
     uses: [max, shift, exp, sum, scale]
-    kat: pending
+    kat: k5_composed
   # Layer normalisation is the reduction row's third member, and the one that shows why the
   # trailing axes matter: normalising the *trailing* extents keeps every block contiguous, so there
   # is no gather and no workspace -- the block is copied into the output and transformed in place.
@@ -381,12 +383,12 @@ composed:
     tflite: []
     onnx: [{op: LayerNormalization}]
     uses: [copy, sum, shift, mul, rsqrt, scale, add]
-    kat: pending
+    kat: k5_composed
   concat:
     tflite: [CONCATENATION]
     onnx: [{op: Concat}]
     uses: [copy]
-    kat: pending
+    kat: k5_composed
   conv2d:
     tflite: [CONV_2D]
     onnx: [{op: Conv, where: "group == 1"}]
@@ -426,6 +428,17 @@ composed:
   # 门序用 ONNX 的 `i, o, f, c`。PyTorch 存的是 `i, f, g, o`，所以读 PyTorch 导出的导入器必须
   # 重排门行——写在这里是因为两种约定是**沉默地**不同的：每个门形状一样，门序错了也会产出看起来
   # 合理的数字。
+  #
+  # `kat: pending` here is a **format** dependency, not missing work: a node record carries three
+  # inputs and one output, and a single LSTM step needs six (`x`, `h`, `c`, `W`, `R`, `b`) and two
+  # (`h'`, `c'`). Until the record grows -- or the step is expressed as a subgraph of `fc`/`add`/
+  # `mul`/`sigmoid`/`tanh`, which is what `uses` already says it is -- there is nowhere to put it.
+  # Stating the reason keeps the row from looking like an unfinished chore.
+  #
+  # 这里的 `kat: pending` 是**格式**依赖，不是没做完的活：一个节点记录带三个输入一个输出，而
+  # 单步 LSTM 要六个（`x`、`h`、`c`、`W`、`R`、`b`）和两个（`h'`、`c'`）。在记录变宽之前——或者
+  # 把这一步表达成 `fc`/`add`/`mul`/`sigmoid`/`tanh` 的子图（`uses` 说的正是这件事）——没有地方
+  # 放它。写明理由，这一行才不会看起来像一件没做完的家务。
   lstm:
     tflite: []
     onnx: [{op: LSTM}]

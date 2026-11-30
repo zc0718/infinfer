@@ -21,6 +21,9 @@
 #if defined(KAT_CHAIN_K4)
 #include "kat_chain_k4.h"
 #endif
+#if defined(KAT_CHAIN_K5)
+#include "kat_chain_k5.h"
+#endif
 #if !defined(KAT_EMIT) && !defined(KAT_CHAIN_K3)
 #if defined(KAT_CHAIN_K2M)
 #include "generated/kat_k2m_image.h"
@@ -70,7 +73,18 @@
  * pair it calls. Everything downstream compares bytes and reports an exit code.
  *
  * 一个驱动、两条链：差别只在调哪一对 run/expect。下游一律比字节、用退出码报告。 */
-#if defined(KAT_CHAIN_K3)
+#if defined(KAT_CHAIN_K5)
+/* k5, like k3, owns its expectations: five generated fixtures compared on this target, so there
+ * is no single expectation to bake. The verdict is the counters, and `mismatched` carries the
+ * operator index.
+ *
+ * k5 与 k3 一样自己持有期望：五份生成的夹具在本目标上比完，所以没有单一期望可烘焙。判定是
+ * 那些计数，`mismatched` 携带算子下标。
+ */
+#define KAT_SELFCOMPARING 1
+typedef kat_k5_result kat_result;
+#define kat_run kat_k5_run
+#elif defined(KAT_CHAIN_K3)
 /* k3 compares the tier row against the scalar row inside the chain, on this target, so there is no
  * expectation to bake and no blob to compare: the result is a verdict, carried by the exit code
  * alone. Baking a host-produced blob would be wrong here -- the whole point is that the reference
@@ -156,7 +170,9 @@ int main(int argc, char **argv) {
      * 发射器用不了 KAT_EXPECT_LEN：那个宏在烘出来的头部里，而只有校验构建才包含它。所以
      * 用一个固定上限加一道守卫。取 8 KiB 是因为 MobileNet 链被校验的张量是 1000 个 float
      * （4 KB）；更小的链只用几十字节，所以这个上限在宿主上不花钱，同时仍能拒绝无节制变大的链。 */
+#if !defined(KAT_SELFCOMPARING)
     unsigned char expect[8192];
+#endif
     unsigned char header[8];
     unsigned v;
     FILE *f;
@@ -180,12 +196,22 @@ int main(int argc, char **argv) {
         (void)fprintf(stderr, "kat_emit: chain failed (%d)\n", run_status);
         return KAT_EXIT_CHAIN;
     }
+#if defined(KAT_SELFCOMPARING)
+    /* Nothing to bake: the chain owns its expectations and has just compared them on this host.
+     * The image still travels -- magic, then a zero length -- so the four-step pipeline needs no
+     * special case, and the check build never includes this header for a self-comparing chain.
+     *
+     * 没有可烘焙的东西：期望归链自己持有，而且刚在这台宿主上比完了。映像照发——magic，然后
+     * 长度 0——四步流水线因此不需要特例，而自比对链的校验构建从不包含这个头。 */
+    v = 0;
+#else
     v = kat_expect_len();
     if (v > sizeof expect) {
         (void)fprintf(stderr, "kat_emit: checked tensor exceeds the emitter buffer\n");
         return 2;
     }
     kat_expect(&r, expect);
+#endif
 
     header[0] = 'K';
     header[1] = 'A';
@@ -202,7 +228,9 @@ int main(int argc, char **argv) {
         return 2;
     }
     (void)fwrite(header, 1, sizeof(header), f);
+#if !defined(KAT_SELFCOMPARING)
     (void)fwrite(expect, 1, v, f);
+#endif
     if (fclose(f) != 0) {
         (void)fprintf(stderr, "kat_emit: write failed\n");
         return 2;

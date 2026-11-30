@@ -301,7 +301,7 @@ Composed operators
    * - ``copy``
    * - CONCATENATION
    * - Concat
-   * - pending
+   * - k5_composed
    * - ``conv2d``
    * - ``fc``, ``add``
    * - CONV_2D
@@ -316,7 +316,7 @@ Composed operators
    * - ``copy``, ``sum``, ``shift``, ``mul``, ``rsqrt``, ``scale``, ``add``
    * - —
    * - LayerNormalization
-   * - pending
+   * - k5_composed
    * - ``lstm``
    * - ``fc``, ``add``, ``mul``, ``sigmoid``, ``tanh``
    * - —
@@ -336,7 +336,7 @@ Composed operators
    * - ``copy``
    * - RESIZE_NEAREST_NEIGHBOR
    * - Resize
-   * - pending
+   * - k5_composed
    * - ``slice``
    * - ``copy``
    * - SLICE
@@ -346,9 +346,9 @@ Composed operators
    * - ``max``, ``shift``, ``exp``, ``sum``, ``scale``
    * - SOFTMAX
    * - Softmax
-   * - pending
+   * - k5_composed
    * - ``transpose``
    * - ``copy``
    * - TRANSPOSE
    * - Transpose
-   * - pending
+   * - k5_composed
