@@ -184,7 +184,8 @@ kernels:
     onnx: [{op: Mul, where: "both operands are tensors of the same shape"}]
     dtype_quant: [[fp32, none]]
     tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: na, rvv: done, vendor: done }
-    grad: todo
+    grad: done
+    grad_tests: [GradMul/MatchesCentralDifference]
   # The fused depthwise window. It exists because expressing a depthwise convolution
   # as one `fc` per output element made the **call** the dominant cost: 18.6 ns of
   # fixed cost against 36.7 ns total, i.e. half the time was the call (gaps G-129).
@@ -213,6 +214,18 @@ kernels:
   # `dot`、`requant` 同一安排。只声明参考档：拷贝是内存受限的，体本身就是 `memcpy`，手写
   # 向量体只会得到同一条指令外加更多周边代码（ADR-007）。这一格的 `scalar` 是最优实现，
   # 不是后备。
+  mul_grad:
+    tflite: []
+    onnx: []
+    dtype_quant: [[fp32, none]]
+    # Scalar only, like `relu_grad`: the graph layer falls back to the scalar row
+    # by name, and a second tier is worth adding when a measured backward pass says
+    # this is the hot one.
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    grad: no-grad
+    grad_why: >-
+      this is itself a reverse body: a second derivative is out of scope, and writing `todo`
+      here would put one on a work list nobody intends to build
   copy:
     tflite: []
     onnx: []
@@ -247,7 +260,20 @@ kernels:
     onnx: []
     dtype_quant: [[fp32, none]]
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
-    grad: todo
+    grad: done
+    grad_tests: [GradExp/MatchesCentralDifference]
+  exp_grad:
+    tflite: []
+    onnx: []
+    dtype_quant: [[fp32, none]]
+    # Scalar only, like `relu_grad`: the graph layer falls back to the scalar row
+    # by name, and a second tier is worth adding when a measured backward pass says
+    # this is the hot one.
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    grad: no-grad
+    grad_why: >-
+      this is itself a reverse body: a second derivative is out of scope, and writing `todo`
+      here would put one on a work list nobody intends to build
   shift:
     tflite: []
     onnx: []
@@ -266,19 +292,58 @@ kernels:
     onnx: []
     dtype_quant: [[fp32, none]]
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
-    grad: todo
+    grad: done
+    grad_tests: [GradRsqrt/MatchesCentralDifference]
+  rsqrt_grad:
+    tflite: []
+    onnx: []
+    dtype_quant: [[fp32, none]]
+    # Scalar only, like `relu_grad`: the graph layer falls back to the scalar row
+    # by name, and a second tier is worth adding when a measured backward pass says
+    # this is the hot one.
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    grad: no-grad
+    grad_why: >-
+      this is itself a reverse body: a second derivative is out of scope, and writing `todo`
+      here would put one on a work list nobody intends to build
   sigmoid:
     tflite: []
     onnx: []
     dtype_quant: [[fp32, none]]
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
-    grad: todo
+    grad: done
+    grad_tests: [GradSigmoid/MatchesCentralDifference]
+  sigmoid_grad:
+    tflite: []
+    onnx: []
+    dtype_quant: [[fp32, none]]
+    # Scalar only, like `relu_grad`: the graph layer falls back to the scalar row
+    # by name, and a second tier is worth adding when a measured backward pass says
+    # this is the hot one.
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    grad: no-grad
+    grad_why: >-
+      this is itself a reverse body: a second derivative is out of scope, and writing `todo`
+      here would put one on a work list nobody intends to build
   tanh:
     tflite: []
     onnx: []
     dtype_quant: [[fp32, none]]
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
-    grad: todo
+    grad: done
+    grad_tests: [GradTanh/MatchesCentralDifference]
+  tanh_grad:
+    tflite: []
+    onnx: []
+    dtype_quant: [[fp32, none]]
+    # Scalar only, like `relu_grad`: the graph layer falls back to the scalar row
+    # by name, and a second tier is worth adding when a measured backward pass says
+    # this is the hot one.
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    grad: no-grad
+    grad_why: >-
+      this is itself a reverse body: a second derivative is out of scope, and writing `todo`
+      here would put one on a work list nobody intends to build
   dwconv3x3:
     tflite: []
     onnx: []

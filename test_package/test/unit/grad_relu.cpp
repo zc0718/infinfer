@@ -31,28 +31,9 @@
 
 #include "grad_fd.hpp"
 
-// The registry is process-wide and starts empty until `infr_kernel_init`, and
-// the pair under test is the **scalar** forward with the **scalar** reverse
-// body: INV-9 says the derivative is derived from the scalar row, so comparing
-// against whatever tier `find_best` prefers would quietly turn this into a
-// tier-parity claim -- which the parity chains already own, on the target.
-//
-// 注册表是进程级的，且 `infr_kernel_init`
-// 之前是空的；这里要比的是**标量**前向与**标量**反向体： INV-9
-// 说的是导数由标量行推导，所以拿 `find_best`
-// 偏好的那个档去比，会把它悄悄变成"档位等价" 的声称——那是 parity
-// 链已经负责的事，而且在目标端做。
-class GradRelu : public ::testing::Test {
-protected:
-  void SetUp() override {
-    ASSERT_EQ(INFR_OK, infr_kernel_init());
-    saved_ = infr_kernel_tier();
-    ASSERT_EQ(INFR_OK, infr_kernel_set_tier(INFR_TIER_SCALAR));
-  }
-  void TearDown() override { EXPECT_EQ(INFR_OK, infr_kernel_set_tier(saved_)); }
-
-  infr_tier saved_ = INFR_TIER_SCALAR;
-};
+// The shared fixture pins the scalar tier and initialises the registry; the suite name is the
+// id `census.json` and the matrix quote, so it stays per-operator even though the setup is not.
+class GradRelu : public grad_fd::Fixture {};
 
 TEST_F(GradRelu, MatchesCentralDifference) {
   // 1) Both bodies must be reachable by name -- a `grad: done` claim whose

@@ -131,6 +131,21 @@
     "relu_grad/fp32/none/scalar": [
       "GradRelu/MatchesCentralDifference"
     ],
+    "exp_grad/fp32/none/scalar": [
+      "GradExp/MatchesCentralDifference"
+    ],
+    "sigmoid_grad/fp32/none/scalar": [
+      "GradSigmoid/MatchesCentralDifference"
+    ],
+    "tanh_grad/fp32/none/scalar": [
+      "GradTanh/MatchesCentralDifference"
+    ],
+    "rsqrt_grad/fp32/none/scalar": [
+      "GradRsqrt/MatchesCentralDifference"
+    ],
+    "mul_grad/fp32/none/scalar": [
+      "GradMul/MatchesCentralDifference"
+    ],
     "relu/fp32/none/x86": [
       "KernelParityX86/ReluFp32MatchesScalarBitwise"
     ],

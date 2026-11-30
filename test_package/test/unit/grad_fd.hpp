@@ -18,6 +18,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include <gtest/gtest.h>
+
 #include <infinfer/infinfer.h>
 
 namespace grad_fd {
@@ -86,5 +88,39 @@ inline infr_kernel_fn forward_body(const char *name) {
     const infr_kernel_desc *desc = infr_kernel_find_best(name, INFR_DTYPE_F32, INFR_QUANT_NONE);
     return desc == nullptr ? nullptr : desc->fn;
 }
+
+/**
+ * The setup every gradient test needs, in one place.
+ *
+ * 每个梯度测试都需要的那点前置，只写一处。
+ *
+ * The registry is process-wide and empty until `infr_kernel_init`, and the pair under test is always
+ * the **scalar** forward with the **scalar** reverse body: INV-9 says the derivative is derived from
+ * the scalar row, so comparing against whatever tier `find_best` prefers would quietly turn this
+ * into a tier-parity claim -- which the parity chains already own, on the target.
+ *
+ * 注册表是进程级的，且 `infr_kernel_init` 之前是空的；被测的一对永远是**标量**前向与**标量**反向体：
+ * INV-9 说的是导数由标量行推导，拿 `find_best` 偏好的档去比会把它悄悄变成"档位等价"的声称——
+ * 那是 parity 链在目标端负责的事。
+ */
+class Fixture : public ::testing::Test {
+protected:
+    void SetUp() override {
+        ASSERT_EQ(INFR_OK, infr_kernel_init());
+        saved_ = infr_kernel_tier();
+        ASSERT_EQ(INFR_OK, infr_kernel_set_tier(INFR_TIER_SCALAR));
+    }
+    void TearDown() override { EXPECT_EQ(INFR_OK, infr_kernel_set_tier(saved_)); }
+
+    /**
+     * The body registered under `name`, or nullptr -- callers use ASSERT_NE so a missing name reads
+     * as "this claim has no code behind it", not as a crash.
+     */
+    static const infr_kernel_desc *lookup(const char *name) {
+        return infr_kernel_find_best(name, INFR_DTYPE_F32, INFR_QUANT_NONE);
+    }
+
+    infr_tier saved_ = INFR_TIER_SCALAR;
+};
 
 } // namespace grad_fd

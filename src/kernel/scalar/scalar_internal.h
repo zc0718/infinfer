@@ -263,6 +263,46 @@ infr_status infr_scalar_relu_grad_f32(const void *const *inputs, void *const *ou
                                       const infr_quant *quant);
 
 /**
+ * @brief [en] exp's reverse body: `dz = dy * y`, with `inputs[0]` the forward's output.
+ * @brief [zh] `dz = dy * y`, with `inputs[0]` the forward's output.
+ * @since 0.3.0
+ */
+infr_status infr_scalar_exp_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                     const infr_quant *quant);
+
+/**
+ * @brief [en] sigmoid's reverse body: `dz = dy * y * (1 - y)`, with `inputs[0]` the forward's output.
+ * @brief [zh] `dz = dy * y * (1 - y)`, with `inputs[0]` the forward's output.
+ * @since 0.3.0
+ */
+infr_status infr_scalar_sigmoid_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                         const infr_quant *quant);
+
+/**
+ * @brief [en] tanh's reverse body: `dz = dy * (1 - y * y)`, with `inputs[0]` the forward's output.
+ * @brief [zh] `dz = dy * (1 - y * y)`, with `inputs[0]` the forward's output.
+ * @since 0.3.0
+ */
+infr_status infr_scalar_tanh_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                      const infr_quant *quant);
+
+/**
+ * @brief [en] rsqrt's reverse body: `dz = dy * (-0.5) * y^3`, with `inputs[0]` the forward's output.
+ * @brief [zh] `dz = dy * (-0.5) * y^3`, with `inputs[0]` the forward's output.
+ * @since 0.3.0
+ */
+infr_status infr_scalar_rsqrt_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                       const infr_quant *quant);
+
+/**
+ * @brief [en] mul's reverse body: `dz = dy * other`, with `inputs[0]` the **other** operand -- the graph calls this body once per side.
+ * @brief [zh] `dz = dy * other`, with `inputs[0]` the **other** operand -- the graph calls this body once per side.
+ * @since 0.3.0
+ */
+infr_status infr_scalar_mul_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                     const infr_quant *quant);
+
+/**
  * @brief [en] Bias add plus requantization over `n` accumulators; `inputs[1]`
  * is an optional int32 bias.
  * @brief [zh] 对 `n` 个累加器做偏置相加与再量化；`inputs[1]` 是可选的 int32
