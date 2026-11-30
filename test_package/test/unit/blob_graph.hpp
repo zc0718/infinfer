@@ -71,6 +71,26 @@ constexpr std::uint8_t kOpAdd = 6;
 // 表示 1。算子支持多条轴；节点只带一条，因为四个参数装不下四个数组——子集是被说明的，不是暗示的。
 constexpr std::uint8_t kOpSlice = 7;
 constexpr std::uint32_t kSliceToEnd = 0xFFFFFFFFU;
+// The layout and reduction families. Four u32 parameters per node, so a multi-value operand is
+// packed and the packing is written down (mirrors `blobfmt.py`):
+//   transpose  p = (rank, permutation packed 3 bits per axis, 0, 0)
+//   concat     p = (axis, 0, 0, 0), the two inputs are `in` and `w`
+//   resize     p = (mode, output extents packed 8 bits per axis, 0, 0)
+//   softmax    p = (axis, 0, 0, 0)
+//   layernorm  p = (first normalised axis, epsilon as float bits, 0, 0)
+// The limits are real (rank <= 4, extent <= 255) and they are stated rather than discovered.
+//
+// 布局族与归约族。每节点四个 u32 参数，所以多值操作数要打包并写明规则（与 `blobfmt.py` 一致）。
+// 限制（秩 ≤ 4、长度 ≤ 255）是真的，因此写出来而不是等它被发现。
+constexpr std::uint8_t kOpTranspose = 8;
+constexpr std::uint8_t kOpConcat = 9;
+constexpr std::uint8_t kOpResize = 10;
+constexpr std::uint8_t kOpSoftmax = 11;
+constexpr std::uint8_t kOpLayerNorm = 12;
+
+inline std::uint32_t perm_of(std::uint32_t packed, std::uint32_t axis) { return (packed >> (3U * axis)) & 0x7U; }
+
+inline std::uint32_t dim_of(std::uint32_t packed, std::uint32_t axis) { return (packed >> (8U * axis)) & 0xFFU; }
 constexpr std::uint32_t kDtypeF32 = 1;
 
 struct Slot {
@@ -547,6 +567,102 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
                 return false;
             }
             status = infr_slice_f32(&in_t, &params, &out_t, workspace);
+        } else if (node.op == kOpTranspose) {
+            infr_tensor in_t{};
+            if (!detail::bind(blob, arena, node.in_slot, &in_t, err)) {
+                *err = where + ": " + *err;
+                return false;
+            }
+            infr_transpose_params params{};
+            params.rank = node.p[0];
+            if (params.rank > 4U) {
+                *err = where + ": transpose rank above four is not in the node vocabulary";
+                return false;
+            }
+            for (std::uint32_t a = 0U; a < params.rank; ++a) {
+                params.perm[a] = perm_of(node.p[1], a);
+            }
+            infr_shape derived{};
+            status = infr_transpose_output_shape(&in_t.shape, &params, &derived);
+            if (status != INFR_OK) {
+                *err = where + ": infr_transpose_output_shape: " + infr_status_str(status);
+                return false;
+            }
+            if (!detail::same_dims(out_slot, derived)) {
+                *err = where + ": declared output dims disagree with the permutation";
+                return false;
+            }
+            status = infr_transpose_f32(&in_t, &params, &out_t, workspace);
+        } else if (node.op == kOpConcat) {
+            infr_tensor a_t{};
+            infr_tensor b_t{};
+            if (!detail::bind(blob, arena, node.in_slot, &a_t, err) ||
+                !detail::bind(blob, arena, node.w_slot, &b_t, err)) {
+                *err = where + ": " + *err;
+                return false;
+            }
+            const infr_tensor* inputs[2] = {&a_t, &b_t};
+            infr_concat_params params{};
+            params.axis = node.p[0];
+            params.input_count = 2U;
+            infr_shape derived{};
+            status = infr_concat_output_shape(inputs, &params, &derived);
+            if (status != INFR_OK) {
+                *err = where + ": infr_concat_output_shape: " + infr_status_str(status);
+                return false;
+            }
+            if (!detail::same_dims(out_slot, derived)) {
+                *err = where + ": declared output dims disagree with the concatenation";
+                return false;
+            }
+            status = infr_concat_f32(inputs, &params, &out_t, workspace);
+        } else if (node.op == kOpResize) {
+            infr_tensor in_t{};
+            if (!detail::bind(blob, arena, node.in_slot, &in_t, err)) {
+                *err = where + ": " + *err;
+                return false;
+            }
+            infr_resize_params params{};
+            params.rank = in_t.shape.rank;
+            for (std::uint32_t a = 0U; a < params.rank; ++a) {
+                params.out_dims[a] = static_cast<std::int64_t>(dim_of(node.p[1], a));
+            }
+            if (node.p[0] != 0U) {
+                *err = where + ": resize mode " + std::to_string(node.p[0]) +
+                       " is not in the node vocabulary (nearest only)";
+                return false;
+            }
+            params.mode = INFR_RESIZE_NEAREST;
+            infr_shape derived{};
+            status = infr_resize_output_shape(&in_t.shape, &params, &derived);
+            if (status != INFR_OK) {
+                *err = where + ": infr_resize_output_shape: " + infr_status_str(status);
+                return false;
+            }
+            if (!detail::same_dims(out_slot, derived)) {
+                *err = where + ": declared output dims disagree with the resize";
+                return false;
+            }
+            status = infr_resize_f32(&in_t, &params, &out_t);
+        } else if (node.op == kOpSoftmax) {
+            infr_tensor in_t{};
+            if (!detail::bind(blob, arena, node.in_slot, &in_t, err)) {
+                *err = where + ": " + *err;
+                return false;
+            }
+            infr_softmax_params params{};
+            params.axis = node.p[0];
+            status = infr_softmax_f32(&in_t, &params, &out_t, workspace);
+        } else if (node.op == kOpLayerNorm) {
+            infr_tensor in_t{};
+            if (!detail::bind(blob, arena, node.in_slot, &in_t, err)) {
+                *err = where + ": " + *err;
+                return false;
+            }
+            infr_layer_norm_params params{};
+            params.axis = node.p[0];
+            std::memcpy(&params.epsilon, &node.p[1], sizeof(params.epsilon));
+            status = infr_layer_norm_f32(&in_t, nullptr, nullptr, &params, &out_t);
         } else if (node.op == kOpMul || node.op == kOpAdd) {
             /* A binary node reuses the two slot references a weightful node already has:
              * `in_slot` and `w_slot` are the operands, `b_slot` stays empty. The slot table

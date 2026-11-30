@@ -1,0 +1,219 @@
+"""Emit the `k5_composed` fixtures: one blob per composed operator, expectations computed here.
+
+Why one script and five fixtures
+--------------------------------
+Each operator needs its own graph, but the *evidence* is the same claim for all of them: the blob's
+node table, run by two independent readers, reproduces a result that a third implementation (this
+file, in plain Python) computed from the operator's definition. Writing the expectations here rather
+than capturing them from a host run is the whole point -- a captured expectation only proves the
+executor agrees with itself.
+
+为什么一个脚本五份夹具
+----------------------
+每个算子需要自己的图，但五者的**证据**是同一个主张：blob 的节点表由两份独立读取器跑出来的结果，
+与第三份实现（本文件，纯 Python）按算子定义算出来的结果一致。期望值写在这里而不是从宿主运行里
+截取，正是重点——截取来的期望只能证明执行器与它自己一致。
+
+Usage: ``python3 .github/project/qa/prep/emit_composed_fixtures.py``
+"""
+
+from __future__ import annotations
+
+import math
+import pathlib
+import struct
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import blobfmt  # noqa: E402  (the format's only Python definition lives next door)
+
+ROOT = HERE.parents[3]
+OUT = ROOT / "test_package" / "resources" / "kat" / "k5_composed"
+
+
+def pack(values: list[int], bits: int) -> int:
+    """A node has four u32 parameters, so a multi-value operand is packed; `bits` is per field."""
+    mask = (1 << bits) - 1
+    packed = 0
+    for index, value in enumerate(values):
+        packed |= (value & mask) << (bits * index)
+    return packed
+
+
+def values(count: int) -> list[float]:
+    """A pattern that is asymmetric in every axis, so an axis mix-up cannot cancel out."""
+    return [float(((i * 5) % 11) - 5) * 0.25 for i in range(count)]
+
+
+def floats(data: list[float]) -> bytes:
+    return struct.pack(f"<{len(data)}f", *data)
+
+
+def strides(dims: list[int]) -> list[int]:
+    out = [1] * len(dims)
+    for axis in range(len(dims) - 2, -1, -1):
+        out[axis] = out[axis + 1] * dims[axis + 1]
+    return out
+
+
+def flat(index: list[int], dims: list[int]) -> int:
+    return sum(i * s for i, s in zip(index, strides(dims)))
+
+
+def indices(dims: list[int]):
+    if not dims:
+        yield []
+        return
+    for head in range(dims[0]):
+        for tail in indices(dims[1:]):
+            yield [head] + tail
+
+
+def transpose_expect(src: list[float], dims: list[int], perm: list[int]) -> tuple[list[int], list[float]]:
+    """ONNX `Transpose`: `perm[a]` is the input axis that becomes output axis `a`."""
+    out_dims = [dims[p] for p in perm]
+    out = [0.0] * len(src)
+    for index in indices(out_dims):
+        source = [0] * len(dims)
+        for axis, p in enumerate(perm):
+            source[p] = index[axis]
+        out[flat(index, out_dims)] = src[flat(source, dims)]
+    return out_dims, out
+
+
+def concat_expect(a: list[float], b: list[float], dims_a: list[int], dims_b: list[int], axis: int) -> list[float]:
+    out_dims = list(dims_a)
+    out_dims[axis] += dims_b[axis]
+    out = [0.0] * (len(a) + len(b))
+    for index in indices(out_dims):
+        take_b = index[axis] >= dims_a[axis]
+        local = list(index)
+        if take_b:
+            local[axis] -= dims_a[axis]
+            out[flat(index, out_dims)] = b[flat(local, dims_b)]
+        else:
+            out[flat(index, out_dims)] = a[flat(local, dims_a)]
+    return out
+
+
+def resize_expect(src: list[float], dims: list[int], out_dims: list[int]) -> list[float]:
+    """Nearest neighbour with the operator's integer mapping: `src = dst * in / out`."""
+    out = [0.0] * (math.prod(out_dims))
+    for index in indices(out_dims):
+        source = [(index[axis] * dims[axis]) // out_dims[axis] for axis in range(len(dims))]
+        out[flat(index, out_dims)] = src[flat(source, dims)]
+    return out
+
+
+def softmax_expect(src: list[float], dims: list[int], axis: int) -> list[float]:
+    out = [0.0] * len(src)
+    rows = math.prod(dims) // dims[axis]
+    row_len = dims[axis]
+    stride = strides(dims)[axis]
+    outer = math.prod(dims[:axis])
+    inner = math.prod(dims[axis + 1:])
+    for outer_index in range(outer):
+        for inner_index in range(inner):
+            base = outer_index * row_len * stride + inner_index
+            row = [src[base + j * stride] for j in range(row_len)]
+            peak = max(row)
+            exps = [math.exp(v - peak) for v in row]
+            total = sum(exps)
+            for j, value in enumerate(exps):
+                out[base + j * stride] = value / total
+    assert rows >= 1
+    return out
+
+
+def layer_norm_expect(src: list[float], dims: list[int], axis: int, eps: float) -> list[float]:
+    """Population variance (divide by N), matching the operator's two-pass form."""
+    block = math.prod(dims[axis:])
+    outer = len(src) // block
+    out = [0.0] * len(src)
+    for o in range(outer):
+        chunk = src[o * block:(o + 1) * block]
+        mean = sum(chunk) / block
+        var = sum((v - mean) ** 2 for v in chunk) / block
+        inv = 1.0 / math.sqrt(var + eps)
+        for i, v in enumerate(chunk):
+            out[o * block + i] = (v - mean) * inv
+    return out
+
+
+def write(name: str, slot_specs, nodes, input_data: list[float], expect: list[float]) -> None:
+    folder = OUT / name
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "model.blob").write_bytes(blobfmt.build(slot_specs, nodes))
+    (folder / "input.bin").write_bytes(floats(input_data))
+    (folder / "expect_fp32.bin").write_bytes(floats(expect))
+    print(f"[k5] {name}: {len(input_data)} in, {len(expect)} out")
+
+
+def main() -> int:
+    # --- transpose: [2,3,4] with perm (0,2,1) -> [2,4,3] -------------------------------------
+    dims = [2, 3, 4]
+    perm = [0, 2, 1]
+    src = values(math.prod(dims))
+    out_dims, expect = transpose_expect(src, dims, perm)
+    write("transpose",
+          [("input", dims, b""), ("output", out_dims, b"")],
+          [{"op": "input", "out": "input"},
+           {"op": "transpose", "in": "input", "out": "output", "p": (len(dims), pack(perm, 3), 0, 0)}],
+          src, expect)
+
+    # --- concat: [1,2,3] ++ constant [2,2,3] along axis 0 -> [3,2,3] ---------------------------
+    dims_a, dims_b = [1, 2, 3], [2, 2, 3]
+    a = values(math.prod(dims_a))
+    b = [v + 1.5 for v in values(math.prod(dims_b))]
+    expect = concat_expect(a, b, dims_a, dims_b, 0)
+    write("concat",
+          [("input", dims_a, b""), ("second", dims_b, floats(b)), ("output", [3, 2, 3], b"")],
+          # The second operand is a **constant** slot: the executor takes one runtime input buffer,
+          # so a runtime-to-runtime concat is outside this vocabulary and the fixture says so by
+          # baking the right-hand side.
+          #
+          # 第二个操作数是**常量**槽：执行器只接一个运行期输入缓冲，所以"运行期与运行期"的拼接不在
+          # 这套词表里，夹具把右侧烘焙进去就是这条限制的书面形式。
+          [{"op": "input", "out": "input"},
+           {"op": "concat", "in": "input", "w": "second", "out": "output", "p": (0, 0, 0, 0)}],
+          a, expect)
+
+    # --- resize: [1,2,3] -> [1,4,3], nearest ---------------------------------------------------
+    dims = [1, 2, 3]
+    out_dims = [1, 4, 3]
+    src = values(math.prod(dims))
+    expect = resize_expect(src, dims, out_dims)
+    write("resize",
+          [("input", dims, b""), ("output", out_dims, b"")],
+          [{"op": "input", "out": "input"},
+           {"op": "resize", "in": "input", "out": "output", "p": (0, pack(out_dims, 8), 0, 0)}],
+          src, expect)
+
+    # --- softmax: [2,3] over the last axis ----------------------------------------------------
+    dims = [2, 3]
+    src = values(math.prod(dims))
+    expect = softmax_expect(src, dims, 1)
+    write("softmax",
+          [("input", dims, b""), ("output", dims, b"")],
+          [{"op": "input", "out": "input"},
+           {"op": "softmax", "in": "input", "out": "output", "p": (1, 0, 0, 0)}],
+          src, expect)
+
+    # --- layer_norm: [2,3] over the trailing axis, epsilon as float bits -----------------------
+    dims = [2, 3]
+    eps = 1e-5
+    src = values(math.prod(dims))
+    expect = layer_norm_expect(src, dims, 1, eps)
+    write("layer_norm",
+          [("input", dims, b""), ("output", dims, b"")],
+          [{"op": "input", "out": "input"},
+           {"op": "layer_norm", "in": "input", "out": "output",
+            "p": (1, struct.unpack("<I", struct.pack("<f", eps))[0], 0, 0)}],
+          src, expect)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

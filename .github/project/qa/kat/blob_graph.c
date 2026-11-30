@@ -34,6 +34,14 @@
 #define KAT_BLOB_OP_MUL 5U
 #define KAT_BLOB_OP_ADD 6U
 #define KAT_BLOB_OP_SLICE 7U
+#define KAT_BLOB_OP_TRANSPOSE 8U
+#define KAT_BLOB_OP_CONCAT 9U
+#define KAT_BLOB_OP_RESIZE 10U
+#define KAT_BLOB_OP_SOFTMAX 11U
+#define KAT_BLOB_OP_LAYER_NORM 12U
+/* Packing rules for the multi-value operands; the format states them, this mirrors them. */
+#define KAT_BLOB_PERM_OF(packed, axis) (((packed) >> (3U * (axis))) & 0x7U)
+#define KAT_BLOB_DIM_OF(packed, axis) (((packed) >> (8U * (axis))) & 0xFFU)
 /* `p[2]` in a slice node: end of that axis, spelled as "to the end". */
 #define KAT_BLOB_SLICE_TO_END 0xFFFFFFFFU
 
@@ -454,6 +462,99 @@ int kat_blob_run(const unsigned char *bytes, uint32_t byte_len, const float *inp
                 return KAT_BLOB_ERR_SHAPE;
             }
             status = infr_slice_f32(&in_t, &params, &out_t, workspace);
+        } else if (node->op == KAT_BLOB_OP_TRANSPOSE) {
+            /* `p[0]` rank, `p[1]` the permutation packed 3 bits per axis. */
+            infr_tensor in_t;
+            infr_transpose_params params;
+            uint32_t a;
+            if (!bind_slot(bytes, &slots[node->in_slot], arena, &in_t)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            memset(&params, 0, sizeof(params));
+            params.rank = node->p[0];
+            if (params.rank > 4U) {
+                return KAT_BLOB_ERR_SHAPE;
+            }
+            for (a = 0U; a < params.rank; ++a) {
+                params.perm[a] = KAT_BLOB_PERM_OF(node->p[1], a);
+            }
+            if (infr_transpose_output_shape(&in_t.shape, &params, &derived) != INFR_OK ||
+                !same_dims(out_slot, &derived)) {
+                return KAT_BLOB_ERR_SHAPE;
+            }
+            status = infr_transpose_f32(&in_t, &params, &out_t, workspace);
+        } else if (node->op == KAT_BLOB_OP_CONCAT) {
+            /* Two inputs (`in` and `w`) joined along `p[0]`. */
+            infr_tensor a_t;
+            infr_tensor b_t;
+            const infr_tensor *inputs[2];
+            infr_concat_params params;
+            if (!bind_slot(bytes, &slots[node->in_slot], arena, &a_t) ||
+                !bind_slot(bytes, &slots[node->w_slot], arena, &b_t)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            inputs[0] = &a_t;
+            inputs[1] = &b_t;
+            memset(&params, 0, sizeof(params));
+            params.axis = node->p[0];
+            params.input_count = 2U;
+            if (infr_concat_output_shape(inputs, &params, &derived) != INFR_OK ||
+                !same_dims(out_slot, &derived)) {
+                return KAT_BLOB_ERR_SHAPE;
+            }
+            status = infr_concat_f32(inputs, &params, &out_t, workspace);
+        } else if (node->op == KAT_BLOB_OP_RESIZE) {
+            /* `p[0]` mode (0 = nearest), `p[1]` the output extents packed 8 bits per axis. */
+            infr_tensor in_t;
+            infr_resize_params params;
+            int64_t extents[4];
+            uint32_t a;
+            if (!bind_slot(bytes, &slots[node->in_slot], arena, &in_t)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            memset(&params, 0, sizeof(params));
+            params.rank = in_t.shape.rank;
+            for (a = 0U; a < params.rank; ++a) {
+                extents[a] = (int64_t)KAT_BLOB_DIM_OF(node->p[1], a);
+            }
+            for (a = params.rank; a < 4U; ++a) {
+                extents[a] = 0;
+            }
+            for (a = 0U; a < params.rank; ++a) {
+                params.out_dims[a] = extents[a];
+            }
+            if (node->p[0] != 0U) {
+                /* The library implements nearest only, deliberately: bilinear is window arithmetic
+                 * that belongs to `conv2d`'s family, so a mode this vocabulary cannot mean is a
+                 * malformed node rather than a fallback.
+                 *
+                 * 本库只实现最近邻（双线性属于 `conv2d` 那套窗口算术），所以词表里表达不出的模式
+                 * 是坏节点，而不是一个可回退的选项。 */
+                return KAT_BLOB_ERR_SHAPE;
+            }
+            params.mode = INFR_RESIZE_NEAREST;
+            if (infr_resize_output_shape(&in_t.shape, &params, &derived) != INFR_OK ||
+                !same_dims(out_slot, &derived)) {
+                return KAT_BLOB_ERR_SHAPE;
+            }
+            status = infr_resize_f32(&in_t, &params, &out_t);
+        } else if (node->op == KAT_BLOB_OP_SOFTMAX) {
+            infr_tensor in_t;
+            infr_softmax_params params;
+            if (!bind_slot(bytes, &slots[node->in_slot], arena, &in_t)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            params.axis = node->p[0];
+            status = infr_softmax_f32(&in_t, &params, &out_t, workspace);
+        } else if (node->op == KAT_BLOB_OP_LAYER_NORM) {
+            infr_tensor in_t;
+            infr_layer_norm_params params;
+            if (!bind_slot(bytes, &slots[node->in_slot], arena, &in_t)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            params.axis = node->p[0];
+            memcpy(&params.epsilon, &node->p[1], sizeof(params.epsilon));
+            status = infr_layer_norm_f32(&in_t, NULL, NULL, &params, &out_t);
         } else if (node->op == KAT_BLOB_OP_MUL || node->op == KAT_BLOB_OP_ADD) {
             /* Binary node: `in_slot` and `w_slot` are the two operands (the field a
              * weightful node uses for its filter), `b_slot` stays empty. */

@@ -87,7 +87,21 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # **单轴** slice：`p = (轴, 起点, 终点, 步长)`，`end = 0xFFFFFFFF` 表示"到该轴末尾"，
       # `step = 0` 表示 1。算子本身支持多条轴；节点词表刻意只带单轴，因为一个节点只有四个参数，
       # 而多轴形式需要四个数组。把子集说出来，好过让参数悄悄超出它的含义。
-      "slice": 7}
+      "slice": 7,
+      # The layout and reduction families. All four parameters are u32, so the multi-value operands
+      # are packed and the packing is written down here rather than guessed at each site:
+      #   transpose  p = (rank, perm packed as four 3-bit fields, 0, 0)
+      #   concat     p = (axis, 0, 0, 0); the two inputs are `in` and `w`
+      #   resize     p = (mode, out dims packed as four 8-bit fields, 0, 0)
+      #   softmax    p = (axis, 0, 0, 0)
+      #   layernorm  p = (first normalised axis, epsilon as float bits, 0, 0)
+      # A packing constraint is a real limit and it is stated: a permutation needs 3 bits per axis
+      # (rank <= 4), and a resized extent needs 8 bits (<= 255 per axis).
+      #
+      # 布局族与归约族。四个参数都是 u32，所以多值操作数要打包，而打包规则写在这里而不是让每个
+      # 站点自己猜：transpose 3 位/轴（秩 ≤ 4），resize 8 位/轴（每轴 ≤ 255）。打包带来的限制
+      # 是真实存在的，因此写出来。
+      "transpose": 8, "concat": 9, "resize": 10, "softmax": 11, "layer_norm": 12}
 ACT = {"none": 0, "relu": 1, "relu_n1_to_1": 2, "relu6": 3, "tanh": 4, "sign_bit": 5,
        "hard_swish": 6, "hard_sigmoid": 7}
 
