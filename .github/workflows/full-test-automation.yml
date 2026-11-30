@@ -217,9 +217,16 @@ jobs:
       # The declaration, not the code: which prefixes only one platform can instrument comes from
       # metadata.json, so the comparison below stays data-driven instead of being relaxed.
       - name: Check out the declaration
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
+          # A single *file* needs cone mode off: in cone mode `git sparse-checkout set metadata.json`
+          # fails with "'metadata.json' is not a directory", and the step -- and with it the whole
+          # reconcile job -- would never reach the comparison.
+          #
+          # 单个**文件**必须关掉 cone 模式：cone 模式下 `git sparse-checkout set metadata.json` 会
+          # 报 "'metadata.json' 不是目录"，这一步连同整个 reconcile 作业都到不了比较那一步。
           sparse-checkout: metadata.json
+          sparse-checkout-cone-mode: false
 
       - name: Download every leg's coverage report
         uses: actions/download-artifact@v8

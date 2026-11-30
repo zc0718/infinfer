@@ -524,22 +524,15 @@ Before finishing, the agent MUST verify:
   [ ] If pybind11 enabled: api/python_bindings.cpp binds all public APIs.
   [ ] The whole project builds: conan create . -s build_type=Debug --build=missing
 
-================================================================================
-END OF PROMPT — paste this into Copilot agent with all [FILL] sections completed
-================================================================================
-
 [DEPENDENCIES: TWO SOURCES]
   remote -- the normal case: a package a Conan remote carries is declared once, by version, in
             conandata.yml.
-  local  -- a package no remote carries keeps its CCI-SHAPED RECIPE in the tree, under
-            .github/project/local-packages/<name>/{config.yml, all/conandata.yml, all/conanfile.py,
-            all/test_package/}, and is described in .github/project/package-sources.json.
-            `python3 .github/project/package_sources.py` (no arguments) exports and builds it for
-            the configuration that asks for it.
+  local  -- a package no remote carries keeps a CCI-shaped recipe in the tree, under a directory
+            the project names, and is declared in the same dependency table with `source: local`
+            plus the script that exports and builds it for the configuration that asks for it.
             A recipe, not a built artifact: it builds from source per platform, so Linux, macOS,
             Windows and every cross profile get a package for their own configuration, and no
-            binary is bound to the machine that committed it. conandata.yml does carry the
-            upstream URL and sha256 -- the same thing CCI commits.
+            binary is bound to the machine that committed it.
 
 [CONDITIONAL DEPENDENCIES]
   A dependency that exists only while a switch is on is ONE entry in
@@ -550,3 +543,7 @@ END OF PROMPT — paste this into Copilot agent with all [FILL] sections complet
   conanfile.py, test_package/conanfile.py, CMakeLists.txt and the schema read that one table with
   one rule; nobody edits a build file to add an option. Precedence: a Conan `-o <option>=...` run
   overrides the file's `default`, because it is a per-run choice.
+
+================================================================================
+END OF PROMPT — paste this into Copilot agent with all [FILL] sections completed
+================================================================================

@@ -173,6 +173,37 @@ def check(root, data_path=None):
                     f"deps: metadata declares 'optional/{key}' with no entry in deps.json"
                 )
 
+        # D9 -- one package, one table. The schema can say this in a `description` but cannot
+        # check it (JSON Schema has no "this key is absent from that sibling object"), so the rule
+        # lives here, where it is executable. A package declared twice would be required
+        # unconditionally *and* be switchable, and turning the switch off would leave the
+        # unconditional half behind -- which is exactly the "half off" state the single table
+        # exists to prevent.
+        #
+        # 一个包只属于一张表。schema 能把这句话写进 `description`，却查不了它（JSON Schema 没有
+        # "这个键不出现在那个兄弟对象里"的表达），所以规则落在这里，因为这里能执行。一个包被声明
+        # 两次，就会既无条件需要、又受开关控制，关掉开关会留下无条件的那一半——正是"单表"要消灭
+        # 的半关状态。
+        _both = sorted(set(buckets) and {k for keys in buckets.values() for k in keys}
+                       & set(optional))
+        for _key in _both:
+            problems.append(
+                f"deps: 'metadata.json' declares '{_key}' in both 'dependencies' and "
+                "'optional_dependencies' -- keep one, and let the option own it"
+            )
+        _option_owner = {}
+        for _key, _spec in optional.items():
+            _option = str(((_spec or {}).get("option") or {}).get("name") or "")
+            if not _option:
+                problems.append(f"deps: optional_dependencies.{_key} names no option")
+                continue
+            if _option in _option_owner:
+                problems.append(
+                    f"deps: optional_dependencies.{_key} and .{_option_owner[_option]} both name "
+                    f"their option '{_option}' -- one switch would own two dependencies"
+                )
+            _option_owner[_option] = _key
+
     for entry in entries:
         name = entry.get("conan", "<no name>")
 
@@ -485,6 +516,59 @@ def selftest():
             failures += 1
             print(f"[deps:selftest] FAIL D4 expected a clean run, got {problems}")
 
+        # D9 -- one package, one table. The fixture declares the same package in both, which is
+        # the only way to reach the rule: the schema accepts it, and that is the reviewer's point
+        # (a schema can describe a rule it cannot check).
+        #
+        # D9——一个包只属于一张表。夹具把同一个包放进两张表，这是唯一能触达这条规则的写法：
+        # schema 会接受它，而那正是评审者的要点（schema 能描述一条它查不了的规则）。
+        def _one_conditional(also_common):
+            dependency_table = {"ZLIB": ["ZLIB::ZLIB"]} if also_common else {}
+            (root / "metadata.json").write_text(
+                json.dumps({
+                    "license": "Apache-2.0",
+                    "dependencies": {"common": dependency_table} if dependency_table else {},
+                    "optional_dependencies": {
+                        "ZLIB": {"option": {"name": "with_zlib", "default": "off", "defines": {}},
+                                 "targets": ["ZLIB::ZLIB"]},
+                    },
+                    "baremetal_white_list": ["ZLIB"],
+                }), encoding="utf-8"
+            )
+            entries = [conditional(metadata_key="ZLIB", conan="zlib",
+                                   targets=["ZLIB::ZLIB"], option="with_zlib")]
+            if also_common:
+                entries.insert(0, entry())
+            return run(entries)
+
+        problems = _one_conditional(also_common=True)
+        if any("declares 'ZLIB' in both" in p for p in problems):
+            print("[deps:selftest] PASS D9 a package in both tables is red")
+        else:
+            failures += 1
+            print(f"[deps:selftest] FAIL D9 expected the both-tables report, got {problems}")
+
+        problems = _one_conditional(also_common=False)
+        if not problems:
+            print("[deps:selftest] PASS D9 a package in one table is green (positive twin)")
+        else:
+            failures += 1
+            print(f"[deps:selftest] FAIL D9 expected a clean run, got {problems}")
+
+        # Hand the fixture tree back the way the next cases expect to find it: a rule can only be
+        # judged by the fixture that is about *it*, so the previous case must not leave state
+        # behind. (It did: the digests fixture then failed with this one's message.)
+        #
+        # 把夹具树恢复成后面用例期望的样子：一条规则只能由"关于它自己"的夹具判定，所以上一个用例
+        # 不许留下状态。（它留下了：配方摘要那条用例随后报的是这里的消息。）
+        (root / "metadata.json").write_text(
+            json.dumps({
+                "license": "Apache-2.0",
+                "dependencies": {"common": {"ZLIB": ["ZLIB::ZLIB"]}},
+                "baremetal_white_list": ["ZLIB"],
+            }), encoding="utf-8"
+        )
+
         problems = run([entry(redistributed=False, attribution="zlib (C) Jean-loup Gailly")])
         if any("while the entry says it is not redistributed" in p for p in problems):
             print("[deps:selftest] PASS D4 an attribution without redistribution is red")
@@ -518,7 +602,7 @@ def selftest():
             print("[deps:selftest] PASS D5 an unused dependency with a reason is green")
         else:
             failures += 1
-            print(f"[deps:selftest] FAIL D5 expected a clean run, got {problems}")
+            print(f"[deps:selftest] FAIL D8 expected a clean run, got {problems}")
 
         problems = run([entry(baremetal_ok=False)])
         if any("baremetal_white_list names" in p for p in problems):
@@ -572,7 +656,7 @@ def main():
             print(f"[deps] {problem}", file=sys.stderr)
         print(f"[deps] FAIL ({len(problems)} problem(s))", file=sys.stderr)
         return 1
-    print(f"[deps] OK ({len(reported)} check(s): the four declarations agree)")
+    print(f"[deps] OK ({len(reported)} check(s): the declared rules agree)")
     for line in reported:
         print(f"[deps]   {line}")
     return 0

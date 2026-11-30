@@ -35,6 +35,7 @@ import argparse
 import fnmatch
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -95,6 +96,76 @@ def load_manifest():
     return json.loads(MANIFEST.read_text(encoding="utf-8"))
 
 
+def undo_patch(local, patch_rel):
+    """Copy a patch's own files out of `local`, reverse the patch, return the scratch tree.
+
+    把某个 patch 自己列出的文件从 `local` 复制出来、反打该 patch，返回临时树。
+    """
+    patch_file = Path(local) / patch_rel
+    if not patch_file.is_file():
+        return None, f"G6 {patch_rel}: the tolerated entries name a patch that is not in the tree"
+    rels = re.findall(r"^--- a/(.+)$", patch_file.read_text(encoding="utf-8"), re.M)
+    if not rels:
+        return None, f"G6 {patch_rel}: the patch carries no file sections"
+    work = Path(tempfile.mkdtemp(prefix="scaffold-undo-"))
+    for rel in rels:
+        src = Path(local) / rel
+        if not src.is_file():
+            return None, f"G6 {rel}: named by {patch_rel} but missing locally"
+        (work / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, work / rel)
+    done = subprocess.run(
+        ["patch", "-R", "-p1", "--no-backup-if-mismatch", "-i", str(patch_file)],
+        cwd=work,
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode != 0:
+        return None, (
+            f"G6 {patch_rel}: the patch does not apply to this tree in reverse: "
+            + (done.stdout + done.stderr).strip().splitlines()[-1][:200]
+        )
+    return work, None
+
+
+def patch_covers_delta(local, upstream, tolerated):
+    """G6 -- undoing a file's patch has to land exactly on the upstream bytes.
+
+    G1 only asks "is it different, and is the difference allowed". A tolerated file can therefore
+    carry any extra change and every other rule stays green -- measured on the real tree: a 17-line
+    change to the root recipe sat there while G1-G5 all passed, because nothing compared the patch
+    against the delta it is supposed to describe.
+
+    G1 只问"是否不同、不同是否被允许"。于是被容忍的文件可以多带任何改动而其余规则仍绿——
+    在真树上量到过：根配方里 17 行改动悬着，G1-G5 全绿，因为没有规则把 patch 与它本该描述
+    的差异对起来。
+    """
+    problems = []
+    trees = {}
+    for rel, entry in sorted(tolerated.items()):
+        patch_rel = str(entry.get("patch", "")).strip()
+        if not patch_rel:
+            continue
+        if patch_rel not in trees:
+            trees[patch_rel] = undo_patch(local, patch_rel)
+        tree, error = trees[patch_rel]
+        if error:
+            problems.append(error)
+            continue
+        if not (tree / rel).is_file():
+            continue
+        after = (tree / rel).read_bytes()
+        before = (Path(upstream) / rel).read_bytes()
+        if after != before:
+            problems.append(
+                f"G6 {rel}: undoing {patch_rel} does not reproduce upstream -- "
+                f"{len(after.splitlines())} line(s) against {len(before.splitlines())}, so part of "
+                "this file is in the tree but in no patch and a clean clone would build something "
+                "else"
+            )
+    return problems
+
+
 def audit(local, upstream, manifest):
     """Apply G1-G4 to one (local, upstream) pair and return problem strings."""
     problems = []
@@ -131,6 +202,9 @@ def audit(local, upstream, manifest):
     budget = manifest.get("tolerance_budget")
     if isinstance(budget, int) and len(tolerated) > budget:
         problems.append(f"G4 tolerated grew to {len(tolerated)} > budget {budget}")
+
+    # G6 -- the patch has to account for the whole delta, not just an allowed one.
+    problems.extend(patch_covers_delta(local, upstream, tolerated))
 
     # G5 -- the template's own prose, pinned by hash. This runs against the local tree only: the
     # upstream copy is fetched for G1-G3, but these two files are not on the template surface the
@@ -249,6 +323,27 @@ def selftest():
         None,
     ))
 
+    # G6's fixture needs a patch file of its own: the local file is tolerated, and the patch
+    # describes only part of the change. Nothing else in this gate looks at that relationship.
+    def _g6_partial(up, lo):
+        (lo / "a.txt").write_text("alpha\nshown\nhidden\n", encoding="utf-8")
+        (lo / "p.patch").write_text(
+            "--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,2 @@\n alpha\n+shown\n", encoding="utf-8"
+        )
+
+    def _g6_complete(up, lo):
+        (lo / "a.txt").write_text("alpha\nshown\n", encoding="utf-8")
+        (lo / "p.patch").write_text(
+            "--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,2 @@\n alpha\n+shown\n", encoding="utf-8"
+        )
+
+    cases.append((
+        "G6 a change that no patch describes is red",
+        _g6_partial,
+        "G6 a.txt: undoing p.patch does not reproduce upstream",
+    ))
+    cases.append(("G6 a fully described change is green", _g6_complete, None))
+
     failures = 0
     for index, (name, mutate, expected) in enumerate(cases):
         up, lo, manifest = build(mutate)
@@ -267,6 +362,10 @@ def selftest():
                     "why": "fixture",
                 }
             }
+        if index >= 7:  # the two G6 fixtures: tolerate a.txt and name their own patch
+            manifest["tolerated"] = [
+                {"path": "a.txt", "why": "fixture", "exit": "fixture", "patch": "p.patch"}
+            ]
         problems = audit(lo, up, manifest)
         joined = "\n".join(problems)
         if expected is None:

@@ -115,12 +115,6 @@
       "patch": ".github/project/patches/scaffold-forks.patch"
     },
     {
-      "path": "CMakeLists.txt",
-      "why": "the same generic point on the build side: `COMPILE_DEFINES` arrives from the Conan toolchain and is applied to the C target, so an option reaches the compiler without CMake learning any option's name",
-      "exit": "drop this entry together with the conanfile.py one, when upstream ships the hook",
-      "patch": ".github/project/patches/scaffold-forks.patch"
-    },
-    {
       "path": ".github/misc/metadata.schema.json",
       "patch": ".github/project/patches/scaffold-forks.patch",
       "why": "the schema has additionalProperties:false, so the injection point needs its contract declared there: what an `optional_dependencies` entry may contain (option name/default/defines, targets, source). Without this the mechanism would be undocumented and metadata.json would fail validation.",

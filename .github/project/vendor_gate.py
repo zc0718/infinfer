@@ -88,7 +88,12 @@ def symbols(obj):
 
 def check_off(source, workdir):
     """V1: with no define, the object must carry none of the backend's symbols."""
-    obj, error = compile_object(source, workdir)
+    # Compiled the way the build compiles it: the backend may include public headers, and a gate
+    # that only passes because a file happens to avoid them would stop mirroring the build.
+    #
+    # 按构建的方式编译：后端可以 include 公共头，而一个"因为文件恰好没用到公共头才通过"的门禁
+    # 已经不再镜像构建了。
+    obj, error = compile_object(source, workdir, include_dirs=(ROOT / "include",))
     if error:
         return [error]
     found, error = symbols(obj)
@@ -109,7 +114,8 @@ def check_on(source, workdir):
     stub = pathlib.Path(workdir) / "stub"
     stub.mkdir(parents=True, exist_ok=True)
     (stub / "arm_nnfunctions.h").write_text(STUB_HEADER)
-    obj, error = compile_object(source, workdir, defines=("INFR_WITH_CMSIS_NN",), include_dirs=(stub,))
+    obj, error = compile_object(source, workdir, defines=("INFR_WITH_CMSIS_NN",),
+                                include_dirs=(stub, ROOT / "include"))
     if error:
         return [error]
     found, error = symbols(obj)
