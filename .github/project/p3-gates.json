@@ -25,7 +25,8 @@
     "gaps",
     "ci-policy",
     "evidence",
-    "optional-pin"
+    "optional-pin",
+    "bare-consumer"
   ],
   "entries": [
     {
@@ -265,6 +266,13 @@
       "status": "covered",
       "by": "pid_pin_gate.py:P1",
       "what": "a dependency's own configuration must reach our package id: flipping the optional dependency's switch has to mint a new id, otherwise a rebuilt dependency keeps serving the old binary. Behavioural on purpose -- a code-reading check passes the broken `str(Requirement)` shape that silently never matches"
+    },
+    {
+      "id": "bare-consumer",
+      "from": "plan",
+      "status": "covered",
+      "by": "bare_consumer_gate.py:B1",
+      "what": "a downstream project that does not use Conan must be able to include the headers and link the archive: the gate compiles one C and one C++ consumer with plain `cc`/`c++`, `-I`/`-L`, and runs them. Everything else here builds through `conan create`, so this is the only place that path is exercised -- and a package built with `--coverage` is skipped rather than reported as a failure of the library"
     }
   ]
 }

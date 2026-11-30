@@ -28,7 +28,7 @@ if ! python3 -c "import yaml" >/dev/null 2>&1; then
 fi
 
 status=0
-GATES="sources.py pid_pin_gate.py docannot_gate.py census_gate.py registry_gate.py isa_gate.py apicontract_gate.py rootlayout_gate.py scope_gate.py toolchain_gate.py initform_gate.py sanitize_gate.py header_dialect_gate.py coverage_gate.py procdocs_gate.py claim_gate.py gaps_gate.py deps_gate.py docvoice_gate.py scaffold_gate.py ci_policy_gate.py compliance_gate.py p3_gate.py vendor_gate.py"
+GATES="sources.py pid_pin_gate.py docannot_gate.py census_gate.py registry_gate.py isa_gate.py apicontract_gate.py rootlayout_gate.py scope_gate.py toolchain_gate.py initform_gate.py sanitize_gate.py header_dialect_gate.py coverage_gate.py procdocs_gate.py claim_gate.py gaps_gate.py deps_gate.py docvoice_gate.py scaffold_gate.py ci_policy_gate.py compliance_gate.py p3_gate.py vendor_gate.py bare_consumer_gate.py"
 for gate in ${GATES}; do
     echo "--- .github/project/${gate}"
     python3 ".github/project/${gate}" || status=1
@@ -49,7 +49,12 @@ done
 # The generated documentation surface is a contract: it is the requirement intake, so a page that
 # has drifted from the matrix is a wrong answer, not a stale file.
 # 生成出来的文档面是一份契约：它就是需求入口，所以与矩阵脱节的那一页是**错误答案**，不是过期文件。
+# Both are checked for drift, and both must be able to fail the run -- a page that cannot fail the
+# build is a page nobody re-generates.
+#
+# 两页都查漂移，而且都必须能让整轮失败——一页不能弄红构建的页面，就是没人会重新生成的那一页。
 python3 docs/capability_surface.py --check || status=1
+python3 docs/performance_surface.py --check || status=1
 
 if [ "${status}" -ne 0 ]; then
     echo "::error::one or more project-owned gates failed"
