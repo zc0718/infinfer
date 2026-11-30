@@ -61,7 +61,6 @@ TEST_F(GradRelu, MatchesCentralDifference) {
   const float z[] = {-2.5F, -1.0F, -0.25F, 0.25F, 0.8F, 3.0F};
   const float dy[] = {0.5F, -1.5F, 2.25F, -3.0F, 0.125F, 7.0F};
   constexpr uint32_t n = static_cast<uint32_t>(sizeof(z) / sizeof(z[0]));
-  constexpr float h = 1e-3F;
 
   std::vector<float> dz(n, 0.0F);
   const void *in[2] = {z, dy};
@@ -70,7 +69,7 @@ TEST_F(GradRelu, MatchesCentralDifference) {
 
   for (uint32_t i = 0; i < n; ++i) {
     const float reference =
-        dy[i] * grad_fd::central_difference(fwd->fn, z[i], h);
+        dy[i] * grad_fd::central_difference(fwd->fn, z[i], grad_fd::step_for(z[i]));
     EXPECT_LT(grad_fd::relative_error(dz[i], reference), grad_fd::kTolerance)
         << "z[" << i << "] = " << z[i] << ": analytic " << dz[i]
         << " vs central difference " << reference;
@@ -95,7 +94,7 @@ TEST_F(GradRelu, MatchesCentralDifference) {
   ASSERT_EQ(INFR_OK, rev->fn(in_zero, out_zero, 1, nullptr));
   EXPECT_FLOAT_EQ(0.0F, dz_at_zero)
       << "the subgradient at 0 is 0, matching the forward's output";
-  EXPECT_FLOAT_EQ(0.5F, grad_fd::central_difference(fwd->fn, 0.0F, h))
+  EXPECT_FLOAT_EQ(0.5F, grad_fd::central_difference(fwd->fn, 0.0F, grad_fd::step_for(0.0F)))
       << "a central difference at 0 reports 0.5, which is a different "
          "convention -- if this "
          "changes, the exclusion in (2) needs re-deriving rather than deleting";

@@ -52,6 +52,30 @@ inline float relative_error(float analytic, float reference) {
 }
 
 /**
+ * The step to use at `x`: `1e-3` scaled by `|x|`, with a floor of `1`.
+ *
+ * `|x|` 处要用的步长：`1e-3` 乘以 `|x|`，下限为 `1`。
+ *
+ * Why not a fixed `1e-3`: a central difference of an exactly linear function is still corrupted by
+ * float cancellation, and **how much** depends on the size of the value rather than on the reverse
+ * body. Measured: `scale` at `x = 3`, factor `2.5` gives `f = 7.5`; with `h = 1e-3` the two samples
+ * differ by `0.005` while each carries an ulp of `4.8e-7`, so the measured derivative came back as
+ * `7.4987` -- a relative error of `1.7e-4`, over the tolerance, from a body that is exactly right.
+ * Scaling the step with `|x|` keeps the difference well above the rounding floor. The alternative
+ * (raising the tolerance) would have hidden a real error the same way.
+ *
+ * 为什么不用固定的 `1e-3`：**精确线性**函数的中心差分照样会被浮点相消污染，而污染多大取决于数值
+ * 的大小、不取决于反向体。实测：`scale` 在 `x = 3`、因子 `2.5` 时 `f = 7.5`；`h = 1e-3` 下两个
+ * 采样只差 `0.005`，而每个采样自身的 ulp 是 `4.8e-7`，于是量到的导数是 `7.4987`——相对误差
+ * `1.7e-4`，超过容差，而那个反向体完全正确。让步长随 `|x|` 走，差值就远高于舍入底噪。另一条路
+ * （放宽容差）会以同样的方式掩盖真正的错误。
+ */
+inline float step_for(float x) {
+    const float magnitude = std::fabs(x) > 1.0F ? std::fabs(x) : 1.0F;
+    return 1e-3F * magnitude;
+}
+
+/**
  * `f(x + h) - f(x - h)` over `2h`, with `f` run through the registry by name.
  *
  * `f(x + h) - f(x - h)` 除以 `2h`；`f` 按名字从注册表取出并运行。

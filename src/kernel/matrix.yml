@@ -178,7 +178,8 @@ kernels:
     onnx: [{op: Add}]
     dtype_quant: [[fp32, none]]
     tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: na, rvv: done, vendor: done }
-    grad: todo
+    grad: done
+    grad_tests: [GradAdd/MatchesCentralDifference]
   mul:
     tflite: [MUL]
     onnx: [{op: Mul, where: "both operands are tensors of the same shape"}]
@@ -279,7 +280,8 @@ kernels:
     onnx: []
     dtype_quant: [[fp32, none]]
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
-    grad: todo
+    grad: done
+    grad_tests: [GradShift/MatchesCentralDifference]
   # The third primitive, and the one layer normalisation needs to be numerically safe: `rsqrt(0)`
   # is +inf, so the operator adds epsilon first. Scalar-only for the same reason as `exp` -- the
   # body is a libm call, and a vector body would carry its own approximation contract (ADR-007).
@@ -365,7 +367,8 @@ kernels:
     onnx: [{op: Mul, where: "one operand is a scalar"}]
     dtype_quant: [[fp32, none]]
     tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: na, rvv: done }
-    grad: todo
+    grad: done
+    grad_tests: [GradScale/MatchesCentralDifference]
   max:
     tflite: [REDUCE_MAX]
     onnx: [{op: ReduceMax}]

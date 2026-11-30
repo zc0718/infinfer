@@ -34,7 +34,6 @@ namespace {
 const float kZ[] = {-1.5F, -0.5F, 0.25F, 1.0F};
 const float kDy[] = {0.5F, -1.25F, 2.0F, -3.5F};
 constexpr uint32_t kN = static_cast<uint32_t>(sizeof(kZ) / sizeof(kZ[0]));
-constexpr float kH = 1e-3F;
 
 // Runs `forward` over `kZ`, then `reverse` over `(y, dy)`, then compares element by element against
 // `dy * central_difference(forward, z)`.
@@ -57,7 +56,7 @@ void expect_matches_difference(const infr_kernel_desc *forward, const infr_kerne
     ASSERT_EQ(INFR_OK, reverse->fn(in_rev, out_dz, kN, nullptr));
 
     for (uint32_t i = 0; i < kN; ++i) {
-        const float reference = kDy[i] * grad_fd::central_difference(forward->fn, kZ[i], kH);
+        const float reference = kDy[i] * grad_fd::central_difference(forward->fn, kZ[i], grad_fd::step_for(kZ[i]));
         EXPECT_LT(grad_fd::relative_error(dz[i], reference), grad_fd::kTolerance)
             << label << " at z[" << i << "] = " << kZ[i] << ": analytic " << dz[i]
             << " vs central difference " << reference;
@@ -110,7 +109,7 @@ TEST_F(GradRsqrt, MatchesCentralDifference) {
     ASSERT_EQ(INFR_OK, rev->fn(in_rev, out_dz, n, nullptr));
 
     for (uint32_t i = 0; i < n; ++i) {
-        const float reference = dy[i] * grad_fd::central_difference(fwd->fn, x[i], kH);
+        const float reference = dy[i] * grad_fd::central_difference(fwd->fn, x[i], grad_fd::step_for(x[i]));
         EXPECT_LT(grad_fd::relative_error(dz[i], reference), grad_fd::kTolerance)
             << "rsqrt at x[" << i << "] = " << x[i] << ": analytic " << dz[i]
             << " vs central difference " << reference;
@@ -141,8 +140,9 @@ TEST_F(GradMul, MatchesCentralDifference) {
 
     for (uint32_t i = 0; i < n; ++i) {
         // Central difference with respect to `u`, holding `v` fixed.
-        const float up = u[i] + kH;
-        const float um = u[i] - kH;
+        const float hu = grad_fd::step_for(u[i]);
+        const float up = u[i] + hu;
+        const float um = u[i] - hu;
         float y_up = 0.0F;
         float y_um = 0.0F;
         const void *in_up[2] = {&up, &v[i]};
@@ -151,7 +151,7 @@ TEST_F(GradMul, MatchesCentralDifference) {
         void *out_um[1] = {&y_um};
         ASSERT_EQ(INFR_OK, fwd->fn(in_up, out_up, 1, nullptr));
         ASSERT_EQ(INFR_OK, fwd->fn(in_um, out_um, 1, nullptr));
-        const float reference = dy[i] * (y_up - y_um) / (2.0F * kH);
+        const float reference = dy[i] * (y_up - y_um) / (2.0F * hu);
         EXPECT_LT(grad_fd::relative_error(dz[i], reference), grad_fd::kTolerance)
             << "mul at u[" << i << "] = " << u[i] << ", v = " << v[i] << ": analytic " << dz[i]
             << " vs central difference " << reference;
