@@ -433,7 +433,7 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 6 · ``todo`` 15 · ``no-grad`` 14
+**Now**: ``done`` 9 · ``todo`` 12 · ``no-grad`` 14
 (24 kernels + 11 composed operators).
 
 .. list-table::
@@ -446,8 +446,8 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
 
    * - ``add``
    * - kernel
-   * - todo
-   * - —
+   * - done
+   * - ``GradAdd/MatchesCentralDifference``
    * - ``copy``
    * - kernel
    * - no-grad
@@ -514,12 +514,12 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - this is itself a reverse body: a second derivative is out of scope, and writing `todo` here would put one on a work list nobody intends to build
    * - ``scale``
    * - kernel
-   * - todo
-   * - —
+   * - done
+   * - ``GradScale/MatchesCentralDifference``
    * - ``shift``
    * - kernel
-   * - todo
-   * - —
+   * - done
+   * - ``GradShift/MatchesCentralDifference``
    * - ``sigmoid``
    * - kernel
    * - done
