@@ -1,6 +1,6 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=e5218fda…`, which answers **three**
+> **Revision.** This document describes the patch as of `md5=26bccdde…`, which answers **three**
 > rounds of upstream review. Round 1 (`1e90f704…`): 14 findings accepted and fixed, one accepted
 > and made stronger. Round 2 (`c08d3d75…`): one P0 regression in our own fix (the package id pin
 > silently stopped matching), one argument of ours that was simply **wrong** (we claimed CMake
@@ -125,6 +125,21 @@
 #### (b) 覆盖率收集循环改用 `_slot_name()`
 
 即 (a) 的落地点，两行变四行。
+
+#### (c) 测试包不再从 `conandata.yml` 重复要求可选依赖
+
+`requirements()` 里那个 `for req in conandata["requirements"]` 循环把 **根** `conandata.yml` 的每一条
+都加进测试包的图，其中就包括 `cmsis-nn/8.0.0`——一个默认开关为 `off` 的可选后端。于是**默认腿**
+也需要一个它根本不用的包：缓存里没有那份额外配方的机器，`conan create` 在**依赖解析**阶段就失败，
+连普通构建都做不了。这与上一节是同一条原则（一条需求只要一个主人），只是位置从链接行挪到了需求
+列表。
+
+- **为什么现在才发现**：自 2026-11-27 起 CI 的 Build 作业从未真正执行过（Project Gates 先红），
+  而本地缓存里恰好一直有那份额外配方。2026-11-30 推送后 Build **第一次**跑起来，红在这条上。
+- **本地复现**：`conan remove "cmsis-nn/*" --confirm` 之后 `conan create` 复现同一条
+  `cmsis-nn/8.0.0 ... not resolved`。
+- **验证**：清空后默认腿 `conan create -c user.het:run_tests=False` **通过**（此时 `cmsis-nn` 配方数
+  为 0）；用 `package_sources.py` 放回本地配方后，开的那腿 **211/211**。
 
 #### 曾经有过、现在**删掉**的第三处：可选依赖的链接行
 

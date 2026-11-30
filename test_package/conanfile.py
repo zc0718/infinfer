@@ -122,7 +122,21 @@ class PackageTestConan(ConanFile):
         # `-o` 在运行期做的事：`default: on` + `-o ...=False` 时这份清单会留住一个被测包已经
         # 丢掉的需求，而 `source: local` 时那会在依赖解析阶段失败。一条需求一个主人，才不会漂。
         self.requires(self.tested_reference_str)
+        # An **optional** backend is owned by the tested package's switch: it is in the graph exactly
+        # when `-o ...=True`, and `package_info` propagates it. Requiring it here as well, from
+        # `conandata.yml`, made the *default* leg need a package it does not use -- so a machine
+        # whose cache had never seen the local recipe could not build this repository at all. Found
+        # by the first CI run that ever reached the build job (2026-11-30), reproduced locally with
+        # `conan remove "cmsis-nn/*"`.
+        #
+        # 可选后端归被测包的那个开关所有：`-o ...=True` 时它才在图中，并由 `package_info` 传播下来。
+        # 在这里再从 `conandata.yml` 要求一遍，等于让**默认**腿依赖一个它用不到的包——于是缓存里
+        # 从没见过那份额外配方的机器根本建不起这个仓库。由 2026-11-30 第一次真正跑到 build 作业的
+        # CI 发现，本地用 `conan remove "cmsis-nn/*"` 复现。
+        _optional = set((self.metadata.get("optional_dependencies") or {}).keys())
         for req in self.conandata.get("requirements", []):
+            if req.split("/")[0] in _optional:
+                continue
             self.requires(req)
 
     def _tests_enabled(self):
