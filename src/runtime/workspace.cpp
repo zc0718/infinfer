@@ -2,6 +2,8 @@
 #include <infinfer/runtime/workspace.h>
 // Conan::ImportEnd
 
+#include "arena_internal.hpp"
+
 /*!
  * @ingroup group_runtime
  * @file
@@ -45,33 +47,8 @@ infr_status infr_workspace_alloc(infr_workspace* ws, size_t size_bytes, size_t a
     if (ws == nullptr || out == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (alignment == 0U || (alignment & (alignment - 1U)) != 0U) {
-        return INFR_ERR_INVALID_ARGUMENT;
-    }
-    if (ws->base == nullptr) {
-        /* An empty workspace can only satisfy a zero-byte request. */
-        if (size_bytes == 0U) {
-            *out = nullptr;
-            return INFR_OK;
-        }
-        return INFR_ERR_BUFFER_TOO_SMALL;
-    }
-
-    const auto base = reinterpret_cast<uintptr_t>(ws->base);
-    const uintptr_t current = base + ws->used_bytes;
-    const uintptr_t aligned = (current + alignment - 1U) & ~static_cast<uintptr_t>(alignment - 1U);
-    const size_t padding = static_cast<size_t>(aligned - current);
-    if (padding > ws->capacity_bytes - ws->used_bytes) {
-        return INFR_ERR_BUFFER_TOO_SMALL;
-    }
-    const size_t consumed = ws->used_bytes + padding;
-    if (size_bytes > ws->capacity_bytes - consumed) {
-        return INFR_ERR_BUFFER_TOO_SMALL;
-    }
-    /* Pointer arithmetic from the original pointer: no integer-to-pointer cast. */
-    *out = ws->base + consumed;
-    ws->used_bytes = consumed + size_bytes;
-    return INFR_OK;
+    /* The arithmetic is shared with the other two legs; see `arena_internal.hpp` for why. */
+    return infr_detail::bump_alloc(ws->base, ws->capacity_bytes, &ws->used_bytes, size_bytes, alignment, out);
 }
 
 /**
