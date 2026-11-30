@@ -103,8 +103,9 @@ def _pragma_in_import(x: list[str]) -> tuple[bool, int]:
 # A conditional dependency is declared as data, one entry per package in
 # `metadata.json:optional_dependencies`: the option that owns it (name, the state a fresh checkout
 # starts in, the markers the C sources see), the CMake targets to link, and where its recipe comes
-# from. One entry therefore answers both "when" and "what", and the recipe, its test package and
-# CMake read it with the same rule -- no consumer matches a name across two tables.
+# from. One entry therefore answers both "when" and "what", and the recipe is its **only** reader:
+# the test package and the build files see the *effect* (a requirement, a CMake target, a macro)
+# and never the table, so no second place can match a name against it and drift.
 _OPTIONAL_DEPS = _metadata.get('optional_dependencies') or {}
 
 
@@ -263,12 +264,19 @@ class PackageRecipe(ConanFile):
         #
         # 一个包只属于一张表。schema 能描述却查不了它（JSON Schema 没有「这个键不出现在那个兄弟对象
         # 里」的表达），而私有门禁不会随 patch 走，于是由配方在人人可见的地方拒绝。
-        _unconditional = set()
+        _unconditional = {}
         for _bucket in (self.meta.get("dependencies") or {}).values():
             if isinstance(_bucket, dict):
-                _unconditional.update(str(_name) for _name in _bucket)
+                for _name in _bucket:
+                    _unconditional[str(_name).lower()] = str(_name)
         for _key in _OPTIONAL_DEPS:
-            if _key in _unconditional:
+            # Lowercased on both sides, exactly like `_optional_state`: a duplicate spelled in
+            # another case would otherwise pass here and then be matched (and skipped) there --
+            # the "half off" state this rule exists to prevent.
+            #
+            # 两侧都转小写，与 `_optional_state` 完全一致：换一种大小写的重复声明会在这里放行、却在
+            # 那里被匹配到（并被跳过）——正是这条规则要防的"关掉一半"。
+            if str(_key).lower() in _unconditional:
                 raise ConanInvalidConfiguration(
                     f'metadata.json declares "{_key}" in both the dependency buckets and '
                     "optional_dependencies -- keep one, and let the option own it")

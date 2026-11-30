@@ -1,12 +1,14 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=7ac9690a…`, which answers **two**
-> rounds of upstream review. Round 1 (`md5=1e90f704…`): 14 findings accepted and fixed, one
-> accepted and made stronger. Round 2 (`md5=c08d3d75…`): one P0 regression in our own fix (the
-> package id pin silently stopped matching), one argument of ours that was simply **wrong** (we
-> claimed CMake cannot enumerate JSON object keys; it can), plus five contract-text corrections.
-> Sections 8.1 and 8.4 are the disposition tables; 8.2 is the withdrawn argument, kept because a
-> retraction that is not written down is a retraction nobody can check.
+> **Revision.** This document describes the patch as of `md5=e5218fda…`, which answers **three**
+> rounds of upstream review. Round 1 (`1e90f704…`): 14 findings accepted and fixed, one accepted
+> and made stronger. Round 2 (`c08d3d75…`): one P0 regression in our own fix (the package id pin
+> silently stopped matching), one argument of ours that was simply **wrong** (we claimed CMake
+> cannot enumerate JSON object keys; it can), plus five contract-text corrections. Round 3
+> (`7ac9690a…`): N1–N7 confirmed closed, three residuals fixed (a case-sensitive bypass in the
+> mutual-exclusion check, one stale module comment, two contradicting statements about who
+> enforces the rule). Sections 8.1, 8.4 and 8.5 are the disposition tables; 8.2 is the withdrawn
+> argument, kept because a retraction that is not written down is a retraction nobody can check.
 >
 > **English abstract.** This repository is built on the `fcpp` library template (v0.3.11). A
 > handful of files belong to the template rather than to this library, and we had to change six of
@@ -165,7 +167,9 @@ CI 里永远走不到（我们总经过 Conan）。
   **不能同时出现在两处**——否则"关掉开关"就会变成"关掉一半"。
 - **为什么**：schema 负责**结构**（缺字段、多余字段、枚举值）。**跨表互斥**写不进 JSON Schema
   —— 它没有"这个键不出现在那个兄弟对象里"的表达 —— 所以那条规则由 `deps_gate` 的 **D9** 执行
-  （见 8.1 C5）。上一版 README 说"schema 是这条规则被机器检查的位置"，那句话是错的，已改正。
+  —— 所以那条规则由**配方**（`_validate_optional_options`，随 patch 一起走）拒绝，本仓再在
+  `deps_gate` **D9** 里做同一道检查作为第二把锁。上一版 README 说"schema 是这条规则被机器检查
+  的位置"，那句话是错的，已改正。
 
 #### (b) `coverage.platform_scopes`
 
@@ -269,7 +273,7 @@ python3 .github/project/scaffold_gate.py
 | C2 patch 完整描述 delta | 成立 | 不变（保持单一 patch + 逐字节往返） |
 | C3 schema 对上游 metadata 零破坏 | 成立 | 不变 |
 | C4 schema 拒绝非法条目 | 成立 | 不变 |
-| C5 同一包出现在两张表能被机器拦住 | **不成立** | 规则改由 `deps_gate` **D9** 执行（schema 表达不了跨键约束），README 的说法已改正 |
+| C5 同一包出现在两张表能被机器拦住 | **不成立** | 规则由**配方**拒绝（随 patch 走；schema 表达不了跨键约束），本仓 `deps_gate` **D9** 是第二把锁 |
 | C6 裸 CMake 按 `default` 注入宏 | **不成立** | 整段删除；改用 `CMakeToolchain.preprocessor_definitions`，`CMakeLists.txt` 退出 patch —— 详见 8.2 |
 | C7 `COMPILE_DEFINES` 优先 | 成立 | 该变量随之消失（不再有两套来源） |
 | C8 平铺覆盖率会丢同名 TU | 成立 | 不变（评审用真实 gcov+lcov 复现） |
@@ -316,7 +320,7 @@ CMake 3.19 起就有）。**结论保留、理由改掉**：我们仍然选择�
   门禁都在 `.github/project/**`，**不在 patch 里**，评审者无法运行。报告第 3 节把它们标为
   "无法核验"是准确的，不是失误。
 - 其中与本次评审直接相关的两条：**G6**（反打 patch 必须逐字节回到上游——它在本轮重建 patch
-  时抓住了"基线取错"），以及 **D9**（C5 的机器化落点，含正反两个夹具）。
+  时抓住了"基线取错"），以及 **D9**（C5 在 fork 内的第二把锁，含正反两个夹具）。
 - 评审者若要在本仓内自证，用第 7 节的三步验证即可；它不依赖任何私有依赖。
 - **附注（3.2 提到的那个 bug）**：本轮中途我们给配方加过第二个 `configure()`，Python 的类定义
   让后者**整个遮住**前者，于是 `_make_c_compatible()` 与 `_component_requires()` 都没执行，
@@ -337,3 +341,15 @@ CMake 3.19 起就有）。**结论保留、理由改掉**：我们仍然选择�
 | N7 蓝图对"两个来源"的表述含糊 | 成立 | 改为"可选本地包进 `optional_dependencies` + `source: local`；非可选的本地包走模板既有流程，不进本表" |
 
 **关于"是否阻塞"**：第 2 轮的唯一 P0 是 N1，已修并被新门禁守住。N2 是我方论证错误——上游建议**可行**，我们只是选了更小的面，因此这里不再存在"按上游做会卡住"的情形；§8.2 的阻塞措辞相应撤销。
+
+### 8.5 第 3 轮复审（N8–N10）
+
+第 3 轮把 N1–N7 全部判为闭环，另提三处残留，均已修：
+
+| 编号 | 判定 | 处置 |
+|---|---|---|
+| **N10** 互斥校验大小写敏感，可被绕开 | **成立，P2** | 两侧都转小写（与 `_optional_state` 一致），错误信息仍用原样拼写。AST 抽取实测：`ZLIB` vs `zlib` 从"放行"变成 `RAISE`；精确同名、重复开关名、保留字、宏值不同仍全部 `RAISE`；同值不同开关名与"空值 vs 1"仍 `PASS` |
+| N8 `conanfile.py` 模块注释仍说 test package / CMake 读这张表 | 成立 | 改为"配方是**唯一**读者；测试包与构建文件只看到效果（需求、CMake 目标、宏）" |
+| N9 README 对互斥规则的执行者有两种说法 | 成立 | 3.4(a)、§8.1 C5、§8.3 统一为"配方拒绝（随 patch 走）+ D9 是第二把锁" |
+
+**至此上游没有剩余阻塞项。**
