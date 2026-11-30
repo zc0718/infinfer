@@ -2,7 +2,7 @@
 #include <infinfer/runtime/state.h>
 // Conan::ImportEnd
 
-#include "arena_internal.hpp"
+#include "arena.hpp"
 
 /*!
  * @ingroup group_runtime

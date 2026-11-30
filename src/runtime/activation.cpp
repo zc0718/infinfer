@@ -2,7 +2,7 @@
 #include <infinfer/runtime/activation.h>
 // Conan::ImportEnd
 
-#include "arena_internal.hpp"
+#include "arena.hpp"
 
 /*!
  * @ingroup group_runtime

@@ -5,6 +5,30 @@
 ## File Organization（文件组织）
 
 1. **Pairing（配对约定）**: every `.h` ↔ `.c`, `.hpp` ↔ `.cpp` one-to-one. 一一对应。
+   **One stated exception（一条写明的例外）**: a **public C ABI header** stays `.h` (it must be
+   includable from C99 consumers) even when its implementation is C++17, so the pair is
+   `{.h, .cpp}`. This follows the two-component split this library is built on — C ABI in
+   `include/`, C++17 orchestration in `src/` — and `include/infinfer/runtime/workspace.h` with
+   `src/runtime/workspace.cpp` is the reference pair. An internal header under `src/` is
+   `.hpp` and still gets a `.cpp`; `src/runtime/arena.hpp` + `arena.cpp` is the reference for
+   that case.
+   **一条写明的例外**：**公共 C ABI 头**即便由 C++17 实现也保持 `.h`（它必须能被 C99 消费者
+   include），所以配对是 `{.h, .cpp}`。这来自本库的双组件切分——C ABI 在 `include/`、C++17
+   编排在 `src/`——参照对是 `include/infinfer/runtime/workspace.h` 与
+   `src/runtime/workspace.cpp`。`src/` 下的内部头是 `.hpp`，且仍要配一个 `.cpp`；参照对是
+   `src/runtime/arena.hpp` 与 `arena.cpp`。
+   **The manual `extern "C"` block is required, not redundant（手写的 `extern "C"` 是必需的，
+   **不是冗余）**: `conanfile.py` 的 `_make_c_compatible()` rewrites only the **installed**
+   copy under `es/include/**/*.h`; the source tree keeps the bytes it was written with, and the
+   source tree is what the *definitions* in `src/**` see. Measured: with the block the object
+   exports `T infr_state_init`, without it `_Z15infr_state_initP17infr_state_regionPvm` -- so
+   dropping it makes the injected header (C linkage) disagree with the archive and every C
+   consumer stops linking. Keep the block in every public header.
+   **手写的 `extern "C"` 是必需的，不是冗余**：`conanfile.py` 的 `_make_c_compatible()` 只重写
+   **装机副本**（`es/include/**/*.h`）；源码树保持写入时的字节，而 `src/**` 里的**定义**看到的
+   正是源码树。实测：有该块时目标文件导出 `T infr_state_init`，没有时导出
+   `_Z15infr_state_initP17infr_state_regionPvm`——去掉它会让注入后的头（C 链接）与归档里的
+   符号对不上，所有 C 消费者都链不上。每个公共头都要保留这一块。
 2. **Suffix roles（后缀分工）**: `.h/.c` = C, `.hpp/.cpp` = C++, `.dox` = pure docs, `.cxx` = examples. 后缀分工。
 3. Public headers in `include/`, implementations in `src/`, Python bindings in `api/python_bindings.cpp`.
 4. **Doc-only suffixes（文档专属后缀）**: `.dox` and `.cxx` belong to the documenting system only. They live **exclusively** under `docs/doxygen/dox/` (`mainpage.dox`, `demos/*.dox`, `demos/*.cxx`) as hand-written standalone files, and are **never** written as a docstring inside a file under `include/` or `src/` — those two trees carry `.h/.c/.hpp/.cpp` only. `mainpage`/`demo` have no `include/`-or-`src/` counterpart by design. A complete doc set is a landing page plus a tutorial; one `.dox` may pull in 0..N `.cxx`, no pairing required (`het-docs`). 文档专属后缀只放 `docs/doxygen/dox/`，`include/`、`src/` 里不得出现；完备 = 主页 + 教程。
