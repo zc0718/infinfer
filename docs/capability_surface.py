@@ -152,6 +152,55 @@ def render() -> str:
         add(f"   * - {onnx}")
         add(f"   * - {entry.get('kat') or '—'}")
     add("")
+
+    # The differentiability surface belongs on this page for the same reason the tiers do: the plan
+    # promises three execution modes (`EVAL`/`GRAD`/`STEP`) and an invariant that a kernel without
+    # a gradient says so, and until this section existed neither promise had a reader-facing
+    # count. The numbers are derived, so the M6 work list cannot drift from the matrix.
+    #
+    # 可微面也要上这一页，理由和档位一样：计划承诺了三种执行模式（`EVAL`/`GRAD`/`STEP`）与
+    # "没有梯度的内核必须显式声明"这条不变量，而在本节出现之前，这两个承诺都没有一个面向读者的
+    # 计数。数字是推导出来的，所以 M6 的工作清单不可能与矩阵各说各话。
+    graded = []
+    for section, rows in (("kernel", matrix.get("kernels") or {}), ("composed", matrix.get("composed") or {})):
+        for name, entry in sorted(rows.items()):
+            graded.append((section, name, entry))
+    counts = {token: sum(1 for _, _, e in graded if e.get("grad") == token) for token in ("done", "todo", "no-grad")}
+
+    add("Differentiability")
+    add("-----------------")
+    add("")
+    add("Legend: ``done`` names the test that pins the derivative, ``todo`` is work nobody has")
+    add("started, ``no-grad`` is a written decision that the derivative is not this operator's job.")
+    add("INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one")
+    add("that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.")
+    add("")
+    add(f"**Now**: ``done`` {counts['done']} · ``todo`` {counts['todo']} · ``no-grad`` {counts['no-grad']}")
+    add(f"({len(matrix.get('kernels') or {})} kernels + {len(matrix.get('composed') or {})} composed operators).")
+    add("")
+    add(".. list-table::")
+    add("   :header-rows: 1")
+    add("")
+    add("   * - operator")
+    add("   * - surface")
+    add("   * - grad")
+    add("   * - evidence, or the reason there is none")
+    add("")
+    for section, name, entry in graded:
+        token = entry.get("grad") or "—"
+        if token == "done":
+            detail = ", ".join(f"``{t}``" for t in (entry.get("grad_tests") or [])) or "—"
+        elif token == "no-grad":
+            # The matrix writes these in two languages; the first sentence is the decision itself.
+            why = " ".join(str(entry.get("grad_why") or "").split())
+            detail = (why.split(". ")[0] or "—")[:160]
+        else:
+            detail = "—"
+        add(f"   * - ``{name}``")
+        add(f"   * - {section}")
+        add(f"   * - {token}")
+        add(f"   * - {detail}")
+    add("")
     return "\n".join(lines)
 
 

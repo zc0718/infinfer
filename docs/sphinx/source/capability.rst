@@ -352,3 +352,139 @@ Composed operators
    * - TRANSPOSE
    * - Transpose
    * - k5_composed
+
+Differentiability
+-----------------
+
+Legend: ``done`` names the test that pins the derivative, ``todo`` is work nobody has
+started, ``no-grad`` is a written decision that the derivative is not this operator's job.
+INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
+that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
+
+**Now**: ``done`` 0 · ``todo`` 21 · ``no-grad`` 8
+(18 kernels + 11 composed operators).
+
+.. list-table::
+   :header-rows: 1
+
+   * - operator
+   * - surface
+   * - grad
+   * - evidence, or the reason there is none
+
+   * - ``add``
+   * - kernel
+   * - todo
+   * - —
+   * - ``copy``
+   * - kernel
+   * - no-grad
+   * - a copy is the identity on values, so a derivative would be the identity too; spending a contract on saying that is worse than saying nothing
+   * - ``dequantize``
+   * - kernel
+   * - no-grad
+   * - the same step function in reverse: attributing a gradient to a quantised code is the same straight-through decision as quantize, made once at the graph layer
+   * - ``dot``
+   * - kernel
+   * - no-grad
+   * - the output is an exact int32 accumulator, so a derivative would have to be defined by whatever quantization scheme surrounds it -- a graph-layer decision, the s
+   * - ``dwconv3x3``
+   * - kernel
+   * - no-grad
+   * - a depthwise window is a linear map like any convolution, so a derivative exists, but nothing in this library asks for one and inventing a contract here would be
+   * - ``exp``
+   * - kernel
+   * - todo
+   * - —
+   * - ``fc``
+   * - kernel
+   * - todo
+   * - —
+   * - ``max``
+   * - kernel
+   * - no-grad
+   * - this reduce-max returns the value, not the index, so a subgradient has no target to route to; argmax routing needs the index-returning kernel, which is not decl
+   * - ``mul``
+   * - kernel
+   * - todo
+   * - —
+   * - ``quantize``
+   * - kernel
+   * - no-grad
+   * - quantisation is a step function, so a derivative needs a straight-through estimator, and where to pretend the step is linear is a graph-layer decision (PLAN P6)
+   * - ``relu``
+   * - kernel
+   * - todo
+   * - —
+   * - ``requant``
+   * - kernel
+   * - no-grad
+   * - round-and-saturate is a step function: a gradient needs a straight-through estimator, and where to pretend the step is linear is the same graph-layer decision `
+   * - ``rsqrt``
+   * - kernel
+   * - todo
+   * - —
+   * - ``scale``
+   * - kernel
+   * - todo
+   * - —
+   * - ``shift``
+   * - kernel
+   * - todo
+   * - —
+   * - ``sigmoid``
+   * - kernel
+   * - todo
+   * - —
+   * - ``sum``
+   * - kernel
+   * - todo
+   * - —
+   * - ``tanh``
+   * - kernel
+   * - todo
+   * - —
+   * - ``concat``
+   * - composed
+   * - todo
+   * - —
+   * - ``conv2d``
+   * - composed
+   * - todo
+   * - —
+   * - ``dwconv2d``
+   * - composed
+   * - todo
+   * - —
+   * - ``layer_norm``
+   * - composed
+   * - todo
+   * - —
+   * - ``lstm``
+   * - composed
+   * - todo
+   * - —
+   * - ``max_pool2d``
+   * - composed
+   * - no-grad
+   * - the same decision as the `max` kernel it is built from: this operator returns the pooled value and not its position, so a subgradient has no target to route to
+   * - ``mean``
+   * - composed
+   * - todo
+   * - —
+   * - ``resize``
+   * - composed
+   * - todo
+   * - —
+   * - ``slice``
+   * - composed
+   * - todo
+   * - —
+   * - ``softmax``
+   * - composed
+   * - todo
+   * - —
+   * - ``transpose``
+   * - composed
+   * - todo
+   * - —
