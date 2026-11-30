@@ -19,9 +19,9 @@ produced it.
 
 Usage::
 
-    python3 docs/performance_surface.py            # regenerate from the newest result file
-    python3 docs/performance_surface.py --check    # fail when the page drifts from that file
-    python3 docs/performance_surface.py --selftest # prove --check can go red
+    python3 .github/project/docs/performance_surface.py            # regenerate from the newest result file
+    python3 .github/project/docs/performance_surface.py --check    # fail when the page drifts from that file
+    python3 .github/project/docs/performance_surface.py --selftest # prove --check can go red
 """
 import argparse
 import json
@@ -225,19 +225,19 @@ def main() -> int:
             start = text.find("<!-- perf:begin")
             stop = text.find("<!-- perf:end -->")
             if start < 0 or stop < 0:
-                print("[perf] FAIL README.md has no perf block; run: python3 docs/performance_surface.py")
+                print("[perf] FAIL README.md has no perf block; run: python3 .github/project/docs/performance_surface.py")
                 return 1
             current = text[start:stop + len("<!-- perf:end -->")]
             if current != readme_expected:
                 print("[perf] FAIL README.md perf block does not match "
-                      f"{source.name} -- run: python3 docs/performance_surface.py")
+                      f"{source.name} -- run: python3 .github/project/docs/performance_surface.py")
                 return 1
         if not PAGE.is_file():
-            print(f"[perf] FAIL {PAGE.relative_to(ROOT)} is missing; run: python3 docs/performance_surface.py")
+            print(f"[perf] FAIL {PAGE.relative_to(ROOT)} is missing; run: python3 .github/project/docs/performance_surface.py")
             return 1
         if PAGE.read_text() != expected:
             print(f"[perf] FAIL {PAGE.relative_to(ROOT)} does not match {source.name} -- "
-                  f"run: python3 docs/performance_surface.py")
+                  f"run: python3 .github/project/docs/performance_surface.py")
             return 1
         print(f"[perf] {PAGE.relative_to(ROOT)} matches {source.name}")
         return 0

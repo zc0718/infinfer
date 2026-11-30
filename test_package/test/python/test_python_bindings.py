@@ -35,6 +35,8 @@ except ImportError:  # pragma: no cover - the message is the point
 
 import infinfer_python as infr
 
+import test_adaptation_loop
+
 FAILURES = []
 
 
@@ -164,6 +166,27 @@ def test_the_loop_converges():
     print(f"[python] losses {[round(value, 6) for value in losses]}")
 
 
+def test_the_adaptation_loop_converges():
+    """The shape the library is released for: a frozen encoder in an `EVAL` graph and a trainable
+    head in a `STEP` graph, with the loop driven from here.
+
+    Its own file, because it answers a different question than the four above: those check that
+    Python and C++ agree about one graph, this one checks that a released model improves.
+    """
+    result = test_adaptation_loop.run(verbose=False)
+    # The bars live in the loop (they were set from measurement there: 1.5x of the least-squares
+    # optimum and 4x better than the starting loss); repeating them here with different numbers is
+    # how the two copies disagreed within a minute of being written.
+    #
+    # 判据住在循环里（那里是量完再定的：最优的 1.5 倍、比起点好 4 倍）；在这里再写一份不同的数字，就是
+    # 两份副本在写成后一分钟内开始互相矛盾的方式。
+    check(
+        result["final_loss"] < 1.5 * result["least_squares_loss"] + 1e-6,
+        f"within 1.5x of the best linear head ({result['final_loss']:.6f} vs {result['least_squares_loss']:.6f})",
+    )
+    check(result["final_loss"] < result["initial_loss"] / 4.0, "the adaptation loop converged")
+
+
 def main():
     status_ok(infr.kernel_init(), "kernel_init")
     status_ok(infr.kernel_register_grad(), "kernel_register_grad")
@@ -171,10 +194,11 @@ def main():
     test_slots_are_views_not_copies()
     test_one_sgd_step_matches_the_closed_form()
     test_the_loop_converges()
+    test_the_adaptation_loop_converges()
     if FAILURES:
         print(f"[python] {len(FAILURES)} check(s) FAILED", file=sys.stderr)
         return 1
-    print("[python] OK (four checks, each able to fail on its own)")
+    print("[python] OK (five checks, each able to fail on its own)")
     return 0
 
 

@@ -18,8 +18,8 @@ honest half, and a hand-written gallery drops it first.
 
 Usage::
 
-    python3 docs/gallery_surface.py            # rewrite docs/sphinx/source/gallery.rst
-    python3 docs/gallery_surface.py --check    # the page matches the sources (what CI runs)
+    python3 .github/project/docs/gallery_surface.py            # rewrite docs/sphinx/source/gallery.rst
+    python3 .github/project/docs/gallery_surface.py --check    # the page matches the sources (what CI runs)
 """
 
 from __future__ import annotations

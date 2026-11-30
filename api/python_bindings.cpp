@@ -153,16 +153,27 @@ public:
         infr_activation_region activation{};
         infr_state_region state{};
         const bool retains = parsed != INFR_GRAPH_EVAL;
+        /* The persist leg is a property of having parameters, not of the mode: a frozen encoder is
+         * an `EVAL` graph **with** parameters, and a graph that owns parameters without a persist
+         * leg is refused. Wiring the state leg only for the training modes made the first encoder
+         * this module ever built fail init with INVALID_ARGUMENT.
+         *
+         * 持久腿取决于"有没有参数"，而不是模式：冻结 encoder 就是一张**带参数**的 `EVAL` 图，
+         * 而有参数却没有持久腿的图会被拒绝。只在训练模式里接持久腿，让本模块搭的第一张 encoder
+         * 在 init 就吃到 INVALID_ARGUMENT。 */
+        const bool persists = state_bytes > 0U;
         if (retains) {
             check(infr_activation_init(&activation, retain_.data(), retain_.size()));
-            check(infr_state_init(&state, persist_.data(), persist_.size()));
         } else {
             check(infr_workspace_init(&workspace, scratch_.data(), scratch_.size()));
         }
+        if (persists) {
+            check(infr_state_init(&state, persist_.data(), persist_.size()));
+        }
         check(infr_graph_init(&graph_, parsed, slots_.data(), static_cast<std::uint32_t>(slots_.size()),
                               nodes_.data(), static_cast<std::uint32_t>(nodes_.size()), retains ? nullptr : &workspace,
-                              retains ? &activation : nullptr, retains ? &state : nullptr));
-        if (retains) {
+                              retains ? &activation : nullptr, persists ? &state : nullptr));
+        if (persists) {
             check(infr_state_seal(&state));
         }
         workspace_ = workspace;

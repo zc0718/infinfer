@@ -53,9 +53,9 @@ done
 # build is a page nobody re-generates.
 #
 # 两页都查漂移，而且都必须能让整轮失败——一页不能弄红构建的页面，就是没人会重新生成的那一页。
-python3 docs/capability_surface.py --check || status=1
-python3 docs/gallery_surface.py --check || status=1
-python3 docs/performance_surface.py --check || status=1
+python3 .github/project/docs/capability_surface.py --check || status=1
+python3 .github/project/docs/gallery_surface.py --check || status=1
+python3 .github/project/docs/performance_surface.py --check || status=1
 
 if [ "${status}" -ne 0 ]; then
     echo "::error::one or more project-owned gates failed"

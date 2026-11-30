@@ -21,7 +21,7 @@ so "what should the backend do next" is answered by reading this page, not by as
 它同时定下一件流程上的事：**文档面就是需求入口**。不在这页上的能力不欠客户，在这页上的就欠——
 于是"后端下一步做什么"由读这一页回答，而不是由谁临场裁定。
 
-Usage: ``python3 docs/capability_surface.py`` (writes ``docs/sphinx/source/capability.rst``).
+Usage: ``python3 .github/project/docs/capability_surface.py`` (writes ``docs/sphinx/source/capability.rst``).
 """
 
 from __future__ import annotations
@@ -35,7 +35,13 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - the message is the point
     sys.exit("docs/capability_surface.py needs PyYAML (pip install pyyaml)")
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+# Walk up to the marker rather than counting parents: the generator moved out of `docs/` into the
+# project tooling tier so that the published tree carries no measurement scripts, and a parent
+# count would have broken silently on the way.
+#
+# 走到标记文件而不是数父目录：生成器为了"已发布的树里不带测量脚本"从 `docs/` 搬进了项目工具层，
+# 而数父目录的写法会在搬家时静默坏掉。
+ROOT = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "metadata.json").is_file())
 MATRIX = ROOT / "src" / "kernel" / "matrix.yml"
 CENSUS = ROOT / ".github" / "project" / "census.json"
 TARGET = ROOT / "docs" / "sphinx" / "source" / "capability.rst"
@@ -219,7 +225,7 @@ def main() -> int:
         # 允许过期的生成页比手写的更糟：它看起来权威，却是错的。这个模式才是让「文档面就是需求
         # 入口」成立的东西，而不是让它停留在口号上。
         print(f"[capability] FAIL {TARGET.relative_to(ROOT)} does not match src/kernel/matrix.yml -- "
-              "run: python3 docs/capability_surface.py")
+              "run: python3 .github/project/docs/capability_surface.py")
         return 1
     TARGET.write_text(text, encoding="utf-8")
     print(f"[capability] wrote {TARGET.relative_to(ROOT)}")

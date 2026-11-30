@@ -154,3 +154,43 @@ _three-consumers-one-graph
      - that the Python module is part of the delivered ABI. It is behind `metadata.json.enable_python_bindings` (on in this tree so the case has evidence), skipped under cross-compilation, and absent from the C ABI; a consumer that does not want it turns the switch off and the build is the same one it had before
    * - reproduce
      - ``conan create . -s build_type=Debug --build=missing  (needs numpy: test_package/test/python/requirements.txt)``
+
+_on-device-adaptation
+---------------------
+
+**Claim.** a frozen encoder and a trainable head run as two graphs on twelve target cells, bit-identical to a second float32 implementation, with 288 B persisted and 752 B retained for a 72-parameter head and no gradient code in an inference-only build
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``kat-chains``
+   * - evidence
+     - commit ``7ac449a``, recorded 2026-11-30 on zc Linux, QEMU 8.2.2
+   * - k7_adapt
+     - PASS on twelve target cells: one SGD step and then forty, compared with `emit_k7_fixture.py`'s own float32 reference; the two legs are asserted at 288 B and 752 B on the target
+   * - scope
+     - local only: the reproduce line needs toolchains a clean clone does not have
+   * - not claimed
+     - that the objective runs on the device: the target chain trains against a baked target, and a real adaptive objective has to be self-supervised because the device has inputs but not labels
+   * - reproduce
+     - ``python3 .github/project/qa/kat/run_kat.py --chain k7``
+
+_python-adaptation-loop
+-----------------------
+
+**Claim.** the same shape driven from Python -- a frozen encoder in an EVAL graph and a trainable head in a STEP graph -- takes the loss from 0.0774 to 0.0123 on 64 samples, which is 1.13x the least-squares optimum on the same features, and the frozen half is bit-identical afterwards
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``python-consumer``
+   * - evidence
+     - commit ``7ac449a``, recorded 2026-11-30 on zc Linux, python3 + numpy
+   * - not claimed
+     - a device-side adaptive objective. The labels in this loop come from the host, so it is stronger than what a device can do alone -- the page says so where the number is printed
+   * - reproduce
+     - ``conan create . -s build_type=Debug --build=missing  (then: python3 test_package/test/python/test_adaptation_loop.py against the built module)``
