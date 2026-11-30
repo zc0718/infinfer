@@ -110,8 +110,8 @@
       "id": "grad",
       "from": "plan",
       "status": "covered",
-      "by": "census_gate.py:R9",
-      "what": "the grad column is a decision: no-grad needs a reason, done needs a named test; the numeric finite-difference check belongs to P6"
+      "by": "grad_gate.py:G1",
+      "what": "the grad column is a decision and its evidence is a computation: census_gate R9 makes `no-grad` cost a reason and `done` cost a named test, and grad_gate G1 makes that name resolve to a test which includes the shared finite-difference harness -- without G1 the forward parity test would satisfy R9 and no derivative would ever be compared"
     },
     {
       "id": "license",
