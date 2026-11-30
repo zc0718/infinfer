@@ -176,21 +176,23 @@
         "run_kat.py (baremetal chains)",
         "cross builds"
       ],
-      "if_absent": "the checks that need it skip with this reason; a host build never asks for it"
+      "if_absent": "the checks that need it skip with this reason; a host build never asks for it",
+      "cache_glob": "b/arm-*/p/bin/*gcc"
     },
     {
       "name": "rv-toolchain",
       "kind": "toolchain",
       "obtain": "house conan package (riscv64 toolchain) or ~/Projects/HeT-FTI/rv-toolchain",
       "provides": [
-        "riscv64-unknown-elf-gcc"
+        "riscv-none-elf-gcc"
       ],
       "env": "INFR_ISA_RISCV64_UNKNOWN_ELF_GCC_CC",
       "used_by": [
         "isa_gate.py (rvv tier)",
         "run_kat.py (rv64 chains)"
       ],
-      "if_absent": "the checks that need it skip with this reason"
+      "if_absent": "the checks that need it skip with this reason",
+      "cache_glob": "b/rv-*/p/bin/*gcc"
     },
     {
       "name": "qemu",
