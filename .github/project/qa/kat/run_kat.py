@@ -66,6 +66,16 @@ KERNEL_SOURCES = [
     # 里写了新 kernel，链接时就缺它的体，而唯一的症状是 KAT 构建期的 `undefined reference`
     # ——那一步没有任何 CI 门禁会跑。2026-11-26 加 `mul` 时正是这样炸的（gaps G-94）。
     *sorted((ROOT / "src/kernel/scalar").glob("*.c")),
+    # The vendor tier's registration entry is called unconditionally by `infr_kernel_init`, so its
+    # translation unit is as load-bearing as `scalar/register.c` -- and the same trap applies:
+    # adding the call without adding the file is an `undefined reference` that only the KAT build
+    # ever sees. Measured: the vendor tier landed with this exact link error, and nothing else
+    # noticed because KAT is local-only.
+    #
+    # 厂商档的注册入口由 `infr_kernel_init` 无条件调用，所以它的翻译单元和 `scalar/register.c`
+    # 一样是承重的，而同一个坑也适用：加了调用却没加文件，就是只有 KAT 构建才看得见的
+    # `undefined reference`。实测：厂商档落地时正是这个链接错误，别处都没发现，因为 KAT 只在本地跑。
+    *sorted((ROOT / "src/kernel/vendor").glob("*.c")),
 ]
 # The L2 operators live in C++17 (`src/runtime`). A chain that calls them has to be
 # linked by the C++ driver even though every source file it *writes* is C.
