@@ -433,7 +433,7 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 11 · ``todo`` 10 · ``no-grad`` 14
+**Now**: ``done`` 14 · ``todo`` 0 · ``no-grad`` 21
 (24 kernels + 11 composed operators).
 
 .. list-table::
@@ -542,45 +542,45 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - this is itself a reverse body: a second derivative is out of scope, and writing `todo` here would put one on a work list nobody intends to build
    * - ``concat``
    * - composed
-   * - todo
-   * - —
+   * - no-grad
+   * - a pure index remap with no weight behind it: nothing to adapt, and the reverse pass has no node for it
    * - ``conv2d``
    * - composed
-   * - todo
-   * - —
+   * - no-grad
+   * - the reverse needs a *window-gather* reverse (scatter-add over patches) and this operator is an executor-level composition of gather/fc/add, not a graph node -- 
    * - ``dwconv2d``
    * - composed
-   * - todo
-   * - —
+   * - no-grad
+   * - the reverse needs a *window-gather* reverse (scatter-add over patches) and this operator is an executor-level composition of gather/fc/add, not a graph node -- 
    * - ``layer_norm``
    * - composed
-   * - todo
-   * - —
+   * - done
+   * - ``ComposedGrad/LayerNormIsDifferentiableAsItsOwnArithmetic``
    * - ``lstm``
    * - composed
-   * - todo
-   * - —
+   * - no-grad
+   * - one cell needs at least seventeen nodes against the graph's cap of sixteen (four gates of fc + bias, three sigmoids, two tanhs, three products, one add -- measu
    * - ``max_pool2d``
    * - composed
    * - no-grad
    * - the same decision as the `max` kernel it is built from: this operator returns the pooled value and not its position, so a subgradient has no target to route to
    * - ``mean``
    * - composed
-   * - todo
-   * - —
+   * - done
+   * - ``ComposedGrad/MeanIsDifferentiableAsSumThenScale``
    * - ``resize``
    * - composed
-   * - todo
-   * - —
+   * - no-grad
+   * - the derivative depends on the sampling mode (nearest has no unique derivative where two sources tie, bilinear's is a second implementation of the interpolation)
    * - ``slice``
    * - composed
-   * - todo
-   * - —
+   * - no-grad
+   * - a pure index remap with no weight behind it: nothing to adapt, and the reverse pass has no node for it
    * - ``softmax``
    * - composed
-   * - todo
-   * - —
+   * - done
+   * - ``ComposedGrad/SoftmaxIsDifferentiableAsExpSumRsqrtMulScale``
    * - ``transpose``
    * - composed
-   * - todo
-   * - —
+   * - no-grad
+   * - a pure index remap with no weight behind it: nothing to adapt, and the reverse pass has no node for it

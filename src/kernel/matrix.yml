@@ -416,7 +416,19 @@ composed:
     onnx: [{op: Transpose}]
     uses: [copy]
     kat: k5_composed
-    grad: todo
+    # Layout is not arithmetic and none of these three carries a weight, so a model that
+    # adapts has nothing to update behind it. The reverse pass has no node for them either:
+    # they are executor-level calls, and a layout operator only becomes differentiable once
+    # it is a graph node -- that is the work, not a missing formula.
+    #
+    # 布局不是算术，这三个也都不带权重，所以做自适应的模型在它后面没有东西要更新。反向趟也没有
+    # 它们的节点：它们是执行器级的调用，而布局算子只有先成为图节点才谈得上求导——那是工作项，不是
+    # 缺公式。
+    grad: no-grad
+    grad_why: >-
+      a pure index remap with no weight behind it: nothing to adapt, and the reverse pass
+      has no node for it. Differentiating through a layout transform needs the transform to
+      become a graph node first, which is a vocabulary change rather than a derivative
   # The third layout transform. Its cost model is the one worth stating out loud: slicing the
   # channel axis of an NHWC tensor keeps the innermost axis contiguous, so the whole cut is one
   # `copy` per pixel rather than one per element -- and the case that breaks that (a strided
@@ -430,7 +442,19 @@ composed:
     onnx: [{op: Slice}]
     uses: [copy]
     kat: k4_slice
-    grad: todo
+    # Layout is not arithmetic and none of these three carries a weight, so a model that
+    # adapts has nothing to update behind it. The reverse pass has no node for them either:
+    # they are executor-level calls, and a layout operator only becomes differentiable once
+    # it is a graph node -- that is the work, not a missing formula.
+    #
+    # 布局不是算术，这三个也都不带权重，所以做自适应的模型在它后面没有东西要更新。反向趟也没有
+    # 它们的节点：它们是执行器级的调用，而布局算子只有先成为图节点才谈得上求导——那是工作项，不是
+    # 缺公式。
+    grad: no-grad
+    grad_why: >-
+      a pure index remap with no weight behind it: nothing to adapt, and the reverse pass
+      has no node for it. Differentiating through a layout transform needs the transform to
+      become a graph node first, which is a vocabulary change rather than a derivative
   # The fourth layout transform, and the one that pays the strided-read bill: a nearest resize
   # walks the output in order and moves a run of input elements whenever consecutive outputs land
   # on consecutive inputs. The integer upscale real models emit therefore costs one `copy` per
@@ -453,7 +477,12 @@ composed:
     onnx: [{op: Resize, where: "mode == nearest"}]
     uses: [copy]
     kat: k5_composed
-    grad: todo
+    grad: no-grad
+    grad_why: >-
+      the derivative depends on the sampling mode (nearest has no unique derivative where two
+      sources tie, bilinear's is a second implementation of the interpolation), and resampling
+      is preprocessing: nobody adapts a model's input geometry. Declaring one mode's rule here
+      would invent a promise the forward does not make
   # The reduction row's second member, and the first composed operator that needs numerical care
   # rather than only layout: the slice is gathered, its max subtracted, `exp`, `sum`, `scale` --
   # four registry calls plus one gather, so the slice's own arithmetic is entirely in kernels.
@@ -465,7 +494,8 @@ composed:
     onnx: [{op: Softmax}]
     uses: [max, shift, exp, sum, scale]
     kat: k5_composed
-    grad: todo
+    grad: done
+    grad_tests: [ComposedGrad/SoftmaxIsDifferentiableAsExpSumRsqrtMulScale]
   # Layer normalisation is the reduction row's third member, and the one that shows why the
   # trailing axes matter: normalising the *trailing* extents keeps every block contiguous, so there
   # is no gather and no workspace -- the block is copied into the output and transformed in place.
@@ -480,25 +510,50 @@ composed:
     onnx: [{op: LayerNormalization}]
     uses: [copy, sum, shift, mul, rsqrt, scale, add]
     kat: k5_composed
-    grad: todo
+    grad: done
+    grad_tests: [ComposedGrad/LayerNormIsDifferentiableAsItsOwnArithmetic]
   concat:
     tflite: [CONCATENATION]
     onnx: [{op: Concat}]
     uses: [copy]
     kat: k5_composed
-    grad: todo
+    # Layout is not arithmetic and none of these three carries a weight, so a model that
+    # adapts has nothing to update behind it. The reverse pass has no node for them either:
+    # they are executor-level calls, and a layout operator only becomes differentiable once
+    # it is a graph node -- that is the work, not a missing formula.
+    #
+    # 布局不是算术，这三个也都不带权重，所以做自适应的模型在它后面没有东西要更新。反向趟也没有
+    # 它们的节点：它们是执行器级的调用，而布局算子只有先成为图节点才谈得上求导——那是工作项，不是
+    # 缺公式。
+    grad: no-grad
+    grad_why: >-
+      a pure index remap with no weight behind it: nothing to adapt, and the reverse pass
+      has no node for it. Differentiating through a layout transform needs the transform to
+      become a graph node first, which is a vocabulary change rather than a derivative
   conv2d:
     tflite: [CONV_2D]
     onnx: [{op: Conv, where: "group == 1"}]
     uses: [fc, add]
     kat: graph_kat_k2_conv_micro
-    grad: todo
+    grad: no-grad
+    grad_why: >-
+      the reverse needs a *window-gather* reverse (scatter-add over patches) and this operator
+      is an executor-level composition of gather/fc/add, not a graph node -- so there is neither
+      a node to attach a reverse to nor a registered body that could take the shapes. The C3
+      boundary is single-step adaptation of dense heads; adapting a convolutional backbone is a
+      product decision that would bring this work with it
   dwconv2d:
     tflite: [DEPTHWISE_CONV_2D]
     onnx: [{op: Conv, where: "group == in_channels"}]
     uses: [fc, add]
     kat: graph_kat_k2_conv_micro
-    grad: todo
+    grad: no-grad
+    grad_why: >-
+      the reverse needs a *window-gather* reverse (scatter-add over patches) and this operator
+      is an executor-level composition of gather/fc/add, not a graph node -- so there is neither
+      a node to attach a reverse to nor a registered body that could take the shapes. The C3
+      boundary is single-step adaptation of dense heads; adapting a convolutional backbone is a
+      product decision that would bring this work with it
   max_pool2d:
     tflite: [MAX_POOL_2D]
     onnx: [{op: MaxPool}]
@@ -519,7 +574,8 @@ composed:
     onnx: [{op: ReduceMean}]
     uses: [sum, scale]
     kat: graph_kat_k2_conv_micro
-    grad: todo
+    grad: done
+    grad_tests: [ComposedGrad/MeanIsDifferentiableAsSumThenScale]
 
   # The last gap G-136 measured, and the row that shows what "state is a first-class citizen"
   # means in practice: the operator is a **single step** -- `[x, h, c, W, R, b] -> [h', c']` -- so
@@ -574,4 +630,9 @@ composed:
     onnx: [{op: LSTM}]
     uses: [fc, add, mul, sigmoid, tanh]
     kat: k6_lstm
-    grad: todo
+    grad: no-grad
+    grad_why: >-
+      one cell needs at least seventeen nodes against the graph's cap of sixteen (four gates of
+      fc + bias, three sigmoids, two tanhs, three products, one add -- measured, see gaps G-178),
+      so it is not expressible as nodes today and has no body of its own. The work item is a node
+      of its own with a BPTT-style reverse, not a formula somebody forgot
