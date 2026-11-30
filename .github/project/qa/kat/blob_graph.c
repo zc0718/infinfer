@@ -33,6 +33,9 @@
 #define KAT_BLOB_OP_FC 4U
 #define KAT_BLOB_OP_MUL 5U
 #define KAT_BLOB_OP_ADD 6U
+#define KAT_BLOB_OP_SLICE 7U
+/* `p[2]` in a slice node: end of that axis, spelled as "to the end". */
+#define KAT_BLOB_SLICE_TO_END 0xFFFFFFFFU
 
 typedef struct kat_blob_slot {
     uint32_t rank;
@@ -426,6 +429,31 @@ int kat_blob_run(const unsigned char *bytes, uint32_t byte_len, const float *inp
                 }
                 out_data[oc] = acc + (b_data == 0 ? 0.0F : b_data[oc]);
             }
+        } else if (node->op == KAT_BLOB_OP_SLICE) {
+            /* One axis, four numbers: `p[0]` axis, `p[1]` start, `p[2]` end (`TO_END` for the
+             * whole axis), `p[3]` step (`0` means 1). Non-negative indices only -- a signed
+             * encoding in a `u32` field would be a rule nobody remembers.
+             *
+             * 一条轴、四个数：`p[0]` 轴，`p[1]` 起点，`p[2]` 终点（`TO_END` 表示整轴），`p[3]`
+             * 步长（`0` 表示 1）。只接受非负下标——在 `u32` 里编码负数会变成一条没人记得住的规则。 */
+            infr_tensor in_t;
+            infr_slice_params params;
+            memset(&params, 0, sizeof(params));
+            if (!bind_slot(bytes, &slots[node->in_slot], arena, &in_t)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            params.axis_count = 1U;
+            params.axis[0] = node->p[0];
+            params.start[0] = (int64_t)node->p[1];
+            params.end[0] = node->p[2] == KAT_BLOB_SLICE_TO_END ? INT64_MAX : (int64_t)node->p[2];
+            params.step[0] = node->p[3] == 0U ? 1 : (int64_t)node->p[3];
+            if (infr_slice_output_shape(&in_t.shape, &params, &derived) != INFR_OK) {
+                return KAT_BLOB_ERR_SHAPE;
+            }
+            if (!same_dims(out_slot, &derived)) {
+                return KAT_BLOB_ERR_SHAPE;
+            }
+            status = infr_slice_f32(&in_t, &params, &out_t, workspace);
         } else if (node->op == KAT_BLOB_OP_MUL || node->op == KAT_BLOB_OP_ADD) {
             /* Binary node: `in_slot` and `w_slot` are the two operands (the field a
              * weightful node uses for its filter), `b_slot` stays empty. */

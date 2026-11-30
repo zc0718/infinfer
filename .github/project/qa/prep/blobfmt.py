@@ -77,7 +77,17 @@ SLOT_HEADER_SIZE = 44
 # 载荷之后而不是另立一个槽，是为了让量化张量与它的参数不会因为一次误编辑而分开。
 SLOT_HEADER_SIZE_V3 = 60
 
-OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5, "add": 6}
+OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5, "add": 6,
+      # A **single-axis** slice: `p = (axis, start, end, step)`, with `end = 0xFFFFFFFF` meaning
+      # "to the end of that axis" and `step = 0` meaning 1. The operator itself takes many axes;
+      # the node vocabulary deliberately carries the one-axis case only, because a node has four
+      # parameters and the multi-axis form needs four arrays. Saying the subset out loud beats a
+      # node whose parameters silently outgrew their meaning.
+      #
+      # **单轴** slice：`p = (轴, 起点, 终点, 步长)`，`end = 0xFFFFFFFF` 表示"到该轴末尾"，
+      # `step = 0` 表示 1。算子本身支持多条轴；节点词表刻意只带单轴，因为一个节点只有四个参数，
+      # 而多轴形式需要四个数组。把子集说出来，好过让参数悄悄超出它的含义。
+      "slice": 7}
 ACT = {"none": 0, "relu": 1, "relu_n1_to_1": 2, "relu6": 3, "tanh": 4, "sign_bit": 5,
        "hard_swish": 6, "hard_sigmoid": 7}
 

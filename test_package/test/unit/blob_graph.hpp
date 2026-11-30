@@ -47,6 +47,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -62,6 +63,14 @@ constexpr std::uint8_t kOpMeanHw = 3;
 constexpr std::uint8_t kOpFc = 4;
 constexpr std::uint8_t kOpMul = 5;
 constexpr std::uint8_t kOpAdd = 6;
+// Single-axis slice: `p = (axis, start, end, step)`; `kSliceToEnd` in the end field means the rest
+// of that axis, and a zero step means 1. The operator takes many axes; the node carries one,
+// because four parameters cannot hold four arrays -- the subset is stated, not implied.
+//
+// 单轴 slice：`p = (轴, 起点, 终点, 步长)`；终点字段写 `kSliceToEnd` 表示该轴剩余部分，步长为 0
+// 表示 1。算子支持多条轴；节点只带一条，因为四个参数装不下四个数组——子集是被说明的，不是暗示的。
+constexpr std::uint8_t kOpSlice = 7;
+constexpr std::uint32_t kSliceToEnd = 0xFFFFFFFFU;
 constexpr std::uint32_t kDtypeF32 = 1;
 
 struct Slot {
@@ -514,6 +523,30 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
                 }
                 out_data[oc] = acc + (b_data == nullptr ? 0.0F : b_data[oc]);
             }
+        } else if (node.op == kOpSlice) {
+            infr_tensor in_t{};
+            if (!detail::bind(blob, arena, node.in_slot, &in_t, err)) {
+                *err = where + ": " + *err;
+                return false;
+            }
+            infr_slice_params params{};
+            params.axis_count = 1U;
+            params.axis[0] = node.p[0];
+            params.start[0] = static_cast<std::int64_t>(node.p[1]);
+            params.end[0] = node.p[2] == kSliceToEnd ? std::numeric_limits<std::int64_t>::max()
+                                                     : static_cast<std::int64_t>(node.p[2]);
+            params.step[0] = node.p[3] == 0U ? 1 : static_cast<std::int64_t>(node.p[3]);
+            infr_shape derived{};
+            status = infr_slice_output_shape(&in_t.shape, &params, &derived);
+            if (status != INFR_OK) {
+                *err = where + ": infr_slice_output_shape: " + infr_status_str(status);
+                return false;
+            }
+            if (!detail::same_dims(out_slot, derived)) {
+                *err = where + ": declared output dims disagree with the slice geometry";
+                return false;
+            }
+            status = infr_slice_f32(&in_t, &params, &out_t, workspace);
         } else if (node.op == kOpMul || node.op == kOpAdd) {
             /* A binary node reuses the two slot references a weightful node already has:
              * `in_slot` and `w_slot` are the operands, `b_slot` stays empty. The slot table
