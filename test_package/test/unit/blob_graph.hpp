@@ -87,6 +87,9 @@ constexpr std::uint8_t kOpConcat = 9;
 constexpr std::uint8_t kOpResize = 10;
 constexpr std::uint8_t kOpSoftmax = 11;
 constexpr std::uint8_t kOpLayerNorm = 12;
+// The first operator that needs the variadic record: ONNX `LSTM` at `seq_length == 1`.
+// 第一个需要变长记录的算子：ONNX 的 `LSTM` 在 `seq_length == 1`。
+constexpr std::uint8_t kOpLstm = 13;
 
 inline std::uint32_t perm_of(std::uint32_t packed, std::uint32_t axis) { return (packed >> (3U * axis)) & 0x7U; }
 
@@ -103,15 +106,39 @@ struct Slot {
     std::size_t arena = 0;   // float offset into the caller's arena
 };
 
+// v4's node record, and the shape every version is translated into: `in_count` inputs followed by
+// `out_count` outputs, ten references in all. `parse()` turns the v2/v3 record into this on the way
+// in, so the thirteen operator arms below have exactly one shape to handle -- the same rule the C
+// executor follows.
+//
+// v4 的节点记录，也是所有版本被翻译成的形状：`in_count` 个输入后接 `out_count` 个输出，一共十个
+// 引用。`parse()` 把 v2/v3 记录转成它，于是下面十三个算子分支只需要处理一种形状——与 C 执行器
+// 遵循同一条规则。
+constexpr std::uint32_t kRefMax = 10;
+constexpr std::uint32_t kMaxOutputs = 4;
+
 struct Node {
     std::uint8_t op = 0;
     std::uint8_t act = 0;
-    std::uint32_t in_slot = kNoSlot;
-    std::uint32_t out_slot = kNoSlot;
-    std::uint32_t w_slot = kNoSlot;
-    std::uint32_t b_slot = kNoSlot;
+    std::uint8_t in_count = 0;
+    std::uint8_t out_count = 0;
+    std::uint32_t refs[kRefMax] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     std::uint32_t p[4] = {0, 0, 0, 0};
 };
+
+// The four v2/v3 names, derived rather than stored: `in` is the first input, `w` and `b` the second
+// and third, `out` the first output. Every arm below still reads like the v2 code it was, and the
+// record underneath is variadic.
+//
+// 四个 v2/v3 名字是派生的而不是存下来的：`in` 是第一个输入，`w` 与 `b` 是第二、第三个，`out` 是
+// 第一个输出。下面每个分支读起来仍像它本来那份 v2 代码，而底下的记录已经是变长的。
+inline std::uint32_t in_of(const Node& node) { return node.in_count > 0 ? node.refs[0] : kNoSlot; }
+
+inline std::uint32_t out_of(const Node& node) { return node.refs[node.in_count]; }
+
+inline std::uint32_t w_of(const Node& node) { return node.in_count > 1 ? node.refs[1] : kNoSlot; }
+
+inline std::uint32_t b_of(const Node& node) { return node.in_count > 2 ? node.refs[2] : kNoSlot; }
 
 struct Blob {
     std::uint32_t version = 0;
@@ -120,6 +147,44 @@ struct Blob {
     std::vector<unsigned char> bytes; // owns the payloads
     std::size_t arena_floats = 0;     // required arena length in floats
 };
+
+// Every output of the last node, in order: an LSTM step reports `h'` and `c'`.
+// 最后一个节点的每个输出，按顺序：一步 LSTM 报 `h'` 与 `c'`。
+inline std::vector<std::uint32_t> output_slots(const Blob& blob) {
+    std::vector<std::uint32_t> slots;
+    if (blob.nodes.empty()) {
+        return slots;
+    }
+    const Node& last = blob.nodes.back();
+    for (std::uint32_t k = 0; k < last.out_count; ++k) {
+        slots.push_back(last.refs[last.in_count + k]);
+    }
+    return slots;
+}
+
+// The caller's buffers, in the order it fills them: runtime slots that nothing computes. A slot
+// written only by an `input` node is the v2/v3 spelling of the same idea, so one rule covers both.
+//
+// 调用方的缓冲区，按它填写的顺序：没有任何节点算出来的运行期槽。只有 `input` 节点写的槽是同一件
+// 事的 v2/v3 写法，于是一条规则覆盖两种记录。
+inline std::vector<std::uint32_t> graph_inputs(const Blob& blob) {
+    std::vector<bool> computed(blob.slots.size(), false);
+    for (const Node& node : blob.nodes) {
+        if (node.op == kOpInput) {
+            continue;
+        }
+        for (std::uint32_t k = 0; k < node.out_count; ++k) {
+            computed[node.refs[node.in_count + k]] = true;
+        }
+    }
+    std::vector<std::uint32_t> slots;
+    for (std::uint32_t index = 0; index < blob.slots.size(); ++index) {
+        if (blob.slots[index].byte_len == 0 && !computed[index]) {
+            slots.push_back(index);
+        }
+    }
+    return slots;
+}
 
 namespace detail {
 
@@ -166,10 +231,14 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
         return false;
     }
     out->version = detail::read_u32(bytes.data() + 8);
-    if (out->version != 2) {
-        *err = "unsupported blob version " + std::to_string(out->version) + " (this reader is v2)";
+    if (out->version != 2 && out->version != 4) {
+        *err = "unsupported blob version " + std::to_string(out->version) +
+               " (this reader is v2 or v4; v3 is the int8 path with its own reader)";
         return false;
     }
+    const bool variadic = out->version == 4;
+    const std::size_t node_stride = variadic ? 60U : 36U;
+    const std::size_t slot_stride = variadic ? 60U : 44U;
     const std::uint32_t node_count = detail::read_u32(bytes.data() + 12);
     const std::uint32_t slot_count = detail::read_u32(bytes.data() + 16);
     const std::uint32_t reserved = detail::read_u32(bytes.data() + 20);
@@ -179,7 +248,7 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
     }
 
     std::size_t offset = 24;
-    if (bytes.size() < offset + (static_cast<std::size_t>(node_count) * 36U)) {
+    if (bytes.size() < offset + (static_cast<std::size_t>(node_count) * node_stride)) {
         *err = "node table runs past the end of the blob";
         return false;
     }
@@ -189,24 +258,68 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
         Node& node = out->nodes[i];
         node.op = p[0];
         node.act = p[1];
+        if (variadic) {
+            node.in_count = p[2];
+            node.out_count = p[3];
+            if (node.in_count == 0 || node.out_count == 0 ||
+                static_cast<std::uint32_t>(node.in_count) + node.out_count > kRefMax) {
+                *err = "node " + std::to_string(i) + " declares " + std::to_string(node.in_count) + " in / " +
+                       std::to_string(node.out_count) + " out";
+                return false;
+            }
+            if (node.out_count > kMaxOutputs) {
+                *err = "node " + std::to_string(i) + " has more outputs than a view can carry";
+                return false;
+            }
+            for (std::uint32_t k = 0; k < kRefMax; ++k) {
+                node.refs[k] = detail::read_u32(p + 4 + (4U * k));
+            }
+            for (std::uint32_t k = static_cast<std::uint32_t>(node.in_count) + node.out_count; k < kRefMax; ++k) {
+                if (node.refs[k] != kNoSlot) {
+                    *err = "node " + std::to_string(i) + " has a reference past its counts";
+                    return false;
+                }
+            }
+            for (std::uint32_t k = 0; k < 4; ++k) {
+                node.p[k] = detail::read_u32(p + 4 + (4U * kRefMax) + (4U * k));
+            }
+            offset += node_stride;
+            continue;
+        }
         const std::uint16_t node_reserved = static_cast<std::uint16_t>(p[2] | (p[3] << 8));
         if (node_reserved != 0) {
             *err = "node " + std::to_string(i) + " reserved field is not zero";
             return false;
         }
-        node.in_slot = detail::read_u32(p + 4);
-        node.out_slot = detail::read_u32(p + 8);
-        node.w_slot = detail::read_u32(p + 12);
-        node.b_slot = detail::read_u32(p + 16);
+        // `in, out, w, b` -> inputs `in, w, b` (absent ones dropped) and one output. One
+        // translation, here, so the operator arms never see two shapes.
+        //
+        // `in, out, w, b` -> 输入 `in, w, b`（缺席的丢掉）加一个输出。翻译只在这里发生一次，算子
+        // 分支永远只看到一种形状。
+        const std::uint32_t named[3] = {detail::read_u32(p + 4), detail::read_u32(p + 12),
+                                        detail::read_u32(p + 16)};
+        std::uint32_t at = 0;
+        for (std::uint32_t ref : named) {
+            if (ref != kNoSlot) {
+                node.refs[at] = ref;
+                ++at;
+            }
+        }
+        node.in_count = static_cast<std::uint8_t>(at);
+        node.out_count = 1;
+        node.refs[at] = detail::read_u32(p + 8);
+        for (std::uint32_t k = at + 1; k < kRefMax; ++k) {
+            node.refs[k] = kNoSlot;
+        }
         for (std::uint32_t k = 0; k < 4; ++k) {
             node.p[k] = detail::read_u32(p + 20 + (4U * k));
         }
-        offset += 36;
+        offset += node_stride;
     }
 
     out->slots.resize(slot_count);
     for (std::uint32_t i = 0; i < slot_count; ++i) {
-        if (bytes.size() < offset + 44U) {
+        if (bytes.size() < offset + slot_stride) {
             *err = "slot " + std::to_string(i) + " header runs past the end of the blob";
             return false;
         }
@@ -219,7 +332,7 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
             slot.dims[axis] = detail::read_u32(p + 24 + (4U * axis));
         }
         slot.byte_len = detail::read_u32(p + 40);
-        offset += 44;
+        offset += slot_stride;
         if (slot.dtype != kDtypeF32) {
             *err = "slot " + slot.name + " dtype " + std::to_string(slot.dtype) + " is not F32";
             return false;
@@ -257,26 +370,21 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
     }
     for (std::uint32_t i = 0; i < node_count; ++i) {
         const Node& node = out->nodes[i];
-        const std::uint32_t refs[4] = {node.in_slot, node.out_slot, node.w_slot, node.b_slot};
-        for (std::uint32_t k = 0; k < 4; ++k) {
-            if (refs[k] != kNoSlot && refs[k] >= out->slots.size()) {
-                *err = "node " + std::to_string(i) + " references slot " + std::to_string(refs[k]) + " but only " +
-                       std::to_string(out->slots.size()) + " exist";
+        for (std::uint32_t k = 0; k < static_cast<std::uint32_t>(node.in_count) + node.out_count; ++k) {
+            if (node.refs[k] >= out->slots.size()) {
+                *err = "node " + std::to_string(i) + " references slot " + std::to_string(node.refs[k]) +
+                       " but only " + std::to_string(out->slots.size()) + " exist";
                 return false;
             }
         }
-        if (node.out_slot == kNoSlot) {
-            *err = "node " + std::to_string(i) + " has no output slot";
-            return false;
+        for (std::uint32_t k = 0; k < node.out_count; ++k) {
+            const std::uint32_t ref = node.refs[node.in_count + k];
+            if (is_constant[ref]) {
+                *err = "node " + std::to_string(i) + " writes into constant slot " + out->slots[ref].name;
+                return false;
+            }
         }
-        if (is_constant[node.out_slot]) {
-            *err = "node " + std::to_string(i) + " writes into constant slot " + out->slots[node.out_slot].name;
-            return false;
-        }
-        if (node.op == kOpInput) {
-            continue;
-        }
-        if (node.in_slot == kNoSlot) {
+        if (node.op != kOpInput && node.in_count == 0) {
             *err = "node " + std::to_string(i) + " is not an input but has no input slot";
             return false;
         }
@@ -299,23 +407,34 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
     for (std::size_t index = 0; index < count; ++index) {
         is_runtime[index] = out->slots[index].byte_len == 0;
     }
+    std::vector<bool> is_computed(count, false);
     for (std::size_t position = 0; position < out->nodes.size(); ++position) {
         const Node& node = out->nodes[position];
-        const std::uint32_t refs[3] = {node.in_slot, node.w_slot, node.b_slot};
-        for (std::uint32_t ref : refs) {
-            if (ref != kNoSlot && is_runtime[ref]) {
+        for (std::uint32_t k = 0; k < node.in_count; ++k) {
+            const std::uint32_t ref = node.refs[k];
+            if (is_runtime[ref]) {
                 last_use[ref] = position;
             }
         }
-        last_use[node.out_slot] = position;
-        is_written[node.out_slot] = true;
+        for (std::uint32_t k = 0; k < node.out_count; ++k) {
+            const std::uint32_t ref = node.refs[node.in_count + k];
+            last_use[ref] = position;
+            is_written[ref] = true;
+            if (node.op != kOpInput) {
+                is_computed[ref] = true;
+            }
+        }
     }
-    // A runtime slot nobody writes has no offset to start from: the layout would be
-    // built on an uninitialised value, so it is refused instead of guessed.
+    // A runtime slot nobody computes is a **graph input**: the caller fills it. A slot written only
+    // by `input` nodes is the v2/v3 spelling of the same thing, so one rule covers both versions.
+    // These are placed first, in ascending slot order, because that is the order the caller uses.
+    //
+    // 没有任何节点算出来的运行期槽是**图的输入**：由调用方填。只有 `input` 节点写的槽是同一件事的
+    // v2/v3 写法，于是一条规则覆盖两个版本。它们按槽下标升序最先落位，因为调用方就是这个顺序。
+    std::vector<std::size_t> supplied;
     for (std::size_t index = 0; index < count; ++index) {
-        if (is_runtime[index] && !is_written[index]) {
-            *err = "runtime slot " + out->slots[index].name + " is never written";
-            return false;
+        if (is_runtime[index] && !is_computed[index]) {
+            supplied.push_back(index);
         }
     }
 
@@ -325,8 +444,26 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
     };
     std::vector<Free> free_blocks;
     std::size_t tail = 0;
+    std::vector<bool> placed_slot(count, false);
+    for (std::size_t index : supplied) {
+        out->slots[index].arena = tail;
+        placed_slot[index] = true;
+        tail += detail::slot_floats(out->slots[index]);
+    }
     for (std::size_t position = 0; position < out->nodes.size(); ++position) {
-        Slot& produced = out->slots[out->nodes[position].out_slot];
+      const Node& node_at = out->nodes[position];
+      for (std::uint32_t which = 0; which < node_at.out_count; ++which) {
+        const std::uint32_t target = node_at.refs[node_at.in_count + which];
+        // An `input` node writes the caller's buffer, already placed above as a graph input.
+        // Placing it twice would waste arena and overlap two live ranges.
+        //
+        // `input` 节点写的是调用方的缓冲区，已在上面作为图输入落位。落两次既浪费 arena，又让两段
+        // 活跃区间重叠。
+        if (placed_slot[target]) {
+            continue;
+        }
+        placed_slot[target] = true;
+        Slot& produced = out->slots[target];
         const std::size_t need = detail::slot_floats(produced);
         bool placed = false;
         for (std::size_t block = 0; block < free_blocks.size(); ++block) {
@@ -353,6 +490,7 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
         }
         std::sort(free_blocks.begin(), free_blocks.end(),
                   [](const Free& lhs, const Free& rhs) { return lhs.offset < rhs.offset; });
+      }
     }
     out->arena_floats = tail;
     out->bytes = std::move(bytes);
@@ -361,16 +499,14 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
 
 // The slot the caller must fill before `run()`: the output of the first `input` node.
 inline std::uint32_t input_slot(const Blob& blob) {
-    for (const Node& node : blob.nodes) {
-        if (node.op == kOpInput) {
-            return node.out_slot;
-        }
-    }
-    return kNoSlot;
+    const std::vector<std::uint32_t> slots = graph_inputs(blob);
+    return slots.empty() ? kNoSlot : slots.front();
 }
 
 // The slot `run()` produces: the output of the last node.
-inline std::uint32_t output_slot(const Blob& blob) { return blob.nodes.empty() ? kNoSlot : blob.nodes.back().out_slot; }
+inline std::uint32_t output_slot(const Blob& blob) {
+    return blob.nodes.empty() ? kNoSlot : out_of(blob.nodes.back());
+}
 
 namespace detail {
 
@@ -431,22 +567,22 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
         if (node.op == kOpInput) {
             continue;
         }
-        if (!detail::bind(blob, arena, node.out_slot, &out_t, err)) {
+        if (!detail::bind(blob, arena, out_of(node), &out_t, err)) {
             *err = where + ": " + *err;
             return false;
         }
-        const Slot& out_slot = blob.slots[node.out_slot];
+        const Slot& out_slot = blob.slots[out_of(node)];
         infr_status status = INFR_OK;
 
         if (node.op == kOpConv2d) {
             infr_tensor in_t{};
             infr_tensor w_t{};
-            if (!detail::bind(blob, arena, node.in_slot, &in_t, err) ||
-                !detail::bind(blob, arena, node.w_slot, &w_t, err)) {
+            if (!detail::bind(blob, arena, in_of(node), &in_t, err) ||
+                !detail::bind(blob, arena, w_of(node), &w_t, err)) {
                 *err = where + ": " + *err;
                 return false;
             }
-            const Slot& w_slot = blob.slots[node.w_slot];
+            const Slot& w_slot = blob.slots[w_of(node)];
             if (w_slot.rank != 4 || in_t.shape.dims[3] % node.p[3] != 0) {
                 *err = where + ": filter rank or groups do not divide the input channels";
                 return false;
@@ -476,11 +612,11 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
                 *err = where + ": declared output dims disagree with the convolution geometry";
                 return false;
             }
-            const float* bias = node.b_slot == kNoSlot ? nullptr : detail::slot_const(blob, node.b_slot);
+            const float* bias = b_of(node) == kNoSlot ? nullptr : detail::slot_const(blob, b_of(node));
             status = infr_conv2d_f32(&in_t, &w_t, bias, &params, &out_t, workspace);
         } else if (node.op == kOpMaxPool2d) {
             infr_tensor in_t{};
-            if (!detail::bind(blob, arena, node.in_slot, &in_t, err)) {
+            if (!detail::bind(blob, arena, in_of(node), &in_t, err)) {
                 *err = where + ": " + *err;
                 return false;
             }
@@ -505,7 +641,7 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             status = infr_max_pool2d_f32(&in_t, &params, &out_t, workspace);
         } else if (node.op == kOpMeanHw) {
             infr_tensor in_t{};
-            if (!detail::bind(blob, arena, node.in_slot, &in_t, err)) {
+            if (!detail::bind(blob, arena, in_of(node), &in_t, err)) {
                 *err = where + ": " + *err;
                 return false;
             }
@@ -513,13 +649,13 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
         } else if (node.op == kOpFc) {
             infr_tensor in_t{};
             infr_tensor w_t{};
-            if (!detail::bind(blob, arena, node.in_slot, &in_t, err) ||
-                !detail::bind(blob, arena, node.w_slot, &w_t, err)) {
+            if (!detail::bind(blob, arena, in_of(node), &in_t, err) ||
+                !detail::bind(blob, arena, w_of(node), &w_t, err)) {
                 *err = where + ": " + *err;
                 return false;
             }
-            const Slot& w_slot = blob.slots[node.w_slot];
-            if (w_slot.rank != 2 || detail::slot_floats(blob.slots[node.in_slot]) != w_slot.dims[1]) {
+            const Slot& w_slot = blob.slots[w_of(node)];
+            if (w_slot.rank != 2 || detail::slot_floats(blob.slots[in_of(node)]) != w_slot.dims[1]) {
                 *err = where + ": fc weight is not [out, in] or its input extent disagrees";
                 return false;
             }
@@ -528,10 +664,10 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
                 *err = where + ": the fc kernel is not registered";
                 return false;
             }
-            float* out_data = detail::slot_data(blob, arena, node.out_slot);
-            const float* in_data = detail::slot_data(blob, arena, node.in_slot);
-            const float* w_data = detail::slot_const(blob, node.w_slot);
-            const float* b_data = node.b_slot == kNoSlot ? nullptr : detail::slot_const(blob, node.b_slot);
+            float* out_data = detail::slot_data(blob, arena, out_of(node));
+            const float* in_data = detail::slot_data(blob, arena, in_of(node));
+            const float* w_data = detail::slot_const(blob, w_of(node));
+            const float* b_data = b_of(node) == kNoSlot ? nullptr : detail::slot_const(blob, b_of(node));
             for (std::uint32_t oc = 0; oc < w_slot.dims[0]; ++oc) {
                 float acc = 0.0F;
                 const void* dot_inputs[2] = {in_data, w_data + (static_cast<std::size_t>(oc) * w_slot.dims[1])};
@@ -545,7 +681,7 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             }
         } else if (node.op == kOpSlice) {
             infr_tensor in_t{};
-            if (!detail::bind(blob, arena, node.in_slot, &in_t, err)) {
+            if (!detail::bind(blob, arena, in_of(node), &in_t, err)) {
                 *err = where + ": " + *err;
                 return false;
             }
@@ -569,7 +705,7 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             status = infr_slice_f32(&in_t, &params, &out_t, workspace);
         } else if (node.op == kOpTranspose) {
             infr_tensor in_t{};
-            if (!detail::bind(blob, arena, node.in_slot, &in_t, err)) {
+            if (!detail::bind(blob, arena, in_of(node), &in_t, err)) {
                 *err = where + ": " + *err;
                 return false;
             }
@@ -596,8 +732,8 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
         } else if (node.op == kOpConcat) {
             infr_tensor a_t{};
             infr_tensor b_t{};
-            if (!detail::bind(blob, arena, node.in_slot, &a_t, err) ||
-                !detail::bind(blob, arena, node.w_slot, &b_t, err)) {
+            if (!detail::bind(blob, arena, in_of(node), &a_t, err) ||
+                !detail::bind(blob, arena, w_of(node), &b_t, err)) {
                 *err = where + ": " + *err;
                 return false;
             }
@@ -618,7 +754,7 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             status = infr_concat_f32(inputs, &params, &out_t, workspace);
         } else if (node.op == kOpResize) {
             infr_tensor in_t{};
-            if (!detail::bind(blob, arena, node.in_slot, &in_t, err)) {
+            if (!detail::bind(blob, arena, in_of(node), &in_t, err)) {
                 *err = where + ": " + *err;
                 return false;
             }
@@ -646,7 +782,7 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             status = infr_resize_f32(&in_t, &params, &out_t);
         } else if (node.op == kOpSoftmax) {
             infr_tensor in_t{};
-            if (!detail::bind(blob, arena, node.in_slot, &in_t, err)) {
+            if (!detail::bind(blob, arena, in_of(node), &in_t, err)) {
                 *err = where + ": " + *err;
                 return false;
             }
@@ -655,7 +791,7 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             status = infr_softmax_f32(&in_t, &params, &out_t, workspace);
         } else if (node.op == kOpLayerNorm) {
             infr_tensor in_t{};
-            if (!detail::bind(blob, arena, node.in_slot, &in_t, err)) {
+            if (!detail::bind(blob, arena, in_of(node), &in_t, err)) {
                 *err = where + ": " + *err;
                 return false;
             }
@@ -670,8 +806,8 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
              * `mul` differ only in which registered kernel they call. */
             infr_tensor a_t{};
             infr_tensor b_t{};
-            if (!detail::bind(blob, arena, node.in_slot, &a_t, err) ||
-                !detail::bind(blob, arena, node.w_slot, &b_t, err)) {
+            if (!detail::bind(blob, arena, in_of(node), &a_t, err) ||
+                !detail::bind(blob, arena, w_of(node), &b_t, err)) {
                 *err = where + ": " + *err;
                 return false;
             }
@@ -698,8 +834,8 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             if (node.p[0] == 1) {
                 const std::size_t channels = out_slot.dims[3];
                 if (node.op != kOpMul || channels == 0 || count == 0 || count % channels != 0 ||
-                    detail::slot_floats(blob.slots[node.in_slot]) != count ||
-                    detail::slot_floats(blob.slots[node.w_slot]) != channels) {
+                    detail::slot_floats(blob.slots[in_of(node)]) != count ||
+                    detail::slot_floats(blob.slots[w_of(node)]) != channels) {
                     *err = where + ": a per-channel gate needs (H,W,C) times (C,)";
                     return false;
                 }
@@ -710,9 +846,9 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
                     *err = where + ": the mul kernel is not registered";
                     return false;
                 }
-                float* out_data = detail::slot_data(blob, arena, node.out_slot);
-                const float* in_data = detail::slot_data(blob, arena, node.in_slot);
-                const float* factors = detail::slot_data(blob, arena, node.w_slot);
+                float* out_data = detail::slot_data(blob, arena, out_of(node));
+                const float* in_data = detail::slot_data(blob, arena, in_of(node));
+                const float* factors = detail::slot_data(blob, arena, w_of(node));
                 status = INFR_OK;
                 for (std::size_t pixel = 0; pixel < pixels; ++pixel) {
                     const void* gate_in[2] = {in_data + (pixel * channels), factors};
@@ -736,8 +872,8 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
                 }
                 continue;
             }
-            if (detail::slot_floats(blob.slots[node.in_slot]) != count ||
-                detail::slot_floats(blob.slots[node.w_slot]) != count) {
+            if (detail::slot_floats(blob.slots[in_of(node)]) != count ||
+                detail::slot_floats(blob.slots[w_of(node)]) != count) {
                 *err = where + ": binary operands disagree with the output extent";
                 return false;
             }
@@ -748,10 +884,70 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
                 *err = where + ": the " + kernel + " kernel is not registered";
                 return false;
             }
-            const void* operands[2] = {detail::slot_data(blob, arena, node.in_slot),
-                                       detail::slot_data(blob, arena, node.w_slot)};
-            void* product[1] = {detail::slot_data(blob, arena, node.out_slot)};
+            const void* operands[2] = {detail::slot_data(blob, arena, in_of(node)),
+                                       detail::slot_data(blob, arena, w_of(node))};
+            void* product[1] = {detail::slot_data(blob, arena, out_of(node))};
             status = binary->fn(operands, product, static_cast<std::uint32_t>(count), nullptr);
+        } else if (node.op == kOpLstm) {
+            // ONNX `LSTM` at `seq_length == 1`. The input order is positional, so the two optional
+            // operands come last: `[x, h, c, W, R]`, then `B`, then `P`. `w_of`/`b_of` do not apply
+            // here -- ONNX's `B` is the fourth operand, not the second.
+            //
+            // ONNX 的 `LSTM` 在 `seq_length == 1`。输入按下标定位，所以两个可选操作数排在最后：
+            // `[x, h, c, W, R]`，然后 `B`，然后 `P`。`w_of`/`b_of` 在这里不适用——ONNX 的 `B` 是
+            // 第四个操作数，不是第二个。
+            infr_lstm_params params{};
+            infr_tensor x_t;
+            infr_tensor h_t;
+            infr_tensor c_t;
+            infr_tensor w_t;
+            infr_tensor r_t;
+            infr_tensor b_t;
+            infr_tensor p_t;
+            infr_tensor h_next;
+            infr_tensor c_next;
+            const infr_tensor* optional_b = nullptr;
+            const infr_tensor* optional_p = nullptr;
+            if (node.in_count < 5 || node.in_count > 7 || node.out_count != 2) {
+                *err = where + ": an LSTM node takes 5..7 inputs and exactly 2 outputs";
+                return false;
+            }
+            if (!detail::bind(blob, arena, node.refs[0], &x_t, err) ||
+                !detail::bind(blob, arena, node.refs[1], &h_t, err) ||
+                !detail::bind(blob, arena, node.refs[2], &c_t, err) ||
+                !detail::bind(blob, arena, node.refs[3], &w_t, err) ||
+                !detail::bind(blob, arena, node.refs[4], &r_t, err)) {
+                *err = where + ": " + *err;
+                return false;
+            }
+            if (node.in_count > 5) {
+                if (!detail::bind(blob, arena, node.refs[5], &b_t, err)) {
+                    *err = where + ": " + *err;
+                    return false;
+                }
+                optional_b = &b_t;
+            }
+            if (node.in_count > 6) {
+                if (!detail::bind(blob, arena, node.refs[6], &p_t, err)) {
+                    *err = where + ": " + *err;
+                    return false;
+                }
+                optional_p = &p_t;
+            }
+            if (!detail::bind(blob, arena, node.refs[node.in_count + 0], &h_next, err) ||
+                !detail::bind(blob, arena, node.refs[node.in_count + 1], &c_next, err)) {
+                *err = where + ": " + *err;
+                return false;
+            }
+            params.hidden = node.p[0];
+            params.dirs = node.p[1];
+            const std::uint32_t clip_bits = node.p[2];
+            float clip = 0.0F;
+            static_assert(sizeof clip == sizeof clip_bits, "fp32 and uint32 are the same width");
+            std::memcpy(&clip, &clip_bits, sizeof clip);
+            params.clip = clip;
+            status = infr_lstm_f32(&x_t, &w_t, &r_t, optional_b, &h_t, &c_t, optional_p, &params, &h_next, &c_next,
+                                   workspace);
         } else {
             *err = where + ": unknown op " + std::to_string(node.op);
             return false;
@@ -767,7 +963,7 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
                 *err = where + ": activation " + std::to_string(node.act) + " is not implemented";
                 return false;
             }
-            float* out_data = detail::slot_data(blob, arena, node.out_slot);
+            float* out_data = detail::slot_data(blob, arena, out_of(node));
             act(out_data, out_data, static_cast<std::uint32_t>(detail::slot_floats(out_slot)));
         }
     }
@@ -806,8 +1002,24 @@ struct I8Slot {
     std::uint32_t scale_count = 0;
 };
 
+// The int8 reader is v3-only, so it keeps the fixed four-name node record instead of borrowing the
+// variadic one: `parse_i8` refuses anything but `input -> conv2d -> output`, and a struct it shares
+// with the fp32 path would have to grow whenever that path does.
+//
+// int8 读取器只认 v3，所以它保留固定的四字段节点记录，而不是借用变长那份：`parse_i8` 只接
+// `input -> conv2d -> output`，而与 fp32 路径共用一个 struct 意味着 fp32 一改它就要跟着长。
+struct I8Node {
+    std::uint8_t op = 0;
+    std::uint8_t act = 0;
+    std::uint32_t in_slot = kNoSlot;
+    std::uint32_t out_slot = kNoSlot;
+    std::uint32_t w_slot = kNoSlot;
+    std::uint32_t b_slot = kNoSlot;
+    std::uint32_t p[4] = {0, 0, 0, 0};
+};
+
 struct I8Blob {
-    std::vector<Node> nodes;
+    std::vector<I8Node> nodes;
     std::vector<I8Slot> slots;
     std::vector<unsigned char> bytes;
 };
@@ -841,7 +1053,7 @@ inline bool parse_i8(std::vector<unsigned char> bytes, I8Blob* out, std::string*
     out->nodes.resize(node_count);
     for (std::uint32_t i = 0; i < node_count; ++i) {
         const unsigned char* p = bytes.data() + offset;
-        Node& node = out->nodes[i];
+        I8Node& node = out->nodes[i];
         node.op = p[0];
         node.act = p[1];
         node.in_slot = read_u32(p + 4);
@@ -957,9 +1169,9 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         return false;
     }
     std::uint32_t input_slot_index = kNoSlot;
-    std::vector<const Node*> convs;
+    std::vector<const I8Node*> convs;
     for (std::size_t i = 0; i < blob.nodes.size(); ++i) {
-        const Node& node = blob.nodes[i];
+        const I8Node& node = blob.nodes[i];
         if (node.op == kOpInput) {
             input_slot_index = node.out_slot;
             continue;
@@ -986,7 +1198,7 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
     std::vector<std::size_t> at(blob.slots.size(), 0);
     std::vector<bool> placed(blob.slots.size(), false);
     std::size_t arena_need = 0;
-    for (const Node* node : convs) {
+    for (const I8Node* node : convs) {
         if (!placed[node->out_slot]) {
             count[node->out_slot] = element_count(blob.slots[node->out_slot]);
             at[node->out_slot] = arena_need;
@@ -1011,7 +1223,7 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         return false;
     }
 
-    for (const Node* node : convs) {
+    for (const I8Node* node : convs) {
         const I8Slot& in_slot = blob.slots[node->in_slot];
         const I8Slot& w_slot = blob.slots[node->w_slot];
         const I8Slot& b_slot = blob.slots[node->b_slot];

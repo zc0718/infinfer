@@ -89,7 +89,7 @@ TEST(GraphBlobOnnxSubset, TheImportedGraphHasTheShapeTheImporterDeclared) {
     const auto& computed_gate = blob.slots[4];  /* `pooled` */
     EXPECT_EQ(0U, computed_gate.byte_len)
         << "the computed gate must be a runtime slot: a real SE block computes it";
-    EXPECT_EQ(blob.nodes[3].w_slot, 4U) << "the per-channel mul reads the pooling node's slot";
+    EXPECT_EQ(infrb::w_of(blob.nodes[3]), 4U) << "the per-channel mul reads the pooling node's slot";
     const auto& stored_gate = blob.slots[7];  /* `bias`, transposed to (1,1,1,3) */
     EXPECT_NE(0U, stored_gate.byte_len) << "the stored gate must carry its payload";
 

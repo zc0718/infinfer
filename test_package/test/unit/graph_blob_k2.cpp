@@ -79,14 +79,15 @@ TEST(GraphBlobK2, TheBlobOwnsTheGraph) {
     std::vector<std::size_t> live_to(blob.slots.size(), 0);
     for (std::size_t position = 0; position < blob.nodes.size(); ++position) {
         const auto& node = blob.nodes[position];
-        const std::uint32_t refs[3] = {node.in_slot, node.w_slot, node.b_slot};
+        const std::uint32_t refs[3] = {infrb::in_of(node), infrb::w_of(node), infrb::b_of(node)};
         for (std::uint32_t ref : refs) {
             if (ref != infrb::kNoSlot && extent[ref] != 0) {
                 live_to[ref] = position;
             }
         }
-        live_from[node.out_slot] = position;
-        live_to[node.out_slot] = position;
+        const std::uint32_t produced = infrb::out_of(node);
+        live_from[produced] = position;
+        live_to[produced] = position;
     }
     for (std::size_t a = 0; a < blob.slots.size(); ++a) {
         if (extent[a] == 0) {

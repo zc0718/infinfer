@@ -195,7 +195,15 @@ def plan_arena(slots, nodes):
         for axis in dims:
             count *= axis
         counts.append(None if payload else count)
-    refs = [(node["in"], node["out"], node["w"], node["b"]) for node in nodes]
+    # `(inputs, outputs)`, the shape `blobfmt.plan_arena` works on for every version: the builder's
+    # `in`/`w`/`b` are inputs in that order and `out` is the single output.
+    #
+    # `(inputs, outputs)`，也就是 `blobfmt.plan_arena` 对所有版本使用的形状：构建器的 `in`/`w`/`b`
+    # 按这个顺序是输入，`out` 是唯一的输出。
+    refs = []
+    for node in nodes:
+        inputs = tuple(ref for ref in (node["in"], node["w"], node["b"]) if ref is not None)
+        refs.append((inputs, (node["out"],)))
     naive = sum(count for count in counts if count is not None)
     return naive, blobfmt.plan_arena(counts, refs)
 

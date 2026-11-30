@@ -22,9 +22,14 @@ Layout (little endian):
     u32 slot_count
     u32 reserved = 0
 
-    per node, 36 B:
+    per node, 36 B (v2/v3):
         u8  op, u8 act, u16 reserved = 0
         u32 in_slot, out_slot, w_slot, b_slot      (NO_SLOT = absent)
+        u32 p[4]
+
+    per node, 60 B (v4):
+        u8  op, u8 act, u8 in_count, u8 out_count
+        u32 refs[10]     (in_count inputs, then out_count outputs)
         u32 p[4]
 
     per slot:
@@ -58,6 +63,30 @@ MAGIC = b"INFRKAT\0"
 # 因为会重新解释既有文件的格式，就不叫格式。
 VERSION_V2 = 2
 VERSION = 3
+# Version 4 makes the node record **variadic**: `in_count` inputs followed by `out_count` outputs,
+# ten references in all. v2/v3 froze one output and three named inputs (`in, w, b`), which covers a
+# DAG of single-result operators and does not cover anything shaped like an RNN cell: one LSTM step
+# reads `x, h, c, W, R, B` and writes `h'/c'`. Every real interchange format states a node as a list
+# of input references and a list of output references -- ONNX `NodeProto` has
+# `repeated string input/output`, a TFLite node carries a tensor-index array -- so the variadic form
+# is the de facto shape and the fixed three was our own invention. v4 keeps the 24-byte header and
+# the v3 slot records; only the node record grows. v2/v3 stay readable, and since the existing
+# fixtures are exactly those versions, the old paths are their own regression test.
+#
+# v4 把节点记录改成**变长**：`in_count` 个输入后接 `out_count` 个输出，一共十个引用。v2/v3 冻住了
+# 一个输出与三个具名输入（`in, w, b`），够表达单结果算子的 DAG，但不够表达任何形状像 RNN 单元
+# 的东西：一步 LSTM 要读 `x, h, c, W, R, B`、写 `h'/c'`。所有真实交换格式都把节点写成"一组输入
+# 引用 + 一组输出引用"——ONNX 的 `NodeProto` 是 `repeated string input/output`，TFLite 的节点带一个
+# 张量下标数组——所以变长才是事实形态，固定三个反而是我们自己的发明。v4 保留 24 字节文件头与 v3
+# 的槽记录，只有节点记录变长。v2/v3 继续可读，而既有夹具正是这两个版本，于是老路径自带回归。
+VERSION_V4 = 4
+NODE_SIZE_V4 = 60
+# Ten because one LSTM step with peepholes is seven inputs (`x, h, c, W, R, B, P`) and two outputs:
+# a ceiling the first real user already exceeds would be a ceiling chosen for looks.
+#
+# 取十是因为带窥孔的一步 LSTM 是七个输入（`x, h, c, W, R, B, P`）加两个输出：第一个真实用户就会
+# 撑破的上限，只是为了好看才定的上限。
+REF_MAX = 10
 DTYPE_F32 = 1
 DTYPE_I8 = 2
 DTYPE_I32 = 3
@@ -101,7 +130,18 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # 布局族与归约族。四个参数都是 u32，所以多值操作数要打包，而打包规则写在这里而不是让每个
       # 站点自己猜：transpose 3 位/轴（秩 ≤ 4），resize 8 位/轴（每轴 ≤ 255）。打包带来的限制
       # 是真实存在的，因此写出来。
-      "transpose": 8, "concat": 9, "resize": 10, "softmax": 11, "layer_norm": 12}
+      "transpose": 8, "concat": 9, "resize": 10, "softmax": 11, "layer_norm": 12,
+      # The first operator that needs the variadic record: `inputs = [x, h, c, w, r, b]` plus an
+      # optional `p` for the peepholes, in ONNX's own order, `outputs = [h', c']`, and
+      # `p = (hidden, dirs, clip as float bits, 0)`. An optional `b`/`p` is simply absent from the
+      # input list, which is how this format says "not specified" -- the same thing ONNX says by
+      # omitting a trailing optional input.
+      #
+      # 第一个需要变长记录的算子：`inputs = [x, h, c, w, r, b]` 再加可选的 `p`（窥孔），顺序就是
+      # ONNX 的；`outputs = [h', c']`；`p = (hidden, dirs, clip 的 float 位, 0)`。可选的 `b`/`p`
+      # 直接从输入列表里缺席，这就是本格式表达"未指定"的方式——与 ONNX 省略尾部可选输入是同一件
+      # 事。
+      "lstm": 13}
 ACT = {"none": 0, "relu": 1, "relu_n1_to_1": 2, "relu6": 3, "tanh": 4, "sign_bit": 5,
        "hard_swish": 6, "hard_sigmoid": 7}
 
@@ -185,11 +225,37 @@ def slot(name: str, dims, payload: bytes, dtype: int = DTYPE_F32, quant=None,
             payload + struct.pack(f"<{len(channel_scales)}f", *channel_scales))
 
 
-def encode_node(index_of, node) -> bytes:
-    """One node record. Slot references are names here and indices on disk."""
+def encode_node(index_of, node, version: int = VERSION_V2) -> bytes:
+    """One node record. Slot references are names here and indices on disk.
+
+    A v4 node names its operands as two lists, `inputs` and `outputs`; that is the whole point of
+    the version, so the old `in`/`out`/`w`/`b` spelling is refused rather than translated. A node
+    with two spellings is what this format has spent three versions avoiding.
+
+    v4 节点把操作数写成 `inputs` 与 `outputs` 两个列表；这正是这个版本的全部理由，所以旧的
+    `in`/`out`/`w`/`b` 写法被拒绝而不是被翻译——一个节点两种写法，恰好是这套格式用三个版本一直
+    在避免的事。
+    """
     def ref(key):
         name = node.get(key)
         return NO_SLOT if name is None else index_of[name]
+
+    if version == VERSION_V4:
+        inputs = list(node.get("inputs", ()))
+        outputs = list(node.get("outputs", ()))
+        if not inputs or not outputs:
+            raise SystemExit(f"blobfmt: v4 node {node.get('op')} needs both `inputs` and `outputs`")
+        if len(inputs) + len(outputs) > REF_MAX:
+            raise SystemExit(f"blobfmt: v4 node {node.get('op')} has {len(inputs) + len(outputs)} "
+                             f"references, max {REF_MAX}")
+        for old_key in ("in", "out", "w", "b"):
+            if old_key in node:
+                raise SystemExit(f"blobfmt: v4 node {node.get('op')} uses the v2/v3 `{old_key}` spelling")
+        refs = [index_of[name] for name in inputs] + [index_of[name] for name in outputs]
+        refs += [NO_SLOT] * (REF_MAX - len(refs))
+        return (struct.pack("<BBBB", OP[node["op"]], ACT[node.get("act", "none")], len(inputs), len(outputs)) +
+                struct.pack(f"<{REF_MAX}I", *refs) +
+                struct.pack("<4I", *node.get("p", (0, 0, 0, 0))))
 
     return (struct.pack("<BBH", OP[node["op"]], ACT[node.get("act", "none")], 0) +
             struct.pack("<IIII", ref("in"), ref("out"), ref("w"), ref("b")) +
@@ -211,7 +277,7 @@ def build(slot_specs, nodes, version: int = VERSION_V2) -> bytes:
             parts.append(slot(spec[0], spec[1], spec[2], dtype=spec[3], quant=spec[4],
                               version=version))
     slot_bytes = b"".join(parts)
-    node_bytes = b"".join(encode_node(index_of, node) for node in nodes)
+    node_bytes = b"".join(encode_node(index_of, node, version) for node in nodes)
     return (MAGIC + struct.pack("<IIII", version, len(nodes), len(slot_specs), 0) +
             node_bytes + slot_bytes)
 
@@ -229,16 +295,17 @@ def walk_slots(data: bytes):
     if len(data) < HEADER_SIZE or data[:8] != MAGIC:
         raise SystemExit("blobfmt: not an INFRKAT blob")
     version, node_count, slot_count, reserved = struct.unpack_from("<IIII", data, 8)
-    if version not in (VERSION_V2, VERSION):
+    if version not in (VERSION_V2, VERSION, VERSION_V4):
         raise SystemExit(f"blobfmt: unsupported version {version} (this reader is "
-                         f"v{VERSION_V2} or v{VERSION})")
+                         f"v{VERSION_V2}, v{VERSION} or v{VERSION_V4})")
     if reserved != 0:
         raise SystemExit("blobfmt: header reserved field is not zero")
     header = SLOT_HEADER_SIZE if version == VERSION_V2 else SLOT_HEADER_SIZE_V3
+    node_stride = NODE_SIZE_V4 if version == VERSION_V4 else NODE_SIZE
     offset = HEADER_SIZE
-    if offset + node_count * NODE_SIZE > len(data):
+    if offset + node_count * node_stride > len(data):
         raise SystemExit("blobfmt: node table runs past the end of the blob")
-    offset += node_count * NODE_SIZE
+    offset += node_count * node_stride
     slots = []
     for index in range(slot_count):
         if offset + header > len(data):
@@ -286,6 +353,45 @@ def walk_slots(data: bytes):
     return version, node_count, slot_count, slots
 
 
+def nodes(data: bytes):
+    """`[(op, act, inputs, outputs, p)]` -- the one node decoder, for every version.
+
+    v2/v3 nodes are translated into the same two lists rather than being special-cased by every
+    caller: `in, out, w, b` becomes `inputs = [in, w, b]` (absent ones dropped) and
+    `outputs = [out]`. The translation lives here, so no reader grows its own idea of what a
+    version means -- the same rule `walk_slots` follows for the slot records.
+
+    v2/v3 的节点被翻译成同样的两个列表，而不是让每个调用方各自特判：`in, out, w, b` 变成
+    `inputs = [in, w, b]`（缺席的丢掉）、`outputs = [out]`。翻译放在这里，于是没有哪个读取器会
+    长出自己的一套"版本是什么"的理据——与 `walk_slots` 对槽记录遵循的规则相同。
+    """
+    version, node_count, _slot_count, _slots = walk_slots(data)
+    decoded = []
+    for index in range(node_count):
+        if version == VERSION_V4:
+            base = HEADER_SIZE + (index * NODE_SIZE_V4)
+            op, act, in_count, out_count = struct.unpack_from("<BBBB", data, base)
+            if in_count == 0 or out_count == 0 or (in_count + out_count) > REF_MAX:
+                raise SystemExit(f"blobfmt: v4 node {index} declares {in_count} in / {out_count} out")
+            refs = struct.unpack_from(f"<{REF_MAX}I", data, base + 4)
+            for slot in refs[in_count + out_count:]:
+                if slot != NO_SLOT:
+                    raise SystemExit(f"blobfmt: v4 node {index} has a reference past its counts")
+            inputs = tuple(refs[:in_count])
+            outputs = tuple(refs[in_count:in_count + out_count])
+            params = struct.unpack_from("<4I", data, base + 4 + (REF_MAX * 4))
+        else:
+            base = HEADER_SIZE + (index * NODE_SIZE)
+            op = data[base]
+            act = data[base + 1]
+            in_slot, out_slot, w_slot, b_slot = struct.unpack_from("<IIII", data, base + 4)
+            inputs = tuple(ref for ref in (in_slot, w_slot, b_slot) if ref != NO_SLOT)
+            outputs = (out_slot,)
+            params = struct.unpack_from("<4I", data, base + 20)
+        decoded.append((op, act, inputs, outputs, params))
+    return decoded
+
+
 def parse_constants(data: bytes) -> dict:
     """The constant fp32 slots of a blob, as `{name: (float, ...)}`.
 
@@ -324,14 +430,12 @@ def layout(data: bytes):
     一遍。给的是元素数而非字节，因为 fp32 调用方就是按 float 定尺寸的；要字节的调用方问
     `layout_bytes`。
     """
-    _version, node_count, _slots, slots = walk_slots(data)
+    _version, _node_count, _slot_count, slots = walk_slots(data)
     node_refs = []
     ops = []
-    for index in range(node_count):
-        base = HEADER_SIZE + index * NODE_SIZE
-        ops.append(data[base])
-        refs = struct.unpack_from("<IIII", data, base + 4)
-        node_refs.append(tuple(None if ref == NO_SLOT else ref for ref in refs))
+    for op, _act, inputs, outputs, _params in nodes(data):
+        ops.append(op)
+        node_refs.append((inputs, outputs))
     for entry in slots:
         if entry["dtype"] != DTYPE_F32:
             raise SystemExit(f"blobfmt: slot {entry['name']} is not fp32")
@@ -349,14 +453,12 @@ def layout_bytes(data: bytes):
     int8 图的 arena 不是 float 个数，混用 dtype 的调用方没法用 `layout` 的单位表达需求。单独
     一份而不是改 `layout`，因为改它会静默改变每个既有 fp32 调用方的 arena 尺寸。
     """
-    _version, node_count, _slots, slots = walk_slots(data)
+    _version, _node_count, _slot_count, slots = walk_slots(data)
     node_refs = []
     ops = []
-    for index in range(node_count):
-        base = HEADER_SIZE + index * NODE_SIZE
-        ops.append(data[base])
-        refs = struct.unpack_from("<IIII", data, base + 4)
-        node_refs.append(tuple(None if ref == NO_SLOT else ref for ref in refs))
+    for op, _act, inputs, outputs, _params in nodes(data):
+        ops.append(op)
+        node_refs.append((inputs, outputs))
     slot_bytes = [None if entry["byte_len"] else entry["count"] * ELEM_SIZE[entry["dtype"]]
                   for entry in slots]
     return slot_bytes, [entry["dtype"] for entry in slots], node_refs, ops
@@ -372,12 +474,43 @@ def endpoints(slot_counts, node_refs, ops):
     模型文件已经说了输入多宽，C 侧不该再说一次。
     """
     in_floats = 0
-    for op, refs in zip(ops, node_refs):
+    for op, (_inputs, outputs) in zip(ops, node_refs):
         if op == OP["input"]:
-            in_floats = slot_counts[refs[1]]
+            in_floats = slot_counts[outputs[0]]
             break
-    out_floats = slot_counts[node_refs[-1][1]] if node_refs else 0
+    out_floats = slot_counts[node_refs[-1][1][0]] if node_refs else 0
     return in_floats, out_floats
+
+
+def graph_inputs(slot_counts, node_refs, ops):
+    """Element counts of the caller's buffers, in the order the callers supply them.
+
+    A runtime slot (no payload) that no node writes is a **graph input**: there is nowhere for its
+    data to come from except the caller. That is the v4 rule, and it also describes every v2/v3
+    graph, whose `input` node is the only writer of the slot it fills -- so one rule serves both
+    versions. The order is ascending slot index, which is what both executors assume.
+
+    运行期槽（无载荷）若没有任何节点写它，就是**图的输入**：它的数据只能来自调用方。这是 v4 的
+    规则，而每个 v2/v3 图也符合它——那些图里 `input` 节点是它所填槽的唯一写者——于是一条规则同时
+    服务两个版本。顺序按槽下标升序，这也是两份执行器共同的假设。
+    """
+    writers = {}
+    for op, (_inputs, outputs) in zip(ops, node_refs):
+        for out in outputs:
+            writers.setdefault(out, set()).add(op)
+    supplied = []
+    for index, count in enumerate(slot_counts):
+        if count is None:
+            continue
+        who = writers.get(index, set())
+        # No writer, or every writer is the `input` pass-through, means the data can only come from
+        # the caller. Anything else is computed by the graph.
+        #
+        # 没有写者，或者所有写者都是 `input` 这个直通节点，都意味着数据只能来自调用方；其余情况由
+        # 图自己算出来。
+        if not who or who == {OP["input"]}:
+            supplied.append(count)
+    return supplied
 
 
 def plan_arena(slot_counts, node_refs) -> int:
@@ -397,15 +530,19 @@ def plan_arena(slot_counts, node_refs) -> int:
     runtime = [index for index, count in enumerate(slot_counts) if count is not None]
     written = set()
     last_use = {}
-    for position, (ins, out, weight, bias) in enumerate(node_refs):
-        for ref in (ins, weight, bias):
-            if ref is not None and slot_counts[ref] is not None:
+    for position, (ins, outs) in enumerate(node_refs):
+        for ref in ins:
+            if slot_counts[ref] is not None:
                 last_use[ref] = position
-        last_use[out] = position
-        written.add(out)
-    orphans = [index for index in runtime if index not in written]
-    if orphans:
-        raise SystemExit(f"blobfmt: runtime slot(s) {orphans} are never written")
+        for ref in outs:
+            last_use[ref] = position
+            written.add(ref)
+    # A runtime slot nobody writes is a graph input, not an error: see `graph_inputs`. It is placed
+    # first, in slot order, because that is the order the caller hands its buffers over.
+    #
+    # 没有写者的运行期槽是图的输入，不是错误（见 `graph_inputs`）。它按槽顺序最先落位，因为调用方
+    # 就是按这个顺序交出缓冲区的。
+    inputs = [index for index in runtime if index not in written]
 
     free = [(0, None)]  # (offset, length); None means "the tail", so it always fits
     offsets = {}
@@ -427,11 +564,14 @@ def plan_arena(slot_counts, node_refs) -> int:
                 return offset
         raise SystemExit("blobfmt: allocator ran out of free list")
 
-    for position, (_ins, out, _weight, _bias) in enumerate(node_refs):
-        count = slot_counts[out]  # `out` is runtime by the format's own rule
-        if count is None:
-            raise SystemExit("blobfmt: a node writes into a constant slot")
-        offsets[out] = take(count)
+    for index in inputs:
+        offsets[index] = take(slot_counts[index])
+    for position, (_ins, outs) in enumerate(node_refs):
+        for out in outs:
+            count = slot_counts[out]  # every output is runtime by the format's own rule
+            if count is None:
+                raise SystemExit("blobfmt: a node writes into a constant slot")
+            offsets[out] = take(count)
         for index in sorted(i for i in runtime if last_use.get(i) == position):
             free.append((offsets[index], slot_counts[index]))
             free.sort()
