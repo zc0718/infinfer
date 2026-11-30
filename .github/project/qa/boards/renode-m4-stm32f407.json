@@ -1,0 +1,36 @@
+{
+  "id": "renode-m4-stm32f407",
+  "backend": "renode",
+  "arch": "arm",
+  "platform": "stm32f4_discovery",
+  "vendor_board": "ST STM32F407 Discovery",
+  "cpu": "cortex-m4",
+  "exit": "semihost-sys-exit",
+  "timeout_s": 180,
+  "toolchain": {
+    "triplet": "arm-none-eabi",
+    "package": "arm-toolchain/11.3.rel1",
+    "version_probe": "11.3"
+  },
+  "hardware_ref": [
+    "baremetal-cortex-m4"
+  ],
+  "ld": {
+    "flash": {
+      "origin": "0x08000000",
+      "length": "1M"
+    },
+    "ram": {
+      "origin": "0x20000000",
+      "length": "128K"
+    }
+  },
+  "tier": {
+    "name": "arm_m",
+    "claims": [
+      "base"
+    ],
+    "why": "Cortex-M4 with the DSP extension, the same bodies the QEMU an386 cell exercises; the board adds a real flash base (0x08000000) and 128K of RAM instead of the generic machine's 4M"
+  },
+  "notes": "M4F cell of the vendor-board track. Flash at 0x08000000 and SRAM at 0x20000000 differ from mps2-an386 (vectors at 0), which is the point: an image that only ever ran on the generic machine has never had its vector table placed at a vendor flash base. RAM cut to 128K so a chain that overflows a real F407 fails here rather than on silicon."
+}

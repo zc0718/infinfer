@@ -1,0 +1,22 @@
+/*
+** Zolertia Firefly (CC2538, Cortex-M3) -- the vendor board, borrowed from the
+** Renode install plus the semihosting handler.
+**
+** This is the only shipped Cortex-M3 *board* in Renode 1.17.1 (there is a
+** `stm32f103` CPU description but no board using it, measured), so the M3 cell
+** is represented by an IoT node rather than by a dev board. Two consequences are
+** written into the board profile instead of being discovered later: its flash
+** starts at 0x00200000 (not 0x08000000), and it has 32K of RAM -- the smallest
+** in the set, which makes it the natural place for a KAT that has to fit a
+** budget rather than merely run.
+**
+** Zolertia Firefly（CC2538，Cortex-M3）：厂商板描述 + semihosting 处理器。
+** 这是 Renode 1.17.1 里唯一带板的 Cortex-M3 成品板（有 `stm32f103` 的 CPU 描述但
+** 没有板子用它，实测），所以 M3 那一列由一块 IoT 节点代表，而不是开发板。两条后果写
+** 进板型而不是留给人以后发现：flash 起于 0x00200000（不是 0x08000000），RAM 只有
+** 32K —— 全组最小，于是"必须装得下预算"的 KAT 天然落在这里。
+*/
+
+using "platforms/boards/zolertia-firefly.repl"
+
+semihosting: CPU.SemihostingHandler @ cpu

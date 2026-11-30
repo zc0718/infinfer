@@ -194,3 +194,41 @@ _python-adaptation-loop
      - a device-side adaptive objective. The labels in this loop come from the host, so it is stronger than what a device can do alone -- the page says so where the number is printed
    * - reproduce
      - ``conan create . -s build_type=Debug --build=missing  (then: python3 test_package/test/python/test_adaptation_loop.py against the built module)``
+
+_vendor-board-boot
+------------------
+
+**Claim.** the same KAT images that pass on the generic QEMU machines also boot and pass on five Renode vendor-board models, including a 32K M3 part that cannot even link the convolution chain
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``kat-renode``
+   * - evidence
+     - commit ``99eb982``, recorded 2026-11-30 on zc Linux, Renode 1.17.1 (portable, .NET 10)
+   * - k0_actquant
+     - PASS on all five boards
+   * - k1_mlp3
+     - PASS on all five boards
+   * - k2_conv_micro
+     - PASS on F407, F767 and WBA52; the 32K CC2538 board SKIPs by declaration (see board_note)
+   * - k2i8
+     - PASS on F407 and F767
+   * - k3_tier_parity
+     - PASS: arm_m on F407 and F767, rvv on the 64-bit V machine
+   * - k4_slice
+     - PASS on F407 and F767
+   * - k5_composed
+     - PASS on F407 and F767
+   * - k6_lstm
+     - PASS on F407 and F767
+   * - k7_adapt
+     - PASS on F407 and F767 -- on-target SGD, not only inference
+   * - scope
+     - local only: the reproduce line needs toolchains a clean clone does not have
+   * - not claimed
+     - throughput or timing of any kind. Renode is not cycle accurate; this claim is about booting a named board, not about how fast it runs (plan P4.2b, ladder L5)
+   * - reproduce
+     - ``python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-stm32f407 renode-m3-cc2538 renode-m7-stm32f767 renode-m33-stm32wba52 renode-rv64-virt-v --no-variants  (needs the house toolchains and Renode: RENODE_BIN or a portable release under ~/.cache/renode -- see toolchains.json:heavy_checks)``

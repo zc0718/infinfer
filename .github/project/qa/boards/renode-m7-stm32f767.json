@@ -1,0 +1,36 @@
+{
+  "id": "renode-m7-stm32f767",
+  "backend": "renode",
+  "arch": "arm",
+  "platform": "nucleo_f767zi",
+  "vendor_board": "ST NUCLEO-F767ZI",
+  "cpu": "cortex-m7",
+  "exit": "semihost-sys-exit",
+  "timeout_s": 240,
+  "toolchain": {
+    "triplet": "arm-none-eabi",
+    "package": "arm-toolchain/11.3.rel1",
+    "version_probe": "11.3"
+  },
+  "hardware_ref": [
+    "baremetal-cortex-m7"
+  ],
+  "ld": {
+    "flash": {
+      "origin": "0x08000000",
+      "length": "2M"
+    },
+    "ram": {
+      "origin": "0x20000000",
+      "length": "512K"
+    }
+  },
+  "tier": {
+    "name": "arm_m",
+    "claims": [
+      "base"
+    ],
+    "why": "Cortex-M7 with the DSP extension, the same bodies as the QEMU an500 cell; here the board is the one the hardware-in-the-loop list already names"
+  },
+  "notes": "Chosen for a non-romantic reason: benchmark/platform/bench_config_stm32f767.json already names this family as hardware-in-the-loop, so the simulated board and the silicon board share a name instead of being two unrelated stories. It is also the only one of the five declared HIL boards that Renode ships (the GD32F470/GD32L233/STM32F205/STM32U575 have no Renode platform at all, measured) -- that gap is why the track claims board-level evidence and not P4.2's throughput."
+}

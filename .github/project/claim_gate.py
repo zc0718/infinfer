@@ -23,6 +23,15 @@ The rules, all derived from something else in the tree rather than from the file
      this is the rule that catches a claim going stale when cells are added, which is exactly
      what happened between the int8 rounds and this gate's first run
   C7 the index is not empty: an evidence file with no evidence is not evidence
+  C8 every claim declares `level` 1..5, and the file declares what each level means -- a
+     ladder nobody wrote down is a word, not a rule (that is how "four levels" lived here
+     for a year: no claim carried a level at all, measured)
+  C9 a claim at level >= 3 names its `board`(s) and its `instrument`, and the instrument has to
+     be a declared heavy check -- "we ran it on a board" is a sentence about a specific board
+     and a specific rig, not about boards in general
+  C10 no performance vocabulary below level 5: a throughput or timing number that comes out of
+     an emulator is not a measurement of the chip, and describing it next to one is how an
+     instruction count starts being read as a benchmark
 
 Usage:
 
@@ -45,6 +54,17 @@ TOOLCHAINS = ROOT / ".github/project/toolchains.json"
 MATRIX = ROOT / "src/kernel/matrix.yml"
 EMITTER = ROOT / ".github/project/qa/prep/emit_k3_cells.py"
 REQUIRED = ("id", "claim", "gate", "commit", "host", "date")
+LEVELS = {1, 2, 3, 4, 5}
+# Level 4 is "the chip runs it"; level 5 is "the chip was measured". A number about speed,
+# cycles or energy below 5 is an emulator artefact wearing silk.
+#
+# 第 4 级是"芯片上跑通"，第 5 级是"芯片上量过"。在第 5 级以下出现的速度/周期/能耗数字，都是
+# 穿着丝绸的模拟器产物。
+PERFORMANCE = re.compile(
+    r"GMAC|GFLOP|throughput|wall.?clock|cycle count|cycles per|ns per|ns/element|MHz|joule|"
+    r"\bmW\b|\bpower draw\b",
+    re.IGNORECASE,
+)
 
 
 def load_data(path):
@@ -114,6 +134,23 @@ def check(root, data, ci_path=None, toolchains_path=None, emitter_path=None):
     problems = []
     reported = []
     claims = data.get("claims", [])
+    ladder = {str(key): value for key, value in (data.get("levels") or {}).items()
+              if str(key).isdigit()}
+
+    # C8's other half: the ladder itself has to be declared. Five levels nobody defined is
+    # the state this rule was written to end.
+    #
+    # C8 的另一半：阶梯本身必须被声明。"五个没人定义过的级别"正是这条规则要结束的状态。
+    if not ladder:
+        problems.append("claim: the file declares no `levels` block -- the ladder has to exist as data, "
+                        "not only as prose")
+    else:
+        missing_levels = sorted(LEVELS - {int(key) for key in ladder})
+        if missing_levels:
+            problems.append(
+                f"claim: the `levels` block defines no meaning for level(s) "
+                f"{', '.join(str(level) for level in missing_levels)}"
+            )
     history_ok = complete_history(root)
 
     # C7 -- an empty index is not evidence.
@@ -167,6 +204,52 @@ def check(root, data, ci_path=None, toolchains_path=None, emitter_path=None):
         # C5 -- local-only is allowed, silently local-only is not.
         if claim.get("local_only") and not str(claim.get("reproduce", "")).strip():
             problems.append(f"claim: {where} is local_only without a reproduce line -- that is unverifiable")
+
+        # C8 -- a level, and a ladder that says what it means.
+        level = claim.get("level")
+        if level is None:
+            problems.append(
+                f"claim: {where} declares no level -- without one, 'emulated' and 'measured on "
+                f"silicon' read the same"
+            )
+        elif level not in LEVELS:
+            problems.append(f"claim: {where} declares level {level!r}; the ladder is 1..5")
+        elif str(level) not in ladder:
+            problems.append(
+                f"claim: {where} uses level {level}, which the file's `levels` block does not define "
+                f"-- a level with no written meaning is a word"
+            )
+
+        # C9 -- above level 2 the evidence has to name a board and a rig.
+        if isinstance(level, int) and level >= 3:
+            boards = claim.get("board")
+            if not boards:
+                problems.append(
+                    f"claim: {where} is level {level} without a `board` -- 'it ran on a board' is a "
+                    f"sentence about a specific board"
+                )
+            instrument = claim.get("instrument")
+            if not instrument:
+                problems.append(
+                    f"claim: {where} is level {level} without an `instrument` -- level >= 3 evidence "
+                    f"comes from a named rig"
+                )
+            elif checks and instrument not in checks:
+                problems.append(
+                    f"claim: {where} names instrument '{instrument}', which is neither a gate in "
+                    f"ci.sh nor an id in toolchains.json:heavy_checks"
+                )
+
+        # C10 -- no performance numbers from an emulator.
+        if isinstance(level, int) and level < 5:
+            hit = PERFORMANCE.search(json.dumps({k: v for k, v in claim.items() if k != "not_claimed"},
+                                               ensure_ascii=False))
+            if hit:
+                problems.append(
+                    f"claim: {where} is level {level} but carries '{hit.group(0)}' -- a performance "
+                    f"number belongs to level 5 (measured on silicon), and an emulator cannot "
+                    f"produce one"
+                )
 
         # C6 -- the numbers must match the matrix this tree has today.
         declared = claim.get("cells")
@@ -266,8 +349,10 @@ def selftest():
         toolchains = root / ".github/project/toolchains.json"
         emitter = root / ".github/project/qa/prep/emit_k3_cells.py"
 
-        def run(claims):
-            data = {"schema": 1, "claims": claims}
+        def run(claims, levels=None):
+            data = {"schema": 1, "claims": claims,
+                    "levels": levels if levels is not None else
+                    {str(level): f"level {level} in the fixture" for level in sorted(LEVELS)}}
             return check(root, data, ci_path=ci, toolchains_path=toolchains, emitter_path=emitter)[0]
 
         def claim(**overrides):
@@ -280,6 +365,7 @@ def selftest():
                 "date": "2026-11-26",
                 "local_only": True,
                 "reproduce": "python3 something.py",
+                "level": 1,
             }
             base.update(overrides)
             return base
@@ -376,6 +462,73 @@ def selftest():
         else:
             failures += 1
             print(f"[claim:selftest] FAIL C7 expected the empty-index report, got {problems}")
+
+        # C8..C10 -- the ladder. Each fixture is written so that only its own rule can fire:
+        # a claim that is otherwise complete, changed in exactly one place.
+        problems = run([claim(level=None)])
+        if any("declares no level" in p for p in problems):
+            print("[claim:selftest] PASS C8 a claim without a level is red")
+        else:
+            failures += 1
+            print(f"[claim:selftest] FAIL C8 expected the missing-level report, got {problems}")
+
+        problems = run([claim(level=6)])
+        if any("the ladder is 1..5" in p for p in problems):
+            print("[claim:selftest] PASS C8 a level outside 1..5 is red")
+        else:
+            failures += 1
+            print(f"[claim:selftest] FAIL C8 expected the out-of-range report, got {problems}")
+
+        problems = run([claim(level=3)], levels={"1": "host", "2": "qemu", "4": "silicon",
+                                                      "5": "measured"})
+        if any("does not define" in p for p in problems):
+            print("[claim:selftest] PASS C8 a level the ladder does not define is red")
+        else:
+            failures += 1
+            print(f"[claim:selftest] FAIL C8 expected the undefined-level report, got {problems}")
+
+        problems = run([claim(level=3)])
+        if any("without a `board`" in p for p in problems):
+            print("[claim:selftest] PASS C9 level 3 without a board is red")
+        else:
+            failures += 1
+            print(f"[claim:selftest] FAIL C9 expected the missing-board report, got {problems}")
+
+        problems = run([claim(level=3, board=["a board"])])
+        if any("without an `instrument`" in p for p in problems):
+            print("[claim:selftest] PASS C9 level 3 without an instrument is red")
+        else:
+            failures += 1
+            print(f"[claim:selftest] FAIL C9 expected the missing-instrument report, got {problems}")
+
+        problems = run([claim(level=3, board=["a board"], instrument="no-such-rig")])
+        if any("names instrument 'no-such-rig'" in p for p in problems):
+            print("[claim:selftest] PASS C9 an instrument that is not declared is red")
+        else:
+            failures += 1
+            print(f"[claim:selftest] FAIL C9 expected the unknown-instrument report, got {problems}")
+
+        problems = run([claim(level=3, board=["a board"], instrument="tier-parity")])
+        if not problems:
+            print("[claim:selftest] PASS C9 a declared instrument on a named board is green")
+        else:
+            failures += 1
+            print(f"[claim:selftest] FAIL C9 expected the level-3 claim to pass, got {problems}")
+
+        problems = run([claim(claim="the kernel reaches 6.5 GMAC/s")])
+        if any("belongs to level 5" in p for p in problems):
+            print("[claim:selftest] PASS C10 a throughput number below level 5 is red")
+        else:
+            failures += 1
+            print(f"[claim:selftest] FAIL C10 expected the performance-vocabulary report, got {problems}")
+
+        problems = run([claim(claim="the kernel reaches 6.5 GMAC/s", level=5,
+                              board=["a board"], instrument="tier-parity")])
+        if not problems:
+            print("[claim:selftest] PASS C10 the same sentence at level 5 is green")
+        else:
+            failures += 1
+            print(f"[claim:selftest] FAIL C10 expected level 5 to be accepted, got {problems}")
 
     if failures:
         print(f"[claim:selftest] FAIL ({failures} fixture(s))", file=sys.stderr)

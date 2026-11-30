@@ -1,0 +1,141 @@
+On-board acceptance
+===================
+
+"The artifact runs on a board" is a claim with five different meanings, and most
+of the time nobody says which one they mean. This page fixes the five, says what
+each one rules out, and names the instrument that produces each.
+
+The ladder
+----------
+
+The ladder is data, not prose: it lives in ``.github/project/claim-basis.json``
+under ``levels``, every claim carries its ``level``, and ``claim_gate.py``
+enforces three rules on top of it. If a level is missing from the file, or a
+claim forgets to name one, or a claim at level 3 quotes a throughput number, the
+gate is red.
+
+.. list-table::
+   :widths: 6 26 34 34
+   :header-rows: 1
+
+   * - Level
+     - Name
+     - What it rules out
+     - What it cannot rule out
+   * - 1
+     - host
+     - arithmetic wrong against an independent reference
+     - anything about another ISA, let alone a board
+   * - 2
+     - emulated generic machine
+     - code that only works on the machine it was compiled on (QEMU's ``mps2-*``,
+       ``virt``)
+     - anything board-shaped: flash base, RAM size, clocks, peripherals
+   * - 3
+     - emulated vendor board
+     - an image whose vector table was never placed at a vendor flash base, or
+       which needs more RAM than the part has (Renode's ``stm32f4_discovery``,
+       ``nucleo_f767zi``, ``nucleo_wba52cg``, ``zolertia-firefly``)
+     - **every** performance number -- the model is not cycle accurate
+   * - 4
+     - silicon, functional
+     - "it does not actually run on the chip"
+     - how fast it runs
+   * - 5
+     - silicon, measured
+     - a throughput or energy claim against a vendor library
+     - --
+
+The ordering is by *what the evidence rules out*, not by how strong it feels.
+Two consequences are worth stating separately, because they are the ones people
+get wrong:
+
+**Level 3 never stands in for level 4.** A Renode board model boots a real memory
+map and a real clock tree, which is why it catches things QEMU's generic machine
+cannot -- and it is still not a chip. A sentence that says "on silicon" needs
+level 4 or 5, whatever level 3 said.
+
+**A number about speed below level 5 is an artefact.** Renode can count
+instructions and advance virtual time, and both are useful -- the
+performance page uses exactly that to show that a kernel's work does not depend
+on its data. Neither is a measurement of a part. ``claim_gate.py`` C10 refuses the
+vocabulary outright.
+
+The second track
+----------------
+
+``python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-…`` runs
+the same KAT images on vendor board models. It is a second track, not a
+replacement: the QEMU sweep stays the default, because it is the one that runs
+without a second emulator installed.
+
+.. list-table::
+   :widths: 30 12 22 36
+   :header-rows: 1
+
+   * - Board model
+     - Core
+     - QEMU cell it mirrors
+     - Why this board
+   * - ST STM32F407 Discovery
+     - M4F
+     - ``mps2-an386``
+     - the highest-volume M4 dev board; flash at 0x08000000 and 128K of RAM put
+       the vector table and the stack where a real part has them
+   * - ST NUCLEO-F767ZI
+     - M7
+     - ``mps2-an500``
+     - it is the M7 family the hardware-in-the-loop list already names, so the
+       simulated board and the silicon board share a name
+   * - ST NUCLEO-WBA52CG
+     - M33
+     - ``mps2-an505``
+     - the M33 cell; it also shows the image does not depend on the an505 reset
+       quirk (that board starts in a 32K SRAM window, this one from flash)
+   * - Zolertia Firefly (TI CC2538)
+     - M3
+     - ``mps2-an385``
+     - the only shipped Cortex-M3 *board* in Renode, and its 32K of RAM is what
+       makes "fits the budget" testable
+   * - virt, RISC-V 64 + V
+     - RV64GCV
+     - ``rv64-virt``
+     - not a purchasable board and not claimed as one: it proves the ``rvv``
+       bodies execute under a second RISC-V implementation
+
+What it takes to add one
+------------------------
+
+Three things, and the first two are files of three lines:
+
+#. a platform overlay in ``.github/project/qa/renode/platforms/`` that ``using``\ s
+   the board description Renode already ships and adds exactly one line --
+   ``semihosting: CPU.SemihostingHandler @ cpu``. Without it Renode prints
+   ``Semihosting handler is not registered`` and *keeps running*, so a failing
+   KAT looks like a hang;
+#. a board profile in ``.github/project/qa/boards/`` with ``backend: renode``, the
+   flash origin and the RAM length -- the same ``ld`` block the QEMU profiles use,
+   so one linker script serves both tracks;
+#. nothing else. The driver already reports its verdict through semihosting on
+   ARM and through the SiFive finisher word on RISC-V, and the runner reads both.
+
+The measured ceiling
+--------------------
+
+Sixteen chain-by-board cells pass on the four ARM boards and the RISC-V machine;
+the M3 board declares ``chains: [k0, k1]`` because the convolution chain's
+``.bss`` overflows its 32K by 30,924 bytes. That number is the reason the board is
+in the set: on the generic ``mps2-an385`` (4M) the same chain links and runs, so
+"it runs on Cortex-M3" was never a statement about a purchasable M3 part.
+
+What this does not unlock
+-------------------------
+
+The board-benchmark item is split in two, and only the first half moves:
+
+P4.2a, board-level acceptance
+    the artifact boots a named board, runs the KAT, and respects that part's
+    memory. **Delivered by this track** (level 3).
+P4.2b, throughput against a vendor library
+    still needs silicon (level 5). Renode cannot produce it, and this page would
+    rather say so than let an instruction count be read as a benchmark.

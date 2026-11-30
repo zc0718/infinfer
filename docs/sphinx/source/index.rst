@@ -56,6 +56,7 @@ For detailed settings in project-level meta, conan recipe, or cmake file, see:
    Capability surface <capability>
    Gallery of claims <gallery>
    On-device adaptation <guides/on-device-adaptation>
+   On-board acceptance <guides/on-board-acceptance>
    Performance (measured) <performance>
    Scope and boundaries <scope>
    :numbered:

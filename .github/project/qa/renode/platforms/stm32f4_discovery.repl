@@ -1,0 +1,21 @@
+/*
+** STM32F407 Discovery -- the vendor board, borrowed from the Renode install and
+** extended with exactly one thing: the semihosting handler that turns
+** `bkpt 0xAB` into a program exit the runner can read.
+**
+** `using` resolves against the Renode installation, so this file carries no
+** vendor bytes: an upgrade of Renode upgrades the board model, and the only
+** line we own is the handler registration. Without it Renode prints
+** "Semihosting handler is not registered; R0=0x18 R1=0x7" and keeps running --
+** a KAT would look hung rather than failed (measured, gaps G-188).
+**
+** STM32F407 Discovery：厂商板描述直接借用 Renode 安装里的那一份，本文件只增加一件
+** 东西——把 `bkpt 0xAB` 变成可读退出码的 semihosting 处理器。`using` 相对于
+** Renode 安装目录解析，所以这里不含任何厂商字节：Renode 升级即板型升级，我们只拥有
+** 注册那一行。不注册时 Renode 只打印 "Semihosting handler is not registered; R0=0x18
+** R1=0x7" 并继续跑 ⇒ KAT 看起来像挂住而不是失败（实测，gaps G-188）。
+*/
+
+using "platforms/boards/stm32f4_discovery.repl"
+
+semihosting: CPU.SemihostingHandler @ cpu

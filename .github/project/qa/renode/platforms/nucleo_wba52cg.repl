@@ -1,0 +1,19 @@
+/*
+** NUCLEO-WBA52CG (STM32WBA52, Cortex-M33 with TrustZone) -- the vendor board,
+** borrowed from the Renode install plus the semihosting handler.
+**
+** It carries the M33 cell of the KAT matrix. The QEMU target for that cell is
+** `mps2-an505`, whose reset vector lives in a 32K SRAM window at 0x10000000
+** (see the board profile's note); this board boots from flash at 0x08000000, so
+** a KAT that runs here also proves the image does not depend on the an505
+** quirk.
+**
+** NUCLEO-WBA52CG（Cortex-M33 + TrustZone）：厂商板描述 + semihosting 处理器。
+** 它承载 KAT 矩阵的 M33 那一列。QEMU 侧同一格是 `mps2-an505`，其复位向量在
+** 0x10000000 的 32K SRAM 窗口里（见该板型注释）；本板从 0x08000000 的 flash 启动，
+** 所以在这里跑通也顺带证明镜像不依赖 an505 那个怪癖。
+*/
+
+using "platforms/boards/nucleo_wba52cg.repl"
+
+semihosting: CPU.SemihostingHandler @ cpu

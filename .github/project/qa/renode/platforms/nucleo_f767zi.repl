@@ -1,0 +1,17 @@
+/*
+** NUCLEO-F767ZI (STM32F767ZI) -- the vendor board, borrowed from the Renode
+** install plus the semihosting handler (see stm32f4_discovery.repl for why).
+**
+** It is in this set for a reason that is not hardware-romantic: it is the
+** Cortex-M7 board the repository's own hardware-in-the-loop list already names
+** (`benchmark/platform/bench_config_stm32f767.json`), so the simulated board and
+** the silicon board share a family name instead of being two unrelated stories.
+**
+** NUCLEO-F767ZI：厂商板描述 + semihosting 处理器（理由见 stm32f4_discovery.repl）。
+** 选它的理由不是"硬件情怀"：它正是本仓 HIL 清单里点名的 M7 板
+** （`bench_config_stm32f767.json`），于是模拟板与真板共享一个族名，而不是两套说法。
+*/
+
+using "platforms/boards/nucleo_f767zi.repl"
+
+semihosting: CPU.SemihostingHandler @ cpu

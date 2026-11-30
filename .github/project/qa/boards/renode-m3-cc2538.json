@@ -1,0 +1,34 @@
+{
+  "id": "renode-m3-cc2538",
+  "backend": "renode",
+  "arch": "arm",
+  "platform": "zolertia-firefly",
+  "vendor_board": "Zolertia Firefly (TI CC2538)",
+  "cpu": "cortex-m3",
+  "exit": "semihost-sys-exit",
+  "timeout_s": 180,
+  "toolchain": {
+    "triplet": "arm-none-eabi",
+    "package": "arm-toolchain/11.3.rel1",
+    "version_probe": "11.3"
+  },
+  "hardware_ref": [
+    "baremetal-cortex-m3"
+  ],
+  "chains": [
+    "k0",
+    "k1"
+  ],
+  "chains_why": "k2 does not link here: `.bss` overflows the 32K RAM by 30,924 bytes (measured with this board's linker script). That is the point of having a 32K board in the set -- on the generic mps2-an385 (4M) the same chain links and runs, so 'it runs on Cortex-M3' was never a statement about a purchasable M3 part. Declaring it keeps the ceiling a number instead of a surprise.",
+  "ld": {
+    "flash": {
+      "origin": "0x00200000",
+      "length": "512K"
+    },
+    "ram": {
+      "origin": "0x20000000",
+      "length": "32K"
+    }
+  },
+  "notes": "The only shipped Cortex-M3 *board* in Renode 1.17.1 (a stm32f103 CPU description exists but no board uses it, measured), so the M3 cell is represented by an IoT node. Two facts are load-bearing rather than incidental: flash starts at 0x00200000 -- a third distinct flash base in the set -- and RAM is 32K, the smallest here, which is what makes 'fits the budget' testable instead of rhetorical."
+}

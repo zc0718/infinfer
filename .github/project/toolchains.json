@@ -55,7 +55,7 @@
     ".yml",
     ".yaml"
   ],
-  "boards_dir": ".github/project/qa/qemu/boards",
+  "boards_dir": ".github/project/qa/boards",
   "heavy_checks": [
     {
       "id": "cross-build-library",
@@ -149,6 +149,19 @@
       ],
       "runs_from": "any machine with conan and numpy; the consumer itself is the `python_bindings` CTest inside the package build",
       "why_not_in_ci": "it *is* in the build, and the build runs in CI -- the entry exists because `claim_gate` C3 requires a claim to name something that executes, and an evidence index that cites a gate id which resolves to nothing is exactly the hole that rule closes"
+    },
+    {
+      "id": "kat-renode",
+      "command": "python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-stm32f407 renode-m3-cc2538 renode-m7-stm32f767 renode-m33-stm32wba52 renode-rv64-virt-v --no-variants",
+      "profiles": [
+        "cortex-m3",
+        "cortex-m4",
+        "cortex-m7",
+        "cortex-m33",
+        "rv64gcv"
+      ],
+      "runs_from": "preflight, or any machine with the house toolchains and Renode (RENODE_BIN, or a portable release under ~/.cache/renode); measured green 2026-11-30: 37 PASS, 6 named SKIP (the 32K M3 board does not hold k2/k2i8/k4/k5/k6/k7), 7m03s",
+      "why_not_in_ci": "same reason as kat-chains -- no cross toolchains and no Renode in the project-gates job -- and one more: this track answers a question the CI machine cannot (does the artifact boot a named vendor board), so running it there would turn an evidence instrument into a red job"
     }
   ],
   "debt": [

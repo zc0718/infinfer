@@ -1,0 +1,50 @@
+/*
+** RISC-V 64-bit machine with the V extension, derived from Renode 1.17.1's
+** `platforms/cpus/riscv_virt.repl` (MIT). Three deltas, all of them needed by
+** this repository's KAT and each measured:
+**
+**   1. `CPU.RiscV32` -> `CPU.RiscV64` with `rv64imafdcv_zicsr_zifencei`.
+**      The stock platform refuses a 64-bit ELF ("trying to load a 64-bit ELF on
+**      a 32-bit machine", measured), and the V extension is what the `rvv` tier's
+**      twelve cells need. With this cpuType the whole k3 chain reaches
+**      `kat_exit(0)` (measured 2026-11-27, gates G-188).
+**   2. A writable word at 0x100000. `kat_driver.c` reports the verdict by writing
+**      `(code << 16) | 0x5555` there -- the SiFive test finisher QEMU implements.
+**      Renode has no such device, so the write used to land on an unmapped
+**      address and could only be *inferred* from an "unhandled access" warning.
+**      Mapping a page makes the verdict a readable value instead of a log line
+**      to be interpreted.
+**   3. Nothing else: dram, uart0, plic and clint are the stock lines.
+**
+** RISC-V 64 位 + V 扩展机型，派生自 Renode 1.17.1 的 `riscv_virt.repl`（MIT）。三处
+** 差异，都是本仓 KAT 需要的、且都实测过：① `RiscV32` → `RiscV64` + RVV（原平台拒绝
+** 64 位 ELF；V 是 `rvv` 档十二格的前提，实测下整条 k3 链跑到 `kat_exit(0)`）；
+** ② 在 0x100000 映射一个可写页，因为 `kat_driver.c` 把 `(code<<16)|0x5555` 写在那儿
+** ——QEMU 有 SiFive finisher，Renode 没有，此前只能从"未处理访问"告警反推；映射之后
+** 判定是一个可读的值，而不是一行需要解释的日志；③ 其余（dram/uart0/plic/clint）与
+** 原文件逐字相同。
+*/
+
+dram: Memory.MappedMemory @ sysbus 0x80000000
+    size: 0x80000000
+
+uart0: UART.NS16550 @ sysbus 0x10000000
+    IRQ -> plic@3
+
+cpu: CPU.RiscV64 @ sysbus
+    cpuType: "rv64imafdcv_zicsr_zifencei"
+    privilegedArchitecture: PrivilegedArchitecture.Priv1_10
+    timeProvider: clint
+    hartId: 0
+
+plic: IRQControllers.PlatformLevelInterruptController @ sysbus 0x0C000000
+    0 -> cpu@11
+    numberOfSources: 52
+    numberOfContexts: 1
+
+clint: IRQControllers.CoreLevelInterruptor  @ sysbus 0x02000000
+    [0,1] -> cpu@[3,7]
+    frequency: 10000000
+
+finisher: Memory.MappedMemory @ sysbus 0x100000
+    size: 0x1000

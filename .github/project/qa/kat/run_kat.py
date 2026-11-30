@@ -39,7 +39,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 # `.github/project/qa`），`parents[N]` 那种常数下次就会静静地错；`metadata.json` 由 INV-11
 # 固定放在仓根，就是那个标记。
 ROOT = next(p for p in (HERE, *HERE.parents) if (p / "metadata.json").is_file())
-BOARDS = HERE.parent / "qemu" / "boards"
+BOARDS = HERE.parent / "boards"
 # The emitters are siblings of this chain directory, and they are named through `HERE` rather
 # than a repo-relative string: the two halves of the pipeline move together or not at all.
 PREP = HERE.parent / "prep"
@@ -759,6 +759,51 @@ def arm_ld_for(board, out_ld):
     return out_ld
 
 
+def runner_for(board):
+    """Which runner executes this board's image: the emulator is a field, not a directory.
+
+    A board profile names its `backend` (`qemu` by default, `renode` for the vendor-board
+track).
+    Both runners take the same three arguments -- board, image, label -- so the choice is one
+    path lookup and the chain code above stays backend-blind.
+
+    板型自己声明 `backend`（默认 `qemu`，厂商板轨道用 `renode`）。两个 runner 收同样的三个参数
+    （板型名、镜像、标签），所以这只是一次路径查找，上层链代码与后端无关。
+    """
+    return HERE.parent / board.get("backend", "qemu") / "run_kat.py"
+
+
+def board_arch(board):
+    """`arm` or `riscv`, whichever toolchain builds this board's image.
+
+    QEMU profiles carry it implicitly in the binary name (`qemu-system-arm`); a Renode
+profile
+    has no QEMU binary at all, so it states it. One helper so the build code asks the question
+    once instead of every call site guessing from a field that may not exist.
+
+    QEMU 板型把架构隐含在二进制名里（`qemu-system-arm`）；Renode 板型根本没有 QEMU 二进制，所以它
+    显式写出来。一个助手函数，让构建代码只问一次，而不是每个调用点各猜一遍。
+    """
+    if board.get("arch"):
+        return board["arch"]
+    return "arm" if board["qemu"].endswith("arm") else "riscv"
+
+
+def chain_ceiling(board):
+    """The chains this board's memory actually holds, or None for "not declared".
+
+    Checked before the build, not after: a board that cannot hold a chain fails to link, and a
+    linker error reads like a defect in the chain. Declaring the ceiling turns it into a named
+    skip with a number in it (`chains_why`), which is the honest form -- the Zolertia Firefly
+    overflows k2's `.bss` by 30,924 bytes on 32K of RAM (measured).
+
+    在构建之前检查而不是之后：装不下某条链的板子会链接失败，而链接错误读起来像链有缺陷。把上限
+    声明出来会变成一条带数字的具名跳过（`chains_why`）——这才是诚实形态：Zolertia Firefly 的
+    32K RAM 让 k2 的 `.bss` 溢出 30,924 字节（实测）。
+    """
+    return board.get("chains")
+
+
 def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None):
     board = load_board(board_name)
     vid = variant["id"] if variant else "base"
@@ -791,7 +836,7 @@ def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None):
         run([link, "-static", opt, *vflags, *TRIM_LINK, *objects, "-lm", "-o", elf])
         check_artifact(cc, elf, variant.get("asserts") if variant else None, objects)
         return elf
-    if board["qemu"].endswith("arm"):
+    if board_arch(board) == "arm":
         ld = arm_ld_for(board, BUILD / f"{tag}.ld")
         elf = BUILD / f"{tag}.elf"
         emit_fixture_headers(chain)
@@ -803,7 +848,16 @@ def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None):
         image = BUILD / f"{tag}.bin"
         run([gcc_arm.parent / "arm-none-eabi-objcopy", "-O", "binary", elf, image])
         check_artifact(cc, elf, variant.get("asserts") if variant else None, objects)
-        return image
+        # QEMU loads the raw binary with `-kernel`; Renode wants the ELF, because it derives
+        # the reset state (PC/SP) from the vector table it can see in the ELF headers. Loading
+        # the raw image at the flash base instead was tried and does not start the program:
+        # the machine comes up and never reaches the exit (measured). Same objects, same
+        # linker script, two containers -- so the bytes under test are identical either way.
+        #
+        # QEMU 用 `-kernel` 装裸二进制；Renode 要 ELF，因为它从 ELF 头里看得见的向量表推出复位
+        # 状态（PC/SP）。曾试过把裸镜像按 flash 基址 LoadBinary：机器起来了但程序从没跑到出口
+        # （实测）。同一批对象、同一个链接脚本、两种容器——被测字节两边相同。
+        return elf if board.get("backend") == "renode" else image
     elf = BUILD / f"{tag}.elf"
     emit_fixture_headers(chain)
     rv_spec = load_board(board_name).get("tier", {}) if tier else {}
@@ -838,6 +892,11 @@ def run_chain(chain, boards, cc, use_variants=True):
     failures = []
     for board_name in boards:
         board = load_board(board_name)
+        ceiling = chain_ceiling(board)
+        if ceiling is not None and chain not in ceiling:
+            print(f"[run_kat] SKIP {board_name}: {chain} exceeds this board's memory "
+                  f"({board.get('chains_why', 'no reason recorded')})", flush=True)
+            continue
         toolchain = board["toolchain"]
         probe = toolchain["version_probe"]
         if board.get("mode") == "userspace":
@@ -860,8 +919,8 @@ def run_chain(chain, boards, cc, use_variants=True):
                 print(f"[run_kat] ARTIFACT FAILED {chain}/{cell}: {exc}", file=sys.stderr)
                 failures.append(cell)
                 continue
-            done = subprocess.run([sys.executable, str(HERE.parent / "qemu/run_kat.py"),
-                                   board_name, str(image), cell])
+            done = subprocess.run([sys.executable, str(runner_for(board)),
+                                   board_name, str(image), cell, "--chain", chain])
             if done.returncode != 0:
                 failures.append(cell)
     return failures
@@ -885,6 +944,11 @@ def run_k3(boards, cc, use_variants=True):
     failures = []
     for board_name in boards:
         board = load_board(board_name)
+        ceiling = chain_ceiling(board)
+        if ceiling is not None and "k3" not in ceiling:
+            print(f"[run_kat] k3 SKIP {board_name}: not declared for this board "
+                  f"({board.get('chains_why', 'no reason recorded')})", flush=True)
+            continue
         spec = board.get("tier")
         if not spec:
             print(f"[run_kat] k3 SKIP {board_name}: the profile declares no tier", flush=True)
@@ -925,8 +989,9 @@ def run_k3(boards, cc, use_variants=True):
             # `--qemu-arg=-cpu` rather than `--qemu-arg -cpu`: argparse reads a leading dash as a
             # flag and refuses the value (it did, and the run died as a usage error).
             qemu_extra = [f"--qemu-arg={arg}" for arg in spec.get("qemu_args", [])]
-            done = subprocess.run([sys.executable, str(HERE.parent / "qemu/run_kat.py"),
-                                   board_name, str(image), cell, "--tier", tier, *qemu_extra])
+            done = subprocess.run([sys.executable, str(runner_for(board)),
+                                   board_name, str(image), cell, "--tier", tier, "--chain", "k3",
+                                   *qemu_extra])
             if done.returncode != 0:
                 failures.append(cell)
     return failures
@@ -956,7 +1021,29 @@ def main():
     # 历史别名。
     chains = {"both": ["k0", "k1"],
               "all": ["k0", "k1", "k2", "k2i8", "k2m", "k3", "k4", "k5", "k6", "k7"]}.get(args.chain, [args.chain])
-    boards = args.boards or sorted(p.stem for p in BOARDS.glob("*.json"))
+    # Two tracks, and only one of them is the default. The vendor-board profiles
+    # (`backend: renode`) need a Renode install, which the QEMU sweep must not
+    # silently start depending on: a defaulted sweep that fails because a second
+    # emulator is missing reads as "the code broke". So the default is the QEMU
+    # boards, and the second track is asked for by name -- with a line saying so,
+    # because a board set that shrinks without a word is the same defect as one
+    # that grows.
+    #
+    # 两条轨道，只有一条是默认。厂商板板型（`backend: renode`）需要装 Renode，而
+    # QEMU 全量不能悄悄开始依赖它：默认全量因"第二个模拟器没装"而失败，读起来像
+    # "代码坏了"。所以默认只跑 QEMU 板型，第二条轨道按名字点，并且打印一行说明
+    # ——板集无声变小与无声变大是同一种缺陷。
+    every_board = sorted(path.stem for path in BOARDS.glob("*.json"))
+    qemu_boards = [stem for stem in every_board
+                   if json.loads((BOARDS / f"{stem}.json").read_text(encoding="utf-8")).get("backend", "qemu") == "qemu"]
+    if args.boards:
+        boards = args.boards
+    else:
+        boards = qemu_boards
+        skipped = [stem for stem in every_board if stem not in qemu_boards]
+        if skipped:
+            print(f"[run_kat] vendor-board track not selected: {', '.join(skipped)} "
+                  f"(pass --boards to run it; needs Renode)", flush=True)
 
     all_failures = {}
     for chain in chains:

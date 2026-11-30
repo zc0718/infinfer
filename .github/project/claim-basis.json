@@ -72,7 +72,8 @@
         ],
         "_note": "a variant is a compile-option cell on an existing board, not a new board; each one must prove its flag reached the artifact (check_artifact), so 'it compiled and passed' cannot stand in for 'the capability is covered'"
       },
-      "gate_note": "the id changed from the loose word \"kat\" to the declared heavy check: the old value named nothing that exists, which is what C3 now refuses"
+      "gate_note": "the id changed from the loose word \"kat\" to the declared heavy check: the old value named nothing that exists, which is what C3 now refuses",
+      "level": 2
     },
     {
       "id": "kat-tier-parity",
@@ -113,7 +114,8 @@
         "rvv": 1
       },
       "counts_note": "the counts were 9/2/10 (50 comparisons) until 2026-11-26, when fc/int8 landed on arm_neon and rvv (G-79) and relu/int8 on arm_m (G-83); the claim gate found the staleness on its first run. They became 11/3/12 (62 comparisons) the same day when `mul` landed (G-94), and this time the gate could not see the change at all -- both sides of the count check derive from `emit_k3_cells.MODES`, so a kernel missing from that map is invisible to it; `census_gate` R11 is the rule that now refuses it. `commit` points at the tree the 62 comparisons were measured on",
-      "basis_2026_11_27": "the three tiers each gained `dot/int8/tensor` (2026-11-27): the cell emits an int32 accumulator rather than an int8 requantised byte, so the chain needed a call mode of its own (KAT_K3_CALL_DOT_ACC) before the cell could be claimed at all -- a `done` cell the chain cannot express is exactly the state this gate exists to refuse (gaps G-119, G-120)."
+      "basis_2026_11_27": "the three tiers each gained `dot/int8/tensor` (2026-11-27): the cell emits an int32 accumulator rather than an int8 requantised byte, so the chain needed a call mode of its own (KAT_K3_CALL_DOT_ACC) before the cell could be claimed at all -- a `done` cell the chain cannot express is exactly the state this gate exists to refuse (gaps G-119, G-120).",
+      "level": 2
     },
     {
       "id": "case-k2-blob-graph",
@@ -141,7 +143,8 @@
         "permanent_negative": "the C-side negatives live in this record rather than in CI: a deliberately-corrupt build axis would double the KAT image matrix; the permanent negative cases are the C++ executor's `RejectsAMalformedBlob`"
       },
       "reproduce": "python3 .github/project/qa/kat/run_kat.py --chain k2  (needs the house cross toolchains and qemu, which the project-gates job does not have)",
-      "not_in_ci": "same reason as `kat-cross-target`: the project-gates job has no house cross toolchain and no qemu"
+      "not_in_ci": "same reason as `kat-cross-target`: the project-gates job has no house cross toolchain and no qemu",
+      "level": 2
     },
     {
       "id": "mbv3-real-model-numerics",
@@ -158,7 +161,8 @@
         "accuracy": "the input is a deterministic ramp, not an image, and no ImageNet claim is made anywhere -- this is a statement about implementations agreeing",
         "head": "the target run uses the backbone without the classifier head; the head is exercised only on the host, where flash is not a constraint"
       },
-      "not_in_ci": "torch is a machine-level dependency (it authors a model; the repository ships the ONNX and the tensors) and the project-gates job has none of it; Y5 keeps this out of ci.sh by construction"
+      "not_in_ci": "torch is a machine-level dependency (it authors a model; the repository ships the ONNX and the tensors) and the project-gates job has none of it; Y5 keeps this out of ci.sh by construction",
+      "level": 1
     },
     {
       "id": "mbv3-resolution-arena",
@@ -175,7 +179,8 @@
         "target_run": "measured on the host; no QEMU run at any of these resolutions yet",
         "ram_budget": "the 4 MB RAM window it is compared against is QEMU's MPS2 memory map, not a datasheet for any part"
       },
-      "not_in_ci": "same dependency as `mbv3-real-model-numerics`: torch authors the model"
+      "not_in_ci": "same dependency as `mbv3-real-model-numerics`: torch authors the model",
+      "level": 2
     },
     {
       "id": "int8-conv-bit-exact",
@@ -189,7 +194,8 @@
         "k2_i8_conv": "PASS on all twelve target cells; the fixture is two nodes (dense conv then per-channel conv), the intermediate is a real int8 slot, and both executors are compared byte for byte against the generator's own integer implementation"
       },
       "not_claimed": "precision. Any 8-bit scheme on the measured backbone lands near 0.6 feature cosine, and the control that explains it is that 0.4% random weight perturbation of the same magnitude already gives 39% relative L2 -- the model's conditioning at that operating point, not this library's arithmetic. A precision claim needs a task head and labels, which this tree does not have (gaps G-112)",
-      "reproduce": "python3 .github/project/qa/kat/run_kat.py --chain k2i8  (needs the house cross toolchains and qemu, as the other KAT claims do)"
+      "reproduce": "python3 .github/project/qa/kat/run_kat.py --chain k2i8  (needs the house cross toolchains and qemu, as the other KAT claims do)",
+      "level": 2
     },
     {
       "id": "three-consumers-one-graph",
@@ -202,7 +208,8 @@
         "python_bindings": "PASS inside `conan create` (the `python_bindings` CTest runs `test_package/test/python/test_python_bindings.py` under the package's own module, with PYTHONPATH pointed at it)"
       },
       "not_claimed": "that the Python module is part of the delivered ABI. It is behind `metadata.json.enable_python_bindings` (on in this tree so the case has evidence), skipped under cross-compilation, and absent from the C ABI; a consumer that does not want it turns the switch off and the build is the same one it had before",
-      "reproduce": "conan create . -s build_type=Debug --build=missing  (needs numpy: test_package/test/python/requirements.txt)"
+      "reproduce": "conan create . -s build_type=Debug --build=missing  (needs numpy: test_package/test/python/requirements.txt)",
+      "level": 1
     },
     {
       "id": "on-device-adaptation",
@@ -216,7 +223,8 @@
         "k7_adapt": "PASS on twelve target cells: one SGD step and then forty, compared with `emit_k7_fixture.py`'s own float32 reference; the two legs are asserted at 288 B and 752 B on the target"
       },
       "not_claimed": "that the objective runs on the device: the target chain trains against a baked target, and a real adaptive objective has to be self-supervised because the device has inputs but not labels",
-      "reproduce": "python3 .github/project/qa/kat/run_kat.py --chain k7"
+      "reproduce": "python3 .github/project/qa/kat/run_kat.py --chain k7",
+      "level": 2
     },
     {
       "id": "python-adaptation-loop",
@@ -229,7 +237,59 @@
         "test_adaptation_loop.py": "runs as the fifth check of the `python_bindings` CTest inside `conan create`; imports the module the package built and drives both graphs through numpy views"
       },
       "not_claimed": "a device-side adaptive objective. The labels in this loop come from the host, so it is stronger than what a device can do alone -- the page says so where the number is printed",
-      "reproduce": "conan create . -s build_type=Debug --build=missing  (then: python3 test_package/test/python/test_adaptation_loop.py against the built module)"
+      "reproduce": "conan create . -s build_type=Debug --build=missing  (then: python3 test_package/test/python/test_adaptation_loop.py against the built module)",
+      "level": 1
+    },
+    {
+      "id": "vendor-board-boot",
+      "claim": "the same KAT images that pass on the generic QEMU machines also boot and pass on five Renode vendor-board models, including a 32K M3 part that cannot even link the convolution chain",
+      "level": 3,
+      "gate": "kat-renode",
+      "local_only": true,
+      "board": [
+        "ST STM32F407 Discovery",
+        "Zolertia Firefly (TI CC2538)",
+        "ST NUCLEO-F767ZI",
+        "ST NUCLEO-WBA52CG",
+        "SiFive-style virt (RISC-V 64 + V)"
+      ],
+      "instrument": "kat-renode",
+      "commit": "99eb982",
+      "host": "zc Linux, Renode 1.17.1 (portable, .NET 10)",
+      "date": "2026-11-30",
+      "chains": {
+        "k0_actquant": "PASS on all five boards",
+        "k1_mlp3": "PASS on all five boards",
+        "k2_conv_micro": "PASS on F407, F767 and WBA52; the 32K CC2538 board SKIPs by declaration (see board_note)",
+        "k2i8": "PASS on F407 and F767",
+        "k3_tier_parity": "PASS: arm_m on F407 and F767, rvv on the 64-bit V machine",
+        "k4_slice": "PASS on F407 and F767",
+        "k5_composed": "PASS on F407 and F767",
+        "k6_lstm": "PASS on F407 and F767",
+        "k7_adapt": "PASS on F407 and F767 -- on-target SGD, not only inference"
+      },
+      "verdicts": {
+        "pass": 37,
+        "skip": 6,
+        "fail": 0
+      },
+      "board_note": "the M3 board (Zolertia Firefly, CC2538) declares `chains: [k0, k1]`: k2's `.bss` overflows its 32K RAM by 30,924 bytes. That is the point of having a small part in the set -- on the generic mps2-an385 (4M) the same chain links and runs, so 'it runs on Cortex-M3' was never a statement about a purchasable M3 device",
+      "not_claimed": "throughput or timing of any kind. Renode is not cycle accurate; this claim is about booting a named board, not about how fast it runs (plan P4.2b, ladder L5)",
+      "reproduce": "python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-stm32f407 renode-m3-cc2538 renode-m7-stm32f767 renode-m33-stm32wba52 renode-rv64-virt-v --no-variants  (needs the house toolchains and Renode: RENODE_BIN or a portable release under ~/.cache/renode -- see toolchains.json:heavy_checks)",
+      "toolchain": {
+        "arm": "arm-toolchain/11.3.rel1 (resolved by declared version probe)",
+        "riscv": "rv-toolchain/14.3.rel1 (resolved by declared version probe; xpack reports GCC 14.2.0)",
+        "emulator": "Renode 1.17.1 portable; the platform descriptions are three-line overlays over the boards Renode ships, so no vendor bytes are vendored here"
+      },
+      "why_it_was_missing": "the KAT track only had generic machine models, so 'the artifact runs on a board somebody can buy' had no evidence at all; the vendor-board models cost nothing to add because the driver already reports its verdict through semihosting, which Renode services once a platform registers the handler"
     }
-  ]
+  ],
+  "levels": {
+    "1": "host: the code runs natively and is compared with an independent reference",
+    "2": "emulated generic machine (QEMU): the same artifact computes the same thing on another ISA",
+    "3": "emulated vendor board (Renode): the same image boots a named board model with its flash base, RAM size and peripherals; deterministic, never a throughput number",
+    "4": "silicon functional: the image runs on the chip and the chip reports the verdict",
+    "5": "silicon measured: throughput/power on the chip against a vendor library",
+    "rule": "a level says what the evidence rules out, not how strong it feels; L3 never substitutes for L4 in a sentence that says 'on silicon', and no level below 5 may carry a performance number (claim_gate C10)"
+  }
 }

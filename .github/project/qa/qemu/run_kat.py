@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BOARDS = HERE / "boards"
+BOARDS = HERE.parent / "boards"
 
 
 def load_board(name):
