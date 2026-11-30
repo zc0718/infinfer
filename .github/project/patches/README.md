@@ -1,0 +1,309 @@
+# `scaffold-forks.patch` —— 给上游与本项目评审者的说明
+
+> **Revision.** This document describes the patch as of `md5=c08d3d75…`, which is the revision
+> that answers the upstream review of `md5=1e90f704…`. Section 8 lists every finding of that review
+> and what happened to it: 14 were accepted and fixed, one was accepted and made *stronger*, and
+> one suggested fix turned out to be **impossible** in CMake -- that last one is why section 8.2
+> exists.
+>
+> **English abstract.** This repository is built on the `fcpp` library template (v0.3.11). A
+> handful of files belong to the template rather than to this library, and we had to change six of
+> them. Instead of scattering those edits across the working tree, every one of them is collected
+> in the single patch next to this file, and each tolerated file is registered in
+> `../scaffold.json` with a reason and an exit condition. This document explains **what each hunk
+> does, why it exists, what breaks without it, and how to verify the claim** — so that a reviewer
+> who cannot read a unified diff as prose can still review it. The patch is bilingual in its
+> comments; this file is the narrative around them. Nothing here is generated prose: every
+> "measured" line below is a number or a filename that came out of an actual run.
+
+本文写给两类读者：
+
+- **上游 `fcpp` 的维护者**：判断这些改动里哪些应该被模板直接吸收（第 6 节给了建议顺序）。
+- **本项目的评审者**：理解每个 hunk 的动机、代价和验证方式，而不是只看到"文件不一样了"。
+
+---
+
+## 1. 为什么是"一个 patch"，而不是散落的改动
+
+这个仓库从模板分叉而来。分叉之后有两个真实需求同时存在：
+
+1. **上游升级要能动**：模板发新版本时，我们要能回答"我们额外改了什么"，并且把这些改动
+   重新落回去。
+2. **差异要可评审**：差异如果散在工作区里，评审者看到的就是"某一天这些文件不在原位了"，
+   而不是"为什么改、改了多大、怎么撤销"。
+
+所以约定是：**脚手架面上的一切改动，必须能被 `patches/scaffold-forks.patch` 一个文件完整描述**，
+且每个被容忍的文件在 `scaffold.json:tolerated` 里有一条登记（`why` 说明理由，`exit` 说明
+什么条件下这条登记可以删掉）。当前预算 `tolerance_budget = 8`，已用 7 条——**预算满不是问题，
+预算悄悄变大才是**，所以它是一条门禁（G4）。
+
+## 2. 哪些文件属于"脚手架面"
+
+`../scaffold-paths.txt` 用 glob 定义模板自己拥有的面。可以粗分为：
+
+| 归属 | 例子 | 改了要不要进 patch |
+| --- | --- | --- |
+| 模板面（脚手架） | `conanfile.py`、`CMakeLists.txt`、`test_package/conanfile.py`、`metadata.schema.json`、`Codegen-Starter.txt`、workflow | **要**，并且要登记 |
+| 本库自有 | `include/`、`src/`、`api/`、`metadata.json`、`.github/project/**`、`.github/skills/**` | 不用 |
+
+这条分界的意义：patch 里**只**出现模板文件，所以它的体积代表"我们对模板做了什么"，而不是
+"这个库有多大"。本文第 5 节列出的东西是刻意**不**在 patch 里的。
+
+## 3. 逐文件、逐事由说明
+
+下面每条都按同一个格式写：**改了什么 → 为什么 → 不改会怎样 → 证据**。
+
+### 3.1 `conanfile.py`（7 处）
+
+#### (a) `_OPTIONAL_DEPS` + 由 metadata 生成的 `options` / `default_options`
+
+- **改了什么**：新增模块级常量 `_OPTIONAL_DEPS = _metadata.get('optional_dependencies') or {}`；
+  `options` 与 `default_options` 由这张表的 `option.name` / `option.default` 生成。
+- **为什么**：一个"条件依赖"要同时回答两个问题——**什么时候要它**（开关）和**要它做什么**
+  （链接目标、编译宏、来源）。模板原本把这两个问题拆在两个地方（`conandata.yml` 里无条件
+  声明，`metadata.json` 里记开关），于是"关掉开关后依赖还在"这类不一致只能靠人盯。
+  现在是**一条**记录：`metadata.json:optional_dependencies.<pkg>`。
+- **不改会怎样**：新增一个可选后端时，用户必须同时改 `conandata.yml`、`conanfile.py`、
+  `CMakeLists.txt`——三个人为步骤，三处都可能忘。这正是模板要消灭的那类决策。
+- **证据**：关掉开关时，`conan graph info` 里**没有** `cmsis-nn` 节点；`-o "&:with_cmsis_nn=True"`
+  时它出现并被链接。同一份表被 `conanfile.py`、`test_package/conanfile.py`、`CMakeLists.txt`
+  和 schema 用**同一条规则**读取。
+
+#### (b) `_optional_state()` / `_define_flags()` / `_validate_optional_options()`
+
+- **改了什么**：前者把"这个包现在要不要"算成一件事，并在此包 `source: local` 时输出一条警告；
+  后者把 `option.defines`（宏名→值）渲染成 `-DNAME=value`，空值渲染成裸 `-DNAME`。
+- **为什么**：开关的判定必须**只有一处实现**。判断写第二遍，就会出现"打包时为真、测试时为假"
+  这种只在某个配置下才现形的分叉。
+- **生成出来的选项名要检查**：`_validate_optional_options()` 拒绝与 `shared`/`fPIC` 撞名，以及两个
+  包用同一个开关名——`options.update()` 会静默覆盖前者、把后者合成一个。
+- **不该怎么用它（一条实测教训）**：不要在 `requirements()` 里读 `self.dependencies`。
+  Conan 的生成器依赖视图会被这次读取**清空**，表现是 `find_package(GTest)` 找不到
+  `*Config.cmake`——一个和函数名毫无关系的错误。`_optional_state()` 因此**只读 metadata**，
+  代码里有注释钉住这一点。
+
+#### (c) `requirements()` / `_preparing_deps_links()` / `generate()` 三处按同一规则裁剪
+
+- **改了什么**：依赖声明、CMake 链接行、编译宏三处，都用 `_optional_state()` 判断，开关关时
+  一律不出现。
+- **为什么**：漏掉任意一处，"关掉"就只是半关——最常见的是宏还在、库没了，编译通过但链接失败；
+  或者库在、宏不在，代码走错分支却没有任何提示。
+- **证据**：三腿实测——默认（无后端）/ 打开但有厂商包但无 float 路径 / 打开且带 float 路径，
+  三种配置各自自洽。
+
+#### (d) `package_id()` 里对可选依赖显式 `full_package_mode()`
+
+- **改了什么**：遍历 `optional_dependencies`，对图里存在的依赖调用
+  `self.info.requires[name].full_package_mode()`。
+- **为什么**：Conan 2 默认只把依赖的**版本**放进本包的 package id（minor 模式），所以依赖
+  **换了构建配置**不会给我们发新 id。对可选后端这个沉默很贵：厂商的 `f32` 开关决定我们自己的
+  翻译单元编进什么，旧 id 会让缓存产物永久代表旧配置。
+- **不改会怎样**：打开厂商开关后拿回旧二进制，适配器静默地继续回答"未实现"，没有任何错误。
+- **证据（实测）**：同一份 graph 里，厂商 id 随 `f32` 变化（`0f99…` → `8436…`），我们的 id
+  **不变**（`c458…`）；加上这行之后变成 `edb8…` / `39b1…`，随配置分裂。
+
+### 3.2 `test_package/conanfile.py`（2 处）
+
+#### (a) `_slot_name()`：覆盖率的 `.gcda`/`.gcno` 按**对象目录**哈希分槽
+
+- **改了什么**：模板按 basename 把每个 `.gcda`/`.gcno` 平铺进一个目录；现在按对象所在目录的
+  哈希开子目录，两个文件仍成对同目录（gcov 的匹配前提）。
+- **为什么**：**不同 tier 的同名源文件会互相覆盖**。本库有 `src/kernel/scalar/fc.c` 和
+  `src/kernel/x86/fc.c`，平铺后总有一个从报告里消失，且没有任何诊断——覆盖率数字会安静地变低，
+  而不是报错。
+- **证据**：上游评审用真实 `gcc --coverage` + `lcov` 复现：平铺后 `SF:` 只剩一条，分槽后两条都在。
+
+#### (b) 覆盖率收集循环改用 `_slot_name()`
+
+即 (a) 的落地点，两行变四行。
+
+#### 曾经有过、现在**删掉**的第三处：可选依赖的链接行
+
+上一版在这里按 metadata 的**文件默认值**决定要不要把可选依赖加进测试可执行文件的链接行。上游
+评审指出这条路径与 `-o` 无关（C13），并且生产路径里它要么是死的、要么会在
+`default: on` + `-o …=False` 时留住一个被测包已经丢掉的需求。**结论是删掉，而不是修**：被测包
+自己的 CMake 配置已经把它需要的目标带过来了，一条需求只要一个主人。
+
+- **实测**：删掉之后两腿都链接成功（**205/205**，开/关各一次），厂商档与后端用例在开的那腿上
+  是 `Passed` 而不是 `Skipped`。上一版之所以看起来"需要"这段，是因为**另一个 bug**（见 8.2 的
+  附带发现：我们给配方加了第二个 `configure()`，把原来那个整个遮住了，于是 C 组件的兼容处理
+  和组件图校验都没跑）。
+
+### 3.3 `CMakeLists.txt`——**已从 patch 中移除**
+
+上一版在这里加了一段"裸 CMake 也按 metadata 注入宏"的代码，用的是
+`string(JSON … KEYS …)`。**CMake 没有 `KEYS` 这个模式**；更糟的是那段代码用了
+`ERROR_VARIABLE`，于是它配置阶段不报错、也什么都不定义，是一段**静默的死代码**——而它在我方
+CI 里永远走不到（我们总经过 Conan）。
+
+- **实测（两版 CMake 都一样）**：
+  `string(JSON names ERROR_VARIABLE err KEYS "${M}" "optional_dependencies")`
+  在 3.28.3 与项目钉住的 4.2.3 上都返回
+  `got an invalid mode 'KEYS', expected one of GET, TYPE, MEMBER, LENGTH, REMOVE, SET, EQUAL`。
+- **修法**：整段删除，改为在配方里用 `CMakeToolchain.preprocessor_definitions` 注入；于是
+  **`CMakeLists.txt` 与上游逐字节相同，不再是 fork 的一部分**（patch 从 6 个文件缩到 5 个）。
+- **为什么不按评审建议"改用 LENGTH+MEMBER 枚举"**：CMake 的 `string(JSON)` **没有任何**枚举
+  对象键的模式（上面那行错误信息列出的就是全部），"枚举键"这件事在 CMake 里不可实现。任何要求
+  "修好那段裸 CMake 注入"的评审意见都无法落地 —— 见 8.2。
+
+### 3.4 `.github/misc/metadata.schema.json`（2 处）
+
+#### (a) `optional_dependencies` 的结构
+
+- 每个包：`option{name, default: on|off, defines}`、`targets[]`、`source: conancenter|local`、
+  可选 `bucket: c|cpp`。
+- schema 里写明了那条**互斥规则**：一个包出现在 `optional_dependencies` 或 `dependencies`，
+  **不能同时出现在两处**——否则"关掉开关"就会变成"关掉一半"。
+- **为什么**：schema 负责**结构**（缺字段、多余字段、枚举值）。**跨表互斥**写不进 JSON Schema
+  —— 它没有"这个键不出现在那个兄弟对象里"的表达 —— 所以那条规则由 `deps_gate` 的 **D9** 执行
+  （见 8.1 C5）。上一版 README 说"schema 是这条规则被机器检查的位置"，那句话是错的，已改正。
+
+#### (b) `coverage.platform_scopes`
+
+- 按 runner 的操作系统名列出"只有某些平台会编译/插桩的路径前缀"。
+- **为什么**：`src/kernel/x86/` 只在 Linux 有、`src/kernel/arm_neon/` 只在 macOS 有，所以两腿的
+  翻译单元集合**按构造**就不同。reconciler 若做"单边相减"，会把差异算成缺失。
+- **证据（实测）**：`src/kernel/x86/register.c` 是可移植文件、两腿都编，却在单边相减下显示为
+  "只有 macOS 有"；改成**两腿对称排除**后，共享集合相等，且每个被排除的前缀都会打印出来。
+
+### 3.5 `.github/misc/Codegen-Starter.txt`（1 处）
+
+- **改了什么**：追加两节蓝图（`[DEPENDENCIES: TWO SOURCES]`、`[CONDITIONAL DEPENDENCIES]`）。
+- **为什么**：这个文件是"新项目照抄的提示词"。契约只写在这一个仓库里，下一个项目就会重新发明
+  一遍；写进蓝图，规则才会被复制。
+- **注意**：它描述的是**规则**，不是本库的具体依赖清单，所以对上游是通用的；上一版把这两节
+  追加在 `END OF PROMPT` 哨兵**之后**（按文件自己的用法会被截断），并且引用了 fork 私有的
+  `package_sources.py`/`package-sources.json` 路径——两处都已改（C14）。
+
+### 3.6 `.github/workflows/full-test-automation.yml`（1 处）
+
+- **改了什么**：reconcile job 先稀疏检出 `metadata.json`，然后**对称地**把
+  `coverage.platform_scopes` 从每条腿里排除，再比较翻译单元集合。
+- **为什么**：见 3.4(b)。另外，判断"哪些前缀属于平台相关"必须来自 `metadata.json`（事实源），
+  不能写在 workflow 里——写死之后，新增一个 tier 就会重新出现同类误判。
+- **证据**：以两份真实 `coverage_summary.json` 离线重放：14 条路径被排除（13 个文件 + 其目录），
+  两腿共享集合相等。上游评审又用三组夹具独立复现了"scoped 差异通过、真实差异仍红"。
+- **一处必须写明的代价**：对称排除意味着**被排除前缀内部的真实分歧永远看不见**。这是为了多
+  架构模板刻意接受的取舍，不是遗漏；没有声明 `platform_scopes` 的项目行为完全不变。
+- **一处上一版做错的地方**：新增的 `actions/checkout` 步骤用了 `sparse-checkout: metadata.json`
+  而没关 cone 模式。cone 模式下 `git sparse-checkout set <一个文件>` 会直接失败（
+  `'metadata.json' 不是目录`），reconcile 作业根本到不了比较那一步。已加
+  `sparse-checkout-cone-mode: false`，并把版本对齐到该文件其它位置用的 `@v7`（C11）。
+
+## 4. 一次真实的事故，以及它带来的第 6 条门禁
+
+修 3.1(d) 那次，我们改了 `conanfile.py` 却**没有**让 patch 反映它：重建 patch 时用了
+"把旧 patch 反打到**工作区**文件上"来推断上游，而工作区文件已经含着新改动，于是"推断出的上游"
+本身就带着它们——重建结果与旧 patch 逐字节相同，往返测试和门禁都绿。
+
+根因不是手滑，是**门禁少问了一句**：原先的规则只问"这个文件是否和上游不同、这个不同是否被
+允许"，从不问"这个不同是否被 patch 描述"。现在补上 **G6**：
+
+> 把 patch 反打到某个被容忍的文件上，结果必须**逐字节等于上游**。
+
+- 红证明：把 patch 换回缺 17 行的旧版，G6 当场报
+  `622 行对 605 行，部分字节在树里而不在任何 patch 里`。
+- 绿证明：换回完整版即绿；`--selftest` 另有 9 个夹具，其中两个专测 G6 的正反两面。
+
+**给上游的一句话**：一条契约如果没有门禁直接问它本身，那"门禁全绿"只等于"被检查的那几条成立"。
+
+## 5. 刻意**不**在 patch 里的东西
+
+- 本库的所有代码：`include/`、`src/`、`api/`、测试。
+- 事实源 `metadata.json` 以及 `.github/project/**`（门禁、QA、技能）。
+- `.gitignore` 的条目（例如生成的 `stress/main.cpp`）。
+- 版本号与发布配置（由 semantic-release 驱动）。
+
+如果评审时发现某个"模板文件"的行为改动不在本 patch 里，那是一个缺陷，请当作缺陷报。
+
+## 6. 给上游的采纳建议（按收益/风险排序）
+
+1. **`optional_dependencies` 单表**（3.1、3.2b、3.3、3.4a）：它把"条件依赖"从三处人工同步
+   变成一处数据，任何人都会碰到。
+2. **覆盖率分槽**（3.2c）：任何多 tier 的模板都会踩到同名源文件互相覆盖，且失败是安静的。
+3. **reconciler 对称排除**（3.4b、3.6）：任何跨平台插桩的模板都需要它。
+4. **`package_id` 折叠可选依赖**（3.1d）：只影响带可选二进制依赖的项目，但踩到时的症状
+   （"开关打开了却还是旧行为"）极难诊断。
+5. **蓝图两节**（3.5）：纯文档，零风险。
+
+## 7. 评审者三步验证
+
+```bash
+# 1) patch 能否干净地反向应用（说明它描述的就是当前树）
+mkdir /tmp/review && cd /tmp/review
+for f in $(grep '^--- a/' <repo>/.github/project/patches/scaffold-forks.patch | sed 's|^--- a/||'); do
+  mkdir -p "$(dirname "$f")" && cp "<repo>/$f" "$f"
+done
+patch -R -p1 -i <repo>/.github/project/patches/scaffold-forks.patch   # 应无失败 hunk
+
+# 2) 门禁自检：每条规则都能在自己的夹具上失败
+python3 .github/project/scaffold_gate.py --selftest
+
+# 3) 真树审计：G1-G6 全过
+python3 .github/project/scaffold_gate.py
+```
+
+第 3 步的输出会给出两件事：匹配上游的文件数，以及已登记的容忍条目数（当前 74 / 7）。
+
+## 8. 上游评审的处理（C1–C16）
+
+上游对 `md5=1e90f704…` 那一版做了逐条评审，编号 C1–C16，并为每条给了复现步骤。**本节的用途
+不是复述报告，而是记录"哪条改了、改在哪、以及哪条如果照字面执行会把我们堵住"**——两个项目接线
+时上下文必然缺失，评审者看不到本仓私有的门禁与决策记录，所以凡是"按建议做会做不成"的地方，都
+必须在这里说清楚，而不是等着下一次 review 再吵一遍。
+
+### 8.1 逐条处置
+
+| 编号 | 判定 | 处置 |
+|---|---|---|
+| C1 patch 正/反向可应用 | 成立 | 不变 |
+| C2 patch 完整描述 delta | 成立 | 不变（保持单一 patch + 逐字节往返） |
+| C3 schema 对上游 metadata 零破坏 | 成立 | 不变 |
+| C4 schema 拒绝非法条目 | 成立 | 不变 |
+| C5 同一包出现在两张表能被机器拦住 | **不成立** | 规则改由 `deps_gate` **D9** 执行（schema 表达不了跨键约束），README 的说法已改正 |
+| C6 裸 CMake 按 `default` 注入宏 | **不成立** | 整段删除；改用 `CMakeToolchain.preprocessor_definitions`，`CMakeLists.txt` 退出 patch —— 详见 8.2 |
+| C7 `COMPILE_DEFINES` 优先 | 成立 | 该变量随之消失（不再有两套来源） |
+| C8 平铺覆盖率会丢同名 TU | 成立 | 不变（评审用真实 gcov+lcov 复现） |
+| C9 `full_package_mode` 让 id 分裂 | 成立 | 不变 |
+| C10 reconciler 对称排除行为正确 | 成立 | 不变；并在 3.6 写明"被排除区内的分歧不可见"这一代价 |
+| C11 `sparse-checkout: metadata.json` 会失败 | **不成立** | 已加 `sparse-checkout-cone-mode: false`，并对齐 `@v7` |
+| C12 字段缺席时对上游零影响 | 成立 | 不变 |
+| C13 test_package 与 recipe "同一条规则" | **不成立** | 该段**删除**（不是修）；理由与实测见 3.2 |
+| C14 Codegen 两节位置与私有引用 | 不成立 | 已挪到哨兵之前，并去掉 fork 私有路径 |
+| C15 `source: local` 警告只打一次 | 不成立 | 已改为每包一次 |
+| C16 `package_id` 与 `_optional_state` 大小写语义不一致 | 不成立 | 已统一为大小写不敏感匹配 |
+| P2 选项名撞名/保留字 | 有效 | 新增 `_validate_optional_options()`，在 `configure()` 里失败 |
+| P2 `COMPILE_DEFINES` 全局名 | 有效 | 随 C6 的删除一起消失 |
+
+**本轮改动量**：文件 6 → 5（`CMakeLists.txt` 整份退出）；容忍条目 8 → 7；`tolerance_budget`
+保持 8 不涨。
+
+### 8.2 一处**无法照办**的建议（会形成阻塞的地方）
+
+评审对 C6 的建议是："改用 `LENGTH` + `MEMBER` 枚举对象键"。**这在 CMake 里做不到**：
+
+```text
+$ cmake -P <<'EOF'          # 3.28.3
+string(JSON names ERROR_VARIABLE err KEYS "${M}" "optional_dependencies")
+# -> got an invalid mode 'KEYS', expected one of GET, TYPE, MEMBER, LENGTH, REMOVE, SET, EQUAL
+```
+
+同样的调用在项目钉住的 **4.2.3** 上回
+`expected one of GET, TYPE, MEMBER, LENGTH, REMOVE, SET, EQUAL`（少了 `PARTIAL_EQUAL`/
+`STRING_ENCODE`，**仍然没有 `KEYS`**）。也就是说：`MEMBER` 需要**先知道键名**，而知道键名的唯一
+办法是枚举——CMake 没有这个能力。评审报告第 5 节也如实标注了"未在 4.2.3 上直接执行"，本仓这次
+补上了这条实测。
+
+**因此**：如果上游坚持"修好裸 CMake 的宏注入"而不是"删掉它"，本仓会被卡住——不是不愿意改，是
+没有可用的实现。可选项只有两个：(i) 删除并由工具链注入（本仓采用，`CMakeLists.txt` 因此完全
+退出 patch）；(ii) 在 CMake 里对 JSON 做正则解析（脆弱且会随 metadata 格式漂移）。**请求上游
+按 (i) 处理**；若必须保留裸 CMake 能力，请先在 CMake 侧给出可移植的枚举方案。
+
+### 8.3 本仓私有、评审看不到的部分（不构成阻塞，但请知悉）
+
+- `scaffold_gate.py` 的 G1–G6、`deps_gate` D1–D9、`census/registry/isa/coverage` 等 20 余条
+  门禁都在 `.github/project/**`，**不在 patch 里**，评审者无法运行。报告第 3 节把它们标为
+  "无法核验"是准确的，不是失误。
+- 其中与本次评审直接相关的两条：**G6**（反打 patch 必须逐字节回到上游——它在本轮重建 patch
+  时抓住了"基线取错"），以及 **D9**（C5 的机器化落点，含正反两个夹具）。
+- 评审者若要在本仓内自证，用第 7 节的三步验证即可；它不依赖任何私有依赖。

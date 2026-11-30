@@ -53,6 +53,7 @@ For detailed settings in project-level meta, conan recipe, or cmake file, see:
    CMakeList <components/cmake>
    Conanfile <components/conan>
    Metadata <components/meta>
+   Capability surface <capability>
    User concern contents <export>
    :numbered:
    :maxdepth: 2
