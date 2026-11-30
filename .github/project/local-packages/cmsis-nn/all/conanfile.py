@@ -24,7 +24,19 @@ class CmsisNNConan(ConanFile):
     }
     default_options = {
         "fPIC": True,
-        "f32": False,
+        # Upstream compiles its float kernels out by default, and the consumer of this package is
+        # a float inference library: shipping the package with that switch off means the option
+        # that asks for the backend (`with_cmsis_nn`) could never compute anything, and the
+        # consumer would have to know a vendor switch to get a working build. Measured: with the
+        # switch off the adapter is compiled against no declarations and answers
+        # "not implemented"; with it on the fully-connected result matches the scalar reference
+        # exactly at count=257.
+        #
+        # 上游默认把 float 核编掉，而这个包的消费者是一个 float 推理库：带着关掉的开关发布，
+        # 等于请求这个后端的那一档（`with_cmsis_nn`）永远算不出东西，而且消费者还得知道一个
+        # 厂商开关才能得到可用的构建。实测：关着时适配器对着空声明编译、回答"未实现"；开着时
+        # 全连接结果与标量参考在 count=257 上逐位一致。
+        "f32": True,
         "f16": False,
     }
 

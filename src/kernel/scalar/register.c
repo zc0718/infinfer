@@ -147,6 +147,23 @@ infr_status infr_kernel_register_scalar(void) {
          .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_SCALAR,
          .fn = infr_scalar_rsqrt_f32},
+        /* The two activations an LSTM cell needs, as cells of their own: a cell built from
+         * `exp` would have to spell out `1 / (1 + e^-x)` in the graph layer, and `tanh` as
+         * `2*sigmoid(2x) - 1` loses accuracy exactly where the cell candidate lives.
+         *
+         * LSTM 单元需要的两个激活，各自成为一格：用 `exp` 拼出来的单元必须在图层里写死
+         * `1 / (1 + e^-x)`，而把 `tanh` 写成 `2*sigmoid(2x) - 1` 恰好会在候选值住的那一段
+         * 损失精度。 */
+        {.name = "sigmoid",
+         .dtype = INFR_DTYPE_F32,
+         .quant = INFR_QUANT_NONE,
+         .tier = INFR_TIER_SCALAR,
+         .fn = infr_scalar_sigmoid_f32},
+        {.name = "tanh",
+         .dtype = INFR_DTYPE_F32,
+         .quant = INFR_QUANT_NONE,
+         .tier = INFR_TIER_SCALAR,
+         .fn = infr_scalar_tanh_f32},
         /* The other half of a quantized convolution. `fc` cannot serve it: it
        * requantizes in the same call, so a bias has nowhere to go. `dot` stops
        * at the int32 accumulator and `requant` adds the bias and rounds once --

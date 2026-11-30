@@ -178,6 +178,18 @@
     ],
     "sum/fp32/none/x86": [
       "KernelParityX86/SumFp32WithinTheFloatWindow"
+    ],
+    "sigmoid/fp32/none/scalar": [
+      "KernelParitySigmoidTanh/ScalarFp32MatchesDoubleReference"
+    ],
+    "tanh/fp32/none/scalar": [
+      "KernelParitySigmoidTanh/ScalarFp32MatchesDoubleReference"
+    ],
+    "add/fp32/none/vendor": [
+      "KernelParityVendor/AddFp32MatchesScalarBitwise"
+    ],
+    "mul/fp32/none/vendor": [
+      "KernelParityVendor/MulFp32MatchesScalarBitwise"
     ]
   },
   "schema": 1

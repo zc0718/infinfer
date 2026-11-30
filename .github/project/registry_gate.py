@@ -39,6 +39,7 @@ TIER_DIRS = {
     "arm_neon": "src/kernel/arm_neon",
     "arm_m": "src/kernel/arm_m",
     "rvv": "src/kernel/rvv",
+    "vendor": "src/kernel/vendor",
 }
 TIER_ENUM = {
     "scalar": "INFR_TIER_SCALAR",
@@ -47,6 +48,7 @@ TIER_ENUM = {
     "arm_neon": "INFR_TIER_ARM_NEON",
     "arm_m": "INFR_TIER_ARM_M",
     "rvv": "INFR_TIER_RVV",
+    "vendor": "INFR_TIER_VENDOR",
 }
 DTYPE_ENUM = {
     "fp32": "INFR_DTYPE_F32",

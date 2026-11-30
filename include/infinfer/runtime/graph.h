@@ -739,6 +739,63 @@ typedef struct infr_layer_norm_params {
 infr_status infr_layer_norm_f32(const infr_tensor *input, const infr_tensor *scale, const infr_tensor *bias,
                                 const infr_layer_norm_params *params, infr_tensor *output);
 
+/**
+ * @brief [en] The hidden width of one LSTM step; the gate block is `4 * hidden` wide.
+ * @brief [zh] 单步 LSTM 的隐藏宽度；门块宽度是 `4 * hidden`。
+ * @since 0.2.0
+ */
+typedef struct infr_lstm_params {
+    /**
+     * @brief [en] `h`'s extents; checked against the tensors rather than trusted.
+     * @brief [zh] `h` 的长度；与张量核对，而不是直接相信。
+     */
+    uint32_t hidden;
+} infr_lstm_params;
+
+/**
+ * @brief [en] One LSTM step: `[x, h, c, W, R, b] -> [h', c']`, ONNX gate order `i, o, f, c`.
+ * @brief [zh] 一次 LSTM 步进：`[x, h, c, W, R, b] -> [h', c']`，门序为 ONNX 的 `i, o, f, c`。
+ * @param x [en] fp32 input of shape `[batch, input_size]`.
+ * @param x [zh] 形状为 `[batch, input_size]` 的 fp32 输入。
+ * @param h [en] fp32 hidden state of shape `[batch, hidden]`.
+ * @param h [zh] 形状为 `[batch, hidden]` 的 fp32 隐藏状态。
+ * @param c [en] fp32 cell state of shape `[batch, hidden]`.
+ * @param c [zh] 形状为 `[batch, hidden]` 的 fp32 元胞状态。
+ * @param w [en] fp32 input weights of shape `[4*hidden, input_size]`.
+ * @param w [zh] 形状为 `[4*hidden, input_size]` 的 fp32 输入权重。
+ * @param r [en] fp32 recurrent weights of shape `[4*hidden, hidden]`.
+ * @param r [zh] 形状为 `[4*hidden, hidden]` 的 fp32 循环权重。
+ * @param b [en] Optional fp32 gate biases, `4*hidden` elements (`b_ih + b_hh` summed); NULL skips
+ *           the add.
+ * @param b [zh] 可选的 fp32 门偏置，`4*hidden` 个元素（`b_ih + b_hh` 之和）；传 NULL 跳过加法。
+ * @param params [en] The hidden width.
+ * @param params [zh] 隐藏宽度。
+ * @param h_out [en] fp32 output of shape `[batch, hidden]`; may alias `h`.
+ * @param h_out [zh] 形状为 `[batch, hidden]` 的 fp32 输出；可以与 `h` 同一块内存。
+ * @param c_out [en] fp32 output of shape `[batch, hidden]`; may alias `c`.
+ * @param c_out [zh] 形状为 `[batch, hidden]` 的 fp32 输出；可以与 `c` 同一块内存。
+ * @param workspace [en] Scratch source; must hold `8 * hidden` floats.
+ * @param workspace [zh] 临时空间来源；需能放下 `8 * hidden` 个 float。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a rank that is not 2, a shape
+ *         that does not agree with `hidden`, or a zero extent; INFR_ERR_UNSUPPORTED for a non-fp32
+ *         tensor or a gate block wider than `UINT32_MAX`; INFR_ERR_BUFFER_TOO_SMALL when the
+ *         workspace cannot hold `8 * hidden` floats; INFR_ERR_NOT_IMPLEMENTED when a required
+ *         kernel is missing.
+ * @note [en] One step, not a sequence, and no state hidden in the operator: `h` and `c` are tensors
+ *            the caller owns, so unrolling is the caller's loop and the operator needs no execution mode.
+ *            The gate order is ONNX's `i, o, f, c`; PyTorch's `i, f, g, o` has to be permuted by a
+ *            PyTorch importer, and the two conventions differ silently because every gate has the
+ *            same shape.
+ * @note [zh] 是**一步**而不是一个序列，算子内部也不藏状态：`h` 与 `c` 是调用方持有的张量，所以
+ *            展开序列是调用方的循环，算子无需引入"执行模式"。门序是 ONNX 的
+ *            `i, o, f, c`；PyTorch 的 `i, f, g, o` 必须由 PyTorch 导入器重排，而两种约定是
+ *            **沉默地**不同的——每个门形状相同，门序错了也会产出看起来合理的数字。
+ * @since 0.2.0
+ */
+infr_status infr_lstm_f32(const infr_tensor *x, const infr_tensor *h, const infr_tensor *c, const infr_tensor *w,
+                          const infr_tensor *r, const infr_tensor *b, const infr_lstm_params *params,
+                          infr_tensor *h_out, infr_tensor *c_out, infr_workspace *workspace);
+
 #ifdef __cplusplus
 }
 #endif

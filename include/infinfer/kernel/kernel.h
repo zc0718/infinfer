@@ -630,6 +630,18 @@ infr_status infr_kernel_register_rvv(void);
 infr_status infr_kernel_register_x86(void);
 
 /**
+ * @brief [en] Register the vendor rows; a no-op returning INFR_OK when no vendor library is on.
+ * @brief [zh] 注册厂商行；没有启用任何厂商库时是返回 INFR_OK 的空操作。
+ * @note [en] The tier exists in `infr_tier` whether or not a vendor library was configured, so the
+ *            call is unconditional like the other five: the registry, not the caller, decides which
+ *            rows exist.
+ * @note [zh] 无论是否配置了厂商库，`infr_tier` 里都有这一档，所以这次调用与另外五次一样无条件
+ *            写出：哪些行存在由注册表决定，而不是由调用方。
+ * @since 0.2.0
+ */
+infr_status infr_kernel_register_vendor(void);
+
+/**
  * @brief [en] Stable, non-NULL name of a status code (safe in log format strings).
  * @brief [zh] 状态码的稳定非空名称（可安全用于日志格式串）。
  * @param status [en] Status code.

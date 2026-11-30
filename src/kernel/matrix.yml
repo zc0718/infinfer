@@ -161,13 +161,13 @@ kernels:
     tflite: [ADD]
     onnx: [{op: Add}]
     dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: na, rvv: done }
+    tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: na, rvv: done, vendor: done }
     grad: todo
   mul:
     tflite: [MUL]
     onnx: [{op: Mul, where: "both operands are tensors of the same shape"}]
     dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: na, rvv: done }
+    tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: na, rvv: done, vendor: done }
     grad: todo
   # The fused depthwise window. It exists because expressing a depthwise convolution
   # as one `fc` per output element made the **call** the dominant cost: 18.6 ns of
@@ -246,6 +246,18 @@ kernels:
   # 算子先加 epsilon。只声明 scalar 档的理由与 `exp` 相同——体是一次 libm 调用，向量体会自带
   # 一份近似契约（ADR-007）。
   rsqrt:
+    tflite: []
+    onnx: []
+    dtype_quant: [[fp32, none]]
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    grad: todo
+  sigmoid:
+    tflite: []
+    onnx: []
+    dtype_quant: [[fp32, none]]
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    grad: todo
+  tanh:
     tflite: []
     onnx: []
     dtype_quant: [[fp32, none]]
@@ -396,3 +408,26 @@ composed:
     uses: [sum, scale]
     kat: graph_kat_k2_conv_micro
 
+  # The last gap G-136 measured, and the row that shows what "state is a first-class citizen"
+  # means in practice: the operator is a **single step** -- `[x, h, c, W, R, b] -> [h', c']` -- so
+  # the recurrent state is just tensors the caller owns. Nothing is remembered between calls, the
+  # sequence loop stays with whoever has the sequence, and INV-8 holds without inventing an
+  # execution mode for it. Unrolling a sequence of `T` steps is `T` calls.
+  #
+  # Gate order is ONNX's `i, o, f, c`. PyTorch stores `i, f, g, o`, so an importer that reads a
+  # PyTorch export has to permute the gate rows -- stated here because the two conventions differ
+  # silently: every gate has the same shape, so a wrong order produces plausible numbers.
+  #
+  # G-136 量出的最后一个缺口，也是说明"状态是一等公民"在实践里是什么的那一行：本算子是**单步**
+  # ——`[x, h, c, W, R, b] -> [h', c']`——于是循环状态就是调用方持有的张量。调用之间不记任何
+  # 东西，序列的循环留在拥有序列的那一方，INV-8 无需为它发明"执行模式"就成立。展开 `T` 步就是
+  # `T` 次调用。
+  #
+  # 门序用 ONNX 的 `i, o, f, c`。PyTorch 存的是 `i, f, g, o`，所以读 PyTorch 导出的导入器必须
+  # 重排门行——写在这里是因为两种约定是**沉默地**不同的：每个门形状一样，门序错了也会产出看起来
+  # 合理的数字。
+  lstm:
+    tflite: []
+    onnx: [{op: LSTM}]
+    uses: [fc, add, mul, sigmoid, tanh]
+    kat: pending

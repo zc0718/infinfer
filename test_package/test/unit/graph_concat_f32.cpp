@@ -263,12 +263,12 @@ TEST(GraphConcatF32, CostsOneCallPerOuterPositionNotPerElement) {
         d.name = "copy";
         d.dtype = INFR_DTYPE_F32;
         d.quant = INFR_QUANT_NONE;
-        d.tier = INFR_TIER_VENDOR;
+        d.tier = INFR_TIER_AUTOVEC;
         d.fn = counting_copy;
         return d;
     }();
     ASSERT_EQ(INFR_OK, infr_kernel_register(&shim_row));
-    ASSERT_EQ(INFR_OK, infr_kernel_set_tier(INFR_TIER_VENDOR));
+    ASSERT_EQ(INFR_OK, infr_kernel_set_tier(INFR_TIER_AUTOVEC));
 
     /* 4x4 = 16 outer positions, 2 inputs, so 32 calls for 512 output elements. One call per
      * output element would be 512, sixteen times more, so the assertion cannot pass by

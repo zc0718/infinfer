@@ -112,14 +112,15 @@ TEST_F(KernelDispatch, ACellTheTierDoesNotCarryResolvesToTheReference) {
 }
 
 TEST_F(KernelDispatch, ATierThisBuildNeverRegistersFallsBackPerCell) {
-    /* `INFR_TIER_VENDOR` is declared by the contract and registered by nothing
-   * yet. Asking for it must degrade to the reference for every cell rather
-   * than fail -- that is what makes a vendor backend additive.
-   *
-   * `INFR_TIER_VENDOR`
-   * 是契约已声明、但今天没人登记的档。要它必须按格退到参考实现，
-   * 而不是失败——这才让厂商后端是可加的。 */
-    ASSERT_EQ(INFR_OK, infr_kernel_set_tier(INFR_TIER_VENDOR));
+    /* `INFR_TIER_AUTOVEC` is declared by the contract and produced by no build, so asking for
+     * it must degrade to the reference for every cell rather than failing. (This used to ask for
+     * `INFR_TIER_VENDOR` and say "registered by nothing yet" -- true until a vendor backend
+     * registered `add`/`mul` there. A fallback test has to name a tier that stays empty.)
+     *
+     * `INFR_TIER_AUTOVEC` 在契约里存在、但没有任何构建会产出，所以请求它必须逐格退到参考
+     * 实现，而不是失败。（这里原本请求 `INFR_TIER_VENDOR`，理由写着"还没有人登记"——在厂商
+     * 后端把 `add`/`mul` 登记进去之前是真的。回退测试必须点名一个**永远空着**的档。） */
+    ASSERT_EQ(INFR_OK, infr_kernel_set_tier(INFR_TIER_AUTOVEC));
     struct Cell {
         const char* name;
         infr_dtype dtype;

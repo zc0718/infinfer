@@ -19,16 +19,22 @@
  *            the gather bounds test (G-132). Nothing in the tree noticed, because a
  *            per-element call is correct -- it is only slow.
  * @note [en] The instrument is the tier policy itself: the shims below register at
- *            `INFR_TIER_VENDOR`, which nothing else claims, so switching the policy to that
+ *            `INFR_TIER_AUTOVEC`, the one tier no build ships, so switching the policy to that
  *            tier makes every kernel the operator asks for a counting wrapper that forwards
- *            to the scalar body. No production code changes, and the count is exact.
+ *            to the scalar body. No production code changes, and the count is exact. (These
+ *            shims used to sit at `INFR_TIER_VENDOR`; that stopped being a free slot the day a
+ *            vendor backend registered its own rows there, and the registration then failed
+ *            with a conflicting duplicate -- which is what the first run of this suite after
+ *            that change said.)
  * @note [zh] 这是一周内犯过三次的那个错的护栏：组合算子每个输出元素调用一次内核，于是调用
  *            成本盖过算术。深卷积上实测是每次 18.6 ns 固定开销、总共只有 36.7 ns
  *            （gaps G-129），同样的形状又在 gather 的边界检查里出现（G-132）。树里没有
  *            任何东西发现它，因为「每元素一次调用」是**正确**的——只是慢。
- * @note [zh] 仪器就是档位策略本身：下面的 shim 登记在 `INFR_TIER_VENDOR`（无人认领的那
- *            一档），把策略切过去之后，算子要的每个内核都变成计数包装、再转发给 scalar
- *            体。生产代码一行不改，计数是精确的。
+ * @note [zh] 仪器就是档位策略本身：下面的 shim 登记在 `INFR_TIER_AUTOVEC`（唯一没有任何
+ *            构建会产出的那一档），把策略切过去之后，算子要的每个内核都变成计数包装、再转发给
+ *            scalar 体。生产代码一行不改，计数是精确的。（这些 shim 原本住在
+ *            `INFR_TIER_VENDOR`；某天厂商后端真的在那里登记了自己的行，它就不再是空位，
+ *            登记随即以"冲突的重复行"失败——这正是那次改动后这套用例第一次运行说的话。）
  * @since 0.2.0
  */
 
@@ -144,23 +150,23 @@ class CallCount : public ::testing::Test {
             {.name = "fc",
              .dtype = INFR_DTYPE_F32,
              .quant = INFR_QUANT_NONE,
-             .tier = INFR_TIER_VENDOR,
+             .tier = INFR_TIER_AUTOVEC,
              .fn = counting_fc},
             {.name = "add",
              .dtype = INFR_DTYPE_F32,
              .quant = INFR_QUANT_NONE,
-             .tier = INFR_TIER_VENDOR,
+             .tier = INFR_TIER_AUTOVEC,
              .fn = counting_add},
             {.name = "dwconv3x3",
              .dtype = INFR_DTYPE_F32,
              .quant = INFR_QUANT_NONE,
-             .tier = INFR_TIER_VENDOR,
+             .tier = INFR_TIER_AUTOVEC,
              .fn = counting_dwconv},
         };
         for (const infr_kernel_desc& row : rows) {
             EXPECT_EQ(INFR_OK, infr_kernel_register(&row));
         }
-        ASSERT_EQ(INFR_OK, infr_kernel_set_tier(INFR_TIER_VENDOR));
+        ASSERT_EQ(INFR_OK, infr_kernel_set_tier(INFR_TIER_AUTOVEC));
     }
     void TearDown() override { EXPECT_EQ(INFR_OK, infr_kernel_set_tier(INFR_TIER_SCALAR)); }
 };

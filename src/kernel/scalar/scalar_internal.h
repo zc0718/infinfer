@@ -237,6 +237,22 @@ infr_status infr_scalar_rsqrt_f32(const void *const *inputs, void *const *output
                                   const infr_quant *quant);
 
 /**
+ * @brief [en] Logistic sigmoid over `element_count` floats; `1 / (1 + exp(-x))`.
+ * @brief [zh] 对 `element_count` 个 float 做 logistic sigmoid；`1 / (1 + exp(-x))`。
+ * @since 0.2.0
+ */
+infr_status infr_scalar_sigmoid_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                    const infr_quant *quant);
+
+/**
+ * @brief [en] Hyperbolic tangent over `element_count` floats.
+ * @brief [zh] 对 `element_count` 个 float 做双曲正切。
+ * @since 0.2.0
+ */
+infr_status infr_scalar_tanh_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);
+
+/**
  * @brief [en] Bias add plus requantization over `n` accumulators; `inputs[1]`
  * is an optional int32 bias.
  * @brief [zh] 对 `n` 个累加器做偏置相加与再量化；`inputs[1]` 是可选的 int32

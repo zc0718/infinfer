@@ -72,14 +72,14 @@ static int g_tier_explicit = 0;
  */
 infr_status infr_kernel_init(void) {
     /* Every register_* is a no-op returning INFR_OK when its ISA guard is off,
-     * so the five calls are unconditional and the registry stays the only thing
+     * so the six calls are unconditional and the registry stays the only thing
      * that knows which rows exist.
      *
      * 每个 register_* 在自身 ISA 守卫关闭时都是返回 INFR_OK 的空操作，所以五次
      * 调用无条件写出，而「哪些行存在」仍然只有注册表知道。 */
     const infr_status statuses[] = {
         infr_kernel_register_scalar(), infr_kernel_register_x86(), infr_kernel_register_arm_neon(),
-        infr_kernel_register_arm_m(),  infr_kernel_register_rvv(),
+        infr_kernel_register_arm_m(),  infr_kernel_register_rvv(), infr_kernel_register_vendor(),
     };
     const uint32_t count = (uint32_t)(sizeof(statuses) / sizeof(statuses[0]));
     for (uint32_t index = 0U; index < count; ++index) {

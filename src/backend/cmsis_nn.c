@@ -1,5 +1,8 @@
 // Conan::ImportStart
+#include <math.h>
 #include <stdint.h>
+
+#include <infinfer/runtime/backend.h>
 // Conan::ImportEnd
 
 /*!
@@ -46,6 +49,68 @@
  */
 int infr_cmsis_nn_backend_present(void) { return 1; }
 
+int infr_backend_present(void) { return 1; }
+
+#if defined(ARM_NN_ENABLE_F32) && ARM_NN_ENABLE_F32
+infr_status infr_backend_fc_dot_f32(const float *x, const float *w, uint32_t count, float *out) {
+    if (x == NULL || w == NULL || out == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (count == 0U) {
+        *out = 0.0F;
+        return INFR_OK;
+    }
+    if (count > (uint32_t)INT32_MAX) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+
+    cmsis_nn_fc_params_f32 params;
+    params.activation.min = -INFINITY;
+    params.activation.max = INFINITY;
+    params.weight_format = ARM_NN_WEIGHT_FORMAT_STANDARD;
+
+    /* One output neuron: `M = 1`, the input row is the inner dimension. No packing, no bias.
+     *
+     * 一个输出神经元：`M = 1`，输入行就是内维。不打包、不带偏置。 */
+    const cmsis_nn_context context = {NULL, 0};
+    /* `cmsis_nn_dims` is `{n, h, w, c}`, and the vendor's NHWC path takes the input length from
+     * `filter_dims.n` while it takes the input length from `h * w * c`. Saying "one row of
+     * `count` channels" and "a filter of `count`" is therefore the pair it accepts -- measured,
+     * not guessed: the other fillings come back as `ARM_CMSIS_NN_ARG_ERROR`.
+     *
+     * `cmsis_nn_dims` 是 `{n, h, w, c}`，而厂商的 NHWC 路径从 `filter_dims.n` 取输入长度、从
+     * `h * w * c` 取输入长度。所以"一行 `count` 个通道"配"长度为 `count` 的滤波器"才是它接受的
+     * 那一对——这是量出来的，不是猜的：换一种填法它会回 `ARM_CMSIS_NN_ARG_ERROR`。 */
+    const cmsis_nn_dims input_dims = {1, 1, 1, (int32_t)count};
+    const cmsis_nn_dims filter_dims = {(int32_t)count, 1, 1, 1};
+    const cmsis_nn_dims bias_dims = {1, 1, 1, 1};
+    const cmsis_nn_dims output_dims = {1, 1, 1, 1};
+    const float bias = 0.0F;
+
+    if (arm_fully_connected_f32_get_buffer_size(&params, &input_dims, &filter_dims, &output_dims, ARM_NN_LAYOUT_NHWC) >
+        0) {
+        /* The vendor call wants scratch this layer has no way to hand it. Saying so beats
+         * allocating on the heap behind the caller's back.
+         *
+         * 厂商调用需要临时缓冲，而这一层没有办法交给它。说出来比背着调用方在堆上分配好。 */
+        return INFR_ERR_NOT_IMPLEMENTED;
+    }
+
+    const arm_cmsis_nn_status status = arm_fully_connected_f32(
+        &context, &params, &input_dims, x, &filter_dims, w, &bias_dims, &bias, &output_dims, out, ARM_NN_LAYOUT_NHWC);
+    return status == ARM_CMSIS_NN_SUCCESS ? INFR_OK : INFR_ERR_UNSUPPORTED;
+}
+#else
+infr_status infr_backend_fc_dot_f32(const float *x, const float *w, uint32_t count, float *out) {
+    (void)x;
+    (void)w;
+    (void)count;
+    (void)out;
+    /* The vendor package was built without its float path (ARM_NN_ENABLE_F32). */
+    return INFR_ERR_NOT_IMPLEMENTED;
+}
+#endif
+
 #else
 
 /* No symbols, by design. A typedef is the smallest legal way to keep the unit non-empty
@@ -53,6 +118,16 @@ int infr_cmsis_nn_backend_present(void) { return 1; }
  *
  * 按设计不产生符号。typedef 是让翻译单元非空又不发出的最小合法写法——完全空的翻译单元
  * 不是合法的 C。 */
+int infr_backend_present(void) { return 0; }
+
+infr_status infr_backend_fc_dot_f32(const float *x, const float *w, uint32_t count, float *out) {
+    (void)x;
+    (void)w;
+    (void)count;
+    (void)out;
+    return INFR_ERR_NOT_IMPLEMENTED;
+}
+
 typedef int infr_cmsis_nn_tu_not_empty_t;
 
 #endif

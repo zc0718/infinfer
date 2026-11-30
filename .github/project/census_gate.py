@@ -89,7 +89,7 @@ DTYPES = ("fp32", "int8", "int16", "u8", "i32")
 QUANTS = ("none", "tensor", "channel")
 # The order mirrors infr_tier in include/infinfer/kernel/kernel.h, so a row and the enum
 # read the same way. A tier token the header does not define is not a legal claim.
-TIERS = ("scalar", "autovec", "x86", "arm_neon", "arm_m", "rvv")
+TIERS = ("scalar", "autovec", "x86", "arm_neon", "arm_m", "rvv", "vendor")
 STATUSES = ("todo", "done", "na")
 GRADS = ("todo", "done", "no-grad")
 KERNEL_FIELDS = ("tflite", "onnx", "dtype_quant", "tiers", "grad")

@@ -233,6 +233,29 @@ class PackageRecipe(ConanFile):
 
         self._make_c_compatible()
         self._component_requires()  # fail fast on a bad component graph instead of at package_info time
+        self._validate_optional_options()
+
+    def _validate_optional_options(self):
+        """Generated options must not collide with the ones this recipe already declares, nor
+        with each other: `options.update()` would otherwise overwrite `shared`, or fold two
+        backends that picked the same switch name into one.
+
+        生成的选项不得与本配方已有的选项冲突、也不得彼此冲突：否则 `options.update()` 会覆盖
+        `shared`，或把两个选了同一个开关名的后端合并成一个。
+        """
+        _reserved = {'shared', 'fPIC'}
+        _seen = {}
+        for _key, _spec in _OPTIONAL_DEPS.items():
+            _option = str(_spec['option']['name'])
+            if _option in _reserved:
+                raise ConanInvalidConfiguration(
+                    f'optional_dependencies.{_key}.option.name is "{_option}", which this recipe '
+                    'already declares -- pick another switch name')
+            if _option in _seen:
+                raise ConanInvalidConfiguration(
+                    f'optional_dependencies.{_key} and .{_seen[_option]} both name their option '
+                    f'"{_option}" -- one switch would own two dependencies')
+            _seen[_option] = _key
 
     def _make_c_compatible(self):
         _c_hs = self._file_detector('include', ['h', ], retarget=Path(self.recipe_folder).parent / 'es')
@@ -270,15 +293,27 @@ class PackageRecipe(ConanFile):
         The option's own value is the answer: `default_options` was generated from
         `option.default`, so a `-o <name>=...` run has already replaced the file's choice.
         """
-        _spec = next((_v for _k, _v in _OPTIONAL_DEPS.items()
-                      if _k.lower() == package.lower()), None)
+        _key, _spec = next(((_k, _v) for _k, _v in _OPTIONAL_DEPS.items()
+                            if _k.lower() == package.lower()), (None, None))
         if _spec is None:
             return None
         _state = str(self.options.get_safe(_spec['option']['name'])).strip() == 'True'
         if _state and str(_spec.get('source') or 'conancenter').lower() == 'local':
-            self.output.warning(
-                f'{package} is declared local (`optional_dependencies.{package}.source`), '
-                'so this configuration resolves only where its recipe is available')
+            # Once per package, not once per call: this method is consulted from `requirements()`,
+            # from the link-line builder and from the define builder, so a per-call warning said
+            # the same thing three times in one build.
+            #
+            # 每个包说一次，而不是每次调用说一次：本方法会被 `requirements()`、链接行构建和宏构建
+            # 各问一遍，逐次输出等于同一次构建里把同一句话说三遍。
+            _warned = getattr(self, '_warned_local', None)
+            if _warned is None:
+                _warned = set()
+                self._warned_local = _warned
+            if _key not in _warned:
+                _warned.add(_key)
+                self.output.warning(
+                    f'{package} is declared local (`optional_dependencies.{package}.source`), '
+                    'so this configuration resolves only where its recipe is available')
         return _state
 
     @staticmethod
@@ -313,10 +348,22 @@ class PackageRecipe(ConanFile):
         tc = CMakeToolchain(self)
         tc.variables['C_DEPS'], tc.variables['CPP_DEPS'] = self._preparing_deps_links()
         tc.variables['ENABLE_COVERAGE'] = self._coverage_enabled()
-        tc.variables['COMPILE_DEFINES'] = ';'.join(
-            _flag
-            for _name, _spec in _OPTIONAL_DEPS.items() if self._optional_state(_name)
-            for _flag in self._define_flags(_spec))
+        # Injected through the toolchain, not through a variable the project's CMakeLists has to
+        # read: `string(JSON ...)` cannot enumerate an object's keys (measured on CMake 3.28.3 and
+        # on the 4.2.3 this project pins -- both answer `invalid mode 'KEYS'`), so a build file
+        # that tried would be dead code that configures cleanly and defines nothing. The toolchain
+        # route needs no build-file change at all.
+        #
+        # 通过工具链注入，而不是通过一个需要项目自己的 CMakeLists 去读的变量：`string(JSON ...)`
+        # 无法枚举对象的键（在 CMake 3.28.3 与项目钉住的 4.2.3 上都实测，两版都回
+        # `invalid mode 'KEYS'`），于是尝试这样做的构建文件会是"配置阶段不报错、却什么宏都不定义"
+        # 的死代码。工具链这条路完全不需要改构建文件。
+        for _name, _spec in _OPTIONAL_DEPS.items():
+            if self._optional_state(_name) is False:
+                continue
+            for _flag in self._define_flags(_spec):
+                _key, _sep, _value = _flag.partition('=')
+                tc.preprocessor_definitions[_key] = _value
 
         if cross_building(self) and self.settings.os == "baremetal":  # cross build to MCU
             tc.variables["CMAKE_TRY_COMPILE_TARGET_TYPE"] = "STATIC_LIBRARY"
@@ -383,6 +430,28 @@ class PackageRecipe(ConanFile):
             value = self.conf.get(key, default=None)
             if value:
                 self.info.conf.define(key, str(value))
+        # A dependency contributes only its *version* to our id by default, so a dependency
+        # rebuilt with a different configuration would keep serving the old binary. For the
+        # optional backends that silence is expensive: their configuration decides what our own
+        # translation units compile (the vendor's float switch gates the body of the adapter), so
+        # the stale binary would answer "not implemented" for the new configuration -- measured:
+        # the ids stayed equal while the vendor's changed, and a switched-on float path silently
+        # stayed off.
+        #
+        # 依赖默认只把**版本**放进我们的 id，于是依赖换了构建配置仍会继续供给旧二进制。对可选
+        # 后端这个沉默很贵：它们的配置决定我们自己翻译单元编进什么（厂商的 float 开关决定适配
+        # 器函数体的有无），旧二进制会对着新配置一直回答"未实现"——这是量出来的：我们的 id 不
+        # 变而厂商的变了，打开 float 路径后它静默地仍是关的。
+        # Matched case-insensitively, exactly like `_optional_state`: the metadata key and the
+        # Conan requirement name are allowed to differ in case, and a direct index would then miss
+        # silently -- leaving the very staleness this block exists to prevent.
+        #
+        # 大小写不敏感匹配，与 `_optional_state` 完全一致：元数据键与 Conan 需求名允许大小写不同，
+        # 直接索引会静默漏掉——而那正是这段代码存在的理由。
+        _optional_keys = {str(_k).lower() for _k in _OPTIONAL_DEPS}
+        for _req_name, _req_info in self.info.requires.items():
+            if str(_req_name).lower() in _optional_keys:
+                _req_info.full_package_mode()
 
 
     def build(self):
