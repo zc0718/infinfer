@@ -24,7 +24,8 @@
     "docdup",
     "gaps",
     "ci-policy",
-    "evidence"
+    "evidence",
+    "optional-pin"
   ],
   "entries": [
     {
@@ -257,6 +258,13 @@
       "status": "covered",
       "by": "toolchain_gate.py",
       "what": "house vs third-party toolchains, and what CI cannot run (T1-T6)"
+    },
+    {
+      "id": "optional-pin",
+      "from": "plan",
+      "status": "covered",
+      "by": "pid_pin_gate.py:P1",
+      "what": "a dependency's own configuration must reach our package id: flipping the optional dependency's switch has to mint a new id, otherwise a rebuilt dependency keeps serving the old binary. Behavioural on purpose -- a code-reading check passes the broken `str(Requirement)` shape that silently never matches"
     }
   ]
 }

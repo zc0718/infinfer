@@ -87,7 +87,7 @@
  
      # Sources live beside this recipe; api/* rides along so the pybind11 module is part of the package.
      exports_sources = ["CMakeLists.txt", "src/*", "include/*", "api/*", METADATA_FILENAME, "LICENSE"]
-@@ -222,6 +233,29 @@
+@@ -222,6 +233,59 @@
  
          self._make_c_compatible()
          self._component_requires()  # fail fast on a bad component graph instead of at package_info time
@@ -114,10 +114,40 @@
 +                    f'optional_dependencies.{_key} and .{_seen[_option]} both name their option '
 +                    f'"{_option}" -- one switch would own two dependencies')
 +            _seen[_option] = _key
++
++        # One package, one table. The schema can describe this but cannot check it (JSON Schema has
++        # no "this key is absent from that sibling object"), and a private gate would not travel
++        # with the patch, so the recipe refuses it where every consumer can see it.
++        #
++        # 一个包只属于一张表。schema 能描述却查不了它（JSON Schema 没有「这个键不出现在那个兄弟对象
++        # 里」的表达），而私有门禁不会随 patch 走，于是由配方在人人可见的地方拒绝。
++        _unconditional = set()
++        for _bucket in (self.meta.get("dependencies") or {}).values():
++            if isinstance(_bucket, dict):
++                _unconditional.update(str(_name) for _name in _bucket)
++        for _key in _OPTIONAL_DEPS:
++            if _key in _unconditional:
++                raise ConanInvalidConfiguration(
++                    f'metadata.json declares "{_key}" in both the dependency buckets and '
++                    "optional_dependencies -- keep one, and let the option own it")
++
++        # Two optional backends that define the same macro with different values would silently keep
++        # the last one written: the toolchain applies them in dict order.
++        #
++        # 两个可选后端定义同名宏、值却不同时，后写的会静默覆盖前者：工具链按字典顺序应用它们。
++        _define_owner = {}
++        for _key, _spec in _OPTIONAL_DEPS.items():
++            for _name, _value in (_spec["option"].get("defines") or {}).items():
++                _resolved = str(_value) if str(_value) else "1"
++                if _name in _define_owner and _define_owner[_name][0] != _resolved:
++                    raise ConanInvalidConfiguration(
++                        f"optional_dependencies.{_key} and .{_define_owner[_name][1]} both define "
++                        f"{_name} with different values ({_resolved} vs {_define_owner[_name][0]})")
++                _define_owner[_name] = (_resolved, _key)
  
      def _make_c_compatible(self):
          _c_hs = self._file_detector('include', ['h', ], retarget=Path(self.recipe_folder).parent / 'es')
-@@ -253,6 +287,41 @@
+@@ -253,6 +317,41 @@
      def _python_bindings_enabled(self):
          return bool(self.meta.get("enable_python_bindings"))
  
@@ -159,7 +189,7 @@
      def _baremetal_whitelist(self):
          """Lowercase set: ConanCenter only moved to lowercase names in 2026 H1, so `OpenCV/4.x.x` is legitimate."""
          return {str(_name).lower() for _name in (self.meta.get('baremetal_white_list') or ())}
-@@ -268,6 +337,8 @@
+@@ -268,6 +367,8 @@
                  continue
              if _pkg == 'pybind11' and (not self._python_bindings_enabled() or cross_building(self)):
                  continue
@@ -168,7 +198,7 @@
              self.requires(req)
  
      def layout(self):
-@@ -277,6 +348,22 @@
+@@ -277,6 +378,28 @@
          tc = CMakeToolchain(self)
          tc.variables['C_DEPS'], tc.variables['CPP_DEPS'] = self._preparing_deps_links()
          tc.variables['ENABLE_COVERAGE'] = self._coverage_enabled()
@@ -187,11 +217,17 @@
 +                continue
 +            for _flag in self._define_flags(_spec):
 +                _key, _sep, _value = _flag.partition('=')
-+                tc.preprocessor_definitions[_key] = _value
++                # An empty value keeps the meaning the metadata documents -- a bare define, i.e.
++                # `1` to the preprocessor. Conan writes `-DNAME=` for an empty string, and that is
++                # **not** the same thing: `#if NAME` fails to compile under `NAME=` (measured).
++                #
++                # 空值保持 metadata 文档承诺的含义——裸定义，即预处理眼里的 `1`。Conan 对空字符串写
++                # 的是 `-DNAME=`，那**不是**同一件事：实测 `#if NAME` 在 `NAME=` 下编译失败。
++                tc.preprocessor_definitions[_key] = _value if _value else "1"
  
          if cross_building(self) and self.settings.os == "baremetal":  # cross build to MCU
              tc.variables["CMAKE_TRY_COMPILE_TARGET_TYPE"] = "STATIC_LIBRARY"
-@@ -290,6 +377,15 @@
+@@ -290,6 +413,15 @@
          _c = {k: v if k not in _common.keys() else list(set(v).union(set(_common.get(k)))) for k, v in _c.items()}
          _cpp = {k: v if k not in _common.keys() else list(set(v).union(set(_common.get(k)))) for k, v in _cpp.items()}
  
@@ -207,7 +243,7 @@
          if cross_building(self) and self.settings.os == 'baremetal':
              _whitelist = self._baremetal_whitelist()
              _c, _cpp, _common, _infra = [{k: v for k, v in z.items() if k.lower() in _whitelist}
-@@ -334,6 +430,28 @@
+@@ -334,6 +466,36 @@
              value = self.conf.get(key, default=None)
              if value:
                  self.info.conf.define(key, str(value))
@@ -230,8 +266,16 @@
 +        # 大小写不敏感匹配，与 `_optional_state` 完全一致：元数据键与 Conan 需求名允许大小写不同，
 +        # 直接索引会静默漏掉——而那正是这段代码存在的理由。
 +        _optional_keys = {str(_k).lower() for _k in _OPTIONAL_DEPS}
-+        for _req_name, _req_info in self.info.requires.items():
-+            if str(_req_name).lower() in _optional_keys:
++        for _req, _req_info in self.info.requires.items():
++            # `_req` is a `Requirement`, whose `__str__` is "name/version, Traits: ..." -- a
++            # string comparison against the package name silently never matches, which is the
++            # exact failure this block exists to prevent. Measured on Conan 2.25.2:
++            # `str(req)` starts with "dep/1.0, Traits: ...", while `req.ref.name` is "dep".
++            #
++            # `_req` 是 `Requirement`，它的 `__str__` 是「名字/版本, Traits: ...」——拿它去和包名比
++            # 会**永远不相等**，而这正是这段代码要防的那种静默失效。Conan 2.25.2 实测：
++            # `str(req)` 以「dep/1.0, Traits: ...」开头，而 `req.ref.name` 是「dep」。
++            if str(_req.ref.name).lower() in _optional_keys:
 +                _req_info.full_package_mode()
  
  
@@ -244,7 +288,7 @@
    "properties": {
 +    "optional_dependencies": {
 +      "type": "object",
-+      "description": "A conditional dependency: the key is the package name as written in conandata.yml, and one entry answers both 'when' (its option) and 'what' (targets, source). A package appears here or in `dependencies`, never in both. conanfile.py, test_package/conanfile.py and CMakeLists.txt read it with one rule: option off means no requirement, no CMake target and no define. `source: local` states that a stock ConanCenter remote cannot fetch it, so online CI keeps that option off.",
++      "description": "A conditional dependency: the key is the package name as written in conandata.yml, and one entry answers both 'when' (its option) and 'what' (targets, source). A package appears here or in `dependencies`, never in both -- the recipe refuses the doubled declaration, because JSON Schema cannot express \"this key is absent from that sibling object\". Exactly one reader: `conanfile.py` turns the entry into a requirement, a CMake target and a macro; option off means none of the three exist. `source: local` states that a stock ConanCenter remote cannot fetch it, so online CI keeps that option off.",
 +      "additionalProperties": {
 +        "type": "object",
 +        "required": ["option", "targets"],
@@ -260,7 +304,7 @@
 +              "default": { "enum": ["on", "off"] },
 +              "defines": {
 +                "type": "object",
-+                "description": "Macro name to value; an empty value emits a bare -DNAME.",
++                "description": "Macro name to value; an empty value means 1, which is what a bare -DNAME means to the preprocessor (Conan would write -DNAME= for an empty string, and #if NAME does not compile under that).",
 +                "additionalProperties": { "type": "string" }
 +              }
 +            }
@@ -288,7 +332,7 @@
            "description": "Keyed by the runner's OS name as GitHub reports it (Linux, macOS, Windows).",
 --- a/.github/misc/Codegen-Starter.txt
 +++ b/.github/misc/Codegen-Starter.txt
-@@ -524,6 +524,26 @@
+@@ -524,6 +524,30 @@
    [ ] If pybind11 enabled: api/python_bindings.cpp binds all public APIs.
    [ ] The whole project builds: conan create . -s build_type=Debug --build=missing
  
@@ -296,8 +340,10 @@
 +  remote -- the normal case: a package a Conan remote carries is declared once, by version, in
 +            conandata.yml.
 +  local  -- a package no remote carries keeps a CCI-shaped recipe in the tree, under a directory
-+            the project names, and is declared in the same dependency table with `source: local`
-+            plus the script that exports and builds it for the configuration that asks for it.
++            the project names. If it is optional, declare it in `optional_dependencies` with
++            `source: local` plus the script that exports and builds it for the configuration that
++            asks for it; a package that is always required has no place in that table and follows
++            the template's existing local-recipe flow instead.
 +            A recipe, not a built artifact: it builds from source per platform, so Linux, macOS,
 +            Windows and every cross profile get a package for their own configuration, and no
 +            binary is bound to the machine that committed it.
@@ -308,9 +354,11 @@
 +  (name / default on|off / defines as macro-to-value), `targets`, and `source`. One entry answers
 +  both 'when' and 'what', so a package never needs a second half in another table: `source: local`
 +  says a stock CCI remote cannot fetch it, so an online CI leg keeps that option off.
-+  conanfile.py, test_package/conanfile.py, CMakeLists.txt and the schema read that one table with
-+  one rule; nobody edits a build file to add an option. Precedence: a Conan `-o <option>=...` run
-+  overrides the file's `default`, because it is a per-run choice.
++  Exactly one reader: `conanfile.py`. It turns an entry into a requirement, a CMake target and a
++  macro (through `CMakeToolchain.preprocessor_definitions`, so no build file has to parse JSON);
++  nobody edits a build file to add an option. Precedence: a Conan `-o <option>=...` run overrides
++  the file's `default`, because it is a per-run choice. A package appears in this table or in
++  `dependencies`, never in both -- the recipe refuses the doubled declaration.
 +
  ================================================================================
  END OF PROMPT — paste this into Copilot agent with all [FILL] sections completed

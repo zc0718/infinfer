@@ -28,7 +28,7 @@ if ! python3 -c "import yaml" >/dev/null 2>&1; then
 fi
 
 status=0
-GATES="sources.py docannot_gate.py census_gate.py registry_gate.py isa_gate.py apicontract_gate.py rootlayout_gate.py scope_gate.py toolchain_gate.py initform_gate.py sanitize_gate.py header_dialect_gate.py coverage_gate.py procdocs_gate.py claim_gate.py gaps_gate.py deps_gate.py docvoice_gate.py scaffold_gate.py ci_policy_gate.py compliance_gate.py p3_gate.py vendor_gate.py"
+GATES="sources.py pid_pin_gate.py docannot_gate.py census_gate.py registry_gate.py isa_gate.py apicontract_gate.py rootlayout_gate.py scope_gate.py toolchain_gate.py initform_gate.py sanitize_gate.py header_dialect_gate.py coverage_gate.py procdocs_gate.py claim_gate.py gaps_gate.py deps_gate.py docvoice_gate.py scaffold_gate.py ci_policy_gate.py compliance_gate.py p3_gate.py vendor_gate.py"
 for gate in ${GATES}; do
     echo "--- .github/project/${gate}"
     python3 ".github/project/${gate}" || status=1
@@ -40,7 +40,7 @@ done
 # only ever run by hand. All 21 run in under two seconds.
 # 门禁自己的证明。一条证明不了会红的闸不值得信任，而规则的措辞一改，坏掉的正是它的 fixture——
 # 实测：给 `deps` 加许可规则后它的四条 fixture 变红，而没人发现，因为 `--selftest` 只被手工跑过。
-# 21 条合计不到两秒。
+# 全部合起来是秒级，不是分钟级。
 for gate in ${GATES}; do
     echo "--- .github/project/${gate} --selftest"
     python3 ".github/project/${gate}" --selftest || status=1

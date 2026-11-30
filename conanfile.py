@@ -257,6 +257,36 @@ class PackageRecipe(ConanFile):
                     f'"{_option}" -- one switch would own two dependencies')
             _seen[_option] = _key
 
+        # One package, one table. The schema can describe this but cannot check it (JSON Schema has
+        # no "this key is absent from that sibling object"), and a private gate would not travel
+        # with the patch, so the recipe refuses it where every consumer can see it.
+        #
+        # 一个包只属于一张表。schema 能描述却查不了它（JSON Schema 没有「这个键不出现在那个兄弟对象
+        # 里」的表达），而私有门禁不会随 patch 走，于是由配方在人人可见的地方拒绝。
+        _unconditional = set()
+        for _bucket in (self.meta.get("dependencies") or {}).values():
+            if isinstance(_bucket, dict):
+                _unconditional.update(str(_name) for _name in _bucket)
+        for _key in _OPTIONAL_DEPS:
+            if _key in _unconditional:
+                raise ConanInvalidConfiguration(
+                    f'metadata.json declares "{_key}" in both the dependency buckets and '
+                    "optional_dependencies -- keep one, and let the option own it")
+
+        # Two optional backends that define the same macro with different values would silently keep
+        # the last one written: the toolchain applies them in dict order.
+        #
+        # 两个可选后端定义同名宏、值却不同时，后写的会静默覆盖前者：工具链按字典顺序应用它们。
+        _define_owner = {}
+        for _key, _spec in _OPTIONAL_DEPS.items():
+            for _name, _value in (_spec["option"].get("defines") or {}).items():
+                _resolved = str(_value) if str(_value) else "1"
+                if _name in _define_owner and _define_owner[_name][0] != _resolved:
+                    raise ConanInvalidConfiguration(
+                        f"optional_dependencies.{_key} and .{_define_owner[_name][1]} both define "
+                        f"{_name} with different values ({_resolved} vs {_define_owner[_name][0]})")
+                _define_owner[_name] = (_resolved, _key)
+
     def _make_c_compatible(self):
         _c_hs = self._file_detector('include', ['h', ], retarget=Path(self.recipe_folder).parent / 'es')
         for (k, v) in _c_hs:
@@ -363,7 +393,13 @@ class PackageRecipe(ConanFile):
                 continue
             for _flag in self._define_flags(_spec):
                 _key, _sep, _value = _flag.partition('=')
-                tc.preprocessor_definitions[_key] = _value
+                # An empty value keeps the meaning the metadata documents -- a bare define, i.e.
+                # `1` to the preprocessor. Conan writes `-DNAME=` for an empty string, and that is
+                # **not** the same thing: `#if NAME` fails to compile under `NAME=` (measured).
+                #
+                # 空值保持 metadata 文档承诺的含义——裸定义，即预处理眼里的 `1`。Conan 对空字符串写
+                # 的是 `-DNAME=`，那**不是**同一件事：实测 `#if NAME` 在 `NAME=` 下编译失败。
+                tc.preprocessor_definitions[_key] = _value if _value else "1"
 
         if cross_building(self) and self.settings.os == "baremetal":  # cross build to MCU
             tc.variables["CMAKE_TRY_COMPILE_TARGET_TYPE"] = "STATIC_LIBRARY"
@@ -449,8 +485,16 @@ class PackageRecipe(ConanFile):
         # 大小写不敏感匹配，与 `_optional_state` 完全一致：元数据键与 Conan 需求名允许大小写不同，
         # 直接索引会静默漏掉——而那正是这段代码存在的理由。
         _optional_keys = {str(_k).lower() for _k in _OPTIONAL_DEPS}
-        for _req_name, _req_info in self.info.requires.items():
-            if str(_req_name).lower() in _optional_keys:
+        for _req, _req_info in self.info.requires.items():
+            # `_req` is a `Requirement`, whose `__str__` is "name/version, Traits: ..." -- a
+            # string comparison against the package name silently never matches, which is the
+            # exact failure this block exists to prevent. Measured on Conan 2.25.2:
+            # `str(req)` starts with "dep/1.0, Traits: ...", while `req.ref.name` is "dep".
+            #
+            # `_req` 是 `Requirement`，它的 `__str__` 是「名字/版本, Traits: ...」——拿它去和包名比
+            # 会**永远不相等**，而这正是这段代码要防的那种静默失效。Conan 2.25.2 实测：
+            # `str(req)` 以「dep/1.0, Traits: ...」开头，而 `req.ref.name` 是「dep」。
+            if str(_req.ref.name).lower() in _optional_keys:
                 _req_info.full_package_mode()
 
 

@@ -528,8 +528,10 @@ Before finishing, the agent MUST verify:
   remote -- the normal case: a package a Conan remote carries is declared once, by version, in
             conandata.yml.
   local  -- a package no remote carries keeps a CCI-shaped recipe in the tree, under a directory
-            the project names, and is declared in the same dependency table with `source: local`
-            plus the script that exports and builds it for the configuration that asks for it.
+            the project names. If it is optional, declare it in `optional_dependencies` with
+            `source: local` plus the script that exports and builds it for the configuration that
+            asks for it; a package that is always required has no place in that table and follows
+            the template's existing local-recipe flow instead.
             A recipe, not a built artifact: it builds from source per platform, so Linux, macOS,
             Windows and every cross profile get a package for their own configuration, and no
             binary is bound to the machine that committed it.
@@ -540,9 +542,11 @@ Before finishing, the agent MUST verify:
   (name / default on|off / defines as macro-to-value), `targets`, and `source`. One entry answers
   both 'when' and 'what', so a package never needs a second half in another table: `source: local`
   says a stock CCI remote cannot fetch it, so an online CI leg keeps that option off.
-  conanfile.py, test_package/conanfile.py, CMakeLists.txt and the schema read that one table with
-  one rule; nobody edits a build file to add an option. Precedence: a Conan `-o <option>=...` run
-  overrides the file's `default`, because it is a per-run choice.
+  Exactly one reader: `conanfile.py`. It turns an entry into a requirement, a CMake target and a
+  macro (through `CMakeToolchain.preprocessor_definitions`, so no build file has to parse JSON);
+  nobody edits a build file to add an option. Precedence: a Conan `-o <option>=...` run overrides
+  the file's `default`, because it is a per-run choice. A package appears in this table or in
+  `dependencies`, never in both -- the recipe refuses the doubled declaration.
 
 ================================================================================
 END OF PROMPT — paste this into Copilot agent with all [FILL] sections completed
