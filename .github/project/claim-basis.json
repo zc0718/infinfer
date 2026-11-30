@@ -176,6 +176,20 @@
         "ram_budget": "the 4 MB RAM window it is compared against is QEMU's MPS2 memory map, not a datasheet for any part"
       },
       "not_in_ci": "same dependency as `mbv3-real-model-numerics`: torch authors the model"
+    },
+    {
+      "id": "int8-conv-bit-exact",
+      "claim": "the int8 convolution branch (conv2d + per-channel dwconv2d, v3 blob) produces bit-identical output on the host and on every QEMU target, against an integer reference written by the generator, and the fp32-to-int8 size win is 2.58x (static QDQ) on the measured model",
+      "gate": "kat-chains",
+      "local_only": true,
+      "commit": "25008e5",
+      "host": "zc Linux, QEMU 8.2.2",
+      "date": "2026-11-30",
+      "chains": {
+        "k2_i8_conv": "PASS on all twelve target cells; the fixture is two nodes (dense conv then per-channel conv), the intermediate is a real int8 slot, and both executors are compared byte for byte against the generator's own integer implementation"
+      },
+      "not_claimed": "precision. Any 8-bit scheme on the measured backbone lands near 0.6 feature cosine, and the control that explains it is that 0.4% random weight perturbation of the same magnitude already gives 39% relative L2 -- the model's conditioning at that operating point, not this library's arithmetic. A precision claim needs a task head and labels, which this tree does not have (gaps G-112)",
+      "reproduce": "python3 .github/project/qa/kat/run_kat.py --chain k2i8  (needs the house cross toolchains and qemu, as the other KAT claims do)"
     }
   ]
 }
