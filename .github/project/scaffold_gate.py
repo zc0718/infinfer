@@ -166,8 +166,63 @@ def patch_covers_delta(local, upstream, tolerated):
     return problems
 
 
+def pin_matches_patch(local, tolerated):
+    """G7 -- the **revision pin** has to describe the patch that sits next to it.
+
+    `patches/README.md` opens with a `> **Revision.**` line naming `md5=<8>`, and that number is
+    derived by hand every time the patch is regenerated. Hand-derived means it drifts: measured on
+    the real tree, the pin still named the previous patch after two regenerations, and a reviewer
+    quoting the pin then reviews bytes that no longer exist. Nothing checked it, because G6 only
+    looks at whether the patch reproduces upstream.
+
+    Only that one line is judged. The same README also cites older pins when it records what a
+    previous review looked at, and those citations are *correct* as history -- rewriting them to
+    the current value would claim a reviewer saw bytes nobody sent. So the rule is deliberately
+    narrow: the revision line answers "which patch is this", a historical mention answers "which
+    patch was reviewed then", and only the first can be wrong about the present.
+
+    `patches/README.md` 开头那行 `> **Revision.**` 里的 `md5=<8>` 是每次重生成 patch 时手算的，
+    手算就会漂：在真树上量到过——patch 重生成两次之后，钉子还指着上一版。只判这一行；同一份
+    README 里还会引用旧版 md5 来记录"那一轮的评审看的是哪版"，那些引用**作为历史是对的**，
+    改成当前值等于声称评审者看过没人发给他的字节。
+    """
+    problems = []
+    seen = set()
+    for entry in tolerated.values():
+        patch_rel = str(entry.get("patch", "")).strip()
+        if not patch_rel or patch_rel in seen:
+            continue
+        seen.add(patch_rel)
+        patch_path = Path(local) / patch_rel
+        readme = patch_path.parent / "README.md"
+        if not patch_path.is_file() or not readme.is_file():
+            continue
+        actual = hashlib.md5(patch_path.read_bytes()).hexdigest()[:8]
+        readme_rel = readme.relative_to(Path(local)).as_posix()
+        revision = [
+            line for line in readme.read_text(encoding="utf-8").splitlines() if "**Revision.**" in line
+        ]
+        if len(revision) != 1:
+            problems.append(
+                f"G7 {readme_rel}: expected exactly one `**Revision.**` line, found {len(revision)}"
+            )
+            continue
+        quoted = re.findall(r"md5=([0-9a-f]{8})", revision[0])
+        if not quoted:
+            problems.append(
+                f"G7 {readme_rel}: the revision line names no md5= pin, so nothing ties this "
+                f"prose to {patch_rel} (the patch is md5={actual})"
+            )
+        elif quoted[0] != actual:
+            problems.append(
+                f"G7 {readme_rel}: pinned md5={quoted[0]} but {patch_rel} is md5={actual} -- "
+                "re-derive the pin from the regenerated patch"
+            )
+    return problems
+
+
 def audit(local, upstream, manifest):
-    """Apply G1-G4 to one (local, upstream) pair and return problem strings."""
+    """Apply G1-G7 to one (local, upstream) pair and return problem strings."""
     problems = []
     patterns = load_patterns(upstream)
     checked = manifest.get("checked", {})
@@ -205,6 +260,9 @@ def audit(local, upstream, manifest):
 
     # G6 -- the patch has to account for the whole delta, not just an allowed one.
     problems.extend(patch_covers_delta(local, upstream, tolerated))
+
+    # G7 -- and the prose next to that patch has to name *that* patch.
+    problems.extend(pin_matches_patch(local, tolerated))
 
     # G5 -- the template's own prose, pinned by hash. This runs against the local tree only: the
     # upstream copy is fetched for G1-G3, but these two files are not on the template surface the
@@ -344,6 +402,36 @@ def selftest():
     ))
     cases.append(("G6 a fully described change is green", _g6_complete, None))
 
+    # G7's fixture names a patch and a README next to it, in a directory of their own: nothing else
+    # in this gate reads `patches/README.md`, so a wrong pin can only be caught here.
+    def _g7(quoted, complete=True):
+        def mutate(up, lo):
+            (lo / "patches").mkdir(exist_ok=True)
+            body = (
+                "--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,2 @@\n alpha\n+shown\n"
+                if complete
+                else "--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,2 @@\n alpha\n+hidden\n"
+            )
+            (lo / "patches/p.patch").write_text(body, encoding="utf-8")
+            line = f"> **Revision.** This document describes the patch as of `md5={quoted}`, one."
+            # A historical citation of a *different* pin: correct as history, so G7 must ignore it.
+            history = "Upstream reviewed `md5=deadbeef…` once, and that citation stays as it was."
+            (lo / "patches/README.md").write_text(line + "\n\n" + history + "\n", encoding="utf-8")
+            (lo / "a.txt").write_text("alpha\nshown\n", encoding="utf-8")
+        return mutate
+
+    def _g7_actual():
+        return hashlib.md5(
+            b"--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,2 @@\n alpha\n+shown\n"
+        ).hexdigest()[:8]
+
+    cases.append((
+        "G7 a revision pin naming another patch is red",
+        _g7("00000000"),
+        "G7 patches/README.md: pinned md5=00000000 but patches/p.patch is md5=",
+    ))
+    cases.append(("G7 a revision pin derived from the patch is green", _g7(_g7_actual()), None))
+
     failures = 0
     for index, (name, mutate, expected) in enumerate(cases):
         up, lo, manifest = build(mutate)
@@ -362,9 +450,10 @@ def selftest():
                     "why": "fixture",
                 }
             }
-        if index >= 7:  # the two G6 fixtures: tolerate a.txt and name their own patch
+        if index >= 7:  # G6 and G7 fixtures: tolerate a.txt and name their own patch
+            patch_rel = "patches/p.patch" if index >= 9 else "p.patch"
             manifest["tolerated"] = [
-                {"path": "a.txt", "why": "fixture", "exit": "fixture", "patch": "p.patch"}
+                {"path": "a.txt", "why": "fixture", "exit": "fixture", "patch": patch_rel}
             ]
         problems = audit(lo, up, manifest)
         joined = "\n".join(problems)
