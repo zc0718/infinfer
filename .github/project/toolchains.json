@@ -140,6 +140,15 @@
       "profiles": [
         "default"
       ]
+    },
+    {
+      "id": "python-consumer",
+      "command": "conan create . -s build_type=Debug --build=missing",
+      "profiles": [
+        "host"
+      ],
+      "runs_from": "any machine with conan and numpy; the consumer itself is the `python_bindings` CTest inside the package build",
+      "why_not_in_ci": "it *is* in the build, and the build runs in CI -- the entry exists because `claim_gate` C3 requires a claim to name something that executes, and an evidence index that cites a gate id which resolves to nothing is exactly the hole that rule closes"
     }
   ],
   "debt": [

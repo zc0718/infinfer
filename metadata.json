@@ -52,7 +52,7 @@
   "doc_doxygen_suffix": ["h", "c", "hpp", "cpp", "dox", "cxx"],
   "trigger_tests": true,
   "saving_tests_log": true,
-  "enable_python_bindings": false,
+  "enable_python_bindings": true,
   "on_board_validation": {
     "os": ["Linux"],
     "profile_arch": ["x86_64"],

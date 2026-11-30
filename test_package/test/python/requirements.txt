@@ -1,0 +1,10 @@
+# Requirements of the Python consumer (`test_python_bindings.py`).
+#
+# The template's workflow installs this file when it exists and installs nothing when it does not
+# (`.github/workflows/full-test-automation.yml`, "Optional consumer test requirements"), which is why
+# numpy is declared here instead of being added to a workflow step: the dependency belongs to the
+# consumer, and the consumer is the thing that knows it.
+#
+# numpy is not optional for anyone who enables `enable_python_bindings`: the module's array accessors
+# return numpy views, so importing it without numpy fails at the first `slot()` call.
+numpy>=1.24

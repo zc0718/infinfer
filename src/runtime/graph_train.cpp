@@ -192,13 +192,22 @@ infr_status infr_graph_backward(infr_graph* graph) {
             continue;
         }
 
-        /* `add` and `shift` hand `dy` to each input unchanged: the partial of
-     * either operand is 1. For `shift` the second input is a scalar, so its
-     * gradient is the sum of `dy`.
+        /* `add`, `shift` and `copy` hand `dy` to their input unchanged: the partial of any
+     * operand is 1. For `shift` the second input is a scalar, so its gradient is the sum of `dy`;
+     * `copy` has only the one input and nothing else to do.
      *
-     * `add` 与 `shift` 把 `dy` 原样给每个输入：任一操作数的偏导都是 1。`shift`
-     * 的第二个输入是 标量，所以它的梯度是 `dy` 之和。 */
-        if (same_name(node.op, "add") || same_name(node.op, "shift")) {
+     * `copy` used to be looked up as a body -- `{"copy", "copy"}` -- and the copy kernel copies its
+     * *input*, so the reverse pass put the node's value into the gradient instead of `dy`. A
+     * right-shaped gradient of the wrong origin, which the Python consumer found on its first run
+     * (gaps G-184) and no C++ test had covered.
+     *
+     * `add`、`shift` 与 `copy` 把 `dy` 原样给输入：任一操作数的偏导都是 1。`shift` 的第二个输入是
+     * 标量，所以它的梯度是 `dy` 之和；`copy` 只有一个输入，别的事不用做。
+     *
+     * `copy` 以前按体查表（`{"copy", "copy"}`），而 copy 内核拷的是它的**输入**，于是反向趟把节点的
+     * 值写进了梯度而不是 `dy`——形状对、来路错的梯度，Python 消费者第一次跑就抓到（gaps G-184），
+     * 而此前没有任何 C++ 测试覆盖到它。 */
+        if (same_name(node.op, "add") || same_name(node.op, "shift") || same_name(node.op, "copy")) {
             const uint32_t n0 = node.inputs[0];
             float* g0 = as_floats(graph->grad[n0]);
             for (uint32_t i = 0U; i < graph->slots[n0].elem_count; ++i) {

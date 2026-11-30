@@ -136,3 +136,21 @@ _int8-conv-bit-exact
      - precision. Any 8-bit scheme on the measured backbone lands near 0.6 feature cosine, and the control that explains it is that 0.4% random weight perturbation of the same magnitude already gives 39% relative L2 -- the model's conditioning at that operating point, not this library's arithmetic. A precision claim needs a task head and labels, which this tree does not have (gaps G-112)
    * - reproduce
      - ``python3 .github/project/qa/kat/run_kat.py --chain k2i8  (needs the house cross toolchains and qemu, as the other KAT claims do)``
+
+_three-consumers-one-graph
+--------------------------
+
+**Claim.** the same graph object answers three consumers -- the C API, the C++ tests and a Python module -- and the Python one reproduces the library's forward value, its gradient and its one-step update from a third implementation written in the script
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``python-consumer``
+   * - evidence
+     - commit ``28f06ca``, recorded 2026-11-30 on zc Linux, python3 + numpy
+   * - not claimed
+     - that the Python module is part of the delivered ABI. It is behind `metadata.json.enable_python_bindings` (on in this tree so the case has evidence), skipped under cross-compilation, and absent from the C ABI; a consumer that does not want it turns the switch off and the build is the same one it had before
+   * - reproduce
+     - ``conan create . -s build_type=Debug --build=missing  (needs numpy: test_package/test/python/requirements.txt)``

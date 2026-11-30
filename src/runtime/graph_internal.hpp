@@ -58,10 +58,27 @@ struct op_row {
 };
 
 inline constexpr op_row kOps[] = {
-    {"relu", "relu_grad", false, 1U}, {"exp", "exp_grad", true, 1U},     {"sigmoid", "sigmoid_grad", true, 1U},
-    {"tanh", "tanh_grad", true, 1U},  {"rsqrt", "rsqrt_grad", true, 1U}, {"copy", "copy", false, 1U},
-    {"sum", nullptr, false, 1U},      {"mul", "mul_grad", false, 2U},    {"add", nullptr, false, 2U},
-    {"shift", nullptr, false, 2U},    {"scale", nullptr, false, 2U},     {"fc", nullptr, false, 2U},
+    {"relu", "relu_grad", false, 1U},
+    {"exp", "exp_grad", true, 1U},
+    {"sigmoid", "sigmoid_grad", true, 1U},
+    {"tanh", "tanh_grad", true, 1U},
+    {"rsqrt", "rsqrt_grad", true, 1U},
+    /* `copy`'s partial is one and its reverse is `dy` itself, so it is computed by the training
+     * unit rather than looked up: the copy *kernel* copies its input, which is the forward, and
+     * handing it to the reverse pass made it copy the node's **value** into the gradient. That
+     * looked plausible -- a gradient of the right shape with the right magnitude -- and the Python
+     * consumer found it on its first run (gaps G-184).
+     *
+     * `copy` 的偏导是 1、反向就是 `dy` 本身，所以由训练单元自己算而不是查表：copy **内核**拷的是它的
+     * 输入（那是前向），把它交给反向趟会让它把节点的**值**拷进梯度。那看起来很像——形状与量级都对的
+     * 梯度——而 Python 消费者第一次跑就抓到了它（gaps G-184）。 */
+    {"copy", nullptr, false, 1U},
+    {"sum", nullptr, false, 1U},
+    {"mul", "mul_grad", false, 2U},
+    {"add", nullptr, false, 2U},
+    {"shift", nullptr, false, 2U},
+    {"scale", nullptr, false, 2U},
+    {"fc", nullptr, false, 2U},
 };
 
 /**

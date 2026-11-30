@@ -71,6 +71,85 @@ constexpr size_t kLegBytes = kSlots * kN * sizeof(float) * 2U + kN * sizeof(floa
 
 class GraphExec : public grad_fd::Fixture {};
 
+
+TEST_F(GraphExec, ACopyNodePassesTheGradientThroughUnchanged) {
+    /* `copy`'s reverse is the identity, and it used to be *looked up* as a body: the copy kernel
+     * copies its input, so the reverse pass wrote the node's value into the gradient. The result had
+     * the right shape and a plausible magnitude, and no C++ test covered `copy` at all -- the Python
+     * consumer found it on its first run (gaps G-184). This test is the C++ half: a two-node graph
+     * `relu -> copy` whose difference can only agree if the second node passes `dy` through.
+     *
+     * `copy` 的反向是恒等，而它以前是**查表**的：copy 内核拷的是它的输入，于是反向趟把节点的值写进了
+     * 梯度。结果形状对、量级也像，而此前没有任何 C++ 测试覆盖 `copy`——Python 消费者第一次跑就抓到
+     * （gaps G-184）。本测试是 C++ 的那一半：`relu -> copy` 两节点图，只有当第二个节点把 `dy` 原样
+     * 传过去，差分才会相符。 */
+    constexpr uint32_t kCount = 3U;
+    const infr_graph_slot slots[2] = {
+        {.elem_count = kCount, .rows = 1, .cols = kCount, .is_parameter = 0},
+        {.elem_count = kCount, .rows = 1, .cols = kCount, .is_parameter = 0},
+    };
+    const uint32_t relu_in[1] = {0};
+    const uint32_t relu_out[1] = {1};
+    const uint32_t copy_in[1] = {1};
+    const uint32_t copy_out[1] = {2};
+    const infr_graph_node nodes[2] = {
+        {.op = "relu", .inputs = relu_in, .input_count = 1, .outputs = relu_out, .output_count = 1},
+        {.op = "copy", .inputs = copy_in, .input_count = 1, .outputs = copy_out, .output_count = 1},
+    };
+    /* The copy's output needs its own slot, so the table is three wide even though the graph reads
+     * two: the last node's output is where the seed goes.
+     *
+     * copy 的输出要有自己的槽，所以表宽三格——虽然图只读两格：种子写在最后一个节点的输出上。 */
+    const infr_graph_slot wide[3] = {
+        slots[0], slots[1], {.elem_count = kCount, .rows = 1, .cols = kCount, .is_parameter = 0}};
+    const uint32_t shift_copy_out[1] = {2};
+    const infr_graph_node wide_nodes[2] = {
+        {.op = "relu", .inputs = relu_in, .input_count = 1, .outputs = relu_out, .output_count = 1},
+        {.op = "copy", .inputs = copy_in, .input_count = 1, .outputs = shift_copy_out, .output_count = 1},
+    };
+
+    alignas(8) uint8_t leg_storage[kLegBytes] = {};
+    infr_activation_region activation{};
+    ASSERT_EQ(INFR_OK, infr_activation_init(&activation, leg_storage, kLegBytes));
+    infr_graph graph{};
+    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_GRAD, wide, 3, wide_nodes, 2, nullptr, &activation, nullptr));
+
+    auto* input = static_cast<float*>(infr_graph_slot_data(&graph, 0));
+    input[0] = 0.5F;
+    input[1] = -1.0F;
+    input[2] = 2.0F;
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+
+    /* Seed 1 on the copy's output: the gradient of `sum(copy(relu(x)))` is 1 where relu passes. */
+    float* seed = static_cast<float*>(infr_graph_grad_data(&graph, 2));
+    for (uint32_t i = 0; i < kCount; ++i) {
+        seed[i] = 1.0F;
+    }
+    ASSERT_EQ(INFR_OK, infr_graph_backward(&graph));
+    const auto* grad = static_cast<const float*>(infr_graph_grad_data(&graph, 0));
+
+    /* A difference of the whole chain, taken by perturbing each input. */
+    for (uint32_t i = 0; i < kCount; ++i) {
+        const float original = input[i];
+        const float h = grad_fd::step_for(original);
+        float total_up = 0.0F;
+        float total_down = 0.0F;
+        for (int side = 0; side < 2; ++side) {
+            input[i] = side == 0 ? original + h : original - h;
+            ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+            const auto* out = static_cast<const float*>(infr_graph_slot_data(&graph, 2));
+            float total = 0.0F;
+            for (uint32_t k = 0; k < kCount; ++k) {
+                total += out[k];
+            }
+            (side == 0 ? total_up : total_down) = total;
+        }
+        input[i] = original;
+        const float difference = (total_up - total_down) / (2.0F * h);
+        EXPECT_NEAR(difference, grad[i], 1e-4F) << "input " << i;
+    }
+}
+
 } // namespace
 
 TEST_F(GraphExec, ReversePassMatchesDifferenceThroughTheGraph) {
