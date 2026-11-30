@@ -28,6 +28,8 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - arm_m
    * - rvv
    * - vendor
+   * - TFLite op
+   * - ONNX op
    * - judged by
 
    * - ``add``
@@ -39,10 +41,14 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - ✅
    * - ✅
+   * - ADD
+   * - Add
    * - **no test named yet**
    * - ``copy``
    * - fp32 / none
    * - ✅
+   * - —
+   * - —
    * - —
    * - —
    * - —
@@ -59,6 +65,8 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - ✅
    * - —
+   * - DEQUANTIZE
+   * - DequantizeLinear
    * - **no test named yet**
    * - ``dot``
    * - int8 / tensor
@@ -69,10 +77,14 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - ✅
    * - —
+   * - —
+   * - —
    * - **no test named yet**
    * - ``dwconv3x3``
    * - fp32 / none
    * - ✅
+   * - —
+   * - —
    * - —
    * - —
    * - —
@@ -89,6 +101,8 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - —
    * - —
+   * - —
+   * - —
    * - **no test named yet**
    * - ``fc``
    * - fp32 / none
@@ -99,6 +113,8 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - ✅
    * - —
+   * - FULLY_CONNECTED
+   * - Gemm, MatMul
    * - **no test named yet**
    * - ``fc``
    * - int8 / tensor
@@ -109,6 +125,8 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - ✅
    * - —
+   * - FULLY_CONNECTED
+   * - Gemm, MatMul
    * - **no test named yet**
    * - ``fc``
    * - int16 / tensor
@@ -119,6 +137,8 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - ✅
    * - —
+   * - FULLY_CONNECTED
+   * - Gemm, MatMul
    * - **no test named yet**
    * - ``max``
    * - fp32 / none
@@ -129,6 +149,8 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - ✅
    * - —
+   * - REDUCE_MAX
+   * - ReduceMax
    * - **no test named yet**
    * - ``mul``
    * - fp32 / none
@@ -139,6 +161,8 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - ✅
    * - ✅
+   * - MUL
+   * - Mul
    * - **no test named yet**
    * - ``quantize``
    * - fp32 / tensor
@@ -149,6 +173,8 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - ✅
    * - —
+   * - QUANTIZE
+   * - QuantizeLinear
    * - **no test named yet**
    * - ``relu``
    * - fp32 / none
@@ -159,6 +185,8 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - ✅
    * - —
+   * - RELU
+   * - Relu
    * - **no test named yet**
    * - ``relu``
    * - int8 / none
@@ -169,10 +197,14 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - ✅
    * - —
+   * - RELU
+   * - Relu
    * - **no test named yet**
    * - ``requant``
    * - i32 / tensor
    * - ✅
+   * - —
+   * - —
    * - —
    * - —
    * - —
@@ -189,6 +221,8 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - —
    * - —
+   * - —
+   * - —
    * - **no test named yet**
    * - ``scale``
    * - fp32 / none
@@ -199,10 +233,14 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - ✅
    * - —
+   * - MUL
+   * - Mul
    * - **no test named yet**
    * - ``shift``
    * - fp32 / none
    * - ✅
+   * - —
+   * - —
    * - —
    * - —
    * - —
@@ -219,6 +257,8 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - —
    * - —
+   * - —
+   * - —
    * - **no test named yet**
    * - ``sum``
    * - fp32 / none
@@ -229,10 +269,14 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - ✅
    * - —
+   * - SUM
+   * - ReduceSum
    * - **no test named yet**
    * - ``tanh``
    * - fp32 / none
    * - ✅
+   * - —
+   * - —
    * - —
    * - —
    * - —

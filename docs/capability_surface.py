@@ -59,6 +59,14 @@ def evidence(kernel: str, cell: str, cells: dict) -> str:
     return ", ".join(f"``{name}``" for name in names)
 
 
+def _onnx_names(items) -> list:
+    """The ONNX op spellings a row claims, whatever extra conditions it carries."""
+    names = []
+    for item in items or []:
+        names.append(item.get("op", "?") if isinstance(item, dict) else str(item))
+    return names
+
+
 def render() -> str:
     matrix, cells = load_support()
     lines: list[str] = []
@@ -89,6 +97,15 @@ def render() -> str:
     add("   * - dtype / quant")
     for tier in TIERS:
         add(f"   * - {tier}")
+    # The front-end claims belong on this page too: "which model operators does this cell answer"
+    # is exactly the question a requirement reader asks, and leaving it out made the page a
+    # half-surface (measured: changing a kernel's TFLite claim left the page unchanged, so the
+    # drift guard could not see it).
+    #
+    # 前端声称也必须在这一页上：「这一格回答哪些模型算子」正是一个读需求的人会问的，漏掉它这一页
+    # 就只是半个支持面（实测：改一个内核的 TFLite 声称，页面纹丝不动，漂移守卫也看不见）。
+    add("   * - TFLite op")
+    add("   * - ONNX op")
     add("   * - judged by")
     add("")
     for name, entry in sorted((matrix.get("kernels") or {}).items()):
@@ -106,6 +123,8 @@ def render() -> str:
                 if isinstance(state, dict):
                     state = state.get(f"{dtype}/{quant}", "—")
                 add(f"   * - {MARK.get(state, state)}")
+            add(f"   * - {', '.join(entry.get('tflite') or []) or '—'}")
+            add(f"   * - {', '.join(_onnx_names(entry.get('onnx')) ) or '—'}")
             add(f"   * - {evidence(name, f'{dtype}/{quant}', cells)}")
     add("")
 
@@ -137,10 +156,22 @@ def render() -> str:
 
 
 def main() -> int:
+    check_only = "--check" in sys.argv[1:]
     text = render()
-    if TARGET.is_file() and TARGET.read_text(encoding="utf-8") == text:
-        print(f"[capability] {TARGET.relative_to(ROOT)} already up to date")
+    current = TARGET.read_text(encoding="utf-8") if TARGET.is_file() else None
+    if current == text:
+        print(f"[capability] {TARGET.relative_to(ROOT)} matches the matrix")
         return 0
+    if check_only:
+        # A generated page that is allowed to be stale is worse than a hand-written one: it looks
+        # authoritative and is wrong. This mode is what keeps "the documentation surface is the
+        # requirement intake" true rather than aspirational.
+        #
+        # 允许过期的生成页比手写的更糟：它看起来权威，却是错的。这个模式才是让「文档面就是需求
+        # 入口」成立的东西，而不是让它停留在口号上。
+        print(f"[capability] FAIL {TARGET.relative_to(ROOT)} does not match src/kernel/matrix.yml -- "
+              "run: python3 docs/capability_surface.py")
+        return 1
     TARGET.write_text(text, encoding="utf-8")
     print(f"[capability] wrote {TARGET.relative_to(ROOT)}")
     return 0

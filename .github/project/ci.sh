@@ -46,6 +46,11 @@ for gate in ${GATES}; do
     python3 ".github/project/${gate}" --selftest || status=1
 done
 
+# The generated documentation surface is a contract: it is the requirement intake, so a page that
+# has drifted from the matrix is a wrong answer, not a stale file.
+# 生成出来的文档面是一份契约：它就是需求入口，所以与矩阵脱节的那一页是**错误答案**，不是过期文件。
+python3 docs/capability_surface.py --check || status=1
+
 if [ "${status}" -ne 0 ]; then
     echo "::error::one or more project-owned gates failed"
 fi
