@@ -429,18 +429,37 @@ composed:
   # 重排门行——写在这里是因为两种约定是**沉默地**不同的：每个门形状一样，门序错了也会产出看起来
   # 合理的数字。
   #
-  # `kat: pending` here is a **format** dependency, not missing work: a node record carries three
-  # inputs and one output, and a single LSTM step needs six (`x`, `h`, `c`, `W`, `R`, `b`) and two
-  # (`h'`, `c'`). Until the record grows -- or the step is expressed as a subgraph of `fc`/`add`/
-  # `mul`/`sigmoid`/`tanh`, which is what `uses` already says it is -- there is nowhere to put it.
-  # Stating the reason keeps the row from looking like an unfinished chore.
+  # The blob record went **variadic** (v4) to hold this row: ten references, `in_count` inputs then
+  # `out_count` outputs. That is not a private accommodation for LSTM -- ONNX `NodeProto` and TFLite
+  # nodes are lists of inputs and lists of outputs already, so the fixed 3-in/1-out record was the
+  # invention, and it was ours.
   #
-  # 这里的 `kat: pending` 是**格式**依赖，不是没做完的活：一个节点记录带三个输入一个输出，而
-  # 单步 LSTM 要六个（`x`、`h`、`c`、`W`、`R`、`b`）和两个（`h'`、`c'`）。在记录变宽之前——或者
-  # 把这一步表达成 `fc`/`add`/`mul`/`sigmoid`/`tanh` 的子图（`uses` 说的正是这件事）——没有地方
-  # 放它。写明理由，这一行才不会看起来像一件没做完的家务。
+  # The operator itself was re-shaped to be a **subset of `onnx.LSTM` at `seq_length == 1`**: the
+  # same input list (`X, W, R, B, initial_h, initial_c, P`), the same `[dirs, 4H, k]` weights, the
+  # same gate order `i, o, f, c`, `B` summed inside as ONNX does, peepholes and `clip` included, and
+  # explicit refusals for `direction != forward`, `sequence_lens`, `layout == 1`, `input_forget` and
+  # non-default `activations` -- each with the note on what an importer should do instead.
+  #
+  # The chain's expectation is not ours: `emit_lstm_fixture.py` runs a real `onnx.LSTM` node through
+  # ONNX Runtime and refuses to write the fixture unless our own reading of the equations agrees to
+  # 1e-5. So `kat: k6_lstm` means "the target agrees with ONNX Runtime", which is the claim worth
+  # making.
+  #
+  # 为了装下这一行，blob 记录改成了**变长**（v4）：十个引用，先是 `in_count` 个输入、再是
+  # `out_count` 个输出。这不是给 LSTM 开的后门——ONNX 的 `NodeProto` 与 TFLite 的节点本来就是
+  # "一组输入 + 一组输出"，所以固定 3 入 1 出才是发明，而且是我们的发明。
+  #
+  # 算子本身被改造成 **`seq_length == 1` 的 `onnx.LSTM` 的子集**：同样的输入列表
+  # （`X, W, R, B, initial_h, initial_c, P`）、同样的 `[dirs, 4H, k]` 权重、同样的门序
+  # `i, o, f, c`、`B` 按 ONNX 的做法在算子内部相加、带上窥孔与 `clip`，并对
+  # `direction != forward`、`sequence_lens`、`layout == 1`、`input_forget`、非默认 `activations`
+  # 给出**显式拒绝**，每条都写明导入器该怎么做。
+  #
+  # 链的期望值不是我们产出的：`emit_lstm_fixture.py` 把一个真正的 `onnx.LSTM` 节点交给
+  # ONNX Runtime，并且在我们自己对公式的读法与它相差超过 1e-5 时拒绝写夹具。所以 `kat: k6_lstm`
+  # 的含义是"目标与 ONNX Runtime 一致"，这才是值得作出的主张。
   lstm:
     tflite: []
     onnx: [{op: LSTM}]
     uses: [fc, add, mul, sigmoid, tanh]
-    kat: pending
+    kat: k6_lstm

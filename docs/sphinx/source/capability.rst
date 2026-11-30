@@ -321,7 +321,7 @@ Composed operators
    * - ``fc``, ``add``, ``mul``, ``sigmoid``, ``tanh``
    * - —
    * - LSTM
-   * - pending
+   * - k6_lstm
    * - ``max_pool2d``
    * - ``max``
    * - MAX_POOL_2D

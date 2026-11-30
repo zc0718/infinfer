@@ -82,10 +82,11 @@ DEFERRED = {
     "ReduceSum": "the blob has `mean_hw` and no general reduce -- a reduction needs an axis "
                  "and a shape rule the format does not carry",
     "ReduceMax": "same as ReduceSum; `max` is a kernel, not a graph node in this format",
-    "LSTM": "the cell exists as `infr_lstm_f32` (one step, state in tensors), but a recurrent "
-            "node also carries a sequence length, a direction and optional initial state, and the "
-            "v2 blob has no field for any of them -- that is the state region (PLAN P2.8), and "
-            "translating it before the blob can hold it would be a claim the runtime cannot keep",
+    "LSTM": "the cell exists as `infr_lstm_f32`, shaped like `onnx.LSTM` at `seq_length == 1`, and "
+            "the v4 blob can carry its six-to-seven inputs and two outputs -- what this importer "
+            "still does not do is unroll a sequence and permute nothing (ONNX's order is ours), so "
+            "an `LSTM` node here would have to be rewritten as a loop this importer does not write: "
+            "that is the state region (PLAN P2.8)",
 }
 HARD_SIGMOID_ALPHA = 1.0 / 6.0
 HARD_SIGMOID_BETA = 0.5

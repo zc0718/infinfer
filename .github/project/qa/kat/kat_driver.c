@@ -24,6 +24,9 @@
 #if defined(KAT_CHAIN_K5)
 #include "kat_chain_k5.h"
 #endif
+#if defined(KAT_CHAIN_K6)
+#include "kat_chain_k6.h"
+#endif
 #if !defined(KAT_EMIT) && !defined(KAT_CHAIN_K3)
 #if defined(KAT_CHAIN_K2M)
 #include "generated/kat_k2m_image.h"
@@ -73,7 +76,16 @@
  * pair it calls. Everything downstream compares bytes and reports an exit code.
  *
  * 一个驱动、两条链：差别只在调哪一对 run/expect。下游一律比字节、用退出码报告。 */
-#if defined(KAT_CHAIN_K5)
+#if defined(KAT_CHAIN_K6)
+/* k6 is self-comparing for the same reason k5 is, and then some: its expectation was produced by
+ * ONNX Runtime, so there is nothing of ours to bake.
+ *
+ * k6 与 k5 一样自比对，而且更进一步：它的期望值由 ONNX Runtime 产出，所以没有我们的东西可烘焙。
+ */
+#define KAT_SELFCOMPARING 1
+typedef kat_k6_result kat_result;
+#define kat_run kat_k6_run
+#elif defined(KAT_CHAIN_K5)
 /* k5, like k3, owns its expectations: five generated fixtures compared on this target, so there
  * is no single expectation to bake. The verdict is the counters, and `mismatched` carries the
  * operator index.
