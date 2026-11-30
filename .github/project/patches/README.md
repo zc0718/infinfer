@@ -1,10 +1,12 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=c08d3d75…`, which is the revision
-> that answers the upstream review of `md5=1e90f704…`. Section 8 lists every finding of that review
-> and what happened to it: 14 were accepted and fixed, one was accepted and made *stronger*, and
-> one suggested fix turned out to be **impossible** in CMake -- that last one is why section 8.2
-> exists.
+> **Revision.** This document describes the patch as of `md5=7ac9690a…`, which answers **two**
+> rounds of upstream review. Round 1 (`md5=1e90f704…`): 14 findings accepted and fixed, one
+> accepted and made stronger. Round 2 (`md5=c08d3d75…`): one P0 regression in our own fix (the
+> package id pin silently stopped matching), one argument of ours that was simply **wrong** (we
+> claimed CMake cannot enumerate JSON object keys; it can), plus five contract-text corrections.
+> Sections 8.1 and 8.4 are the disposition tables; 8.2 is the withdrawn argument, kept because a
+> retraction that is not written down is a retraction nobody can check.
 >
 > **English abstract.** This repository is built on the `fcpp` library template (v0.3.11). A
 > handful of files belong to the template rather than to this library, and we had to change six of
@@ -66,8 +68,9 @@
 - **不改会怎样**：新增一个可选后端时，用户必须同时改 `conandata.yml`、`conanfile.py`、
   `CMakeLists.txt`——三个人为步骤，三处都可能忘。这正是模板要消灭的那类决策。
 - **证据**：关掉开关时，`conan graph info` 里**没有** `cmsis-nn` 节点；`-o "&:with_cmsis_nn=True"`
-  时它出现并被链接。同一份表被 `conanfile.py`、`test_package/conanfile.py`、`CMakeLists.txt`
-  和 schema 用**同一条规则**读取。
+  时它出现并被链接。**读者只有一个**：`conanfile.py` 把一条记录变成需求、CMake 目标和宏
+  （宏经 `CMakeToolchain.preprocessor_definitions` 注入）。测试包不再自己要求它——被测包的
+  CMake 配置已经把目标带过来了（见 3.2）；`CMakeLists.txt` 完全不读这张表。
 
 #### (b) `_optional_state()` / `_define_flags()` / `_validate_optional_options()`
 
@@ -90,6 +93,10 @@
   或者库在、宏不在，代码走错分支却没有任何提示。
 - **证据**：三腿实测——默认（无后端）/ 打开但有厂商包但无 float 路径 / 打开且带 float 路径，
   三种配置各自自洽。
+- **作用域变了，要说出来**：`preprocessor_definitions` 生成的是 `add_compile_definitions`，因而
+  作用于该工程**所有**目标（`_c`、`_cpp`、pybind 模块、测试），而上一版只给 `${LIB_NAME}_c` 加。
+  这是想要的方向（C++ 侧看到同一个宏），但它确实是行为变化。同名的宏**值不同**则由配方拒绝
+  （`_validate_optional_options`），不再靠字典顺序静默覆盖。
 
 #### (d) `package_id()` 里对可选依赖显式 `full_package_mode()`
 
@@ -125,9 +132,9 @@
 自己的 CMake 配置已经把它需要的目标带过来了，一条需求只要一个主人。
 
 - **实测**：删掉之后两腿都链接成功（**205/205**，开/关各一次），厂商档与后端用例在开的那腿上
-  是 `Passed` 而不是 `Skipped`。上一版之所以看起来"需要"这段，是因为**另一个 bug**（见 8.2 的
-  附带发现：我们给配方加了第二个 `configure()`，把原来那个整个遮住了，于是 C 组件的兼容处理
-  和组件图校验都没跑）。
+  是 `Passed` 而不是 `Skipped`。上一版之所以看起来"需要"这段，是因为**另一个 bug**：我们给
+  配方加了第二个 `configure()`，把原来那个整个遮住了，于是 C 组件的兼容处理和组件图校验都没跑
+  （见 8.3 的附注）。
 
 ### 3.3 `CMakeLists.txt`——**已从 patch 中移除**
 
@@ -142,9 +149,11 @@ CI 里永远走不到（我们总经过 Conan）。
   `got an invalid mode 'KEYS', expected one of GET, TYPE, MEMBER, LENGTH, REMOVE, SET, EQUAL`。
 - **修法**：整段删除，改为在配方里用 `CMakeToolchain.preprocessor_definitions` 注入；于是
   **`CMakeLists.txt` 与上游逐字节相同，不再是 fork 的一部分**（patch 从 6 个文件缩到 5 个）。
-- **为什么不按评审建议"改用 LENGTH+MEMBER 枚举"**：CMake 的 `string(JSON)` **没有任何**枚举
-  对象键的模式（上面那行错误信息列出的就是全部），"枚举键"这件事在 CMake 里不可实现。任何要求
-  "修好那段裸 CMake 注入"的评审意见都无法落地 —— 见 8.2。
+- **关于"改用 `LENGTH`+`MEMBER` 枚举"**：第 1 轮复审建议这条路，我们在上一版答复里说它"不可
+  实现"——**那句话是错的，已撤回**。`MEMBER` 的参数是**索引**，返回该索引处的成员名，配合
+  `LENGTH` 确实能枚举对象键（本机 3.28.3 实测输出见 §8.2）。**结论不变、理由改掉**：我们选择
+  工具链注入，是因为它更简单（没有第二套来源、header-only 也生效、构建文件一个字都不用改），
+  而不是因为 CMake 做不到。
 
 ### 3.4 `.github/misc/metadata.schema.json`（2 处）
 
@@ -218,11 +227,11 @@ CI 里永远走不到（我们总经过 Conan）。
 
 ## 6. 给上游的采纳建议（按收益/风险排序）
 
-1. **`optional_dependencies` 单表**（3.1、3.2b、3.3、3.4a）：它把"条件依赖"从三处人工同步
+1. **`optional_dependencies` 单表**（3.1(a)–(c)、3.4(a)）：它把"条件依赖"从三处人工同步
    变成一处数据，任何人都会碰到。
-2. **覆盖率分槽**（3.2c）：任何多 tier 的模板都会踩到同名源文件互相覆盖，且失败是安静的。
-3. **reconciler 对称排除**（3.4b、3.6）：任何跨平台插桩的模板都需要它。
-4. **`package_id` 折叠可选依赖**（3.1d）：只影响带可选二进制依赖的项目，但踩到时的症状
+2. **覆盖率分槽**（3.2(a)(b)）：任何多 tier 的模板都会踩到同名源文件互相覆盖，且失败是安静的。
+3. **reconciler 对称排除**（3.4(b)、3.6）：任何跨平台插桩的模板都需要它。
+4. **`package_id` 折叠可选依赖**（3.1(d)）：只影响带可选二进制依赖的项目，但踩到时的症状
    （"开关打开了却还是旧行为"）极难诊断。
 5. **蓝图两节**（3.5）：纯文档，零风险。
 
@@ -278,26 +287,28 @@ python3 .github/project/scaffold_gate.py
 **本轮改动量**：文件 6 → 5（`CMakeLists.txt` 整份退出）；容忍条目 8 → 7；`tolerance_budget`
 保持 8 不涨。
 
-### 8.2 一处**无法照办**的建议（会形成阻塞的地方）
+### 8.2 一处**我们自己说错了**的论证（已撤回，且不构成阻塞）
 
-评审对 C6 的建议是："改用 `LENGTH` + `MEMBER` 枚举对象键"。**这在 CMake 里做不到**：
+第 1 轮复审对 C6 的建议是"改用 `LENGTH` + `MEMBER` 枚举对象键"。我们在上一版答复里写了
+"CMake 没有这个能力、照办会被卡住"——**这是错的**，第 2 轮复审给出的实测是对的：
 
 ```text
-$ cmake -P <<'EOF'          # 3.28.3
-string(JSON names ERROR_VARIABLE err KEYS "${M}" "optional_dependencies")
-# -> got an invalid mode 'KEYS', expected one of GET, TYPE, MEMBER, LENGTH, REMOVE, SET, EQUAL
+$ cmake -P …            # 3.28.3
+string(JSON _n LENGTH "${M}" o)                 # -> count=2
+string(JSON _k MEMBER "${M}" o 0)               # -> key[0]=a
 ```
 
-同样的调用在项目钉住的 **4.2.3** 上回
-`expected one of GET, TYPE, MEMBER, LENGTH, REMOVE, SET, EQUAL`（少了 `PARTIAL_EQUAL`/
-`STRING_ENCODE`，**仍然没有 `KEYS`**）。也就是说：`MEMBER` 需要**先知道键名**，而知道键名的唯一
-办法是枚举——CMake 没有这个能力。评审报告第 5 节也如实标注了"未在 4.2.3 上直接执行"，本仓这次
-补上了这条实测。
+`MEMBER` 的参数是**索引**并返回成员名，所以 `LENGTH` + `MEMBER` 足够枚举对象键（该能力自
+CMake 3.19 起就有）。**结论保留、理由改掉**：我们仍然选择删除那段构建文件逻辑并改由
+`CMakeToolchain.preprocessor_definitions` 注入，因为
 
-**因此**：如果上游坚持"修好裸 CMake 的宏注入"而不是"删掉它"，本仓会被卡住——不是不愿意改，是
-没有可用的实现。可选项只有两个：(i) 删除并由工具链注入（本仓采用，`CMakeLists.txt` 因此完全
-退出 patch）；(ii) 在 CMake 里对 JSON 做正则解析（脆弱且会随 metadata 格式漂移）。**请求上游
-按 (i) 处理**；若必须保留裸 CMake 能力，请先在 CMake 侧给出可移植的枚举方案。
+1. 宏只有一个来源（metadata → 配方 → 工具链），构建文件不再需要解析 JSON；
+2. header-only 分支也天然生效；
+3. `CMakeLists.txt` 因此与上游逐字节相同，可以从 patch 里整个去掉。
+
+**这不是阻塞点**：如果上游更希望在构建文件里读 metadata，`LENGTH`+`MEMBER` 的写法是可行的，
+本仓不反对被这样合入——只是我们自己选了更小的面。上一版把它写成"无法照办"，把一个偏好说成了
+事实，这是应当道歉的那类错误。
 
 ### 8.3 本仓私有、评审看不到的部分（不构成阻塞，但请知悉）
 
@@ -307,3 +318,22 @@ string(JSON names ERROR_VARIABLE err KEYS "${M}" "optional_dependencies")
 - 其中与本次评审直接相关的两条：**G6**（反打 patch 必须逐字节回到上游——它在本轮重建 patch
   时抓住了"基线取错"），以及 **D9**（C5 的机器化落点，含正反两个夹具）。
 - 评审者若要在本仓内自证，用第 7 节的三步验证即可；它不依赖任何私有依赖。
+- **附注（3.2 提到的那个 bug）**：本轮中途我们给配方加过第二个 `configure()`，Python 的类定义
+  让后者**整个遮住**前者，于是 `_make_c_compatible()` 与 `_component_requires()` 都没执行，
+  表现是测试可执行文件链接不到 C 库符号。已合并进既有的那一个 `configure()`；现在全树只有一个。
+  它与本 patch 无关——patch 里从来没有第二个 `configure()`——但它解释了当时"看起来需要测试包
+  自己要求可选依赖"的假象。
+
+### 8.4 第 2 轮复审（N1–N7）
+
+| 编号 | 判定 | 处置 |
+|---|---|---|
+| **N1** `package_id()` 的大写/小写匹配永远不成立（C9 回归） | **成立，P0** | 根因是 `self.info.requires` 的键是 `Requirement` 对象，`str()` 形如「名字/版本, Traits: ...」，与包名比永不相等。改成 `_req.ref.name`。**并新增门禁 `pid_pin_gate.py`**：翻转依赖自己的选项，我们的 id **必须**变——只读代码的检查会放过坏版本（自检证明坏写法红、好写法绿；真树红证明已做） |
+| N2 "CMake 没有枚举键的能力" | **成立，我说错了** | §8.2 与 3.3 重写：`LENGTH`+`MEMBER` 确实能枚举（3.28.3 实测），结论保留但理由改为"我们选了更简单的工具链注入" |
+| N3 空值 define 从裸 `-DNAME` 变成 `-DNAME=` | 成立 | 空值按 `1` 注入（预处理语义等价于裸定义），schema 与 `_define_flags` 的说明同步 |
+| N4 契约文本仍说 test_package/CMakeLists 读这张表 | 成立 | schema description、Codegen 蓝图、README 3.1(a) 三处改为"读者只有 `conanfile.py`"；跨表互斥移进 `_validate_optional_options()`，随 patch 走 |
+| N5 `preprocessor_definitions` 作用于所有目标 | 成立 | 3.1(c) 写明这是行为变化；两个可选后端定义同名宏而值不同 ⇒ 配方拒绝 |
+| N6 README 内部引用失真 | 成立 | 3.2 的指向改为 §8.3 附注；§6 的编号按新版重排 |
+| N7 蓝图对"两个来源"的表述含糊 | 成立 | 改为"可选本地包进 `optional_dependencies` + `source: local`；非可选的本地包走模板既有流程，不进本表" |
+
+**关于"是否阻塞"**：第 2 轮的唯一 P0 是 N1，已修并被新门禁守住。N2 是我方论证错误——上游建议**可行**，我们只是选了更小的面，因此这里不再存在"按上游做会卡住"的情形；§8.2 的阻塞措辞相应撤销。
