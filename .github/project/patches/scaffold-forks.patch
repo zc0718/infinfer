@@ -21,7 +21,7 @@
  def _lcov_ignore_errors() -> str:
      """Error classes to skip, named per lcov version: geninfo 2.x validates the list, 1.x rejects unknown names."""
      try:
-@@ -96,8 +110,33 @@
+@@ -96,8 +110,40 @@
          self.build_requires(f"cmake/{_override or self.metadata.get('cmake_version')}")
  
      def requirements(self):
@@ -48,14 +48,21 @@
 +        # 在这里再从 `conandata.yml` 要求一遍，等于让**默认**腿依赖一个它用不到的包——于是缓存里
 +        # 从没见过那份额外配方的机器根本建不起这个仓库。由 2026-11-30 第一次真正跑到 build 作业的
 +        # CI 发现，本地用 `conan remove "cmsis-nn/*"` 复现。
-+        _optional = set((self.metadata.get("optional_dependencies") or {}).keys())
++        # Lowercased on both sides, exactly like the recipe's `_optional_state`: a key written in
++        # another case would otherwise be "the same package" to the recipe and "a different package"
++        # to the test package, and the default leg would need the optional backend again -- the very
++        # failure this block exists to prevent (upstream review N12 reproduced it).
++        #
++        # 两边都小写，与配方的 `_optional_state` 完全一致：否则同一个包在配方眼里是同一个、在测试包
++        # 眼里是另一个，默认腿又会去要那个可选后端——正是本段要防止的那次失败（上游复审 N12 复现过）。
++        _optional = {str(name).lower() for name in (self.metadata.get("optional_dependencies") or {}).keys()}
          for req in self.conandata.get("requirements", []):
-+            if req.split("/")[0] in _optional:
++            if req.split("/")[0].strip().lower() in _optional:
 +                continue
              self.requires(req)
  
      def _tests_enabled(self):
-@@ -478,9 +517,17 @@
+@@ -478,9 +524,17 @@
  
          coverage_folder = self._coverage_folder()
  
@@ -312,7 +319,7 @@
    "properties": {
 +    "optional_dependencies": {
 +      "type": "object",
-+      "description": "A conditional dependency: the key is the package name as written in conandata.yml, and one entry answers both 'when' (its option) and 'what' (targets, source). A package appears here or in `dependencies`, never in both -- the recipe refuses the doubled declaration, because JSON Schema cannot express \"this key is absent from that sibling object\". Exactly one reader: `conanfile.py` turns the entry into a requirement, a CMake target and a macro; option off means none of the three exist. `source: local` states that a stock ConanCenter remote cannot fetch it, so online CI keeps that option off.",
++      "description": "A conditional dependency: the key is the package name as written in conandata.yml (matched case-insensitively -- the recipe and the test package lowercase both sides, so one spelling cannot mean two things), and one entry answers both 'when' (its option) and 'what' (targets, source). A package appears here or in `dependencies`, never in both -- the recipe refuses the doubled declaration, because JSON Schema cannot express \"this key is absent from that sibling object\". Exactly one reader: `conanfile.py` turns the entry into a requirement, a CMake target and a macro; option off means none of the three exist. `source: local` states that a stock ConanCenter remote cannot fetch it, so online CI keeps that option off.",
 +      "additionalProperties": {
 +        "type": "object",
 +        "required": ["option", "targets"],

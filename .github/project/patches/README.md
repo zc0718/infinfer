@@ -1,6 +1,6 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=26bccdde…`, which answers **three**
+> **Revision.** This document describes the patch as of `md5=9e54c3a1…`, which answers **three**
 > rounds of upstream review. Round 1 (`1e90f704…`): 14 findings accepted and fixed, one accepted
 > and made stronger. Round 2 (`c08d3d75…`): one P0 regression in our own fix (the package id pin
 > silently stopped matching), one argument of ours that was simply **wrong** (we claimed CMake
@@ -111,7 +111,7 @@
 - **证据（实测）**：同一份 graph 里，厂商 id 随 `f32` 变化（`0f99…` → `8436…`），我们的 id
   **不变**（`c458…`）；加上这行之后变成 `edb8…` / `39b1…`，随配置分裂。
 
-### 3.2 `test_package/conanfile.py`（2 处）
+### 3.2 `test_package/conanfile.py`（3 处 hunk，4 条说明）
 
 #### (a) `_slot_name()`：覆盖率的 `.gcda`/`.gcno` 按**对象目录**哈希分槽
 
@@ -141,7 +141,19 @@
 - **验证**：清空后默认腿 `conan create -c user.het:run_tests=False` **通过**（此时 `cmsis-nn` 配方数
   为 0）；用 `package_sources.py` 放回本地配方后，开的那腿 **211/211**。
 
-#### 曾经有过、现在**删掉**的第三处：可选依赖的链接行
+#### (d) 同一个 hunk 里：那段过滤按**同一个大小写规则**匹配
+
+两侧都 `strip().lower()`，与配方里的 `_optional_state()` 逐字一致；`metadata.schema.json` 的
+`optional_dependencies` 描述里也写下了这条规则。
+
+- **为什么**：上一版只做了 `req.split("/")[0] in _optional`——**区分大小写**。配方在
+  `_optional_state()` 里把两边都小写，所以 `ZZOPT` 与 `zzopt` 对配方是同一个包、对测试包是两个
+  包。上游复审（N12）造了这个组合：默认腿重新回到 `not resolved`，(c) 的修复被同一个键的另一种
+  写法原样绕开。
+- **一个包只能有一种"同名"**：这条规则原本只活在 `_optional_state()` 里，是**隐含**的；把它写进
+  schema 描述之后，"同名"有了唯一的说明位置，两个读取点都指向它。
+
+#### 曾经有过、现在**删掉**的那一处：可选依赖的链接行
 
 上一版在这里按 metadata 的**文件默认值**决定要不要把可选依赖加进测试可执行文件的链接行。上游
 评审指出这条路径与 `-o` 无关（C13），并且生产路径里它要么是死的、要么会在
@@ -181,10 +193,9 @@ CI 里永远走不到（我们总经过 Conan）。
 - schema 里写明了那条**互斥规则**：一个包出现在 `optional_dependencies` 或 `dependencies`，
   **不能同时出现在两处**——否则"关掉开关"就会变成"关掉一半"。
 - **为什么**：schema 负责**结构**（缺字段、多余字段、枚举值）。**跨表互斥**写不进 JSON Schema
-  —— 它没有"这个键不出现在那个兄弟对象里"的表达 —— 所以那条规则由 `deps_gate` 的 **D9** 执行
-  —— 所以那条规则由**配方**（`_validate_optional_options`，随 patch 一起走）拒绝，本仓再在
-  `deps_gate` **D9** 里做同一道检查作为第二把锁。上一版 README 说"schema 是这条规则被机器检查
-  的位置"，那句话是错的，已改正。
+  —— 它没有"这个键不出现在那个兄弟对象里"的表达 —— 所以那条规则由**配方**
+  （`_validate_optional_options`，随 patch 一起走）拒绝，本仓再在 `deps_gate` 的 **D9** 里做同一
+  道检查作为第二把锁。上一版 README 说"schema 是这条规则被机器检查的位置"，那句话是错的，已改正。
 
 #### (b) `coverage.platform_scopes`
 

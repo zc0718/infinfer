@@ -9,7 +9,7 @@
   "properties": {
     "optional_dependencies": {
       "type": "object",
-      "description": "A conditional dependency: the key is the package name as written in conandata.yml, and one entry answers both 'when' (its option) and 'what' (targets, source). A package appears here or in `dependencies`, never in both -- the recipe refuses the doubled declaration, because JSON Schema cannot express \"this key is absent from that sibling object\". Exactly one reader: `conanfile.py` turns the entry into a requirement, a CMake target and a macro; option off means none of the three exist. `source: local` states that a stock ConanCenter remote cannot fetch it, so online CI keeps that option off.",
+      "description": "A conditional dependency: the key is the package name as written in conandata.yml (matched case-insensitively -- the recipe and the test package lowercase both sides, so one spelling cannot mean two things), and one entry answers both 'when' (its option) and 'what' (targets, source). A package appears here or in `dependencies`, never in both -- the recipe refuses the doubled declaration, because JSON Schema cannot express \"this key is absent from that sibling object\". Exactly one reader: `conanfile.py` turns the entry into a requirement, a CMake target and a macro; option off means none of the three exist. `source: local` states that a stock ConanCenter remote cannot fetch it, so online CI keeps that option off.",
       "additionalProperties": {
         "type": "object",
         "required": ["option", "targets"],

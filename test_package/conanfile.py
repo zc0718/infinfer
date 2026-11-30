@@ -133,9 +133,16 @@ class PackageTestConan(ConanFile):
         # 在这里再从 `conandata.yml` 要求一遍，等于让**默认**腿依赖一个它用不到的包——于是缓存里
         # 从没见过那份额外配方的机器根本建不起这个仓库。由 2026-11-30 第一次真正跑到 build 作业的
         # CI 发现，本地用 `conan remove "cmsis-nn/*"` 复现。
-        _optional = set((self.metadata.get("optional_dependencies") or {}).keys())
+        # Lowercased on both sides, exactly like the recipe's `_optional_state`: a key written in
+        # another case would otherwise be "the same package" to the recipe and "a different package"
+        # to the test package, and the default leg would need the optional backend again -- the very
+        # failure this block exists to prevent (upstream review N12 reproduced it).
+        #
+        # 两边都小写，与配方的 `_optional_state` 完全一致：否则同一个包在配方眼里是同一个、在测试包
+        # 眼里是另一个，默认腿又会去要那个可选后端——正是本段要防止的那次失败（上游复审 N12 复现过）。
+        _optional = {str(name).lower() for name in (self.metadata.get("optional_dependencies") or {}).keys()}
         for req in self.conandata.get("requirements", []):
-            if req.split("/")[0] in _optional:
+            if req.split("/")[0].strip().lower() in _optional:
                 continue
             self.requires(req)
 
