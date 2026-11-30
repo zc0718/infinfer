@@ -104,6 +104,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - —
    * - **no test named yet**
+   * - ``exp_grad``
+   * - fp32 / none
+   * - ✅
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - **no test named yet**
    * - ``fc``
    * - fp32 / none
    * - ✅
@@ -163,6 +175,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - MUL
    * - Mul
+   * - **no test named yet**
+   * - ``mul_grad``
+   * - fp32 / none
+   * - ✅
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
    * - **no test named yet**
    * - ``quantize``
    * - fp32 / tensor
@@ -236,6 +260,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - —
    * - **no test named yet**
+   * - ``rsqrt_grad``
+   * - fp32 / none
+   * - ✅
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - **no test named yet**
    * - ``scale``
    * - fp32 / none
    * - ✅
@@ -272,6 +308,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - —
    * - **no test named yet**
+   * - ``sigmoid_grad``
+   * - fp32 / none
+   * - ✅
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - **no test named yet**
    * - ``sum``
    * - fp32 / none
    * - ✅
@@ -285,6 +333,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ReduceSum
    * - **no test named yet**
    * - ``tanh``
+   * - fp32 / none
+   * - ✅
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - **no test named yet**
+   * - ``tanh_grad``
    * - fp32 / none
    * - ✅
    * - —
@@ -373,8 +433,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 1 · ``todo`` 20 · ``no-grad`` 9
-(19 kernels + 11 composed operators).
+**Now**: ``done`` 6 · ``todo`` 15 · ``no-grad`` 14
+(24 kernels + 11 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -406,8 +466,12 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - a depthwise window is a linear map like any convolution, so a derivative exists, but nothing in this library asks for one and inventing a contract here would be
    * - ``exp``
    * - kernel
-   * - todo
-   * - —
+   * - done
+   * - ``GradExp/MatchesCentralDifference``
+   * - ``exp_grad``
+   * - kernel
+   * - no-grad
+   * - this is itself a reverse body: a second derivative is out of scope, and writing `todo` here would put one on a work list nobody intends to build
    * - ``fc``
    * - kernel
    * - todo
@@ -418,8 +482,12 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - this reduce-max returns the value, not the index, so a subgradient has no target to route to; argmax routing needs the index-returning kernel, which is not decl
    * - ``mul``
    * - kernel
-   * - todo
-   * - —
+   * - done
+   * - ``GradMul/MatchesCentralDifference``
+   * - ``mul_grad``
+   * - kernel
+   * - no-grad
+   * - this is itself a reverse body: a second derivative is out of scope, and writing `todo` here would put one on a work list nobody intends to build
    * - ``quantize``
    * - kernel
    * - no-grad
@@ -438,8 +506,12 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - round-and-saturate is a step function: a gradient needs a straight-through estimator, and where to pretend the step is linear is the same graph-layer decision `
    * - ``rsqrt``
    * - kernel
-   * - todo
-   * - —
+   * - done
+   * - ``GradRsqrt/MatchesCentralDifference``
+   * - ``rsqrt_grad``
+   * - kernel
+   * - no-grad
+   * - this is itself a reverse body: a second derivative is out of scope, and writing `todo` here would put one on a work list nobody intends to build
    * - ``scale``
    * - kernel
    * - todo
@@ -450,16 +522,24 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - —
    * - ``sigmoid``
    * - kernel
-   * - todo
-   * - —
+   * - done
+   * - ``GradSigmoid/MatchesCentralDifference``
+   * - ``sigmoid_grad``
+   * - kernel
+   * - no-grad
+   * - this is itself a reverse body: a second derivative is out of scope, and writing `todo` here would put one on a work list nobody intends to build
    * - ``sum``
    * - kernel
    * - todo
    * - —
    * - ``tanh``
    * - kernel
-   * - todo
-   * - —
+   * - done
+   * - ``GradTanh/MatchesCentralDifference``
+   * - ``tanh_grad``
+   * - kernel
+   * - no-grad
+   * - this is itself a reverse body: a second derivative is out of scope, and writing `todo` here would put one on a work list nobody intends to build
    * - ``concat``
    * - composed
    * - todo
