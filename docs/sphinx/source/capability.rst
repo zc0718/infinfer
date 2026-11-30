@@ -200,6 +200,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - RELU
    * - Relu
    * - **no test named yet**
+   * - ``relu_grad``
+   * - fp32 / none
+   * - ✅
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - **no test named yet**
    * - ``requant``
    * - i32 / tensor
    * - ✅
@@ -361,8 +373,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 0 · ``todo`` 21 · ``no-grad`` 8
-(18 kernels + 11 composed operators).
+**Now**: ``done`` 1 · ``todo`` 20 · ``no-grad`` 9
+(19 kernels + 11 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -414,8 +426,12 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - quantisation is a step function, so a derivative needs a straight-through estimator, and where to pretend the step is linear is a graph-layer decision (PLAN P6)
    * - ``relu``
    * - kernel
-   * - todo
-   * - —
+   * - done
+   * - ``GradRelu/MatchesCentralDifference``
+   * - ``relu_grad``
+   * - kernel
+   * - no-grad
+   * - this is itself a reverse body: its derivative is zero almost everywhere because the forward predicate is a step function, so a second-order term has nothing to 
    * - ``requant``
    * - kernel
    * - no-grad
