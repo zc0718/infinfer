@@ -96,7 +96,11 @@ kernels:
       arm_neon: { fp32/none: done, int8/tensor: done, int16/tensor: done }
       arm_m: { fp32/none: na, int8/tensor: done, int16/tensor: done }
       rvv: { fp32/none: done, int8/tensor: done, int16/tensor: done }
-    grad: todo
+    # No body of its own: `dX = dy W` and `dW = dy^T x` are two contractions whose
+    # shapes the kernel contract does not carry, so the graph layer computes them.
+    # The claim rests on a trained three-layer MLP rather than on one node.
+    grad: done
+    grad_tests: [GradMlp/WeightsMatchDifference]
   # The two cells a quantized convolution needs and `fc` cannot supply: `fc` requantizes inside the
   # same call, so there is nowhere to put a bias. `dot` stops at the int32 accumulator, `requant`
   # adds the bias and rounds once. Both declare an empty tflite/onnx claim on purpose -- no
@@ -361,7 +365,11 @@ kernels:
     onnx: [{op: ReduceSum}]
     dtype_quant: [[fp32, none]]
     tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: na, rvv: done }
-    grad: todo
+    # Broadcasting the seed costs no arithmetic, so there is nothing for a body to
+    # do; what the claim stands on is the MLP's loss, whose scalar seed has to
+    # reach every term before any of its weights can move.
+    grad: done
+    grad_tests: [GradMlp/WeightsMatchDifference]
   scale:
     tflite: [MUL]
     onnx: [{op: Mul, where: "one operand is a scalar"}]

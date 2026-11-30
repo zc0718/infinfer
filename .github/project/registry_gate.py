@@ -33,6 +33,8 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 MATRIX = ROOT / "src/kernel/matrix.yml"
 
+REGISTRY_FILES = ("register.c", "register_grad.c")
+
 TIER_DIRS = {
     "scalar": "src/kernel/scalar",
     "x86": "src/kernel/x86",
@@ -184,11 +186,23 @@ def check(matrix, registry_texts):
 
 
 def read_registries(root):
+    """Every registry source a tier contributes, concatenated per tier.
+
+    The scalar tier has two on purpose: plain forward rows live in `register.c` (linked into every
+    binary) and reverse rows in `register_grad.c` (linked only when a consumer trains -- see
+    `trim_gate.py`). Both are rows of the same registry and both must be tied to the matrix, so the
+    comparison is over the concatenation; R4's duplicate check then still catches a body registered
+    twice, which is the failure the split could otherwise hide.
+    """
     texts = {}
     for tier, relative in TIER_DIRS.items():
-        path = pathlib.Path(root) / relative / "register.c"
-        if path.is_file():
-            texts[tier] = path.read_text(encoding="utf-8")
+        parts = []
+        for name in REGISTRY_FILES:
+            path = pathlib.Path(root) / relative / name
+            if path.is_file():
+                parts.append(path.read_text(encoding="utf-8"))
+        if parts:
+            texts[tier] = "\n".join(parts)
     return texts
 
 

@@ -38,11 +38,11 @@ infr_status infr_kernel_register_scalar(void) {
          .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_SCALAR,
          .fn = infr_scalar_add_f32},
-        /* The data-movement primitive: `concat`, `slice`, `resize` and `transpose` are all
-         * copies of runs into a different layout.
-         *
-         * 搬运原语：`concat`、`slice`、`resize`、`transpose` 本质上都是把若干段拷进另一种
-         * 布局。 */
+        /* The data-movement primitive: `concat`, `slice`, `resize` and
+       * `transpose` are all copies of runs into a different layout.
+       *
+       * 搬运原语：`concat`、`slice`、`resize`、`transpose`
+       * 本质上都是把若干段拷进另一种 布局。 */
         {.name = "copy",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,
@@ -53,12 +53,12 @@ infr_status infr_kernel_register_scalar(void) {
          .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_SCALAR,
          .fn = infr_scalar_mul_f32},
-        /* The fused depthwise window: one call per output pixel instead of one per
-         * output element, which is where half of a depthwise convolution's time went
-         * (gaps G-129).
-         *
-         * 融合的深卷积窗口：一个输出像素一次调用，而不是一个输出元素一次——深卷积一半
-         * 的时间就花在那里（gaps G-129）。 */
+        /* The fused depthwise window: one call per output pixel instead of one
+       * per output element, which is where half of a depthwise convolution's
+       * time went (gaps G-129).
+       *
+       * 融合的深卷积窗口：一个输出像素一次调用，而不是一个输出元素一次——深卷积一半
+       * 的时间就花在那里（gaps G-129）。 */
         {.name = "dwconv3x3",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,
@@ -105,42 +105,6 @@ infr_status infr_kernel_register_scalar(void) {
          .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_SCALAR,
          .fn = infr_scalar_relu_f32},
-        /* The reverse body is a registered kernel like any other, so the graph layer asks for it
-         * by name and `registry_gate` proves the row exists in the matrix. A reverse body nobody
-         * can find by name would be dead code wearing a `grad: done` label.
-         *
-         * 反向体也是一等内核：图层按名字要它，`registry_gate` 证明矩阵里有这一行。一个按名字
-         * 找不到的反向体，只是挂着 `grad: done` 标签的死代码。 */
-        {.name = "relu_grad",
-         .dtype = INFR_DTYPE_F32,
-         .quant = INFR_QUANT_NONE,
-         .tier = INFR_TIER_SCALAR,
-         .fn = infr_scalar_relu_grad_f32},
-        {.name = "exp_grad",
-         .dtype = INFR_DTYPE_F32,
-         .quant = INFR_QUANT_NONE,
-         .tier = INFR_TIER_SCALAR,
-         .fn = infr_scalar_exp_grad_f32},
-        {.name = "sigmoid_grad",
-         .dtype = INFR_DTYPE_F32,
-         .quant = INFR_QUANT_NONE,
-         .tier = INFR_TIER_SCALAR,
-         .fn = infr_scalar_sigmoid_grad_f32},
-        {.name = "tanh_grad",
-         .dtype = INFR_DTYPE_F32,
-         .quant = INFR_QUANT_NONE,
-         .tier = INFR_TIER_SCALAR,
-         .fn = infr_scalar_tanh_grad_f32},
-        {.name = "rsqrt_grad",
-         .dtype = INFR_DTYPE_F32,
-         .quant = INFR_QUANT_NONE,
-         .tier = INFR_TIER_SCALAR,
-         .fn = infr_scalar_rsqrt_grad_f32},
-        {.name = "mul_grad",
-         .dtype = INFR_DTYPE_F32,
-         .quant = INFR_QUANT_NONE,
-         .tier = INFR_TIER_SCALAR,
-         .fn = infr_scalar_mul_grad_f32},
         {.name = "relu",
          .dtype = INFR_DTYPE_I8,
          .quant = INFR_QUANT_NONE,
@@ -183,13 +147,14 @@ infr_status infr_kernel_register_scalar(void) {
          .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_SCALAR,
          .fn = infr_scalar_rsqrt_f32},
-        /* The two activations an LSTM cell needs, as cells of their own: a cell built from
-         * `exp` would have to spell out `1 / (1 + e^-x)` in the graph layer, and `tanh` as
-         * `2*sigmoid(2x) - 1` loses accuracy exactly where the cell candidate lives.
-         *
-         * LSTM 单元需要的两个激活，各自成为一格：用 `exp` 拼出来的单元必须在图层里写死
-         * `1 / (1 + e^-x)`，而把 `tanh` 写成 `2*sigmoid(2x) - 1` 恰好会在候选值住的那一段
-         * 损失精度。 */
+        /* The two activations an LSTM cell needs, as cells of their own: a cell
+       * built from `exp` would have to spell out `1 / (1 + e^-x)` in the graph
+       * layer, and `tanh` as `2*sigmoid(2x) - 1` loses accuracy exactly where
+       * the cell candidate lives.
+       *
+       * LSTM 单元需要的两个激活，各自成为一格：用 `exp`
+       * 拼出来的单元必须在图层里写死 `1 / (1 + e^-x)`，而把 `tanh` 写成
+       * `2*sigmoid(2x) - 1` 恰好会在候选值住的那一段 损失精度。 */
         {.name = "sigmoid",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,

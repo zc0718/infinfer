@@ -20,6 +20,7 @@
     "vendor",
     "budget",
     "claim",
+    "trim",
     "docfmt",
     "docdup",
     "gaps",
@@ -141,7 +142,14 @@
       "why": "the board admission matrix is not in this tree (supportable-board-matrix.yml belongs to the platform work), so there is no list to admit into",
       "trigger": "when a target list lands, the gate admits only targets that build with a house toolchain and pass KAT"
     },
-    {
+        {
+      "id": "trim",
+      "from": "plan",
+      "status": "covered",
+      "by": "trim_gate.py:T1",
+      "what": "link-time trimming: an inference-only consumer must not carry gradient code. The claim has a silent failure mode in both directions -- a row that holds a body's address is a reference the linker cannot collect, and one object file holding both halves re-links them all -- so the gate measures instead of reading: it compiles the library, links a forward-only and a training consumer against the same archive, and requires zero reverse symbols plus at least 1 kB of difference in the inference one while the training one keeps all nine"
+    },
+{
       "id": "vendor",
       "from": "plan",
       "status": "covered",

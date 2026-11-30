@@ -22,8 +22,9 @@ extern "C" {
  * @ingroup group_kernel
  * @file kernel.h
  *
- * @brief [en] Kernel contract: a kernel is a pure function over (pointer, length, dtype, quant);
- *            shape and stride belong to the graph layer, never to this interface.
+ * @brief [en] Kernel contract: a kernel is a pure function over (pointer,
+ * length, dtype, quant); shape and stride belong to the graph layer, never to
+ * this interface.
  * @brief [zh] 内核契约：内核是只认（指针、长度、dtype、quant）的纯函数；
  *            shape 与 stride 属于图层的职责，不得出现在本接口里。
  * @since 0.1.0
@@ -36,67 +37,67 @@ extern "C" {
  */
 typedef enum infr_status {
     /**
-     * @brief [en] Success.
-     * @brief [zh] 成功。
-     */
+   * @brief [en] Success.
+   * @brief [zh] 成功。
+   */
     INFR_OK = 0,
     /**
-     * @brief [en] A pointer, length or parameter is invalid.
-     * @brief [zh] 指针、长度或参数非法。
-     */
+   * @brief [en] A pointer, length or parameter is invalid.
+   * @brief [zh] 指针、长度或参数非法。
+   */
     INFR_ERR_INVALID_ARGUMENT = 1,
     /**
-     * @brief [en] The requested combination is not declared in the matrix.
-     * @brief [zh] 请求的组合未在矩阵中声明。
-     */
+   * @brief [en] The requested combination is not declared in the matrix.
+   * @brief [zh] 请求的组合未在矩阵中声明。
+   */
     INFR_ERR_UNSUPPORTED = 2,
     /**
-     * @brief [en] The destination cannot hold the result.
-     * @brief [zh] 目标缓冲区容不下结果。
-     */
+   * @brief [en] The destination cannot hold the result.
+   * @brief [zh] 目标缓冲区容不下结果。
+   */
     INFR_ERR_BUFFER_TOO_SMALL = 3,
     /**
-     * @brief [en] The contract exists but the implementation does not.
-     * @brief [zh] 契约存在但实现缺失。
-     */
+   * @brief [en] The contract exists but the implementation does not.
+   * @brief [zh] 契约存在但实现缺失。
+   */
     INFR_ERR_NOT_IMPLEMENTED = 4
 } infr_status;
 
 /**
  * @brief [en] Element types a kernel may be instantiated for.
  * @brief [zh] 内核可被实例化的元素类型。
- * @note [en] The set is closed on purpose: the legal dtype x quant pairs live in
- *            `src/kernel/matrix.yml`, and a pair declared there without a test
- *            case is a defect rather than a detail.
+ * @note [en] The set is closed on purpose: the legal dtype x quant pairs live
+ * in `src/kernel/matrix.yml`, and a pair declared there without a test case is
+ * a defect rather than a detail.
  * @note [zh] 该集合刻意封闭：合法的 dtype x quant 组合只声明在
  *            `src/kernel/matrix.yml`，声明了却没有用例就是缺陷。
  * @since 0.1.0
  */
 typedef enum infr_dtype {
     /**
-     * @brief [en] IEEE-754 binary32.
-     * @brief [zh] IEEE-754 binary32。
-     */
+   * @brief [en] IEEE-754 binary32.
+   * @brief [zh] IEEE-754 binary32。
+   */
     INFR_DTYPE_F32 = 1,
     /**
-     * @brief [en] Signed 8-bit integer.
-     * @brief [zh] 有符号 8 位整数。
-     */
+   * @brief [en] Signed 8-bit integer.
+   * @brief [zh] 有符号 8 位整数。
+   */
     INFR_DTYPE_I8 = 2,
     /**
-     * @brief [en] Unsigned 8-bit integer.
-     * @brief [zh] 无符号 8 位整数。
-     */
+   * @brief [en] Unsigned 8-bit integer.
+   * @brief [zh] 无符号 8 位整数。
+   */
     INFR_DTYPE_U8 = 3,
     /**
-     * @brief [en] Signed 16-bit integer.
-     * @brief [zh] 有符号 16 位整数。
-     */
+   * @brief [en] Signed 16-bit integer.
+   * @brief [zh] 有符号 16 位整数。
+   */
     INFR_DTYPE_I16 = 4,
     /**
-     * @brief [en] Signed 32-bit integer.
-     * @brief [zh] 有符号 32 位整数。
-     */
+   * @brief [en] Signed 32-bit integer.
+   * @brief [zh] 有符号 32 位整数。
+   */
     INFR_DTYPE_I32 = 5
 } infr_dtype;
 
@@ -107,30 +108,30 @@ typedef enum infr_dtype {
  */
 typedef enum infr_quant_kind {
     /**
-     * @brief [en] Unquantized (float) arithmetic.
-     * @brief [zh] 非量化（浮点）运算。
-     */
+   * @brief [en] Unquantized (float) arithmetic.
+   * @brief [zh] 非量化（浮点）运算。
+   */
     INFR_QUANT_NONE = 0,
     /**
-     * @brief [en] One scale/zero point for the whole tensor.
-     * @brief [zh] 整张量共用一组 scale/zero point。
-     */
+   * @brief [en] One scale/zero point for the whole tensor.
+   * @brief [zh] 整张量共用一组 scale/zero point。
+   */
     INFR_QUANT_PER_TENSOR = 1,
     /**
-     * @brief [en] One scale/zero point per channel.
-     * @brief [zh] 每个通道各一组 scale/zero point。
-     */
+   * @brief [en] One scale/zero point per channel.
+   * @brief [zh] 每个通道各一组 scale/zero point。
+   */
     INFR_QUANT_PER_CHANNEL = 2
 } infr_quant_kind;
 
 /**
  * @brief [en] Resolved quantization parameters for one kernel invocation.
  * @brief [zh] 一次内核调用的已解析量化参数。
- * @note [en] `scale` and `zero_point` are what the kernel reads; the per-channel
- *            arrays are the declarations the graph layer resolves from and are
+ * @note [en] `scale` and `zero_point` are what the kernel reads; the
+ * per-channel arrays are the declarations the graph layer resolves from and are
  *            never indexed by the kernel itself. Splitting a per-channel tensor
- *            into slices is the graph layer's job, which is why no shape appears
- *            in any kernel signature.
+ *            into slices is the graph layer's job, which is why no shape
+ * appears in any kernel signature.
  * @note [zh] 内核只读 `scale` 与 `zero_point`；`channel_*` 数组是图层解析用的
  *            声明，内核永不索引。把逐通道张量切成片是图层的职责——这也正是
  *            内核签名里没有 shape 的原因。
@@ -138,97 +139,102 @@ typedef enum infr_quant_kind {
  */
 typedef struct infr_quant {
     /**
-     * @brief [en] Declared scheme.
-     * @brief [zh] 声明的量化方案。
-     */
+   * @brief [en] Declared scheme.
+   * @brief [zh] 声明的量化方案。
+   */
     infr_quant_kind kind;
     /**
-     * @brief [en] Resolved scale.
-     * @brief [zh] 已解析的 scale。
-     */
+   * @brief [en] Resolved scale.
+   * @brief [zh] 已解析的 scale。
+   */
     float scale;
     /**
-     * @brief [en] Resolved zero point.
-     * @brief [zh] 已解析的 zero point。
-     */
+   * @brief [en] Resolved zero point.
+   * @brief [zh] 已解析的 zero point。
+   */
     int32_t zero_point;
     /**
-     * @brief [en] Resolved requantization multiplier for dot-product kernels: `(scale_a * scale_b) / scale_out`, or 0 for kernels that do not requantize.
-     * @brief [zh] 点积内核的已解析再量化乘子：`(scale_a * scale_b) / scale_out`；不做再量化的内核为 0。
-     * @note [en] Stored as the *resolved ratio* on purpose: a dot-product kernel multiplies its
-     *            accumulator once and never divides, and a non-positive value is rejected rather
-     *            than silently zeroing the output. Only dot-product kernels read this field.
-     * @note [zh] 刻意存“已解析的比值”：点积内核只把累加器乘一次、永不除法，且非正值会被拒绝，
-     *            而不是静默把输出清零。只有点积内核读这个字段。
-     * @since 0.1.0
-     */
+   * @brief [en] Resolved requantization multiplier for dot-product kernels:
+   * `(scale_a * scale_b) / scale_out`, or 0 for kernels that do not requantize.
+   * @brief [zh] 点积内核的已解析再量化乘子：`(scale_a * scale_b) /
+   * scale_out`；不做再量化的内核为 0。
+   * @note [en] Stored as the *resolved ratio* on purpose: a dot-product kernel
+   * multiplies its accumulator once and never divides, and a non-positive value
+   * is rejected rather than silently zeroing the output. Only dot-product
+   * kernels read this field.
+   * @note [zh]
+   * 刻意存“已解析的比值”：点积内核只把累加器乘一次、永不除法，且非正值会被拒绝，
+   *            而不是静默把输出清零。只有点积内核读这个字段。
+   * @since 0.1.0
+   */
     float requant_multiplier;
     /**
-     * @brief [en] Per-channel scales, or NULL.
-     * @brief [zh] 逐通道 scale，可为 NULL。
-     */
+   * @brief [en] Per-channel scales, or NULL.
+   * @brief [zh] 逐通道 scale，可为 NULL。
+   */
     const float *channel_scales;
     /**
-     * @brief [en] Per-channel zeros, or NULL to reuse `zero_point`.
-     * @brief [zh] 逐通道零点；NULL 表示复用 `zero_point`。
-     */
+   * @brief [en] Per-channel zeros, or NULL to reuse `zero_point`.
+   * @brief [zh] 逐通道零点；NULL 表示复用 `zero_point`。
+   */
     const int32_t *channel_zero_points;
     /**
-     * @brief [en] Declared channel count; 1 for per-tensor.
-     * @brief [zh] 声明的通道数；逐张量时为 1。
-     */
+   * @brief [en] Declared channel count; 1 for per-tensor.
+   * @brief [zh] 声明的通道数；逐张量时为 1。
+   */
     uint32_t channel_count;
     /**
-     * @brief [en] Declared quantized axis; ignored for per-tensor.
-     * @brief [zh] 声明的量化轴；逐张量时忽略。
-     */
+   * @brief [en] Declared quantized axis; ignored for per-tensor.
+   * @brief [zh] 声明的量化轴；逐张量时忽略。
+   */
     uint32_t axis;
 } infr_quant;
 
 /**
- * @brief [en] Implementation tier a kernel belongs to (matrix.yml `tiers` keys).
+ * @brief [en] Implementation tier a kernel belongs to (matrix.yml `tiers`
+ * keys).
  * @brief [zh] 内核所属的实现档位（对应 matrix.yml 的 `tiers` 键）。
- * @note [en] The `scalar` body is the only definition of correctness; every other
- *            tier is proven equivalent by the parity harness, never by review.
+ * @note [en] The `scalar` body is the only definition of correctness; every
+ * other tier is proven equivalent by the parity harness, never by review.
  * @note [zh] 只有 `scalar` 是正确性的定义；其它档位一律由 parity
  *            骨架证明等价，不靠人工评审。
  * @since 0.1.0
  */
 typedef enum infr_tier {
     /**
-     * @brief [en] Reference implementation.
-     * @brief [zh] 参考实现。
-     */
+   * @brief [en] Reference implementation.
+   * @brief [zh] 参考实现。
+   */
     INFR_TIER_SCALAR = 0,
     /**
-     * @brief [en] Same C, left to the auto-vectorizer.
-     * @brief [zh] 同源 C，交给自动向量化。
-     */
+   * @brief [en] Same C, left to the auto-vectorizer.
+   * @brief [zh] 同源 C，交给自动向量化。
+   */
     INFR_TIER_AUTOVEC = 1,
     /**
-     * @brief [en] x86 SSE2/AVX2 intrinsics.
-     * @brief [zh] x86 SSE2/AVX2 intrinsics。
-     */
+   * @brief [en] x86 SSE2/AVX2 intrinsics.
+   * @brief [zh] x86 SSE2/AVX2 intrinsics。
+   */
     INFR_TIER_X86 = 2,
     /**
-     * @brief [en] AArch32/AArch64 NEON.
-     * @brief [zh] AArch32/AArch64 NEON。
-     */
+   * @brief [en] AArch32/AArch64 NEON.
+   * @brief [zh] AArch32/AArch64 NEON。
+   */
     INFR_TIER_ARM_NEON = 3,
     /**
-     * @brief [en] Cortex-M DSP / MVE.
-     * @brief [zh] Cortex-M DSP / MVE。
-     */
+   * @brief [en] Cortex-M DSP / MVE.
+   * @brief [zh] Cortex-M DSP / MVE。
+   */
     INFR_TIER_ARM_M = 4,
     /**
-     * @brief [en] RISC-V Vector 1.0.
-     * @brief [zh] RISC-V Vector 1.0。
-     */
+   * @brief [en] RISC-V Vector 1.0.
+   * @brief [zh] RISC-V Vector 1.0。
+   */
     INFR_TIER_RVV = 5,
     /**
-     * @brief [en] Optional vendor backend (CMSIS-NN and peers).
-     * @brief [zh] 可选的厂商后端（CMSIS-NN 等）。
-     */
+   * @brief [en] Optional vendor backend (CMSIS-NN and peers).
+   * @brief [zh] 可选的厂商后端（CMSIS-NN 等）。
+   */
     INFR_TIER_VENDOR = 6
 } infr_tier;
 
@@ -247,72 +253,75 @@ typedef enum infr_tier {
  */
 typedef enum infr_activation {
     /**
-     * @brief [en] Identity.
-     * @brief [zh] 恒等。
-     */
+   * @brief [en] Identity.
+   * @brief [zh] 恒等。
+   */
     INFR_ACT_NONE = 0,
     /**
-     * @brief [en] max(x, 0).
-     * @brief [zh] max(x, 0)。
-     */
+   * @brief [en] max(x, 0).
+   * @brief [zh] max(x, 0)。
+   */
     INFR_ACT_RELU = 1,
     /**
-     * @brief [en] Clip to [-1, 1].
-     * @brief [zh] 截断到 [-1, 1]。
-     */
+   * @brief [en] Clip to [-1, 1].
+   * @brief [zh] 截断到 [-1, 1]。
+   */
     INFR_ACT_RELU_N1_TO_1 = 2,
     /**
-     * @brief [en] Clip to [0, 6].
-     * @brief [zh] 截断到 [0, 6]。
-     */
+   * @brief [en] Clip to [0, 6].
+   * @brief [zh] 截断到 [0, 6]。
+   */
     INFR_ACT_RELU6 = 3,
     /**
-     * @brief [en] Hyperbolic tangent.
-     * @brief [zh] 双曲正切。
-     */
+   * @brief [en] Hyperbolic tangent.
+   * @brief [zh] 双曲正切。
+   */
     INFR_ACT_TANH = 4,
     /**
-     * @brief [en] Sign bit as float (TFLite sign-bit).
-     * @brief [zh] 符号位转浮点（TFLite sign-bit）。
-     */
+   * @brief [en] Sign bit as float (TFLite sign-bit).
+   * @brief [zh] 符号位转浮点（TFLite sign-bit）。
+   */
     INFR_ACT_SIGN_BIT = 5,
     /**
-     * @brief [en] x * relu6(x + 3) / 6.
-     * @brief [zh] x * relu6(x + 3) / 6。
-     */
+   * @brief [en] x * relu6(x + 3) / 6.
+   * @brief [zh] x * relu6(x + 3) / 6。
+   */
     INFR_ACT_HARD_SWISH = 6,
     /**
-     * @brief [en] relu6(x + 3) / 6.
-     * @brief [zh] relu6(x + 3) / 6。
-     * @note [en] The gate MobileNetV3's squeeze-and-excite block applies to its
-     *            pooled descriptor; it is cheaper than a logistic sigmoid because it
-     *            needs one clip and one divide, and it is a distinct code rather than
-     *            "hard-swish without the multiply" so a backend can fuse either.
-     * @note [zh] MobileNetV3 的 squeeze-and-excite 块作用在池化描述子上的门控；它比
-     *            逻辑 sigmoid 便宜（一次截断 + 一次除法），而且单独给一个码值，而不是
-     *            "去掉乘法的 hard-swish"，这样后端可以对两者分别融合。
-     */
+   * @brief [en] relu6(x + 3) / 6.
+   * @brief [zh] relu6(x + 3) / 6。
+   * @note [en] The gate MobileNetV3's squeeze-and-excite block applies to its
+   *            pooled descriptor; it is cheaper than a logistic sigmoid because
+   * it needs one clip and one divide, and it is a distinct code rather than
+   *            "hard-swish without the multiply" so a backend can fuse either.
+   * @note [zh] MobileNetV3 的 squeeze-and-excite
+   * 块作用在池化描述子上的门控；它比 逻辑 sigmoid 便宜（一次截断 +
+   * 一次除法），而且单独给一个码值，而不是 "去掉乘法的
+   * hard-swish"，这样后端可以对两者分别融合。
+   */
     INFR_ACT_HARD_SIGMOID = 7,
     /**
-     * @brief [en] Number of codes (not an activation).
-     * @brief [zh] 码值个数（不是激活）。
-     */
+   * @brief [en] Number of codes (not an activation).
+   * @brief [zh] 码值个数（不是激活）。
+   */
     INFR_ACT_COUNT = 8
 } infr_activation;
 
 /* Install-only guard: this header is the ABI, so a C99 consumer must be able to
- * include it even though the library itself is built as C11. `header_dialect_gate`
- * holds that property; without the guard the include would not even parse.
+ * include it even though the library itself is built as C11.
+ * `header_dialect_gate` holds that property; without the guard the include
+ * would not even parse.
  *
- * 装机头专用守卫：本头就是 ABI，因此即使是 C99 消费者也必须能 include 它，尽管库
- * 本身按 C11 构建。该属性由 `header_dialect_gate` 守住；没有守卫，他们连 include
- * 都过不去。 */
+ * 装机头专用守卫：本头就是 ABI，因此即使是 C99 消费者也必须能 include
+ * 它，尽管库 本身按 C11 构建。该属性由 `header_dialect_gate`
+ * 守住；没有守卫，他们连 include 都过不去。 */
 #if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
 _Static_assert(INFR_ACT_COUNT == 8, "activation codes are contract; extend the enum and the switch together");
 #endif
 
 /**
- * @brief [en] Elementwise float32 activation over n elements (in and out may alias).
+ * @brief [en] Elementwise float32 activation over n elements (in and out may
+ * alias).
  * @brief [zh] 对 n 个元素做逐元素 float32 激活（输入输出可同一缓冲区）。
  * @since 0.1.0
  */
@@ -323,7 +332,8 @@ typedef void (*infr_act_f32_fn)(const float *in, float *out, uint32_t n);
  * @brief [zh] 查询某个融合激活的 float32 实现。
  * @param act [en] Activation code.
  * @param act [zh] 激活码。
- * @return [en] A function pointer, or NULL when the tier has no implementation yet.
+ * @return [en] A function pointer, or NULL when the tier has no implementation
+ * yet.
  * @return [zh] 函数指针；该档位尚无实现时返回 NULL。
  * @note [en] A NULL return is a fact the caller must handle, not an error to
  *            paper over: dispatching a fused activation to the wrong row is the
@@ -380,7 +390,8 @@ infr_status infr_quantize_i8(const float *in, int8_t *out, uint32_t n, const inf
 infr_status infr_dequantize_i8(const int8_t *in, float *out, uint32_t n, const infr_quant *quant);
 
 /**
- * @brief [en] A kernel body: arrays of input/output pointers plus an element count.
+ * @brief [en] A kernel body: arrays of input/output pointers plus an element
+ * count.
  * @brief [zh] 内核主体：输入/输出指针数组加元素个数。
  * @note [en] No shape, no stride, no batch: layout is the graph layer's
  *            responsibility. A kernel that needs a channel index gets it
@@ -393,7 +404,8 @@ typedef infr_status (*infr_kernel_fn)(const void *const *inputs, void *const *ou
                                       const infr_quant *quant);
 
 /**
- * @brief [en] One row of the kernel registry: name x dtype x quant x tier -> body.
+ * @brief [en] One row of the kernel registry: name x dtype x quant x tier ->
+ * body.
  * @brief [zh] 内核注册表的一行：名字 x dtype x quant x tier -> 实现。
  * @note [en] `name` must match a kernel key in `src/kernel/matrix.yml`; the two
  *            lists are cross-checked, so an orphan on either side is a defect.
@@ -403,45 +415,46 @@ typedef infr_status (*infr_kernel_fn)(const void *const *inputs, void *const *ou
  */
 typedef struct infr_kernel_desc {
     /**
-     * @brief [en] Matrix kernel key, e.g. "conv2d".
-     * @brief [zh] 矩阵中的 kernel 键，如 "conv2d"。
-     */
+   * @brief [en] Matrix kernel key, e.g. "conv2d".
+   * @brief [zh] 矩阵中的 kernel 键，如 "conv2d"。
+   */
     const char *name;
     /**
-     * @brief [en] Element type.
-     * @brief [zh] 元素类型。
-     */
+   * @brief [en] Element type.
+   * @brief [zh] 元素类型。
+   */
     infr_dtype dtype;
     /**
-     * @brief [en] Quantization scheme.
-     * @brief [zh] 量化方案。
-     */
+   * @brief [en] Quantization scheme.
+   * @brief [zh] 量化方案。
+   */
     infr_quant_kind quant;
     /**
-     * @brief [en] Implementation tier.
-     * @brief [zh] 实现档位。
-     */
+   * @brief [en] Implementation tier.
+   * @brief [zh] 实现档位。
+   */
     infr_tier tier;
     /**
-     * @brief [en] Kernel body; must not be NULL.
-     * @brief [zh] 内核主体，不得为 NULL。
-     */
+   * @brief [en] Kernel body; must not be NULL.
+   * @brief [zh] 内核主体，不得为 NULL。
+   */
     infr_kernel_fn fn;
 } infr_kernel_desc;
 
 /**
  * @brief [en] Register one kernel row.
  * @brief [zh] 注册一行内核。
- * @param kernel [en] Descriptor; the registry copies it, the caller keeps ownership of `name`.
+ * @param kernel [en] Descriptor; the registry copies it, the caller keeps
+ * ownership of `name`.
  * @param kernel [zh] 描述符；注册表复制它，`name` 的所有权仍属调用方。
- * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL/empty descriptor, a NULL body,
- *         or a conflicting duplicate (same name x dtype x quant x tier, different body);
- *         INFR_ERR_BUFFER_TOO_SMALL when the fixed-capacity table is full. Re-registering
- *         the identical row is a no-op that returns INFR_OK.
- * @note [en] Call at init time, single-threaded: the table is fixed-capacity static
- *            storage (no dynamic allocation, MCU-friendly) and is not synchronised.
- * @note [zh] 在初始化阶段单线程调用：表是定容量静态存储（不动态分配，适配 MCU），
- *            不做并发同步。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL/empty descriptor, a
+ * NULL body, or a conflicting duplicate (same name x dtype x quant x tier,
+ * different body); INFR_ERR_BUFFER_TOO_SMALL when the fixed-capacity table is
+ * full. Re-registering the identical row is a no-op that returns INFR_OK.
+ * @note [en] Call at init time, single-threaded: the table is fixed-capacity
+ * static storage (no dynamic allocation, MCU-friendly) and is not synchronised.
+ * @note [zh] 在初始化阶段单线程调用：表是定容量静态存储（不动态分配，适配
+ * MCU）， 不做并发同步。
  * @since 0.1.0
  */
 infr_status infr_kernel_register(const infr_kernel_desc *kernel);
@@ -464,23 +477,29 @@ infr_status infr_kernel_register(const infr_kernel_desc *kernel);
 const infr_kernel_desc *infr_kernel_find(const char *name, infr_dtype dtype, infr_quant_kind quant, infr_tier tier);
 
 /**
- * @brief [en] Register every kernel tier this build compiled, and point the default tier at the best of them.
+ * @brief [en] Register every kernel tier this build compiled, and point the
+ * default tier at the best of them.
  * @brief [zh] 注册本构建编译进来的全部档位，并把默认档指向其中最好的那一档。
  * @return INFR_OK, or the first registration error (see infr_kernel_register).
- * @note [en] Idempotent, and it also **resets the tier policy** to this build's default, which
- *            is why a test can call it in `TearDown` to undo an `infr_kernel_set_tier`.
- * @note [en] The default is decided by the same preprocessor guard each tier body uses
- *            (`__SSE2__`, `__ARM_NEON`, `__ARM_FEATURE_DSP`, `__riscv_vector`), so a tier is
- *            the default exactly when its bodies were compiled. It is **not** a CPU probe:
- *            every tier in this library is covered by the baseline that built it, and a build
- *            that disables the ISA (`-march=armv8-a+nosimd`) registers no row for it and falls
- *            back per cell. See the note on runtime probing in gaps G-125.
- * @note [zh] 幂等；它还会把档位策略**重置**为本构建的默认值，所以测试可以在 `TearDown`
- *            里调它来撤销 `infr_kernel_set_tier`。
- * @note [zh] 默认档用的是各档内核体自己的那套预处理守卫（`__SSE2__`、`__ARM_NEON`、
+ * @note [en] Idempotent, and it also **resets the tier policy** to this build's
+ * default, which is why a test can call it in `TearDown` to undo an
+ * `infr_kernel_set_tier`.
+ * @note [en] The default is decided by the same preprocessor guard each tier
+ * body uses
+ *            (`__SSE2__`, `__ARM_NEON`, `__ARM_FEATURE_DSP`, `__riscv_vector`),
+ * so a tier is the default exactly when its bodies were compiled. It is **not**
+ * a CPU probe: every tier in this library is covered by the baseline that built
+ * it, and a build that disables the ISA (`-march=armv8-a+nosimd`) registers no
+ * row for it and falls back per cell. See the note on runtime probing in gaps
+ * G-125.
+ * @note [zh] 幂等；它还会把档位策略**重置**为本构建的默认值，所以测试可以在
+ * `TearDown` 里调它来撤销 `infr_kernel_set_tier`。
+ * @note [zh]
+ * 默认档用的是各档内核体自己的那套预处理守卫（`__SSE2__`、`__ARM_NEON`、
  *            `__ARM_FEATURE_DSP`、`__riscv_vector`），所以「某档是默认」等价于「它的体被
- *            编进来了」。这**不是** CPU 探测：本库的每一档都被构建它的基线覆盖，而关掉该
- *            ISA 的构建（`-march=armv8-a+nosimd`）根本登记不了那一行，于是按格退到 scalar。
+ *            编进来了」。这**不是** CPU
+ * 探测：本库的每一档都被构建它的基线覆盖，而关掉该 ISA
+ * 的构建（`-march=armv8-a+nosimd`）根本登记不了那一行，于是按格退到 scalar。
  *            运行期探测的取舍见 gaps G-125。
  * @since 0.2.0
  */
@@ -491,13 +510,17 @@ infr_status infr_kernel_init(void);
  * @brief [zh] 设置组合算子要用的档位。
  * @param tier [en] Tier to prefer.
  * @param tier [zh] 优先使用的档位。
- * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT when `tier` is not one of the enum values.
- * @note [en] This is a **policy, not a promise**: `infr_kernel_find_best` still falls back to
- *            the scalar reference for any cell the requested tier does not have, so asking for
- *            a tier this build cannot provide degrades per cell instead of failing the graph.
- *            Setting a tier to measure it is the intended use; a consumer sets it once at init.
- * @note [zh] 这是**策略而不是承诺**：请求的档位没有某格时，`infr_kernel_find_best` 仍会退到
- *            scalar 参考实现，所以「要一个本构建给不出的档」是按格降级，而不是让整张图失败。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT when `tier` is not one of the enum
+ * values.
+ * @note [en] This is a **policy, not a promise**: `infr_kernel_find_best` still
+ * falls back to the scalar reference for any cell the requested tier does not
+ * have, so asking for a tier this build cannot provide degrades per cell
+ * instead of failing the graph. Setting a tier to measure it is the intended
+ * use; a consumer sets it once at init.
+ * @note [zh]
+ * 这是**策略而不是承诺**：请求的档位没有某格时，`infr_kernel_find_best`
+ * 仍会退到 scalar
+ * 参考实现，所以「要一个本构建给不出的档」是按格降级，而不是让整张图失败。
  *            它的正当用途是选档测量；消费者在初始化时设置一次即可。
  * @note [en] Single-threaded, at init time, like the registry itself.
  * @note [zh] 与注册表一样，初始化阶段单线程调用。
@@ -510,17 +533,19 @@ infr_status infr_kernel_set_tier(infr_tier tier);
  * @brief [zh] 报告当前生效的档位策略。
  * @return [en] The tier the composed operators will ask for first.
  * @return [zh] 组合算子会优先请求的档位。
- * @note [en] `INFR_TIER_SCALAR` until something calls `infr_kernel_init`; after an explicit
- *            `infr_kernel_set_tier` it keeps returning that choice, because an explicit
- *            decision outranks the platform default.
+ * @note [en] `INFR_TIER_SCALAR` until something calls `infr_kernel_init`; after
+ * an explicit `infr_kernel_set_tier` it keeps returning that choice, because an
+ * explicit decision outranks the platform default.
  * @note [zh] 在有人调 `infr_kernel_init` 之前是 `INFR_TIER_SCALAR`；显式调用过
- *            `infr_kernel_set_tier` 之后一直返回那个选择，因为显式决定优先于平台默认。
+ *            `infr_kernel_set_tier`
+ * 之后一直返回那个选择，因为显式决定优先于平台默认。
  * @since 0.2.0
  */
 infr_tier infr_kernel_tier(void);
 
 /**
- * @brief [en] Find the row for the current tier policy, falling back to the scalar reference.
+ * @brief [en] Find the row for the current tier policy, falling back to the
+ * scalar reference.
  * @brief [zh] 按当前档位策略查行，取不到时退到 scalar 参考实现。
  * @param name [en] Matrix kernel key.
  * @param name [zh] 矩阵表里的内核键名。
@@ -528,25 +553,28 @@ infr_tier infr_kernel_tier(void);
  * @param dtype [zh] 元素类型。
  * @param quant [en] Quantization scheme.
  * @param quant [zh] 量化方案。
- * @return [en] The policy's row, else the scalar row, else NULL; a NULL body is never registered.
+ * @return [en] The policy's row, else the scalar row, else NULL; a NULL body is
+ * never registered.
  * @return [zh] 策略档的行，否则 scalar 行，再否则 NULL（NULL 实现永不入库）。
- * @note [en] This is the only place the composed operators ask the registry: the tier is a
- *            property of the platform, so it is decided here instead of at seven call sites.
- *            Asking for a specific tier is still `infr_kernel_find`, which is what the parity
- *            tests use to compare two bodies on one target.
- * @note [zh] 组合算子只在这里向注册表提问：档位是平台的属性，所以在这一处决定，而不是散在
- *            七个调用点上。要指定某一档仍用 `infr_kernel_find`，parity 测试正是用它把两个体
- *            放在同一目标上对比。
+ * @note [en] This is the only place the composed operators ask the registry:
+ * the tier is a property of the platform, so it is decided here instead of at
+ * seven call sites. Asking for a specific tier is still `infr_kernel_find`,
+ * which is what the parity tests use to compare two bodies on one target.
+ * @note [zh]
+ * 组合算子只在这里向注册表提问：档位是平台的属性，所以在这一处决定，而不是散在
+ *            七个调用点上。要指定某一档仍用 `infr_kernel_find`，parity
+ * 测试正是用它把两个体 放在同一目标上对比。
  * @since 0.2.0
  */
 const infr_kernel_desc *infr_kernel_find_best(const char *name, infr_dtype dtype, infr_quant_kind quant);
 
 /**
- * @brief [en] Register every scalar kernel compiled into this library (idempotent).
+ * @brief [en] Register every scalar kernel compiled into this library
+ * (idempotent).
  * @brief [zh] 注册本库内已编译的全部 scalar 内核（幂等）。
  * @return INFR_OK, or the first registration error (see infr_kernel_register).
- * @note [en] Exposed so a consumer (and the parity harness) can obtain the reference
- *            implementations without knowing internal symbol names. A build that
+ * @note [en] Exposed so a consumer (and the parity harness) can obtain the
+ * reference implementations without knowing internal symbol names. A build that
  *            trims a scalar kernel also trims its row here.
  * @note [zh] 供消费者（与 parity 骨架）拿到参考实现，无需知道内部符号名；裁剪掉
  *            某个 scalar 内核时，这一行也一并消失。
@@ -555,58 +583,92 @@ const infr_kernel_desc *infr_kernel_find_best(const char *name, infr_dtype dtype
 infr_status infr_kernel_register_scalar(void);
 
 /**
+ * @brief [en] Register the reverse (gradient) bodies this build contains;
+ * idempotent.
+ * @brief [zh] 注册本次构建包含的反向（梯度）体；幂等。
+ * @return INFR_OK, or the first registration error (see infr_kernel_register).
+ * @note [en] Deliberately **not** part of `infr_kernel_init`. A row that holds
+ * the address of a body is a reference the linker cannot drop, so registering
+ * the reverses at init would put every gradient body into an inference-only
+ * binary and make link-time trimming nominal. `infr_graph_backward` calls this
+ * on its first pass; a consumer that reaches for a reverse body by name -- a
+ * parity harness, a test -- calls it too.
+ * @note [zh] 刻意**不**放进
+ * `infr_kernel_init`：一行持有某个体的地址就是链接器丢不掉的引用， 在 init
+ * 里登记反向体会把每一份梯度代码都塞进纯推理二进制，"链接期裁剪"于是名存实亡。
+ *            `infr_graph_backward`
+ * 在第一次反向趟调用它；按名字直接取反向体的消费者（parity 骨架、
+ *            测试）也调它。
+ * @since 0.3.0
+ */
+infr_status infr_kernel_register_grad(void);
+
+/**
  * @brief [en] Register the Cortex-M DSP tier rows this build actually contains.
  * @brief [zh] 注册本次构建真正包含的 Cortex-M DSP 档位行。
  * @return [en] INFR_OK when every row registered (including the empty case).
  * @return [zh] 全部登记成功时返回 INFR_OK（空集也算成功）。
- * @note [en] On a target without `__ARM_FEATURE_DSP` this registers nothing and returns
- *            INFR_OK: the tier is a capability of the build, not of the API, so a caller
- *            does not have to know which core it runs on before asking. `infr_kernel_find`
- *            then reports the absence, which is the fact a graph resolves against.
- * @note [zh] 目标不带 `__ARM_FEATURE_DSP` 时它什么都不登记并返回 INFR_OK：档位是构建的
- *            能力而不是 API 的能力，因此调用方不必先知道自己跑在哪个核上。缺席由
- *            `infr_kernel_find` 如实报出，那正是图层据以解析的事实。
+ * @note [en] On a target without `__ARM_FEATURE_DSP` this registers nothing and
+ * returns INFR_OK: the tier is a capability of the build, not of the API, so a
+ * caller does not have to know which core it runs on before asking.
+ * `infr_kernel_find` then reports the absence, which is the fact a graph
+ * resolves against.
+ * @note [zh] 目标不带 `__ARM_FEATURE_DSP` 时它什么都不登记并返回
+ * INFR_OK：档位是构建的 能力而不是 API
+ * 的能力，因此调用方不必先知道自己跑在哪个核上。缺席由 `infr_kernel_find`
+ * 如实报出，那正是图层据以解析的事实。
  * @since 0.1.0
  */
 infr_status infr_kernel_register_arm_m(void);
 
 /**
- * @brief [en] Register the AArch32/AArch64 NEON tier rows this build actually contains.
+ * @brief [en] Register the AArch32/AArch64 NEON tier rows this build actually
+ * contains.
  * @brief [zh] 注册本次构建真正包含的 AArch32/AArch64 NEON 档位行。
  * @return [en] INFR_OK when every row registered (including the empty case).
  * @return [zh] 全部登记成功时返回 INFR_OK（空集也算成功）。
- * @note [en] Same posture as the DSP tier: the tier is a capability of the build. AArch64 always
- *            advertises `__ARM_NEON`, AArch32 only when the selected FPU has it, so a build that
- *            cannot run the code cannot register the row either, and `infr_kernel_find` reports the
- *            absence instead of the caller guessing.
- * @note [zh] 与 DSP 档位同一姿态：档位是构建能力。AArch64 总是声称 `__ARM_NEON`，AArch32 只在所选
- *            FPU 带它时才是，因此跑不了这段代码的构建也登记不了这一行；缺席由 `infr_kernel_find`
- *            如实报出，而不是让调用方去猜。
- * @note [en] Unlike the integer tiers, an fp32 NEON row is **not** bit-identical to the reference:
- *            four lanes change the grouping of the partial sums. Judge it with a ULP/relative
- *            window, which is what the parity harness does for floating point.
- * @note [zh] 与整数档位不同，fp32 的 NEON 行**不是**逐位相同：四车道改变了部分和的合并顺序。判定要用
+ * @note [en] Same posture as the DSP tier: the tier is a capability of the
+ * build. AArch64 always advertises `__ARM_NEON`, AArch32 only when the selected
+ * FPU has it, so a build that cannot run the code cannot register the row
+ * either, and `infr_kernel_find` reports the absence instead of the caller
+ * guessing.
+ * @note [zh] 与 DSP 档位同一姿态：档位是构建能力。AArch64 总是声称
+ * `__ARM_NEON`，AArch32 只在所选 FPU
+ * 带它时才是，因此跑不了这段代码的构建也登记不了这一行；缺席由
+ * `infr_kernel_find` 如实报出，而不是让调用方去猜。
+ * @note [en] Unlike the integer tiers, an fp32 NEON row is **not**
+ * bit-identical to the reference: four lanes change the grouping of the partial
+ * sums. Judge it with a ULP/relative window, which is what the parity harness
+ * does for floating point.
+ * @note [zh] 与整数档位不同，fp32 的 NEON
+ * 行**不是**逐位相同：四车道改变了部分和的合并顺序。判定要用
  *            ULP/相对窗口——parity 骨架对浮点本来就是这么判的。
  * @since 0.1.0
  */
 infr_status infr_kernel_register_arm_neon(void);
 
 /**
- * @brief [en] Register the RISC-V Vector tier rows this build actually contains.
+ * @brief [en] Register the RISC-V Vector tier rows this build actually
+ * contains.
  * @brief [zh] 注册本次构建真正包含的 RISC-V Vector 档位行。
  * @return [en] INFR_OK when every row registered (including the empty case).
  * @return [zh] 全部登记成功时返回 INFR_OK（空集也算成功）。
- * @note [en] Same posture as the DSP and NEON tiers: the tier is a capability of the build.
- *            GCC defines `__riscv_vector` only for `-march=...v...`, so a build without the
- *            extension registers nothing and `infr_kernel_find` reports the absence.
- * @note [zh] 与 DSP、NEON 档位同一姿态：档位是构建能力。GCC 只在 `-march=...v...` 时定义
- *            `__riscv_vector`，没有该扩展的构建什么都不登记，缺席由 `infr_kernel_find`
- *            如实报出。
- * @note [en] As on NEON, the two fp32 reductions (dot product and sum) are **not**
- *            bit-identical to the reference: one running float became one partial sum per
- *            lane. The four elementwise kernels are. The parity harness draws that line.
- * @note [zh] 与 NEON 一样，两个 fp32 归约（点积与求和）**不是**逐位相同：一条流水 float 变成了
- *            每个车道一条部分和。四个逐元素内核则是。这条界线由 parity 骨架画出。
+ * @note [en] Same posture as the DSP and NEON tiers: the tier is a capability
+ * of the build. GCC defines `__riscv_vector` only for `-march=...v...`, so a
+ * build without the extension registers nothing and `infr_kernel_find` reports
+ * the absence.
+ * @note [zh] 与 DSP、NEON 档位同一姿态：档位是构建能力。GCC 只在
+ * `-march=...v...` 时定义
+ *            `__riscv_vector`，没有该扩展的构建什么都不登记，缺席由
+ * `infr_kernel_find` 如实报出。
+ * @note [en] As on NEON, the two fp32 reductions (dot product and sum) are
+ * **not** bit-identical to the reference: one running float became one partial
+ * sum per lane. The four elementwise kernels are. The parity harness draws that
+ * line.
+ * @note [zh] 与 NEON 一样，两个 fp32
+ * 归约（点积与求和）**不是**逐位相同：一条流水 float 变成了
+ *            每个车道一条部分和。四个逐元素内核则是。这条界线由 parity
+ * 骨架画出。
  * @since 0.1.0
  */
 infr_status infr_kernel_register_rvv(void);
@@ -616,33 +678,38 @@ infr_status infr_kernel_register_rvv(void);
  * @brief [zh] 注册本次构建真正包含的 x86（SSE2）档位行。
  * @return [en] INFR_OK when every row registered (including the empty case).
  * @return [zh] 全部登记成功时返回 INFR_OK（空集也算成功）。
- * @note [en] Same posture again, with one difference worth stating: SSE2 is baseline on x86-64 but
- *            not on 32-bit x86, so the guard is the compiler's answer and not an assumption about
- *            the machine the library happens to be built on.
- * @note [zh] 又是同一姿态，但有一点值得写清：SSE2 在 x86-64 上是基线、在 32 位 x86 上不是，因此
- *            守卫由编译器回答，而不是对本库恰好被构建于哪台机器作假设。
- * @note [en] This is the only vector tier a host test run can actually execute, which makes it the
- *            tier whose parity assertions run in `conan create` instead of in a probe elsewhere.
- * @note [zh] 这是宿主测试唯一能真正执行的向量档位，因此它的 parity 断言跑在 `conan create` 里，
- *            而不是跑在别处的探针上。
+ * @note [en] Same posture again, with one difference worth stating: SSE2 is
+ * baseline on x86-64 but not on 32-bit x86, so the guard is the compiler's
+ * answer and not an assumption about the machine the library happens to be
+ * built on.
+ * @note [zh] 又是同一姿态，但有一点值得写清：SSE2 在 x86-64 上是基线、在 32 位
+ * x86 上不是，因此 守卫由编译器回答，而不是对本库恰好被构建于哪台机器作假设。
+ * @note [en] This is the only vector tier a host test run can actually execute,
+ * which makes it the tier whose parity assertions run in `conan create` instead
+ * of in a probe elsewhere.
+ * @note [zh] 这是宿主测试唯一能真正执行的向量档位，因此它的 parity 断言跑在
+ * `conan create` 里， 而不是跑在别处的探针上。
  * @since 0.1.0
  */
 infr_status infr_kernel_register_x86(void);
 
 /**
- * @brief [en] Register the vendor rows; a no-op returning INFR_OK when no vendor library is on.
+ * @brief [en] Register the vendor rows; a no-op returning INFR_OK when no
+ * vendor library is on.
  * @brief [zh] 注册厂商行；没有启用任何厂商库时是返回 INFR_OK 的空操作。
- * @note [en] The tier exists in `infr_tier` whether or not a vendor library was configured, so the
- *            call is unconditional like the other five: the registry, not the caller, decides which
- *            rows exist.
- * @note [zh] 无论是否配置了厂商库，`infr_tier` 里都有这一档，所以这次调用与另外五次一样无条件
+ * @note [en] The tier exists in `infr_tier` whether or not a vendor library was
+ * configured, so the call is unconditional like the other five: the registry,
+ * not the caller, decides which rows exist.
+ * @note [zh] 无论是否配置了厂商库，`infr_tier`
+ * 里都有这一档，所以这次调用与另外五次一样无条件
  *            写出：哪些行存在由注册表决定，而不是由调用方。
  * @since 0.2.0
  */
 infr_status infr_kernel_register_vendor(void);
 
 /**
- * @brief [en] Stable, non-NULL name of a status code (safe in log format strings).
+ * @brief [en] Stable, non-NULL name of a status code (safe in log format
+ * strings).
  * @brief [zh] 状态码的稳定非空名称（可安全用于日志格式串）。
  * @param status [en] Status code.
  * @param status [zh] 状态码。

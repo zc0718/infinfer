@@ -1,0 +1,286 @@
+// Conan::ImportStart
+#include <infinfer/runtime/graph_exec.h>
+// Conan::ImportEnd
+
+#include "graph_internal.hpp"
+
+#include <cmath>
+
+/*!
+ * @ingroup group_runtime
+ * @file
+ * @brief [en] The training half of the graph object: the reverse pass over the
+ * node list and one SGD step. It is a translation unit of its own so that a
+ * consumer which only infers never links it -- and therefore never links a
+ * reverse body.
+ * @brief [zh] 图对象的训练那一半：沿节点表反向的一趟，以及一步
+ * SGD。它单独占一个编译单元，
+ *            为的是只做推理的消费者根本不链接它——也就根本不会链进任何反向体。
+ * @since 0.3.0
+ *
+ * @note [en] `infr_graph_backward` is the first thing in this library that
+ * needs the reverse rows, so it asks for them: `infr_kernel_init` registers the
+ * forward rows only, which is what makes the trimming claim true rather than
+ * nominal. The registration is idempotent and the registry is a static table,
+ * so doing it on every call costs one branch.
+ * @note [zh] `infr_graph_backward`
+ * 是本库第一个需要反向行的东西，所以由它来要：`infr_kernel_init`
+ *            只登记前向行——这正是让裁剪主张成立而非名义上的原因。登记是幂等的，注册表是静态表，
+ *            因此每次调用只多一个分支。
+ */
+
+namespace {
+
+using infr_detail::as_cfloats;
+using infr_detail::as_floats;
+using infr_detail::find_op;
+using infr_detail::op_row;
+using infr_detail::same_name;
+
+/**
+ * @brief [en] Register the reverse rows once, on the first reverse pass.
+ * @brief [zh] 在第一次反向趟时把反向行登记一次。
+ * @return [en] The first registration error, or `INFR_OK`.
+ * @return [zh] 首次登记的错误，或 `INFR_OK`。
+ * @since 0.3.0
+ */
+infr_status register_reverses_once(void) {
+    static infr_status cached = INFR_ERR_NOT_IMPLEMENTED;
+    if (cached == INFR_ERR_NOT_IMPLEMENTED) {
+        cached = infr_kernel_register_grad();
+    }
+    return cached;
+}
+
+} // namespace
+
+/**
+ * @brief [en] Propagate `grad[last]` backwards through the nodes and leave it
+ * in `grad[first]`.
+ * @brief [zh] 把 `grad[last]` 沿节点表反向传播，最终留在 `grad[first]` 上。
+ * @since 0.3.0
+ */
+infr_status infr_graph_backward(infr_graph* graph) {
+    if (graph == nullptr || graph->slots == nullptr || graph->nodes == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (graph->mode == INFR_GRAPH_EVAL) {
+        /* No gradient buffers were allocated, so there is nothing to write into.
+     * Returning `INFR_ERR_UNSUPPORTED` says "this graph was not built for it",
+     * which is more useful than a null-pointer surprise two calls later.
+     *
+     * 没有分配梯度缓冲，也就没有东西可写。返回 `INFR_ERR_UNSUPPORTED`
+     * 说的是"这张图不是为它 建的"，比两次调用之后才空指针更有用。 */
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (graph->scratch == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const infr_status registered = register_reverses_once();
+    if (registered != INFR_OK) {
+        return registered;
+    }
+    /* Zero first, then accumulate. A slot read by two nodes, or twice by one
+   * node, receives the sum of its partials -- and "the sum" is the entire
+   * difference between a graph and a list of independent operator tests.
+   * Zeroing here (rather than asking the caller) keeps the pass idempotent: two
+   * calls in a row give the same gradient.
+   *
+   * 先清零再累加。被两个节点读、或被同一个节点读两次的槽，收到的是偏导之和——而"和"正是"一张图"
+   * 与"一串互不相干的算子测试"的全部差别。在这里清零（而不是要求调用方）让这一趟幂等：连着跑两次
+   * 得到同一个梯度。 */
+    const uint32_t seed_slot = graph->nodes[graph->node_count - 1U].outputs[0];
+    for (uint32_t s = 0U; s < graph->slot_count; ++s) {
+        if (s == seed_slot) {
+            /* The seed is the one gradient the caller writes, and it is where the
+       * pass starts: zeroing it would erase the whole reason for the call.
+       *
+       * 种子是调用方唯一写入的那块梯度，也是这一趟的起点：把它清零等于把这次调用的理由擦掉。
+       */
+            continue;
+        }
+        float* g = as_floats(graph->grad[s]);
+        for (uint32_t i = 0U; i < graph->slots[s].elem_count; ++i) {
+            g[i] = 0.0F;
+        }
+    }
+    float* scratch = as_floats(graph->scratch);
+
+    for (uint32_t remaining = graph->node_count; remaining > 0U; --remaining) {
+        const infr_graph_node& node = graph->nodes[remaining - 1U];
+        const op_row* row = find_op(node.op);
+        if (row == nullptr) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        const uint32_t out = node.outputs[0];
+        const infr_graph_slot& ys = graph->slots[out];
+        const float* dy = as_cfloats(graph->grad[out]);
+
+        /* `sum` and `fc` need the shapes the kernel contract does not carry, so
+     * this file computes them. Every other op either has a registered reverse
+     * body or (add/shift) a partial of 1.
+     *
+     * `sum` 与 `fc`
+     * 需要内核契约不携带的形状，所以由本文件计算。其余算子要么有已注册的反向体，
+     * 要么（add/shift）偏导恒为 1。 */
+        if (same_name(node.op, "sum")) {
+            float* g = as_floats(graph->grad[node.inputs[0]]);
+            const float seed = dy[0];
+            for (uint32_t i = 0U; i < graph->slots[node.inputs[0]].elem_count; ++i) {
+                g[i] += seed;
+            }
+            continue;
+        }
+        if (same_name(node.op, "fc")) {
+            const uint32_t in_x = node.inputs[0];
+            const uint32_t in_w = node.inputs[1];
+            const infr_graph_slot& xs = graph->slots[in_x];
+            const infr_graph_slot& ws = graph->slots[in_w];
+            const float* x = as_cfloats(graph->data[in_x]);
+            const float* w = as_cfloats(graph->data[in_w]);
+            float* gx = as_floats(graph->grad[in_x]);
+            float* gw = as_floats(graph->grad[in_w]);
+            /* dX = dY * W   (contract over N) and   dW = dY^T * X   (contract over
+       * M). The same summation order as the forward, element by element: a
+       * reverse that reassociated would be a second definition of the same dot
+       * product.
+       *
+       * dX = dY * W（对 N 收缩）、dW = dY^T * X（对 M
+       * 收缩）。求和顺序与前向一致、逐个元素：
+       * 重新结合过的反向等于给同一个点积写了第二份定义。 */
+            for (uint32_t r = 0U; r < xs.rows; ++r) {
+                for (uint32_t k = 0U; k < xs.cols; ++k) {
+                    float acc = 0.0F;
+                    for (uint32_t c = 0U; c < ws.rows; ++c) {
+                        acc += dy[r * ys.cols + c] * w[c * ws.cols + k];
+                    }
+                    gx[r * xs.cols + k] += acc;
+                }
+            }
+            for (uint32_t c = 0U; c < ws.rows; ++c) {
+                for (uint32_t k = 0U; k < ws.cols; ++k) {
+                    float acc = 0.0F;
+                    for (uint32_t r = 0U; r < xs.rows; ++r) {
+                        acc += dy[r * ys.cols + c] * x[r * xs.cols + k];
+                    }
+                    gw[c * ws.cols + k] += acc;
+                }
+            }
+            continue;
+        }
+
+        if (same_name(node.op, "scale")) {
+            /* d(x) = dy * factor and d(factor) = sum(dy * x): the factor is one
+       * scalar, so its gradient is a dot product. Riding the generic path here
+       * would multiply by the first element of `dy` instead of by the factor --
+       * plausible numbers, wrong derivative.
+       *
+       * d(x) = dy * factor、d(factor) = sum(dy *
+       * x)：因子只有一个标量，所以它的梯度是一个点积。 走通用路径会拿 `dy`
+       * 的第一个元素当因子——数字看起来合理，导数是错的。 */
+            const uint32_t in0 = node.inputs[0];
+            const uint32_t in1 = node.inputs[1];
+            const float factor = as_cfloats(graph->data[in1])[0];
+            const float* x = as_cfloats(graph->data[in0]);
+            float* g0 = as_floats(graph->grad[in0]);
+            float acc = 0.0F;
+            for (uint32_t i = 0U; i < graph->slots[in0].elem_count; ++i) {
+                g0[i] += dy[i] * factor;
+                acc += dy[i] * x[i];
+            }
+            as_floats(graph->grad[in1])[0] += acc;
+            continue;
+        }
+
+        /* `add` and `shift` hand `dy` to each input unchanged: the partial of
+     * either operand is 1. For `shift` the second input is a scalar, so its
+     * gradient is the sum of `dy`.
+     *
+     * `add` 与 `shift` 把 `dy` 原样给每个输入：任一操作数的偏导都是 1。`shift`
+     * 的第二个输入是 标量，所以它的梯度是 `dy` 之和。 */
+        if (same_name(node.op, "add") || same_name(node.op, "shift")) {
+            const uint32_t n0 = node.inputs[0];
+            float* g0 = as_floats(graph->grad[n0]);
+            for (uint32_t i = 0U; i < graph->slots[n0].elem_count; ++i) {
+                g0[i] += dy[i];
+            }
+            if (same_name(node.op, "shift")) {
+                float total = 0.0F;
+                for (uint32_t i = 0U; i < graph->slots[n0].elem_count; ++i) {
+                    total += dy[i];
+                }
+                as_floats(graph->grad[node.inputs[1]])[0] += total;
+            }
+            continue;
+        }
+
+        /* Everything else goes through a registered reverse body, into the scratch,
+     * then accumulates.
+     *
+     * 其余一律走已注册的反向体：先写进临时区，再累加。 */
+        const infr_kernel_desc* body = infr_kernel_find_best(row->grad_op, INFR_DTYPE_F32, INFR_QUANT_NONE);
+        if (body == nullptr) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        if (same_name(node.op, "mul")) {
+            /* The product's two partials: d(u) = dy * v and d(v) = dy * u. Both
+       * operands may be the same slot, in which case the accumulations above
+       * add up -- which is exactly the derivative of a square.
+       *
+       * 乘积的两个偏导：d(u) = dy * v、d(v) = dy *
+       * u。两个操作数可以是同一个槽，那时上面两次 累加相加——那正是平方的导数。
+       */
+            for (uint32_t side = 0U; side < 2U; ++side) {
+                const uint32_t other = node.inputs[1U - side];
+                const uint32_t mine = node.inputs[side];
+                const void* inputs[2] = {graph->data[other], graph->grad[out]};
+                void* outputs[1] = {graph->scratch};
+                const infr_status status = body->fn(inputs, outputs, graph->slots[mine].elem_count, nullptr);
+                if (status != INFR_OK) {
+                    return status;
+                }
+                float* g = as_floats(graph->grad[mine]);
+                for (uint32_t i = 0U; i < graph->slots[mine].elem_count; ++i) {
+                    g[i] += scratch[i];
+                }
+            }
+            continue;
+        }
+        const void* inputs[2] = {row->reads_output ? graph->data[out] : graph->data[node.inputs[0]], graph->grad[out]};
+        void* outputs[1] = {graph->scratch};
+        const infr_status status = body->fn(inputs, outputs, graph->slots[node.inputs[0]].elem_count, nullptr);
+        if (status != INFR_OK) {
+            return status;
+        }
+        float* g = as_floats(graph->grad[node.inputs[0]]);
+        for (uint32_t i = 0U; i < graph->slots[node.inputs[0]].elem_count; ++i) {
+            g[i] += scratch[i];
+        }
+    }
+    return INFR_OK;
+}
+
+/**
+ * @brief [en] One SGD step over the parameter slots.
+ * @brief [zh] 对参数槽走一步 SGD。
+ * @since 0.3.0
+ */
+infr_status infr_graph_step(infr_graph* graph, float learning_rate) {
+    if (graph == nullptr || !(learning_rate > 0.0F) || std::isinf(learning_rate)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (graph->mode == INFR_GRAPH_EVAL) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    for (uint32_t s = 0U; s < graph->slot_count; ++s) {
+        if (graph->slots[s].is_parameter == 0U) {
+            continue;
+        }
+        float* p = as_floats(graph->data[s]);
+        const float* g = as_cfloats(graph->grad[s]);
+        for (uint32_t i = 0U; i < graph->slots[s].elem_count; ++i) {
+            p[i] -= learning_rate * g[i];
+        }
+    }
+    return INFR_OK;
+}

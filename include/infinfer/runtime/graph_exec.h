@@ -35,13 +35,23 @@ extern "C" {
  *            the retain leg, which is what lets a reverse body read a forward value later.
  * @note [zh] 模式在这里改变的是**内存模型**，不是一个标志位：`EVAL` 的非参数槽全部取自复用腿，并
  *            拒绝 `backward`；`GRAD` 取自保留腿——那才是反向体稍后能读到前向值的原因。
- * @note [en] Scope of this version, stated so it fails loudly: nodes must be **single-output**
- *            elementwise operations whose input and output have the same element count, and the node
- *            list must already be in execution order. A node whose reverse is not a registered
- *            `<op>_grad` body is refused at `backward` time rather than skipped.
- * @note [zh] 本版本的范围（写清楚以便大声失败）：节点必须是**单输出**的逐元素算子，且输入与输出
- *            元素数相同；节点表必须已经按执行顺序排列。反向体不是已注册的 `<op>_grad` 的节点，在
- *            `backward` 时被拒绝，而不是被跳过。
+ * @note [en] Node kinds, by name: an **elementwise** op (the registry's `relu`/`exp`/`sigmoid`/
+ *            `tanh`/`rsqrt`/`copy`/`add`/`mul`/`shift`/`scale`) has one or two inputs and writes one
+ *            output; `fc` is one dot product per call, so the graph loops over rows and needs the
+ *            slot extents; `sum` reduces its input to one element. Everything else is refused, and
+ *            so is a node whose reverse has no registered body -- refused rather than skipped,
+ *            because a skipped node is a gradient that stops propagating.
+ * @note [zh] 节点种类按名字分：**逐元素**算子（注册表里的 `relu`/`exp`/`sigmoid`/`tanh`/`rsqrt`/
+ *            `copy`/`add`/`mul`/`shift`/`scale`）一到两个输入、一个输出；`fc` 每次调用一个点积，
+ *            所以图自己按行循环、需要槽的行列数；`sum` 把输入归约成一个元素。其它一律拒绝，反向体
+ *            没有注册的节点也拒绝而不是跳过——被跳过的节点等于梯度停止传播。
+ * @note [en] Why `fc` and `sum` reverse inside this file rather than in a kernel: the kernel contract
+ *            has no shape, and both reverses need one -- `fc` needs `(M, N, K)` to place each partial,
+ *            `sum` needs the input's extent to broadcast into it. The claim that they are correct is
+ *            not this comment: it is the finite-difference case that reads `grad[first]`.
+ * @note [zh] 为什么 `fc` 与 `sum` 的反向写在本文件里、而不是一个内核里：内核契约里没有形状，而这两个
+ *            反向都需要——`fc` 要 `(M, N, K)` 才知道每个偏导落在哪，`sum` 要知道输入多大才能广播进去。
+ *            它们正确的依据不是这段注释，而是读 `grad[first]` 的那个有限差分用例。
  * @since 0.3.0
  */
 
@@ -106,6 +116,16 @@ typedef struct infr_graph_slot {
      * @brief [zh] 该槽缓冲的元素数（本版本为 float）。
      */
     uint32_t elem_count;
+    /**
+     * @brief [en] Rows, for a slot a matmul reads or writes; 0 means "1-D".
+     * @brief [zh] 行数，仅对矩阵乘读写到的槽有意义；0 表示"一维"。
+     */
+    uint32_t rows;
+    /**
+     * @brief [en] Columns; 0 means "1-D".
+     * @brief [zh] 列数；0 表示"一维"。
+     */
+    uint32_t cols;
     /**
      * @brief [en] Nonzero when the slot holds a parameter.
      * @brief [zh] 非零表示该槽保存参数。
@@ -207,6 +227,16 @@ typedef struct infr_graph {
      * @brief [zh] 持久腿（图有参数时）。
      */
     infr_state_region *state;
+    /**
+     * @brief [en] One scratch buffer as wide as the widest slot; null in `EVAL`.
+     * @brief [zh] 一块与最宽槽等宽的临时缓冲；`EVAL` 下为空。
+     */
+    void *scratch;
+    /**
+     * @brief [en] Element count of `scratch`.
+     * @brief [zh] `scratch` 的元素数。
+     */
+    uint32_t scratch_count;
 } infr_graph;
 
 /**
@@ -286,6 +316,26 @@ void *infr_graph_grad_data(const infr_graph *graph, uint32_t slot);
 infr_status infr_graph_forward(infr_graph *graph);
 
 /**
+ * @brief [en] One SGD step over the parameter slots: `p -= learning_rate * grad[p]`.
+ * @brief [zh] 对参数槽走一步 SGD：`p -= learning_rate * grad[p]`。
+ * @param graph [en] Graph whose parameters to update; must not be null.
+ * @param graph [zh] 要更新其参数的图；不得为空。
+ * @param learning_rate [en] Step size; must be finite and positive.
+ * @param learning_rate [zh] 步长；必须是有限正数。
+ * @return [en] `INFR_OK`; `INFR_ERR_UNSUPPORTED` in `EVAL` (no gradients exist);
+ *         `INFR_ERR_INVALID_ARGUMENT` for a null graph or a non-positive/non-finite rate.
+ * @return [zh] `INFR_OK`；`EVAL` 下 `INFR_ERR_UNSUPPORTED`（没有梯度）；图为空或步长非正、非有限时
+ *         `INFR_ERR_INVALID_ARGUMENT`。
+ * @note [en] Only parameter slots move. A graph with no parameters is not an error -- it is a graph
+ *            with nothing to learn, and saying so with `INFR_OK` would hide a caller that forgot to
+ *            mark them.
+ * @note [zh] 只有参数槽会被更新。没有参数的图不是错误——它只是没有任何可学的东西；用 `INFR_OK`
+ *            蒙过去会掩盖"调用方忘了标记参数"这件事。
+ * @since 0.3.0
+ */
+infr_status infr_graph_step(infr_graph *graph, float learning_rate);
+
+/**
  * @brief [en] Propagate `grad[last]` backwards through the nodes and leave it in `grad[first]`.
  * @brief [zh] 把 `grad[last]` 沿节点表反向传播，最终留在 `grad[first]` 上。
  * @param graph [en] Graph to differentiate; must not be null.
@@ -299,6 +349,12 @@ infr_status infr_graph_forward(infr_graph *graph);
  *            chain has one input by construction, so those two slots are the only boundary.
  * @note [zh] 调用方在调用前写入 `grad[last]`，调用后读 `grad[first]`：本版本的链只有一个输入，
  *            所以那两个槽就是全部的边界。
+ * @note [en] Every gradient is **zeroed first**, then contributions accumulate -- except the seed
+ *            slot, which is what the caller wrote and what the pass starts from. A slot read by two
+ *            nodes receives the sum of its partials, which is the whole difference between "a graph"
+ *            and "a chain of independent operator tests".
+ * @note [zh] 所有梯度**先清零**再累加——**种子槽除外**：那是调用方写的、也是这一趟的起点。被两个
+ *            节点读的槽收到的是偏导之和，这正是"一张图"与"一串互不相干的算子测试"的全部差别。
  * @since 0.3.0
  */
 infr_status infr_graph_backward(infr_graph *graph);
