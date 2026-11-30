@@ -282,6 +282,34 @@
         "emulator": "Renode 1.17.1 portable; the platform descriptions are three-line overlays over the boards Renode ships, so no vendor bytes are vendored here"
       },
       "why_it_was_missing": "the KAT track only had generic machine models, so 'the artifact runs on a board somebody can buy' had no evidence at all; the vendor-board models cost nothing to add because the driver already reports its verdict through semihosting, which Renode services once a platform registers the handler"
+    },
+    {
+      "id": "trace-data-independence",
+      "claim": "the executed control flow of every reference fp32 operator is settled by measurement: on the shipped no-FPU Cortex-M4 ABI all eleven operators take a data-dependent path, and the seven adversarial input sets produce seven distinct block sequences per operator -- so no per-input guarantee may be attached to an fp32 operator on such a part",
+      "level": 3,
+      "gate": "kat-trace",
+      "local_only": true,
+      "board": [
+        "QEMU mps2-an386 (Cortex-M4, soft float, no FPU)"
+      ],
+      "instrument": "kat-trace",
+      "commit": "ec15c34",
+      "host": "zc Linux, QEMU 8.x from the house toolchain set",
+      "date": "2026-11-30",
+      "measured": {
+        "relu": "17042 blocks on positives, 20969 once negatives and exact zero appear",
+        "add_mul_scale_shift_sum": "8.8k blocks, five or six distinct counts across the seven sets",
+        "max": "16786 vs 20691, two soft-float compares per element",
+        "exp_sigmoid_tanh_rsqrt": "the widest spread; exp alone 262586 vs 203097",
+        "sequences": "for all eleven operators the seven sets give seven distinct block sequences, so the counts understate the difference"
+      },
+      "mechanism": "disassembly of the reference bodies: relu calls __aeabi_fcmpgt, add calls __addsf3, mul calls __aeabi_fmul, exp calls expf. On a part without an FPU every float operation is a library call and every one of those libraries branches -- the dependence lives in the ABI, not in the loops",
+      "why_it_is_negative": "the page this claim answers asked for 'the same operator, N adversarial inputs, the same number of trace steps'. The measurement says that goal is unreachable for fp32 on a no-FPU part; reporting it as reached would have required shrinking the corpus to inputs that do not reach the branches",
+      "not_claimed": "no bound on how long anything runs, and no statement that any operator behaves identically on any input. A constant trace would not have been a bound either; it only says a bound is possible",
+      "reproduce": "python3 .github/project/qa/kat/run_trace.py --float soft  (one image per operator and input set, QEMU -d exec, block count plus sequence hash)",
+      "toolchain": {
+        "arm": "arm-toolchain/11.3.rel1 soft-float multilib (thumb/v7e-m/nofp)"
+      }
     }
   ],
   "levels": {

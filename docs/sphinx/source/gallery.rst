@@ -232,3 +232,23 @@ _vendor-board-boot
      - throughput or timing of any kind. Renode is not cycle accurate; this claim is about booting a named board, not about how fast it runs (plan P4.2b, ladder L5)
    * - reproduce
      - ``python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-stm32f407 renode-m3-cc2538 renode-m7-stm32f767 renode-m33-stm32wba52 renode-rv64-virt-v --no-variants  (needs the house toolchains and Renode: RENODE_BIN or a portable release under ~/.cache/renode -- see toolchains.json:heavy_checks)``
+
+_trace-data-independence
+------------------------
+
+**Claim.** the executed control flow of every reference fp32 operator is settled by measurement: on the shipped no-FPU Cortex-M4 ABI all eleven operators take a data-dependent path, and the seven adversarial input sets produce seven distinct block sequences per operator -- so no per-input guarantee may be attached to an fp32 operator on such a part
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``kat-trace``
+   * - evidence
+     - commit ``ec15c34``, recorded 2026-11-30 on zc Linux, QEMU 8.x from the house toolchain set
+   * - scope
+     - local only: the reproduce line needs toolchains a clean clone does not have
+   * - not claimed
+     - no bound on how long anything runs, and no statement that any operator behaves identically on any input. A constant trace would not have been a bound either; it only says a bound is possible
+   * - reproduce
+     - ``python3 .github/project/qa/kat/run_trace.py --float soft  (one image per operator and input set, QEMU -d exec, block count plus sequence hash)``

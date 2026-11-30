@@ -57,6 +57,7 @@ For detailed settings in project-level meta, conan recipe, or cmake file, see:
    Gallery of claims <gallery>
    On-device adaptation <guides/on-device-adaptation>
    On-board acceptance <guides/on-board-acceptance>
+   Execution determinism <guides/execution-determinism>
    Performance (measured) <performance>
    Scope and boundaries <scope>
    :numbered:
