@@ -27,6 +27,10 @@
 #if defined(KAT_CHAIN_K6)
 #include "kat_chain_k6.h"
 #endif
+
+#if defined(KAT_CHAIN_K7)
+#include "kat_chain_k7.h"
+#endif
 #if !defined(KAT_EMIT) && !defined(KAT_CHAIN_K3)
 #if defined(KAT_CHAIN_K2M)
 #include "generated/kat_k2m_image.h"
@@ -85,6 +89,15 @@
 #define KAT_SELFCOMPARING 1
 typedef kat_k6_result kat_result;
 #define kat_run kat_k6_run
+#elif defined(KAT_CHAIN_K7)
+/* k7 owns its expectation the same way k5 does: the fixture's independent float32 reference is
+ * compiled into the image, so the driver has nothing to bake and nothing to compare.
+ *
+ * k7 与 k5 一样自己持有期望：夹具那份独立的 float32 参考被编进镜像，所以驱动没有东西要烘焙、
+ * 也没有东西要比。 */
+#define KAT_SELFCOMPARING 1
+typedef kat_k7_result kat_result;
+#define kat_run kat_k7_run
 #elif defined(KAT_CHAIN_K5)
 /* k5, like k3, owns its expectations: five generated fixtures compared on this target, so there
  * is no single expectation to bake. The verdict is the counters, and `mismatched` carries the
@@ -151,7 +164,8 @@ typedef kat_k0_result kat_result;
  * 带向量档的构建上（x86-64、aarch64、armv7hf+neon-vfpv4、rv64gcv），策略会在第一次
  * 调算子时变成那一档。发射器与校验器必须一致，否则 golden 在一个档下发射、在另一个档
  * 下比较——每条链末尾的 memcmp 会为了与图无关的理由变红。 */
-#if defined(KAT_CHAIN_K2) || defined(KAT_CHAIN_K2M) || defined(KAT_CHAIN_K2I8) || defined(KAT_CHAIN_K4)
+#if defined(KAT_CHAIN_K2) || defined(KAT_CHAIN_K2M) || defined(KAT_CHAIN_K2I8) || defined(KAT_CHAIN_K4) || \
+    defined(KAT_CHAIN_K7)
 static int kat_pin_reference_tier(void) { return infr_kernel_set_tier(INFR_TIER_SCALAR) == INFR_OK ? 0 : 1; }
 #else
 /* `k0`/`k1`/`k3` look their kernels up by name and never reach a composed

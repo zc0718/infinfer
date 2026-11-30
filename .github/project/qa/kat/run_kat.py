@@ -81,7 +81,7 @@ KERNEL_SOURCES = [
 # The L2 operators live in C++17 (`src/runtime`). A chain that calls them has to be
 # linked by the C++ driver even though every source file it *writes* is C.
 CPP_SOURCES = sorted((ROOT / "src/runtime").glob("*.cpp"))
-CHAINS_NEEDING_CPP = {"k2", "k2m", "k2i8", "k4", "k5", "k6"}
+CHAINS_NEEDING_CPP = {"k2", "k2m", "k2i8", "k4", "k5", "k6", "k7"}
 CHAIN_SOURCES = {
     "k0": [HERE / "kat_chain.c"],
     "k1": [HERE / "kat_chain_k1.c"],
@@ -116,6 +116,15 @@ CHAIN_SOURCES = {
     # 第一条 **v4** 链：一个变长节点读七个槽、写两个，于是目标端还证明了 RNN 单元需要的那种记录
     # 形状。自比对，期望值就是 ONNX Runtime 自己的输出——见 `emit_lstm_fixture.py`。
     "k6": [HERE / "kat_chain_k6.c", HERE / "blob_graph.c"],
+    # The training chain: a 4->6->6->2 MLP takes one SGD step and then forty, against the
+    # fixture's independent float32 reference. It is the only chain that links the training
+    # translation unit, and the only one whose expectation is a *derived* sequence rather than
+    # one forward pass -- which is why it also asserts a decreasing loss.
+    #
+    # 训练链：4→6→6→2 的 MLP 走一步 SGD 再走四十步，对齐夹具那份独立的 float32 参考。它是唯一
+    # 链接训练编译单元的链，也是唯一期望值是一条**推导序列**而不只是一次前向的链——这也是它同时
+    # 断言损失下降的原因。
+    "k7": [HERE / "kat_chain_k7.c"],
 }
 CHAIN_FLAGS = {
     "k0": [],
@@ -132,6 +141,7 @@ CHAIN_FLAGS = {
     # `KAT_BLOB_WITH_LSTM` 才是把读取器的 LSTM 分支编进来的开关：带着它 k2 的 MobileNet 镜像会
     # 超出 AN505 的 32 KiB 窗口 524 字节，而 32 KiB 是那块板子的事实。
     "k6": ["-DKAT_CHAIN_K6", "-DKAT_BLOB_WITH_LSTM"],
+    "k7": ["-DKAT_CHAIN_K7"],
 }
 CHAIN_IDS = {
     "k0": "k0_actquant",
@@ -143,6 +153,7 @@ CHAIN_IDS = {
     "k4": "k4_slice",
     "k5": "k5_composed",
     "k6": "k6_lstm",
+    "k7": "k7_adapt",
 }
 # The MobileNet chain runs on the two FPU MCUs only. The claim it carries is a memory row
 # (flash / RAM / peak arena) on a Cortex-M with an FPU; adding the soft-float M3 and the
@@ -579,6 +590,18 @@ def emit_k6_headers():
     (GENERATED / "kat_k6_fixtures.h").write_text("\n".join(lines))
 
 
+def emit_k7_headers():
+    """The training fixture's numbers as C arrays: the same bytes the host test reads.
+
+    The generator compares nothing here -- it *is* the reference -- so this step only transcribes
+    the committed fixture, and `--check` in the same script is what keeps the two in step.
+
+    训练夹具的数字写成 C 数组：与宿主测试读的是同一批字节。生成器在这里不做比较——它**就是**参考
+    ——所以这一步只转写已入库的夹具，而同一个脚本的 `--check` 才是让两边保持一致的东西。
+    """
+    run([sys.executable, PREP / "emit_k7_fixture.py", "--emit-header", GENERATED / "kat_k7_data.h"])
+
+
 def emit_fixture_headers(chain):
     """Every fixture-derived header a chain needs, from one place."""
     if chain == "k2":
@@ -593,6 +616,8 @@ def emit_fixture_headers(chain):
         emit_k6_headers()
     elif chain == "k2m":
         emit_k2m_blob_header()
+    elif chain == "k7":
+        emit_k7_headers()
 
 
 def emit_k2i8_headers():
@@ -909,7 +934,7 @@ def run_k3(boards, cc, use_variants=True):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--chain", choices=["k0", "k1", "k2", "k2m", "k2i8", "k3", "k4", "k5", "k6", "both", "all"],
+    ap.add_argument("--chain", choices=["k0", "k1", "k2", "k2m", "k2i8", "k3", "k4", "k5", "k6", "k7", "both", "all"],
                     default="both")
     ap.add_argument("--cc", default=os.environ.get("CC", "cc"))
     ap.add_argument("--boards", nargs="*", default=None,
@@ -930,7 +955,7 @@ def main():
     # 而 `k4` 会重复这件事。这里写全而不是从 CHAIN_SOURCES 派生，是因为 `both` 是两条 scalar 链的
     # 历史别名。
     chains = {"both": ["k0", "k1"],
-              "all": ["k0", "k1", "k2", "k2i8", "k2m", "k3", "k4", "k5", "k6"]}.get(args.chain, [args.chain])
+              "all": ["k0", "k1", "k2", "k2i8", "k2m", "k3", "k4", "k5", "k6", "k7"]}.get(args.chain, [args.chain])
     boards = args.boards or sorted(p.stem for p in BOARDS.glob("*.json"))
 
     all_failures = {}

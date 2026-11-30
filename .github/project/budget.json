@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "note": "Every RAM figure an integrator has to plan with, per (model, mode). A row is only here if something in this tree measures it: `evidence` names the test or chain, and B2 refuses an evidence name that does not exist. Figures are in bytes and cover the two legs the library allocates from -- nothing here is a guess about a linker script or a stack.",
+  "rows": [
+    {
+      "id": "mlp3-adapt",
+      "mode": "train",
+      "parameters": 72,
+      "persist_bytes": 288,
+      "retain_bytes": 752,
+      "activation_bytes": 160,
+      "gradient_bytes": 448,
+      "scratch_bytes": 144,
+      "workspace_bytes": 0,
+      "evidence": [
+        "AdaptKat/OneStepMatchesTheIndependentReferenceBitForBit",
+        "k7_adapt"
+      ],
+      "note": "4->6->6->2 through `infr_graph_step`. Gradients live in the retain leg even for parameters (a gradient is rewritten every pass, so it does not persist), which is why the retain figure is not just activations x2."
+    },
+    {
+      "id": "mlp3-adapt",
+      "mode": "eval",
+      "parameters": 72,
+      "persist_bytes": 288,
+      "retain_bytes": 0,
+      "activation_bytes": 160,
+      "gradient_bytes": 0,
+      "scratch_bytes": 0,
+      "workspace_bytes": 160,
+      "evidence": [
+        "AdaptKat/EvalModeNeedsAWorkspaceInsteadOfGradients"
+      ],
+      "note": "The same model with the graph built for inference: the parameters still persist, the activations move to the reusable leg, and no gradient buffer exists -- 448 + 144 B of the training figure disappear with the reverse pass."
+    }
+  ]
+}

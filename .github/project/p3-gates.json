@@ -40,9 +40,9 @@
     {
       "id": "budget",
       "from": "plan",
-      "status": "deferred",
-      "why": "no RAM budget table exists (PLAN P4.4); the only memory evidence today is the workspace-bounds contract tests",
-      "trigger": "when the per-target memory table lands, the gate reconciles it with the arena sizes the tests use"
+      "status": "covered",
+      "by": "budget_gate.py:B1",
+      "what": "the RAM budget table (`budget.json`) held to what the tree actually measures: B1 shape, B2 every evidence name resolves to a test or a KAT chain and the k7 fixture's manifest agrees byte for byte, B3 persist == 4 x parameters and a training row splitting exactly into activation + gradient + scratch while an inference row retains nothing, B4 each model carrying one train and one eval row that agree on parameters and activations"
     },
     {
       "id": "build",

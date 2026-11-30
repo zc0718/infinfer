@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "k7_adapt",
+  "note": "one SGD step and a 40-step run of a 4->6->6->2 MLP; the expectation is `emit_k7_fixture.py`'s own float32 reference, never a host run of the library",
+  "shapes": {
+    "w1": [
+      6,
+      4
+    ],
+    "w2": [
+      6,
+      6
+    ],
+    "w3": [
+      2,
+      6
+    ],
+    "x": [
+      4
+    ],
+    "t": [
+      2
+    ]
+  },
+  "learning_rate": 0.05,
+  "steps": 40,
+  "bytes": {
+    "persist": 288,
+    "retain": 752
+  },
+  "expect_layout": [
+    "loss0",
+    "loss1",
+    "loss40",
+    "weights_after_step1[72]"
+  ]
+}
