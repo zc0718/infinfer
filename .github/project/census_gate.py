@@ -58,6 +58,16 @@ anything -- which is why PLAN P1.2 makes the two files mutually accountable:
      reason, R13c an importer target that the frozen blob tables do not have.
      The importer's tables are hand-written, so "what it accepts is what the
      matrix declares" is an assumption until something checks it.
+  R14 `grad` is a claim on the composed surface too (gaps G-169): a composed row
+     declares `todo` / `done` / `no-grad` under exactly R9's consequences. The
+     column existed on `kernels` only, so eleven operators -- `conv2d`, `lstm`,
+     `softmax`, every one a place where a gradient would be claimed first -- were
+     outside INV-9's reach: "every kernel that does not provide a gradient is
+     marked `no-grad` in the matrix" was true and said nothing about them. The
+     difference is not cosmetic. A composed operator's derivative is not implied
+     by its parts (max-pool's backward needs an index the forward does not emit),
+     so leaving the cell empty reads as "no decision" while the operator surface
+     is half the library.
 
 **What this gate cannot know yet.** It checks that the named test is *written*, not that it is
 *green* or that it really compares the tier against the reference -- that is what running the
@@ -93,7 +103,8 @@ TIERS = ("scalar", "autovec", "x86", "arm_neon", "arm_m", "rvv", "vendor")
 STATUSES = ("todo", "done", "na")
 GRADS = ("todo", "done", "no-grad")
 KERNEL_FIELDS = ("tflite", "onnx", "dtype_quant", "tiers", "grad")
-COMPOSED_FIELDS = ("tflite", "onnx", "uses", "kat")
+# `grad` is on this list for the same reason it is on the kernel one -- see R14.
+COMPOSED_FIELDS = ("tflite", "onnx", "uses", "kat", "grad")
 
 
 def load_yaml(path):
@@ -162,6 +173,7 @@ def check_composed(composed, kernel_names, claims, problems):
                     problems.append(f"matrix: composed '{name}' uses '{used}', which is not a kernel in this file")
         if not str(entry["kat"]).strip():
             problems.append(f"matrix: composed '{name}' kat must be 'pending' or the KAT that judges it")
+        check_grad(name, entry, problems, section="composed")
         collect_onnx_claims(name, entry, claims, problems, "composed")
 
 
@@ -213,8 +225,8 @@ def resolve_tier(kernel, tier, spec, legal_pairs, problems):
     return resolved if len(resolved) == len(declared) else None
 
 
-def check_grad(name, entry, problems):
-    """R9: `grad` is a claim, so it has to cost something.
+def check_grad(name, entry, problems, section="kernel"):
+    """R9/R14: `grad` is a claim, so it has to cost something.
 
     The field existed from the start and only R2 looked at it -- a token from a closed set. A
     token is not a decision, and the two ways this field can lie are opposite:
@@ -228,24 +240,29 @@ def check_grad(name, entry, problems):
           gradient kernel (PLAN P6) meets the rule before it can be claimed, not after.
       R9c the reverse -- naming gradient tests on a row that does not claim `done` -- is red too,
           because a test listed for an unfinished claim is decoration, not evidence.
+
+    R14 applies the same three consequences to a composed row, so `section` is the only thing
+    that changes; the wording still names the row so the message says which surface is wrong.
     """
     grad = entry.get("grad")
     why = entry.get("grad_why")
     tests = entry.get("grad_tests")
     if "grad_why" in entry and not (isinstance(why, str) and why.strip()):
-        problems.append(f"matrix: kernel '{name}' has a blank grad_why")
+        problems.append(f"matrix: {section} '{name}' has a blank grad_why")
     if grad == "no-grad" and not (isinstance(why, str) and why.strip()):
         problems.append(
-            f"matrix: kernel '{name}' claims grad: no-grad without a grad_why -- the difference "
+            f"matrix: {section} '{name}' claims grad: no-grad without a grad_why -- the difference "
             f"between 'not differentiable' and 'not considered' is the whole value of the token"
         )
     if grad == "done":
         if not isinstance(tests, list) or not [t for t in tests if isinstance(t, str) and t.strip()]:
-            problems.append(f"matrix: kernel '{name}' claims grad: done without naming a grad test")
+            problems.append(
+                f"matrix: {section} '{name}' claims grad: done without naming a grad test"
+            )
     elif tests is not None:
         problems.append(
-            f"matrix: kernel '{name}' lists grad_tests while grad is '{grad}' -- a test named for "
-            f"an unfinished claim is decoration"
+            f"matrix: {section} '{name}' lists grad_tests while grad is '{grad}' -- a test named "
+            f"for an unfinished claim is decoration"
         )
 
 
@@ -256,15 +273,17 @@ def check_grad_evidence(data, tests, problems):
     this half needs the parsed test ids, and `check_matrix` is also called by the emitters, which
     must work without reading the test tree.
     """
-    for name, entry in sorted((data.get("kernels") or {}).items()):
-        if not isinstance(entry, dict) or entry.get("grad") != "done":
-            continue
-        for test in entry.get("grad_tests") or []:
-            if isinstance(test, str) and test.strip() and test not in tests:
-                problems.append(
-                    f"matrix: kernel '{name}' names grad test '{test}', which does not exist in "
-                    f"test_package/test/"
-                )
+    for section in ("kernels", "composed"):
+        for name, entry in sorted((data.get(section) or {}).items()):
+            if not isinstance(entry, dict) or entry.get("grad") != "done":
+                continue
+            for test in entry.get("grad_tests") or []:
+                if isinstance(test, str) and test.strip() and test not in tests:
+                    kind = "kernel" if section == "kernels" else "composed"
+                    problems.append(
+                        f"matrix: {kind} '{name}' names grad test '{test}', which does not exist in "
+                        f"test_package/test/"
+                    )
 
 
 def check_matrix(data):
@@ -743,6 +762,24 @@ def selftest():
         data["kernels"]["relu"].update(changes)
         return data
 
+    def mutate_composed(**changes):
+        """A composed row built from scratch for every fixture.
+
+        It uses `relu` as its only kernel dependency so the fixture has no opinion about which
+        operators the real tree happens to compose today -- the rule under test is about the
+        `grad` cell, not about `uses`.
+        """
+        data = json.loads(json.dumps(good_matrix))
+        row = {
+            "tflite": ["SOFTMAX"],
+            "onnx": [{"op": "Softmax"}],
+            "uses": ["relu"],
+            "kat": "k2",
+        }
+        row.update(changes)
+        data["composed"] = {"softmax": row}
+        return data
+
     fixtures = [
         (
             "R1 schema",
@@ -901,6 +938,7 @@ def selftest():
                         "onnx": [{"op": "Conv"}],
                         "uses": ["dwconv2d"],
                         "kat": "pending",
+                        "grad": "todo",
                     }
                 },
             },
@@ -918,6 +956,7 @@ def selftest():
                         "onnx": [{"op": "Conv"}],
                         "uses": ["imaginary_dot"],
                         "kat": "pending",
+                        "grad": "todo",
                     }
                 },
             },
@@ -935,6 +974,7 @@ def selftest():
                         "onnx": [{"op": "Relu", "where": "composed"}],
                         "uses": ["relu"],
                         "kat": "pending",
+                        "grad": "todo",
                     }
                 },
             },
@@ -952,6 +992,7 @@ def selftest():
                         "onnx": [{"op": "Conv"}],
                         "uses": ["relu"],
                         "kat": "  ",
+                        "grad": "todo",
                     }
                 },
             },
@@ -999,6 +1040,40 @@ def selftest():
             mutate_matrix(grad="todo", grad_tests=["kernel_parity/relu_scalar_fp32"]),
             good_census,
             "a test named for an unfinished claim is decoration",
+        ),
+        (
+            # R14: the composed surface answers the same question, and answered it with silence
+            # until this rule existed. The fixture omits only `grad`, so nothing else can go red.
+            "R14 a composed row without a grad decision",
+            mutate_composed(),
+            good_census,
+            "composed 'softmax' is missing grad",
+        ),
+        (
+            "R14 a composed no-grad without a reason",
+            mutate_composed(grad="no-grad"),
+            good_census,
+            "composed 'softmax' claims grad: no-grad without a grad_why",
+        ),
+        (
+            "R14 a composed done that names no test",
+            mutate_composed(grad="done"),
+            good_census,
+            "composed 'softmax' claims grad: done without naming a grad test",
+        ),
+        (
+            # R14b: the evidence half. `check_grad` cannot see the test tree, so a composed row
+            # could pass it while naming a test nobody wrote -- the exact state R8 was added for.
+            "R14b a composed grad test that does not exist",
+            mutate_composed(grad="done", grad_tests=["GradSoftmax/Imaginary"]),
+            good_census,
+            "composed 'softmax' names grad test 'GradSoftmax/Imaginary', which does not exist",
+        ),
+        (
+            "R14 a decided composed row is green",
+            mutate_composed(grad="todo"),
+            good_census,
+            None,
         ),
         (
             # R8: the cell is implemented and R5 is satisfied by the presence of a name, but the

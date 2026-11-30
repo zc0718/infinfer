@@ -324,6 +324,7 @@ composed:
     onnx: [{op: Transpose}]
     uses: [copy]
     kat: k5_composed
+    grad: todo
   # The third layout transform. Its cost model is the one worth stating out loud: slicing the
   # channel axis of an NHWC tensor keeps the innermost axis contiguous, so the whole cut is one
   # `copy` per pixel rather than one per element -- and the case that breaks that (a strided
@@ -337,6 +338,7 @@ composed:
     onnx: [{op: Slice}]
     uses: [copy]
     kat: k4_slice
+    grad: todo
   # The fourth layout transform, and the one that pays the strided-read bill: a nearest resize
   # walks the output in order and moves a run of input elements whenever consecutive outputs land
   # on consecutive inputs. The integer upscale real models emit therefore costs one `copy` per
@@ -359,6 +361,7 @@ composed:
     onnx: [{op: Resize, where: "mode == nearest"}]
     uses: [copy]
     kat: k5_composed
+    grad: todo
   # The reduction row's second member, and the first composed operator that needs numerical care
   # rather than only layout: the slice is gathered, its max subtracted, `exp`, `sum`, `scale` --
   # four registry calls plus one gather, so the slice's own arithmetic is entirely in kernels.
@@ -370,6 +373,7 @@ composed:
     onnx: [{op: Softmax}]
     uses: [max, shift, exp, sum, scale]
     kat: k5_composed
+    grad: todo
   # Layer normalisation is the reduction row's third member, and the one that shows why the
   # trailing axes matter: normalising the *trailing* extents keeps every block contiguous, so there
   # is no gather and no workspace -- the block is copied into the output and transformed in place.
@@ -384,31 +388,46 @@ composed:
     onnx: [{op: LayerNormalization}]
     uses: [copy, sum, shift, mul, rsqrt, scale, add]
     kat: k5_composed
+    grad: todo
   concat:
     tflite: [CONCATENATION]
     onnx: [{op: Concat}]
     uses: [copy]
     kat: k5_composed
+    grad: todo
   conv2d:
     tflite: [CONV_2D]
     onnx: [{op: Conv, where: "group == 1"}]
     uses: [fc, add]
     kat: graph_kat_k2_conv_micro
+    grad: todo
   dwconv2d:
     tflite: [DEPTHWISE_CONV_2D]
     onnx: [{op: Conv, where: "group == in_channels"}]
     uses: [fc, add]
     kat: graph_kat_k2_conv_micro
+    grad: todo
   max_pool2d:
     tflite: [MAX_POOL_2D]
     onnx: [{op: MaxPool}]
     uses: [max]
     kat: graph_kat_k2_conv_micro
+    grad: no-grad
+    grad_why: >-
+      the same decision as the `max` kernel it is built from: this operator returns the pooled
+      value and not its position, so a subgradient has no target to route to. Routing needs an
+      index-returning pool, which is a different operator with a different output arity -- adding
+      it silently so a backward pass could exist would change what the forward returns.
+
+      与它所用的 `max` 内核同一个决定：本算子只返回池化后的值、不返回位置，所以次梯度没有可以
+      路由的目标。要路由就得有一个返回下标的池化，那是另一个输出元数不同的算子——为了让反向能跑
+      而悄悄加上它，等于改变前向的返回值。
   mean:
     tflite: [MEAN]
     onnx: [{op: ReduceMean}]
     uses: [sum, scale]
     kat: graph_kat_k2_conv_micro
+    grad: todo
 
   # The last gap G-136 measured, and the row that shows what "state is a first-class citizen"
   # means in practice: the operator is a **single step** -- `[x, h, c, W, R, b] -> [h', c']` -- so
@@ -463,3 +482,4 @@ composed:
     onnx: [{op: LSTM}]
     uses: [fc, add, mul, sigmoid, tanh]
     kat: k6_lstm
+    grad: todo
