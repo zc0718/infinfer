@@ -330,7 +330,7 @@
         "Renode ST STM32F207ZG (Cortex-M3): the same chain on a core *without* the DSP extension -- the int8 path there is the plain scalar body, so this is the weakest-arithmetic target the set has"
       ],
       "instrument": "kat-renode-hil",
-      "commit": "eaef50c",
+      "commit": "e1f8251",
       "host": "zc Linux, GCC 13",
       "date": "2026-12-01",
       "measured": {
