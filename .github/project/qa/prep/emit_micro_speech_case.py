@@ -130,13 +130,17 @@ def main():
     out_w = -(-in_w // stride)
     pad_h = max((out_h - 1) * stride + kh - in_h, 0)
     pad_w = max((out_w - 1) * stride + kw - in_w, 0)
-    if pad_h % 2 or pad_w % 2:
-        raise SystemExit(
-            f"emit_micro_speech: SAME padding is asymmetric here (top {pad_h // 2}, bottom "
-            f"{(pad_h + 1) // 2}; left {pad_w // 2}, right {(pad_w + 1) // 2}), and "
-            f"`infr_conv2d_params` has a single `pad_h`/`pad_w`. The model cannot be expressed "
-            f"until the operator carries asymmetric padding (gaps G-204). Refusing rather than "
-            f"emitting a case that computes something else.")
+    # SAME padding is asymmetric whenever an even kernel meets an odd input, which is the normal
+    # case rather than a corner: top/bottom here are 4 and 5. The operator carries `pad_bottom`
+    # and `pad_right` for exactly this (0 meaning "mirror the near side"), so the case is
+    # expressible -- the earlier refusal in this generator is what forced that field into
+    # existence.
+    #
+    # 偶数核配奇数输入时 SAME 天然不对称，这里是上 4 下 5，属于常态而不是边角。算子为此带了
+    # `pad_bottom`/`pad_right`（0 表示与近端相同），所以这个案例可表达——正是这个生成器先前的
+    # 拒绝，把这个字段逼了出来。
+    pad_top, pad_left = pad_h // 2, pad_w // 2
+    pad_bottom, pad_right = pad_h - pad_top, pad_w - pad_left
     y = []
     for oy in range(out_h):
         for ox in range(out_w):
@@ -144,8 +148,8 @@ def main():
                 acc = 0
                 for ky in range(kh):
                     for kx in range(kw):
-                        iy = (oy * stride) + ky - (pad_h // 2)
-                        ix = (ox * stride) + kx - (pad_w // 2)
+                        iy = (oy * stride) + ky - pad_top
+                        ix = (ox * stride) + kx - pad_left
                         # Padding is the quantised zero, so `(x - x_zp)` is 0 there: the
                         # reference simply skips out-of-range taps, which is the same number.
                         if iy < 0 or ix < 0 or iy >= in_h or ix >= in_w:
@@ -190,15 +194,20 @@ def main():
 #define MS_OUT_C {oc}U
 #define MS_KH {kh}U
 #define MS_KW {kw}U
+#define MS_PAD_TOP {pad_top}U
+#define MS_PAD_BOTTOM {pad_bottom}U
+#define MS_PAD_LEFT {pad_left}U
+#define MS_PAD_RIGHT {pad_right}U
+#define MS_STRIDE {stride}U
 #define MS_FC_IN {len(y)}U
 #define MS_FC_OUT 4U
 
 /* Quantisation: one scale for the input and the outputs, one per convolution channel. */
 #define MS_IN_SCALE {in_scales[0]!r}F
 #define MS_IN_ZP {x_zp}
-#define MS_CONV_SCALE {conv_scales_placeholder}F
+#define MS_CONV_SCALE {conv_out_scales[0]!r}F
 #define MS_CONV_ZP {conv_zp}
-#define MS_FC_SCALE {fc_scales_placeholder}F
+#define MS_FC_SCALE {fc_w_scales[0]!r}F
 #define MS_LOGIT_SCALE {logits_scales[0]!r}F
 #define MS_LOGIT_ZP {logits_zeros[0]}
 
@@ -213,9 +222,6 @@ def main():
 
 #endif /* INFR_TEST_MICRO_SPEECH_CASE_H */
 """
-    header = (header
-              .replace("conv_scales_placeholder", repr(conv_out_scales[0]))
-              .replace("fc_scales_placeholder", repr(fc_w_scales[0])))
     OUT.write_text(header, encoding="utf-8")
     print(f"wrote {OUT.relative_to(ROOT).as_posix()} ({len(x)} input, {len(y)} hidden, "
           f"logits {logits})")

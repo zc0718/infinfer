@@ -98,6 +98,19 @@ typedef struct infr_conv2d_params {
      * @brief [zh] 1 表示普通卷积，`in_channels` 表示逐通道（depthwise）卷积。
      */
     uint32_t groups;
+    /**
+     * @brief [en] Zero padding added below; 0 means "same as `pad_h`".
+     * @brief [zh] 下侧补零；为 0 表示与 `pad_h` 相同。
+     * @note [en] Last in the struct on purpose: a caller that lists the first nine fields
+     *            positionally still means what it meant.
+     * @note [zh] 刻意放在结构体最后：按位置列出前九个字段的调用者，语义仍然是原来的。
+     */
+    uint32_t pad_bottom;
+    /**
+     * @brief [en] Zero padding added on the right; 0 means "same as `pad_w`".
+     * @brief [zh] 右侧补零；为 0 表示与 `pad_w` 相同。
+     */
+    uint32_t pad_right;
 } infr_conv2d_params;
 
 /**

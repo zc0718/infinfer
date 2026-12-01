@@ -57,6 +57,20 @@ inline infr_status out_extent(uint32_t in, uint32_t kernel, uint32_t pad, uint32
 }
 
 /**
+ * @brief [en] Output extent when the two sides are padded differently.
+ * @brief [zh] 两侧填充不同时的输出长度。
+ * @since 0.1.0
+ */
+inline infr_status out_extent_asym(uint32_t in, uint32_t kernel, uint32_t pad_lo, uint32_t pad_hi, uint32_t stride,
+                                   uint32_t* out) {
+    if (stride == 0U || kernel == 0U || in + pad_lo + pad_hi < kernel) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    *out = ((in + pad_lo + pad_hi - kernel) / stride) + 1U;
+    return INFR_OK;
+}
+
+/**
  * @brief [en] Whether a tensor is fp32 and unquantized -- the only dtype the L2
  *            operators currently promise.
  * @brief [zh] 张量是否为 fp32 且未量化——这是 L2 算子目前唯一承诺的类型。

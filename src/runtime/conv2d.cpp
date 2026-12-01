@@ -41,6 +41,8 @@ struct conv_plan {
     uint32_t stride_w;
     uint32_t pad_h;
     uint32_t pad_w;
+    uint32_t pad_bottom;
+    uint32_t pad_right;
     uint32_t groups;
     uint32_t in_per_group;
     uint32_t out_per_group;
@@ -67,6 +69,16 @@ infr_status build_plan(const infr_tensor* input, const infr_tensor* filter, cons
     plan->stride_w = params->stride_w;
     plan->pad_h = params->pad_h;
     plan->pad_w = params->pad_w;
+    /* A zero on the far side means "mirror the near side", which is what every existing caller
+     * passes and what keeps this change backward compatible. The field exists because TF's SAME
+     * padding pads one row more at the bottom when an even kernel meets an odd input, and that
+     * extra output row cannot be produced from a single `pad_h`.
+     *
+     * 远端为 0 表示"与近端相同"，这正是所有既有调用者的行为，也是这次改动向后兼容的原因。字段
+     * 的存在理由就是 TF 的 SAME 填充：偶数核配奇数输入时下侧多补一行，而单值 `pad_h` 产不出那
+     * 多出来的一行输出。 */
+    plan->pad_bottom = params->pad_bottom != 0U ? params->pad_bottom : params->pad_h;
+    plan->pad_right = params->pad_right != 0U ? params->pad_right : params->pad_w;
     plan->groups = params->groups;
     plan->input_zero_point = input->quant.zero_point;
 
@@ -93,11 +105,13 @@ infr_status build_plan(const infr_tensor* input, const infr_tensor* filter, cons
 
     uint32_t derived_h = 0U;
     uint32_t derived_w = 0U;
-    infr_status status = infr_detail::out_extent(plan->in_h, plan->kh, plan->pad_h, plan->stride_h, &derived_h);
+    infr_status status =
+        infr_detail::out_extent_asym(plan->in_h, plan->kh, plan->pad_h, plan->pad_bottom, plan->stride_h, &derived_h);
     if (status != INFR_OK) {
         return status;
     }
-    status = infr_detail::out_extent(plan->in_w, plan->kw, plan->pad_w, plan->stride_w, &derived_w);
+    status =
+        infr_detail::out_extent_asym(plan->in_w, plan->kw, plan->pad_w, plan->pad_right, plan->stride_w, &derived_w);
     if (status != INFR_OK) {
         return status;
     }
@@ -182,12 +196,15 @@ infr_status infr_conv2d_output_shape(const infr_conv2d_params* params, const inf
     }
     uint32_t out_h = 0U;
     uint32_t out_w = 0U;
-    infr_status status =
-        infr_detail::out_extent(input_shape->dims[1], params->kernel_h, params->pad_h, params->stride_h, &out_h);
+    infr_status status = infr_detail::out_extent_asym(input_shape->dims[1], params->kernel_h, params->pad_h,
+                                                      params->pad_bottom != 0U ? params->pad_bottom : params->pad_h,
+                                                      params->stride_h, &out_h);
     if (status != INFR_OK) {
         return status;
     }
-    status = infr_detail::out_extent(input_shape->dims[2], params->kernel_w, params->pad_w, params->stride_w, &out_w);
+    status = infr_detail::out_extent_asym(input_shape->dims[2], params->kernel_w, params->pad_w,
+                                          params->pad_right != 0U ? params->pad_right : params->pad_w, params->stride_w,
+                                          &out_w);
     if (status != INFR_OK) {
         return status;
     }
