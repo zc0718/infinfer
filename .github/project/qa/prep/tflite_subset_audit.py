@@ -50,6 +50,19 @@ OUR_NAMES = {
     "AVERAGE_POOL_2D": "mean",
     "MAX_POOL_2D": "max_pool2d",
     "SOFTMAX": "softmax",
+    # Names the library already ships under a different spelling. Missing these made the tool
+    # under-report coverage on its first run: it called QUANTIZE, DEQUANTIZE, LOGISTIC and MEAN
+    # "missing" while the matrix carries `quantize`, `dequantize`, `sigmoid` and `mean`. A coverage
+    # tool that is wrong in the pessimistic direction is as misleading as one that is wrong in the
+    # optimistic one -- it would have sent the next batch to rebuild operators that exist.
+    #
+    # 本库已经以另一个名字提供的算子。漏掉这些会让工具在第一次运行时就**低估**覆盖率：它把
+    # QUANTIZE/DEQUANTIZE/LOGISTIC/MEAN 报成缺失，而矩阵里就有 `quantize`/`dequantize`/`sigmoid`/
+    # `mean`。**偏悲观**的覆盖率工具与偏乐观的一样有害——它会让下一批去重造已经存在的算子。
+    "QUANTIZE": "quantize",
+    "DEQUANTIZE": "dequantize",
+    "LOGISTIC": "sigmoid",
+    "MEAN": "mean",
     "RESHAPE": "reshape",
     "ADD": "add",
     "MUL": "mul",
