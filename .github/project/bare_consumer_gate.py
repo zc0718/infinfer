@@ -44,8 +44,39 @@ CONSUMER_CPP = r"""
 #include <infinfer/infinfer.h>
 
 int main() {
-    /* The C++ side is where `extern "C"` and the module guards are actually exercised. */
-    return infr_kernel_init() == INFR_OK ? 0 : 1;
+    /* A C++ consumer, and a real one: it calls into the C++ runtime layer rather than only the C
+     * facade, so the archive has to contain the compiled runtime and not just the kernel tier.
+     * The parameters are the ones `graph_conv2d_f32.cpp` uses for the same call -- copied from a
+     * passing test instead of guessed, because a zero-initialised param set is refused and would
+     * have made this check green while proving nothing.
+     *
+     * 真正的 C++ 消费者：它调的是 C++ 运行时层而不是只碰 C 门面，所以归档里必须有编好的运行时，
+     * 而不只是内核层。参数照抄 `graph_conv2d_f32.cpp` 里同一次调用的写法——零初始化的参数会被
+     * 拒，那会让本检查在"什么也没证明"的情况下变绿。 */
+    const uint32_t in_dims[4] = {1U, 5U, 5U, 3U};
+    infr_shape in_shape{};
+    infr_conv2d_params params{};
+    infr_shape out_shape{};
+    if (infr_shape_init(&in_shape, 4U, in_dims) != INFR_OK) {
+        return 1;
+    }
+    params.kernel_h = 3U;
+    params.kernel_w = 3U;
+    params.stride_h = 1U;
+    params.stride_w = 1U;
+    params.pad_h = 1U;
+    params.pad_w = 1U;
+    params.in_channels = 3U;
+    params.out_channels = 4U;
+    params.groups = 1U;
+    if (infr_conv2d_output_shape(&params, &in_shape, &out_shape) != INFR_OK) {
+        return 2;
+    }
+    /* (5 + 2 - 3)/1 + 1 == 5, and the channel count is the filter count. */
+    if (out_shape.dims[1] != 5U || out_shape.dims[2] != 5U || out_shape.dims[3] != 4U) {
+        return 3;
+    }
+    return infr_kernel_init() == INFR_OK ? 0 : 4;
 }
 """
 
@@ -168,18 +199,28 @@ def check_source_tree() -> int:
         with tempfile.TemporaryDirectory() as work:
             work_path = pathlib.Path(work)
             (work_path / "main.c").write_text(CONSUMER_C)
-            result = subprocess.run(["cc", "-std=c11", "-O2", "-I", str(include),
-                                     str(work_path / "main.c"), str(archive), "-lm",
-                                     "-lstdc++", "-o", str(work_path / "consumer")],
-                                    capture_output=True, text=True)
-            if result.returncode != 0:
-                print(f"[bare] FAIL linking the consumer against the from-source archive: "
-                      f"{result.stderr.strip().splitlines()[:3]}")
-                return 1
-            run = subprocess.run([str(work_path / "consumer")], capture_output=True, text=True)
-            if run.returncode != 0:
-                print(f"[bare] FAIL the from-source consumer exited {run.returncode}")
-                return 1
+            (work_path / "main.cpp").write_text(CONSUMER_CPP)
+            # Both dialects, because the library is both: the C consumer proves the facade links,
+            # the C++ consumer proves the runtime layer is in the archive. Checking only the C one
+            # would leave the larger half of the tree evidenced by nothing on this path.
+            #
+            # 两种方言都要：C 消费者证明门面链得上，C++ 消费者证明运行时层确实在归档里。只测 C 那
+            # 一半，等于让这棵树里更大的一半在"无 Conan"这条路上没有任何证据。
+            for source, compiler, standard, extra in (("main.c", "cc", "c11", ["-lstdc++"]),
+                                                      ("main.cpp", "c++", "c++17", [])):
+                exe = work_path / ("consumer_c" if source.endswith(".c") else "consumer_cpp")
+                result = subprocess.run([compiler, "-std=" + standard, "-O2", "-I", str(include),
+                                         str(work_path / source), str(archive), "-lm", *extra,
+                                         "-o", str(exe)],
+                                        capture_output=True, text=True)
+                if result.returncode != 0:
+                    print(f"[bare] FAIL linking {source} against the from-source archive: "
+                          f"{result.stderr.strip().splitlines()[:3]}")
+                    return 1
+                run = subprocess.run([str(exe)], capture_output=True, text=True)
+                if run.returncode != 0:
+                    print(f"[bare] FAIL the from-source {source} consumer exited {run.returncode}")
+                    return 1
     return 0
 
 

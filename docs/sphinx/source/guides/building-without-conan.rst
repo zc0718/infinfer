@@ -28,8 +28,11 @@ From a fresh clone, with no package manager involved:
    # 2. archive it
    ar rcs build/libinfinfer.a build/*.o
 
-   # 3. use it
+   # 3a. use it from C
    cc -std=c11 -Iinclude main.c build/libinfinfer.a -lm -lstdc++ -o my_app
+
+   # 3b. or from C++, where no `-lstdc++` is needed because the driver already links it
+   c++ -std=c++17 -Iinclude main.cpp build/libinfinfer.a -lm -o my_app
 
 The last line is worth a note: a **C** consumer of this library links with
 `-lstdc++`, because the runtime layer is C++ and the C API is a façade over it.
@@ -76,9 +79,32 @@ checked precisely in the configuration where it is *not* used.
   not that the package is identical.
 - the test suite. It needs a test framework, which is a dependency, which is the
   thing this page is about avoiding.
-- the bare-metal targets. Those need a cross compiler — see the page on which
-  toolchains may build this project — but not Conan: the acceptance chains build
-  their images with the cross compiler directly.
+- the bare-metal targets, which are covered in their own section below.
+
+The bare-metal side
+-------------------
+
+"Without Conan" on a microcontroller means something narrower than on a host, and
+the difference is worth stating precisely rather than implying it.
+
+Measured on 2026-12-01: the same headers compile for a Cortex-M0 with nothing but
+`-Iinclude` and a cross compiler —
+
+.. code-block:: sh
+
+   arm-none-eabi-gcc -mcpu=cortex-m0 -mthumb -std=c11 -O2 -Iinclude -c main.c -o main.o
+
+— and the result is an 844-byte object. The acceptance chains go further than
+that object: they compile the kernel tier and a driver into complete images and
+link them against a board linker script, with the compiler invoked directly.
+
+The part that has to be said out loud: on those targets the **build** does not use
+Conan, but the **compiler binary** is still resolved from a Conan package, by
+version probe, because a cross toolchain has to come from somewhere and pinning
+it is what makes the evidence comparable across boards. So the honest statement
+is "no Conan in the bare-metal build", not "no Conan anywhere on the machine". A
+cross compiler installed by any other means works identically — the flags are the
+ones above.
 
 Why this matters beyond convenience
 -----------------------------------
