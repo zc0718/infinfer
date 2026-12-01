@@ -9,6 +9,9 @@
     "add/fp32/none/scalar": [
       "KernelParityAdd/ScalarFp32MatchesDoubleReference"
     ],
+    "add/fp32/none/vendor": [
+      "KernelParityVendor/AddFp32MatchesScalarBitwise"
+    ],
     "add/fp32/none/x86": [
       "KernelParityX86/AddFp32MatchesScalarBitwise"
     ],
@@ -24,6 +27,10 @@
     ],
     "dequantize/int8/tensor/scalar": [
       "KernelParityQuant/ScalarDequantizeMatchesDefinition"
+    ],
+    "div/fp32/none/scalar": [
+      "KernelParityElemental/DivMatchesDoubleReference",
+      "KernelParityElemental/DivHasIeeeEdges"
     ],
     "dot/int8/tensor/arm_m": [
       "KernelParityDotArmM/Int8MatchesScalarBitwise"
@@ -46,6 +53,9 @@
     ],
     "exp/fp32/none/scalar": [
       "KernelParityExp/ScalarFp32MatchesDoubleReference"
+    ],
+    "exp_grad/fp32/none/scalar": [
+      "GradExp/MatchesCentralDifference"
     ],
     "fc/fp32/none/arm_neon": [
       "KernelParityFcNeon/Fp32MatchesScalarWithinAFloatWindow"
@@ -101,6 +111,14 @@
     "max/fp32/none/x86": [
       "KernelParityX86/MaxFp32MatchesScalarBitwise"
     ],
+    "maximum/fp32/none/scalar": [
+      "KernelParityElemental/MaximumMatchesDoubleReference",
+      "KernelParityElemental/MaximumPropagatesNaN"
+    ],
+    "minimum/fp32/none/scalar": [
+      "KernelParityElemental/MinimumMatchesDoubleReference",
+      "KernelParityElemental/MinimumPropagatesNaN"
+    ],
     "mul/fp32/none/arm_neon": [
       "KernelParityMulNeon/Fp32MatchesScalarBitwise"
     ],
@@ -110,8 +128,14 @@
     "mul/fp32/none/scalar": [
       "KernelParityMul/ScalarFp32MatchesDoubleReference"
     ],
+    "mul/fp32/none/vendor": [
+      "KernelParityVendor/MulFp32MatchesScalarBitwise"
+    ],
     "mul/fp32/none/x86": [
       "KernelParityX86/MulFp32MatchesScalarBitwise"
+    ],
+    "mul_grad/fp32/none/scalar": [
+      "GradMul/MatchesCentralDifference"
     ],
     "quantize/fp32/tensor/rvv": [
       "KernelParityRvv/QuantizeFp32MatchesScalarBitwise"
@@ -127,24 +151,6 @@
     ],
     "relu/fp32/none/scalar": [
       "KernelParityRelu/ScalarFp32MatchesDefinition"
-    ],
-    "relu_grad/fp32/none/scalar": [
-      "GradRelu/MatchesCentralDifference"
-    ],
-    "exp_grad/fp32/none/scalar": [
-      "GradExp/MatchesCentralDifference"
-    ],
-    "sigmoid_grad/fp32/none/scalar": [
-      "GradSigmoid/MatchesCentralDifference"
-    ],
-    "tanh_grad/fp32/none/scalar": [
-      "GradTanh/MatchesCentralDifference"
-    ],
-    "rsqrt_grad/fp32/none/scalar": [
-      "GradRsqrt/MatchesCentralDifference"
-    ],
-    "mul_grad/fp32/none/scalar": [
-      "GradMul/MatchesCentralDifference"
     ],
     "relu/fp32/none/x86": [
       "KernelParityX86/ReluFp32MatchesScalarBitwise"
@@ -164,11 +170,17 @@
     "relu/int8/none/x86": [
       "KernelParityX86/ReluInt8MatchesScalarBitwise"
     ],
+    "relu_grad/fp32/none/scalar": [
+      "GradRelu/MatchesCentralDifference"
+    ],
     "requant/i32/tensor/scalar": [
       "KernelParityRequant/ScalarI32MatchesWrittenRule"
     ],
     "rsqrt/fp32/none/scalar": [
       "KernelParityRsqrt/ScalarFp32MatchesDoubleReference"
+    ],
+    "rsqrt_grad/fp32/none/scalar": [
+      "GradRsqrt/MatchesCentralDifference"
     ],
     "scale/fp32/none/arm_neon": [
       "KernelParityScaleNeon/Fp32MatchesScalarBitwise"
@@ -185,6 +197,16 @@
     "shift/fp32/none/scalar": [
       "KernelParityShift/ScalarFp32MatchesDoubleReference"
     ],
+    "sigmoid/fp32/none/scalar": [
+      "KernelParitySigmoidTanh/ScalarFp32MatchesDoubleReference"
+    ],
+    "sigmoid_grad/fp32/none/scalar": [
+      "GradSigmoid/MatchesCentralDifference"
+    ],
+    "sub/fp32/none/scalar": [
+      "KernelParityElemental/SubMatchesDoubleReference",
+      "KernelParityElemental/SubIsNotCommutative"
+    ],
     "sum/fp32/none/arm_neon": [
       "KernelParitySumNeon/Fp32WithinTheFloatWindow"
     ],
@@ -197,17 +219,11 @@
     "sum/fp32/none/x86": [
       "KernelParityX86/SumFp32WithinTheFloatWindow"
     ],
-    "sigmoid/fp32/none/scalar": [
-      "KernelParitySigmoidTanh/ScalarFp32MatchesDoubleReference"
-    ],
     "tanh/fp32/none/scalar": [
       "KernelParitySigmoidTanh/ScalarFp32MatchesDoubleReference"
     ],
-    "add/fp32/none/vendor": [
-      "KernelParityVendor/AddFp32MatchesScalarBitwise"
-    ],
-    "mul/fp32/none/vendor": [
-      "KernelParityVendor/MulFp32MatchesScalarBitwise"
+    "tanh_grad/fp32/none/scalar": [
+      "GradTanh/MatchesCentralDifference"
     ]
   },
   "schema": 1

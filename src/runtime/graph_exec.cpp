@@ -159,7 +159,8 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
      * 只有两对逐元素算子要求等长。`scale` 与 `shift` 从 `inputs[1]`
      * 读一个标量，在那里要求等长
      * 会拒绝它们的每一次使用——这条检查第一次就是这么失败的。 */
-        if ((same_name(node.op, "add") || same_name(node.op, "mul")) &&
+        if ((same_name(node.op, "add") || same_name(node.op, "mul") || same_name(node.op, "sub") ||
+             same_name(node.op, "div") || same_name(node.op, "maximum") || same_name(node.op, "minimum")) &&
             slots[node.inputs[1]].elem_count != slots[node.inputs[0]].elem_count) {
             return INFR_ERR_INVALID_ARGUMENT;
         }

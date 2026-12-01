@@ -197,6 +197,57 @@ kernels:
     tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: na, rvv: done, vendor: done }
     grad: done
     grad_tests: [GradMul/MatchesCentralDifference]
+  # B1 (gaps G-200's census of 149 models): the four elemental operators a real network needs
+  # beyond add/mul. `sub` is the mean-centring step, `maximum`/`minimum` are the clamp pair that
+  # every `relu6`/`clip` collapses to, and `div` is the normalisation divide. They are separate
+  # kernels rather than one "binary op with a mode" because a mode is a runtime branch inside the
+  # inner loop, and because the census has to be able to say which of them is *proven*.
+  #
+  # Every one of them is written the same way as `add`: two inputs, one output, `element_count`
+  # elements, alias-safe. `maximum`/`minimum` use the comparison form rather than `fmaxf`/`fminf`
+  # so NaN propagates the way `tf.maximum` does and so the cell carries no libm dependency --
+  # that decision is written in the body, not left to whoever reads the table.
+  #
+  # Tiers: `scalar: done` is the claim this batch makes. The vector tiers are `todo`, not `na`:
+  # they are the same three lines with a different loop, and marking them `na` would say they can
+  # never be worth writing. `arm_m` stays `na` because fp32 has no FPU on that profile, the same
+  # reason every other fp32 cell records it.
+  #
+  # B1（gaps G-200 对 149 个模型的清点）：真实网络在 add/mul 之外还需要这四个逐元素算子。`sub`
+  # 是去均值那一步，`maximum`/`minimum` 是每个 `relu6`/`clip` 都会塌缩到的夹取对，`div` 是归一化
+  # 的除法。它们做成独立内核、而不是"带模式的二元算子"，因为模式是内层循环里的一个运行期分支，
+  # 也因为 census 必须能分别说出**哪一个是已证的**。
+  #
+  # 四个的写法与 `add` 一致：两入一出、`element_count` 个元素、别名安全。`maximum`/`minimum`
+  # 用比较而不是 `fmaxf`/`fminf`，好让 NaN 按 `tf.maximum` 的方式传播，也让这一格不带 libm
+  # 依赖——这个决定写在实现体里，不留给读表的人去猜。
+  #
+  # 档位：本批只主张 `scalar: done`。向量档记 `todo` 而不是 `na`：它们是同样三行换一个循环，记
+  # `na` 等于说它们永远不值得写。`arm_m` 仍记 `na`，因为该档的 fp32 没有 FPU，与其它 fp32 格同。
+  sub:
+    tflite: [SUB]
+    onnx: [{op: Sub}]
+    dtype_quant: [[fp32, none]]
+    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: todo, arm_m: na, rvv: todo, vendor: na }
+    grad: todo
+  maximum:
+    tflite: [MAXIMUM]
+    onnx: [{op: Max}]
+    dtype_quant: [[fp32, none]]
+    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: todo, arm_m: na, rvv: todo, vendor: na }
+    grad: todo
+  minimum:
+    tflite: [MINIMUM]
+    onnx: [{op: Min}]
+    dtype_quant: [[fp32, none]]
+    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: todo, arm_m: na, rvv: todo, vendor: na }
+    grad: todo
+  div:
+    tflite: [DIV]
+    onnx: [{op: Div}]
+    dtype_quant: [[fp32, none]]
+    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: todo, arm_m: na, rvv: todo, vendor: na }
+    grad: todo
   # The fused depthwise window. It exists because expressing a depthwise convolution
   # as one `fc` per output element made the **call** the dominant cost: 18.6 ns of
   # fixed cost against 36.7 ns total, i.e. half the time was the call (gaps G-129).

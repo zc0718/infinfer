@@ -79,6 +79,15 @@ DEFERRED = {
     "QuantizeLinear": "quantisation is the PTQ step's output (PLAN P5.3), which emits the blob "
                        "directly; a model that still carries Q/DQ pairs is not translated yet",
     "DequantizeLinear": "the other half of the same pair; see QuantizeLinear",
+    "Sub": "the kernel exists (`sub/fp32/none/scalar`) and the graph layer runs a node named "
+           "`sub` today, but the blob's op table has no code for it yet: translating it here "
+           "would emit a node the C executor cannot decode. The remaining work is one op code "
+           "in `blobfmt` plus the dispatch arm, not a missing kernel",
+    "Div": "same shape of gap as Sub: kernel and graph node exist, the blob op table does not "
+           "carry it yet",
+    "Max": "same as Sub, with one extra rule: ONNX `Max` is variadic while the kernel is "
+           "binary, so the translation also has to fold three-or-more operands into a chain",
+    "Min": "the mirror of `Max`, same two reasons",
     "ReduceSum": "the blob has `mean_hw` and no general reduce -- a reduction needs an axis "
                  "and a shape rule the format does not carry",
     "ReduceMax": "same as ReduceSum; `max` is a kernel, not a graph node in this format",

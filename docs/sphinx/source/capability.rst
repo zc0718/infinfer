@@ -68,6 +68,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - DEQUANTIZE
    * - DequantizeLinear
    * - **no test named yet**
+   * - ``div``
+   * - fp32 / none
+   * - ✅
+   * - —
+   * - …
+   * - …
+   * - —
+   * - …
+   * - —
+   * - DIV
+   * - Div
+   * - **no test named yet**
    * - ``dot``
    * - int8 / tensor
    * - ✅
@@ -163,6 +175,30 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - REDUCE_MAX
    * - ReduceMax
+   * - **no test named yet**
+   * - ``maximum``
+   * - fp32 / none
+   * - ✅
+   * - —
+   * - …
+   * - …
+   * - —
+   * - …
+   * - —
+   * - MAXIMUM
+   * - Max
+   * - **no test named yet**
+   * - ``minimum``
+   * - fp32 / none
+   * - ✅
+   * - —
+   * - …
+   * - …
+   * - —
+   * - …
+   * - —
+   * - MINIMUM
+   * - Min
    * - **no test named yet**
    * - ``mul``
    * - fp32 / none
@@ -320,6 +356,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - —
    * - **no test named yet**
+   * - ``sub``
+   * - fp32 / none
+   * - ✅
+   * - —
+   * - …
+   * - …
+   * - —
+   * - …
+   * - —
+   * - SUB
+   * - Sub
+   * - **no test named yet**
    * - ``sum``
    * - fp32 / none
    * - ✅
@@ -433,8 +481,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 14 · ``todo`` 0 · ``no-grad`` 21
-(24 kernels + 11 composed operators).
+**Now**: ``done`` 14 · ``todo`` 4 · ``no-grad`` 21
+(28 kernels + 11 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -456,6 +504,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - kernel
    * - no-grad
    * - the same step function in reverse: attributing a gradient to a quantised code is the same straight-through decision as quantize, made once at the graph layer
+   * - ``div``
+   * - kernel
+   * - todo
+   * - —
    * - ``dot``
    * - kernel
    * - no-grad
@@ -480,6 +532,14 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - kernel
    * - no-grad
    * - this reduce-max returns the value, not the index, so a subgradient has no target to route to; argmax routing needs the index-returning kernel, which is not decl
+   * - ``maximum``
+   * - kernel
+   * - todo
+   * - —
+   * - ``minimum``
+   * - kernel
+   * - todo
+   * - —
    * - ``mul``
    * - kernel
    * - done
@@ -528,6 +588,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - kernel
    * - no-grad
    * - this is itself a reverse body: a second derivative is out of scope, and writing `todo` here would put one on a work list nobody intends to build
+   * - ``sub``
+   * - kernel
+   * - todo
+   * - —
    * - ``sum``
    * - kernel
    * - done

@@ -143,6 +143,38 @@ infr_status infr_scalar_mul_f32(const void *const *inputs, void *const *outputs,
                                 const infr_quant *quant);
 
 /**
+ * @brief [en] Elementwise binary subtract over `element_count` floats; `inputs[0] - inputs[1]`.
+ * @brief [zh] 对 `element_count` 个 float 做逐元素二元减法；`inputs[0] - inputs[1]`。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_sub_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                const infr_quant *quant);
+
+/**
+ * @brief [en] Elementwise maximum over `element_count` floats, NaN-propagating.
+ * @brief [zh] 对 `element_count` 个 float 逐元素取大，NaN 传播。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_maximum_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                    const infr_quant *quant);
+
+/**
+ * @brief [en] Elementwise minimum over `element_count` floats, NaN-propagating.
+ * @brief [zh] 对 `element_count` 个 float 逐元素取小，NaN 传播。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_minimum_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                    const infr_quant *quant);
+
+/**
+ * @brief [en] Elementwise binary divide over `element_count` floats; IEEE, no epsilon.
+ * @brief [zh] 对 `element_count` 个 float 做逐元素二元除法；按 IEEE，不加 epsilon。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_div_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                const infr_quant *quant);
+
+/**
  * @brief [en] Copy `element_count` floats; the layout operators' primitive.
  * @brief [zh] 拷贝 `element_count` 个 float；布局类算子的原语。
  * @since 0.1.0
