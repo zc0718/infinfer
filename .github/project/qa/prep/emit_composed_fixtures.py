@@ -127,8 +127,17 @@ def softmax_expect(src: list[float], dims: list[int], axis: int) -> list[float]:
     return out
 
 
-def layer_norm_expect(src: list[float], dims: list[int], axis: int, eps: float) -> list[float]:
-    """Population variance (divide by N), matching the operator's two-pass form."""
+def layer_norm_expect(src: list[float], dims: list[int], axis: int, eps: float,
+                      scale: list[float] | None = None, bias: list[float] | None = None) -> list[float]:
+    """Population variance (divide by N), matching the operator's two-pass form.
+
+    The affine step is written from ONNX's definition -- `normalised * Scale + B`, with both
+    optional -- rather than from the operator's call sequence, so this stays a second statement of
+    the arithmetic and not a transcription of the implementation.
+
+    仿射步按 ONNX 的定义写（`归一化值 * Scale + B`，两者都可选），而不是照抄算子的调用序列，
+    这样它才仍是同一算术的第二份表述，而不是实现体的誊写。
+    """
     block = math.prod(dims[axis:])
     outer = len(src) // block
     out = [0.0] * len(src)
@@ -138,7 +147,12 @@ def layer_norm_expect(src: list[float], dims: list[int], axis: int, eps: float) 
         var = sum((v - mean) ** 2 for v in chunk) / block
         inv = 1.0 / math.sqrt(var + eps)
         for i, v in enumerate(chunk):
-            out[o * block + i] = (v - mean) * inv
+            value = (v - mean) * inv
+            if scale is not None:
+                value *= scale[i]
+            if bias is not None:
+                value += bias[i]
+            out[o * block + i] = value
     return out
 
 
@@ -202,14 +216,26 @@ def main() -> int:
           src, expect)
 
     # --- layer_norm: [2,3] over the trailing axis, epsilon as float bits -----------------------
+    #
+    # The affine operands are **present** on purpose. A fixture without them cannot tell whether a
+    # decoder passes `w`/`b` down or drops them on the floor, and both decoders did drop them while
+    # every gate stayed green -- ONNX's `LayerNormalization` lists `Scale` as a required input, so a
+    # fixture that never carries one would keep the importer from ever serving that node.
+    #
+    # 仿射操作数**故意存在**。没有它们的夹具分辨不出解码器是把 `w`/`b` 传下去了还是丢了，而两套
+    # 解码器确实都丢过它们、且所有门禁都是绿的——ONNX 的 `LayerNormalization` 把 `Scale` 列为必需
+    # 输入，所以从不携带它的夹具会让导入器永远服务不了那个节点。
     dims = [2, 3]
     eps = 1e-5
     src = values(math.prod(dims))
-    expect = layer_norm_expect(src, dims, 1, eps)
+    scale = [0.5, -1.5, 2.0]
+    bias = [1.0, 0.25, -0.75]
+    expect = layer_norm_expect(src, dims, 1, eps, scale, bias)
     write("layer_norm",
-          [("input", dims, b""), ("output", dims, b"")],
+          [("input", dims, b""), ("output", dims, b""),
+           ("scale", [len(scale)], floats(scale)), ("bias", [len(bias)], floats(bias))],
           [{"op": "input", "out": "input"},
-           {"op": "layer_norm", "in": "input", "out": "output",
+           {"op": "layer_norm", "in": "input", "w": "scale", "b": "bias", "out": "output",
             "p": (1, struct.unpack("<I", struct.pack("<f", eps))[0], 0, 0)}],
           src, expect)
     return 0

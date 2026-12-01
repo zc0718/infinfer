@@ -840,15 +840,44 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             params.axis = node.p[0];
             status = infr_softmax_f32(&in_t, &params, &out_t, workspace);
         } else if (node.op == kOpLayerNorm) {
+            /* `w`/`b` are the second and third operands, which is where a v2/v3 record has always
+             * kept a weight and a bias -- this arm simply never asked for them, so a node that
+             * named them was decoded as a bare normalisation. A node that names neither keeps
+             * that behaviour exactly (nullptr, nullptr), so every blob written before this line
+             * means what it meant then; a node that names one gets it bound, because the operator
+             * takes an optional scale and an optional bias independently.
+             *
+             * `w`/`b` 是第二、第三个操作数——v2/v3 记录一直把权重与偏置放在那里，只是这个分支从没
+             * 去取，于是点名了它们的节点被解码成了裸归一化。两个都不点名的节点行为逐字不变
+             *（nullptr、nullptr），所以这一行之前写下的每个 blob 含义都不变；点名了的上一个就被
+             * 绑定，因为算子对 scale 与 bias 是各自可选的。 */
             infr_tensor in_t{};
+            infr_tensor scale_t{};
+            infr_tensor bias_t{};
             if (!detail::bind(blob, arena, in_of(node), &in_t, err)) {
                 *err = where + ": " + *err;
                 return false;
             }
+            const infr_tensor* scale = nullptr;
+            const infr_tensor* bias = nullptr;
+            if (w_of(node) != kNoSlot) {
+                if (!detail::bind(blob, arena, w_of(node), &scale_t, err)) {
+                    *err = where + ": " + *err;
+                    return false;
+                }
+                scale = &scale_t;
+            }
+            if (b_of(node) != kNoSlot) {
+                if (!detail::bind(blob, arena, b_of(node), &bias_t, err)) {
+                    *err = where + ": " + *err;
+                    return false;
+                }
+                bias = &bias_t;
+            }
             infr_layer_norm_params params{};
             params.axis = node.p[0];
             std::memcpy(&params.epsilon, &node.p[1], sizeof(params.epsilon));
-            status = infr_layer_norm_f32(&in_t, nullptr, nullptr, &params, &out_t);
+            status = infr_layer_norm_f32(&in_t, scale, bias, &params, &out_t);
         } else if (detail::binary_kernel_name(node.op) != nullptr) {
             /* A binary node reuses the two slot references a weightful node already has:
              * `in_slot` and `w_slot` are the operands, `b_slot` stays empty. The slot table

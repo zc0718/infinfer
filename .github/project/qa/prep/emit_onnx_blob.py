@@ -536,6 +536,95 @@ def selftest() -> int:
         else:
             print("[emit_onnx_blob] PASS Concat translates with its constant operand as a slot")
 
+    # 3g. `LayerNormalization`: the entry G-221 reclassified as a **format** problem, and the one
+    # where the packing can be wrong without any shape check noticing. Three assertions, because
+    # three separate things can go wrong: the node must arrive as `layer_norm` (not be dropped), the
+    # axis must be the NHWC one (`1`, not ONNX's `1` read as an NHWC index -- same number here by
+    # coincidence, so the case also checks a permuted *payload*), and `Scale`/`B` must arrive as
+    # slots whose bytes are the NCHW -> NHWC permutation of the initializers. An importer that passed
+    # an untransposed scale would produce a valid blob with factors on the wrong axis.
+    #
+    # 3g. `LayerNormalization`：G-221 改判为**格式**问题的那一条，也是打包错了而任何形状检查都
+    # 看不出来的那一条。三条断言，因为有三件互不相干的事会错：节点必须变成 `layer_norm`（而不是被
+    # 丢掉）、轴必须是 NHWC 的那条（同轴号在这里恰好同为 1，所以另外还查**载荷**的置换）、
+    # `Scale`/`B` 必须变成槽且字节是 initializer 的 NCHW -> NHWC 置换。没做置换的导入器会产出一个
+    # 合法但因子落在错轴上的 blob。
+    ln_scale = (np.arange(1 * 3 * 5 * 4, dtype=np.float32).reshape(3, 5, 4) / 60.0 + 0.5)
+    ln_bias = (-np.arange(1 * 3 * 5 * 4, dtype=np.float32).reshape(3, 5, 4) / 120.0 - 0.25)
+    ln = onnx.ModelProto()
+    ln.CopyFrom(model)
+    ln_node = ln.graph.node.add()
+    ln_node.op_type = "LayerNormalization"
+    ln_node.name = "layer_norm"
+    ln_node.input.extend(["g", "ln_scale", "ln_bias"])
+    ln_node.output.extend(["ln_out"])
+    ln_node.attribute.extend([onnx.helper.make_attribute("axis", 1),
+                              onnx.helper.make_attribute("epsilon", 1e-5)])
+    ln.graph.initializer.append(onnx.numpy_helper.from_array(ln_scale, "ln_scale"))
+    ln.graph.initializer.append(onnx.numpy_helper.from_array(ln_bias, "ln_bias"))
+    ln.graph.output[0].name = "ln_out"
+    if onnx_subset.check(ln):
+        failures += 1
+        print(f"[emit_onnx_blob] FAIL LayerNormalization was refused: {onnx_subset.check(ln)}",
+              file=sys.stderr)
+    else:
+        blob = onnx_subset.translate(ln)
+        _version, _node_count, _slot_count, decoded_slots = blobfmt.walk_slots(blob)
+        decoded_nodes = blobfmt.nodes(blob)
+        op, _act, ins, outs, params = decoded_nodes[-1]
+        want_eps = int(np.array([1e-5], dtype="<f4").view("<u4")[0])
+        scale_slot = decoded_slots[ins[1]]
+        bias_slot = decoded_slots[ins[2]]
+        want_scale = np.ascontiguousarray(np.transpose(ln_scale, (1, 2, 0)), dtype="<f4").tobytes()
+        want_bias = np.ascontiguousarray(np.transpose(ln_bias, (1, 2, 0)), dtype="<f4").tobytes()
+        got_scale = blob[scale_slot["payload"]:scale_slot["payload"] + scale_slot["byte_len"]]
+        got_bias = blob[bias_slot["payload"]:bias_slot["payload"] + bias_slot["byte_len"]]
+        if op != blobfmt.OP["layer_norm"]:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL LayerNormalization did not translate to a layer_norm "
+                  f"node: {op}", file=sys.stderr)
+        elif len(ins) != 3:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL LayerNormalization lost an operand: {ins}", file=sys.stderr)
+        elif params[0] != 1 or params[1] != want_eps:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL LayerNormalization packed p={params}; wanted axis 1 "
+                  f"and epsilon bits {want_eps}", file=sys.stderr)
+        elif list(scale_slot["dims"]) != [1, 5, 4, 3] or got_scale != want_scale:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL the scale slot is {list(scale_slot['dims'])} and its "
+                  f"payload is {'the NCHW -> NHWC permutation' if got_scale == want_scale else 'NOT permuted'}",
+                  file=sys.stderr)
+        elif got_bias != want_bias:
+            failures += 1
+            print("[emit_onnx_blob] FAIL the bias payload is not the NCHW -> NHWC permutation",
+                  file=sys.stderr)
+        else:
+            print("[emit_onnx_blob] PASS LayerNormalization carries scale/bias as permuted slots")
+
+    # ... and the boundary said out loud: `axis=3` normalises one NCHW axis (W), which in the blob's
+    # NHWC layout sits at position 2 -- the runtime normalises `2..3`, i.e. two axes. Refusing by
+    # name is the only answer that does not silently normalise the channel axis as well.
+    #
+    # ……边界也要说出来：`axis=3` 在 NCHW 里归一化一条轴（W），而它在 blob 的 NHWC 布局里位于位置 2
+    # ——运行期归一化的是 `2..3`（两条轴）。按名字拒绝，是唯一不会把通道轴也悄悄归一化掉的答复。
+    ln_bad = onnx.ModelProto()
+    ln_bad.CopyFrom(ln)
+    ln_bad.graph.node[-1].attribute[0].i = 3
+    try:
+        onnx_subset.translate(ln_bad)
+    except onnx_subset.Unsupported as exc:
+        if "axis=3" in str(exc) and "trailing" in str(exc):
+            print(f"[emit_onnx_blob] PASS LayerNormalization refuses axis=3 by name: {exc}")
+        else:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL LayerNormalization refused axis=3 without saying why "
+                  f"the layout cannot express it: {exc}", file=sys.stderr)
+    else:
+        failures += 1
+        print("[emit_onnx_blob] FAIL LayerNormalization translated axis=3, which normalises a "
+              "second axis in NHWC", file=sys.stderr)
+
     # 4. ONNX's default HardSigmoid is a different function and must be refused.
     shifted = onnx.ModelProto()
     shifted.CopyFrom(model)

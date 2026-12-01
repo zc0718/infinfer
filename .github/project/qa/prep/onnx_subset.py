@@ -76,7 +76,7 @@ PASSTHROUGH = {"Flatten", "Reshape", "Identity"}
 # 翻译器用**独立分支**而不是 `NODE_OPS` 处理的算子：一个变成一个节点（`LeakyRelu` → mul + maximum），
 # 另一个的参数在 ONNX 里是属性（`Softmax` → `p[0]`）。它们同样是被翻译的，所以必须进 census 读作
 # "导入器服务这个算子"的集合——漏掉它们会让 R13a 把一个已服务的算子报成未服务，是反方向的同一类错。
-SPECIAL = {"LeakyRelu", "Softmax", "Pad", "Transpose", "Concat"}
+SPECIAL = {"LeakyRelu", "Softmax", "Pad", "Transpose", "Concat", "LayerNormalization"}
 # ONNX op_type -> the blob activation name (a `blobfmt.ACT` key).
 ACTIVATIONS = {
     "Relu": "relu",
@@ -93,27 +93,25 @@ ACTIVATIONS = {
 # 而沉默与“我们支持它”无法区分：`census_gate` 的 R13a 现在拒绝“既没翻译也没登记”的矩阵声称，
 # R13b 拒绝“工作已经完成却还留着”的条目。
 DEFERRED = {
-    # The seven composed operators the matrix claims and this importer does not walk yet. They
-    # are not missing bodies -- `infr_transpose_f32`, `infr_concat_f32`, `infr_resize_f32`,
-    # `infr_slice_f32`, `infr_softmax_f32`, `infr_layer_norm_f32` and `infr_pad_f32` all exist and
-    # are tested -- they are missing **nodes in the blob**: each needs its per-axis parameters
-    # packed into the record (or resolved from initializers) and an op code in `blobfmt`. That is
-    # the same piece of work for all seven, which is why they are one entry of backlog rather
-    # than seven, and why R13a learned to read `composed` rows before anybody wrote them down.
+    # The composed operators the matrix claimed and this importer did not walk when R13a learned
+    # to read `composed` rows. They were one backlog entry because the missing piece was the same
+    # for all of them, and the reasoning still holds for the two that remain: they are not missing
+    # bodies -- `infr_resize_f32`, `infr_slice_f32` exist and are tested -- they are missing **the
+    # packing**, i.e. turning the parameters ONNX carries as initializer-fed inputs into what the
+    # record can hold. Five of the seven (Softmax, Pad, Transpose, Concat, LayerNormalization) have
+    # closed since; what is left is `Resize` and `Slice`.
     #
-    # 矩阵声称、而本导入器还没走的七个组合算子。缺的**不是实现体**——`infr_transpose_f32`、
-    # `infr_concat_f32`、`infr_resize_f32`、`infr_slice_f32`、`infr_softmax_f32`、
-    # `infr_layer_norm_f32`、`infr_pad_f32` 都在且都被测过——缺的是 **blob 里的节点**：每个都要把
-    # 逐轴参数打包进记录（或从 initializer 解析出来）并在 `blobfmt` 里有一个算子码。七件是同一块
-    # 工作，所以记成一条待办而不是七条；也正是它，让 R13a 在有人写下来之前先学会了读 `composed` 行。
+    # 矩阵声称、而 R13a 学会读 `composed` 行时本导入器还没走的组合算子。当初记成一条待办是因为
+    # 缺的东西对它们全都一样，而这条理由对剩下的两条仍然成立：缺的**不是实现体**——
+    # `infr_resize_f32`、`infr_slice_f32` 都在且都被测过——缺的是**打包**，即把 ONNX 用
+    # initializer 输入携带的参数变成记录装得下的东西。七个里已有五个（Softmax、Pad、Transpose、
+    # Concat、LayerNormalization）收口；剩下 `Resize` 与 `Slice`。
     "Resize": "the runtime operator exists (`infr_resize_f32`); ONNX spells the target shape as "
               "an *input* and the blob as an 8-bit-per-axis packing that this importer does not "
               "build yet",
     "Slice": "the runtime operator exists (`infr_slice_f32`, and `strided_slice` is the same "
              "contract with a step); opset 10+ puts starts/ends/axes/steps in initializer-fed "
              "inputs, which this importer does not fold back into per-axis records",
-    "LayerNormalization": "the runtime operator exists (`infr_layer_norm_f32`); epsilon travels "
-                          "as float bits in the blob and as an attribute here, same import pass",
     "MatMul": "`fc` serves it at the library level, but the importer only translates `Gemm`, "
               "which carries the bias and transB handling; a bare MatMul would need those "
               "rules restated here, and MobileNetV3 has none",
@@ -587,6 +585,108 @@ def translate(model):
             nodes.append({"op": "softmax", "in": src, "out": node.output[0],
                           "p": (axis, 0, 0, 0)})
             shape_of[node.output[0]] = list(src_shape)
+            continue
+
+        if kind == "LayerNormalization":
+            # The second of the two entries G-221 reclassified from "not packed yet" to "the format
+            # cannot say it yet": the node record has always had room for two operands beyond the
+            # input (`w` and `b`), and both decoders called the operator with `NULL, NULL` -- so the
+            # missing piece was never the format, it was the decoder not asking. With the decoders
+            # fixed this branch is the packing: `Scale`/`B` are initializers, the record wants them
+            # as slots, and `epsilon` moves from an attribute into the float bits of `p[1]`.
+            #
+            # **The layout is the part that can be silently wrong.** ONNX normalises over the NCHW
+            # axes `axis..3`, while the blob's tensors are NHWC and the runtime normalises over the
+            # *trailing* axes. Under the (0,2,3,1) permutation those two descriptions agree only
+            # when `axis <= 1`: `axis=1` normalises (C,H,W), which in NHWC is the trailing (H,W,C),
+            # and `axis=0` normalises everything. `axis=2` would normalise (H,W) in ONNX, which in
+            # NHWC is (H,W) at positions (1,2) -- **not** a trailing run, so translating it as
+            # `p[0] = 1` would silently normalise the channel axis too, and `axis=3` would normalise
+            # one axis where the runtime normalises two. Both are refused by name.
+            #
+            # `Scale`/`B` arrive in ONNX axis order (`X.shape[axis:]`), so they are permuted by the
+            # same rule the weights are -- a scale applied along the wrong axis is a wrong number
+            # that every shape check accepts.
+            #
+            # G-221 把两条从"还没打包"改判为"格式还说不出来"的条目里的第二条：节点记录一直有两个
+            # 输入之外的操作数位（`w` 与 `b`），而两套解码器都拿 `NULL, NULL` 调算子——缺的从来不是
+            # 格式，是解码器没去要。解码器修好之后，这个分支就是那次打包：`Scale`/`B` 是 initializer，
+            # 记录要的是槽，`epsilon` 从属性搬进 `p[1]` 的浮点位。
+            #
+            # **布局才是会悄悄错的那一半。** ONNX 在 NCHW 的 `axis..3` 上归一化，而 blob 的张量是
+            # NHWC、运行期归一化的是**末尾**轴。在 (0,2,3,1) 置换下，两种说法只在 `axis <= 1` 时一致：
+            # `axis=1` 归一化 (C,H,W)，在 NHWC 里正是末尾的 (H,W,C)；`axis=0` 归一化全部。`axis=2`
+            # 在 ONNX 里是 (H,W)，在 NHWC 里落在位置 (1,2)，**不是**一段末尾轴——照 `p[0] = 1` 翻译
+            # 会把通道轴也一起归一化，而 `axis=3` 会只归一化一条轴、运行期却归一化两条。两种都按名字
+            # 拒绝。`Scale`/`B` 按 ONNX 轴序到达（`X.shape[axis:]`），所以用与权重同一条规则置换——
+            # 沿错轴应用的 scale 是一个所有形状检查都接受的错数。
+            src = edge(node.input[0])
+            src_shape = shape_of.get(src)
+            if not src_shape:
+                raise Unsupported(f"{label}: the input shape is not known")
+            if len(src_shape) != 4:
+                raise Unsupported(f"{label}: rank {len(src_shape)}; the axis map below is the "
+                                  "NCHW -> NHWC permutation of a rank-4 tensor, and this importer "
+                                  "carries every tensor at rank 4")
+            attrs = _attrs(node)
+            axis = int(attrs["axis"].i) if "axis" in attrs else -1
+            if axis < 0:
+                axis += 4
+            if axis < 0 or axis >= 4:
+                raise Unsupported(f"{label}: axis {axis} is outside rank 4")
+            # NCHW axis -> the NHWC position it occupies. `np.transpose(x, (0,2,3,1))` is the
+            # forward map (NHWC position j holds NCHW axis `(0,2,3,1)[j]`), so the inverse -- which
+            # is what is needed here -- is `(0,3,1,2)`. The two differ (the map is not an
+            # involution), and using the forward one silently mislabels which axes are normalised.
+            #
+            # NCHW 轴 → 它在 NHWC 里的位置。`np.transpose(x, (0,2,3,1))` 是正向映射（NHWC 的第 j 位
+            # 装的是 NCHW 的第 `(0,2,3,1)[j]` 轴），所以这里需要的逆映射是 `(0,3,1,2)`。两者不同
+            #（这个置换不是对合），用正向那个会把"哪几条轴被归一化"标错。
+            to_nhwc = (0, 3, 1, 2)
+            normalised = sorted(to_nhwc[a] for a in range(axis, 4))
+            if normalised != list(range(4 - len(normalised), 4)):
+                raise Unsupported(
+                    f"{label}: axis={axis} normalises NCHW axes {list(range(axis, 4))}, which in "
+                    f"the blob's NHWC layout is {normalised} -- not a trailing run, and the runtime "
+                    "normalises trailing axes only; only axis 0 (everything) and axis 1 (C,H,W -> "
+                    "H,W,C) keep the two descriptions equal")
+            nhwc_axis = 4 - len(normalised)
+            # The source in ONNX order: NHWC [N,H,W,C] read back as NCHW [N,C,H,W].
+            nchw_dims = [src_shape[0], src_shape[3], src_shape[1], src_shape[2]]
+            wanted = nchw_dims[axis:]
+            scale_name = node.input[1] if len(node.input) > 1 and node.input[1] else None
+            scale = weights.get(scale_name) if scale_name else None
+            if scale is None:
+                raise Unsupported(f"{label}: Scale must be a static initializer")
+            bias_name = node.input[2] if len(node.input) > 2 and node.input[2] else None
+            bias = weights.get(bias_name) if bias_name else None
+            for what, array in (("Scale", scale), ("B", bias)):
+                if array is not None and list(array.shape) != wanted:
+                    raise Unsupported(f"{label}: {what} has shape {list(array.shape)}, "
+                                      f"{wanted} expected (X.shape[axis:]) -- only the exact "
+                                      "normalised extent is accepted, because a broadcast this "
+                                      "importer does not model would apply the wrong factors")
+            # `axis == 1`'s operands are (C,H,W) and have to become (1,H,W,C); `axis == 0`'s are
+            # already full rank. `nchw_to_nhwc_payload` is the same permutation the conv weights go
+            # through, so the two places that can swap an axis share one implementation.
+            def affine_slot(array):
+                ranked = np.asarray(array, dtype=np.float32)
+                ranked = ranked.reshape([1] + wanted) if axis == 1 else ranked
+                return _nchw_to_nhwc(list(ranked.shape)), nchw_to_nhwc_payload(ranked)
+
+            epsilon = float(_scalar(attrs.get("epsilon"), 1e-5))
+            epsilon_bits = int(np.array([epsilon], dtype="<f4").view("<u4")[0])
+            out_shape = list(src_shape)
+            declare(node.output[0], out_shape, b"")
+            scale_dims, scale_payload = affine_slot(scale)
+            declare(scale_name, scale_dims, scale_payload.tobytes())
+            if bias is not None:
+                bias_dims, bias_payload = affine_slot(bias)
+                declare(bias_name, bias_dims, bias_payload.tobytes())
+            nodes.append({"op": "layer_norm", "in": src, "out": node.output[0],
+                          "w": scale_name, "b": bias_name,
+                          "p": (nhwc_axis, epsilon_bits, 0, 0)})
+            shape_of[node.output[0]] = out_shape
             continue
 
         if kind == "LeakyRelu":

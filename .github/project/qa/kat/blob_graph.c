@@ -751,14 +751,41 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             params.axis = node->p[0];
             status = infr_softmax_f32(&in_t, &params, &out_t, workspace);
         } else if (node->op == KAT_BLOB_OP_LAYER_NORM) {
+            /* `w`/`b` are the second and third operands, which is where a v2/v3 record has always
+             * kept a weight and a bias -- this arm simply never asked for them, so a node that
+             * named them was decoded as a bare normalisation. A node that names neither keeps
+             * that behaviour exactly (NULL, NULL), so every blob written before this line means
+             * what it meant then; a node that names one gets it bound, because the operator takes
+             * an optional scale and an optional bias independently.
+             *
+             * `w`/`b` 是第二、第三个操作数——v2/v3 记录一直把权重与偏置放在那里，只是这个分支从没
+             * 去取，于是点名了它们的节点被解码成了裸归一化。两个都不点名的节点行为逐字不变
+             *（NULL、NULL），所以这一行之前写下的每个 blob 含义都不变；点名了的上一个就被绑定，
+             * 因为算子对 scale 与 bias 是各自可选的。 */
             infr_tensor in_t;
+            infr_tensor scale_t;
+            infr_tensor bias_t;
             infr_layer_norm_params params;
+            const infr_tensor *scale = NULL;
+            const infr_tensor *bias = NULL;
             if (!bind_slot(bytes, &slots[in_idx], arena, &in_t)) {
                 return KAT_BLOB_ERR_SLOT;
             }
+            if (w_idx != KAT_BLOB_NO_SLOT) {
+                if (!bind_slot(bytes, &slots[w_idx], arena, &scale_t)) {
+                    return KAT_BLOB_ERR_SLOT;
+                }
+                scale = &scale_t;
+            }
+            if (b_idx != KAT_BLOB_NO_SLOT) {
+                if (!bind_slot(bytes, &slots[b_idx], arena, &bias_t)) {
+                    return KAT_BLOB_ERR_SLOT;
+                }
+                bias = &bias_t;
+            }
             params.axis = node->p[0];
             memcpy(&params.epsilon, &node->p[1], sizeof(params.epsilon));
-            status = infr_layer_norm_f32(&in_t, NULL, NULL, &params, &out_t);
+            status = infr_layer_norm_f32(&in_t, scale, bias, &params, &out_t);
         } else if (binary_kernel_name(node->op) != 0) {
             /* Binary node: `in_slot` and `w_slot` are the two operands (the field a
              * weightful node uses for its filter), `b_slot` stays empty. */

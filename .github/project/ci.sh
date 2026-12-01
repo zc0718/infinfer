@@ -58,9 +58,23 @@ done
 # the result to a blob written by hand. Running only one of them would be the same mistake as
 # having one door -- the claim is that the model behaves the same whichever side it came from.
 #
+# The two are not equally available, and pretending otherwise is how a check stops running: the
+# ONNX importer needs the `onnx` package, which this interpreter may not have, while the `.tflite`
+# one reads a schema vendored in the tree. So the ONNX half runs when `onnx` imports and says
+# **in the log** when it does not, instead of the hook silently covering one door and claiming two.
+#
 # 两个前端必须落在同一批字节上。`onnx_subset` 由导入器自己的 selftest 证明，`tflite_subset` 由它
 # 自己的：各自造一个单算子模型、翻译、再与手写 blob 比对。只跑其中一个，与"只开一扇门"是同一个错
 # ——主张的是同一个模型从哪边进来行为都一样。
+#
+# 两者的可运行性并不相同，而假装相同正是检查悄悄停跑的方式：ONNX 导入器要 `onnx` 包，这个解释器
+# 不一定有；`.tflite` 那份读的是随仓的 schema。所以 ONNX 那半在 `onnx` 可导入时运行，不可导入时
+# **在日志里说出来**——而不是钩子只盖住一扇门却声称盖了两扇。
+if python3 -c "import onnx" >/dev/null 2>&1; then
+    python3 .github/project/qa/prep/emit_onnx_blob.py --selftest || status=1
+else
+    echo "[ci] emit_onnx_blob.py --selftest NOT run: this python3 has no 'onnx' package"
+fi
 python3 .github/project/qa/prep/tflite_subset.py || status=1
 python3 .github/project/docs/capability_surface.py --check || status=1
 python3 .github/project/docs/gallery_surface.py --check || status=1
