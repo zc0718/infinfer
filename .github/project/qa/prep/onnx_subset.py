@@ -76,7 +76,7 @@ PASSTHROUGH = {"Flatten", "Reshape", "Identity"}
 # 翻译器用**独立分支**而不是 `NODE_OPS` 处理的算子：一个变成一个节点（`LeakyRelu` → mul + maximum），
 # 另一个的参数在 ONNX 里是属性（`Softmax` → `p[0]`）。它们同样是被翻译的，所以必须进 census 读作
 # "导入器服务这个算子"的集合——漏掉它们会让 R13a 把一个已服务的算子报成未服务，是反方向的同一类错。
-SPECIAL = {"LeakyRelu", "Softmax", "Pad", "Transpose"}
+SPECIAL = {"LeakyRelu", "Softmax", "Pad", "Transpose", "Concat"}
 # ONNX op_type -> the blob activation name (a `blobfmt.ACT` key).
 ACTIVATIONS = {
     "Relu": "relu",
@@ -106,12 +106,6 @@ DEFERRED = {
     # `infr_layer_norm_f32`、`infr_pad_f32` 都在且都被测过——缺的是 **blob 里的节点**：每个都要把
     # 逐轴参数打包进记录（或从 initializer 解析出来）并在 `blobfmt` 里有一个算子码。七件是同一块
     # 工作，所以记成一条待办而不是七条；也正是它，让 R13a 在有人写下来之前先学会了读 `composed` 行。
-    "Concat": "half done and held back on purpose: the translation packs the axis correctly, but a "
-              "**constant** operand never goes through `declare`, so it has no slot to point at "
-              "and the build fails on an unknown name. That is two lines -- declare the "
-              "initializer as a slot with its payload -- and it was left out rather than shipped "
-              "untested, because a translator that only works when both operands are computed is "
-              "the shape of bug this file exists to make visible",
     "Resize": "the runtime operator exists (`infr_resize_f32`); ONNX spells the target shape as "
               "an *input* and the blob as an 8-bit-per-axis packing that this importer does not "
               "build yet",
@@ -351,6 +345,38 @@ def nchw_to_nhwc_payload(array):
 BINARY_OPS = ("Mul", "Add", "Sub", "Div", "Max", "Min")
 
 
+def ensure_constant_slot(name, declare, shape_of, slot_of, weights):
+    """Declare a constant as a blob slot if the node table is about to point at it.
+
+    Returns its shape. A constant that some node names has to be a slot with its payload, because
+    the record refers to operands by **index** -- and a constant that no node names stays out of
+    the blob, which is why this is done on demand rather than for every initializer.
+
+    若某个节点要点名一个常量，它就必须是带 payload 的槽——记录是按**下标**引用操作数的。没有节点
+    点名的常量不进 blob，所以这是按需声明而不是把所有 initializer 都铺进去。
+    """
+    import numpy as np
+
+    if name in shape_of:
+        return shape_of[name]
+    if name in slot_of:
+        # Already a slot but never went through `shape_of` (a constant declared by an earlier
+        # node): its shape still has to be readable, and it comes from the initializer.
+        # 已经是槽但没进 `shape_of`（被更早的节点声明的常量）：形状仍要能读，从 initializer 取。
+        array = weights.get(name)
+        if array is None:
+            raise Unsupported(f"the constant {name!r} has a slot but no shape")
+        return [int(d) for d in np.asarray(array).shape]
+
+    array = weights.get(name)
+    if array is None:
+        raise Unsupported(f"the constant {name!r} is neither a slot nor an initializer")
+    dims = [int(d) for d in np.asarray(array).shape]
+    declare(name, dims, np.ascontiguousarray(array, dtype="<f4").tobytes())
+    shape_of[name] = dims
+    return dims
+
+
 def translate(model):
     """ONNX model -> v2 blob bytes. Raises `Unsupported`, naming the node."""
     problems = check(model)
@@ -425,6 +451,45 @@ def translate(model):
                                       f"{after}); only shape-only reshapes are dropped")
             alias_of[node.output[0]] = src
             shape_of[node.output[0]] = list(shape_of[src])
+            continue
+
+        if kind == "Concat":
+            # The blob's `concat` node is binary (operands in `in`/`w`) and carries the axis in
+            # `p[0]`, so a three-input ONNX node is refused by name instead of folded -- folding
+            # changes the association order silently.
+            #
+            # The first version of this branch died on a constant operand: a constant never goes
+            # through `declare`, so `shape_of` had no entry and the slot table no name. Both are
+            # fixed here, and the fix is general -- any operator with a constant operand needs the
+            # same three lines, so they live in one helper instead of in each branch.
+            #
+            # blob 的 `concat` 节点是二元的（操作数在 `in`/`w`），轴在 `p[0]`，所以三输入的 ONNX
+            # 节点按名字拒绝而不是折链——折链会悄悄改变结合顺序。第一版分支栽在常量操作数上：常量
+            # 不走 `declare`，于是 `shape_of` 没有它、槽表也没有名字。下面两处都修了，而且这个修法
+            # 是通用的——任何带常量操作数的算子都需要这三行，所以它们住在一个助手函数里，而不是每个
+            # 分支各写一遍。
+            src = edge(node.input[0])
+            src_shape = shape_of.get(src)
+            if not src_shape:
+                raise Unsupported(f"{label}: the input shape is not known")
+            if len(node.input) != 2:
+                raise Unsupported(f"{label}: {len(node.input)} inputs -- the blob's concat node "
+                                  "is binary, and folding a variadic concat would change the "
+                                  "association order silently")
+            rank = len(src_shape)
+            axis = int(_attrs(node).get("axis").i) if "axis" in _attrs(node) else 0
+            if axis < 0:
+                axis += rank
+            if axis < 0 or axis >= rank:
+                raise Unsupported(f"{label}: axis {axis} is outside rank {rank}")
+            other = edge(node.input[1])
+            other_shape = ensure_constant_slot(other, declare, shape_of, slot_of, weights)
+            out_dims = list(src_shape)
+            out_dims[axis] += other_shape[axis]
+            declare(node.output[0], out_dims, b"")
+            shape_of[node.output[0]] = out_dims
+            nodes.append({"op": "concat", "in": src, "out": node.output[0], "w": other,
+                          "p": (axis, 0, 0, 0)})
             continue
 
         if kind == "Transpose":

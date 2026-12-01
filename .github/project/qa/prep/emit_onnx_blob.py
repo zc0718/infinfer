@@ -503,6 +503,39 @@ def selftest() -> int:
         else:
             print("[emit_onnx_blob] PASS Transpose translates with its perm packed into the record")
 
+    # 3f. `Concat` with a **constant** operand: the case that killed the first version. A constant
+    # has to become a slot with its payload before a node can point at it, so the check runs a
+    # model whose second operand is an initializer -- a translation that only works when both
+    # operands happen to be computed would pass every other case in this file.
+    #
+    # 3f. 带**常量**操作数的 `Concat`：正是打死第一版的那一档。常量必须先变成带 payload 的槽，节点
+    # 才指得到它，所以这里跑的是第二个操作数为 initializer 的模型——"两个操作数恰好都是算出来的"才行
+    # 的翻译器，会通过本文件里其它每一条用例。
+    cc = onnx.ModelProto()
+    cc.CopyFrom(model)
+    cc_node = cc.graph.node.add()
+    cc_node.op_type = "Concat"
+    cc_node.name = "concat"
+    cc_node.input.extend(["p", "bias"])
+    cc_node.output.extend(["cc_out"])
+    cc_node.attribute.extend([onnx.helper.make_attribute("axis", 3)])
+    cc.graph.output[0].name = "cc_out"
+    if onnx_subset.check(cc):
+        failures += 1
+        print(f"[emit_onnx_blob] FAIL Concat was refused: {onnx_subset.check(cc)}", file=sys.stderr)
+    else:
+        counts, refs, ops = blobfmt.layout(onnx_subset.translate(cc))
+        if list(ops)[-1] != blobfmt.OP["concat"]:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL Concat did not translate to a concat node: {ops}",
+                  file=sys.stderr)
+        elif len(counts) <= 3:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL the constant operand never became a slot: {counts}",
+                  file=sys.stderr)
+        else:
+            print("[emit_onnx_blob] PASS Concat translates with its constant operand as a slot")
+
     # 4. ONNX's default HardSigmoid is a different function and must be refused.
     shifted = onnx.ModelProto()
     shifted.CopyFrom(model)
