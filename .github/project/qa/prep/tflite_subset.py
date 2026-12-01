@@ -76,6 +76,13 @@ BUILTINS = {
     "CONV_2D": "conv2d",
     "DEPTHWISE_CONV_2D": "conv2d",
     "FULLY_CONNECTED": "fc",
+    # `STRIDED_SLICE` never reaches the binary fallthrough -- it has its own branch and becomes a
+    # chain of single-axis `slice` nodes -- but it belongs here so `check()` accepts the operator
+    # and the operator's own type rule (integer constants) applies to it.
+    #
+    # `STRIDED_SLICE` 不会走到二元分支——它有独立分支、会变成一串单轴 `slice` 节点——但仍列在这里，
+    # 这样 `check()` 接受这个算子，算子自身的类型规则（整数常量）也会作用到它身上。
+    "STRIDED_SLICE": "slice",
 }
 
 # Operators that change how a tensor is spelled, never its numbers. The blob names tensors by slot
@@ -145,6 +152,33 @@ def tensor_name(tensor, index):
     if isinstance(name, bytes):
         name = name.decode("utf-8", "replace")
     return name or f"t{index}"
+
+
+def constant_ints(model, schema, tensor):
+    """The integers a constant integer tensor holds, or `None` when it is not a constant.
+
+    Throws `Unsupported` for a float tensor: a slice's bounds have to be integers, and reading
+    float bytes as integers would produce bounds that look plausible and select the wrong window.
+
+    常量整数张量里的整数；不是常量时返回 `None`。浮点张量抛 `Unsupported`——切片的边界必须是整数，
+    把浮点字节当整数读会得到看起来合理、却选中错误窗口的边界。
+    """
+    import struct
+
+    index = tensor.buffer if tensor.buffer is not None else 0
+    holder = model.buffers[index] if 0 <= index < len(model.buffers) else None
+    if holder is None or holder.data is None:
+        return None
+    if tensor.type == schema.TensorType.INT64:
+        code = "q"
+    elif tensor.type == schema.TensorType.INT32:
+        code = "i"
+    else:
+        raise Unsupported(f"tensor {tensor_name(tensor, 0)!r} has type {tensor.type}; a slice "
+                          "bound must be an integer")
+    raw = bytes(holder.data)
+    count = len(raw) // struct.calcsize(code)
+    return list(struct.unpack(f"<{count}{code}", raw[:count * struct.calcsize(code)]))
 
 
 def enum_name(owner, code):
@@ -437,6 +471,86 @@ def translate(model):
             axis = len(out_dims) - 1
             nodes.append({"op": BUILTINS[builtin], "in": src, "out": out_name,
                           "p": (axis, 0, 0, 0)})
+            continue
+        if builtin == "STRIDED_SLICE":
+            # TFLite's multi-axis slice. The blob's node is single-axis, so this **decomposes**
+            # exactly like the ONNX `Slice` branch does: one node per axis whose bounds actually
+            # cut something. An axis that selects everything emits nothing, which is why the list
+            # is built first and the last entry gets the graph output's name.
+            #
+            # The masks are what make the operands mean something else: `newAxisMask` inserts an
+            # axis, `shrinkAxisMask` removes one, and `ellipsisMask` changes which axes `begin`
+            # and `end` name at all. None of those is a slice, so any non-zero mask is refused by
+            # name instead of being translated into a chain that quietly produces another shape.
+            #
+            # TFLite 的多轴切片。blob 的节点是单轴的，所以这里与 ONNX `Slice` 分支一样**分解**：
+            # 每条真正切掉东西的轴一个节点。整轴全选的轴不产出节点，这也是先收集列表、再让最后一
+            # 项拿到图输出名的原因。
+            #
+            # 掩码才是让操作数换含义的东西：`newAxisMask` 插一条轴、`shrinkAxisMask` 去掉一条、
+            # `ellipsisMask` 改的是 `begin`/`end` 到底点哪几条轴。它们都不是切片，所以任何非零
+            # 掩码都按名字拒绝，而不是翻译成一串悄悄产出另一种形状的链。
+            options = op.builtinOptions
+            masks = {} if options is None else {
+                name: int(getattr(options, name, 0) or 0)
+                for name in ("beginMask", "endMask", "ellipsisMask", "newAxisMask",
+                             "shrinkAxisMask")}
+            if any(masks.values()):
+                raise Unsupported(f"op{index}: STRIDED_SLICE masks {masks}; only an all-zero mask "
+                                  "is translated, because an inserted, removed or ellipsis axis "
+                                  "changes the shape differently than a slice does")
+            src = resolved(named(op.inputs[0]))
+            src_dims = shape_of[src]
+            rank = len(src_dims)
+            bounds = [constant_ints(model, schema, subgraph.tensors[op.inputs[slot]])
+                      for slot in (1, 2, 3)]
+            if any(values is None for values in bounds):
+                raise Unsupported(f"op{index}: begin/end/strides must be static integer tensors")
+            begin, end, strides = bounds
+            if not len(begin) == len(end) == len(strides):
+                raise Unsupported(f"op{index}: begin/end/strides lengths disagree "
+                                  f"({len(begin)}/{len(end)}/{len(strides)})")
+            if len(begin) > rank:
+                raise Unsupported(f"op{index}: {len(begin)} bounds for a rank-{rank} tensor")
+            cuts = []
+            for axis in range(len(begin)):
+                step = int(strides[axis])
+                if step < 1:
+                    raise Unsupported(f"op{index}: stride {step} on axis {axis}; a reversal is a "
+                                      "different index mapping and the record carries a "
+                                      "non-negative step")
+                dim = int(src_dims[axis])
+                start = int(begin[axis])
+                stop = int(end[axis])
+                if start < 0:
+                    start += dim
+                if stop < 0:
+                    stop += dim
+                start = max(0, min(start, dim))
+                stop = max(0, min(stop, dim))
+                length = 0 if stop <= start else (stop - start + step - 1) // step
+                if length == 0:
+                    raise Unsupported(f"op{index}: axis {axis} slices to nothing")
+                if start == 0 and length == dim and step == 1:
+                    continue
+                cuts.append((axis, start, stop, step, length))
+            if not cuts:
+                # A slice that selects everything is an alias, not a node.
+                # 什么都没切掉的切片是别名，不是节点。
+                alias_of[out_name] = src
+                shape_of[out_name] = list(src_dims)
+                continue
+            current = src
+            current_dims = list(src_dims)
+            for position, (axis, start, stop, step, length) in enumerate(cuts):
+                last = position == len(cuts) - 1
+                stage_name = out_name if last else f"{out_name}~a{axis}"
+                current_dims[axis] = length
+                declare(stage_name, list(current_dims), b"")
+                nodes.append({"op": "slice", "in": current, "out": stage_name,
+                              "p": (axis, start, stop, 0 if step == 1 else step)})
+                shape_of[stage_name] = list(current_dims)
+                current = stage_name
             continue
         if builtin in ("CONV_2D", "DEPTHWISE_CONV_2D"):
             # Both land on the blob's one `conv2d` node, because the blob's convolution **is**
@@ -909,6 +1023,54 @@ def selftest():
                           f"{[entry[0] for entry in fc_nodes]}")
     if fc_nodes[1][1] != blobfmt.ACT["relu"]:
         raise Unsupported(f"the fused RELU did not reach the node's act byte: {fc_nodes[1][1]}")
+
+    # `STRIDED_SLICE` decomposes like the ONNX `Slice`, and the assertion is on the **chain**: a
+    # rank-3 [2,3,4] cut on axis 0 (1..2) and axis 2 (1..4 step 2), with axis 1 selecting
+    # everything and therefore emitting nothing. Two nodes, and the intermediate slot must shrink
+    # on exactly one axis. A mask is refused by name, because an inserted or removed axis is not
+    # a slice.
+    #
+    # `STRIDED_SLICE` 与 ONNX 的 `Slice` 一样分解，断言打在**链**上：秩 3 的 [2,3,4] 在轴 0（1..2）
+    # 与轴 2（1..4、步长 2）上切，轴 1 全选因而不产出节点。两个节点，中间槽必须恰好缩一条轴。
+    # 掩码按名字拒绝——插入或删除一条轴不是切片。
+    import struct as _struct
+
+    ss_options = schema.StridedSliceOptionsT()  # every mask zero
+    ss_model = make_model(
+        [("x", [2, 3, 4], schema.TensorType.FLOAT32, None),
+         ("begin", [3], schema.TensorType.INT32, _struct.pack("<3i", 1, 0, 1)),
+         ("end", [3], schema.TensorType.INT32, _struct.pack("<3i", 2, 3, 4)),
+         ("strides", [3], schema.TensorType.INT32, _struct.pack("<3i", 1, 1, 2)),
+         ("y", [1, 3, 2], schema.TensorType.FLOAT32, None)],
+        [("STRIDED_SLICE", [0, 1, 2, 3], [4], ss_options)])
+    if check(ss_model):
+        raise Unsupported(f"STRIDED_SLICE was refused: {check(ss_model)}")
+    ss_blob = translate(ss_model)
+    ss_nodes = blobfmt.nodes(ss_blob)
+    if [entry[0] for entry in ss_nodes] != [blobfmt.OP["input"], blobfmt.OP["slice"],
+                                            blobfmt.OP["slice"]]:
+        raise Unsupported(f"STRIDED_SLICE did not decompose into two single-axis nodes: "
+                          f"{[entry[0] for entry in ss_nodes]}")
+    if tuple(ss_nodes[1][4]) != (0, 1, 2, 0) or tuple(ss_nodes[2][4]) != (2, 1, 4, 2):
+        raise Unsupported(f"STRIDED_SLICE packed {ss_nodes[1][4]} then {ss_nodes[2][4]}; wanted "
+                          "(0,1,2,0) then (2,1,4,2)")
+    _v, _n, _s, ss_slots = blobfmt.walk_slots(ss_blob)
+    # `walk_slots` pads dims to four; these fixtures are rank 3, so compare the rank.
+    if list(ss_slots[ss_nodes[1][3][0]]["dims"][:3]) != [1, 3, 4]:
+        raise Unsupported(f"the intermediate slot is {list(ss_slots[ss_nodes[1][3][0]]['dims'])}, "
+                          "[1,3,4] expected")
+    if list(ss_slots[ss_nodes[2][3][0]]["dims"][:3]) != [1, 3, 2]:
+        raise Unsupported(f"the slice output is {list(ss_slots[ss_nodes[2][3][0]]['dims'])}, "
+                          "[1,3,2] expected")
+    ss_options.beginMask = 1
+    try:
+        translate(ss_model)
+    except Unsupported as exc:
+        if "masks" not in str(exc):
+            raise Unsupported(f"STRIDED_SLICE refused a mask without naming it: {exc}")
+    else:
+        raise Unsupported("a STRIDED_SLICE mask was accepted")
+    ss_options.beginMask = 0
 
     # And the boundary: a non-square kernel cannot be carried by the record's single kernel size,
     # so it is refused by name rather than silently squared.
