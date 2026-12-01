@@ -482,13 +482,26 @@ def check_blob_activation_table(problems, header_text=None, act_map=None):
 
 
 def matrix_onnx_ops(data):
-    """Every ONNX op the matrix claims, as `{op: [kernel, ...]}`."""
+    """Every ONNX op the matrix claims, as `{op: [kernel, ...]}`.
+
+    `composed` rows are included on purpose. R13a used to read `kernels` only, and seven
+    composed rows were claiming ONNX ops the importer has never heard of -- `Pad`, `Slice`,
+    `Transpose`, `Concat`, `Resize`, `Softmax`, `LayerNormalization`. Nothing was red, because
+    the rule never looked, which is the same failure mode R13a exists to prevent one section up.
+    A claim is a claim wherever the matrix writes it.
+
+    `composed` 行是**故意**一起读的。R13a 原先只看 `kernels`，而七行 composed 一直在声称导入器
+    从没听过的 ONNX 算子——`Pad`、`Slice`、`Transpose`、`Concat`、`Resize`、`Softmax`、
+    `LayerNormalization`。当时什么都不红，因为规则根本没看；这与 R13a 存在的理由只隔一个 section。
+    声称就是声称，矩阵写在哪儿都算。
+    """
     ops = {}
-    for name, entry in sorted((data.get("kernels") or {}).items()):
-        for item in entry.get("onnx") or []:
-            op = item.get("op") if isinstance(item, dict) else None
-            if op:
-                ops.setdefault(op, []).append(name)
+    for section in ("kernels", "composed"):
+        for name, entry in sorted((data.get(section) or {}).items()):
+            for item in entry.get("onnx") or []:
+                op = item.get("op") if isinstance(item, dict) else None
+                if op:
+                    ops.setdefault(op, []).append(name)
     return ops
 
 

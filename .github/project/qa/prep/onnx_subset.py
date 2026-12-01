@@ -83,6 +83,38 @@ ACTIVATIONS = {
 # 而沉默与“我们支持它”无法区分：`census_gate` 的 R13a 现在拒绝“既没翻译也没登记”的矩阵声称，
 # R13b 拒绝“工作已经完成却还留着”的条目。
 DEFERRED = {
+    # The seven composed operators the matrix claims and this importer does not walk yet. They
+    # are not missing bodies -- `infr_transpose_f32`, `infr_concat_f32`, `infr_resize_f32`,
+    # `infr_slice_f32`, `infr_softmax_f32`, `infr_layer_norm_f32` and `infr_pad_f32` all exist and
+    # are tested -- they are missing **nodes in the blob**: each needs its per-axis parameters
+    # packed into the record (or resolved from initializers) and an op code in `blobfmt`. That is
+    # the same piece of work for all seven, which is why they are one entry of backlog rather
+    # than seven, and why R13a learned to read `composed` rows before anybody wrote them down.
+    #
+    # 矩阵声称、而本导入器还没走的七个组合算子。缺的**不是实现体**——`infr_transpose_f32`、
+    # `infr_concat_f32`、`infr_resize_f32`、`infr_slice_f32`、`infr_softmax_f32`、
+    # `infr_layer_norm_f32`、`infr_pad_f32` 都在且都被测过——缺的是 **blob 里的节点**：每个都要把
+    # 逐轴参数打包进记录（或从 initializer 解析出来）并在 `blobfmt` 里有一个算子码。七件是同一块
+    # 工作，所以记成一条待办而不是七条；也正是它，让 R13a 在有人写下来之前先学会了读 `composed` 行。
+    "Transpose": "the runtime operator exists (`infr_transpose_f32`); the blob has no node for a "
+                 "permutation and this importer does not read the `perm` attribute yet",
+    "Concat": "the runtime operator exists (`infr_concat_f32`); the blob carries the axis, but "
+              "this importer does not resolve the variadic input list into slots",
+    "Resize": "the runtime operator exists (`infr_resize_f32`); ONNX spells the target shape as "
+              "an *input* and the blob as an 8-bit-per-axis packing that this importer does not "
+              "build yet",
+    "Slice": "the runtime operator exists (`infr_slice_f32`, and `strided_slice` is the same "
+             "contract with a step); opset 10+ puts starts/ends/axes/steps in initializer-fed "
+             "inputs, which this importer does not fold back into per-axis records",
+    "Softmax": "the runtime operator exists (`infr_softmax_f32`); `p = (axis, 0, 0, 0)` is the "
+               "blob's form and the axis is an attribute here, so translating it is one line -- "
+               "it is deferred only because it belongs to the same import pass as the six above",
+    "LayerNormalization": "the runtime operator exists (`infr_layer_norm_f32`); epsilon travels "
+                          "as float bits in the blob and as an attribute here, same import pass",
+    "Pad": "the runtime operator exists (`infr_pad_f32`, constant mode only); ONNX ships the pads "
+           "as an initializer tensor and the blob wants per-axis u32 pairs, which is the one "
+           "non-trivial conversion of the seven",
+
     "MatMul": "`fc` serves it at the library level, but the importer only translates `Gemm`, "
               "which carries the bias and transB handling; a bare MatMul would need those "
               "rules restated here, and MobileNetV3 has none",
