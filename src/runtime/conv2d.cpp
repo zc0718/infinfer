@@ -44,7 +44,8 @@ struct conv_plan {
     uint32_t groups;
     uint32_t in_per_group;
     uint32_t out_per_group;
-    uint32_t window_len; /* kh * kw * in_per_group: the dot-product length */
+    uint32_t window_len;      /* kh * kw * in_per_group: the dot-product length */
+    int32_t input_zero_point; /* the quantised zero the padding has to mean */
 };
 
 infr_status build_plan(const infr_tensor* input, const infr_tensor* filter, const infr_conv2d_params* params,
@@ -67,6 +68,7 @@ infr_status build_plan(const infr_tensor* input, const infr_tensor* filter, cons
     plan->pad_h = params->pad_h;
     plan->pad_w = params->pad_w;
     plan->groups = params->groups;
+    plan->input_zero_point = input->quant.zero_point;
 
     if (params->in_channels != plan->in_c || params->out_channels != plan->out_c) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -132,7 +134,17 @@ float gather_one(const float* in, const conv_plan& plan, uint32_t channel, int32
  * 接纳非对称输入，就是这一行要改。 */
 int8_t gather_one_i8(const int8_t* in, const conv_plan& plan, uint32_t channel, int32_t iy, int32_t ix) {
     if (iy < 0 || ix < 0 || iy >= static_cast<int32_t>(plan.in_h) || ix >= static_cast<int32_t>(plan.in_w)) {
-        return INT8_C(0);
+        /* The padding value is the **quantised zero**, not the raw 0. With a symmetric input they
+         * are the same byte, which is why raw 0 was right until asymmetric inputs were supported;
+         * with a zero point of -128 they differ, and filling raw 0 makes every edge pixel wrong by
+         * `zero_point * (weights that read outside the image)`. The first version of this change
+         * kept the raw 0 and corrected afterwards -- the independent reference caught it, because
+         * that correction also applied to positions the definition never reads.
+         *
+         * 填充值是**量化零**，不是原始的 0。对称输入时两者是同一个字节，所以"填 0"一直是对的；
+         * 零点为 128 的偏移时它们不同，填原始 0 会让每个边缘像素都差 `零点 * (读到界外的权重)`
+         * ——这个改动的第一版保留了原始 0、打算事后校正，独立的参考实现当场抓住了它。 */
+        return static_cast<int8_t>(plan.input_zero_point);
     }
     const uint32_t row = static_cast<uint32_t>(iy) * plan.in_w;
     const uint32_t pixel = row + static_cast<uint32_t>(ix);
@@ -408,8 +420,8 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
      * operator checks its dtype first: an unsupported dtype answers UNSUPPORTED. Asymmetric input
      * is refused rather than approximated -- the padding value would be wrong, and a wrong padding
      * value is invisible in the output. */
-    const bool input_ok = input->dtype == INFR_DTYPE_I8 && input->quant.kind == INFR_QUANT_PER_TENSOR &&
-                          input->quant.scale > 0.0F && input->quant.zero_point == 0;
+    const bool input_ok =
+        input->dtype == INFR_DTYPE_I8 && input->quant.kind == INFR_QUANT_PER_TENSOR && input->quant.scale > 0.0F;
     const bool filter_ok = filter->dtype == INFR_DTYPE_I8 &&
                            ((filter->quant.kind == INFR_QUANT_PER_TENSOR && filter->quant.scale > 0.0F) ||
                             (filter->quant.kind == INFR_QUANT_PER_CHANNEL && filter->quant.channel_scales != nullptr));
@@ -453,6 +465,11 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
         status = infr_workspace_alloc(workspace, static_cast<size_t>(plan.out_c) * sizeof(int32_t), alignof(int32_t),
                                       &accum_raw);
     }
+    void* zero_fix_raw = nullptr;
+    if (status == INFR_OK && plan.input_zero_point != 0) {
+        status = infr_workspace_alloc(workspace, static_cast<size_t>(plan.out_c) * sizeof(int32_t), alignof(int32_t),
+                                      &zero_fix_raw);
+    }
     if (status != INFR_OK) {
         (void)infr_workspace_release(workspace, mark);
         return status;
@@ -463,6 +480,23 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
     const auto* in = static_cast<const int8_t*>(input->data);
     const auto* weights = static_cast<const int8_t*>(filter->data);
     auto* out = static_cast<int8_t*>(output->data);
+    auto* zero_fix = static_cast<int32_t*>(zero_fix_raw);
+    if (zero_fix != nullptr) {
+        /* `-zero_point * sum of that output channel's weights`. The sum runs over the whole window
+         * rather than over the pixels that exist, because a padded position now contributes the
+         * zero point and has to be corrected with everything else.
+         *
+         * `-零点 * 该输出通道的权重之和`。求和覆盖整个窗口而不是只覆盖真实像素：填充位置现在贡献
+         * 的就是零点，它必须与其余位置一起被校正。 */
+        for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
+            const int8_t* row = weights + (static_cast<size_t>(oc) * plan.window_len);
+            int32_t total = 0;
+            for (uint32_t k = 0U; k < plan.window_len; ++k) {
+                total += row[k];
+            }
+            zero_fix[oc] = -plan.input_zero_point * total;
+        }
+    }
 
     for (uint32_t oy = 0U; oy < plan.out_h && status == INFR_OK; ++oy) {
         const int32_t base_y = static_cast<int32_t>(oy * plan.stride_h) - static_cast<int32_t>(plan.pad_h);
@@ -496,6 +530,19 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
             }
             if (status != INFR_OK) {
                 break;
+            }
+
+            if (zero_fix != nullptr) {
+                /* Applied to the pixel that was just accumulated, not before it: the dot kernel
+                 * **writes** `accum`, so a correction placed earlier corrects the previous pixel's
+                 * numbers and then gets overwritten -- which is exactly how the first version of
+                 * this change failed its own test.
+                 *
+                 * 作用在**刚刚算完**的那个像素上：点积内核是**写入** `accum`，放在更早的位置会校正
+                 * 上一个像素的数、随后被覆盖——这个改法的第一版正是这样没过自己的测试。 */
+                for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
+                    accum[oc] += zero_fix[oc];
+                }
             }
 
             /* The requantisation, once per pixel when the multiplier is the same for every channel

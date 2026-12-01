@@ -58,13 +58,12 @@ std::int8_t reference_requant(std::int64_t accumulator, std::int32_t bias, doubl
     return static_cast<std::int8_t>(scaled >= 0.0 ? scaled + 0.5 : scaled - 0.5);
 }
 
-std::vector<std::int8_t> reference_conv_i8(const std::vector<std::int8_t>& in, uint32_t in_h, uint32_t in_w,
-                                           uint32_t in_c, const std::vector<std::int8_t>& weights, uint32_t out_h,
-                                           uint32_t out_w, uint32_t out_c, uint32_t kh, uint32_t kw, uint32_t stride_h,
-                                           uint32_t stride_w, uint32_t pad_h, uint32_t pad_w, uint32_t groups,
-                                           const std::vector<std::int32_t>* bias,
-                                           const std::vector<float>& weight_scales, float input_scale,
-                                           float output_scale, std::int32_t output_zero_point) {
+std::vector<std::int8_t>
+reference_conv_i8(const std::vector<std::int8_t>& in, uint32_t in_h, uint32_t in_w, uint32_t in_c,
+                  const std::vector<std::int8_t>& weights, uint32_t out_h, uint32_t out_w, uint32_t out_c, uint32_t kh,
+                  uint32_t kw, uint32_t stride_h, uint32_t stride_w, uint32_t pad_h, uint32_t pad_w, uint32_t groups,
+                  const std::vector<std::int32_t>* bias, const std::vector<float>& weight_scales, float input_scale,
+                  float output_scale, std::int32_t output_zero_point, std::int32_t input_zero_point = 0) {
     const uint32_t in_per_group = in_c / groups;
     const uint32_t out_per_group = out_c / groups;
     std::vector<std::int8_t> out(static_cast<size_t>(out_h) * out_w * out_c, 0);
@@ -86,8 +85,18 @@ std::vector<std::int8_t> reference_conv_i8(const std::vector<std::int8_t>& in, u
                             const size_t in_index = ((static_cast<size_t>(iy) * in_w + static_cast<size_t>(ix)) * in_c +
                                                      (static_cast<size_t>(group) * in_per_group) + ci);
                             const size_t w_index = ((static_cast<size_t>(oc) * kh + ky) * kw + kx) * in_per_group + ci;
-                            acc +=
-                                static_cast<std::int64_t>(in[in_index]) * static_cast<std::int64_t>(weights[w_index]);
+                            // The zero point is subtracted before the multiply: that is the
+                            // definition. The operator instead corrects once per output channel
+                            // (`-zero_point * sum(weights)`), which is the same number computed a
+                            // cheaper way -- the two agreeing element by element is the point of
+                            // this reference.
+                            //
+                            // 零点在乘法之前减掉，这是定义。算子改成每个输出通道校正一次
+                            // （`-零点 * 权重之和`），是同一个数的更省算法——两者逐元素一致，正是
+                            // 这份参考实现的意义。
+                            acc += (static_cast<std::int64_t>(in[in_index]) -
+                                    static_cast<std::int64_t>(input_zero_point)) *
+                                   static_cast<std::int64_t>(weights[w_index]);
                         }
                     }
                 }
@@ -115,7 +124,8 @@ std::vector<std::int8_t> pattern(size_t count, int step) {
  * compare against the reference byte by byte. `weight_scales` has one entry per output channel. */
 void expect_conv_i8(uint32_t in_h, uint32_t in_w, uint32_t in_c, uint32_t out_c, uint32_t kh, uint32_t kw,
                     uint32_t stride, uint32_t pad, uint32_t groups, float input_scale, float output_scale,
-                    std::int32_t output_zero_point, bool with_bias, bool per_channel) {
+                    std::int32_t output_zero_point, bool with_bias, bool per_channel,
+                    std::int32_t input_zero_point = 0) {
     const uint32_t out_h = ((in_h + (2U * pad) - kh) / stride) + 1U;
     const uint32_t out_w = ((in_w + (2U * pad) - kw) / stride) + 1U;
     const uint32_t in_dims[4] = {1U, in_h, in_w, in_c};
@@ -143,7 +153,7 @@ void expect_conv_i8(uint32_t in_h, uint32_t in_w, uint32_t in_c, uint32_t out_c,
     bind_i8(&fixture, &input_data, &filter_data, &output_data, in_dims, filter_dims, out_dims);
     fixture.input.quant.kind = INFR_QUANT_PER_TENSOR;
     fixture.input.quant.scale = input_scale;
-    fixture.input.quant.zero_point = 0;
+    fixture.input.quant.zero_point = input_zero_point;
     if (per_channel) {
         fixture.filter.quant.kind = INFR_QUANT_PER_CHANNEL;
         fixture.filter.quant.channel_scales = weight_scales.data();
@@ -175,10 +185,22 @@ void expect_conv_i8(uint32_t in_h, uint32_t in_w, uint32_t in_c, uint32_t out_c,
 
     const auto want = reference_conv_i8(input_data, in_h, in_w, in_c, filter_data, out_h, out_w, out_c, kh, kw, stride,
                                         stride, pad, pad, groups, with_bias ? &bias_data : nullptr, weight_scales,
-                                        input_scale, output_scale, output_zero_point);
+                                        input_scale, output_scale, output_zero_point, input_zero_point);
     for (size_t i = 0; i < want.size(); ++i) {
         EXPECT_EQ(static_cast<int>(want[i]), static_cast<int>(output_data[i])) << "element " << i;
     }
+}
+
+// The asymmetric case, which is the one real exported models actually use: TFLite picks
+// activation ranges that land the zero point near -128. Dense 3x3 with padding, so the
+// correction has to hold at the padded positions too -- that is where an implementation that only
+// corrected the pixels that exist would drift.
+//
+// 非对称这一格才是真实导出的模型在用的：TFLite 选的激活区间会把零点放在 -128 附近。这里用带填充
+// 的 3x3 稠密卷积，所以校正必须在**被填充的位置**也成立——只校正真实像素的实现会在那里漂移。
+TEST(GraphConv2dI8, AsymmetricInputZeroPointMatchesTheDefinition) {
+    expect_conv_i8(5U, 5U, 2U, 3U, 3U, 3U, 1U, 1U, 1U, 0.021F, 0.037F, 13, true, true, -128);
+    expect_conv_i8(5U, 5U, 2U, 3U, 3U, 3U, 1U, 1U, 1U, 0.021F, 0.037F, -17, false, false, -128);
 }
 
 } // namespace
@@ -275,11 +297,13 @@ TEST(GraphConv2dI8, RejectsSubsetsItDoesNotPromise) {
     infr_workspace workspace{};
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
 
-    // Asymmetric input: the padding byte would be wrong, so it is refused rather than approximated.
-    fixture.input.quant.zero_point = -128;
-    EXPECT_EQ(INFR_ERR_UNSUPPORTED,
-              infr_conv2d_i8(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output, &workspace));
-    fixture.input.quant.zero_point = 0;
+    // Asymmetric input used to be refused here. It is supported now -- the padding byte is
+    // corrected rather than approximated -- so the case moved to
+    // `AsymmetricInputZeroPointMatchesTheDefinition`, where it is compared against the definition
+    // instead of against an error code.
+    //
+    // 非对称输入原先在这里被拒绝。现在**支持**了——填充字节被校正而不是被近似——所以那一格搬到了
+    // `AsymmetricInputZeroPointMatchesTheDefinition`，在那里与定义比对，而不是与错误码比对。
 
     // A filter with no scales at all, and an fp32 tensor where an int8 one is promised.
     fixture.filter.quant.channel_scales = nullptr;

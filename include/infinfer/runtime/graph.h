@@ -168,11 +168,14 @@ infr_status infr_conv2d_f32(const infr_tensor *input, const infr_tensor *filter,
  * @brief [en] int8 convolution (dense or depthwise) over an NHWC tensor, with an int32 bias and one
  *            requantization.
  * @brief [zh] 在 NHWC 张量上做 int8 卷积（普通或逐通道），偏置为 int32，全程只再量化一次。
- * @param input [en] Rank-4 NHWC int8 input, `[1, in_h, in_w, in_channels]`, quantised per tensor
- *            with a zero point of 0. Padding is the quantised zero, so an asymmetric (u8-style)
- *            input is refused rather than silently padded with the wrong value.
- * @param input [zh] 4 维 NHWC int8 输入，`[1, in_h, in_w, in_channels]`，按张量量化且零点为 0。
- *            填充用的是量化后的零，所以非对称（u8 风格）输入会被**拒绝**，而不是被填错值。
+ * @param input [en] Rank-4 NHWC int8 input, `[1, in_h, in_w, in_channels]`, quantised per
+ *            tensor. The zero point may be anything: an asymmetric input is handled by correcting
+ *            the accumulator with `-zero_point * sum(weights)` per output channel, which is exact
+ *            at the padded positions too -- there a raw 0 is turned into the quantised zero that
+ *            padding is supposed to mean.
+ * @param input [zh] 4 维 NHWC int8 输入，`[1, in_h, in_w, in_channels]`，按张量量化，**零点可以任意**。
+ *            非对称输入由累加器校正 `-零点 * 权重之和`（逐输出通道）处理，在被填充的位置同样精确
+ *            ——那里把原始的 0 变成填充本该表达的"量化零"。
  * @param filter [en] OHWI int8 filter, `[out_channels, kernel_h, kernel_w, in_channels/groups]`,
  *            quantised per channel (or per tensor); scales must be positive.
  * @param filter [zh] OHWI int8 滤波器，`[out_channels, kernel_h, kernel_w, in_channels/groups]`，
