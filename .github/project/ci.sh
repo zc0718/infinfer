@@ -53,6 +53,15 @@ done
 # build is a page nobody re-generates.
 #
 # 两页都查漂移，而且都必须能让整轮失败——一页不能弄红构建的页面，就是没人会重新生成的那一页。
+# The two front ends must land in the same bytes. `onnx_subset` is proven by the importer's own
+# selftest, `tflite_subset` by its: each builds a one-operator model, translates it, and compares
+# the result to a blob written by hand. Running only one of them would be the same mistake as
+# having one door -- the claim is that the model behaves the same whichever side it came from.
+#
+# 两个前端必须落在同一批字节上。`onnx_subset` 由导入器自己的 selftest 证明，`tflite_subset` 由它
+# 自己的：各自造一个单算子模型、翻译、再与手写 blob 比对。只跑其中一个，与"只开一扇门"是同一个错
+# ——主张的是同一个模型从哪边进来行为都一样。
+python3 .github/project/qa/prep/tflite_subset.py || status=1
 python3 .github/project/docs/capability_surface.py --check || status=1
 python3 .github/project/docs/gallery_surface.py --check || status=1
 python3 .github/project/docs/performance_surface.py --check || status=1
