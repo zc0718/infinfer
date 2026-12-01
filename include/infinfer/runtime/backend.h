@@ -23,7 +23,7 @@
  *            厂商实现体对大多数算子做不到"直接当内核"，硬登记一条还会声称矩阵并未声明的格子。
  *            所以厂商侧通过这两个问题到达——"有没有后端""跑这一个操作"——由组合层决定何时询问。
  *            两个函数在两种配置下都存在，厂商库改变的只是它们回答什么。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 #ifdef __cplusplus
@@ -33,7 +33,7 @@ extern "C" {
 /**
  * @brief [en] 1 when this build carries a vendor backend, 0 otherwise.
  * @brief [zh] 本次构建带有厂商后端时返回 1，否则 0。
- * @since 0.2.0
+ * @since 0.1.0
  */
 int infr_backend_present(void);
 
@@ -59,7 +59,7 @@ int infr_backend_present(void);
  * @note [zh] 这是对带形状的库最小而诚实的用法：一个输出神经元就是 `M = 1`，不需要打包、也不需要
  *            临时缓冲。它的存在是为了证明链接与数值，而不是比标量体更快——组合层仍然逐行调用
  *            内核，厂商路径只有在整批一起过边界时才有收益。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_backend_fc_dot_f32(const float *x, const float *w, uint32_t count, float *out);
 

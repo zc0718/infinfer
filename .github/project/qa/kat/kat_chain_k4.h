@@ -15,7 +15,7 @@
  *            would only prove the two agree.
  * @note [zh] 期望值由生成器自己的列表切片产生，既不是本链、也不是宿主执行器——与"同一份代码的宿主
  *            运行"相符只能证明两者一致。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 #ifdef __cplusplus
@@ -25,7 +25,7 @@ extern "C" {
 /**
  * @brief [en] Buffers the chain fills; the checked tensor is the whole output.
  * @brief [zh] 链填写的缓冲区；被校验的张量就是整个输出。
- * @since 0.2.0
+ * @since 0.1.0
  */
 typedef struct kat_k4_result {
     /**
@@ -38,21 +38,21 @@ typedef struct kat_k4_result {
 /**
  * @brief [en] Run the graph; the blob executor's status, not a boolean.
  * @brief [zh] 运行整张图；返回 blob 执行器的状态码而不是布尔值。
- * @since 0.2.0
+ * @since 0.1.0
  */
 int kat_k4_run(kat_k4_result *result);
 
 /**
  * @brief [en] Length in bytes of the checked tensor.
  * @brief [zh] 被校验张量的字节数。
- * @since 0.2.0
+ * @since 0.1.0
  */
 unsigned kat_k4_expect_len(void);
 
 /**
  * @brief [en] Copy the checked tensor as raw bytes, for a memcmp downstream.
  * @brief [zh] 把被校验张量按裸字节拷出，供下游 memcmp。
- * @since 0.2.0
+ * @since 0.1.0
  */
 void kat_k4_expect(const kat_k4_result *result, unsigned char *out);
 

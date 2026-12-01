@@ -93,7 +93,7 @@ inline bool is_f32(const infr_tensor* tensor) {
  *            第二份进位修正的写法必然漂移。修正是刚加过 `delta` 之后再减 `dim * delta`，于是
  *            该位回到 0 且贡献被移除——少见/多减一个 `delta` 正是经典的「每行错一个元素」，
  *            所以把算术写明白。
- * @since 0.2.0
+ * @since 0.1.0
  */
 inline bool advance_odometer(uint32_t* idx, const uint32_t* dim, const ptrdiff_t* delta, uint32_t count,
                              ptrdiff_t* offset) {

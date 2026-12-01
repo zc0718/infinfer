@@ -52,13 +52,13 @@ extern "C" {
  * @note [zh] 为什么 `fc` 与 `sum` 的反向写在本文件里、而不是一个内核里：内核契约里没有形状，而这两个
  *            反向都需要——`fc` 要 `(M, N, K)` 才知道每个偏导落在哪，`sum` 要知道输入多大才能广播进去。
  *            它们正确的依据不是这段注释，而是读 `grad[first]` 的那个有限差分用例。
- * @since 0.3.0
+ * @since 0.1.0
  */
 
 /**
  * @brief [en] Execution mode; selects which legs a graph may allocate from.
  * @brief [zh] 执行模式；决定图可以从哪几条腿分配。
- * @since 0.3.0
+ * @since 0.1.0
  */
 typedef enum infr_graph_mode {
     /**
@@ -89,14 +89,14 @@ typedef enum infr_graph_mode {
  *            settled the same question the same way.
  * @note [zh] 用宏而不是枚举常量：本头是 C ABI，必须能被 C99 include，而数组边界在那里必须是常量
  *            表达式。`INFR_TENSOR_MAX_RANK` 用同样的方式回答过同一个问题。
- * @since 0.3.0
+ * @since 0.1.0
  */
 #define INFR_GRAPH_MAX_SLOTS 16U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
 
 /**
  * @brief [en] Upper bound on nodes per graph, so the object needs no heap.
  * @brief [zh] 每张图的节点数上限，使该对象不需要堆。
- * @since 0.3.0
+ * @since 0.1.0
  */
 #define INFR_GRAPH_MAX_NODES 16U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
 
@@ -108,7 +108,7 @@ typedef enum infr_graph_mode {
  *            of the RAM is parameters and how much is activation.
  * @note [zh] 参数槽从持久腿分配，跨每次 pass 存活；其余是图内的工作值。这个区分的全部理由是让预算
  *            能说清"多少 RAM 是参数、多少是激活"。
- * @since 0.3.0
+ * @since 0.1.0
  */
 typedef struct infr_graph_slot {
     /**
@@ -138,7 +138,7 @@ typedef struct infr_graph_slot {
  * @brief [zh] 一个节点：一个注册表内核名，加上它读写的槽 id。
  * @note [en] The arrays are owned by the caller and must outlive the graph.
  * @note [zh] 数组归调用方所有，且必须比图活得久。
- * @since 0.3.0
+ * @since 0.1.0
  */
 typedef struct infr_graph_node {
     /**
@@ -174,7 +174,7 @@ typedef struct infr_graph_node {
  * @note [en] Treat the fields as read-only; they exist because the object has no heap, not as an
  *            interface.
  * @note [zh] 字段请视为只读：它们存在是因为该对象不碰堆，而不是因为它们是对外接口。
- * @since 0.3.0
+ * @since 0.1.0
  */
 typedef struct infr_graph {
     /**
@@ -270,7 +270,7 @@ typedef struct infr_graph {
  * @return [zh] `INFR_OK`；表为空或越界、节点读了没有更早节点写过的槽、槽被写两次、模式缺腿、或
  *         节点输入与输出的元素数不同时 `INFR_ERR_INVALID_ARGUMENT`；某条腿装不下某槽时
  *         `INFR_ERR_BUFFER_TOO_SMALL`；节点形状本版本不接受时 `INFR_ERR_UNSUPPORTED`。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_graph_init(infr_graph *graph, infr_graph_mode mode, const infr_graph_slot *slots, uint32_t slot_count,
                             const infr_graph_node *nodes, uint32_t node_count, infr_workspace *workspace,
@@ -285,7 +285,7 @@ infr_status infr_graph_init(infr_graph *graph, infr_graph_mode mode, const infr_
  * @param slot [zh] 槽 id。
  * @return [en] The buffer, which stays valid for the graph's lifetime.
  * @return [zh] 该缓冲，在图的生命周期内有效。
- * @since 0.3.0
+ * @since 0.1.0
  */
 void *infr_graph_slot_data(const infr_graph *graph, uint32_t slot);
 
@@ -298,7 +298,7 @@ void *infr_graph_slot_data(const infr_graph *graph, uint32_t slot);
  * @param slot [zh] 槽 id。
  * @return [en] The gradient buffer, or null.
  * @return [zh] 梯度缓冲，或空指针。
- * @since 0.3.0
+ * @since 0.1.0
  */
 void *infr_graph_grad_data(const infr_graph *graph, uint32_t slot);
 
@@ -311,7 +311,7 @@ void *infr_graph_grad_data(const infr_graph *graph, uint32_t slot);
  *         `INFR_ERR_UNSUPPORTED` when a node's kernel is not registered.
  * @return [zh] `INFR_OK`；图为空或未初始化时 `INFR_ERR_INVALID_ARGUMENT`；节点的内核没注册时
  *         `INFR_ERR_UNSUPPORTED`。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_graph_forward(infr_graph *graph);
 
@@ -331,7 +331,7 @@ infr_status infr_graph_forward(infr_graph *graph);
  *            mark them.
  * @note [zh] 只有参数槽会被更新。没有参数的图不是错误——它只是没有任何可学的东西；用 `INFR_OK`
  *            蒙过去会掩盖"调用方忘了标记参数"这件事。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_graph_step(infr_graph *graph, float learning_rate);
 
@@ -355,7 +355,7 @@ infr_status infr_graph_step(infr_graph *graph, float learning_rate);
  *            and "a chain of independent operator tests".
  * @note [zh] 所有梯度**先清零**再累加——**种子槽除外**：那是调用方写的、也是这一趟的起点。被两个
  *            节点读的槽收到的是偏导之和，这正是"一张图"与"一串互不相干的算子测试"的全部差别。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_graph_backward(infr_graph *graph);
 

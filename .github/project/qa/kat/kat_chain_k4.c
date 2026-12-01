@@ -19,7 +19,7 @@
  *            test reads and the generator wrote. Nothing is transcribed by hand.
  * @note [zh] 三个字节数组来自**同一处**——`test_package/resources/kat/k4_slice` 夹具——所以本链跑
  *            的东西、宿主测试读的东西、生成器写的东西是同一个产物。没有一个字节是手抄的。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /* Two runtime slots (input and output) and one nested call: `infr_slice_f32` borrows nothing for

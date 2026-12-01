@@ -7,7 +7,7 @@
  * @file
  * @brief [en] Internal entry points of the vendor tier.
  * @brief [zh] 厂商档的内部入口。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 #ifndef INFR_SRC_KERNEL_VENDOR_INTERNAL_H
@@ -24,7 +24,7 @@
 /**
  * @brief [en] fp32 elementwise add through CMSIS-NN, identity clamp.
  * @brief [zh] 通过 CMSIS-NN 的 fp32 逐元素加法，钳位取恒等。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_vendor_add_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                 const infr_quant *quant);
@@ -32,7 +32,7 @@ infr_status infr_vendor_add_f32(const void *const *inputs, void *const *outputs,
 /**
  * @brief [en] fp32 elementwise multiply through CMSIS-NN, identity clamp.
  * @brief [zh] 通过 CMSIS-NN 的 fp32 逐元素乘法，钳位取恒等。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_vendor_mul_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                 const infr_quant *quant);

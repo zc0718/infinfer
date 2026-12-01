@@ -211,7 +211,7 @@ infr_status infr_conv2d_f32(const infr_tensor *input, const infr_tensor *filter,
  *            either kernel speeds this operator up without a line changing here.
  * @note [zh] 每个输出元素两次间接调用（先 `dot`，再 `requant`）。这与上面的 fp32 算子调用结构
  *            相同，而且是刻意的：那两个内核哪一档变快，本算子就随之变快，这里一行都不用改。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_conv2d_i8(const infr_tensor *input, const infr_tensor *filter, const int32_t *bias,
                            const infr_conv2d_params *params, infr_tensor *output, infr_workspace *workspace);
@@ -337,7 +337,7 @@ infr_status infr_mean_hw_f32(const infr_tensor *input, infr_tensor *output, infr
 /**
  * @brief [en] Which axis is being concatenated, and how many inputs there are.
  * @brief [zh] 沿哪条轴拼接，以及有多少个输入。
- * @since 0.2.0
+ * @since 0.1.0
  */
 typedef struct infr_concat_params {
     /**
@@ -363,7 +363,7 @@ typedef struct infr_concat_params {
  * @param out_shape [zh] 接收结果；失败时不改动。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a zero input count,
  *         an out-of-range axis, or inputs that disagree off the concatenated axis.
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_concat_output_shape(const infr_tensor *const *inputs, const infr_concat_params *params,
                                      infr_shape *out_shape);
@@ -393,7 +393,7 @@ infr_status infr_concat_output_shape(const infr_tensor *const *inputs, const inf
  *            case in the code, it falls out of the same loop.
  * @note [zh] `input_count == 1` 合法且就是恒等，正是图导入器折掉单输入拼接后得到的东西
  *            ——它在代码里不是特例，而是同一个循环自然给出的结果。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_concat_f32(const infr_tensor *const *inputs, const infr_concat_params *params, infr_tensor *output,
                             infr_workspace *workspace);
@@ -401,7 +401,7 @@ infr_status infr_concat_f32(const infr_tensor *const *inputs, const infr_concat_
 /**
  * @brief [en] Which input axis becomes which output axis.
  * @brief [zh] 哪条输入轴变成哪条输出轴。
- * @since 0.2.0
+ * @since 0.1.0
  */
 typedef struct infr_transpose_params {
     /**
@@ -432,7 +432,7 @@ typedef struct infr_transpose_params {
  * @note [en] A repeated or out-of-range entry is refused rather than clamped: clamping would
  *            produce a legal-looking transpose of the wrong thing.
  * @note [zh] 重复或越界的项被拒绝而不是夹取：夹取会产出一个"看起来合法"的错转置。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_transpose_output_shape(const infr_shape *input_shape, const infr_transpose_params *params,
                                         infr_shape *out_shape);
@@ -470,7 +470,7 @@ infr_status infr_transpose_output_shape(const infr_shape *input_shape, const inf
  *            default.
  * @note [zh] `perm[0]` 是变成输出轴 0 的输入轴。`params->rank` 为 0 表示前端省略了
  *            `perm`，此时各轴反转，这是 ONNX 的默认行为。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_transpose_f32(const infr_tensor *input, const infr_transpose_params *params, infr_tensor *output,
                                infr_workspace *workspace);
@@ -478,7 +478,7 @@ infr_status infr_transpose_f32(const infr_tensor *input, const infr_transpose_pa
 /**
  * @brief [en] Which axes to cut, and where.
  * @brief [zh] 切哪几条轴，切在哪里。
- * @since 0.2.0
+ * @since 0.1.0
  */
 typedef struct infr_slice_params {
     /**
@@ -525,7 +525,7 @@ typedef struct infr_slice_params {
  *            zero-length axis, which is a legal result, not an error.
  * @note [zh] 起止被夹到轴长之内，所以 `INT64_MAX` 和 `-dim - 5` 都合法且含义如常。起点等于或
  *            超过终点会得到长度 0 的轴，那是合法结果而不是错误。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_slice_output_shape(const infr_shape *input_shape, const infr_slice_params *params,
                                     infr_shape *out_shape);
@@ -561,7 +561,7 @@ infr_status infr_slice_output_shape(const infr_shape *input_shape, const infr_sl
  *            would make the contiguous-run test wrong by omission.
  * @note [zh] 步长小于 1 是拒绝而不是支持：反向切片是另一个算子的职责（本库面向的模型也不生成
  *            它），而默默接受会让「段是否连续」的判断因为漏掉这一种而失准。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_slice_f32(const infr_tensor *input, const infr_slice_params *params, infr_tensor *output,
                            infr_workspace *workspace);
@@ -569,7 +569,7 @@ infr_status infr_slice_f32(const infr_tensor *input, const infr_slice_params *pa
 /**
  * @brief [en] How a resized axis chooses the input element it copies from.
  * @brief [zh] 缩放后的轴从哪个输入元素取值。
- * @since 0.2.0
+ * @since 0.1.0
  */
 typedef enum infr_resize_mode {
     /**
@@ -585,7 +585,7 @@ typedef enum infr_resize_mode {
 /**
  * @brief [en] Target shape and interpolation rule of a resize.
  * @brief [zh] 缩放的目标形状与插值规则。
- * @since 0.2.0
+ * @since 0.1.0
  */
 typedef struct infr_resize_params {
     /**
@@ -617,7 +617,7 @@ typedef struct infr_resize_params {
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a rank of 0, a rank that
  *         differs from the input's, or an extent below 1; INFR_ERR_UNSUPPORTED for a mode this
  *         build does not implement.
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_resize_output_shape(const infr_shape *input_shape, const infr_resize_params *params,
                                      infr_shape *out_shape);
@@ -646,14 +646,14 @@ infr_status infr_resize_output_shape(const infr_shape *input_shape, const infr_r
  *            and needs arithmetic over a window, which is a different kernel set.
  * @note [zh] 双线性是单独一行，而不是这里的一个开关：它每个输出读四个邻点并做带权求和，
  *            需要的是另一套内核。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_resize_f32(const infr_tensor *input, const infr_resize_params *params, infr_tensor *output);
 
 /**
  * @brief [en] Which axis a softmax normalises over.
  * @brief [zh] softmax 在哪条轴上归一化。
- * @since 0.2.0
+ * @since 0.1.0
  */
 typedef struct infr_softmax_params {
     /**
@@ -683,7 +683,7 @@ typedef struct infr_softmax_params {
  *            function because the operator never changes the shape.
  * @note [zh] 先减去最大值再 `exp`，所以 logit 超过约 88 时结果仍然有限；不减的话 `expf` 溢出、
  *            除法得到 NaN。没有 shape 函数，因为本算子从不改变形状。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_softmax_f32(const infr_tensor *input, const infr_softmax_params *params, infr_tensor *output,
                              infr_workspace *workspace);
@@ -691,7 +691,7 @@ infr_status infr_softmax_f32(const infr_tensor *input, const infr_softmax_params
 /**
  * @brief [en] First normalised axis, and the epsilon that keeps a flat block finite.
  * @brief [zh] 被归一化的第一条轴，以及让平坦块保持有限的 epsilon。
- * @since 0.2.0
+ * @since 0.1.0
  */
 typedef struct infr_layer_norm_params {
     /**
@@ -734,7 +734,7 @@ typedef struct infr_layer_norm_params {
  * @note [zh] 被归一化的轴是末尾那几条，所以每块都连续：没有 gather，也不需要工作区。每块十次
  *            内核调用（每多一个可选张量再加一次），与块长无关；块被生成两次，因为就地平方会
  *            覆盖偏差值，而两次拷贝比"只有这个算子需要临时空间"便宜。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_layer_norm_f32(const infr_tensor *input, const infr_tensor *scale, const infr_tensor *bias,
                                 const infr_layer_norm_params *params, infr_tensor *output);
@@ -746,7 +746,7 @@ infr_status infr_layer_norm_f32(const infr_tensor *input, const infr_tensor *sca
  *            knows `onnx.LSTM` should not have to learn a second vocabulary to call this.
  * @note [zh] 每个字段都按它承载的 ONNX 属性命名，这是有意的：会 `onnx.LSTM` 的人不必再学一套
  *            词汇才能调用它。
- * @since 0.2.0
+ * @since 0.1.0
  */
 typedef struct infr_lstm_params {
     /**
@@ -829,7 +829,7 @@ typedef struct infr_lstm_params {
  *            `x` may not alias either output.
  * @note [zh] `h_out` 可以与 `h` 同一块内存、`c_out` 可以与 `c` 同一块内存，这正是序列循环想要的。
  *            `x` 不得与任一输出重叠。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_lstm_f32(const infr_tensor *x, const infr_tensor *w, const infr_tensor *r, const infr_tensor *b,
                           const infr_tensor *h, const infr_tensor *c, const infr_tensor *p,

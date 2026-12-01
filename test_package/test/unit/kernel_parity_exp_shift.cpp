@@ -19,7 +19,7 @@
  *            bitwise equality nobody promised.
  * @note [zh] `exp` 与 double 的 `std::exp` 比较、允许一个 float 的舍入，因为参考实现与 `expf`
  *            是同一函数的两种实现——这就是本格主张的精度契约，写在这里比暗示"逐位相等"便宜。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 namespace {

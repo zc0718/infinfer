@@ -276,6 +276,20 @@
       "what": "a dependency's own configuration must reach our package id: flipping the optional dependency's switch has to mint a new id, otherwise a rebuilt dependency keeps serving the old binary. Behavioural on purpose -- a code-reading check passes the broken `str(Requirement)` shape that silently never matches"
     },
     {
+      "id": "body",
+      "from": "project",
+      "status": "covered",
+      "by": "body_gate.py:B1-B6",
+      "what": "the text of a kernel body is part of the matrix's promise: every `done` cell has exactly one body, that body checks its pointers, voids `quant` only while it does not read it, casts its first input to its own dtype, never grows a shape, and every exported body is either a cell or a declared exception. `census` asks whether a test exists and `registry` whether the row exists; neither reads the function the row points at, so an `_i8` body with `float *` casts, a stale `(void)quant`, or a body no cell accounts for were all green"
+    },
+    {
+      "id": "since",
+      "from": "project",
+      "status": "covered",
+      "by": "since_gate.py:S1",
+      "what": "an annotation may record a release, never announce one: `@since V` must satisfy V <= metadata.json:version. The tree carried 212 inherited `0.2.0`/`0.3.0` annotations in a package that ships 0.1.0, and `docannot` D2 only ever asked that the tag be present"
+    },
+    {
       "id": "bare-consumer",
       "from": "plan",
       "status": "covered",

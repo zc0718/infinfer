@@ -9,7 +9,7 @@
  * @file
  * @brief [en] Scalar exp body: the reference definition of correctness for the `exp` cell.
  * @brief [zh] 标量 exp 体：`exp` 格的正确性定义。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /* Declared scalar-only on purpose. `expf` is a libm call, so a hand-written vector body would
@@ -28,7 +28,7 @@
  * @note [en] In-place is safe: element `i` is read before it is written and no element depends on
  *            another.
  * @note [zh] 就地安全：第 `i` 个元素先读后写，且元素之间没有依赖。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_exp_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                 const infr_quant *quant) {

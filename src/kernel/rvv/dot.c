@@ -10,7 +10,7 @@
  * @file
  * @brief [en] RVV int8 dot product that stops at the int32 accumulator.
  * @brief [zh] 停在 int32 累加器上的 RVV int8 点积。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 #if defined(__riscv_vector)
@@ -26,7 +26,7 @@
  * @note [zh] 与 `infr_rvv_fc_i8` 同一条链路：先加宽，因为在 int8 车道上相乘几乎立刻回绕（两个 int8
  *            相乘已达 2^14）——两个操作数都 e8m1 到 e16m2，其乘积在 int16 里精确，再用 `vwmacc`
  *            累加进 int32 车道，正是参考自己的累加器宽度。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_rvv_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
                             const infr_quant *quant) {

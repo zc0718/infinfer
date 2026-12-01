@@ -4,7 +4,7 @@
  * @brief [en] The Python bindings: the graph object, its three legs, and the training loop, exposed
  *            so a host can drive them with numpy.
  * @brief [zh] Python 绑定：图对象、它的三条腿，以及训练循环，暴露出来让宿主用 numpy 驱动它们。
- * @since 0.3.0
+ * @since 0.1.0
  *
  * @note [en] This module is **off by default** (`metadata.json.enable_python_bindings`) and skipped
  *            under cross-compilation, because a pybind11 module needs a host CPython to build and
@@ -43,7 +43,7 @@ namespace {
 /*!
  * @brief [en] A status code as the name a reader can search for.
  * @brief [zh] 把状态码换成读者能检索的名字。
- * @since 0.3.0
+ * @since 0.1.0
  */
 const char* status_name(infr_status status) {
     switch (status) {
@@ -65,7 +65,7 @@ const char* status_name(infr_status status) {
 /*!
  * @brief [en] One graph plus the storage its tables and legs point into.
  * @brief [zh] 一张图，以及它的表与腿所指向的存储。
- * @since 0.3.0
+ * @since 0.1.0
  *
  * @note [en] The edge arrays live in `std::unique_ptr` blocks allocated once in the constructor:
  *            `infr_graph_node::inputs` is a raw pointer, so those arrays must not move after
@@ -78,7 +78,7 @@ const char* status_name(infr_status status) {
 /*!
  * @brief [en] Everything the graph's tables and legs point into, behind a `shared_ptr`.
  * @brief [zh] 图的表与腿所指向的全部存储，放在一个 `shared_ptr` 后面。
- * @since 0.3.0
+ * @since 0.1.0
  *
  * @note [en] The arrays a caller gets are views, and a view has to stay valid even if the `Graph`
  *            is dropped first -- so the buffers are owned by this block and each numpy array carries

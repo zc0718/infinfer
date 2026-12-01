@@ -28,7 +28,7 @@
  *            行，等于声称一个矩阵并未声明的格子，而 `registry_gate` 会拒绝孤立行——那是对的。
  *            所以这一增量只交付槽位与其证明；实现体随依赖一起到来，而那个依赖属于任务指南的
  *            第一页。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 #if defined(INFR_WITH_CMSIS_NN)
@@ -45,7 +45,7 @@
  * @brief [zh] 本次构建是否带有 CMSIS-NN 后端。
  * @return [en] 1 when compiled with `INFR_WITH_CMSIS_NN`.
  * @return [zh] 用 `INFR_WITH_CMSIS_NN` 编译时返回 1。
- * @since 0.2.0
+ * @since 0.1.0
  */
 int infr_cmsis_nn_backend_present(void) { return 1; }
 

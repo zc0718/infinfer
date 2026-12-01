@@ -32,13 +32,13 @@ extern "C" {
  *            needs is how a `GRAD` program runs out of memory.
  * @note [zh] 这条腿**不**回答"保留哪些"：只有知道反向序的东西才能回答；而保留超过最长反向路径
  *            所需，正是 `GRAD` 程序耗尽内存的方式。
- * @since 0.3.0
+ * @since 0.1.0
  */
 
 /**
  * @brief [en] One retain region bound to a caller-owned buffer.
  * @brief [zh] 绑定到调用方缓冲区的保留区域。
- * @since 0.3.0
+ * @since 0.1.0
  */
 typedef struct infr_activation_region {
     /**
@@ -70,7 +70,7 @@ typedef struct infr_activation_region {
  * @return [en] `INFR_OK`; `INFR_ERR_INVALID_ARGUMENT` for a null region or a null buffer with a
  *         nonzero size.
  * @return [zh] `INFR_OK`；区域为空、或缓冲为空而大小非零时返回 `INFR_ERR_INVALID_ARGUMENT`。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_activation_init(infr_activation_region *region, void *buffer, size_t size_bytes);
 
@@ -89,7 +89,7 @@ infr_status infr_activation_init(infr_activation_region *region, void *buffer, s
  *         `INFR_ERR_BUFFER_TOO_SMALL` when the region cannot hold the request.
  * @return [zh] `INFR_OK`；参数为空或对齐非法时 `INFR_ERR_INVALID_ARGUMENT`；区域装不下时
  *         `INFR_ERR_BUFFER_TOO_SMALL`。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_activation_alloc(infr_activation_region *region, size_t size_bytes, size_t alignment, void **out);
 
@@ -100,7 +100,7 @@ infr_status infr_activation_alloc(infr_activation_region *region, size_t size_by
  * @param region [zh] 要读取的区域；为空时返回 0。
  * @return [en] Used bytes -- the retain budget for this region.
  * @return [zh] 已用字节数——本区域的保留预算。
- * @since 0.3.0
+ * @since 0.1.0
  */
 size_t infr_activation_used(const infr_activation_region *region);
 
@@ -118,7 +118,7 @@ size_t infr_activation_used(const infr_activation_region *region);
  * @note [zh] 在"前向 pass"与"读同一批缓冲的反向 pass"之间重置不会失败：那些字节被再次发出去，
  *            反向体随后读到的就是后来写进去的东西。没有返回码能检测这件事——pass 的边界属于调用方
  *            ——所以这是写下来的规则，不是强制。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_activation_reset(infr_activation_region *region);
 

@@ -55,7 +55,7 @@ extern "C" {
  *        leaves room for a node that reports a state pair plus a diagnostic.
  * @brief [zh] 视图最多能装几个图输出。今天是两个（`h'`、`c'`）；四留出的余量够"状态对加一路
  *        诊断"这种节点用。
- * @since 0.2.0
+ * @since 0.1.0
  */
 #define KAT_BLOB_MAX_OUTPUTS 4U
 
@@ -174,7 +174,7 @@ int kat_blob_run(const unsigned char *bytes, uint32_t byte_len, const float *inp
  *            is what lets every chain written before v4 keep its call site.
  * @note [zh] `kat_blob_run` 就是 `input_count == 1` 的本函数；保留那个窄写法，才让 v4 之前写下的
  *            每条链都不用改调用点。
- * @since 0.2.0
+ * @since 0.1.0
  */
 int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const float *const *inputs,
                        uint32_t input_count, const uint32_t *input_lens, float *arena, uint32_t arena_len,
@@ -202,7 +202,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
  * @note [zh] 单独一个入口，而不是在 `kat_blob_run` 里加分支，理由与 C++ 那份单独一个读取器
  *            相同：fp32 执行器按 float 记账，而 int8 的 arena 是字节。两套记账塞进一个函数，
  *            总有一条路径会算错。
- * @since 0.2.0
+ * @since 0.1.0
  */
 int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t *input, uint32_t input_len,
                     unsigned char *arena, uint32_t arena_len, infr_workspace *workspace, int8_t *out, uint32_t out_len);

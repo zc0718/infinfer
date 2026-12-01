@@ -21,7 +21,7 @@
  * @note [zh] 三个字节数组来自**同一处**——`test_package/resources/kat/k2_i8_conv` 夹具——所以
  *            本链跑的东西、宿主测试读的东西、生成器写的东西是同一个产物。这里没有一个字节是
  *            手抄的。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /* The workspace is one scratch call deep: `infr_conv2d_i8` borrows the window

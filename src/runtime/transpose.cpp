@@ -11,7 +11,7 @@
  * @file
  * @brief [en] Transpose as an L2 composition: a permutation of axes, built out of `copy` runs.
  * @brief [zh] 转置作为 L2 组合：轴的置换，由若干段 `copy` 拼成。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /* The shape of this operator is dictated by one question: which of its three possible loops
@@ -80,7 +80,7 @@ struct transpose_plan {
  *            then surface as a wrong number two layers later.
  * @note [zh] 重复或越界的项被拒绝而不是夹取。夹取会产出一个"看起来合法"的错转置，然后把
  *            调用方的缺陷推迟到两层之后以错误数字的形式出现。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status resolve_plan(const infr_shape& in_shape, const infr_transpose_params* params, transpose_plan* plan) {
     const uint32_t rank = in_shape.rank;
@@ -123,7 +123,7 @@ infr_status resolve_plan(const infr_shape& in_shape, const infr_transpose_params
 /**
  * @brief [en] Shape produced by transposing `input_shape` with `params`.
  * @brief [zh] 用 `params` 对 `input_shape` 转置后得到的形状。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_transpose_output_shape(const infr_shape* input_shape, const infr_transpose_params* params,
                                         infr_shape* out_shape) {
@@ -149,7 +149,7 @@ infr_status infr_transpose_output_shape(const infr_shape* input_shape, const inf
 /**
  * @brief [en] fp32 transpose: permute the axes, moving values with `copy`.
  * @brief [zh] fp32 转置：置换各轴，用 `copy` 搬值。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_transpose_f32(const infr_tensor* input, const infr_transpose_params* params, infr_tensor* output,
                                infr_workspace* workspace) {

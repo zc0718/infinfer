@@ -10,7 +10,7 @@
  * @file
  * @brief [en] x86 int8 dot product that stops at the int32 accumulator.
  * @brief [zh] 停在 int32 累加器上的 x86 int8 点积。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /* Why this exists beside `fc_i8` instead of inside it: `fc` answers "dot product *and* requantize"
@@ -41,7 +41,7 @@
  *            where a vector body stops agreeing with the reference.
  * @note [zh] 尾部是普通标量循环、不做掩码加载：内维不是 16 的倍数很常见（3×3×3 的窗口是 27），而
  *            掩码尾部恰恰是向量体最容易与参考不一致的地方。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_x86_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
                             const infr_quant *quant) {

@@ -145,7 +145,7 @@ infr_status infr_scalar_mul_f32(const void *const *inputs, void *const *outputs,
 /**
  * @brief [en] Copy `element_count` floats; the layout operators' primitive.
  * @brief [zh] 拷贝 `element_count` 个 float；布局类算子的原语。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_copy_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                  const infr_quant *quant);
@@ -153,7 +153,7 @@ infr_status infr_scalar_copy_f32(const void *const *inputs, void *const *outputs
 /**
  * @brief [en] Fused 3x3 depthwise convolution over a gathered window plane.
  * @brief [zh] 在已 gather 的窗口平面上做融合 3×3 深卷积。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_dwconv3x3_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                       const infr_quant *quant);
@@ -215,7 +215,7 @@ int8_t infr_scalar_requantize_i32(int32_t acc, const infr_quant *quant);
 /**
  * @brief [en] Unquantized fp32 exp over `n` floats; in-place is safe.
  * @brief [zh] 对 `n` 个 float 做非量化 fp32 exp；就地安全。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_exp_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                 const infr_quant *quant);
@@ -223,7 +223,7 @@ infr_status infr_scalar_exp_f32(const void *const *inputs, void *const *outputs,
 /**
  * @brief [en] Unquantized fp32 shift: `y[i] = x[i] + inputs[1][0]`.
  * @brief [zh] 非量化 fp32 平移：`y[i] = x[i] + inputs[1][0]`。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_shift_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                   const infr_quant *quant);
@@ -231,7 +231,7 @@ infr_status infr_scalar_shift_f32(const void *const *inputs, void *const *output
 /**
  * @brief [en] Unquantized fp32 reciprocal square root over `n` floats; in-place is safe.
  * @brief [zh] 对 `n` 个 float 做非量化 fp32 倒数平方根；就地安全。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_rsqrt_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                   const infr_quant *quant);
@@ -239,7 +239,7 @@ infr_status infr_scalar_rsqrt_f32(const void *const *inputs, void *const *output
 /**
  * @brief [en] Logistic sigmoid over `element_count` floats; `1 / (1 + exp(-x))`.
  * @brief [zh] 对 `element_count` 个 float 做 logistic sigmoid；`1 / (1 + exp(-x))`。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_sigmoid_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                     const infr_quant *quant);
@@ -247,7 +247,7 @@ infr_status infr_scalar_sigmoid_f32(const void *const *inputs, void *const *outp
 /**
  * @brief [en] Hyperbolic tangent over `element_count` floats.
  * @brief [zh] 对 `element_count` 个 float 做双曲正切。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_tanh_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                  const infr_quant *quant);
@@ -257,7 +257,7 @@ infr_status infr_scalar_tanh_f32(const void *const *inputs, void *const *outputs
  *            and `inputs[1]` the incoming gradient.
  * @brief [zh] relu 的反向体：`dz = (z > 0) ? dy : 0`，`inputs[0]` 是激活前的值，
  *            `inputs[1]` 是上游传来的梯度。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_relu_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                       const infr_quant *quant);
@@ -265,7 +265,7 @@ infr_status infr_scalar_relu_grad_f32(const void *const *inputs, void *const *ou
 /**
  * @brief [en] exp's reverse body: `dz = dy * y`, with `inputs[0]` the forward's output.
  * @brief [zh] `dz = dy * y`, with `inputs[0]` the forward's output.
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_exp_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                      const infr_quant *quant);
@@ -273,7 +273,7 @@ infr_status infr_scalar_exp_grad_f32(const void *const *inputs, void *const *out
 /**
  * @brief [en] sigmoid's reverse body: `dz = dy * y * (1 - y)`, with `inputs[0]` the forward's output.
  * @brief [zh] `dz = dy * y * (1 - y)`, with `inputs[0]` the forward's output.
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_sigmoid_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                          const infr_quant *quant);
@@ -281,7 +281,7 @@ infr_status infr_scalar_sigmoid_grad_f32(const void *const *inputs, void *const 
 /**
  * @brief [en] tanh's reverse body: `dz = dy * (1 - y * y)`, with `inputs[0]` the forward's output.
  * @brief [zh] `dz = dy * (1 - y * y)`, with `inputs[0]` the forward's output.
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_tanh_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                       const infr_quant *quant);
@@ -289,7 +289,7 @@ infr_status infr_scalar_tanh_grad_f32(const void *const *inputs, void *const *ou
 /**
  * @brief [en] rsqrt's reverse body: `dz = dy * (-0.5) * y^3`, with `inputs[0]` the forward's output.
  * @brief [zh] `dz = dy * (-0.5) * y^3`, with `inputs[0]` the forward's output.
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_rsqrt_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                        const infr_quant *quant);
@@ -297,7 +297,7 @@ infr_status infr_scalar_rsqrt_grad_f32(const void *const *inputs, void *const *o
 /**
  * @brief [en] mul's reverse body: `dz = dy * other`, with `inputs[0]` the **other** operand -- the graph calls this body once per side.
  * @brief [zh] `dz = dy * other`, with `inputs[0]` the **other** operand -- the graph calls this body once per side.
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_mul_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                      const infr_quant *quant);

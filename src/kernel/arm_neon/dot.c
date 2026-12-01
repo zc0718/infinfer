@@ -13,7 +13,7 @@
  * @file
  * @brief [en] NEON int8 dot product that stops at the int32 accumulator.
  * @brief [zh] 停在 int32 累加器上的 NEON int8 点积。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /**
@@ -26,7 +26,7 @@
  * @note [zh] 与 `infr_arm_neon_fc_i8` 一样每半各算两个精确的 int16 乘积，再由 `vpadalq` 成对加进
  *            int32：`vmull_s8` 对 int8 输入精确，`vpadalq_s16` 先加宽再相加，因此中间结果不会回绕。
  *            求和顺序与标量循环不同，和相同。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_arm_neon_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                  const infr_quant *quant) {

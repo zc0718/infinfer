@@ -501,7 +501,7 @@ const infr_kernel_desc *infr_kernel_find(const char *name, infr_dtype dtype, inf
  * 探测：本库的每一档都被构建它的基线覆盖，而关掉该 ISA
  * 的构建（`-march=armv8-a+nosimd`）根本登记不了那一行，于是按格退到 scalar。
  *            运行期探测的取舍见 gaps G-125。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_kernel_init(void);
 
@@ -524,7 +524,7 @@ infr_status infr_kernel_init(void);
  *            它的正当用途是选档测量；消费者在初始化时设置一次即可。
  * @note [en] Single-threaded, at init time, like the registry itself.
  * @note [zh] 与注册表一样，初始化阶段单线程调用。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_kernel_set_tier(infr_tier tier);
 
@@ -539,7 +539,7 @@ infr_status infr_kernel_set_tier(infr_tier tier);
  * @note [zh] 在有人调 `infr_kernel_init` 之前是 `INFR_TIER_SCALAR`；显式调用过
  *            `infr_kernel_set_tier`
  * 之后一直返回那个选择，因为显式决定优先于平台默认。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_tier infr_kernel_tier(void);
 
@@ -564,7 +564,7 @@ infr_tier infr_kernel_tier(void);
  * 组合算子只在这里向注册表提问：档位是平台的属性，所以在这一处决定，而不是散在
  *            七个调用点上。要指定某一档仍用 `infr_kernel_find`，parity
  * 测试正是用它把两个体 放在同一目标上对比。
- * @since 0.2.0
+ * @since 0.1.0
  */
 const infr_kernel_desc *infr_kernel_find_best(const char *name, infr_dtype dtype, infr_quant_kind quant);
 
@@ -599,7 +599,7 @@ infr_status infr_kernel_register_scalar(void);
  *            `infr_graph_backward`
  * 在第一次反向趟调用它；按名字直接取反向体的消费者（parity 骨架、
  *            测试）也调它。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_kernel_register_grad(void);
 
@@ -703,7 +703,7 @@ infr_status infr_kernel_register_x86(void);
  * @note [zh] 无论是否配置了厂商库，`infr_tier`
  * 里都有这一档，所以这次调用与另外五次一样无条件
  *            写出：哪些行存在由注册表决定，而不是由调用方。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_kernel_register_vendor(void);
 

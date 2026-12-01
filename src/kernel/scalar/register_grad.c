@@ -8,7 +8,7 @@
  * @brief [en] The reverse rows, registered by the training entry point rather
  * than by `infr_kernel_init`.
  * @brief [zh] 反向行：由训练入口登记，而不是由 `infr_kernel_init` 登记。
- * @since 0.3.0
+ * @since 0.1.0
  *
  * @note [en] They are a separate translation unit because of link-time
  * trimming. A consumer that only infers must not carry the reverse bodies, and
@@ -32,7 +32,7 @@
  * @return [en] `INFR_OK`, or the first registration error (see
  * `infr_kernel_register`).
  * @return [zh] `INFR_OK`，或首次登记的错误（见 `infr_kernel_register`）。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_kernel_register_grad(void) {
     /* Designated fields for the same reason as the forward table:

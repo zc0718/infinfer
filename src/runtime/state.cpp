@@ -9,7 +9,7 @@
  * @file
  * @brief [en] The persist leg (`STEP`, `C2`): bytes whose addresses must survive every pass.
  * @brief [zh] 持久腿（`STEP`、`C2`）：地址必须在每次 pass 之后仍然有效的字节。
- * @since 0.3.0
+ * @since 0.1.0
  */
 
 /* The rule this leg exists to make checkable: after `infr_state_seal`, every address it handed out
@@ -42,7 +42,7 @@
  * @return [en] `INFR_OK`; `INFR_ERR_INVALID_ARGUMENT` for a null region or a null buffer with a
  *         nonzero size.
  * @return [zh] `INFR_OK`；区域为空、或缓冲为空而大小非零时返回 `INFR_ERR_INVALID_ARGUMENT`。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_state_init(infr_state_region* region, void* buffer, size_t size_bytes) {
     if (region == nullptr) {
@@ -78,7 +78,7 @@ infr_status infr_state_init(infr_state_region* region, void* buffer, size_t size
  *            contract change for a caller mistake. The message is the documentation, not the code.
  * @note [zh] 已封存的区域按**参数**非法报告：状态集是封闭的，其中没有一个表示"阶段不对"；为这一
  *            件事新增一个值等于为调用方的错误改契约。说明在文档里，不在返回码里。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_state_alloc(infr_state_region* region, size_t size_bytes, size_t alignment, void** out) {
     if (region == nullptr || region->sealed != 0U) {
@@ -95,7 +95,7 @@ infr_status infr_state_alloc(infr_state_region* region, size_t size_bytes, size_
  * @param region [zh] 要读取的区域；为空时返回 0。
  * @return [en] Used bytes -- the persist budget for this region.
  * @return [zh] 已用字节数——本区域的持久预算。
- * @since 0.3.0
+ * @since 0.1.0
  */
 size_t infr_state_used(const infr_state_region* region) { return region == nullptr ? 0 : region->used_bytes; }
 
@@ -109,7 +109,7 @@ size_t infr_state_used(const infr_state_region* region) { return region == nullp
  * @note [en] Sealing twice is not an error -- the invariant it states is already true, and making
  *            it fail would give two ways to say the same thing.
  * @note [zh] 重复封存不是错误——它声明的不变量已经成立，让它失败等于给同一件事两种说法。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_state_seal(infr_state_region* region) {
     if (region == nullptr) {

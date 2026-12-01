@@ -7,7 +7,7 @@
  * @file
  * @brief [en] The one bump allocator behind all three tensor legs (internal, not installed).
  * @brief [zh] 三条张量腿共用的一份 bump 分配器（内部头，不安装）。
- * @since 0.3.0
+ * @since 0.1.0
  */
 
 /* Why the three legs share this body instead of each owning a copy: `workspace` (reuse),
@@ -61,7 +61,7 @@ namespace infr_detail {
  *         `INFR_ERR_BUFFER_TOO_SMALL` when the arena cannot hold the request.
  * @return [zh] `INFR_OK`；参数为空或对齐非法时 `INFR_ERR_INVALID_ARGUMENT`；arena 装不下时
  *         `INFR_ERR_BUFFER_TOO_SMALL`。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status bump_alloc(std::uint8_t* base, std::size_t capacity, std::size_t* used, std::size_t size_bytes,
                        std::size_t alignment, void** out);

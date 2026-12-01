@@ -11,7 +11,7 @@
  * @file
  * @brief [en] Layer normalisation as an L2 composition: one contiguous block, nine kernel calls.
  * @brief [zh] layer normalization 作为 L2 组合：一个连续块，九次内核调用。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /* This operator is cheaper than it looks, and the reason is geometric: the axes it normalises over
@@ -62,7 +62,7 @@
  * @note [zh] 每个被归一化的块九次内核调用（每多一个可选张量再加一次），与块长无关：copy、sum、
  *            shift、mul、sum、shift、rsqrt、scale，以及可选的 mul/add。不需要工作区，因为被
  *            归一化的轴是末尾那几条。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_layer_norm_f32(const infr_tensor* input, const infr_tensor* scale, const infr_tensor* bias,
                                 const infr_layer_norm_params* params, infr_tensor* output) {

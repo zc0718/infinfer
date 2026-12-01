@@ -13,7 +13,7 @@
  * @note [zh] 与 `k3` 一样自比对：期望归链自己持有，全部比对在目标上完成，判定经驱动器的
  *            通用码给出。期望来自生成器的 Python——与宿主测试读的是同五个目录——所以与本链
  *            一致的目标是与**定义**一致，而不只是与同一份 C 代码的宿主运行一致。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 #include <stdint.h>
@@ -39,7 +39,7 @@ extern "C" {
  *            of information that would otherwise cost a rebuild to learn.
  * @note [zh] 与 `kat_k3_result` 同形，于是一个驱动分支服务两条链；`mismatched` 携带**算子
  *            下标**——目标上没有控制台时，那是唯一本来要重编一次才能知道的信息。
- * @since 0.2.0
+ * @since 0.1.0
  */
 typedef struct kat_k5_result {
     unsigned compared;      /* Fixtures fully compared. 完整比对过的夹具数。 */
@@ -60,7 +60,7 @@ typedef struct kat_k5_result {
  * @return [zh] 全部一致、或"不一致已记进 `out`"时返回 `INFR_OK`（不一致是判定不是错误，与
  *         `k3` 一致）。返回非 OK 表示 blob 或算子**拒绝执行**，驱动器会给它单独的退出码，
  *         免得两类事在日志里混淆。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status kat_k5_run(kat_k5_result *out);
 

@@ -11,7 +11,7 @@
  * @file
  * @brief [en] Concatenation as an L2 composition: every input is a run of copies into a strided window of the output.
  * @brief [zh] 拼接作为 L2 组合：每个输入都是往输出里一个带步长的窗口做若干段拷贝。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /* Why this operator is shaped the way it is.
@@ -72,7 +72,7 @@ struct concat_plan {
  *            tensor that is well-formed and wrong, which no downstream shape check catches.
  * @note [zh] 除被拼的那条轴外，每条轴都必须严格相等。这不是抠字眼：`W` 不一致会把长度
  *            不对的行拷进输出，产出一个形状合法但内容错误的张量，下游任何形状检查都发现不了。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status build_concat_plan(const infr_tensor* const* inputs, const infr_concat_params* params,
                               const infr_tensor* output, concat_plan* plan) {
@@ -135,7 +135,7 @@ infr_status build_concat_plan(const infr_tensor* const* inputs, const infr_conca
 /**
  * @brief [en] Shape of the concatenation of `inputs` along `params->axis`.
  * @brief [zh] 各输入沿 `params->axis` 拼接后的形状。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_concat_output_shape(const infr_tensor* const* inputs, const infr_concat_params* params,
                                      infr_shape* out_shape) {
@@ -171,7 +171,7 @@ infr_status infr_concat_output_shape(const infr_tensor* const* inputs, const inf
 /**
  * @brief [en] fp32 concatenation of `params->input_count` tensors along one axis.
  * @brief [zh] 把 `params->input_count` 个张量沿一条轴做 fp32 拼接。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_concat_f32(const infr_tensor* const* inputs, const infr_concat_params* params, infr_tensor* output,
                             infr_workspace* workspace) {

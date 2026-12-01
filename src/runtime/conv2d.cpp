@@ -395,7 +395,7 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
  * @brief [en] int8 convolution (dense or depthwise) over an NHWC tensor, with an int32 bias and one
  *            requantization.
  * @brief [zh] 在 NHWC 张量上做 int8 卷积（普通或逐通道），偏置为 int32，全程只再量化一次。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, const int32_t* bias,
                            const infr_conv2d_params* params, infr_tensor* output, infr_workspace* workspace) {

@@ -13,7 +13,7 @@
  * @file
  * @brief [en] Cortex-M DSP int8 dot product that stops at the int32 accumulator.
  * @brief [zh] 停在 int32 累加器上的 Cortex-M DSP int8 点积。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /**
@@ -26,7 +26,7 @@
  * @note [zh] 与 `infr_arm_m_fc_i8` 同样的打包：打包字的每一半都是承载一个 int8 的有符号 16 位值，
  *            正是 `SMLAD` 期望的形状，它把 `a0*b0 + a1*b1` 累加进一个 int32 寄存器。整数加法可
  *            结合，因此结果与标量循环**相等**而不是接近。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_arm_m_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
                               const infr_quant *quant) {

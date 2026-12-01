@@ -15,7 +15,7 @@
  * @file
  * @brief [en] CMSIS-NN rows: only the cells whose signature is a plain element count.
  * @brief [zh] CMSIS-NN 的行：只收签名是纯元素计数的那些格。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /* Which CMSIS-NN functions can be a kernel row at all, and why the answer is so few.

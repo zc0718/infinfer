@@ -11,7 +11,7 @@
  * @file
  * @brief [en] Slice as an L2 composition: a strided view, moved with `copy` runs.
  * @brief [zh] 切片作为 L2 组合：一个带步长的视图，用若干段 `copy` 搬出去。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /* The one decision that shapes this operator: how far does a contiguous run reach?
@@ -78,7 +78,7 @@ struct slice_plan {
 /**
  * @brief [en] Resolve `params` against `in_shape` and derive the plan.
  * @brief [zh] 用 `in_shape` 解析 `params` 并推导 plan。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status resolve_plan(const infr_shape& in_shape, const infr_slice_params* params, slice_plan* plan) {
     const uint32_t rank = in_shape.rank;
@@ -160,7 +160,7 @@ infr_status resolve_plan(const infr_shape& in_shape, const infr_slice_params* pa
 /**
  * @brief [en] Shape of the slice `params` cuts out of `input_shape`.
  * @brief [zh] `params` 从 `input_shape` 里切出的形状。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_slice_output_shape(const infr_shape* input_shape, const infr_slice_params* params,
                                     infr_shape* out_shape) {
@@ -186,7 +186,7 @@ infr_status infr_slice_output_shape(const infr_shape* input_shape, const infr_sl
 /**
  * @brief [en] fp32 slice: cut a strided view out of a tensor, moving values with `copy`.
  * @brief [zh] fp32 切片：从张量里切出一个带步长的视图，用 `copy` 搬值。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_slice_f32(const infr_tensor* input, const infr_slice_params* params, infr_tensor* output,
                            infr_workspace* workspace) {

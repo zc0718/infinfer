@@ -22,7 +22,7 @@
  *            在调用上（gaps G-129）。把一个输出像素的所有通道批进一次调用，就能去掉
  *            128 次里的 127 次，而且内核里仍然不需要形状——`element_count` 是输出元素
  *            数，内维由内核身份固定——签名里仍然没有形状、没有 stride。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /**
@@ -38,7 +38,7 @@
  *            `inputs[1]` 是同布局的滤波器——每分组一个输入通道的 NHWC 滤波器本来就是这个
  *            形状。`quant` 不使用：未量化实例不携带参数。九个乘积写开而不是循环，是为了
  *            让累加顺序直接写在源码里，parity 测试可以逐项对照。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_dwconv3x3_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                       const infr_quant *quant) {

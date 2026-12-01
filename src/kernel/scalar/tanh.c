@@ -9,7 +9,7 @@
  * @file
  * @brief [en] Scalar hyperbolic tangent body: the reference definition of correctness for the cell.
  * @brief [zh] 标量双曲正切体：该格的正确性定义。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /* Scalar-only, and deliberately a libm call rather than `2 * sigmoid(2x) - 1`.
@@ -33,7 +33,7 @@
  * @note [en] In-place is safe: element `i` is read before it is written and no element depends on
  *            another.
  * @note [zh] 就地安全：第 `i` 个元素先读后写，且元素之间没有依赖。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_tanh_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                  const infr_quant *quant) {

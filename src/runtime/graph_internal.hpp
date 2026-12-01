@@ -13,7 +13,7 @@
  * arithmetic.
  * @brief [zh]
  * 前向与训练两个编译单元都要用的那部分图对象：算子表与三行指针换算。
- * @since 0.3.0
+ * @since 0.1.0
  *
  * @note [en] This header exists because `infr_graph_backward` and
  * `infr_graph_step` live in their own translation unit, and the reason they do
@@ -86,7 +86,7 @@ inline constexpr op_row kOps[] = {
  * @brief [zh] 比较两个名字，遇到空指针也不倒。
  * @return [en] True when both are non-null and equal.
  * @return [zh] 两者非空且相等时为真。
- * @since 0.3.0
+ * @since 0.1.0
  */
 inline bool same_name(const char* a, const char* b) {
     if (a == nullptr || b == nullptr) {
@@ -103,7 +103,7 @@ inline bool same_name(const char* a, const char* b) {
  * @brief [en] The row for an operator name, or null when the name is not in the
  * table.
  * @brief [zh] 按算子名取行；名字不在表里时为空。
- * @since 0.3.0
+ * @since 0.1.0
  */
 inline const op_row* find_op(const char* op) {
     for (const op_row& row : kOps) {
@@ -117,14 +117,14 @@ inline const op_row* find_op(const char* op) {
 /**
  * @brief [en] A slot buffer read as floats.
  * @brief [zh] 把槽缓冲读成 float。
- * @since 0.3.0
+ * @since 0.1.0
  */
 inline float* as_floats(void* p) { return static_cast<float*>(p); }
 
 /**
  * @brief [en] A slot buffer read as read-only floats.
  * @brief [zh] 把槽缓冲读成只读 float。
- * @since 0.3.0
+ * @since 0.1.0
  */
 inline const float* as_cfloats(const void* p) { return static_cast<const float*>(p); }
 

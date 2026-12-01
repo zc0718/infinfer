@@ -15,7 +15,7 @@
  *            （v4 记录）第一次在目标上跑，也是期望值第一次不由我们产出：ONNX Runtime，经
  *            `emit_lstm_fixture.py`。所以与它一致的目标是与事实上的 LSTM 一致，这比"与同一份 C
  *            代码的宿主运行一致"更强。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 #include <stdint.h>
@@ -30,7 +30,7 @@ extern "C" {
 /**
  * @brief [en] Counters the driver's self-comparing path reads, same shape as `k3`'s.
  * @brief [zh] 驱动器自比对路径读取的计数，与 `k3` 的计数同形。
- * @since 0.2.0
+ * @since 0.1.0
  */
 typedef struct kat_k6_result {
     unsigned compared;      /* Fixtures fully compared. 完整比对过的夹具数。 */
@@ -47,7 +47,7 @@ typedef struct kat_k6_result {
  * @return `INFR_OK` when both outputs agree (or the disagreement was recorded), a non-OK status
  *         when the blob or the operator refused.
  * @return [zh] 两个输出一致（或已把不一致记进计数）时 `INFR_OK`；blob 或算子拒绝时返回非 OK 状态。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status kat_k6_run(kat_k6_result *out);
 

@@ -8,7 +8,7 @@
  * @brief [en] Scalar reverse bodies: `dz = dy * f'`, each one derived from the forward scalar body
  *            rather than from a table of derivatives.
  * @brief [zh] 标量反向体：`dz = dy * f'`，每一个都由标量前向体推导，而不是查一张导数表。
- * @since 0.3.0
+ * @since 0.1.0
  */
 
 /* **Which argument a reverse body reads**, one rule with two outcomes: read whatever makes the
@@ -51,7 +51,7 @@
  *            it would be pinning a different convention.
  * @note [zh] 恰好落在 `0` 处的次梯度取 `0`，与前向在该点取 `0` 的选择一致；在 `0` 处做中心差分
  *            得到的是 `0.5`，所以测试必须在离开 `0` 的点上取样，否则钉住的是另一套约定。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_relu_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                       const infr_quant *quant) {
@@ -86,7 +86,7 @@ infr_status infr_scalar_relu_grad_f32(const void *const *inputs, void *const *ou
  *            `exp(z)` is exact, not an approximation -- the forward already computed that number.
  * @note [zh] `inputs[0]` 是前向的**输出** `y`；读它而不是重算 `exp(z)` 是精确的、不是近似——
  *            前向本来就算出了那个数。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_exp_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                      const infr_quant *quant) {
@@ -114,7 +114,7 @@ infr_status infr_scalar_exp_grad_f32(const void *const *inputs, void *const *out
  * @note [en] `inputs[0]` is the forward's output `y` (no overflow risk in re-deriving it from
  *            `y`, unlike re-evaluating the exponential).
  * @note [zh] `inputs[0]` 是前向的输出 `y`（用 `y` 反推没有溢出风险，这与重算指数不同）。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_sigmoid_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                          const infr_quant *quant) {
@@ -141,7 +141,7 @@ infr_status infr_scalar_sigmoid_grad_f32(const void *const *inputs, void *const 
  * @brief [zh] tanh 的反向体：`dz[i] = dy[i] * (1 - y[i] * y[i])`。
  * @note [en] `inputs[0]` is the forward's output `y`.
  * @note [zh] `inputs[0]` 是前向的输出 `y`。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_tanh_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                       const infr_quant *quant) {
@@ -175,7 +175,7 @@ infr_status infr_scalar_tanh_grad_f32(const void *const *inputs, void *const *ou
  *            already produced inf/nan, and a derivative computed from that y is not a new lie.
  * @note [zh] 前向的定义域是 `x > 0`，本反向体继承它：`x <= 0` 时前向已经产出 inf/nan，
  *            由那个 y 算出的导数是同一件事的延续，不是新的谎。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_rsqrt_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                        const infr_quant *quant) {
@@ -207,7 +207,7 @@ infr_status infr_scalar_rsqrt_grad_f32(const void *const *inputs, void *const *o
  * @note [zh] `inputs[0]` 是**另一个**乘数（不是这一侧的输入），`inputs[1]` 是 `dy`。乘积有两个
  *            偏导而内核契约只有一个输出，所以图层把两个操作数交换后调用它两次——这也是为什么
  *            两侧共用一个行：算术完全相同，只有标签变了。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_mul_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                      const infr_quant *quant) {

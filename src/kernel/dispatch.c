@@ -13,7 +13,7 @@
  *            so it belongs in one place.
  * @note [zh] 组合算子此前在每个调用点都写死 `INFR_TIER_SCALAR`，于是所有手写向量体
  *            在出货路径上都不可达（gaps G-122）。档位是平台的属性，只该有一处决定。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /*
@@ -68,7 +68,7 @@ static int g_tier_explicit = 0;
 /**
  * @brief [en] Register every tier this build has, then prefer the best of them.
  * @brief [zh] 注册本构建拥有的全部档位，然后优先使用其中最好的。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_kernel_init(void) {
     /* Every register_* is a no-op returning INFR_OK when its ISA guard is off,
@@ -96,7 +96,7 @@ infr_status infr_kernel_init(void) {
 /**
  * @brief [en] Set the tier policy.
  * @brief [zh] 设置档位策略。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_kernel_set_tier(infr_tier tier) {
     /* The enum is the range: `INFR_TIER_VENDOR` is the last member today, so a
@@ -115,14 +115,14 @@ infr_status infr_kernel_set_tier(infr_tier tier) {
 /**
  * @brief [en] Report the tier policy in force.
  * @brief [zh] 报告当前生效的档位策略。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_tier infr_kernel_tier(void) { return g_tier_policy; }
 
 /**
  * @brief [en] Ask the registry for the policy's row, else the scalar one.
  * @brief [zh] 向注册表要策略档的行，取不到再要 scalar 的。
- * @since 0.2.0
+ * @since 0.1.0
  */
 const infr_kernel_desc *infr_kernel_find_best(const char *name, infr_dtype dtype, infr_quant_kind quant) {
     if (name == NULL) {

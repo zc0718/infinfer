@@ -18,7 +18,7 @@
  *            contract this cell claims.
  * @note [zh] 与 double 的 `1 / sqrt` 比较，用相对容差，因为 `sqrtf` 与 `std::sqrt` 是同一函数的
  *            两种实现——这就是本格主张的精度契约。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 namespace {

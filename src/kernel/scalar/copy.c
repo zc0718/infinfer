@@ -25,7 +25,7 @@
  * @note [zh] 只声明 `scalar` 一档，不是偷懒：拷贝是内存受限的，参考体本来就是 `memcpy`，任何
  *            编译器都会把它展开成目标上最宽的搬移指令。在这里手写向量体只会得到同一条指令、
  *            外加更多周边代码（ADR-007）。所以 `scalar` 对这一格是**最优**实现，不是后备。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /**
@@ -37,7 +37,7 @@
  * @note [zh] 两个缓冲区不得重叠。这一条是**写下来的约定**而不是运行时检查：调用了重叠区间的
  *            调用方已经有布局缺陷，而 `memcpy` 对重叠区间是未定义行为——改用 `memmove` 只会
  *            掩盖缺陷并让编译器失去最宽的路径。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_copy_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                  const infr_quant *quant) {

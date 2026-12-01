@@ -26,7 +26,7 @@
  * @note [zh] 比较是对 float 位型的 `memcmp`。这里用容差是错的仪器：训练循环的失效模式是漂移，而
  *            任何宽到能吸收不同求和顺序的容差，也宽到能盖住一个错偏导。`-ffp-contract=off`
  *            （见 `run_kat.FP_FLAGS`）正是"逐位相等"成立的前提。
- * @since 0.3.0
+ * @since 0.1.0
  */
 
 /* Slot ids and node order mirror `graph_adapt_kat.cpp` exactly; the two files are the two halves of

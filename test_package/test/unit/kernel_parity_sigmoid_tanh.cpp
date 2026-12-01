@@ -16,7 +16,7 @@
  * @note [en] The reference is computed in `double`: comparing a `float` body against a `float`
  *            formula written in the test would pass even if both were equally wrong.
  * @note [zh] 参考用 `double` 算：拿 float 体去比一个用 float 写的公式，即使两边一样错也会通过。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 namespace {

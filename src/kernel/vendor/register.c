@@ -9,7 +9,7 @@
  * @file
  * @brief [en] The vendor tier's registration entry: rows exist only when a vendor library is on.
  * @brief [zh] 厂商档的注册入口：只有启用了厂商库，行才存在。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /* The tier is a fixed member of `infr_tier`, but the *rows* are not: they exist only when a
@@ -25,7 +25,7 @@
 /**
  * @brief [en] Register the vendor rows; a no-op returning INFR_OK when no vendor library is on.
  * @brief [zh] 注册厂商行；没有启用任何厂商库时是返回 INFR_OK 的空操作。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_kernel_register_vendor(void) {
 #if defined(INFR_WITH_CMSIS_NN) && defined(ARM_NN_ENABLE_F32) && ARM_NN_ENABLE_F32

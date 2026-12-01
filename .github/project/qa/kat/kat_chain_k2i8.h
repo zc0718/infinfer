@@ -17,7 +17,7 @@
  * @note [zh] 期望**不是**本链或宿主执行器产出的，而是 `emit_k2_i8_blob.py` 里那份整数参考——
  *            它在 blob 存在之前就算好了。与"同一份代码的宿主运行"相符只能证明两者一致；这里
  *            相符的是**那份书面规则的另一份实现**。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 #ifdef __cplusplus
@@ -27,7 +27,7 @@ extern "C" {
 /**
  * @brief [en] Buffers the chain fills; the checked tensor is the whole output.
  * @brief [zh] 链填写的缓冲区；被校验的张量就是整个输出。
- * @since 0.2.0
+ * @since 0.1.0
  */
 typedef struct kat_k2i8_result {
     /**
@@ -40,21 +40,21 @@ typedef struct kat_k2i8_result {
 /**
  * @brief [en] Run the graph; the blob executor's status, not a boolean.
  * @brief [zh] 运行整张图；返回 blob 执行器的状态码而不是布尔值。
- * @since 0.2.0
+ * @since 0.1.0
  */
 int kat_k2i8_run(kat_k2i8_result *result);
 
 /**
  * @brief [en] Length in bytes of the checked tensor.
  * @brief [zh] 被校验张量的字节数。
- * @since 0.2.0
+ * @since 0.1.0
  */
 unsigned kat_k2i8_expect_len(void);
 
 /**
  * @brief [en] Copy the checked tensor as raw bytes, for a memcmp downstream.
  * @brief [zh] 把被校验张量按裸字节拷出，供下游 memcmp。
- * @since 0.2.0
+ * @since 0.1.0
  */
 void kat_k2i8_expect(const kat_k2i8_result *result, unsigned char *out);
 

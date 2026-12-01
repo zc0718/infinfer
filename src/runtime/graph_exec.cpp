@@ -11,7 +11,7 @@
  * by name, the reverse pass over the node list, and one SGD step.
  * @brief [zh]
  * 图对象：跨三条腿的分配、按名字的前向派发、沿节点表反向的一趟，以及一步 SGD。
- * @since 0.3.0
+ * @since 0.1.0
  */
 
 using infr_detail::as_cfloats;
@@ -24,7 +24,7 @@ using infr_detail::same_name;
  * @brief [en] Bind a graph to its tables and allocate every buffer from the
  * legs.
  * @brief [zh] 把图绑定到各表，并从各条腿分配全部缓冲。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_graph_slot* slots, uint32_t slot_count,
                             const infr_graph_node* nodes, uint32_t node_count, infr_workspace* workspace,
@@ -214,7 +214,7 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
  * @brief [en] Address of a slot's forward buffer, or null for an out-of-range
  * slot.
  * @brief [zh] 某槽前向缓冲的地址；槽 id 越界时为空。
- * @since 0.3.0
+ * @since 0.1.0
  */
 void* infr_graph_slot_data(const infr_graph* graph, uint32_t slot) {
     if (graph == nullptr || slot >= graph->slot_count || slot >= INFR_GRAPH_MAX_SLOTS) {
@@ -227,7 +227,7 @@ void* infr_graph_slot_data(const infr_graph* graph, uint32_t slot) {
  * @brief [en] Address of a slot's gradient buffer, or null in `EVAL` or for an
  * out-of-range slot.
  * @brief [zh] 某槽梯度缓冲的地址；`EVAL` 下或槽 id 越界时为空。
- * @since 0.3.0
+ * @since 0.1.0
  */
 void* infr_graph_grad_data(const infr_graph* graph, uint32_t slot) {
     if (graph == nullptr || slot >= graph->slot_count || slot >= INFR_GRAPH_MAX_SLOTS) {
@@ -240,7 +240,7 @@ void* infr_graph_grad_data(const infr_graph* graph, uint32_t slot) {
  * @brief [en] Run the nodes in order; dispatch is by name through the kernel
  * registry.
  * @brief [zh] 按顺序执行节点；派发按名字走内核注册表。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_graph_forward(infr_graph* graph) {
     if (graph == nullptr || graph->slots == nullptr || graph->nodes == nullptr || graph->data[0] == nullptr) {

@@ -13,7 +13,7 @@
  * @brief [en] Nearest resize as an L2 composition: the input walked in output
  * order, one `copy` per run.
  * @brief [zh] 最近邻缩放作为 L2 组合：按输出顺序走输入，每一段一次 `copy`。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /* Two decisions shape this operator, and both are about arithmetic rather than
@@ -155,7 +155,7 @@ uint32_t source_index(uint32_t out_index, uint32_t in_extent, uint32_t out_exten
 /**
  * @brief [en] Shape `params` resizes `input_shape` to.
  * @brief [zh] `params` 把 `input_shape` 缩放成的形状。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_resize_output_shape(const infr_shape* input_shape, const infr_resize_params* params,
                                      infr_shape* out_shape) {
@@ -183,7 +183,7 @@ infr_status infr_resize_output_shape(const infr_shape* input_shape, const infr_r
  * @brief [en] fp32 nearest resize: the input walked in output order, one `copy`
  * per run.
  * @brief [zh] fp32 最近邻缩放：按输出顺序走输入，每一段一次 `copy`。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_resize_f32(const infr_tensor* input, const infr_resize_params* params, infr_tensor* output) {
     if (input == nullptr || params == nullptr || output == nullptr || input->data == nullptr ||

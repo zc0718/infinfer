@@ -32,7 +32,7 @@
  *            harness says so instead of pretending a ratio to itself is a ratio to them.
  * @note [zh] 它回答不了计划里的厂商判据（在对方硬件上达到其 70%）：那需要同一块硅上的厂商库。本
  *            工具对此只如实说明，不拿"与自己的比值"冒充"与他们的比值"。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 #define MAX_TIERS 8

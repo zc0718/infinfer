@@ -11,7 +11,7 @@
  * @file
  * @brief [en] Softmax as an L2 composition: gather a slice, subtract its max, `exp`, `sum`, `scale`.
  * @brief [zh] softmax 作为 L2 组合：取出一个切片，减最大值，`exp`、`sum`、`scale`。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /* Three decisions, in the order they cost something.
@@ -58,7 +58,7 @@
  *         mismatch; INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_BUFFER_TOO_SMALL when the
  *         workspace cannot hold one slice plus two scalars; INFR_ERR_NOT_IMPLEMENTED when a
  *         required kernel is missing.
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_softmax_f32(const infr_tensor* input, const infr_softmax_params* params, infr_tensor* output,
                              infr_workspace* workspace) {

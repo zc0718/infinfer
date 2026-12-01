@@ -7,7 +7,7 @@
  * @file
  * @brief [en] Scalar shift body: y[i] = x[i] + offset, offset read from `inputs[1][0]`.
  * @brief [zh] 标量平移体：y[i] = x[i] + offset，offset 取自 `inputs[1][0]`。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /* Why the offset rides in `inputs[1][0]` rather than in a function parameter: the kernel contract
@@ -34,7 +34,7 @@
  *            `outputs[0]` still gets the value the caller passed in.
  * @note [zh] offset 在循环外只读一次，所以即使 `inputs[1]` 与 `outputs[0]` 部分重叠，读到的也是
  *            调用方传入那一刻的值。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_scalar_shift_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                   const infr_quant *quant) {

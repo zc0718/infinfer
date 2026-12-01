@@ -13,7 +13,7 @@
  * @brief [en] One LSTM step as an L2 composition of kernels, shaped like `onnx.LSTM` at
  *            `seq_length == 1`.
  * @brief [zh] 以 `seq_length == 1` 的 `onnx.LSTM` 为形状，把一次 LSTM 步进写成内核的 L2 组合。
- * @since 0.2.0
+ * @since 0.1.0
  */
 
 /* The ONNX input list is the specification, not merely an inspiration. `X, W, R, B, initial_h,
@@ -95,7 +95,7 @@ void clip_in_place(float* data, uint32_t count, float limit) {
  * @param c_out [zh] `Y_c`：`[dirs, batch, hidden]`。
  * @param workspace [en] Scratch source; must hold `8 * hidden` floats.
  * @param workspace [zh] 临时空间来源；需能放下 `8 * hidden` 个 float。
- * @since 0.2.0
+ * @since 0.1.0
  */
 infr_status infr_lstm_f32(const infr_tensor* x, const infr_tensor* w, const infr_tensor* r, const infr_tensor* b,
                           const infr_tensor* h, const infr_tensor* c, const infr_tensor* p,

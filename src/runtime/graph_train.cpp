@@ -16,7 +16,7 @@
  * @brief [zh] 图对象的训练那一半：沿节点表反向的一趟，以及一步
  * SGD。它单独占一个编译单元，
  *            为的是只做推理的消费者根本不链接它——也就根本不会链进任何反向体。
- * @since 0.3.0
+ * @since 0.1.0
  *
  * @note [en] `infr_graph_backward` is the first thing in this library that
  * needs the reverse rows, so it asks for them: `infr_kernel_init` registers the
@@ -42,7 +42,7 @@ using infr_detail::same_name;
  * @brief [zh] 在第一次反向趟时把反向行登记一次。
  * @return [en] The first registration error, or `INFR_OK`.
  * @return [zh] 首次登记的错误，或 `INFR_OK`。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status register_reverses_once(void) {
     static infr_status cached = INFR_ERR_NOT_IMPLEMENTED;
@@ -58,7 +58,7 @@ infr_status register_reverses_once(void) {
  * @brief [en] Propagate `grad[last]` backwards through the nodes and leave it
  * in `grad[first]`.
  * @brief [zh] 把 `grad[last]` 沿节点表反向传播，最终留在 `grad[first]` 上。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_graph_backward(infr_graph* graph) {
     if (graph == nullptr || graph->slots == nullptr || graph->nodes == nullptr) {
@@ -272,7 +272,7 @@ infr_status infr_graph_backward(infr_graph* graph) {
 /**
  * @brief [en] One SGD step over the parameter slots.
  * @brief [zh] 对参数槽走一步 SGD。
- * @since 0.3.0
+ * @since 0.1.0
  */
 infr_status infr_graph_step(infr_graph* graph, float learning_rate) {
     if (graph == nullptr || !(learning_rate > 0.0F) || std::isinf(learning_rate)) {
