@@ -46,6 +46,7 @@
 #define KAT_BLOB_OP_MAXIMUM 15U
 #define KAT_BLOB_OP_MINIMUM 16U
 #define KAT_BLOB_OP_DIV 17U
+#define KAT_BLOB_OP_PAD 18U
 /* The LSTM arm is compiled in only when the chain asks for it. Not a size guess: with the arm
  * present the k2 MobileNet image overflows AN505's 32 KiB sram0 window by 524 bytes, and 32 KiB is
  * what the board has, not a number to raise. A build without the macro reports `KAT_BLOB_ERR_OP`
@@ -723,6 +724,24 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                 return KAT_BLOB_ERR_SHAPE;
             }
             status = infr_resize_f32(&in_t, &params, &out_t);
+        } else if (node->op == KAT_BLOB_OP_PAD) {
+            /* `p[a] = before << 16 | after`, the packing `blobfmt` states next to the code. */
+            infr_tensor in_t;
+            infr_pad_params params;
+            uint32_t axis;
+            if (!bind_slot(bytes, &slots[in_idx], arena, &in_t)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            if (in_t.shape.rank > 4U) {
+                return KAT_BLOB_ERR_SHAPE;
+            }
+            memset(&params, 0, sizeof params);
+            params.rank = in_t.shape.rank;
+            for (axis = 0U; axis < params.rank; ++axis) {
+                params.before[axis] = node->p[axis] >> 16;
+                params.after[axis] = node->p[axis] & 0xFFFFU;
+            }
+            status = infr_pad_f32(&in_t, &params, &out_t);
         } else if (node->op == KAT_BLOB_OP_SOFTMAX) {
             infr_tensor in_t;
             infr_softmax_params params;

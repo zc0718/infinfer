@@ -151,7 +151,16 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # B1（gaps G-209/G-210）：149 个模型清单在 add/mul 之外要的四个逐元素算子。它们的记录形状与
       # `add`/`mul` 相同——两个操作数，`p[0] == 0` 同形状、`p[0] == 1` 每通道一个因子——所以这里
       # 只是追加编码，记录布局一字未改。**追加**而不是插入：这行之前写下的 blob 必须仍解码成同一张图。
-      "sub": 14, "maximum": 15, "minimum": 16, "div": 17}
+      "sub": 14, "maximum": 15, "minimum": 16, "div": 17,
+      # Constant padding. The record's four u32 are exactly enough for a rank-4 tensor if each
+      # axis's two pad amounts share one word: `p[a] = before << 16 | after`. The limit that buys
+      # is stated rather than discovered -- rank <= 4 and each amount < 65536, which is the same
+      # "pack it and write the packing down" rule transpose/resize already follow.
+      #
+      # 常量填充。一条记录只有四个 u32，而秩 4 的张量每条轴两个填充量，正好可以共用一个字：
+      # `p[a] = before << 16 | after`。这个代价写出来而不是留给人撞：秩 ≤ 4、每个量 < 65536，
+      # 与 transpose/resize 已有的"打包就把打包规则写下来"是同一条规矩。
+      "pad": 18}
 ACT = {"none": 0, "relu": 1, "relu_n1_to_1": 2, "relu6": 3, "tanh": 4, "sign_bit": 5,
        "hard_swish": 6, "hard_sigmoid": 7}
 

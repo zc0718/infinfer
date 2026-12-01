@@ -76,7 +76,7 @@ PASSTHROUGH = {"Flatten", "Reshape", "Identity"}
 # 翻译器用**独立分支**而不是 `NODE_OPS` 处理的算子：一个变成一个节点（`LeakyRelu` → mul + maximum），
 # 另一个的参数在 ONNX 里是属性（`Softmax` → `p[0]`）。它们同样是被翻译的，所以必须进 census 读作
 # "导入器服务这个算子"的集合——漏掉它们会让 R13a 把一个已服务的算子报成未服务，是反方向的同一类错。
-SPECIAL = {"LeakyRelu", "Softmax"}
+SPECIAL = {"LeakyRelu", "Softmax", "Pad"}
 # ONNX op_type -> the blob activation name (a `blobfmt.ACT` key).
 ACTIVATIONS = {
     "Relu": "relu",
@@ -118,10 +118,6 @@ DEFERRED = {
              "inputs, which this importer does not fold back into per-axis records",
     "LayerNormalization": "the runtime operator exists (`infr_layer_norm_f32`); epsilon travels "
                           "as float bits in the blob and as an attribute here, same import pass",
-    "Pad": "the runtime operator exists (`infr_pad_f32`, constant mode only); ONNX ships the pads "
-           "as an initializer tensor and the blob wants per-axis u32 pairs, which is the one "
-           "non-trivial conversion of the seven",
-
     "MatMul": "`fc` serves it at the library level, but the importer only translates `Gemm`, "
               "which carries the bias and transB handling; a bare MatMul would need those "
               "rules restated here, and MobileNetV3 has none",
@@ -427,6 +423,49 @@ def translate(model):
                                       f"{after}); only shape-only reshapes are dropped")
             alias_of[node.output[0]] = src
             shape_of[node.output[0]] = list(shape_of[src])
+            continue
+
+        if kind == "Pad":
+            # Opset 11+: `pads` is an initializer tensor of `2 * rank` values (before..., after...).
+            # The record has four u32 and the blob's packing is `p[a] = before << 16 | after`, so
+            # this branch is the conversion the deferred entry said was missing. A non-constant
+            # mode is refused by name: `edge`/`reflect` are different index arithmetic, and the
+            # runtime operator does not implement them.
+            #
+            # opset 11+：`pads` 是一个 `2 * rank` 值的 initializer 张量。记录只有四个 u32，而 blob
+            # 的打包是 `p[a] = before << 16 | after`，所以这个分支就是那条 deferred 里说缺的转换。
+            # 非常量模式按名字拒绝：`edge`/`reflect` 是另外的索引算术，运行期算子没实现。
+            src = edge(node.input[0])
+            src_shape = shape_of.get(src)
+            if not src_shape:
+                raise Unsupported(f"{label}: the input shape is not known")
+            pads_source = None
+            if len(node.input) > 1:
+                pads_source = weights.get(node.input[1], shapes.get(node.input[1]))
+            if pads_source is not None:
+                pads = [int(v) for v in np.asarray(pads_source).ravel()]
+            else:
+                lst = _attrs(node).get("pads")
+                pads = [int(v) for v in lst.ints] if lst is not None else []
+            rank = len(src_shape)
+            if len(pads) != 2 * rank:
+                raise Unsupported(f"{label}: {len(pads)} pad amounts for rank {rank}")
+            value = 0.0
+            if len(node.input) > 2 and node.input[2] in weights:
+                value = float(np.asarray(weights[node.input[2]]).ravel()[0])
+            elif "value" in _attrs(node):
+                value = float(_attrs(node)["value"].f)
+            if value != 0.0:
+                raise Unsupported(f"{label}: only a zero fill is expressible -- the record has no "
+                                  "value field, and folding a constant into the pad would change "
+                                  "which side of the operator owns it")
+            packed = tuple(((pads[a] & 0xFFFF) << 16) | (pads[rank + a] & 0xFFFF)
+                           for a in range(min(rank, 4)))
+            out_dims = [src_shape[a] + pads[a] + pads[rank + a] for a in range(rank)]
+            declare(node.output[0], out_dims, b"")
+            shape_of[node.output[0]] = out_dims
+            nodes.append({"op": "pad", "in": src, "out": node.output[0],
+                          "p": packed + (0,) * (4 - len(packed))})
             continue
 
         if kind == "Softmax":

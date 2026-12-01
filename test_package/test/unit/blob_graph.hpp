@@ -98,6 +98,7 @@ constexpr std::uint8_t kOpSub = 14;
 constexpr std::uint8_t kOpMaximum = 15;
 constexpr std::uint8_t kOpMinimum = 16;
 constexpr std::uint8_t kOpDiv = 17;
+constexpr std::uint8_t kOpPad = 18;
 
 inline std::uint32_t perm_of(std::uint32_t packed, std::uint32_t axis) { return (packed >> (3U * axis)) & 0x7U; }
 
@@ -811,6 +812,24 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
                 return false;
             }
             status = infr_resize_f32(&in_t, &params, &out_t);
+        } else if (node.op == kOpPad) {
+            /* `p[a] = before << 16 | after`, the packing `blobfmt` states next to the code. */
+            infr_tensor in_t{};
+            if (!detail::bind(blob, arena, in_of(node), &in_t, err)) {
+                *err = where + ": " + *err;
+                return false;
+            }
+            if (in_t.shape.rank > 4U) {
+                *err = where + ": pad carries four packed words, so rank <= 4";
+                return false;
+            }
+            infr_pad_params params{};
+            params.rank = in_t.shape.rank;
+            for (std::uint32_t axis = 0; axis < params.rank; ++axis) {
+                params.before[axis] = node.p[axis] >> 16;
+                params.after[axis] = node.p[axis] & 0xFFFFU;
+            }
+            status = infr_pad_f32(&in_t, &params, &out_t);
         } else if (node.op == kOpSoftmax) {
             infr_tensor in_t{};
             if (!detail::bind(blob, arena, in_of(node), &in_t, err)) {

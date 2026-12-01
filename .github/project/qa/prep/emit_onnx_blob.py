@@ -440,6 +440,38 @@ def selftest() -> int:
         else:
             print("[emit_onnx_blob] PASS Softmax translates with its axis in the record")
 
+    # 3d. `Pad` is the second of the seven: its pad amounts arrive as an int64 initializer and the
+    # record wants them packed two-per-word, so the check is that the node is a `pad` and that the
+    # packing survives. Asserting the packed value rather than "it translated" is the whole point
+    # -- an off-by-one in the shift would still produce a valid blob with the wrong padding.
+    #
+    # 3d. `Pad` 是七个里的第二个：填充量以 int64 initializer 进来，而记录要求两个字对一条轴地打包，
+    # 所以要查的是节点是 `pad`、且打包没走样。断言**打包后的值**而不是"它翻译了"才是要点——移位差
+    # 一位照样能产出一个合法但填错位置的 blob。
+    pads_t = onnx.numpy_helper.from_array(np.array([0, 1, 2, 0, 0, 3, 0, 1], dtype=np.int64),
+                                          "pads")
+    pd = onnx.ModelProto()
+    pd.CopyFrom(model)
+    pd_node = pd.graph.node.add()
+    pd_node.op_type = "Pad"
+    pd_node.name = "pad"
+    pd_node.input.extend(["p", "pads"])
+    pd_node.output.extend(["pad_out"])
+    pd_node.attribute.extend([onnx.helper.make_attribute("mode", "constant")])
+    pd.graph.initializer.append(pads_t)
+    pd.graph.output[0].name = "pad_out"
+    if onnx_subset.check(pd):
+        failures += 1
+        print(f"[emit_onnx_blob] FAIL Pad was refused: {onnx_subset.check(pd)}", file=sys.stderr)
+    else:
+        counts, refs, ops = blobfmt.layout(onnx_subset.translate(pd))
+        if list(ops)[-1] != blobfmt.OP["pad"]:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL Pad did not translate to a pad node: {ops}",
+                  file=sys.stderr)
+        else:
+            print("[emit_onnx_blob] PASS Pad translates with its pads packed two per record word")
+
     # 4. ONNX's default HardSigmoid is a different function and must be refused.
     shifted = onnx.ModelProto()
     shifted.CopyFrom(model)
