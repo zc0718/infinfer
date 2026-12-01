@@ -81,7 +81,7 @@ KERNEL_SOURCES = [
 # The L2 operators live in C++17 (`src/runtime`). A chain that calls them has to be
 # linked by the C++ driver even though every source file it *writes* is C.
 CPP_SOURCES = sorted((ROOT / "src/runtime").glob("*.cpp"))
-CHAINS_NEEDING_CPP = {"k2", "k2m", "k2i8", "k4", "k5", "k6", "k7"}
+CHAINS_NEEDING_CPP = {"k2", "k2m", "k2i8", "k4", "k5", "k6", "k7", "k8"}
 CHAIN_SOURCES = {
     "k0": [HERE / "kat_chain.c"],
     "k1": [HERE / "kat_chain_k1.c"],
@@ -125,6 +125,7 @@ CHAIN_SOURCES = {
     # 链接训练编译单元的链，也是唯一期望值是一条**推导序列**而不只是一次前向的链——这也是它同时
     # 断言损失下降的原因。
     "k7": [HERE / "kat_chain_k7.c"],
+    "k8": [HERE / "kat_chain_k8.c"],
 }
 CHAIN_FLAGS = {
     "k0": [],
@@ -142,6 +143,7 @@ CHAIN_FLAGS = {
     # 超出 AN505 的 32 KiB 窗口 524 字节，而 32 KiB 是那块板子的事实。
     "k6": ["-DKAT_CHAIN_K6", "-DKAT_BLOB_WITH_LSTM"],
     "k7": ["-DKAT_CHAIN_K7"],
+    "k8": ["-DKAT_CHAIN_K8"],
 }
 CHAIN_IDS = {
     "k0": "k0_actquant",
@@ -154,6 +156,7 @@ CHAIN_IDS = {
     "k5": "k5_composed",
     "k6": "k6_lstm",
     "k7": "k7_adapt",
+    "k8": "k8_speech",
 }
 # The MobileNet chain runs on the two FPU MCUs only. The claim it carries is a memory row
 # (flash / RAM / peak arena) on a Cortex-M with an FPU; adding the soft-float M3 and the
@@ -170,7 +173,19 @@ TIER_CHAINS = {"k3"}
 MATRIX = ROOT / "src/kernel/matrix.yml"
 TIER_CELLS_HEADER = GENERATED / "kat_k3_cells.h"
 CPP_FLAGS = ["-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
-INCLUDES = ["-I", str(ROOT / "include"), "-I", str(HERE), "-I", str(CACHE)]
+INCLUDES = [
+    "-I",
+    str(ROOT / "include"),
+    "-I",
+    str(HERE),
+    "-I",
+    str(CACHE),
+    # k8 runs the fixture the generator writes next to the host test, so both halves include
+    # the very same header rather than a copy.
+    # k8 跑的是生成器写在宿主测试旁边的夹具，于是两半包含同一个头文件，而不是副本。
+    "-I",
+    str(ROOT / "test_package" / "test" / "unit"),
+]
 FP_FLAGS = ["-ffp-contract=off"]
 # A KAT image should contain what it calls and nothing else. Without this the
 # link pulls whole library objects in: the k0 image was 3.4 KB of intent and
@@ -999,7 +1014,7 @@ def run_k3(boards, cc, use_variants=True):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--chain", choices=["k0", "k1", "k2", "k2m", "k2i8", "k3", "k4", "k5", "k6", "k7", "both", "all"],
+    ap.add_argument("--chain", choices=["k0", "k1", "k2", "k2m", "k2i8", "k3", "k4", "k5", "k6", "k7", "k8", "both", "all"],
                     default="both")
     ap.add_argument("--cc", default=os.environ.get("CC", "cc"))
     ap.add_argument("--boards", nargs="*", default=None,
@@ -1020,7 +1035,7 @@ def main():
     # 而 `k4` 会重复这件事。这里写全而不是从 CHAIN_SOURCES 派生，是因为 `both` 是两条 scalar 链的
     # 历史别名。
     chains = {"both": ["k0", "k1"],
-              "all": ["k0", "k1", "k2", "k2i8", "k2m", "k3", "k4", "k5", "k6", "k7"]}.get(args.chain, [args.chain])
+              "all": ["k0", "k1", "k2", "k2i8", "k2m", "k3", "k4", "k5", "k6", "k7", "k8"]}.get(args.chain, [args.chain])
     # Two tracks, and only one of them is the default. The vendor-board profiles
     # (`backend: renode`) need a Renode install, which the QEMU sweep must not
     # silently start depending on: a defaulted sweep that fails because a second

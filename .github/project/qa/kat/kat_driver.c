@@ -31,6 +31,9 @@
 #if defined(KAT_CHAIN_K7)
 #include "kat_chain_k7.h"
 #endif
+#if defined(KAT_CHAIN_K8)
+#include "kat_chain_k8.h"
+#endif
 #if !defined(KAT_EMIT) && !defined(KAT_CHAIN_K3)
 #if defined(KAT_CHAIN_K2M)
 #include "generated/kat_k2m_image.h"
@@ -80,7 +83,19 @@
  * pair it calls. Everything downstream compares bytes and reports an exit code.
  *
  * 一个驱动、两条链：差别只在调哪一对 run/expect。下游一律比字节、用退出码报告。 */
-#if defined(KAT_CHAIN_K6)
+#if defined(KAT_CHAIN_K8)
+/* k8 owns its expectation no less than k7 does, and for a stronger reason: it runs a real
+ * pretrained model, so the only expectation worth comparing against is the one an independent
+ * implementation of the definition produced. Nothing here was baked by a host run of this
+ * library.
+ *
+ * k8 与 k7 一样自己持有期望，理由更强：它跑的是一个真实的预训练模型，因此唯一值得比的期望来自
+ * 另一份独立写出的定义实现——不是本库某次宿主运行烘焙出来的东西。
+ */
+#define KAT_SELFCOMPARING 1
+typedef kat_k8_result kat_result;
+#define kat_run kat_k8_run
+#elif defined(KAT_CHAIN_K6)
 /* k6 is self-comparing for the same reason k5 is, and then some: its expectation was produced by
  * ONNX Runtime, so there is nothing of ours to bake.
  *

@@ -234,7 +234,7 @@
         "cortex-m4",
         "cortex-m33"
       ],
-      "runs_from": "preflight, or any machine with the house ARM toolchain and Renode; measured green 2026-12-01: 32 PASS, 0 SKIP, 0 FAIL on the four boards `benchmark/platform/` names but Renode does not ship (two of the four now carry the part's real memory map from artifacts in `workspace/datasheets/`; the other two keep a declared floor)",
+      "runs_from": "preflight, or any machine with the house ARM toolchain and Renode; measured green 2026-12-01: 34 PASS, 6 SKIP, 0 FAIL on the four boards -- 32 until the int8 speech model chain `k8` joined the two larger boards (STM32F207ZG without DSP, STM32U575 with it); the six skips are named, not silent: `k2` and `k8` do not fit the 32K floor the two GigaDevice models declare, and `k3` is not declared for the two boards whose core profile it does not match `benchmark/platform/` names but Renode does not ship (two of the four now carry the part's real memory map from artifacts in `workspace/datasheets/`; the other two keep a declared floor)",
       "why_not_in_ci": "same reason as kat-renode: no cross toolchain and no Renode on the gates job. It is a separate entry rather than four more boards on that command because the platform descriptions here are OURS, and mixing authored models into a row that otherwise evidences Renode's own vendor descriptions would hide which half is which"
     },
     {
