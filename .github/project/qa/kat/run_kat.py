@@ -102,11 +102,11 @@ CHAIN_SOURCES = {
     # 第一条跑**组合**算子的链：blob 驱动 `infr_slice_f32`，于是目标端还顺带证明段合并在手工节点表
     # 上成立。小到可以像 k2i8 一样以 C 数组旅行。
     "k4": [HERE / "kat_chain_k4.c", HERE / "blob_graph.c"],
-    # The five composed operators behind one chain: same executor, five hand-built node tables, so
+    # The composed operators behind one chain: same executor, one hand-built node table each, so
     # a target proves the vocabulary (axis packing, constant operands, workspace rewind) rather
     # than one operator. Small enough to travel as C arrays, like k4.
     #
-    # 五个组合算子装在一条链里：同一个执行器、五张手工节点表，验证的是那套词汇（轴打包、常量
+    # 组合算子装在一条链里：同一个执行器、每份一张手工节点表，验证的是那套词汇（轴打包、常量
     # 操作数、工作区回退）而不是某一个算子。小到可以像 k4 一样以 C 数组旅行。
     "k5": [HERE / "kat_chain_k5.c", HERE / "blob_graph.c"],
     # The first **v4** chain: one variadic node reads seven slots and writes two, so the target also
@@ -436,28 +436,39 @@ def emit_k4_headers():
     raw_header(fixture / "expect_fp32.bin", "kat_k4_expect_bytes", GENERATED / "kat_k4_expect.h")
 
 
-# The five composed operators, in the order the chain's `mismatched` index refers to, with the
+# The composed operators, in the order the chain's `mismatched` index refers to, with the
 # comparison each one earns. The order is a literal for exactly that reason: sorted directory
-# listing would renumber the indices the day a sixth fixture appears.
+# listing would renumber the indices the day another fixture appears.
 #
-# 五个组合算子，按链里 `mismatched` 下标所指的顺序排列，并带上各自应得的比对方式。顺序写成字面
-# 量正是为了这个：按目录名排序会在第六份夹具出现的那天把下标全部重编号。
+# 组合算子，按链里 `mismatched` 下标所指的顺序排列，并带上各自应得的比对方式。顺序写成字面
+# 量正是为了这个：按目录名排序会在又一份夹具出现的那天把下标全部重编号。
 K5_FIXTURES = (
     ("transpose", True),
     ("concat", True),
     ("resize", True),
     ("softmax", False),
     ("layer_norm", False),
+    # B1/B2's new op codes (14..18). Until these rows existed the codes were only exercises on the
+    # host: no blob carrying one of them had ever reached a target. `sub`/`maximum`/`minimum` are
+    # exact float operations, `div` divides, so only the division takes the tolerance.
+    #
+    # B1/B2 的新算子码（14..18）。在这些行存在之前，这些码只是宿主上的练习：没有一个携带它们的 blob
+    # 到过目标。`sub`/`maximum`/`minimum` 是精确浮点运算，`div` 是除法，所以只有除法走容差。
+    ("sub", True),
+    ("maximum", True),
+    ("minimum", True),
+    ("div", False),
+    ("pad", True),
 )
 K5_WORKSPACE_BYTES = 1024
 
 
 def emit_k5_headers():
-    """One header for the whole `k5_composed` chain: five blobs, inputs, expectations, and every
+    """One header for the whole `k5_composed` chain: every blob, input, expectation, and every
     buffer size measured from the fixtures themselves.
 
-    The sizes are the point. `k5` has five different shapes, so the arena, the input and the
-    expectation each have five different needs, and a hand-written maximum is a constant nobody
+    The sizes are the point. `k5`'s fixtures have different shapes, so the arena, the input and the
+    expectation each have different needs, and a hand-written maximum is a constant nobody
     revisits when a fixture changes. Here the arena comes from `blobfmt.plan_arena` -- the same
     planner both executors re-derive -- and the other two are just the maxima.
 

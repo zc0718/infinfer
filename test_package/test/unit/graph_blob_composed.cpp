@@ -17,8 +17,8 @@
 /*!
  * @ingroup group_runtime
  * @file
- * @brief [en] `k5_composed`: five composed operators, each driven by its own blob's node table.
- * @brief [zh] `k5_composed`：五个组合算子，各自由自己的 blob 节点表驱动。
+ * @brief [en] `k5_composed`: the composed operators, each driven by its own blob's node table.
+ * @brief [zh] `k5_composed`：组合算子，各自由自己的 blob 节点表驱动。
  * @note [en] The criterion differs per operator, and that difference is the point. `transpose`,
  *            `concat` and `resize` only move elements, so their result has exactly one correct
  *            bit pattern and the comparison is bitwise. `softmax` and `layer_norm` compute in
@@ -45,7 +45,21 @@ struct Case {
 };
 
 const Case kCases[] = {
-    {"transpose", true}, {"concat", true}, {"resize", true}, {"softmax", false}, {"layer_norm", false},
+    {"transpose", true},
+    {"concat", true},
+    {"resize", true},
+    {"softmax", false},
+    {"layer_norm", false},
+    /* B1/B2's new op codes. `sub`, `maximum` and `minimum` are exact float operations, so their
+     * expectation has exactly one correct bit pattern; `div` rounds, so it takes the window.
+     *
+     * B1/B2 的新算子码。`sub`、`maximum`、`minimum` 是精确浮点运算，期望值只有唯一正确的位模式；
+     * `div` 有舍入，所以走窗口。 */
+    {"sub", true},
+    {"maximum", true},
+    {"minimum", true},
+    {"div", false},
+    {"pad", true},
 };
 
 std::string case_dir(const char* name) { return std::string(RESOURCES_PATH) + "/kat/k5_composed/" + name; }

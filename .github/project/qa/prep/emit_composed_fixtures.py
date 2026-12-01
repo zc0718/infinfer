@@ -156,6 +156,22 @@ def layer_norm_expect(src: list[float], dims: list[int], axis: int, eps: float,
     return out
 
 
+def elementwise_expect(lhs: list[float], rhs: list[float], combine) -> list[float]:
+    """Element-wise `combine`, written out so the expectation is a second statement of the arithmetic."""
+    assert len(lhs) == len(rhs)
+    return [combine(x, y) for x, y in zip(lhs, rhs)]
+
+
+def pad_expect(src: list[float], dims: list[int], before: list[int], after: list[int]):
+    """Zero padding with `before`/`after` per axis -- exactly what the record's packing says."""
+    out_dims = [dims[a] + before[a] + after[a] for a in range(len(dims))]
+    out = [0.0] * math.prod(out_dims)
+    for index in indices(dims):
+        target = [index[a] + before[a] for a in range(len(dims))]
+        out[flat(target, out_dims)] = src[flat(index, dims)]
+    return out_dims, out
+
+
 def write(name: str, slot_specs, nodes, input_data: list[float], expect: list[float]) -> None:
     folder = OUT / name
     folder.mkdir(parents=True, exist_ok=True)
@@ -237,6 +253,55 @@ def main() -> int:
           [{"op": "input", "out": "input"},
            {"op": "layer_norm", "in": "input", "w": "scale", "b": "bias", "out": "output",
             "p": (1, struct.unpack("<I", struct.pack("<f", eps))[0], 0, 0)}],
+          src, expect)
+
+    # --- sub / maximum / minimum: same-extent binaries against a constant ---------------------
+    #
+    # These three were the B1 batch's new op codes (14..17) and until now they only had host-side
+    # arithmetic tests -- no blob ever carried them onto a target. The right-hand operand is a
+    # **constant slot** because the executor takes one caller buffer per graph input, so this is
+    # the same restriction the `concat` fixture states.
+    #
+    # 这三个是 B1 那批的新算子码（14..17），此前只有宿主侧的算术测试——没有任何 blob 把它们带到过
+    # 目标上。右操作数是**常量槽**，因为执行器每个图输入只接一块调用方缓冲区，这与 `concat` 夹具
+    # 写下的限制相同。
+    for name, combine in (("sub", lambda x, y: x - y),
+                          ("maximum", lambda x, y: max(x, y)),
+                          ("minimum", lambda x, y: min(x, y))):
+        dims = [2, 3]
+        lhs = values(math.prod(dims))
+        # A pattern with both signs and a different period from `values`, so an operand swap or an
+        # off-by-one in the pairing cannot stay invisible.
+        # 与 `values` 周期不同、正负都有的图案：换操作数或配对错一位都藏不住。
+        rhs = [0.25 * ((i * 7) % 5) - 0.5 for i in range(math.prod(dims))]
+        write(name,
+              [("input", dims, b""), ("output", dims, b""), ("rhs", dims, floats(rhs))],
+              [{"op": "input", "out": "input"},
+               {"op": name, "in": "input", "w": "rhs", "out": "output", "p": (0, 0, 0, 0)}],
+              lhs, elementwise_expect(lhs, rhs, combine))
+
+    # --- div: the per-channel form (`p[0] == 1`), which is the shape a normalisation takes -----
+    dims = [1, 2, 3, 2]
+    lhs = values(math.prod(dims))
+    factors = [2.0, 0.5]
+    write("div",
+          [("input", dims, b""), ("output", dims, b""),
+           ("factors", [1, 1, 1, len(factors)], floats(factors))],
+          [{"op": "input", "out": "input"},
+           {"op": "div", "in": "input", "w": "factors", "out": "output", "p": (1, 0, 0, 0)}],
+          lhs, [v / factors[i % len(factors)] for i, v in enumerate(lhs)])
+
+    # --- pad: asymmetric on both padded axes, so a swapped before/after cannot look right ------
+    dims = [1, 2, 3, 2]
+    before = [0, 1, 0, 0]
+    after = [0, 0, 2, 1]
+    src = values(math.prod(dims))
+    out_dims, expect = pad_expect(src, dims, before, after)
+    write("pad",
+          [("input", dims, b""), ("output", out_dims, b"")],
+          [{"op": "input", "out": "input"},
+           {"op": "pad", "in": "input", "out": "output",
+            "p": tuple((before[a] << 16) | after[a] for a in range(4))}],
           src, expect)
     return 0
 

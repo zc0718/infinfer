@@ -73,16 +73,16 @@ infr_status kat_k5_run(kat_k5_result *out) {
          *
          * 经一块 `float` 数组中转，而不是把负载硬转：读取器要 float，而负载是字节、其对齐不被
          * 头文件承诺。 */
-        memcpy(kat_k5_input, item->input, (size_t) item->input_len * sizeof(float));
+        memcpy(kat_k5_input, item->input, (size_t)item->input_len * sizeof(float));
 
-        blob_status = kat_blob_run(item->blob, item->blob_len, kat_k5_input, item->input_len,
-                                   kat_k5_arena, KAT_K5_ARENA, &workspace, &view);
+        blob_status = kat_blob_run(item->blob, item->blob_len, kat_k5_input, item->input_len, kat_k5_arena,
+                                   KAT_K5_ARENA, &workspace, &view);
         if (blob_status != KAT_BLOB_OK) {
             /* A refusal is not a disagreement: report it as a status so the driver gives it its own
-             * exit code. The index is recoverable by bisecting five fixtures; the alternative — a
+             * exit code. The index is recoverable by bisecting the fixture list; the alternative — a
              * shared exit code for two different failure classes — is what makes logs unusable.
              *
-             * 拒绝不是不一致：作为状态返回，让驱动器给它自己的退出码。下标靠对五份夹具二分即可
+             * 拒绝不是不一致：作为状态返回，让驱动器给它自己的退出码。下标靠对夹具表二分即可
              * 恢复；而"两类失败共用一个退出码"才是让日志没法用的那个做法。
              *
              * The reader's own codes are negative (a malformed blob or table); a non-OK operator
@@ -91,14 +91,14 @@ infr_status kat_k5_run(kat_k5_result *out) {
              *
              * 读取器自己的码是负数（blob 或表坏了），算子返回的非 OK 状态是正数、原样透出，于是
              * 带 `-DKAT_STATUS_CODE` 的构建仍能区分"图写错了"与"本档做不了这个算子"。 */
-            return (blob_status < 0) ? INFR_ERR_INVALID_ARGUMENT : (infr_status) blob_status;
+            return (blob_status < 0) ? INFR_ERR_INVALID_ARGUMENT : (infr_status)blob_status;
         }
         if (view.out == NULL || view.out_len != item->expect_len) {
             out->mismatched = which; /* the operator produced the wrong amount of work */
             return INFR_OK;
         }
         if (item->bitwise != 0) {
-            if (memcmp(view.out, item->expect, (size_t) item->expect_len * sizeof(float)) != 0) {
+            if (memcmp(view.out, item->expect, (size_t)item->expect_len * sizeof(float)) != 0) {
                 out->mismatched = which;
                 return INFR_OK;
             }
@@ -120,7 +120,7 @@ infr_status kat_k5_run(kat_k5_result *out) {
             return INFR_OK;
         }
         out->compared += 1U;
-        out->elements += (unsigned long) item->expect_len;
+        out->elements += (unsigned long)item->expect_len;
     }
     return INFR_OK;
 }
