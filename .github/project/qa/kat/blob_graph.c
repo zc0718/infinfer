@@ -600,7 +600,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                 return KAT_BLOB_ERR_SLOT;
             }
             if (w_slot->rank != 2U || slot_floats(&slots[in_idx]) != w_slot->dims[1] ||
-                out_slot->dims[3] != w_slot->dims[0]) {
+                slot_floats(out_slot) != w_slot->dims[0]) {
                 return KAT_BLOB_ERR_SHAPE;
             }
             if (infr_kernel_register_scalar() != INFR_OK) {

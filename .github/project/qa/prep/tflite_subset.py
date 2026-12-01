@@ -23,6 +23,7 @@ to a blob node, or say here why it does not.
 到 blob 节点，要么在这里说清为什么还没有。
 """
 
+import math
 import pathlib
 import sys
 
@@ -52,13 +53,42 @@ class Unsupported(Exception):
 BUILTINS = {
     "SOFTMAX": "softmax",
     "PAD": "pad",
+    # `PADV2` is the same node whenever its fill is zero; the record has no value field, so a
+    # non-zero fill is refused in the branch rather than silently padded with zeros.
+    #
+    # `PADV2` 在填充为零时就是同一个节点；记录没有值字段，所以非零填充在分支里按名字拒绝，而不是
+    # 悄悄按零填充。
+    "PADV2": "pad",
     "ADD": "add",
     "MUL": "mul",
     "SUB": "sub",
     "DIV": "div",
     "MAXIMUM": "maximum",
     "MINIMUM": "minimum",
+    # The three the first real speech model needed, and the first ones whose filters are described
+    # by a TFLite-specific layout: `CONV_2D` is already OHWI (what the blob's conv reads), the
+    # depthwise filter is not (see `depthwise_filter`), and `FULLY_CONNECTED` is the same
+    # `[out][in]` matrix the ONNX `Gemm` path hands to `fc`.
+    #
+    # 第一个真实语音模型需要的三个，也是第一批滤波器布局与 TFLite 强相关的算子：`CONV_2D` 本来就是
+    # OHWI（blob 的卷积读的布局），深度卷积的滤波器不是（见 `depthwise_filter`），
+    # `FULLY_CONNECTED` 则是 ONNX `Gemm` 那条路交给 `fc` 的同一个 `[out][in]` 矩阵。
+    "CONV_2D": "conv2d",
+    "DEPTHWISE_CONV_2D": "conv2d",
+    "FULLY_CONNECTED": "fc",
 }
+
+# Operators that change how a tensor is spelled, never its numbers. The blob names tensors by slot
+# and reads every extent from the slot table, so a reshape that preserves the element count is an
+# **alias**: no node, no second buffer, and the downstream operator reads the same slot. This is
+# the rule the ONNX front end already applies to `Reshape`/`Flatten`, kept identical on purpose --
+# "the same model behaves the same from either side" cannot survive two different reshape rules.
+#
+# 只改张量拼写、不改数字的算子。blob 按槽命名张量、所有尺寸都从槽表读，所以保持元素个数的 reshape
+# 是一个**别名**：没有节点、没有第二块缓冲，下游算子读同一个槽。这就是 ONNX 前端对
+# `Reshape`/`Flatten` 已有的规则，故意保持同一套——"同一个模型从哪边进来行为都一样"经不起两套
+# reshape 规则。
+PASSTHROUGH = {"RESHAPE"}
 
 # Operators a real model uses and this front end does not read yet, with the reason. Same rule as
 # `onnx_subset.DEFERRED`: an entry with a reason is a work item, silence is a defect.
@@ -66,13 +96,6 @@ BUILTINS = {
 # 真实模型会用、而本前端还没读的算子，连带理由。规则与 `onnx_subset.DEFERRED` 相同：带理由的条目是
 # 工作项，沉默是缺陷。
 DEFERRED = {
-    "CONV_2D": "needs the fused-activation field and the per-channel quantisation array read out "
-               "of `QuantizationParameters`, plus OHWC filter layout -- the same work the ONNX "
-               "path already does for `Conv`, and it should reuse that code rather than grow a "
-               "second copy",
-    "DEPTHWISE_CONV_2D": "same as CONV_2D, with the depth-multiplier case spelled out",
-    "FULLY_CONNECTED": "same as CONV_2D's quantisation half; the blob's `fc` node already takes "
-                       "a bias and the ONNX path already maps `Gemm` onto it",
 }
 
 
@@ -95,6 +118,105 @@ def tensor_shape(model, tensor):
     return signature or shape
 
 
+def enum_name(owner, code):
+    """A schema enum's name for a code, read off the generated module rather than hand-copied.
+
+    由生成的模块读出枚举名，而不是手抄一张会过期的表。"""
+    for name in dir(owner):
+        if name.isupper() and getattr(owner, name) == code:
+            return name
+    return f"<{code}>"
+
+
+# TFLite's fused activations, keyed by the schema's name. Every code the blob's `ACT` table has is
+# listed, so an activation that is missing here is a refusal and never a silent `none`.
+#
+# TFLite 的融合激活，按 schema 的名字做键。blob 的 `ACT` 表里有的编码全部列出，于是这里缺席的激活
+# 是拒绝，永远不会悄悄变成 `none`。
+FUSED_ACTIVATIONS = {"NONE": "none", "RELU": "relu", "RELU_N1_TO_1": "relu_n1_to_1",
+                     "RELU6": "relu6", "TANH": "tanh", "SIGN_BIT": "sign_bit"}
+
+
+def spatial_padding(padding, in_extent, kernel, stride):
+    """`(out_extent, before, after)` for TFLite's SAME and VALID padding.
+
+    SAME is **asymmetric** whenever the input is not a multiple of the stride -- `total =
+    (out-1)*stride + kernel - in`, `before = total // 2`, `after = total - before` -- and the blob's
+    conv record carries **one** pad value per axis. Pre-padding with a `pad` node and running the
+    convolution at pad 0 is exact for every geometry, where rounding `total` into one symmetric
+    value would shift the window by a pixel and produce a valid graph with wrong numbers.
+
+    SAME 在输入不是步长整数倍时**不对称**——`total = (out-1)*stride + kernel - in`，
+    `before = total // 2`、`after = total - before`——而 blob 的卷积记录每条轴只有**一个**填充值。
+    先用 `pad` 节点预填充、再让卷积按 pad 0 跑，对任何几何都精确；把 `total` 折成一个对称值会让
+    窗口平移一个像素，产出一张合法但数字错的图。
+    """
+    if padding == "SAME":
+        out = (in_extent + stride - 1) // stride
+        total = max((out - 1) * stride + kernel - in_extent, 0)
+        return out, total // 2, total - total // 2
+    if in_extent < kernel:
+        return 0, 0, 0
+    return (in_extent - kernel) // stride + 1, 0, 0
+
+
+def depthwise_filter(model, tensor, payload):
+    """`(1, kh, kw, oc)` -> `(oc, kh, kw, 1)`, the layout the blob's grouped convolution reads.
+
+    This is a real transpose, not a reshape: TFLite's depthwise filter varies the channel fastest
+    (`[ky][kx][oc]`), while the blob's filter is `[oc][ky][kx]` with one input channel per group.
+    Reshaping instead of transposing would keep every extent and scramble the weights.
+
+    `(1, kh, kw, oc)` -> `(oc, kh, kw, 1)`，即 blob 的分组卷积读的布局。这是**真转置**而不是 reshape：
+    TFLite 的深度卷积滤波器让通道变化最快（`[ky][kx][oc]`），而 blob 的滤波器是 `[oc][ky][kx]`、
+    每组一个输入通道。用 reshape 代替转置会保住所有尺寸而把权重打乱。
+    """
+    import numpy as np
+
+    dims = tensor_shape(model, tensor)
+    if len(dims) != 4 or dims[0] != 1:
+        raise Unsupported(f"depthwise filter {tensor.name!r} is {dims}; (1, kh, kw, oc) expected")
+    kh, kw, oc = int(dims[1]), int(dims[2]), int(dims[3])
+    values = np.frombuffer(payload, dtype="<f4")
+    if values.size != kh * kw * oc:
+        raise Unsupported(f"depthwise filter {tensor.name!r} holds {values.size} values, "
+                          f"{kh}x{kw}x{oc} expected")
+    reordered = np.ascontiguousarray(values.reshape(kh, kw, oc).transpose(2, 0, 1), dtype="<f4")
+    return [oc, kh, kw, 1], reordered.tobytes()
+
+
+def _tensor_is_constant(model, tensor):
+    """Whether a tensor's bytes live in the model file (i.e. it is a constant, not an activation).
+
+    张量的字节是否住在模型文件里（即常量而不是激活）。"""
+    index = tensor.buffer if tensor.buffer is not None else 0
+    if not (0 <= index < len(model.buffers)):
+        return False
+    return model.buffers[index].data is not None
+
+
+def _type_problems(model, subgraph, op, label, schema):
+    """Why this operator's tensors are outside the vocabulary this importer writes.
+
+    该算子的张量为什么不在本导入器写得出的词表里。"""
+    problems = []
+    for slot in tuple(op.inputs) + tuple(op.outputs):
+        if slot < 0 or slot >= len(subgraph.tensors):
+            continue
+        tensor = subgraph.tensors[slot]
+        if tensor.type == schema.TensorType.FLOAT32:
+            continue
+        if tensor.type in (schema.TensorType.INT32, schema.TensorType.INT64) \
+                and _tensor_is_constant(model, tensor):
+            continue
+        problems.append((label, f"tensor {tensor.name!r} has type "
+                                f"{enum_name(schema.TensorType, tensor.type)}; this importer "
+                                "writes fp32 slots, so only fp32 activations and integer "
+                                "constants are translated -- a quantised graph is what the "
+                                "post-training step emits directly"))
+    return problems
+
+
 def check(model):
     """Every reason this model cannot be translated, as `(node name, reason)` pairs.
 
@@ -105,7 +227,8 @@ def check(model):
         for index, op in enumerate(subgraph.operators):
             name = f"op{index}"
             builtin = op_name(schema, op.builtinOperator)
-            if builtin in BUILTINS:
+            if builtin in BUILTINS or builtin in PASSTHROUGH:
+                problems.extend(_type_problems(model, subgraph, op, name, schema))
                 continue
             reason = DEFERRED.get(builtin)
             if reason is None:
@@ -133,6 +256,25 @@ def translate(model):
     shape_of = {}
     nodes = []
 
+    # `RESHAPE` outputs have no slot of their own: every read below goes through this alias map, so
+    # a node that names the reshaped tensor reads the slot that actually holds the bytes.
+    #
+    # `RESHAPE` 的输出没有自己的槽：下面每一次读取都经过这张别名表，于是点名"reshape 之后那个张量"
+    # 的节点读到的是真正持有字节的那个槽。
+    aliases = {}
+    for op in subgraph.operators:
+        if op_name(schema, op.builtinOperator) in PASSTHROUGH:
+            aliases[subgraph.tensors[op.outputs[0]].name] = subgraph.tensors[op.inputs[0]].name
+
+    def resolved(name):
+        seen = set()
+        while name in aliases:
+            if name in seen:
+                raise Unsupported(f"<model>: an alias cycle at {name!r}")
+            seen.add(name)
+            name = aliases[name]
+        return name
+
     def declare(name, dims, payload):
         if name in slot_of:
             return
@@ -140,8 +282,27 @@ def translate(model):
         slots.append((name, list(dims), payload))
         shape_of[name] = list(dims)
 
+    # Depthwise filters are declared in the layout the blob's grouped convolution reads, not in
+    # TFLite's (see `depthwise_filter`). Collected first because the slot table is written in one
+    # pass and a slot's dims are fixed the moment it is declared.
+    #
+    # 深度卷积的滤波器按 blob 分组卷积读的布局声明，而不是 TFLite 的（见 `depthwise_filter`）。
+    # 先收集是因为槽表一次写成，槽的尺寸在声明那一刻就定死了。
+    depthwise_filters = {op.inputs[1] for op in subgraph.operators
+                         if op_name(schema, op.builtinOperator) == "DEPTHWISE_CONV_2D"}
+
     for index, tensor in enumerate(subgraph.tensors):
         name = tensor.name or f"t{index}"
+        if name in aliases:
+            # The alias target is declared where it is produced. Declaring the reshape's own name
+            # too would leave a runtime slot with no writer, and both executors report such a slot
+            # as a **graph input** -- so the blob would ask the caller for a buffer the model never
+            # had.
+            #
+            # 别名目标在它被产出的地方声明。把 reshape 自己的名字也声明成槽，会留下一个没有写者的
+            # 运行期槽，而两份执行器都把它当作**图输入**——于是 blob 会向调用方索要一个模型里根本
+            # 不存在的缓冲区。
+            continue
         dims = tensor_shape(model, tensor)
         # `tensor.buffer` is an **index** into `model.buffers`, not a Buffer -- the field is named
         # like a reference and holds a number, which is the one trap in this schema.
@@ -150,14 +311,31 @@ def translate(model):
         index_buffer = tensor.buffer if tensor.buffer is not None else 0
         holder = model.buffers[index_buffer] if 0 <= index_buffer < len(model.buffers) else None
         payload = bytes(holder.data) if holder is not None and holder.data is not None else b""
+        if index in depthwise_filters:
+            dims, payload = depthwise_filter(model, tensor, payload)
         declare(name, dims, payload)
 
     op_input = schema.BuiltinOperator
     for index, op in enumerate(subgraph.operators):
         builtin = op_name(schema, op.builtinOperator)
+        if builtin in PASSTHROUGH:
+            # Only the element count is checked, exactly like the ONNX front end: a reshape that
+            # keeps it is a statement about spelling, and the blob's slot already carries the
+            # extents its producer wrote. One that changes it would reinterpret memory, so it is
+            # refused by name instead of being dropped.
+            #
+            # 只查元素个数，与 ONNX 前端完全一致：保持个数的 reshape 是关于拼写的声明，而 blob 的槽
+            # 已经带着产出者写下的尺寸；改变个数的那个会重新解释内存，所以按名字拒绝而不是丢掉。
+            source = tensor_shape(model, subgraph.tensors[op.inputs[0]])
+            target = tensor_shape(model, subgraph.tensors[op.outputs[0]])
+            if any(extent <= 0 for extent in target) or math.prod(target) != math.prod(source):
+                raise Unsupported(f"op{index}: RESHAPE changes the element count "
+                                  f"({math.prod(source)} -> {math.prod(target)}); only an "
+                                  "element-preserving reshape is dropped")
+            continue
         out_name = subgraph.tensors[op.outputs[0]].name
         out_dims = tensor_shape(model, subgraph.tensors[op.outputs[0]])
-        if builtin == "PAD":
+        if builtin in ("PAD", "PADV2"):
             # `paddings` arrives as a constant int32 tensor of `2 * rank` values, and the record
             # wants `p[a] = before << 16 | after` -- the same packing the ONNX path uses, which is
             # the concrete meaning of "both front ends land in one format".
@@ -165,7 +343,12 @@ def translate(model):
             # ——与 ONNX 路径同一个打包，这就是"两个前端落在同一种格式"的具体含义。
             import numpy as np
 
-            src = subgraph.tensors[op.inputs[0]].name
+            if builtin == "PADV2" and op.builtinOptions is not None \
+                    and float(op.builtinOptions.value) != 0.0:
+                raise Unsupported(f"op{index}: PADV2 fills {op.builtinOptions.value}; the blob's "
+                                  "pad node has no value field, and folding the fill into the pad "
+                                  "would change which side owns it")
+            src = resolved(subgraph.tensors[op.inputs[0]].name)
             holder = subgraph.tensors[op.inputs[1]]
             index_buffer = holder.buffer if holder.buffer is not None else 0
             table = np.frombuffer(bytes(model.buffers[index_buffer].data), dtype="<i4")
@@ -179,7 +362,7 @@ def translate(model):
                           "p": packed + (0,) * (4 - len(packed))})
             continue
         if builtin == "SOFTMAX":
-            src = subgraph.tensors[op.inputs[0]].name
+            src = resolved(subgraph.tensors[op.inputs[0]].name)
             options = op.builtinOptions
             if options is not None and abs(getattr(options, "beta", 0.0) - 1.0) > 1e-6:
                 raise Unsupported(f"op{index}: SoftmaxOptions.beta={options.beta}; the blob's "
@@ -189,20 +372,163 @@ def translate(model):
             nodes.append({"op": BUILTINS[builtin], "in": src, "out": out_name,
                           "p": (axis, 0, 0, 0)})
             continue
+        if builtin in ("CONV_2D", "DEPTHWISE_CONV_2D"):
+            # Both land on the blob's one `conv2d` node, because the blob's convolution **is**
+            # grouped: `p[3]` is the group count, dense is `1` and depthwise is `in_channels`. The
+            # difference the front end has to get right is the filter layout (see
+            # `depthwise_filter`) plus the geometry.
+            #
+            # **Padding is where a wrong answer hides.** The record carries one pad value per axis,
+            # TFLite's SAME is asymmetric whenever the input is not a multiple of the stride, and
+            # the two disagree by a whole pixel of window placement while producing the same output
+            # extent. So SAME is translated by pre-padding with a `pad` node and running the
+            # convolution at pad 0, which is exact for every geometry instead of only for the ones
+            # where the two halves happen to be equal. The computed extent is then cross-checked
+            # against what the model declares, so an arithmetic slip here fails at import.
+            #
+            # 两者都落到 blob 的同一个 `conv2d` 节点上，因为 blob 的卷积**本来就是**分组卷积：`p[3]`
+            # 是分组数，稠密是 `1`、深度卷积是 `in_channels`。前端要弄对的是滤波器布局（见
+            # `depthwise_filter`）与几何。
+            #
+            # **填充才是错答案藏身的地方。** 记录每条轴只有一个填充值，而 TFLite 的 SAME 在输入不是
+            # 步长整数倍时不对称，两者在窗口位置上整整差一个像素、却产出同一个输出尺寸。所以 SAME 用
+            # 一个 `pad` 节点预填充、卷积按 pad 0 跑：对任何几何都精确，而不是只在两半恰好相等时精确。
+            # 算出来的尺寸随后与模型声明的对账，算术滑一脚就在导入期失败。
+            options = op.builtinOptions
+            if options is None:
+                raise Unsupported(f"op{index}: {builtin} without options")
+            dilation_h = int(getattr(options, "dilationHFactor", 1) or 1)
+            dilation_w = int(getattr(options, "dilationWFactor", 1) or 1)
+            if dilation_h != 1 or dilation_w != 1:
+                raise Unsupported(f"op{index}: dilation {dilation_h}x{dilation_w}; the blob's "
+                                  "conv record has no dilation field")
+            stride_h = int(options.strideH)
+            stride_w = int(options.strideW)
+            if stride_h != stride_w:
+                raise Unsupported(f"op{index}: strides {stride_h}x{stride_w}; the blob's conv "
+                                  "record carries one stride")
+            fused = int(getattr(options, "fusedActivationFunction", 0) or 0)
+            activation = FUSED_ACTIVATIONS.get(enum_name(schema.ActivationFunctionType, fused))
+            if activation is None:
+                raise Unsupported(f"op{index}: fused activation "
+                                  f"{enum_name(schema.ActivationFunctionType, fused)} has no code "
+                                  "in the blob's activation table")
+            src = resolved(subgraph.tensors[op.inputs[0]].name)
+            src_dims = shape_of[src]
+            if len(src_dims) != 4:
+                raise Unsupported(f"op{index}: input rank {len(src_dims)}; the blob's conv reads "
+                                  "an NHWC tensor")
+            filter_dims = tensor_shape(model, subgraph.tensors[op.inputs[1]])
+            if len(filter_dims) != 4:
+                raise Unsupported(f"op{index}: filter rank {len(filter_dims)}")
+            kernel_h, kernel_w = int(filter_dims[1]), int(filter_dims[2])
+            if kernel_h != kernel_w:
+                raise Unsupported(f"op{index}: kernel {kernel_h}x{kernel_w}; the blob's conv "
+                                  "record carries one kernel size")
+            if builtin == "DEPTHWISE_CONV_2D":
+                in_channels = int(src_dims[3])
+                multiplier = int(getattr(options, "depthMultiplier", 1) or 1)
+                out_channels = in_channels * multiplier
+                if int(filter_dims[3]) != out_channels:
+                    raise Unsupported(f"op{index}: depthwise filter {filter_dims} does not match "
+                                      f"{in_channels} input channel(s) x multiplier {multiplier}")
+                groups = in_channels
+            else:
+                out_channels = int(filter_dims[0])
+                if int(filter_dims[3]) != int(src_dims[3]):
+                    raise Unsupported(f"op{index}: filter {filter_dims} over a {src_dims[3]}-"
+                                      "channel input; grouped CONV_2D is not translated")
+                groups = 1
+            padding = enum_name(schema.Padding, int(options.padding))
+            if padding not in ("SAME", "VALID"):
+                raise Unsupported(f"op{index}: padding {padding} is neither SAME nor VALID")
+            out_h, top, bottom = spatial_padding(padding, int(src_dims[1]), kernel_h, stride_h)
+            out_w, left, right = spatial_padding(padding, int(src_dims[2]), kernel_w, stride_w)
+            derived = [int(src_dims[0]), out_h, out_w, out_channels]
+            if derived != list(out_dims):
+                raise Unsupported(f"op{index}: {padding} geometry gives {derived} but the model "
+                                  f"declares {out_dims}")
+            conv_input = src
+            if top or bottom or left or right:
+                conv_input = f"{out_name}~padded"
+                declare(conv_input, [int(src_dims[0]), int(src_dims[1]) + top + bottom,
+                                     int(src_dims[2]) + left + right, int(src_dims[3])], b"")
+                nodes.append({"op": "pad", "in": src, "out": conv_input,
+                              "p": (0, (top << 16) | bottom, (left << 16) | right, 0)})
+            bias_name = None
+            if len(op.inputs) > 2 and op.inputs[2] >= 0:
+                bias_tensor = subgraph.tensors[op.inputs[2]]
+                index_buffer = bias_tensor.buffer if bias_tensor.buffer is not None else 0
+                holder = model.buffers[index_buffer] if 0 <= index_buffer < len(model.buffers) else None
+                if holder is None or holder.data is None:
+                    raise Unsupported(f"op{index}: a non-constant bias is not supported")
+                bias_name = resolved(bias_tensor.name)
+            nodes.append({"op": "conv2d", "in": conv_input, "out": out_name,
+                          "w": resolved(subgraph.tensors[op.inputs[1]].name), "b": bias_name,
+                          "p": (kernel_h, stride_h, 0, groups), "act": activation})
+            continue
+        if builtin == "FULLY_CONNECTED":
+            # The blob's `fc` is the same node the ONNX `Gemm` path emits: a `[out][in]` matrix, an
+            # optional bias and an activation byte. TFLite's DEFAULT weights format is the same
+            # row-major matrix, so nothing is transposed -- what is checked is that the input really
+            # holds `in` values and the declared output really holds `out`, because `fc` writes
+            # `out` floats and a rank the model spells differently is exactly where a silent
+            # mismatch would live.
+            #
+            # blob 的 `fc` 与 ONNX `Gemm` 那条路产出的是同一个节点：`[out][in]` 矩阵、可选偏置、一个
+            # 激活字节。TFLite 的 DEFAULT 权重格式就是同一个行主序矩阵，所以什么都不用转置——要查的是
+            # 输入确实有 `in` 个值、声明的输出确实有 `out` 个，因为 `fc` 只写 `out` 个浮点数，而模型
+            # 用别的秩拼写正是静默错位会住的地方。
+            options = op.builtinOptions
+            weights_format = enum_name(schema.FullyConnectedOptionsWeightsFormat,
+                                       int(getattr(options, "weightsFormat", 0) or 0)) \
+                if options is not None else "DEFAULT"
+            if weights_format != "DEFAULT":
+                raise Unsupported(f"op{index}: weights format {weights_format}; only DEFAULT "
+                                  "(a row-major [out][in] matrix) is translated")
+            fused = int(getattr(options, "fusedActivationFunction", 0) or 0) if options is not None else 0
+            activation = FUSED_ACTIVATIONS.get(enum_name(schema.ActivationFunctionType, fused))
+            if activation is None:
+                raise Unsupported(f"op{index}: fused activation "
+                                  f"{enum_name(schema.ActivationFunctionType, fused)} has no code "
+                                  "in the blob's activation table")
+            src = resolved(subgraph.tensors[op.inputs[0]].name)
+            weight_dims = tensor_shape(model, subgraph.tensors[op.inputs[1]])
+            if len(weight_dims) != 2:
+                raise Unsupported(f"op{index}: weights rank {len(weight_dims)}; [out][in] expected")
+            out_channels, in_extent = int(weight_dims[0]), int(weight_dims[1])
+            if int(math.prod(shape_of[src])) != in_extent:
+                raise Unsupported(f"op{index}: the fc reads {in_extent} values, the input holds "
+                                  f"{int(math.prod(shape_of[src]))}")
+            if int(math.prod(out_dims)) != out_channels:
+                raise Unsupported(f"op{index}: the model declares {out_dims} for an fc with "
+                                  f"{out_channels} outputs")
+            bias_name = None
+            if len(op.inputs) > 2 and op.inputs[2] >= 0:
+                bias_tensor = subgraph.tensors[op.inputs[2]]
+                index_buffer = bias_tensor.buffer if bias_tensor.buffer is not None else 0
+                holder = model.buffers[index_buffer] if 0 <= index_buffer < len(model.buffers) else None
+                if holder is None or holder.data is None:
+                    raise Unsupported(f"op{index}: a non-constant bias is not supported")
+                bias_name = resolved(bias_tensor.name)
+            nodes.append({"op": "fc", "in": src, "out": out_name,
+                          "w": resolved(subgraph.tensors[op.inputs[1]].name), "b": bias_name,
+                          "act": activation})
+            continue
         # The elemental binary operators: TFLite broadcasts, the blob node does not, so the
         # operand extents must match exactly -- the same restriction the ONNX path states.
         #
         # 逐元素二元算子：TFLite 会广播，而 blob 节点不会，所以两个操作数的形状必须完全一致——与
         # ONNX 路径写下的限制相同。
-        lhs = subgraph.tensors[op.inputs[0]].name
-        rhs = subgraph.tensors[op.inputs[1]].name
+        lhs = resolved(subgraph.tensors[op.inputs[0]].name)
+        rhs = resolved(subgraph.tensors[op.inputs[1]].name)
         if shape_of[lhs] != out_dims or shape_of[rhs] != out_dims:
             raise Unsupported(f"op{index}: {builtin} with {shape_of[lhs]} and {shape_of[rhs]} "
                               f"against {out_dims} is a broadcast the executor does not perform")
         nodes.append({"op": BUILTINS[builtin], "in": lhs, "out": out_name, "w": rhs,
                       "p": (0, 0, 0, 0)})
 
-    nodes.insert(0, {"op": "input", "out": subgraph.tensors[subgraph.inputs[0]].name})
+    nodes.insert(0, {"op": "input", "out": resolved(subgraph.tensors[subgraph.inputs[0]].name)})
     return blobfmt.build(slots, nodes)
 
 
@@ -301,6 +627,231 @@ def selftest():
     pad_counts, pad_refs, pad_ops = blobfmt.layout(translate(pad_model))
     if list(pad_ops) != [blobfmt.OP["input"], blobfmt.OP["pad"]]:
         raise Unsupported(f"PAD did not translate to a pad node: {pad_ops}")
+
+    # `PADV2` is claimed next to `PAD` in the matrix and is the same node while its fill is zero;
+    # a non-zero fill is refused by name because the record has no value field. Both halves are
+    # asserted, because accepting every PADV2 would be a silent wrong answer on the first model
+    # that pads with anything but zero.
+    #
+    # `PADV2` 在矩阵里与 `PAD` 同排声称，填充为零时就是同一个节点；非零填充按名字拒绝，因为记录
+    # 没有值字段。两半都要断言——全部接受 PADV2 会在第一个用非零填充的模型上悄悄给出错答案。
+    pad_op = pad_model.subgraphs[0].operators[0]
+    pad_op.builtinOperator = schema.BuiltinOperator.PADV2
+    if list(blobfmt.layout(translate(pad_model))[2]) != [blobfmt.OP["input"], blobfmt.OP["pad"]]:
+        raise Unsupported("PADV2 with a zero fill did not translate to the same pad node")
+    pad_op.builtinOptions.value = 1.0
+    try:
+        translate(pad_model)
+    except Unsupported as exc:
+        if "no value field" not in str(exc):
+            raise Unsupported(f"PADV2 refused a non-zero fill without naming the reason: {exc}")
+    else:
+        raise Unsupported("PADV2 with a non-zero fill was accepted")
+    pad_op.builtinOptions.value = 0.0
+
+    # `RESHAPE` is an **alias**, and the property worth asserting is that nothing was added: no node
+    # for it, and no slot of its own. A leftover slot would have no writer, and both executors treat
+    # such a slot as a graph input -- so the sharpest check is that the blob still reports exactly
+    # one caller buffer, not that the translation "succeeded".
+    #
+    # `RESHAPE` 是**别名**，值得断言的性质是"什么都没多出来"：没有它的节点、也没有它自己的槽。多出来
+    # 的槽没有写者，而两份执行器都把它当作图输入——所以最锋利的检查是 blob 仍然只报一个调用方缓冲区，
+    # 而不是"翻译成功了"。
+    def reshape_model(target_dims):
+        built = schema.ModelT()
+        built.version = 3
+        built_graph = schema.SubGraphT()
+        built_graph.tensors = []
+        for name, dims, kind in (("x", [1, 2, 3], schema.TensorType.FLOAT32),
+                                 ("shape", [2], schema.TensorType.INT32),
+                                 ("r", target_dims, schema.TensorType.FLOAT32)):
+            tensor = schema.TensorT()
+            tensor.name = name
+            tensor.shape = dims
+            tensor.type = kind
+            tensor.buffer = len(built_graph.tensors)
+            built_graph.tensors.append(tensor)
+        built_graph.inputs = [0]
+        built_graph.outputs = [2]
+        reshape = schema.OperatorT()
+        reshape.opcodeIndex = 0
+        reshape.inputs = [0, 1]
+        reshape.outputs = [2]
+        reshape.builtinOperator = schema.BuiltinOperator.RESHAPE
+        built_graph.operators = [reshape]
+        built.subgraphs = [built_graph]
+        built.buffers = [schema.BufferT() for _ in range(4)]
+        built.buffers[1].data = np.array(target_dims, dtype="<i4").tobytes()
+        built.opcodes = [schema.OperatorCodeT()]
+        return built
+
+    if check(reshape_model([1, 6])):
+        raise Unsupported(f"RESHAPE was refused: {check(reshape_model([1, 6]))}")
+    rs_counts, rs_refs, rs_ops = blobfmt.layout(translate(reshape_model([1, 6])))
+    if list(rs_ops) != [blobfmt.OP["input"]]:
+        raise Unsupported(f"RESHAPE emitted a node instead of an alias: {rs_ops}")
+    if len(blobfmt.graph_inputs(rs_counts, rs_refs, rs_ops)) != 1:
+        raise Unsupported("RESHAPE's own slot leaked as a second graph input")
+    try:
+        translate(reshape_model([1, 7]))
+    except Unsupported as exc:
+        if "element count" not in str(exc):
+            raise Unsupported(f"RESHAPE refused a wrong count without saying so: {exc}")
+    else:
+        raise Unsupported("a RESHAPE that changes the element count was accepted")
+
+    # The convolution family. `make_model` keeps the three cases readable; each assertion is on the
+    # **translated node table**, because every one of these can be wrong while still producing a
+    # valid blob: a SAME pad rounded into one symmetric value shifts the window by a pixel, a
+    # depthwise filter that is reshaped instead of transposed keeps every extent, and an `fc` with
+    # the wrong output extent writes `out` floats into a buffer of another size.
+    #
+    # 卷积一族。`make_model` 让三个用例保持可读；每条断言都打在**翻译后的节点表**上，因为这三处都能
+    # 在产出合法 blob 的同时出错：把 SAME 折成一个对称值会让窗口平移一个像素，深度卷积的滤波器用
+    # reshape 代替转置会保住所有尺寸，而输出尺寸写错的 `fc` 会往另一种大小的缓冲区里写 `out` 个浮点数。
+    def make_model(specs, ops):
+        built = schema.ModelT()
+        built.version = 3
+        graph = schema.SubGraphT()
+        graph.tensors = []
+        built.buffers = [schema.BufferT()]
+        for name, dims, kind, data in specs:
+            tensor = schema.TensorT()
+            tensor.name = name
+            tensor.shape = list(dims)
+            tensor.type = kind
+            if data is None:
+                tensor.buffer = 0
+            else:
+                tensor.buffer = len(built.buffers)
+                buffer = schema.BufferT()
+                buffer.data = data
+                built.buffers.append(buffer)
+            graph.tensors.append(tensor)
+        graph.inputs = [0]
+        graph.outputs = [len(specs) - 1]
+        graph.operators = []
+        for builtin, ins, outs, options in ops:
+            operator = schema.OperatorT()
+            operator.opcodeIndex = 0
+            operator.inputs = list(ins)
+            operator.outputs = list(outs)
+            operator.builtinOperator = getattr(schema.BuiltinOperator, builtin)
+            if options is not None:
+                operator.builtinOptions = options
+            graph.operators.append(operator)
+        built.subgraphs = [graph]
+        built.opcodes = [schema.OperatorCodeT()]
+        return built
+
+    # 6x6 input, 3x3 kernel, stride 2, SAME: out 3x3, total pad 1 -> top 0, bottom 1. The two halves
+    # differ, which is exactly the case a single pad value cannot say.
+    # 6x6 输入、3x3 核、步长 2、SAME：输出 3x3、总填充 1 ⇒ 上 0 下 1。两半不相等，正是单值填充
+    # 说不出的那一档。
+    conv_options = schema.Conv2DOptionsT()
+    conv_options.padding = schema.Padding.SAME
+    conv_options.strideH = 2
+    conv_options.strideW = 2
+    conv_options.fusedActivationFunction = schema.ActivationFunctionType.RELU6
+    conv_model = make_model(
+        [("x", [1, 6, 6, 1], schema.TensorType.FLOAT32, None),
+         ("w", [2, 3, 3, 1], schema.TensorType.FLOAT32,
+          np.arange(18, dtype="<f4").tobytes()),
+         ("b", [2], schema.TensorType.FLOAT32, np.array([0.5, -0.5], dtype="<f4").tobytes()),
+         ("y", [1, 3, 3, 2], schema.TensorType.FLOAT32, None)],
+        [("CONV_2D", [0, 1, 2], [3], conv_options)])
+    if check(conv_model):
+        raise Unsupported(f"CONV_2D was refused: {check(conv_model)}")
+    conv_blob = translate(conv_model)
+    conv_nodes = blobfmt.nodes(conv_blob)
+    if [entry[0] for entry in conv_nodes] != [blobfmt.OP["input"], blobfmt.OP["pad"],
+                                              blobfmt.OP["conv2d"]]:
+        raise Unsupported(f"SAME CONV_2D did not become pad + conv2d: "
+                          f"{[entry[0] for entry in conv_nodes]}")
+    if tuple(conv_nodes[1][4]) != (0, 1, 1, 0):
+        raise Unsupported(f"the SAME pad was not packed as top 0 / bottom 1, left 0 / right 1: "
+                          f"{conv_nodes[1][4]}")
+    if tuple(conv_nodes[2][4]) != (3, 2, 0, 1):
+        raise Unsupported(f"the conv node is not (kernel 3, stride 2, pad 0, groups 1): "
+                          f"{conv_nodes[2][4]}")
+    if conv_nodes[2][1] != blobfmt.ACT["relu6"]:
+        raise Unsupported(f"the fused RELU6 did not reach the node's act byte: {conv_nodes[2][1]}")
+    _v, _n, _s, conv_slots = blobfmt.walk_slots(conv_blob)
+    if list(conv_slots[conv_nodes[1][3][0]]["dims"]) != [1, 7, 7, 1]:
+        raise Unsupported(f"the pre-padded slot is "
+                          f"{list(conv_slots[conv_nodes[1][3][0]]['dims'])}, [1,7,7,1] expected")
+
+    # Depthwise: the filter is (1,kh,kw,oc) and the blob reads (oc,kh,kw,1), so the values move.
+    # The expectation is written out because a reshape would produce the same extents.
+    # 深度卷积：滤波器是 (1,kh,kw,oc) 而 blob 读 (oc,kh,kw,1)，值必须搬家。期望值写死，因为 reshape
+    # 会产出同样的尺寸。
+    dw_options = schema.DepthwiseConv2DOptionsT()
+    dw_options.padding = schema.Padding.VALID
+    dw_options.strideH = 1
+    dw_options.strideW = 1
+    dw_options.depthMultiplier = 1
+    dw_model = make_model(
+        [("x", [1, 3, 3, 2], schema.TensorType.FLOAT32, None),
+         ("w", [1, 2, 2, 2], schema.TensorType.FLOAT32,
+          np.arange(8, dtype="<f4").tobytes()),
+         ("y", [1, 2, 2, 2], schema.TensorType.FLOAT32, None)],
+        [("DEPTHWISE_CONV_2D", [0, 1], [2], dw_options)])
+    if check(dw_model):
+        raise Unsupported(f"DEPTHWISE_CONV_2D was refused: {check(dw_model)}")
+    dw_blob = translate(dw_model)
+    dw_nodes = blobfmt.nodes(dw_blob)
+    if [entry[0] for entry in dw_nodes] != [blobfmt.OP["input"], blobfmt.OP["conv2d"]]:
+        raise Unsupported(f"DEPTHWISE_CONV_2D did not become one conv2d: "
+                          f"{[entry[0] for entry in dw_nodes]}")
+    if tuple(dw_nodes[1][4]) != (2, 1, 0, 2):
+        raise Unsupported(f"the depthwise node is not (kernel 2, stride 1, pad 0, groups 2): "
+                          f"{dw_nodes[1][4]}")
+    _v, _n, _s, dw_slots = blobfmt.walk_slots(dw_blob)
+    filter_slot = dw_slots[dw_nodes[1][2][1]]
+    if list(filter_slot["dims"]) != [2, 2, 2, 1]:
+        raise Unsupported(f"the depthwise filter slot is {list(filter_slot['dims'])}, "
+                          "[2,2,2,1] expected")
+    filter_values = list(np.frombuffer(dw_blob[filter_slot["payload"]:
+                                               filter_slot["payload"] + filter_slot["byte_len"]],
+                                       dtype="<f4"))
+    if filter_values != [0.0, 2.0, 4.0, 6.0, 1.0, 3.0, 5.0, 7.0]:
+        raise Unsupported(f"the depthwise filter was reshaped, not transposed: {filter_values}")
+
+    # Fully connected: TFLite's DEFAULT weights are already [out][in], so the check is the extents
+    # the node will write plus the activation byte.
+    # 全连接：TFLite 的 DEFAULT 权重本来就是 `[out][in]`，所以查的是节点要写的尺寸与激活字节。
+    fc_options = schema.FullyConnectedOptionsT()
+    fc_options.fusedActivationFunction = schema.ActivationFunctionType.RELU
+    fc_model = make_model(
+        [("x", [1, 6], schema.TensorType.FLOAT32, None),
+         ("w", [2, 6], schema.TensorType.FLOAT32, np.arange(12, dtype="<f4").tobytes()),
+         ("b", [2], schema.TensorType.FLOAT32, np.array([1.0, 2.0], dtype="<f4").tobytes()),
+         ("y", [1, 2], schema.TensorType.FLOAT32, None)],
+        [("FULLY_CONNECTED", [0, 1, 2], [3], fc_options)])
+    if check(fc_model):
+        raise Unsupported(f"FULLY_CONNECTED was refused: {check(fc_model)}")
+    fc_nodes = blobfmt.nodes(translate(fc_model))
+    if [entry[0] for entry in fc_nodes] != [blobfmt.OP["input"], blobfmt.OP["fc"]]:
+        raise Unsupported(f"FULLY_CONNECTED did not become one fc: "
+                          f"{[entry[0] for entry in fc_nodes]}")
+    if fc_nodes[1][1] != blobfmt.ACT["relu"]:
+        raise Unsupported(f"the fused RELU did not reach the node's act byte: {fc_nodes[1][1]}")
+
+    # And the boundary: a non-square kernel cannot be carried by the record's single kernel size,
+    # so it is refused by name rather than silently squared.
+    # 还有边界：非方核装不进记录的单个核尺寸，所以按名字拒绝，而不是悄悄按方核处理。
+    skewed = make_model(
+        [("x", [1, 6, 6, 1], schema.TensorType.FLOAT32, None),
+         ("w", [2, 3, 2, 1], schema.TensorType.FLOAT32, np.arange(12, dtype="<f4").tobytes()),
+         ("y", [1, 2, 5, 2], schema.TensorType.FLOAT32, None)],
+        [("CONV_2D", [0, 1], [2], conv_options)])
+    try:
+        translate(skewed)
+    except Unsupported as exc:
+        if "kernel 3x2" not in str(exc):
+            raise Unsupported(f"a non-square kernel was refused without naming it: {exc}")
+    else:
+        raise Unsupported("a non-square kernel was accepted")
     return blob
 
 

@@ -687,8 +687,9 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
                 return false;
             }
             const Slot& w_slot = blob.slots[w_of(node)];
-            if (w_slot.rank != 2 || detail::slot_floats(blob.slots[in_of(node)]) != w_slot.dims[1]) {
-                *err = where + ": fc weight is not [out, in] or its input extent disagrees";
+            if (w_slot.rank != 2 || detail::slot_floats(blob.slots[in_of(node)]) != w_slot.dims[1] ||
+                detail::slot_floats(blob.slots[out_of(node)]) != w_slot.dims[0]) {
+                *err = where + ": fc weight is not [out, in] or its input/output extent disagrees";
                 return false;
             }
             const infr_kernel_desc* fc = infr_kernel_find("fc", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_SCALAR);
