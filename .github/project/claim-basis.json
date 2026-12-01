@@ -273,11 +273,11 @@
         "k7_adapt": "PASS on F407 and F767 -- on-target SGD, not only inference"
       },
       "verdicts": {
-        "pass": 66,
-        "skip": 8,
+        "pass": 69,
+        "skip": 6,
         "fail": 0
       },
-      "board_note": "the 32K M3 part is the CC2538 (Renode's own description); on the authored side the tightest is the 4K GD32L233, which runs k0/k1/k2i8/k7 and declares the rest. The authored platform descriptions take their RAM from the OpenOCD work area of the script each board names, i.e. a verified floor rather than a datasheet figure -- so the claim is 'boots at that flash base and runs the declared chains in that budget', not a statement about the part's real capacity (gaps G-192)",
+      "board_note": "the 32K M3 part is the CC2538 (Renode's own description). On the authored side the tightest is the 32K GD32L233, which runs seven of the eight chains; the 32K GD32F470 runs seven of eight for a different reason -- its figure is still the OpenOCD work area, because no artifact for that part could be obtained (`workspace/datasheets/SOURCES.md`). Two of the four authored platforms carry the part's real map (ST's own linker script for the U575, a community board definition for the L233); the other two keep a declared floor and say so",
       "not_claimed": "throughput or timing of any kind. Renode is not cycle accurate; this claim is about booting a named board, not about how fast it runs (plan P4.2b, ladder L5)",
       "reproduce": "python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-stm32f407 renode-m3-cc2538 renode-m7-stm32f767 renode-m33-stm32wba52 renode-rv64-virt-v --no-variants  and  python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-gd32f470 renode-m23-gd32l233 renode-m3-stm32f205 renode-m33-stm32u575 --no-variants  (needs the house toolchains and Renode; see toolchains.json:heavy_checks)",
       "toolchain": {
@@ -286,7 +286,7 @@
         "emulator": "Renode 1.17.1 portable; the platform descriptions are three-line overlays over the boards Renode ships, so no vendor bytes are vendored here"
       },
       "why_it_was_missing": "the KAT track only had generic machine models, so 'the artifact runs on a board somebody can buy' had no evidence at all; the vendor-board models cost nothing to add because the driver already reports its verdict through semihosting, which Renode services once a platform registers the handler",
-      "instrument_note": "two heavy checks: `kat-renode` (37 PASS / 6 SKIP on the five shipped models) and `kat-renode-hil` (29 PASS / 2 SKIP on the four authored ones)"
+      "instrument_note": "two heavy checks: `kat-renode` (37 PASS / 6 SKIP on the five shipped models) and `kat-renode-hil` (32 PASS / 0 SKIP on the four authored ones)"
     },
     {
       "id": "trace-data-independence",

@@ -22,16 +22,19 @@
     },
     "ram": {
       "origin": "0x20000000",
-      "length": "4K"
+      "length": "32K"
     }
   },
-  "notes": "The only ARMv8-M baseline core in the set, and the tightest budget: 4K is the work area of the OpenOCD script this board names, so it is a verified lower bound rather than a datasheet figure. Chains that cannot link in 4K are declared in `chains`, which is the same discipline the 32K CC2538 board established -- a small part is in the set to make 'fits' testable, not to make the row green.",
+  "notes": "The only ARMv8-M baseline and the only row here with no QEMU precursor: no machine in the generic sweep models an M23, so this board is the first evidence for that profile. RAM 32K and flash 256K are the GD32L233CC figures from the community board definition that also names this board's OpenOCD script (kept in `workspace/datasheets/`), which replaced the 4K work area on 2026-12-01: the work area is a floor, and using a floor as a budget excluded chains the part can actually run.",
   "chains": [
     "k0",
     "k1",
     "k2i8",
+    "k4",
+    "k5",
+    "k6",
     "k7"
   ],
-  "chains_why": "4K is the tightest budget in the set (again a work area, i.e. a verified lower bound), so k2, k4, k5 and k6 do not link. This is the ARMv8-M baseline cell: it says four chains fit 4 KiB of RAM on a real core profile, and it says nothing about the part's actual RAM beyond that floor.",
-  "tier": null
+  "tier": null,
+  "chains_why": "k2 does not link even in the real 32K map: its footprint is above 32K on this board (the 32K CC2538 board overflows by 30,924 bytes, and this one is the same shape). Everything else fits once the budget is the part's real 32K instead of the 4K work area -- k4, k5 and k6 joined the list on 2026-12-01 precisely because the floor had been standing in for the capacity."
 }

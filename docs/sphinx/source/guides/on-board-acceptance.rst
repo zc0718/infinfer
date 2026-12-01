@@ -112,8 +112,8 @@ without a second emulator installed.
      - none
      - the only ARMv8-M *baseline* core in the set, and the only row here with
        no QEMU precursor -- no machine in the generic sweep models an M23, so
-       this board is the first evidence for that profile. Its 4K budget is the
-       tightest anywhere here: four chains fit, the rest are declared
+       this board is the first evidence for that profile. 32K of RAM, and the
+       convolution chain is 30 KB over that
    * - ST STM32F205 *(written here)*
      - M3
      - ``mps2-an385``
@@ -125,13 +125,25 @@ without a second emulator installed.
      - ARMv8-M mainline with an FPU and the DSP extension: the only board here
        that can run both the intrinsics tier and the hardware-FPU build
 
-Two facts about the four written here, because they are easy to over-read. Their
-RAM is taken from the **work area** of the OpenOCD script each board names -- a
-region OpenOCD can only use if it fits in real memory, so it is a verified lower
-bound and not the datasheet figure. And *capacity beyond that floor is not
-claimed*: the boards whose chains fall short declare them (``chains_why``), which
-is the same discipline the 32K CC2538 board established. Supplying the datasheet
-figure is what moves a chain from the declared-short list to the passing list.
+Two of the four written here carry the **part's own memory map**: the STM32U575
+uses ST's linker script for that exact suffix (768K RAM, 2M flash), and the
+GD32L233 uses the GD32L233CC board definition that also names its OpenOCD script
+(32K/256K). Both files are kept verbatim in ``workspace/datasheets/`` with the
+line each number came from.
+
+The other two still run on a declared **floor** -- the work area of the OpenOCD
+script each board names, a region OpenOCD can only use if it fits in real memory.
+For the STM32F205 that is what exists: the vendor's F2 firmware tree ships linker
+scripts for the F207ZG and F217IG but none for the F205, and the board config
+names a family rather than a suffix. For the GD32F470 no artifact was reachable
+at all (see ``workspace/datasheets/SOURCES.md``). A floor is used as a floor: the
+chains that do not fit are declared in ``chains_why``, which is the same
+discipline the 32K CC2538 board established.
+
+The difference is measurable, and it is the reason this page bothers to separate
+the two cases: with a 4K floor standing in for the GD32L233's capacity, three
+chains (``k4``/``k5``/``k6``) were declared out; with the part's real 32K they
+pass. A budget that is too small does not just look cautious -- it hides results.
 
 The STM32F205 entry is also where a wrong assumption got caught: Cortex-M3 is
 ARMv7-M **without** the DSP extension -- that is the difference between M3 and M4

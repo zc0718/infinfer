@@ -18,11 +18,11 @@
   "ld": {
     "flash": {
       "origin": "0x08000000",
-      "length": "256K"
+      "length": "2048K"
     },
     "ram": {
       "origin": "0x20000000",
-      "length": "64K"
+      "length": "768K"
     }
   },
   "notes": "The only core in the set that can run the reference tier built with a hardware FPU, which is what makes the two build modes comparable on a named board. Modelled here because Renode's closest M33 board is a different part (NUCLEO-WBA52CG). RAM 64K is the default work area of the U5 OpenOCD scripts, a verified lower bound.",

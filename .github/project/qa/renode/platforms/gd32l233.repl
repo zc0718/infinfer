@@ -2,12 +2,14 @@
 ** GD32L233 (GigaDevice, Cortex-M23) -- written here, because Renode 1.17.1 ships
 ** no GD32 model (measured 2026-12-01: `gd32` matches zero files under platforms/).
 **
-** RAM 4K is the work area of the OpenOCD script this board names
-** (`target/gd32e23x.cfg`, 0x1000 at 0x20000000). A work area has to fit in real
-** RAM, so 4K is a verified lower bound for this part -- a floor, not the
-** datasheet figure. It is also the tightest budget in the whole set, which is the
-** point: a chain that does not fit here is declared in the board profile instead
-** of being discovered on somebody's desk.
+** RAM 32K and flash 256K are the GD32L233CC figures from the community board
+** definition that also names this board's OpenOCD script (kept verbatim in
+** `workspace/datasheets/gd32l233c_start.json` -- raw.githubusercontent.com/
+** CommunityGD32Cores/platform-gd32/main/boards/gd32l233c_start.json
+** -- "GD32L233CC (32k RAM, 256k
+** Flash)"). It replaced the 4K work area on 2026-12-01 -- 4K was the work area,
+** i.e. a lower bound, and using it as the budget made chains fail that the part
+** can actually run.
 **
 ** The core is ARMv8-M baseline with no FPU, the only place in the board set that
 ** covers that profile; the reference tier compiles for it with `-mfloat-abi=soft`.
@@ -15,17 +17,17 @@
 ** GD32L233（兆易，Cortex-M23）—— 自写，因为 Renode 1.17.1 没有 GD32 模型（2026-12-01
 ** 实测：platforms/ 下 `gd32` 命中 0）。
 **
-** RAM 4K 是 OpenOCD 脚本 `target/gd32e23x.cfg` 的 work area（0x1000 @0x20000000）。
-** work area 必须落在真实 RAM 里，所以 4K 是这颗芯片 RAM 的**已核验下界**——是地板，不是
-** 数据手册值。它同时是全集合里最紧的预算，这正是它的用途：装不下的链在**板型里声明**，
-** 而不是在谁的桌上被发现。
+** RAM 32K、flash 256K 取自那份同时点名本板 OpenOCD 脚本的社区板级定义
+** （`workspace/datasheets/gd32l233c_start.json`，"GD32L233CC (32k RAM, 256k Flash)"）。
+** 它于 2026-12-01 取代了 4K 的 work area——4K 只是 work area（下界），拿它当预算会让
+** 这颗芯片**本来装得下**的链被挡在门外。
 **
 ** 这颗核是 ARMv8-M baseline、无 FPU，是全集合里唯一覆盖该 profile 的地方；参考档对它
 ** 用 `-mfloat-abi=soft` 编译。
 */
 
 sram: Memory.MappedMemory @ sysbus 0x20000000
-    size: 0x1000
+    size: 0x8000
 
 flash: Memory.MappedMemory @ sysbus 0x08000000
     size: 0x40000

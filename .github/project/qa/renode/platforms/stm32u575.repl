@@ -4,9 +4,11 @@
 ** platforms/; its closest shipped M33 board is the NUCLEO-WBA52CG, a different
 ** part with a different map).
 **
-** RAM 64K is the default work area of the OpenOCD scripts this board names
-** (`target/stm32u5x.cfg` -> `target/stm32x5x_common.cfg`, 0x10000 at 0x20000000):
-** a verified lower bound for the part, not the datasheet figure.
+** RAM 768K and flash 2M come from ST's own linker script for this exact part
+** (`STM32U575ZITX_FLASH.ld` in STMicroelectronics/STM32CubeU5), kept verbatim in
+** `workspace/datasheets/` together with the exact URL it came from. It replaced the
+** OpenOCD work area (64K) on
+** 2026-12-01: the work area was only ever a lower bound.
 **
 ** ARMv8-M mainline with an FPU is the profile this board exists for: it is the
 ** only one in the set whose core can run the reference tier built with a hardware
@@ -17,8 +19,10 @@
 ** 实测：platforms/ 下 `stm32u5` 命中 0；它最近的 M33 板是 NUCLEO-WBA52CG，那是另一颗芯片、
 ** 另一套映射）。
 **
-** RAM 64K 是 OpenOCD 脚本 `stm32u5x.cfg` → `stm32x5x_common.cfg` 的默认 work area
-** （0x10000 @0x20000000），是这颗芯片的**已核验下界**而不是数据手册值。
+** RAM 768K、flash 2M 取自 ST 自己为这颗确切型号写的链接脚本
+** （`STM32U575ZITX_FLASH.ld`，`STMicroelectronics/STM32CubeU5`），原件存在
+** `workspace/datasheets/`。它于 2026-12-01 取代了 OpenOCD 的 work area（64K）——
+** 那只是下界。
 **
 ** 带 FPU 的 ARMv8-M mainline 正是这块板存在的理由：全集合里只有它的核能把参考档以
 ** **硬件 FPU** 编出来跑，于是同一批体的两种编译方式可以在**一块具名板**上对照，
@@ -26,10 +30,10 @@
 */
 
 sram: Memory.MappedMemory @ sysbus 0x20000000
-    size: 0x10000
+    size: 0xC0000
 
 flash: Memory.MappedMemory @ sysbus 0x08000000
-    size: 0x40000
+    size: 0x200000
 
 nvic: IRQControllers.NVIC @ sysbus 0xE000E000
     priorityMask: 0xF0

@@ -36,7 +36,7 @@
     "k7",
     "k3"
   ],
-  "chains_why": "k2 does not link here: its `.bss` does not fit the 32K this model declares. That number is the OpenOCD work area of the script this board names, i.e. the largest RAM figure a local artifact will vouch for -- the part itself has more, but claiming it would mean writing a datasheet figure down as if it had been measured (gaps G-192). The ceiling is declared so the row stays green for the right reason; supply the datasheet figure and k2 joins the list.",
+  "chains_why": "k2 does not link in the 32K this model declares. That number is still the OpenOCD work area, because no artifact for this part could be obtained (see `workspace/datasheets/SOURCES.md`: the platform-gd32 board set has no GD32F4 series, and the vendor download host blocks scripted clients). The part's real RAM is larger -- which is why the ceiling is declared with where it comes from instead of being filled in from memory.",
   "tier": {
     "name": "arm_m",
     "claims": [
