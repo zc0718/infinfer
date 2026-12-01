@@ -50,6 +50,24 @@ int main() {
 """
 
 
+# The two translation units under `src/` that a Conan-free build cannot compile, and why: they
+# are the template's demonstration units, and their dependency is precisely what the package
+# manager was buying. Everything else in the tree -- kernels, the C++ runtime, the backend
+# adapters -- needs nothing but a compiler and `-Iinclude`.
+#
+# A plain `cc`/`c++` build of the *whole* tree was measured on 2026-12-01: 85 of 87 translation
+# units compile, and the only two that do not are the two named here.
+#
+# `src/` 下唯一两个在无 Conan 构建里编不过的翻译单元，理由也在这里：它们是模板的演示单元，
+# 而它们依赖的正是包管理器买来的东西。树里其余的一切——内核、C++ 运行时、后端适配——只需要
+# 一个编译器和 `-Iinclude`。2026-12-01 实测：**整棵树 87 个翻译单元里 85 个能编**，编不过的
+# 恰好就是下面这两个。
+DEMO_UNITS = {
+    "cpptest.cpp": "includes <Eigen/Dense>; the template's C++ demo unit",
+    "etl.cpp": "includes <etl/algorithm.h>; the template's ETL demo unit",
+}
+
+
 def package_paths():
     """The `include/` and `lib/` of the most recently built `infinfer` package in the cache."""
     # `conan create` leaves the packaged payload under the **build** folder (`p/b/<hash>/p`), not
@@ -106,9 +124,8 @@ def build_from_source(tmp_path):
     lib = tmp_path / "lib"
     lib.mkdir()
     objects = []
-    sources = [*sorted((ROOT / "src/kernel").glob("*/[!_]*.c")),
-               ROOT / "src/kernel/dispatch.c",
-               ROOT / "src/kernel/contract.c"]
+    sources = [s for s in sorted((ROOT / "src").rglob("*"))
+               if s.suffix in (".c", ".cpp") and s.name not in DEMO_UNITS]
     for source in sources:
         obj = tmp_path / f"{source.parent.name}_{source.stem}.o"
         result = subprocess.run(["cc", "-O2", "-std=c11", "-I", str(include), "-c", str(source), "-o", str(obj)],
@@ -125,7 +142,51 @@ def build_from_source(tmp_path):
     return include, lib
 
 
+def check_source_tree() -> int:
+    """The documented no-Conan path, checked on every run: the whole library from the tree.
+
+    `build_from_source` used to be a fallback for an empty cache. That made the documented path
+    depend on whether somebody had run `conan create` on this machine -- the one configuration in
+    which it is *not* being used. It now runs unconditionally, and it covers the whole tree rather
+    than the kernel layer alone, because "you can build this without Conan" is a claim about the
+    library, not about one of its directories.
+
+    `build_from_source` 原先是"缓存为空"时的兜底，于是"文档里写的那条路"取决于这台机器上
+    有没有人跑过 `conan create`——恰好在**不用它**的那种配置下才不检查。现在它每次无条件跑，
+    并且覆盖整棵树而不是只有内核层：**"不装 Conan 也能构建"是关于这个库的主张，不是关于它某
+    个子目录的主张**。
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = build_from_source(pathlib.Path(tmp))
+        if paths is None:
+            return 1
+        include, lib = paths
+        archive = next(iter(sorted(lib.glob("libinfinfer*"))), None)
+        if archive is None:
+            print("[bare] FAIL the from-source build produced no archive")
+            return 1
+        with tempfile.TemporaryDirectory() as work:
+            work_path = pathlib.Path(work)
+            (work_path / "main.c").write_text(CONSUMER_C)
+            result = subprocess.run(["cc", "-std=c11", "-O2", "-I", str(include),
+                                     str(work_path / "main.c"), str(archive), "-lm",
+                                     "-lstdc++", "-o", str(work_path / "consumer")],
+                                    capture_output=True, text=True)
+            if result.returncode != 0:
+                print(f"[bare] FAIL linking the consumer against the from-source archive: "
+                      f"{result.stderr.strip().splitlines()[:3]}")
+                return 1
+            run = subprocess.run([str(work_path / "consumer")], capture_output=True, text=True)
+            if run.returncode != 0:
+                print(f"[bare] FAIL the from-source consumer exited {run.returncode}")
+                return 1
+    return 0
+
+
 def check() -> int:
+    if check_source_tree() != 0:
+        return 1
+    print("[bare] the whole library builds from the tree with plain cc/c++ and a consumer runs")
     paths = package_paths()
     tmp = None
     if paths is None:
