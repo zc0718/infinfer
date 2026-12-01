@@ -378,6 +378,41 @@ def selftest() -> int:
         failures += 1
         print(f"[emit_onnx_blob] FAIL an unsupported op was not named: {problems}", file=sys.stderr)
 
+    # 3b. `LeakyRelu` has no cell of its own and must arrive as the two nodes that do:
+    # `mul` with one alpha per channel, then `maximum`. Asserted on the translated op codes
+    # rather than on a comment, because "it is lowered" is exactly the kind of claim that
+    # survives a refactor by not being tested.
+    #
+    # 3b. `LeakyRelu` 没有自己的格，必须以那两个已有的节点落地：每通道一个 alpha 的 `mul`，再
+    # `maximum`。断言的是翻译后的算子码而不是注释——"它被降级了"正是那种不测就活过重构的声称。
+    leaky = onnx.ModelProto()
+    leaky.CopyFrom(model)
+    lr = leaky.graph.node.add()
+    lr.op_type = "LeakyRelu"
+    lr.name = "leaky"
+    lr.input.extend(["p"])
+    lr.output.extend(["leaky_out"])
+    lr.attribute.extend([onnx.helper.make_attribute("alpha", 0.125)])
+    leaky.graph.output[0].name = "leaky_out"
+    if onnx_subset.check(leaky):
+        failures += 1
+        print(f"[emit_onnx_blob] FAIL LeakyRelu was refused: {onnx_subset.check(leaky)}",
+              file=sys.stderr)
+    else:
+        counts, refs, ops = blobfmt.layout(onnx_subset.translate(leaky))
+        want = [blobfmt.OP["input"], blobfmt.OP["mul"], blobfmt.OP["maximum"]]
+        tail = list(ops)[-2:]
+        if tail != want[1:]:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL LeakyRelu did not lower to mul+maximum: {tail}",
+                  file=sys.stderr)
+        elif not (counts[-3] is None and counts[-2] is not None and counts[-1] is not None):
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL the alpha operand is not the one constant slot: {counts}",
+                  file=sys.stderr)
+        else:
+            print("[emit_onnx_blob] PASS LeakyRelu lowers to mul(alpha per channel) + maximum")
+
     # 4. ONNX's default HardSigmoid is a different function and must be refused.
     shifted = onnx.ModelProto()
     shifted.CopyFrom(model)

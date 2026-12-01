@@ -224,7 +224,7 @@ def check(model):
         return problems + [("<model>", str(exc))]
     shapes = shape_constants(model)
     static = set(weights) | set(shapes)
-    known = set(NODE_OPS) | PASSTHROUGH | set(ACTIVATIONS) | {"Constant"}
+    known = set(NODE_OPS) | PASSTHROUGH | set(ACTIVATIONS) | {"Constant", "LeakyRelu"}
     consumers = {}
     for node in model.graph.node:
         for name in node.input:
@@ -420,6 +420,42 @@ def translate(model):
                                       f"{after}); only shape-only reshapes are dropped")
             alias_of[node.output[0]] = src
             shape_of[node.output[0]] = list(shape_of[src])
+            continue
+
+        if kind == "LeakyRelu":
+            # `leaky_relu(x) = maximum(x, alpha * x)`, lowered into two nodes that already exist
+            # rather than given a cell of its own: `alpha` is a parameter, and a kernel signature
+            # carries a pointer, a length and the quantisation -- no room for a scalar. The
+            # per-channel `mul` form (`p[0] == 1`) carries alpha as a constant of one element per
+            # channel, which is the shape a rank-4 map already has, so nothing new is needed in
+            # the blob either.
+            #
+            # The default 0.01 is PyTorch's, and ONNX records whatever the exporter meant; reading
+            # the attribute rather than assuming it is the whole point of this branch.
+            #
+            # `leaky_relu(x) = maximum(x, alpha * x)`，降级成两个已有节点而不是单独给一格：
+            # `alpha` 是参数，而内核签名里只有指针、长度与量化参数，放不下一个标量。每通道 `mul`
+            # 形式（`p[0] == 1`）用"每通道一个元素的常量"承载 alpha，正好是 4 维特征图本来就有的
+            # 形状，于是 blob 里也不需要新东西。默认 0.01 是 PyTorch 的，ONNX 记的是导出者当时的
+            # 意图——读属性而不是假设它，正是这个分支的全部意义。
+            src = edge(node.input[0])
+            src_shape = shape_of.get(src)
+            if not src_shape:
+                raise Unsupported(f"{label}: the input shape is not known")
+            channels = int(src_shape[-1])
+            if channels <= 0:
+                raise Unsupported(f"{label}: the last axis is {channels}")
+            alpha = float(_attrs(node).get("alpha").f) if "alpha" in _attrs(node) else 0.01
+            alpha_name = f"{node.name or node.output[0]}~alpha"
+            declare(alpha_name, [1, 1, 1, channels],
+                    np.ascontiguousarray(np.full((channels,), alpha, dtype="<f4")).tobytes())
+            scaled = f"{node.output[0]}~scaled"
+            declare(scaled, list(src_shape), b"")
+            declare(node.output[0], list(src_shape), b"")
+            nodes.append({"op": "mul", "in": src, "out": scaled, "w": alpha_name,
+                          "p": (1, 0, 0, 0)})
+            nodes.append({"op": "maximum", "in": src, "out": node.output[0], "w": scaled,
+                          "p": (0, 0, 0, 0)})
             continue
 
         if kind in ACTIVATIONS:
