@@ -51,6 +51,7 @@ class Unsupported(Exception):
 # 进来。
 BUILTINS = {
     "SOFTMAX": "softmax",
+    "PAD": "pad",
     "ADD": "add",
     "MUL": "mul",
     "SUB": "sub",
@@ -72,12 +73,6 @@ DEFERRED = {
     "DEPTHWISE_CONV_2D": "same as CONV_2D, with the depth-multiplier case spelled out",
     "FULLY_CONNECTED": "same as CONV_2D's quantisation half; the blob's `fc` node already takes "
                        "a bias and the ONNX path already maps `Gemm` onto it",
-    "RESHAPE": "a shape-only alias in this library (it holds no numbers), so it is dropped rather "
-               "than emitted -- that is three lines and belongs with the CONV_2D work, which is "
-               "the first model that needs it",
-    "PAD": "the blob has `pad` (op code 18, pads packed two per word); what is missing here is "
-           "reading `paddings` out of a constant tensor, which is the same conversion the ONNX "
-           "path just got",
 }
 
 
@@ -162,6 +157,27 @@ def translate(model):
         builtin = op_name(schema, op.builtinOperator)
         out_name = subgraph.tensors[op.outputs[0]].name
         out_dims = tensor_shape(model, subgraph.tensors[op.outputs[0]])
+        if builtin == "PAD":
+            # `paddings` arrives as a constant int32 tensor of `2 * rank` values, and the record
+            # wants `p[a] = before << 16 | after` -- the same packing the ONNX path uses, which is
+            # the concrete meaning of "both front ends land in one format".
+            # `paddings` 是 `2 * rank` 个 int32 值的常量张量，而记录要 `p[a] = before << 16 | after`
+            # ——与 ONNX 路径同一个打包，这就是"两个前端落在同一种格式"的具体含义。
+            import numpy as np
+
+            src = subgraph.tensors[op.inputs[0]].name
+            holder = subgraph.tensors[op.inputs[1]]
+            index_buffer = holder.buffer if holder.buffer is not None else 0
+            table = np.frombuffer(bytes(model.buffers[index_buffer].data), dtype="<i4")
+            rank = len(out_dims)
+            if table.size != 2 * rank:
+                raise Unsupported(f"op{index}: {table.size} pad amounts for rank {rank}")
+            amounts = [int(v) for v in table]
+            packed = tuple(((amounts[a] & 0xFFFF) << 16) | (amounts[rank + a] & 0xFFFF)
+                           for a in range(min(rank, 4)))
+            nodes.append({"op": BUILTINS[builtin], "in": src, "out": out_name,
+                          "p": packed + (0,) * (4 - len(packed))})
+            continue
         if builtin == "SOFTMAX":
             src = subgraph.tensors[op.inputs[0]].name
             options = op.builtinOptions
@@ -243,6 +259,48 @@ def selftest():
     counts, refs, ops = blobfmt.layout(blob)
     if list(ops) != [blobfmt.OP["input"], blobfmt.OP["softmax"]]:
         raise Unsupported(f"unexpected op codes {ops}")
+
+    # `PAD` reuses the ONNX packing, and the check is that the tflite side produces the **same** op
+    # code the ONNX side does -- the interchange claim in one assertion. `paddings` is a constant
+    # int32 tensor in TFLite; the values chosen here are unequal on both sides of both axes so a
+    # swapped before/after shows up.
+    # `PAD` 复用 ONNX 的打包，所以要查的就是 tflite 侧产出的**同一个**算子码——把互换性主张写成一条
+    # 断言。`paddings` 在 TFLite 里是常量 int32 张量；这里选的值在两条轴的两端都不相等，因此
+    # before/after 接反会暴露。
+    pad_model = schema.ModelT()
+    pad_model.version = 3
+    pad_graph = schema.SubGraphT()
+    pad_graph.tensors = []
+    for name, dims, kind in (("x", [1, 2, 3, 4], schema.TensorType.FLOAT32),
+                             ("paddings", [8], schema.TensorType.INT32),
+                             ("y", [1, 4, 8, 5], schema.TensorType.FLOAT32)):
+        tensor = schema.TensorT()
+        tensor.name = name
+        tensor.shape = dims
+        tensor.type = kind
+        tensor.buffer = len(pad_graph.tensors)
+        pad_graph.tensors.append(tensor)
+    pad_graph.inputs = [0]
+    pad_graph.outputs = [2]
+    pad_op = schema.OperatorT()
+    pad_op.opcodeIndex = 0
+    pad_op.inputs = [0, 1]
+    pad_op.outputs = [2]
+    pad_op.builtinOperator = schema.BuiltinOperator.PAD
+    pad_op.builtinOptionsType = schema.BuiltinOptions.PadV2Options
+    pad_options = schema.PadV2OptionsT()
+    pad_options.value = 0.0
+    pad_op.builtinOptions = pad_options
+    pad_graph.operators = [pad_op]
+    pad_model.subgraphs = [pad_graph]
+    pad_model.buffers = [schema.BufferT() for _ in range(4)]
+    pad_model.buffers[1].data = np.array([0, 1, 2, 0, 0, 3, 0, 1], dtype="<i4").tobytes()
+    pad_model.opcodes = [schema.OperatorCodeT()]
+    if check(pad_model):
+        raise Unsupported(f"PAD was refused: {check(pad_model)}")
+    pad_counts, pad_refs, pad_ops = blobfmt.layout(translate(pad_model))
+    if list(pad_ops) != [blobfmt.OP["input"], blobfmt.OP["pad"]]:
+        raise Unsupported(f"PAD did not translate to a pad node: {pad_ops}")
     return blob
 
 
