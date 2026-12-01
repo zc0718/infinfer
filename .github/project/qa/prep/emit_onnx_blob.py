@@ -79,7 +79,20 @@ def _build_reference_model():
         helper.make_node("Mul", ["gate", "c6"], ["g"], name="se_scale"),
         # And the stored form of the same shape, so both spellings stay covered.
         helper.make_node("Mul", ["g", "bias"], ["gb"], name="se_bias"),
-        helper.make_node("GlobalAveragePool", ["gb"], ["p"], name="pool"),
+        # B1's four elemental operators, in an order that makes each one's failure visible:
+        # `sub` is a residual difference against a *computed* operand, `div` divides by a
+        # per-channel constant (the form a normalisation actually takes), and the clamp pair
+        # then folds them together. Every node has two operands, which is exactly what the
+        # kernels are -- a variadic `Max` is refused by name rather than folded.
+        #
+        # B1 的四个逐元素算子，顺序让每一个的失败都可见：`sub` 是对**算出来的**操作数取差，
+        # `div` 除以每通道常量（归一化真正的形状），随后夹取对把它们合流。每个节点都是两个操作
+        # 数，正是内核的形状——变长 `Max` 会按名字被拒绝，而不是被折成链。
+        helper.make_node("Sub", ["c6", "g"], ["d"], name="b1_sub"),
+        helper.make_node("Div", ["gb", "eps"], ["q"], name="b1_div"),
+        helper.make_node("Max", ["d", "q"], ["mx"], name="b1_max"),
+        helper.make_node("Min", ["mx", "gb"], ["mn"], name="b1_min"),
+        helper.make_node("GlobalAveragePool", ["mn"], ["p"], name="pool"),
         helper.make_node("Flatten", ["p"], ["f"], name="flatten"),
         helper.make_node("Gemm", ["f", "fc_w", "fc_b"], ["y"], name="classifier", transB=1),
     ]
@@ -89,7 +102,21 @@ def _build_reference_model():
         [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 2])],
         [tensor("conv_w", conv_w), tensor("conv_b", conv_b), tensor("bias", bias),
          tensor("fc_w", fc_w), tensor("fc_b", fc_b),
-         tensor("clip_min", np.array(0.0)), tensor("clip_max", np.array(6.0))])
+         tensor("clip_min", np.array(0.0)), tensor("clip_max", np.array(6.0)),
+         # A per-channel divisor with three different values, so a division that broadcast along
+         # the wrong axis cannot look right on a map where every channel happens to share one.
+         # Every divisor is > 1 on purpose: that is what makes `div` *change* the tensor
+         # (`q = gb / eps` is then closer to zero than `gb`), so the clamp pair that follows has
+         # something to clamp and the fixture can tell whether any of the four ran. The first
+         # version used divisor 0.5 for channel 0 and the whole chain turned out to be a
+         # numerical no-op on this input -- `expect.bin` came out byte-identical, i.e. a fixture
+         # that cannot fail.
+         # 每通道除数三个值互不相同：除数若沿错轴广播，在"各通道恰好同值"的图上会看不出来。
+         # 每个除数都 > 1 是**故意的**：这才让 `div` 真正改变张量（`q = gb / eps` 比 `gb` 更靠近
+         # 零），后面的夹取对才有东西可夹，夹具也才能分辨这四个是否跑过。第一版把通道 0 的除数
+         # 写成 0.5，整条链在这份输入上是**数值恒等**——`expect.bin` 逐字节没变，即一份不可能失败
+         # 的夹具。
+         tensor("eps", np.array([4.0, 8.0, 2.0], dtype=np.float32).reshape(1, 3, 1, 1))])
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
     model.ir_version = 8
     onnx.checker.check_model(model)
@@ -125,7 +152,16 @@ def _expected_blob(model):
         ("g", [1, 5, 4, 3], b""),                                     # scaled by the computed gate
         ("gb", [1, 5, 4, 3], b""),                                    # scaled by the stored gate
         ("bias", [1, 1, 1, 3], raw(bias)),
-        ("p", [1, 1, 1, 3], b""),                                     # global average pool
+        # B1: `d`/`q`/`mx`/`mn` are the four elemental nodes' outputs, declared in node order like
+        # every other slot; `eps` is the per-channel divisor the `div` node reads.
+        # B1：`d`/`q`/`mx`/`mn` 是四个逐元素节点的输出，与其它槽一样按节点顺序声明；`eps` 是
+        # `div` 节点读的每通道除数。
+        ("d", [1, 5, 4, 3], b""),                                      # sub: c6 - g
+        ("q", [1, 5, 4, 3], b""),                                      # div: gb / eps
+        ("eps", [1, 1, 1, 3], raw(np.transpose(weights["eps"], (0, 2, 3, 1)))),
+        ("mx", [1, 5, 4, 3], b""),                                     # maximum: d vs q
+        ("mn", [1, 5, 4, 3], b""),                                     # minimum: mx vs gb
+        ("p", [1, 1, 1, 3], b""),                                      # global average pool
         ("y", [1, 1, 1, 2], b""),                                     # classifier output
         ("fc_w", [2, 3], raw(weights["fc_w"])),
         ("fc_b", [2], raw(weights["fc_b"])),
@@ -140,7 +176,16 @@ def _expected_blob(model):
         {"op": "mul", "in": "c", "out": "g", "w": "pooled", "p": (1, 0, 0, 0)},
         # The stored gate: same branch, constant operand.
         {"op": "mul", "in": "g", "out": "gb", "w": "bias", "p": (1, 0, 0, 0)},
-        {"op": "mean_hw", "in": "gb", "out": "p"},
+        # B1's four, same order as the ONNX graph: a residual difference, a per-channel divide
+        # (`p[0] == 1`, which is why `div` had to lose the mul-only restriction), then the clamp
+        # pair in their same-extent form.
+        # B1 的四个，顺序与 ONNX 图一致：一个残差减法、一个每通道除法（`p[0] == 1`，这正是
+        # `div` 必须摆脱"只有 mul 能用"那条限制的原因），然后是同形状形式的夹取对。
+        {"op": "sub", "in": "c", "out": "d", "w": "g", "p": (0, 0, 0, 0)},
+        {"op": "div", "in": "gb", "out": "q", "w": "eps", "p": (1, 0, 0, 0)},
+        {"op": "maximum", "in": "d", "out": "mx", "w": "q", "p": (0, 0, 0, 0)},
+        {"op": "minimum", "in": "mx", "out": "mn", "w": "gb", "p": (0, 0, 0, 0)},
+        {"op": "mean_hw", "in": "mn", "out": "p"},
         {"op": "fc", "in": "p", "out": "y", "w": "fc_w", "b": "fc_b"},
     ]
     return blobfmt.build(slots, nodes)
@@ -231,6 +276,25 @@ def reference_forward(model, x):
             continue
         if kind == "Add":
             state[node.output[0]] = (value(node.input[0]) + value(node.input[1])).astype(np.float32)
+            continue
+        if kind in ("Sub", "Div", "Max", "Min"):
+            # Written from the ONNX definitions, in NCHW where the broadcasting rule is the one
+            # ONNX states. `maximum`/`minimum` propagate NaN here too, which is the property our
+            # bodies were built to have -- a reference using `fmax` would agree by accident.
+            #
+            # 按 ONNX 定义写，在 NCHW 里做，广播规则就是 ONNX 说的那条。`maximum`/`minimum`
+            # 在这里也传播 NaN，这正是我们的体被造成的样子——用 `fmax` 的参考只会碰巧一致。
+            lhs = value(node.input[0])
+            rhs = value(node.input[1])
+            if kind == "Sub":
+                out = lhs - rhs
+            elif kind == "Div":
+                out = lhs / rhs
+            elif kind == "Max":
+                out = np.maximum(lhs, rhs)
+            else:
+                out = np.minimum(lhs, rhs)
+            state[node.output[0]] = out.astype(np.float32)
             continue
         if kind in onnx_subset.ACTIVATIONS:
             src = value(node.input[0])

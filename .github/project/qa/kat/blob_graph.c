@@ -42,6 +42,10 @@
 #define KAT_BLOB_OP_SOFTMAX 11U
 #define KAT_BLOB_OP_LAYER_NORM 12U
 #define KAT_BLOB_OP_LSTM 13U
+#define KAT_BLOB_OP_SUB 14U
+#define KAT_BLOB_OP_MAXIMUM 15U
+#define KAT_BLOB_OP_MINIMUM 16U
+#define KAT_BLOB_OP_DIV 17U
 /* The LSTM arm is compiled in only when the chain asks for it. Not a size guess: with the arm
  * present the k2 MobileNet image overflows AN505's 32 KiB sram0 window by 524 bytes, and 32 KiB is
  * what the board has, not a number to raise. A build without the macro reports `KAT_BLOB_ERR_OP`
@@ -55,6 +59,29 @@
 #else
 #define KAT_BLOB_LSTM_ENABLED 0U
 #endif
+
+/* One place maps a binary op code to the kernel that computes it, so the C reader and the C++
+ * twin cannot drift: the op table, the name and the arm that uses it are one decision.
+ *
+ * 二元算子码到内核名的映射只写一处，C 版与 C++ 版就不会漂：算子表、名字、用它的分支是同一个决定。 */
+static const char *binary_kernel_name(uint8_t op) {
+    switch (op) {
+    case KAT_BLOB_OP_MUL:
+        return "mul";
+    case KAT_BLOB_OP_ADD:
+        return "add";
+    case KAT_BLOB_OP_SUB:
+        return "sub";
+    case KAT_BLOB_OP_DIV:
+        return "div";
+    case KAT_BLOB_OP_MAXIMUM:
+        return "maximum";
+    case KAT_BLOB_OP_MINIMUM:
+        return "minimum";
+    default:
+        return 0;
+    }
+}
 
 /* v4's node record: `in_count` inputs followed by `out_count` outputs, ten references in all. The
  * ceiling is ten rather than eight because one LSTM step with peepholes is seven inputs
@@ -219,8 +246,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
         return KAT_BLOB_ERR_HEADER;
     }
     version = rd_u32(bytes + 8);
-    if ((version != KAT_BLOB_VERSION_V2 && version != KAT_BLOB_VERSION_V3 &&
-         version != KAT_BLOB_VERSION_V4) ||
+    if ((version != KAT_BLOB_VERSION_V2 && version != KAT_BLOB_VERSION_V3 && version != KAT_BLOB_VERSION_V4) ||
         rd_u32(bytes + 20) != 0U) {
         return KAT_BLOB_ERR_VERSION;
     }
@@ -304,8 +330,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             slots[i].dims[k] = rd_u32(p + 24 + (4U * k));
         }
         slots[i].byte_len = rd_u32(p + 40);
-        if (rd_u32(p + 16) != 1U || slots[i].rank > 4U ||
-            (slot_stride == KAT_BLOB_SLOT_V3 && (uint32_t)p[44] != 0U)) {
+        if (rd_u32(p + 16) != 1U || slots[i].rank > 4U || (slot_stride == KAT_BLOB_SLOT_V3 && (uint32_t)p[44] != 0U)) {
             return KAT_BLOB_ERR_SLOT;
         }
         offset += slot_stride;
@@ -385,60 +410,60 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
         cursor += slot_floats(&slots[graph_input[k]]);
     }
     for (i = 0U; i < node_count; ++i) {
-      for (uint32_t which = 0U; which < (uint32_t)nodes[i].out_count; ++which) {
-        const uint32_t target = nodes[i].refs[nodes[i].in_count + which];
-        uint32_t need;
-        uint32_t placed = 0U;
-        int found = 0;
-        /* An `input` node writes the caller's buffer, which was placed above as a graph input.
+        for (uint32_t which = 0U; which < (uint32_t)nodes[i].out_count; ++which) {
+            const uint32_t target = nodes[i].refs[nodes[i].in_count + which];
+            uint32_t need;
+            uint32_t placed = 0U;
+            int found = 0;
+            /* An `input` node writes the caller's buffer, which was placed above as a graph input.
          * Placing it a second time would both waste arena and leave two live ranges overlapping.
          *
          * `input` 节点写的就是调用方的缓冲区，而它已在上面作为图输入落位。再落一次既浪费 arena，
          * 又会让两段活跃区间重叠。 */
-        if (placed_at[target] != 0U) {
-            continue;
-        }
-        placed_at[target] = 1;
-        need = slot_floats(&slots[target]);
-        for (k = 0U; k < free_count; ++k) {
-            if (free_len[k] >= need) {
-                placed = free_off[k];
-                if (free_len[k] > need) {
-                    free_off[k] += need;
-                    free_len[k] -= need;
-                } else {
-                    uint32_t move;
-                    for (move = k; move + 1U < free_count; ++move) {
-                        free_off[move] = free_off[move + 1U];
-                        free_len[move] = free_len[move + 1U];
+            if (placed_at[target] != 0U) {
+                continue;
+            }
+            placed_at[target] = 1;
+            need = slot_floats(&slots[target]);
+            for (k = 0U; k < free_count; ++k) {
+                if (free_len[k] >= need) {
+                    placed = free_off[k];
+                    if (free_len[k] > need) {
+                        free_off[k] += need;
+                        free_len[k] -= need;
+                    } else {
+                        uint32_t move;
+                        for (move = k; move + 1U < free_count; ++move) {
+                            free_off[move] = free_off[move + 1U];
+                            free_len[move] = free_len[move + 1U];
+                        }
+                        --free_count;
                     }
-                    --free_count;
+                    found = 1;
+                    break;
                 }
-                found = 1;
-                break;
             }
-        }
-        if (found == 0) {
-            placed = cursor;
-            cursor += need;
-        }
-        slots[target].arena = placed;
-        /* Release every slot whose last use was this node, keeping the list sorted by
+            if (found == 0) {
+                placed = cursor;
+                cursor += need;
+            }
+            slots[target].arena = placed;
+            /* Release every slot whose last use was this node, keeping the list sorted by
          * offset so the scan above is first-fit. */
-        for (k = 0U; k < slot_count; ++k) {
-            if (slots[k].byte_len == 0U && last_use[k] == i && written[k] != 0) {
-                uint32_t at = free_count;
-                while (at > 0U && free_off[at - 1U] > slots[k].arena) {
-                    free_off[at] = free_off[at - 1U];
-                    free_len[at] = free_len[at - 1U];
-                    --at;
+            for (k = 0U; k < slot_count; ++k) {
+                if (slots[k].byte_len == 0U && last_use[k] == i && written[k] != 0) {
+                    uint32_t at = free_count;
+                    while (at > 0U && free_off[at - 1U] > slots[k].arena) {
+                        free_off[at] = free_off[at - 1U];
+                        free_len[at] = free_len[at - 1U];
+                        --at;
+                    }
+                    free_off[at] = slots[k].arena;
+                    free_len[at] = slot_floats(&slots[k]);
+                    ++free_count;
                 }
-                free_off[at] = slots[k].arena;
-                free_len[at] = slot_floats(&slots[k]);
-                ++free_count;
             }
         }
-      }
     }
     if (cursor > arena_len) {
         return KAT_BLOB_ERR_ARENA;
@@ -532,8 +557,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             if (!same_dims(out_slot, &derived)) {
                 return KAT_BLOB_ERR_SHAPE;
             }
-            status = infr_conv2d_f32(&in_t, &w_t,
-                                     b_idx == KAT_BLOB_NO_SLOT ? 0 : constant_of(bytes, &slots[b_idx]),
+            status = infr_conv2d_f32(&in_t, &w_t, b_idx == KAT_BLOB_NO_SLOT ? 0 : constant_of(bytes, &slots[b_idx]),
                                      &params, &out_t, workspace);
         } else if (node->op == KAT_BLOB_OP_MAX_POOL2D) {
             infr_tensor in_t;
@@ -653,8 +677,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             infr_tensor b_t;
             const infr_tensor *inputs[2];
             infr_concat_params params;
-            if (!bind_slot(bytes, &slots[in_idx], arena, &a_t) ||
-                !bind_slot(bytes, &slots[w_idx], arena, &b_t)) {
+            if (!bind_slot(bytes, &slots[in_idx], arena, &a_t) || !bind_slot(bytes, &slots[w_idx], arena, &b_t)) {
                 return KAT_BLOB_ERR_SLOT;
             }
             inputs[0] = &a_t;
@@ -662,8 +685,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             memset(&params, 0, sizeof(params));
             params.axis = node->p[0];
             params.input_count = 2U;
-            if (infr_concat_output_shape(inputs, &params, &derived) != INFR_OK ||
-                !same_dims(out_slot, &derived)) {
+            if (infr_concat_output_shape(inputs, &params, &derived) != INFR_OK || !same_dims(out_slot, &derived)) {
                 return KAT_BLOB_ERR_SHAPE;
             }
             status = infr_concat_f32(inputs, &params, &out_t, workspace);
@@ -697,8 +719,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                 return KAT_BLOB_ERR_SHAPE;
             }
             params.mode = INFR_RESIZE_NEAREST;
-            if (infr_resize_output_shape(&in_t.shape, &params, &derived) != INFR_OK ||
-                !same_dims(out_slot, &derived)) {
+            if (infr_resize_output_shape(&in_t.shape, &params, &derived) != INFR_OK || !same_dims(out_slot, &derived)) {
                 return KAT_BLOB_ERR_SHAPE;
             }
             status = infr_resize_f32(&in_t, &params, &out_t);
@@ -719,13 +740,13 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             params.axis = node->p[0];
             memcpy(&params.epsilon, &node->p[1], sizeof(params.epsilon));
             status = infr_layer_norm_f32(&in_t, NULL, NULL, &params, &out_t);
-        } else if (node->op == KAT_BLOB_OP_MUL || node->op == KAT_BLOB_OP_ADD) {
+        } else if (binary_kernel_name(node->op) != 0) {
             /* Binary node: `in_slot` and `w_slot` are the two operands (the field a
              * weightful node uses for its filter), `b_slot` stays empty. */
             const kat_blob_slot *a_slot = &slots[in_idx];
             const kat_blob_slot *b_slot = &slots[w_idx];
             const infr_kernel_desc *binary;
-            const char *kernel = node->op == KAT_BLOB_OP_MUL ? "mul" : "add";
+            const char *kernel = binary_kernel_name(node->op);
             const uint32_t count = slot_floats(out_slot);
             const void *operands[2];
             void *product[1];
@@ -759,11 +780,11 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                 const float *in_data = arena + a_slot->arena;
                 const float *factors = floats_of(bytes, b_slot, arena);
                 uint32_t pixel;
-                if (node->op != KAT_BLOB_OP_MUL || count == 0U || channels == 0U || pixels * channels != count ||
-                    slot_floats(a_slot) != count || slot_floats(b_slot) != channels) {
+                if (count == 0U || channels == 0U || pixels * channels != count || slot_floats(a_slot) != count ||
+                    slot_floats(b_slot) != channels) {
                     return KAT_BLOB_ERR_SHAPE;
                 }
-                gate = infr_kernel_find("mul", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_SCALAR);
+                gate = infr_kernel_find(kernel, INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_SCALAR);
                 if (gate == 0) {
                     return INFR_ERR_NOT_IMPLEMENTED;
                 }
@@ -863,8 +884,8 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             params.dirs = node->p[1];
             clip_bits.u = node->p[2];
             params.clip = clip_bits.f;
-            status = infr_lstm_f32(&x_t, &w_t, &r_t, optional_b, &h_t, &c_t, optional_p, &params, &h_next,
-                                   &c_next, workspace);
+            status = infr_lstm_f32(&x_t, &w_t, &r_t, optional_b, &h_t, &c_t, optional_p, &params, &h_next, &c_next,
+                                   workspace);
 #endif /* KAT_BLOB_WITH_LSTM */
         } else {
             return KAT_BLOB_ERR_OP;

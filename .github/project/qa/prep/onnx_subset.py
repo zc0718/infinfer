@@ -54,6 +54,16 @@ NODE_OPS = {
     "Gemm": "fc",
     "Mul": "mul",
     "Add": "add",
+    # B1: the four elemental operators. They ride the same binary path as Add/Mul -- one operand
+    # in a slot, the other either a constant of the same extent or one factor per channel -- so
+    # the only thing that differs is which kernel the graph node names.
+    #
+    # B1：四个逐元素算子。它们走与 Add/Mul 同一条二元路径（一个操作数在槽里，另一个要么是等长
+    # 常量、要么是每通道一个因子），差别只在图节点点名的内核不同。
+    "Sub": "sub",
+    "Div": "div",
+    "Max": "maximum",
+    "Min": "minimum",
 }
 # Ops that change how a tensor is spelled, never its numbers.
 PASSTHROUGH = {"Flatten", "Reshape", "Identity"}
@@ -79,15 +89,6 @@ DEFERRED = {
     "QuantizeLinear": "quantisation is the PTQ step's output (PLAN P5.3), which emits the blob "
                        "directly; a model that still carries Q/DQ pairs is not translated yet",
     "DequantizeLinear": "the other half of the same pair; see QuantizeLinear",
-    "Sub": "the kernel exists (`sub/fp32/none/scalar`) and the graph layer runs a node named "
-           "`sub` today, but the blob's op table has no code for it yet: translating it here "
-           "would emit a node the C executor cannot decode. The remaining work is one op code "
-           "in `blobfmt` plus the dispatch arm, not a missing kernel",
-    "Div": "same shape of gap as Sub: kernel and graph node exist, the blob op table does not "
-           "carry it yet",
-    "Max": "same as Sub, with one extra rule: ONNX `Max` is variadic while the kernel is "
-           "binary, so the translation also has to fold three-or-more operands into a chain",
-    "Min": "the mirror of `Max`, same two reasons",
     "ReduceSum": "the blob has `mean_hw` and no general reduce -- a reduction needs an axis "
                  "and a shape rule the format does not carry",
     "ReduceMax": "same as ReduceSum; `max` is a kernel, not a graph node in this format",
@@ -204,6 +205,11 @@ def check(model):
             continue
         if node.op_type == "Constant":
             problems.append((label, "a Constant node is not supported; use an initializer"))
+        if node.op_type in ("Max", "Min") and len(node.input) > 2:
+            problems.append((label, f"{node.op_type} with {len(node.input)} operands: the kernel "
+                                    "is binary, and folding a variadic node into a chain would "
+                                    "change the association order (and with it the last bits) "
+                                    "without saying so"))
         if node.op_type == "HardSigmoid":
             attrs = _attrs(node)
             alpha = _scalar(attrs.get("alpha"), 0.2)
@@ -303,6 +309,9 @@ def nchw_to_nhwc_payload(array):
     if array.ndim != 4:
         raise Unsupported(f"a rank-{array.ndim} tensor has no NCHW layout to change")
     return np.ascontiguousarray(np.transpose(array, (0, 2, 3, 1)), dtype="<f4")
+
+
+BINARY_OPS = ("Mul", "Add", "Sub", "Div", "Max", "Min")
 
 
 def translate(model):
@@ -470,7 +479,7 @@ def translate(model):
                           "w": node.input[1], "b": bias_name})
             continue
 
-        if kind in ("Mul", "Add"):
+        if kind in BINARY_OPS:
             lhs_name, rhs_name = node.input[0], node.input[1]
             lhs, rhs = edge(lhs_name), edge(rhs_name)
             lhs_shape, rhs_shape = shape_of.get(lhs), shape_of.get(rhs)
@@ -510,7 +519,7 @@ def translate(model):
                 # 等长的运行期右操作数：残差连接，`Add(feature, skip)` 两边都是算出来的。blob 把
                 # 两者都存成槽，二元核在整张图上跑。
                 runtime_rhs = edge(gate_name)
-                if kind in ("Mul", "Add") and shape_of.get(runtime_rhs) == lhs_shape:
+                if shape_of.get(runtime_rhs) == lhs_shape:
                     shape_of[node.output[0]] = list(lhs_shape)
                     declare(node.output[0], shape_of[node.output[0]], b"")
                     nodes.append({"op": NODE_OPS[kind], "in": src, "out": node.output[0],
@@ -522,7 +531,7 @@ def translate(model):
             if rhs_nhwc == lhs_shape:
                 payload = np.ascontiguousarray(rhs, dtype="<f4").tobytes()
                 params = (0, 0, 0, 0)
-            elif kind == "Mul" and rhs.ndim == 4 and rhs_nhwc[:3] == [1, 1, 1] \
+            elif kind in ("Mul", "Div") and rhs.ndim == 4 and rhs_nhwc[:3] == [1, 1, 1] \
                     and rhs_nhwc[3] == lhs_shape[3]:
                 # The squeeze-and-excite gate: one factor per output channel.
                 payload = np.ascontiguousarray(np.transpose(rhs, (0, 2, 3, 1)),

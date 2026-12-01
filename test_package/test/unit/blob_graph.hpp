@@ -90,6 +90,14 @@ constexpr std::uint8_t kOpLayerNorm = 12;
 // The first operator that needs the variadic record: ONNX `LSTM` at `seq_length == 1`.
 // 第一个需要变长记录的算子：ONNX 的 `LSTM` 在 `seq_length == 1`。
 constexpr std::uint8_t kOpLstm = 13;
+/* B1: the four elemental operators, appended for the same reason the blob format appended them --
+ * a code is a decoder contract, so nothing above this line moves.
+ *
+ * B1：四个逐元素算子；与 blob 格式一样是追加——码是解码器的契约，所以上一行以上的编号一概不动。 */
+constexpr std::uint8_t kOpSub = 14;
+constexpr std::uint8_t kOpMaximum = 15;
+constexpr std::uint8_t kOpMinimum = 16;
+constexpr std::uint8_t kOpDiv = 17;
 
 inline std::uint32_t perm_of(std::uint32_t packed, std::uint32_t axis) { return (packed >> (3U * axis)) & 0x7U; }
 
@@ -187,6 +195,32 @@ inline std::vector<std::uint32_t> graph_inputs(const Blob& blob) {
 }
 
 namespace detail {
+
+
+/* The one place a binary op code becomes a kernel name, mirroring `binary_kernel_name()` in the
+ * C reader: two implementations of the same decoder, one decision about what the codes mean.
+ *
+ * 二元算子码变内核名的唯一一处，与 C 版 `binary_kernel_name()` 对应：同一个解码器的两份实现，
+ * 但"这些码是什么意思"只有一个决定。 */
+inline const char* binary_kernel_name(std::uint8_t op) {
+    switch (op) {
+    case kOpMul:
+        return "mul";
+    case kOpAdd:
+        return "add";
+    case kOpSub:
+        return "sub";
+    case kOpDiv:
+        return "div";
+    case kOpMaximum:
+        return "maximum";
+    case kOpMinimum:
+        return "minimum";
+    default:
+        return nullptr;
+    }
+}
+
 
 inline std::uint32_t read_u32(const unsigned char* p) {
     return static_cast<std::uint32_t>(p[0]) | (static_cast<std::uint32_t>(p[1]) << 8) |
@@ -296,8 +330,7 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
         //
         // `in, out, w, b` -> 输入 `in, w, b`（缺席的丢掉）加一个输出。翻译只在这里发生一次，算子
         // 分支永远只看到一种形状。
-        const std::uint32_t named[3] = {detail::read_u32(p + 4), detail::read_u32(p + 12),
-                                        detail::read_u32(p + 16)};
+        const std::uint32_t named[3] = {detail::read_u32(p + 4), detail::read_u32(p + 12), detail::read_u32(p + 16)};
         std::uint32_t at = 0;
         for (std::uint32_t ref : named) {
             if (ref != kNoSlot) {
@@ -372,8 +405,8 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
         const Node& node = out->nodes[i];
         for (std::uint32_t k = 0; k < static_cast<std::uint32_t>(node.in_count) + node.out_count; ++k) {
             if (node.refs[k] >= out->slots.size()) {
-                *err = "node " + std::to_string(i) + " references slot " + std::to_string(node.refs[k]) +
-                       " but only " + std::to_string(out->slots.size()) + " exist";
+                *err = "node " + std::to_string(i) + " references slot " + std::to_string(node.refs[k]) + " but only " +
+                       std::to_string(out->slots.size()) + " exist";
                 return false;
             }
         }
@@ -451,46 +484,46 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
         tail += detail::slot_floats(out->slots[index]);
     }
     for (std::size_t position = 0; position < out->nodes.size(); ++position) {
-      const Node& node_at = out->nodes[position];
-      for (std::uint32_t which = 0; which < node_at.out_count; ++which) {
-        const std::uint32_t target = node_at.refs[node_at.in_count + which];
-        // An `input` node writes the caller's buffer, already placed above as a graph input.
-        // Placing it twice would waste arena and overlap two live ranges.
-        //
-        // `input` 节点写的是调用方的缓冲区，已在上面作为图输入落位。落两次既浪费 arena，又让两段
-        // 活跃区间重叠。
-        if (placed_slot[target]) {
-            continue;
-        }
-        placed_slot[target] = true;
-        Slot& produced = out->slots[target];
-        const std::size_t need = detail::slot_floats(produced);
-        bool placed = false;
-        for (std::size_t block = 0; block < free_blocks.size(); ++block) {
-            if (free_blocks[block].length >= need) {
-                produced.arena = free_blocks[block].offset;
-                if (free_blocks[block].length > need) {
-                    free_blocks[block].offset += need;
-                    free_blocks[block].length -= need;
-                } else {
-                    free_blocks.erase(free_blocks.begin() + static_cast<std::ptrdiff_t>(block));
+        const Node& node_at = out->nodes[position];
+        for (std::uint32_t which = 0; which < node_at.out_count; ++which) {
+            const std::uint32_t target = node_at.refs[node_at.in_count + which];
+            // An `input` node writes the caller's buffer, already placed above as a graph input.
+            // Placing it twice would waste arena and overlap two live ranges.
+            //
+            // `input` 节点写的是调用方的缓冲区，已在上面作为图输入落位。落两次既浪费 arena，又让两段
+            // 活跃区间重叠。
+            if (placed_slot[target]) {
+                continue;
+            }
+            placed_slot[target] = true;
+            Slot& produced = out->slots[target];
+            const std::size_t need = detail::slot_floats(produced);
+            bool placed = false;
+            for (std::size_t block = 0; block < free_blocks.size(); ++block) {
+                if (free_blocks[block].length >= need) {
+                    produced.arena = free_blocks[block].offset;
+                    if (free_blocks[block].length > need) {
+                        free_blocks[block].offset += need;
+                        free_blocks[block].length -= need;
+                    } else {
+                        free_blocks.erase(free_blocks.begin() + static_cast<std::ptrdiff_t>(block));
+                    }
+                    placed = true;
+                    break;
                 }
-                placed = true;
-                break;
             }
-        }
-        if (!placed) {
-            produced.arena = tail;
-            tail += need;
-        }
-        for (std::size_t index = 0; index < count; ++index) {
-            if (is_runtime[index] && last_use[index] == position) {
-                free_blocks.push_back(Free{out->slots[index].arena, detail::slot_floats(out->slots[index])});
+            if (!placed) {
+                produced.arena = tail;
+                tail += need;
             }
+            for (std::size_t index = 0; index < count; ++index) {
+                if (is_runtime[index] && last_use[index] == position) {
+                    free_blocks.push_back(Free{out->slots[index].arena, detail::slot_floats(out->slots[index])});
+                }
+            }
+            std::sort(free_blocks.begin(), free_blocks.end(),
+                      [](const Free& lhs, const Free& rhs) { return lhs.offset < rhs.offset; });
         }
-        std::sort(free_blocks.begin(), free_blocks.end(),
-                  [](const Free& lhs, const Free& rhs) { return lhs.offset < rhs.offset; });
-      }
     }
     out->arena_floats = tail;
     out->bytes = std::move(bytes);
@@ -504,9 +537,7 @@ inline std::uint32_t input_slot(const Blob& blob) {
 }
 
 // The slot `run()` produces: the output of the last node.
-inline std::uint32_t output_slot(const Blob& blob) {
-    return blob.nodes.empty() ? kNoSlot : out_of(blob.nodes.back());
-}
+inline std::uint32_t output_slot(const Blob& blob) { return blob.nodes.empty() ? kNoSlot : out_of(blob.nodes.back()); }
 
 namespace detail {
 
@@ -799,7 +830,7 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             params.axis = node.p[0];
             std::memcpy(&params.epsilon, &node.p[1], sizeof(params.epsilon));
             status = infr_layer_norm_f32(&in_t, nullptr, nullptr, &params, &out_t);
-        } else if (node.op == kOpMul || node.op == kOpAdd) {
+        } else if (detail::binary_kernel_name(node.op) != nullptr) {
             /* A binary node reuses the two slot references a weightful node already has:
              * `in_slot` and `w_slot` are the operands, `b_slot` stays empty. The slot table
              * keeps working because a runtime slot carries no payload either way. `add` and
@@ -833,17 +864,17 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
              * 旧写法乘错因子这件事见 gaps G-103。 */
             if (node.p[0] == 1) {
                 const std::size_t channels = out_slot.dims[3];
-                if (node.op != kOpMul || channels == 0 || count == 0 || count % channels != 0 ||
+                if (channels == 0 || count == 0 || count % channels != 0 ||
                     detail::slot_floats(blob.slots[in_of(node)]) != count ||
                     detail::slot_floats(blob.slots[w_of(node)]) != channels) {
                     *err = where + ": a per-channel gate needs (H,W,C) times (C,)";
                     return false;
                 }
                 const std::size_t pixels = count / channels;
-                const infr_kernel_desc* gate =
-                    infr_kernel_find("mul", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_SCALAR);
+                const infr_kernel_desc* gate = infr_kernel_find(detail::binary_kernel_name(node.op), INFR_DTYPE_F32,
+                                                                INFR_QUANT_NONE, INFR_TIER_SCALAR);
                 if (gate == nullptr) {
-                    *err = where + ": the mul kernel is not registered";
+                    *err = where + ": the " + detail::binary_kernel_name(node.op) + " kernel is not registered";
                     return false;
                 }
                 float* out_data = detail::slot_data(blob, arena, out_of(node));
@@ -877,7 +908,7 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
                 *err = where + ": binary operands disagree with the output extent";
                 return false;
             }
-            const char* kernel = node.op == kOpMul ? "mul" : "add";
+            const char* kernel = detail::binary_kernel_name(node.op);
             const infr_kernel_desc* binary =
                 infr_kernel_find(kernel, INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_SCALAR);
             if (binary == nullptr) {

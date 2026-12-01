@@ -38,13 +38,10 @@ namespace {
 std::vector<unsigned char> read_file(const std::string& path) {
     std::ifstream stream(path, std::ios::binary);
     EXPECT_TRUE(stream.good()) << "cannot open " << path;
-    return std::vector<unsigned char>(std::istreambuf_iterator<char>(stream),
-                                      std::istreambuf_iterator<char>());
+    return std::vector<unsigned char>(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
 }
 
-std::string fixture_dir() {
-    return std::string(RESOURCES_PATH) + "/kat/onnx_subset";
-}
+std::string fixture_dir() { return std::string(RESOURCES_PATH) + "/kat/onnx_subset"; }
 
 std::vector<float> read_floats(const std::string& path) {
     const std::vector<unsigned char> bytes = read_file(path);
@@ -55,18 +52,19 @@ std::vector<float> read_floats(const std::string& path) {
     return values;
 }
 
-}  // namespace
+} // namespace
 
 /* The imported graph is what the importer said it is: one conv with its relu6 fused, a
  * squeeze-and-excite block (pool + hard-sigmoid fused, then two per-channel multiplies --
- * one with a **computed** gate and one with a stored one), a global pool, and one fully
- * connected node. */
+ * one with a **computed** gate and one with a stored one), B1's four elemental nodes
+ * (`sub`, per-channel `div`, `maximum`, `minimum`), a global pool, and one fully connected
+ * node. */
 TEST(GraphBlobOnnxSubset, TheImportedGraphHasTheShapeTheImporterDeclared) {
     infrb::Blob blob;
     std::string err;
     ASSERT_TRUE(infrb::parse(read_file(fixture_dir() + "/model.blob"), &blob, &err)) << err;
-    ASSERT_EQ(7U, blob.nodes.size());
-    ASSERT_EQ(12U, blob.slots.size());
+    ASSERT_EQ(11U, blob.nodes.size());
+    ASSERT_EQ(17U, blob.slots.size());
 
     EXPECT_EQ(infrb::kOpInput, blob.nodes[0].op);
     EXPECT_EQ(infrb::kOpConv2d, blob.nodes[1].op);
@@ -79,18 +77,31 @@ TEST(GraphBlobOnnxSubset, TheImportedGraphHasTheShapeTheImporterDeclared) {
     EXPECT_EQ(1U, blob.nodes[3].p[0]) << "the squeeze-and-excite gate is the per-channel form";
     EXPECT_EQ(infrb::kOpMul, blob.nodes[4].op);
     EXPECT_EQ(1U, blob.nodes[4].p[0]) << "the stored gate uses the same form";
-    EXPECT_EQ(infrb::kOpMeanHw, blob.nodes[5].op);
-    EXPECT_EQ(infrb::kOpFc, blob.nodes[6].op);
+
+    /* B1's four elemental nodes, in the order the ONNX graph declares them. The divide is the
+     * per-channel form (`p[0] == 1`), which is the branch that used to be mul-only: a real
+     * normalisation divides by one number per channel, and an executor that refused it there
+     * would have made the op table claim something the decoder could not do.
+     *
+     * B1 的四个逐元素节点，顺序与 ONNX 图一致。除法是每通道形式（`p[0] == 1`），而那条分支本来
+     * 只给 `mul` 用：真实的归一化就是每通道除一个数，若解码器在这里拒绝它，算子表就会声称一件
+     * 解码器做不到的事。 */
+    EXPECT_EQ(infrb::kOpSub, blob.nodes[5].op);
+    EXPECT_EQ(infrb::kOpDiv, blob.nodes[6].op);
+    EXPECT_EQ(1U, blob.nodes[6].p[0]) << "the divisor is one value per channel";
+    EXPECT_EQ(infrb::kOpMaximum, blob.nodes[7].op);
+    EXPECT_EQ(infrb::kOpMinimum, blob.nodes[8].op);
+    EXPECT_EQ(infrb::kOpMeanHw, blob.nodes[9].op);
+    EXPECT_EQ(infrb::kOpFc, blob.nodes[10].op);
 
     /* The two gates differ in where their numbers come from, which is exactly what a real
      * squeeze-and-excite block needs: the computed one is a runtime slot (`byte_len == 0`),
      * the stored one carries its payload in the blob. Both are per-channel, so an executor
      * that only handled one of them would pass a shape check and produce wrong numbers. */
-    const auto& computed_gate = blob.slots[4];  /* `pooled` */
-    EXPECT_EQ(0U, computed_gate.byte_len)
-        << "the computed gate must be a runtime slot: a real SE block computes it";
+    const auto& computed_gate = blob.slots[4]; /* `pooled` */
+    EXPECT_EQ(0U, computed_gate.byte_len) << "the computed gate must be a runtime slot: a real SE block computes it";
     EXPECT_EQ(infrb::w_of(blob.nodes[3]), 4U) << "the per-channel mul reads the pooling node's slot";
-    const auto& stored_gate = blob.slots[7];  /* `bias`, transposed to (1,1,1,3) */
+    const auto& stored_gate = blob.slots[7]; /* `bias`, transposed to (1,1,1,3) */
     EXPECT_NE(0U, stored_gate.byte_len) << "the stored gate must carry its payload";
 
     /* The NCHW -> NHWC transposition is the one place a silent error can live, so the
@@ -125,12 +136,9 @@ TEST(GraphBlobOnnxSubset, ReproducesTheNumpyForwardOfTheOnnxGraph) {
     std::vector<float> arena(blob.arena_floats);
     const std::uint32_t source = infrb::input_slot(blob);
     ASSERT_NE(infrb::kNoSlot, source);
-    ASSERT_EQ(input.size(), static_cast<std::size_t>(blob.slots[source].dims[0] *
-                                                     blob.slots[source].dims[1] *
-                                                     blob.slots[source].dims[2] *
-                                                     blob.slots[source].dims[3]));
-    std::memcpy(arena.data() + blob.slots[source].arena, input.data(),
-                input.size() * sizeof(float));
+    ASSERT_EQ(input.size(), static_cast<std::size_t>(blob.slots[source].dims[0] * blob.slots[source].dims[1] *
+                                                     blob.slots[source].dims[2] * blob.slots[source].dims[3]));
+    std::memcpy(arena.data() + blob.slots[source].arena, input.data(), input.size() * sizeof(float));
 
     std::vector<unsigned char> workspace_bytes(1U << 20U);
     infr_workspace workspace;
@@ -139,7 +147,7 @@ TEST(GraphBlobOnnxSubset, ReproducesTheNumpyForwardOfTheOnnxGraph) {
 
     const std::uint32_t target = infrb::output_slot(blob);
     ASSERT_EQ(expect.size(), static_cast<std::size_t>(blob.slots[target].dims[3]));
-    infr_test::expect_float_buffers_near(expect.data(), arena.data() + blob.slots[target].arena,
-                                        expect.size(), "onnx_subset/classifier");
+    infr_test::expect_float_buffers_near(expect.data(), arena.data() + blob.slots[target].arena, expect.size(),
+                                         "onnx_subset/classifier");
     EXPECT_EQ(0U, infr_workspace_used(&workspace)) << "the operators must rewind the workspace";
 }

@@ -141,7 +141,17 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # ONNX 的；`outputs = [h', c']`；`p = (hidden, dirs, clip 的 float 位, 0)`。可选的 `b`/`p`
       # 直接从输入列表里缺席，这就是本格式表达"未指定"的方式——与 ONNX 省略尾部可选输入是同一件
       # 事。
-      "lstm": 13}
+      "lstm": 13,
+      # B1 (gaps G-209/G-210): the four elemental operators the 149-model census asked for
+      # after add/mul. They are the same record shape as `add`/`mul` -- two operands, `p[0] == 0`
+      # for same-shape and `p[0] == 1` for one factor per channel -- so the codes are appended
+      # here and nothing about the record layout changes. Appended rather than inserted: a blob
+      # written before this line must keep decoding to the same graph.
+      #
+      # B1（gaps G-209/G-210）：149 个模型清单在 add/mul 之外要的四个逐元素算子。它们的记录形状与
+      # `add`/`mul` 相同——两个操作数，`p[0] == 0` 同形状、`p[0] == 1` 每通道一个因子——所以这里
+      # 只是追加编码，记录布局一字未改。**追加**而不是插入：这行之前写下的 blob 必须仍解码成同一张图。
+      "sub": 14, "maximum": 15, "minimum": 16, "div": 17}
 ACT = {"none": 0, "relu": 1, "relu_n1_to_1": 2, "relu6": 3, "tanh": 4, "sign_bit": 5,
        "hard_swish": 6, "hard_sigmoid": 7}
 
