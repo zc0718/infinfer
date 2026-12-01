@@ -50,6 +50,19 @@ extern "C" {
 /**
  * @brief [en] Geometry of a convolution: what the shape-dependent part needs.
  * @brief [zh] 卷积的几何参数：依赖 shape 的那部分需要的东西。
+ * @note [en] Zero-initialise this struct, then assign the fields you mean. Two fields are
+ *            sentinels -- `pad_bottom`/`pad_right` mean "same as `pad_h`/`pad_w`" when 0 -- so
+ *            a caller that only assigns the near-side pads and leaves these two uninitialised
+ *            hands the operator whatever was on the stack. That is not a theoretical hazard:
+ *            it silently broke the `k2` chain for a whole day (gaps G-208), because every C++
+ *            caller in the test suite writes `params{}` and only the C chains did not.
+ *            `infr_conv2d_params params = {0};` in C, `infr_conv2d_params params{};` in C++.
+ * @note [zh] 请**先清零**这个结构体，再赋值你关心的字段。其中两个字段是哨兵——
+ *            `pad_bottom`/`pad_right` 为 0 表示「与 `pad_h`/`pad_w` 相同」——所以只赋近端填充、
+ *            把这两个留在未初始化的调用方，等于把栈上的内容交给算子。这不是理论风险：
+ *            它让 `k2` 链静默坏了一整天（gaps G-208），因为测试套件里每个 C++ 调用方都写
+ *            `params{}`，恰恰只有 C 链没有。C 里写 `infr_conv2d_params params = {0};`，
+ *            C++ 里写 `infr_conv2d_params params{};`。
  * @since 0.1.0
  */
 typedef struct infr_conv2d_params {

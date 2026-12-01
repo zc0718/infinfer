@@ -103,7 +103,15 @@ int kat_k2_run(kat_k2_result *result) {
     infr_tensor output;
     infr_shape filter_shape;
     uint32_t filter_dims[4];
-    infr_conv2d_params conv;
+    /* Zeroed: `pad_bottom`/`pad_right` (added for asymmetric SAME padding) mean "same as the
+     * near side" when 0, so a struct left uninitialised makes the operator read stack garbage as
+     * a pad and refuse the call. Every field this chain cares about is assigned below; the
+     * sentinel fields are not, and must therefore start at 0.
+     *
+     * 必须清零：为「非对称 SAME 填充」新增的 `pad_bottom`/`pad_right` 以 0 表示「与近端相同」，
+     * 于是未初始化的结构体会让算子把栈上的垃圾读成填充量并拒绝调用。本链关心的字段都在下面
+     * 赋值了，哨兵字段没有，因此必须从 0 开始。 */
+    infr_conv2d_params conv = {0};
     infr_pool_params pool;
     const infr_kernel_desc *fc;
     unsigned oc;

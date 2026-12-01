@@ -69,6 +69,16 @@ def main():
     parser.add_argument("--tier", default=None,
                         help="the kernel tier this image compares (k3); printed in the verdict so "
                              "a pass says which tier passed")
+    # `run_kat.py --chain` has always passed this through, and the vendor-board runner has always
+    # accepted it -- this runner did not, so every QEMU chain run since the two were split died on
+    # "unrecognized arguments" instead of on the image. Accepted and echoed here for the same
+    # reason `--tier` is: a pass line should say what passed.
+    #
+    # `run_kat.py --chain` 一直在传这个参数，厂商板 runner 也一直收 —— 只有本 runner 不收，于是
+    # 两者拆开之后的每一次 QEMU 链运行都死在 "unrecognized arguments" 上，而不是死在镜像上。
+    # 在这里接受并回显，理由与 `--tier` 相同：PASS 那一行应当说清通过的是什么。
+    parser.add_argument("--chain", default=None,
+                        help="the chain this image runs; printed in the verdict")
     args = parser.parse_args()
 
     board = load_board(args.board)
@@ -86,7 +96,8 @@ def main():
         print(f"[run_kat] FAIL {label}: timeout after {board.get('timeout_s', 20)} s", file=sys.stderr)
         return 1
     if done.returncode == 0:
-        print(f"[run_kat] PASS {label}")
+        what = f" {args.chain}" if args.chain else ""
+        print(f"[run_kat] PASS {label}{what}")
         return 0
     print(f"[run_kat] FAIL {label}: qemu exit {done.returncode}", file=sys.stderr)
     for stream, text in (("stdout", done.stdout), ("stderr", done.stderr)):

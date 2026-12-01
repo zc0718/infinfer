@@ -506,7 +506,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             const kat_blob_slot *w_slot = &slots[w_idx];
             infr_tensor in_t;
             infr_tensor w_t;
-            infr_conv2d_params params;
+            infr_conv2d_params params = {0};
             if (!bind_slot(bytes, &slots[in_idx], arena, &in_t) || !bind_slot(bytes, w_slot, arena, &w_t)) {
                 return KAT_BLOB_ERR_SLOT;
             }
@@ -976,7 +976,7 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
     infr_tensor in_tensor;
     infr_tensor w_tensor;
     infr_tensor out_tensor;
-    infr_conv2d_params params;
+    infr_conv2d_params params = {0};
     infr_status status;
     uint32_t axis;
 

@@ -183,7 +183,7 @@ static void graph_geometries(void) {
         const uint32_t kernel = 1U + (lcg(&state) % 3U);
         const uint32_t stride = 1U + (lcg(&state) % 2U);
         const uint32_t pad = lcg(&state) % 2U;
-        infr_conv2d_params conv;
+        infr_conv2d_params conv = {0};
         infr_shape in_shape;
         infr_shape filter_shape;
         infr_shape out_shape;
@@ -266,7 +266,7 @@ static void graph_insufficient_arena(void) {
     static float filter_data[9];
     static uint8_t tiny[2];
     uint32_t dims[INFR_TENSOR_MAX_RANK];
-    infr_conv2d_params conv;
+    infr_conv2d_params conv = {0};
     infr_shape in_shape;
     infr_shape out_shape;
     infr_tensor input;
