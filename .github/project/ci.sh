@@ -58,18 +58,21 @@ done
 # the result to a blob written by hand. Running only one of them would be the same mistake as
 # having one door -- the claim is that the model behaves the same whichever side it came from.
 #
-# The two are not equally available, and pretending otherwise is how a check stops running: the
-# ONNX importer needs the `onnx` package, which this interpreter may not have, while the `.tflite`
-# one reads a schema vendored in the tree. So the ONNX half runs when `onnx` imports and says
-# **in the log** when it does not, instead of the hook silently covering one door and claiming two.
+# 两个前端必须落在同一批字节上：`onnx_subset` 由导入器自己的 selftest 证明，`tflite_subset` 由它
+# 自己的——各自造一个单算子模型、翻译、再与手写 blob 比对。只跑其中一个，与"只开一扇门"是同一个错。
 #
-# 两个前端必须落在同一批字节上。`onnx_subset` 由导入器自己的 selftest 证明，`tflite_subset` 由它
-# 自己的：各自造一个单算子模型、翻译、再与手写 blob 比对。只跑其中一个，与"只开一扇门"是同一个错
-# ——主张的是同一个模型从哪边进来行为都一样。
+# The two are not equally available, and pretending otherwise is how a check stops running. The
+# ONNX importer needs the `onnx` package, so that half runs when it imports and says **in the log**
+# when it does not. The `.tflite` half needs numpy and the generated TFLite schema, which lives
+# under `workspace/` -- gitignored, so a clean checkout has no copy -- and the script therefore
+# skips itself with the reason printed (INV-6). Measured the loud way: this hook used to call it
+# unconditionally, and every push from the commit that wired it in went red on a fresh runner.
 #
-# 两者的可运行性并不相同，而假装相同正是检查悄悄停跑的方式：ONNX 导入器要 `onnx` 包，这个解释器
-# 不一定有；`.tflite` 那份读的是随仓的 schema。所以 ONNX 那半在 `onnx` 可导入时运行，不可导入时
-# **在日志里说出来**——而不是钩子只盖住一扇门却声称盖了两扇。
+# 两者的可运行性并不相同，假装相同正是检查悄悄停跑的方式。ONNX 导入器要 `onnx` 包，所以那半在它可
+# 导入时运行、不可导入时**在日志里**说没跑。`.tflite` 那半要 numpy 与生成的 TFLite schema，而后者住在
+# `workspace/` 下——被 gitignore，干净 checkout 没有副本——所以脚本自己**跳过并打印原因**（INV-6）。
+# 这一课是撞出来的：这个钩子原先无条件调用它，于是从把它接进来的那次提交起，全新 runner 上每次 push
+# 都红。
 if python3 -c "import onnx" >/dev/null 2>&1; then
     python3 .github/project/qa/prep/emit_onnx_blob.py --selftest || status=1
 else

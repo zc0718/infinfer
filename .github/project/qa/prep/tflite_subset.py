@@ -855,5 +855,43 @@ def selftest():
     return blob
 
 
+def skip_reason():
+    """Why this host cannot run the selftest, or `None` when it can.
+
+    Two prerequisites are outside the repository, and neither is a defect: numpy (the fixture
+    builder and the layout conversions need it) and the TFLite schema, which is a generated file
+    from the referential repo under `workspace/` -- gitignored on purpose, so a **clean clone has
+    no copy of it**. A check that cannot run has to say so and be skipped, which is what INV-6
+    asks of every step that depends on `workspace/`.
+
+    This was learned the loud way: the CI hook ran this file unconditionally, `workspace/` does not
+    exist on a fresh checkout, and every push from the one that wired it in went red -- on the
+    first `import numpy`, which only looked like the cause.
+
+    本机为什么跑不了 selftest；能跑时返回 `None`。两个前提都在仓库之外，而且都不是缺陷：numpy
+    （夹具构造与布局转换要用）与 TFLite 的 schema——它是参考仓里的生成文件、住在 `workspace/` 下，
+    而那里**故意**被 gitignore，所以**干净 clone 没有它的副本**。跑不了的检查必须说出来并被跳过，
+    这正是 INV-6 对每一个依赖 `workspace/` 的步骤的要求。
+
+    这一课是撞出来的：CI 钩子无条件地跑本文件，而全新 checkout 没有 `workspace/`，于是从把它接进
+    钩子的那次提交起，每次 push 都红——红在第一个 `import numpy` 上，那只是看起来像原因。
+    """
+    reasons = []
+    try:
+        import numpy  # noqa: F401  (probe only: the import is what may fail)
+    except ModuleNotFoundError as missing:
+        reasons.append(f"numpy is not installed here ({missing.name})")
+    schema = VENDOR / "python" / "schema_py_generated.py"
+    if not schema.is_file():
+        reasons.append(f"the TFLite schema is absent ({schema.relative_to(ROOT)}, which is "
+                       "gitignored); restore workspace/referential_repos/tflite-micro to run the "
+                       "selftest")
+    return "; ".join(reasons) if reasons else None
+
+
 if __name__ == "__main__":
+    reason = skip_reason()
+    if reason is not None:
+        print(f"[tflite_subset] selftest SKIPPED: {reason}")
+        raise SystemExit(0)
     print(f"[tflite_subset] selftest: {len(selftest())} B")
