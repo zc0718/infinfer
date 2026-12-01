@@ -110,12 +110,41 @@ def op_name(schema, code):
 
 
 def tensor_shape(model, tensor):
-    """A tensor's dimensions, with the `shape_signature` preferred when it is present.
+    """A tensor's dimensions, preferring the concrete `shape` over the `shape_signature`.
 
-    张量的维度；有 `shape_signature` 时优先用它。"""
+    The signature describes a **dynamic** model and legitimately carries `-1` for an extent that is
+    only known at run time; preferring it made every arithmetic that multiplies extents compute a
+    negative element count on the first real file (the sine model's first fc reported an input of
+    `-1` values). The concrete `shape` is what the exporter wrote, so that is what a translator
+    that needs numbers has to read; the signature is the fallback for a tensor whose `shape` is
+    empty.
+
+    签名用来描述**动态**模型，合法的携带 `-1`（运行期才知道的尺寸）；优先它会让每个乘尺寸的算术
+    在第一个真实文件上算出负的元素个数（正弦模型的第一个 fc 就把输入报成 `-1` 个值）。具体的
+    `shape` 才是导出器写下的东西，需要数字的翻译器要读的是它；`shape` 为空时才退回签名。
+    """
     shape = list(tensor.shape) if tensor.shape is not None else []
-    signature = list(tensor.shapeSignature) if getattr(tensor, "shapeSignature", None) is not None else []
-    return signature or shape
+    if shape:
+        return shape
+    if getattr(tensor, "shapeSignature", None) is not None:
+        return list(tensor.shapeSignature)
+    return shape
+
+
+def tensor_name(tensor, index):
+    """A tensor's name as `str`.
+
+    A `.tflite` file stores names as **bytes**, while a blob slot's name is a string field; the
+    in-memory fixtures this module grew up on used `str`, which is why the difference only showed
+    up on the first file read from disk. Decoding here keeps every downstream use one type.
+
+    `.tflite` 文件把名字存成 **bytes**，而 blob 槽的名字是字符串字段；本模块长大的那些内存夹具用的
+    是 `str`，所以这个差别只在第一个从磁盘读出的文件上暴露。在这里解码，下游就只有一个类型。
+    """
+    name = tensor.name
+    if isinstance(name, bytes):
+        name = name.decode("utf-8", "replace")
+    return name or f"t{index}"
 
 
 def enum_name(owner, code):
@@ -217,6 +246,37 @@ def _type_problems(model, subgraph, op, label, schema):
     return problems
 
 
+def operator_codes(model, schema):
+    """The builtin name of every entry in the model's opcode table, indexed by `opcodeIndex`.
+
+    A `.tflite` file does **not** spell an operator's code on the node: the node carries an
+    `opcodeIndex` into `model.operator_codes`, and that table is where the code lives. Reading
+    `op.builtinOperator` works only on models a test built through the object API -- which lets any
+    attribute be set -- and that is exactly why this front end looked like it worked while every
+    file read from disk raised `AttributeError`. The opcode table is the only spelling a real
+    model has.
+
+    `.tflite` 文件并不把算子码写在节点上：节点带的是 `opcodeIndex`，码在 `model.operator_codes`
+    表里。读 `op.builtinOperator` 只在测试用对象 API 造出来的模型上成立——那允许任意加属性——
+    这正是前端"看起来能跑"、而每个从磁盘读出的文件都抛 `AttributeError` 的原因。真实模型只有
+    算子表这一种拼写。
+    """
+    codes = []
+    # `operatorCodes` is the object-API spelling of the flatbuffers field `operator_codes`; a
+    # dynamic `opcodes` attribute is what the in-memory fixtures used to set, and it is invisible
+    # to a model that came from a file.
+    # `operatorCodes` 是 flatbuffers 字段 `operator_codes` 的对象 API 拼写；内存夹具过去设的那个
+    # 动态 `opcodes` 属性对来自文件的模型是不存在的。
+    for entry in model.operatorCodes:
+        # `builtinCode` is the current field; `deprecatedBuiltinCode` is the int8 predecessor. Read
+        # the current one first so a model that carries both is not interpreted by the stale field.
+        # `builtinCode` 是现行字段，`deprecatedBuiltinCode` 是它的 int8 前身。先读现行的，免得
+        # 同时带两者的模型用过期字段解释。
+        code = int(getattr(entry, "builtinCode", 0) or 0)
+        codes.append(op_name(schema, code))
+    return codes
+
+
 def check(model):
     """Every reason this model cannot be translated, as `(node name, reason)` pairs.
 
@@ -224,9 +284,10 @@ def check(model):
     schema = _schema()
     problems = []
     for subgraph in model.subgraphs:
+        codes = operator_codes(model, schema)
         for index, op in enumerate(subgraph.operators):
             name = f"op{index}"
-            builtin = op_name(schema, op.builtinOperator)
+            builtin = codes[op.opcodeIndex]
             if builtin in BUILTINS or builtin in PASSTHROUGH:
                 problems.extend(_type_problems(model, subgraph, op, name, schema))
                 continue
@@ -251,6 +312,7 @@ def translate(model):
 
     schema = _schema()
     subgraph = model.subgraphs[0]
+    codes = operator_codes(model, schema)
     slots = []
     slot_of = {}
     shape_of = {}
@@ -261,10 +323,14 @@ def translate(model):
     #
     # `RESHAPE` 的输出没有自己的槽：下面每一次读取都经过这张别名表，于是点名"reshape 之后那个张量"
     # 的节点读到的是真正持有字节的那个槽。
+    def named(slot_index):
+        """The tensor name of a slot index, as `str` -- see `tensor_name`."""
+        return tensor_name(subgraph.tensors[slot_index], slot_index)
+
     aliases = {}
     for op in subgraph.operators:
-        if op_name(schema, op.builtinOperator) in PASSTHROUGH:
-            aliases[subgraph.tensors[op.outputs[0]].name] = subgraph.tensors[op.inputs[0]].name
+        if codes[op.opcodeIndex] in PASSTHROUGH:
+            aliases[named(op.outputs[0])] = named(op.inputs[0])
 
     def resolved(name):
         seen = set()
@@ -289,10 +355,10 @@ def translate(model):
     # 深度卷积的滤波器按 blob 分组卷积读的布局声明，而不是 TFLite 的（见 `depthwise_filter`）。
     # 先收集是因为槽表一次写成，槽的尺寸在声明那一刻就定死了。
     depthwise_filters = {op.inputs[1] for op in subgraph.operators
-                         if op_name(schema, op.builtinOperator) == "DEPTHWISE_CONV_2D"}
+                         if codes[op.opcodeIndex] == "DEPTHWISE_CONV_2D"}
 
     for index, tensor in enumerate(subgraph.tensors):
-        name = tensor.name or f"t{index}"
+        name = tensor_name(tensor, index)
         if name in aliases:
             # The alias target is declared where it is produced. Declaring the reshape's own name
             # too would leave a runtime slot with no writer, and both executors report such a slot
@@ -317,7 +383,7 @@ def translate(model):
 
     op_input = schema.BuiltinOperator
     for index, op in enumerate(subgraph.operators):
-        builtin = op_name(schema, op.builtinOperator)
+        builtin = codes[op.opcodeIndex]
         if builtin in PASSTHROUGH:
             # Only the element count is checked, exactly like the ONNX front end: a reshape that
             # keeps it is a statement about spelling, and the blob's slot already carries the
@@ -333,7 +399,7 @@ def translate(model):
                                   f"({math.prod(source)} -> {math.prod(target)}); only an "
                                   "element-preserving reshape is dropped")
             continue
-        out_name = subgraph.tensors[op.outputs[0]].name
+        out_name = named(op.outputs[0])
         out_dims = tensor_shape(model, subgraph.tensors[op.outputs[0]])
         if builtin in ("PAD", "PADV2"):
             # `paddings` arrives as a constant int32 tensor of `2 * rank` values, and the record
@@ -348,7 +414,7 @@ def translate(model):
                 raise Unsupported(f"op{index}: PADV2 fills {op.builtinOptions.value}; the blob's "
                                   "pad node has no value field, and folding the fill into the pad "
                                   "would change which side owns it")
-            src = resolved(subgraph.tensors[op.inputs[0]].name)
+            src = resolved(named(op.inputs[0]))
             holder = subgraph.tensors[op.inputs[1]]
             index_buffer = holder.buffer if holder.buffer is not None else 0
             table = np.frombuffer(bytes(model.buffers[index_buffer].data), dtype="<i4")
@@ -362,7 +428,7 @@ def translate(model):
                           "p": packed + (0,) * (4 - len(packed))})
             continue
         if builtin == "SOFTMAX":
-            src = resolved(subgraph.tensors[op.inputs[0]].name)
+            src = resolved(named(op.inputs[0]))
             options = op.builtinOptions
             if options is not None and abs(getattr(options, "beta", 0.0) - 1.0) > 1e-6:
                 raise Unsupported(f"op{index}: SoftmaxOptions.beta={options.beta}; the blob's "
@@ -413,7 +479,7 @@ def translate(model):
                 raise Unsupported(f"op{index}: fused activation "
                                   f"{enum_name(schema.ActivationFunctionType, fused)} has no code "
                                   "in the blob's activation table")
-            src = resolved(subgraph.tensors[op.inputs[0]].name)
+            src = resolved(named(op.inputs[0]))
             src_dims = shape_of[src]
             if len(src_dims) != 4:
                 raise Unsupported(f"op{index}: input rank {len(src_dims)}; the blob's conv reads "
@@ -462,9 +528,9 @@ def translate(model):
                 holder = model.buffers[index_buffer] if 0 <= index_buffer < len(model.buffers) else None
                 if holder is None or holder.data is None:
                     raise Unsupported(f"op{index}: a non-constant bias is not supported")
-                bias_name = resolved(bias_tensor.name)
+                bias_name = resolved(named(op.inputs[2]))
             nodes.append({"op": "conv2d", "in": conv_input, "out": out_name,
-                          "w": resolved(subgraph.tensors[op.inputs[1]].name), "b": bias_name,
+                          "w": resolved(named(op.inputs[1])), "b": bias_name,
                           "p": (kernel_h, stride_h, 0, groups), "act": activation})
             continue
         if builtin == "FULLY_CONNECTED":
@@ -492,7 +558,7 @@ def translate(model):
                 raise Unsupported(f"op{index}: fused activation "
                                   f"{enum_name(schema.ActivationFunctionType, fused)} has no code "
                                   "in the blob's activation table")
-            src = resolved(subgraph.tensors[op.inputs[0]].name)
+            src = resolved(named(op.inputs[0]))
             weight_dims = tensor_shape(model, subgraph.tensors[op.inputs[1]])
             if len(weight_dims) != 2:
                 raise Unsupported(f"op{index}: weights rank {len(weight_dims)}; [out][in] expected")
@@ -510,9 +576,9 @@ def translate(model):
                 holder = model.buffers[index_buffer] if 0 <= index_buffer < len(model.buffers) else None
                 if holder is None or holder.data is None:
                     raise Unsupported(f"op{index}: a non-constant bias is not supported")
-                bias_name = resolved(bias_tensor.name)
+                bias_name = resolved(named(op.inputs[2]))
             nodes.append({"op": "fc", "in": src, "out": out_name,
-                          "w": resolved(subgraph.tensors[op.inputs[1]].name), "b": bias_name,
+                          "w": resolved(named(op.inputs[1])), "b": bias_name,
                           "act": activation})
             continue
         # The elemental binary operators: TFLite broadcasts, the blob node does not, so the
@@ -520,15 +586,15 @@ def translate(model):
         #
         # 逐元素二元算子：TFLite 会广播，而 blob 节点不会，所以两个操作数的形状必须完全一致——与
         # ONNX 路径写下的限制相同。
-        lhs = resolved(subgraph.tensors[op.inputs[0]].name)
-        rhs = resolved(subgraph.tensors[op.inputs[1]].name)
+        lhs = resolved(named(op.inputs[0]))
+        rhs = resolved(named(op.inputs[1]))
         if shape_of[lhs] != out_dims or shape_of[rhs] != out_dims:
             raise Unsupported(f"op{index}: {builtin} with {shape_of[lhs]} and {shape_of[rhs]} "
                               f"against {out_dims} is a broadcast the executor does not perform")
         nodes.append({"op": BUILTINS[builtin], "in": lhs, "out": out_name, "w": rhs,
                       "p": (0, 0, 0, 0)})
 
-    nodes.insert(0, {"op": "input", "out": resolved(subgraph.tensors[subgraph.inputs[0]].name)})
+    nodes.insert(0, {"op": "input", "out": resolved(named(subgraph.inputs[0]))})
     return blobfmt.build(slots, nodes)
 
 
@@ -563,11 +629,16 @@ def selftest():
     options.beta = 1.0
     op.builtinOptions = options
     op.builtinOptionsType = schema.BuiltinOptions.SoftmaxOptions
-    op.builtinOperator = schema.BuiltinOperator.SOFTMAX
     subgraph.operators = [op]
     model.subgraphs = [subgraph]
     model.buffers = [schema.BufferT(), schema.BufferT(), schema.BufferT()]
-    model.opcodes = [schema.OperatorCodeT()]
+    # The code lives in the model's opcode table, exactly as it does in a file on disk -- the node
+    # only carries its index. Building the fixture the other way round (a `builtinOperator`
+    # attribute on the node) is what let this front end look correct while every real file failed.
+    # 码住在模型的算子表里，与磁盘上的文件一致——节点只带下标。反过来造夹具（在节点上挂
+    # `builtinOperator` 属性）正是让这个前端看起来对、而每个真实文件都失败的原因。
+    model.operatorCodes = [schema.OperatorCodeT()]
+    model.operatorCodes[0].builtinCode = schema.BuiltinOperator.SOFTMAX
 
     blob = translate(model)
     want = blobfmt.build(
@@ -612,7 +683,6 @@ def selftest():
     pad_op.opcodeIndex = 0
     pad_op.inputs = [0, 1]
     pad_op.outputs = [2]
-    pad_op.builtinOperator = schema.BuiltinOperator.PAD
     pad_op.builtinOptionsType = schema.BuiltinOptions.PadV2Options
     pad_options = schema.PadV2OptionsT()
     pad_options.value = 0.0
@@ -621,7 +691,8 @@ def selftest():
     pad_model.subgraphs = [pad_graph]
     pad_model.buffers = [schema.BufferT() for _ in range(4)]
     pad_model.buffers[1].data = np.array([0, 1, 2, 0, 0, 3, 0, 1], dtype="<i4").tobytes()
-    pad_model.opcodes = [schema.OperatorCodeT()]
+    pad_model.operatorCodes = [schema.OperatorCodeT()]
+    pad_model.operatorCodes[0].builtinCode = schema.BuiltinOperator.PAD
     if check(pad_model):
         raise Unsupported(f"PAD was refused: {check(pad_model)}")
     pad_counts, pad_refs, pad_ops = blobfmt.layout(translate(pad_model))
@@ -636,7 +707,7 @@ def selftest():
     # `PADV2` 在矩阵里与 `PAD` 同排声称，填充为零时就是同一个节点；非零填充按名字拒绝，因为记录
     # 没有值字段。两半都要断言——全部接受 PADV2 会在第一个用非零填充的模型上悄悄给出错答案。
     pad_op = pad_model.subgraphs[0].operators[0]
-    pad_op.builtinOperator = schema.BuiltinOperator.PADV2
+    pad_model.operatorCodes[0].builtinCode = schema.BuiltinOperator.PADV2
     if list(blobfmt.layout(translate(pad_model))[2]) != [blobfmt.OP["input"], blobfmt.OP["pad"]]:
         raise Unsupported("PADV2 with a zero fill did not translate to the same pad node")
     pad_op.builtinOptions.value = 1.0
@@ -677,12 +748,12 @@ def selftest():
         reshape.opcodeIndex = 0
         reshape.inputs = [0, 1]
         reshape.outputs = [2]
-        reshape.builtinOperator = schema.BuiltinOperator.RESHAPE
         built_graph.operators = [reshape]
         built.subgraphs = [built_graph]
         built.buffers = [schema.BufferT() for _ in range(4)]
         built.buffers[1].data = np.array(target_dims, dtype="<i4").tobytes()
-        built.opcodes = [schema.OperatorCodeT()]
+        built.operatorCodes = [schema.OperatorCodeT()]
+        built.operatorCodes[0].builtinCode = schema.BuiltinOperator.RESHAPE
         return built
 
     if check(reshape_model([1, 6])):
@@ -731,17 +802,19 @@ def selftest():
         graph.inputs = [0]
         graph.outputs = [len(specs) - 1]
         graph.operators = []
+        built.operatorCodes = []
         for builtin, ins, outs, options in ops:
             operator = schema.OperatorT()
-            operator.opcodeIndex = 0
+            operator.opcodeIndex = len(built.operatorCodes)
             operator.inputs = list(ins)
             operator.outputs = list(outs)
-            operator.builtinOperator = getattr(schema.BuiltinOperator, builtin)
             if options is not None:
                 operator.builtinOptions = options
             graph.operators.append(operator)
+            code = schema.OperatorCodeT()
+            code.builtinCode = getattr(schema.BuiltinOperator, builtin)
+            built.operatorCodes.append(code)
         built.subgraphs = [graph]
-        built.opcodes = [schema.OperatorCodeT()]
         return built
 
     # 6x6 input, 3x3 kernel, stride 2, SAME: out 3x3, total pad 1 -> top 0, bottom 1. The two halves
@@ -852,6 +925,27 @@ def selftest():
             raise Unsupported(f"a non-square kernel was refused without naming it: {exc}")
     else:
         raise Unsupported("a non-square kernel was accepted")
+
+    # A **real** `.tflite` file. Every model above was built through the object API, and that is
+    # precisely what hid the defect: on disk a node carries `opcodeIndex` into the model's opcode
+    # table, so reading `op.builtinOperator` raised `AttributeError` on every file this front end
+    # was ever pointed at. The hello-world sine model is three `FULLY_CONNECTED` nodes -- inside
+    # the subset -- so the assertion is both "check says yes" and "translate produces the nodes".
+    #
+    # **真实**的 `.tflite` 文件。上面的模型全是用对象 API 造的，而正是这一点盖住了缺陷：磁盘上节点
+    # 带的是指向模型算子表的 `opcodeIndex`，于是读 `op.builtinOperator` 在这个前端碰过的每个文件上
+    # 都抛 `AttributeError`。hello-world 的正弦模型是三个 `FULLY_CONNECTED` 节点——在子集内——所以
+    # 断言既查"check 说可以"也查"translate 产出了那些节点"。
+    sine = ROOT / "workspace/referential_repos/tflite-micro/python/tflite_micro/sine_float.tflite"
+    if not sine.is_file():
+        raise Unsupported(f"the real-model case needs {sine.relative_to(ROOT)}")
+    real = schema.ModelT.InitFromObj(schema.Model.GetRootAsModel(bytearray(sine.read_bytes()), 0))
+    refused = check(real)
+    if refused:
+        raise Unsupported(f"the sine model is inside the subset but was refused: {refused[:2]}")
+    real_ops = [entry[0] for entry in blobfmt.nodes(translate(real))]
+    if real_ops != [blobfmt.OP["input"], blobfmt.OP["fc"], blobfmt.OP["fc"], blobfmt.OP["fc"]]:
+        raise Unsupported(f"the sine model did not translate to input + three fc: {real_ops}")
     return blob
 
 
