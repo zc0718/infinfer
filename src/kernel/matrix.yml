@@ -494,11 +494,42 @@ composed:
   # 第三个布局变换。它的代价模型值得写明：切 NHWC 的通道轴时末轴仍然连续，所以整个切片是
   # 每像素一次 `copy` 而不是每元素一次；而破坏这一点的情形（末轴带步长）改走一次 gather，
   # 与 `transpose` 完全一致。
+  # Constant padding, the operator B2's census put next after the elemental set. It is composed
+  # for the same reason `slice` is: the pad amounts are per-axis, INV-3 keeps shape out of a
+  # kernel signature, and what a kernel can do is copy a run. The loop is `slice`'s in reverse --
+  # per output row, one `copy` for the part that came from the input, two fills for the rest.
+  #
+  # Only the constant mode is declared. `REFLECT`/`EDGE` are different index arithmetic, and
+  # naming them here without a body would put census cells nothing can fill.
+  #
+  # 常量填充，B2 清点里排在逐元素集之后的下一项。它做成组合算子的理由与 `slice` 相同：填充量是
+  # 逐轴的，INV-3 把形状挡在内核签名之外，而内核能做的是拷贝一段。循环是 `slice` 的反向版本——
+  # 每个输出行一次 `copy` 搬输入那部分，两段填充补其余。只声明常量模式：`REFLECT`/`EDGE` 是另外
+  # 的索引算术，在这里点名而没有实现体，只会往 census 里放填不上的格。
+  pad:
+    tflite: [PAD, PADV2]
+    onnx: [{op: Pad, where: "mode=constant only"}]
+    uses: [copy]
+    kat: GraphPad/MatchesAnIndependentReference
+    grad: no-grad
+    grad_why: >-
+      padding has no weight behind it and its gradient is the inverse crop, which is `slice` --
+      declaring a backward pass here would claim a second implementation of something the
+      forward already provides an operator for
   slice:
-    tflite: [SLICE]
+    tflite: [SLICE, STRIDED_SLICE]
     onnx: [{op: Slice}]
     uses: [copy]
     kat: k4_slice
+    # `STRIDED_SLICE` is claimed on this row rather than as a new operator because `step` is
+    # already part of the slice contract -- a strided slice is a slice whose `step` is not 1, and
+    # a second row would be two names for one body. The one thing TFLite allows and this contract
+    # does not is a **negative** step: `step` must be at least 1, so a reverse slice is refused
+    # with INFR_ERR_INVALID_ARGUMENT instead of silently returning an empty tensor.
+    #
+    # `STRIDED_SLICE` 记在这一行而不是新开算子：`step` 本来就在切片契约里——带步长的切片就是
+    # `step` 不为 1 的切片，另开一行等于一个体两个名字。TFLite 允许而本契约不允许的只有**负步长**：
+    # `step` 至少为 1，所以反向切片会返回 INFR_ERR_INVALID_ARGUMENT，而不是悄悄给一个空张量。
     # Layout is not arithmetic and none of these three carries a weight, so a model that
     # adapts has nothing to update behind it. The reverse pass has no node for them either:
     # they are executor-level calls, and a layout operator only becomes differentiable once

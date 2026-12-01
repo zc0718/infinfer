@@ -452,6 +452,11 @@ Composed operators
    * - MEAN
    * - ReduceMean
    * - graph_kat_k2_conv_micro
+   * - ``pad``
+   * - ``copy``
+   * - PAD, PADV2
+   * - Pad
+   * - GraphPad/MatchesAnIndependentReference
    * - ``resize``
    * - ``copy``
    * - RESIZE_NEAREST_NEIGHBOR
@@ -459,7 +464,7 @@ Composed operators
    * - k5_composed
    * - ``slice``
    * - ``copy``
-   * - SLICE
+   * - SLICE, STRIDED_SLICE
    * - Slice
    * - k4_slice
    * - ``softmax``
@@ -481,8 +486,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 14 · ``todo`` 4 · ``no-grad`` 21
-(28 kernels + 11 composed operators).
+**Now**: ``done`` 14 · ``todo`` 4 · ``no-grad`` 22
+(28 kernels + 12 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -632,6 +637,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - composed
    * - done
    * - ``ComposedGrad/MeanIsDifferentiableAsSumThenScale``
+   * - ``pad``
+   * - composed
+   * - no-grad
+   * - padding has no weight behind it and its gradient is the inverse crop, which is `slice` -- declaring a backward pass here would claim a second implementation of 
    * - ``resize``
    * - composed
    * - no-grad
