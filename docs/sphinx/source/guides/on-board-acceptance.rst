@@ -114,11 +114,13 @@ without a second emulator installed.
        no QEMU precursor -- no machine in the generic sweep models an M23, so
        this board is the first evidence for that profile. 32K of RAM, and the
        convolution chain is 30 KB over that
-   * - ST STM32F205 *(written here)*
+   * - ST STM32F207ZG *(written here, substitute)*
      - M3
      - ``mps2-an385``
-     - a second M3, on a flash base and a map a purchaser can check; the parity
-       chain is *not* declared here (see below)
+     - the M3 cell with a memory map that exists as an artifact. It stands in
+       for the STM32F205 the benchmark config names: same family, same profile,
+       but the F205 has no vendor linker script and its config names a family
+       rather than a suffix, so it could not carry a capacity claim at all
    * - ST STM32U575 *(written here)*
      - M33F
      - ``mps2-an505``
@@ -133,10 +135,15 @@ line each number came from.
 
 The other two still run on a declared **floor** -- the work area of the OpenOCD
 script each board names, a region OpenOCD can only use if it fits in real memory.
-For the STM32F205 that is what exists: the vendor's F2 firmware tree ships linker
-scripts for the F207ZG and F217IG but none for the F205, and the board config
-names a family rather than a suffix. For the GD32F470 no artifact was reachable
-at all (see ``workspace/datasheets/SOURCES.md``). A floor is used as a floor: the
+One board was **substituted rather than left on a floor**: the M3 row originally
+named the STM32F205, and the vendor's F2 firmware tree ships linker scripts for
+the F207ZG and F217IG but none for the F205 — nor does that config name a suffix,
+so no single map would apply. Board selection is not a fixed decision here; the
+requirement is *architecture isomorphic, representative part*, and the F207ZG
+meets it while also carrying ST's own map. The GD32F470 stays on its floor: no
+artifact was reachable at all (see ``workspace/datasheets/SOURCES.md``), and that
+gap does not block anything, because the M4 profile already has a real-map
+witness in the STM32F407. A floor is used as a floor: the
 chains that do not fit are declared in ``chains_why``, which is the same
 discipline the 32K CC2538 board established.
 

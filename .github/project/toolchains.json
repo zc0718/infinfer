@@ -227,7 +227,7 @@
     },
     {
       "id": "kat-renode-hil",
-      "command": "python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-gd32f470 renode-m23-gd32l233 renode-m3-stm32f205 renode-m33-stm32u575 --no-variants",
+      "command": "python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-gd32f470 renode-m23-gd32l233 renode-m3-stm32f207zg renode-m33-stm32u575 --no-variants",
       "profiles": [
         "cortex-m23",
         "cortex-m3",

@@ -1,0 +1,41 @@
+{
+  "id": "renode-m3-stm32f207zg",
+  "backend": "renode",
+  "arch": "arm",
+  "exit": "semihost-sys-exit",
+  "timeout_s": 180,
+  "toolchain": {
+    "triplet": "arm-none-eabi",
+    "package": "arm-toolchain/11.3.rel1",
+    "version_probe": "11.3"
+  },
+  "platform": "stm32f207zg",
+  "vendor_board": "ST STM32F207ZG (Cortex-M3)",
+  "cpu": "cortex-m3",
+  "hardware_ref": [
+    "baremetal-cortex-m3"
+  ],
+  "ld": {
+    "flash": {
+      "origin": "0x08000000",
+      "length": "1024K"
+    },
+    "ram": {
+      "origin": "0x20000000",
+      "length": "128K"
+    }
+  },
+  "notes": "A substitute for the STM32F205 the benchmark config names: same ST family, same Cortex-M3 profile, same flash base, but with a memory map that exists as an artifact (ST's own linker script for the NUCLEO-F207ZG, kept in `workspace/datasheets/`). Board selection is not a fixed decision here -- 'architecture isomorphic, representative part' is the requirement, and a part with no obtainable map cannot carry a capacity claim. The M3 cell stays covered; what changes is that the claim is now checkable.",
+  "chains": [
+    "k0",
+    "k1",
+    "k2",
+    "k2i8",
+    "k4",
+    "k5",
+    "k6",
+    "k7"
+  ],
+  "tier": null,
+  "tier_why": "Cortex-M3 is ARMv7-M *without* the DSP extension -- that is the difference between M3 and M4, and it was measured rather than assumed: with `tier: arm_m` declared on the predecessor board the parity chain exited 12, which is the code for 'the matrix claims this tier but it registered nothing'. The M4 and M33 boards pass the same chain, so the exclusion is about the core profile, not about the platform description."
+}

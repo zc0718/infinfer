@@ -254,7 +254,7 @@
         "SiFive-style virt (RISC-V 64 + V)",
         "GigaDevice GD32F470 (authored)",
         "GigaDevice GD32L233 (authored)",
-        "ST STM32F205 (authored)",
+        "ST STM32F207ZG (authored, substitute for the F205 the benchmark config names)",
         "ST STM32U575 (authored)"
       ],
       "instrument": "kat-renode",
