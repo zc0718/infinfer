@@ -266,7 +266,7 @@
       "from": "project",
       "status": "covered",
       "by": "toolchain_gate.py",
-      "what": "house vs third-party toolchains, and what CI cannot run (T1-T6)"
+      "what": "house vs third-party toolchains, the open-ecosystem admission rule, and what CI cannot run (T1-T7). T7 is the answer to a question the tree used to leave implicit: which toolchains may build this project *and why the commercial ones may not*. `open_scope` names the licence and the acquisition path of every compiler in `house` (and of clang, which compiles the C kernel layer 21/21 as of 2026-12-01); `rejected` names the closed toolchains with the cost of adopting them, and links each to the literal T1 already bans, so a rejection is enforced rather than merely stated"
     },
     {
       "id": "optional-pin",

@@ -259,6 +259,76 @@ def rule_build_shape(root):
     return problems
 
 
+def rule_engineering_scope(root, manifest):
+    """T7: admission is decided by open-ecosystem position, and the decision is data.
+
+    The tree was GCC-only as a *fact* but not as a *rule*: nothing said why a commercial
+    toolchain is out, so the next person could add an MDK project file and meet no objection.
+    T7 turns the positioning into four checks:
+
+      T7a every package that may build us appears in `open_scope` -- a compiler without a
+          written licence and acquisition path is an unexamined decision, not an open one.
+      T7b every `open_scope` entry states `licence`, `obtained_by` and `why`. "Open" that
+          cannot name its licence and how you install it is a feeling.
+      T7c every `rejected` entry states `licence`, `cost` and `why`: what adopting it would
+          take, because that is the sentence a future contributor has to delete first.
+      T7d each `rejected` entry names the literals T1 bans (`t1_names`), and those literals
+          really are in `third_party`. A rejection the scanner does not enforce is decoration.
+
+    T7 存在的理由：树里「只有 GCC」是**事实**却不是**规则**——没有任何一句解释为什么闭源工具不行，于是`"`下一个人加一份 MDK 工程文件不会撞到任何东西。四条判据把定位变成可检查的：T7a 能构建我们的包必须在 open_scope 里；T7b open 条目要写出 licence 与怎么装到手上；T7c rejected 条目要写出采用它的**代价**（那是后来者必须先删掉的那句话）；T7d 每条拒绝都要点名 T1 真正会抓的字面量——一个扫描器不执行的拒绝只是装饰。
+    """
+    problems = []
+    open_scope = (manifest.get("open_scope") or {}).get("entries") or []
+    rejected = (manifest.get("rejected") or {}).get("entries") or []
+    third_party = set(manifest.get("third_party") or [])
+
+    open_ids = set()
+    for index, entry in enumerate(open_scope):
+        if not isinstance(entry, dict):
+            problems.append(f"T7b open_scope[{index}]: expected an object")
+            continue
+        for field in ("id", "licence", "obtained_by", "why"):
+            value = entry.get(field)
+            if not isinstance(value, str) or not value.strip():
+                problems.append(
+                    f"T7b open_scope[{index}] ({entry.get('id', '?')}): missing or empty "
+                    f"'{field}' -- an open toolchain has to name its licence and how it is "
+                    f"obtained, or 'open' is a feeling")
+        if isinstance(entry.get("id"), str) and entry["id"].strip():
+            open_ids.add(entry["id"].strip())
+
+    # T7a: the packages that actually build us are the ones the scope has to account for.
+    for package in sorted(manifest.get("house") or {}):
+        name = package.split("/")[0]
+        if name not in open_ids:
+            problems.append(
+                f"T7a house[{package}]: builds this project but '{name}' is not in "
+                f"open_scope -- a compiler may only build us if its openness is written down")
+
+    for index, entry in enumerate(rejected):
+        if not isinstance(entry, dict):
+            problems.append(f"T7c rejected[{index}]: expected an object")
+            continue
+        for field in ("name", "licence", "cost", "why"):
+            value = entry.get(field)
+            if not isinstance(value, str) or not value.strip():
+                problems.append(
+                    f"T7c rejected[{index}] ({entry.get('name', '?')}): missing or empty "
+                    f"'{field}' -- a rejection without a cost is a preference")
+        literals = entry.get("t1_names")
+        if not isinstance(literals, list) or not literals:
+            problems.append(
+                f"T7d rejected[{index}] ({entry.get('name', '?')}): missing 't1_names' -- the "
+                f"literals T1 must catch, otherwise the rejection is not enforced anywhere")
+            continue
+        for literal in literals:
+            if literal not in third_party:
+                problems.append(
+                    f"T7d rejected[{index}] ({entry.get('name', '?')}): '{literal}' is not in "
+                    f"third_party -- T1 would let it back into our scripts")
+    return problems
+
+
 def check(root):
     manifest = load_manifest(root)
     return (rule_owned_surface(root, manifest)
@@ -266,7 +336,8 @@ def check(root):
             + rule_debt_is_current(root, manifest)
             + rule_boards_agree(root, manifest)
             + rule_heavy_checks(root, manifest)
-            + rule_build_shape(root))
+            + rule_build_shape(root)
+            + rule_engineering_scope(root, manifest))
 
 
 def _fixture(root, manifest, surface_file, surface_text, debt_file=None,
@@ -293,10 +364,21 @@ def selftest():
     base_manifest = {
         "house": {"arm-toolchain/11.3.rel1": {"targets": ["arm-none-eabi"]}},
         # Built from fragments so this file never contains the literal it bans.
-        "third_party": ["aarch64-linux-" + "gnu-gcc"],
+        "third_party": ["aarch64-linux-" + "gnu-gcc", "closed-cc"],
         "owned_surface": ["workspace"],
         "skip_dirs": [],
         "text_suffixes": [".py"],
+        "open_scope": {"entries": [{
+            "id": "arm-toolchain", "licence": "GPL-3.0-or-later with the GCC RLE",
+            "obtained_by": "conan cache", "why": "the fixtures' foundation",
+        }]},
+        "rejected": {"entries": [{
+            "name": "Closed Workbench",
+            "licence": "commercial",
+            "cost": "a per-seat licence",
+            "why": "closed tools cannot be the admission path of a portable library",
+            "t1_names": ["closed-cc"],
+        }]},
         "boards_dir": "workspace/boards",
         "heavy_checks": [{
             "id": "cross-build",
@@ -350,6 +432,24 @@ def selftest():
         "T6 a metadata standard the build never reads", "T6 ",
         extra={"metadata.json": '{"build_cstd": "11"}',
                "CMakeLists.txt": "set(CMAKE_POSITION_INDEPENDENT_CODE ON)\n"}))
+    cases.append(case(
+        "T7a a house package whose openness is unwritten is red", "T7a ",
+        manifest={**base_manifest, "house": {"mystery-toolchain/1.0": {"targets": ["arm-none-eabi"]}}}))
+    cases.append(case(
+        "T7b an open entry that does not say how it is obtained is red", "T7b ",
+        manifest={**base_manifest, "open_scope": {"entries": [{
+            "id": "arm-toolchain", "licence": "GPL-3.0-or-later", "obtained_by": "",
+            "why": "foundation"}]}}))
+    cases.append(case(
+        "T7c a rejection without a cost is red", "T7c ",
+        manifest={**base_manifest, "rejected": {"entries": [{
+            "name": "Closed Workbench", "licence": "commercial", "cost": "",
+            "why": "closed", "t1_names": ["closed-cc"]}]}}))
+    cases.append(case(
+        "T7d a rejection T1 cannot enforce is red", "T7d ",
+        manifest={**base_manifest, "rejected": {"entries": [{
+            "name": "Closed Workbench", "licence": "commercial", "cost": "a seat",
+            "why": "closed", "t1_names": ["never-scanned"]}]}}))
     cases.append(case(
         "a heavy check without a location is red", "T5 ",
         manifest={**base_manifest, "heavy_checks": [{
