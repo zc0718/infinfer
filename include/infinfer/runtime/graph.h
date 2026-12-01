@@ -144,8 +144,8 @@ typedef struct infr_conv2d_params {
  *            看起来合理的数字，只是整体错位。
  * @since 0.1.0
  */
-infr_status infr_conv2d_output_shape(const infr_conv2d_params* params, const infr_shape* input_shape,
-                                     infr_shape* out_shape);
+infr_status infr_conv2d_output_shape(const infr_conv2d_params *params, const infr_shape *input_shape,
+                                     infr_shape *out_shape);
 
 /**
  * @brief [en] fp32 convolution (dense or depthwise) over an NHWC tensor.
@@ -187,8 +187,8 @@ infr_status infr_conv2d_output_shape(const infr_conv2d_params* params, const inf
  *            scratch 需求取两种形状里较大的那个。该格缺席时本算子退回 `fc`。
  * @since 0.1.0
  */
-infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter, const float* bias,
-                            const infr_conv2d_params* params, infr_tensor* output, infr_workspace* workspace);
+infr_status infr_conv2d_f32(const infr_tensor *input, const infr_tensor *filter, const float *bias,
+                            const infr_conv2d_params *params, infr_tensor *output, infr_workspace *workspace);
 
 /**
  * @brief [en] int8 convolution (dense or depthwise) over an NHWC tensor, with an int32 bias and one
@@ -242,8 +242,8 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
  *            相同，而且是刻意的：那两个内核哪一档变快，本算子就随之变快，这里一行都不用改。
  * @since 0.1.0
  */
-infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, const int32_t* bias,
-                           const infr_conv2d_params* params, infr_tensor* output, infr_workspace* workspace);
+infr_status infr_conv2d_i8(const infr_tensor *input, const infr_tensor *filter, const int32_t *bias,
+                           const infr_conv2d_params *params, infr_tensor *output, infr_workspace *workspace);
 
 /**
  * @brief [en] Window geometry of a pooling operator.
@@ -301,8 +301,8 @@ typedef struct infr_pool_params {
  *         a zero stride or window, or a window larger than the padded input.
  * @since 0.1.0
  */
-infr_status infr_max_pool2d_output_shape(const infr_pool_params* params, const infr_shape* input_shape,
-                                         infr_shape* out_shape);
+infr_status infr_max_pool2d_output_shape(const infr_pool_params *params, const infr_shape *input_shape,
+                                         infr_shape *out_shape);
 
 /**
  * @brief [en] fp32 max pooling over an NHWC tensor.
@@ -333,8 +333,8 @@ infr_status infr_max_pool2d_output_shape(const infr_pool_params* params, const i
  *            完全落在填充里。
  * @since 0.1.0
  */
-infr_status infr_max_pool2d_f32(const infr_tensor* input, const infr_pool_params* params, infr_tensor* output,
-                                infr_workspace* workspace);
+infr_status infr_max_pool2d_f32(const infr_tensor *input, const infr_pool_params *params, infr_tensor *output,
+                                infr_workspace *workspace);
 
 /**
  * @brief [en] Global average pooling: mean over H and W, per channel.
@@ -361,7 +361,7 @@ infr_status infr_max_pool2d_f32(const infr_tensor* input, const infr_pool_params
  *            正是跨目标可复现的原因。
  * @since 0.1.0
  */
-infr_status infr_mean_hw_f32(const infr_tensor* input, infr_tensor* output, infr_workspace* workspace);
+infr_status infr_mean_hw_f32(const infr_tensor *input, infr_tensor *output, infr_workspace *workspace);
 
 /**
  * @brief [en] Which axis is being concatenated, and how many inputs there are.
@@ -394,8 +394,8 @@ typedef struct infr_concat_params {
  *         an out-of-range axis, or inputs that disagree off the concatenated axis.
  * @since 0.1.0
  */
-infr_status infr_concat_output_shape(const infr_tensor* const* inputs, const infr_concat_params* params,
-                                     infr_shape* out_shape);
+infr_status infr_concat_output_shape(const infr_tensor *const *inputs, const infr_concat_params *params,
+                                     infr_shape *out_shape);
 
 /**
  * @brief [en] fp32 concatenation of `params->input_count` tensors along one axis.
@@ -424,8 +424,8 @@ infr_status infr_concat_output_shape(const infr_tensor* const* inputs, const inf
  *            ——它在代码里不是特例，而是同一个循环自然给出的结果。
  * @since 0.1.0
  */
-infr_status infr_concat_f32(const infr_tensor* const* inputs, const infr_concat_params* params, infr_tensor* output,
-                            infr_workspace* workspace);
+infr_status infr_concat_f32(const infr_tensor *const *inputs, const infr_concat_params *params, infr_tensor *output,
+                            infr_workspace *workspace);
 
 /**
  * @brief [en] Which input axis becomes which output axis.
@@ -463,8 +463,8 @@ typedef struct infr_transpose_params {
  * @note [zh] 重复或越界的项被拒绝而不是夹取：夹取会产出一个"看起来合法"的错转置。
  * @since 0.1.0
  */
-infr_status infr_transpose_output_shape(const infr_shape* input_shape, const infr_transpose_params* params,
-                                        infr_shape* out_shape);
+infr_status infr_transpose_output_shape(const infr_shape *input_shape, const infr_transpose_params *params,
+                                        infr_shape *out_shape);
 
 /**
  * @brief [en] fp32 transpose: permute the axes, moving values with the `copy` kernel.
@@ -501,8 +501,8 @@ infr_status infr_transpose_output_shape(const infr_shape* input_shape, const inf
  *            `perm`，此时各轴反转，这是 ONNX 的默认行为。
  * @since 0.1.0
  */
-infr_status infr_transpose_f32(const infr_tensor* input, const infr_transpose_params* params, infr_tensor* output,
-                               infr_workspace* workspace);
+infr_status infr_transpose_f32(const infr_tensor *input, const infr_transpose_params *params, infr_tensor *output,
+                               infr_workspace *workspace);
 
 /**
  * @brief [en] Which axes to cut, and where.
@@ -556,8 +556,8 @@ typedef struct infr_slice_params {
  *            超过终点会得到长度 0 的轴，那是合法结果而不是错误。
  * @since 0.1.0
  */
-infr_status infr_slice_output_shape(const infr_shape* input_shape, const infr_slice_params* params,
-                                    infr_shape* out_shape);
+infr_status infr_slice_output_shape(const infr_shape *input_shape, const infr_slice_params *params,
+                                    infr_shape *out_shape);
 
 /**
  * @brief [en] fp32 slice: cut a strided view out of a tensor, moving values with `copy`.
@@ -592,8 +592,8 @@ infr_status infr_slice_output_shape(const infr_shape* input_shape, const infr_sl
  *            它），而默默接受会让「段是否连续」的判断因为漏掉这一种而失准。
  * @since 0.1.0
  */
-infr_status infr_slice_f32(const infr_tensor* input, const infr_slice_params* params, infr_tensor* output,
-                           infr_workspace* workspace);
+infr_status infr_slice_f32(const infr_tensor *input, const infr_slice_params *params, infr_tensor *output,
+                           infr_workspace *workspace);
 
 /**
  * @brief [en] How much constant padding to add on each axis, and what to fill it with.
@@ -643,7 +643,7 @@ typedef struct infr_pad_params {
  * @return INFR_OK；空参数或秩不匹配时返回 INFR_ERR_INVALID_ARGUMENT。
  * @since 0.1.0
  */
-infr_status infr_pad_output_shape(const infr_tensor* input, const infr_pad_params* params, infr_shape* out_shape);
+infr_status infr_pad_output_shape(const infr_tensor *input, const infr_pad_params *params, infr_shape *out_shape);
 
 /**
  * @brief [en] Copy `input` into `output` and fill the rest with `params->value`.
@@ -661,7 +661,7 @@ infr_status infr_pad_output_shape(const infr_tensor* input, const infr_pad_param
  *         INFR_ERR_INVALID_ARGUMENT；缺 `copy` 内核时返回 INFR_ERR_NOT_IMPLEMENTED。
  * @since 0.1.0
  */
-infr_status infr_pad_f32(const infr_tensor* input, const infr_pad_params* params, infr_tensor* output);
+infr_status infr_pad_f32(const infr_tensor *input, const infr_pad_params *params, infr_tensor *output);
 
 /**
  * @brief [en] How a resized axis chooses the input element it copies from.
@@ -716,8 +716,8 @@ typedef struct infr_resize_params {
  *         build does not implement.
  * @since 0.1.0
  */
-infr_status infr_resize_output_shape(const infr_shape* input_shape, const infr_resize_params* params,
-                                     infr_shape* out_shape);
+infr_status infr_resize_output_shape(const infr_shape *input_shape, const infr_resize_params *params,
+                                     infr_shape *out_shape);
 
 /**
  * @brief [en] fp32 nearest resize: the input walked in output order, one `copy` per run.
@@ -745,7 +745,7 @@ infr_status infr_resize_output_shape(const infr_shape* input_shape, const infr_r
  *            需要的是另一套内核。
  * @since 0.1.0
  */
-infr_status infr_resize_f32(const infr_tensor* input, const infr_resize_params* params, infr_tensor* output);
+infr_status infr_resize_f32(const infr_tensor *input, const infr_resize_params *params, infr_tensor *output);
 
 /**
  * @brief [en] Which axis a softmax normalises over.
@@ -782,8 +782,8 @@ typedef struct infr_softmax_params {
  *            除法得到 NaN。没有 shape 函数，因为本算子从不改变形状。
  * @since 0.1.0
  */
-infr_status infr_softmax_f32(const infr_tensor* input, const infr_softmax_params* params, infr_tensor* output,
-                             infr_workspace* workspace);
+infr_status infr_softmax_f32(const infr_tensor *input, const infr_softmax_params *params, infr_tensor *output,
+                             infr_workspace *workspace);
 
 /**
  * @brief [en] First normalised axis, and the epsilon that keeps a flat block finite.
@@ -833,8 +833,8 @@ typedef struct infr_layer_norm_params {
  *            覆盖偏差值，而两次拷贝比"只有这个算子需要临时空间"便宜。
  * @since 0.1.0
  */
-infr_status infr_layer_norm_f32(const infr_tensor* input, const infr_tensor* scale, const infr_tensor* bias,
-                                const infr_layer_norm_params* params, infr_tensor* output);
+infr_status infr_layer_norm_f32(const infr_tensor *input, const infr_tensor *scale, const infr_tensor *bias,
+                                const infr_layer_norm_params *params, infr_tensor *output);
 
 /**
  * @brief [en] The shape and the ONNX attributes one LSTM step reads.
@@ -928,10 +928,10 @@ typedef struct infr_lstm_params {
  *            `x` 不得与任一输出重叠。
  * @since 0.1.0
  */
-infr_status infr_lstm_f32(const infr_tensor* x, const infr_tensor* w, const infr_tensor* r, const infr_tensor* b,
-                          const infr_tensor* h, const infr_tensor* c, const infr_tensor* p,
-                          const infr_lstm_params* params, infr_tensor* h_out, infr_tensor* c_out,
-                          infr_workspace* workspace);
+infr_status infr_lstm_f32(const infr_tensor *x, const infr_tensor *w, const infr_tensor *r, const infr_tensor *b,
+                          const infr_tensor *h, const infr_tensor *c, const infr_tensor *p,
+                          const infr_lstm_params *params, infr_tensor *h_out, infr_tensor *c_out,
+                          infr_workspace *workspace);
 
 #ifdef __cplusplus
 }
