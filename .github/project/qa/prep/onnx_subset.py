@@ -67,6 +67,16 @@ NODE_OPS = {
 }
 # Ops that change how a tensor is spelled, never its numbers.
 PASSTHROUGH = {"Flatten", "Reshape", "Identity"}
+# Ops the translator handles in their own branch rather than through `NODE_OPS`: one becomes two
+# nodes (`LeakyRelu` -> mul + maximum) and one carries a per-axis parameter ONNX keeps as an
+# attribute (`Softmax` -> `p[0]`). They are translated all the same, so they belong in the set the
+# census reads as "the importer serves this" -- leaving them out made R13a report a served op as
+# unserved, which is the same class of mistake in the other direction.
+#
+# 翻译器用**独立分支**而不是 `NODE_OPS` 处理的算子：一个变成一个节点（`LeakyRelu` → mul + maximum），
+# 另一个的参数在 ONNX 里是属性（`Softmax` → `p[0]`）。它们同样是被翻译的，所以必须进 census 读作
+# "导入器服务这个算子"的集合——漏掉它们会让 R13a 把一个已服务的算子报成未服务，是反方向的同一类错。
+SPECIAL = {"LeakyRelu", "Softmax"}
 # ONNX op_type -> the blob activation name (a `blobfmt.ACT` key).
 ACTIVATIONS = {
     "Relu": "relu",
@@ -106,9 +116,6 @@ DEFERRED = {
     "Slice": "the runtime operator exists (`infr_slice_f32`, and `strided_slice` is the same "
              "contract with a step); opset 10+ puts starts/ends/axes/steps in initializer-fed "
              "inputs, which this importer does not fold back into per-axis records",
-    "Softmax": "the runtime operator exists (`infr_softmax_f32`); `p = (axis, 0, 0, 0)` is the "
-               "blob's form and the axis is an attribute here, so translating it is one line -- "
-               "it is deferred only because it belongs to the same import pass as the six above",
     "LayerNormalization": "the runtime operator exists (`infr_layer_norm_f32`); epsilon travels "
                           "as float bits in the blob and as an attribute here, same import pass",
     "Pad": "the runtime operator exists (`infr_pad_f32`, constant mode only); ONNX ships the pads "
@@ -224,7 +231,7 @@ def check(model):
         return problems + [("<model>", str(exc))]
     shapes = shape_constants(model)
     static = set(weights) | set(shapes)
-    known = set(NODE_OPS) | PASSTHROUGH | set(ACTIVATIONS) | {"Constant", "LeakyRelu"}
+    known = set(NODE_OPS) | PASSTHROUGH | set(ACTIVATIONS) | SPECIAL | {"Constant"}
     consumers = {}
     for node in model.graph.node:
         for name in node.input:
@@ -420,6 +427,31 @@ def translate(model):
                                       f"{after}); only shape-only reshapes are dropped")
             alias_of[node.output[0]] = src
             shape_of[node.output[0]] = list(shape_of[src])
+            continue
+
+        if kind == "Softmax":
+            # The first of the seven composed operators G-214 deferred, and the one that proves
+            # the work is a per-axis packing problem rather than a missing body: the runtime
+            # operator and both blob decoders have carried `softmax` since k5, and ONNX keeps the
+            # axis in an attribute (opset < 13) or in `axis` on the node -- the blob record wants
+            # it as `p[0]`, so this branch is the packing.
+            #
+            # G-214 推迟的七个组合算子里的第一个，也是证明"那块工作其实是逐轴参数打包、不是缺实现体"
+            # 的那一个：运行期算子与两套 blob 解码器从 k5 起就带着 `softmax`，而 ONNX 把轴放在属性
+            # 里（opset < 13）——blob 记录要的是 `p[0]`，所以这个分支就是那次打包。
+            src = edge(node.input[0])
+            src_shape = shape_of.get(src)
+            if not src_shape:
+                raise Unsupported(f"{label}: the input shape is not known")
+            axis = int(_attrs(node).get("axis").i) if "axis" in _attrs(node) else -1
+            if axis < 0:
+                axis += len(src_shape)
+            if axis < 0 or axis >= len(src_shape):
+                raise Unsupported(f"{label}: axis {axis} is outside rank {len(src_shape)}")
+            declare(node.output[0], list(src_shape), b"")
+            nodes.append({"op": "softmax", "in": src, "out": node.output[0],
+                          "p": (axis, 0, 0, 0)})
+            shape_of[node.output[0]] = list(src_shape)
             continue
 
         if kind == "LeakyRelu":

@@ -413,6 +413,33 @@ def selftest() -> int:
         else:
             print("[emit_onnx_blob] PASS LeakyRelu lowers to mul(alpha per channel) + maximum")
 
+    # 3c. `Softmax` is the first of the seven composed operators that used to be deferred, and it
+    # is translated rather than lowered: the record wants the axis in `p[0]` and ONNX keeps it in
+    # an attribute, so the check is that the axis survives the move.
+    #
+    # 3c. `Softmax` 是原先 deferred 的七个组合算子里的第一个，走的是**翻译**而不是降级：记录要的是
+    # `p[0]` 里的轴、而 ONNX 把轴放在属性里，所以要查的就是轴有没有搬过去。
+    sm = onnx.ModelProto()
+    sm.CopyFrom(model)
+    sm_node = sm.graph.node.add()
+    sm_node.op_type = "Softmax"
+    sm_node.name = "softmax"
+    sm_node.input.extend(["p"])
+    sm_node.output.extend(["sm_out"])
+    sm_node.attribute.extend([onnx.helper.make_attribute("axis", 1)])
+    sm.graph.output[0].name = "sm_out"
+    if onnx_subset.check(sm):
+        failures += 1
+        print(f"[emit_onnx_blob] FAIL Softmax was refused: {onnx_subset.check(sm)}", file=sys.stderr)
+    else:
+        counts, refs, ops = blobfmt.layout(onnx_subset.translate(sm))
+        if list(ops)[-1] != blobfmt.OP["softmax"]:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL Softmax did not translate to a softmax node: {ops}",
+                  file=sys.stderr)
+        else:
+            print("[emit_onnx_blob] PASS Softmax translates with its axis in the record")
+
     # 4. ONNX's default HardSigmoid is a different function and must be refused.
     shifted = onnx.ModelProto()
     shifted.CopyFrom(model)

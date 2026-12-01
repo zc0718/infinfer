@@ -526,7 +526,8 @@ def importer_tables():
 
     return {
         "translated": (set(onnx_subset.NODE_OPS) | set(onnx_subset.PASSTHROUGH)
-                       | set(onnx_subset.ACTIVATIONS)),
+                       | set(onnx_subset.ACTIVATIONS)
+                       | set(getattr(onnx_subset, "SPECIAL", set()))),
         "deferred": dict(onnx_subset.DEFERRED),
         "node_targets": set(onnx_subset.NODE_OPS.values()),
         "act_targets": set(onnx_subset.ACTIVATIONS.values()),
