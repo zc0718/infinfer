@@ -76,7 +76,8 @@ PASSTHROUGH = {"Flatten", "Reshape", "Identity"}
 # 翻译器用**独立分支**而不是 `NODE_OPS` 处理的算子：一个变成一个节点（`LeakyRelu` → mul + maximum），
 # 另一个的参数在 ONNX 里是属性（`Softmax` → `p[0]`）。它们同样是被翻译的，所以必须进 census 读作
 # "导入器服务这个算子"的集合——漏掉它们会让 R13a 把一个已服务的算子报成未服务，是反方向的同一类错。
-SPECIAL = {"LeakyRelu", "Softmax", "Pad", "Transpose", "Concat", "LayerNormalization"}
+SPECIAL = {"LeakyRelu", "Softmax", "Pad", "Transpose", "Concat", "LayerNormalization", "Resize",
+           "Slice"}
 # ONNX op_type -> the blob activation name (a `blobfmt.ACT` key).
 ACTIVATIONS = {
     "Relu": "relu",
@@ -93,25 +94,17 @@ ACTIVATIONS = {
 # 而沉默与“我们支持它”无法区分：`census_gate` 的 R13a 现在拒绝“既没翻译也没登记”的矩阵声称，
 # R13b 拒绝“工作已经完成却还留着”的条目。
 DEFERRED = {
-    # The composed operators the matrix claimed and this importer did not walk when R13a learned
-    # to read `composed` rows. They were one backlog entry because the missing piece was the same
-    # for all of them, and the reasoning still holds for the two that remain: they are not missing
-    # bodies -- `infr_resize_f32`, `infr_slice_f32` exist and are tested -- they are missing **the
-    # packing**, i.e. turning the parameters ONNX carries as initializer-fed inputs into what the
-    # record can hold. Five of the seven (Softmax, Pad, Transpose, Concat, LayerNormalization) have
-    # closed since; what is left is `Resize` and `Slice`.
+    # What is left is the set the project **decided not to translate**, with the reason: a bare
+    # `MatMul` would restate `Gemm`'s bias/transB rules, quantisation is the post-training step's
+    # output rather than an import, a general reduce needs an axis rule the format does not carry,
+    # and `LSTM` needs a sequence unrolled that this importer does not write. The seven composed
+    # operators that used to be deferred here (Softmax, Pad, Transpose, Concat, LayerNormalization,
+    # Resize, Slice) have all closed; they were never missing bodies, only the packing.
     #
-    # 矩阵声称、而 R13a 学会读 `composed` 行时本导入器还没走的组合算子。当初记成一条待办是因为
-    # 缺的东西对它们全都一样，而这条理由对剩下的两条仍然成立：缺的**不是实现体**——
-    # `infr_resize_f32`、`infr_slice_f32` 都在且都被测过——缺的是**打包**，即把 ONNX 用
-    # initializer 输入携带的参数变成记录装得下的东西。七个里已有五个（Softmax、Pad、Transpose、
-    # Concat、LayerNormalization）收口；剩下 `Resize` 与 `Slice`。
-    "Resize": "the runtime operator exists (`infr_resize_f32`); ONNX spells the target shape as "
-              "an *input* and the blob as an 8-bit-per-axis packing that this importer does not "
-              "build yet",
-    "Slice": "the runtime operator exists (`infr_slice_f32`, and `strided_slice` is the same "
-             "contract with a step); opset 10+ puts starts/ends/axes/steps in initializer-fed "
-             "inputs, which this importer does not fold back into per-axis records",
+    # 剩下的都是项目**裁定不翻译**的，连带理由：裸 `MatMul` 要把 `Gemm` 的 bias/transB 规则重述一遍，
+    # 量化是训练后步骤的产物而不是导入，通用归约需要格式并不携带的轴规则，`LSTM` 要解开一段序列而本
+    # 导入器不写那种循环。原先在这里的七个组合算子（Softmax、Pad、Transpose、Concat、
+    # LayerNormalization、Resize、Slice）都已收口——它们缺的从来不是实现体，只是打包。
     "MatMul": "`fc` serves it at the library level, but the importer only translates `Gemm`, "
               "which carries the bias and transB handling; a bare MatMul would need those "
               "rules restated here, and MobileNetV3 has none",
@@ -323,6 +316,29 @@ def check(model):
 def _nchw_to_nhwc(dims):
     n, c, h, w = dims
     return [n, h, w, c]
+
+
+def nchw_axis_to_nhwc(axis, rank):
+    """Where an axis of an NCHW tensor sits in the NHWC tensor the blob stores.
+
+    `np.transpose(x, (0, 2, 3, 1))` is the forward map (NHWC position `j` holds NCHW axis
+    `(0,2,3,1)[j]`), so the map needed when *reading* an ONNX axis is the inverse, `(0,3,1,2)`.
+    The two differ -- the permutation is not an involution -- and using the forward one silently
+    slices the wrong axis, which no shape check can see when two extents happen to be equal.
+
+    This is the second place that maps an ONNX axis onto the blob's layout, so it lives in one
+    function: the layer-norm branch and the slice branch both go through it.
+
+    NCHW 张量的某条轴在 blob 所存 NHWC 张量里的位置。`np.transpose(x, (0, 2, 3, 1))` 是正向映射
+    （NHWC 的第 j 位装 NCHW 的第 `(0,2,3,1)[j]` 轴），所以**读**一条 ONNX 轴时要用逆映射
+    `(0,3,1,2)`。两者不同——这个置换不是对合——用错会切错轴，而两个尺寸恰好相等时任何形状检查都
+    看不出来。这是第二处把 ONNX 轴映射到 blob 布局的代码，所以合成一个函数：层归一化分支与切片
+    分支都走它。
+    """
+    if rank != 4:
+        raise Unsupported(f"a rank-{rank} tensor has no NCHW -> NHWC axis map here; this "
+                          "importer carries every tensor at rank 4")
+    return (0, 3, 1, 2)[axis]
 
 
 def nchw_to_nhwc_payload(array):
@@ -634,16 +650,7 @@ def translate(model):
                 axis += 4
             if axis < 0 or axis >= 4:
                 raise Unsupported(f"{label}: axis {axis} is outside rank 4")
-            # NCHW axis -> the NHWC position it occupies. `np.transpose(x, (0,2,3,1))` is the
-            # forward map (NHWC position j holds NCHW axis `(0,2,3,1)[j]`), so the inverse -- which
-            # is what is needed here -- is `(0,3,1,2)`. The two differ (the map is not an
-            # involution), and using the forward one silently mislabels which axes are normalised.
-            #
-            # NCHW 轴 → 它在 NHWC 里的位置。`np.transpose(x, (0,2,3,1))` 是正向映射（NHWC 的第 j 位
-            # 装的是 NCHW 的第 `(0,2,3,1)[j]` 轴），所以这里需要的逆映射是 `(0,3,1,2)`。两者不同
-            #（这个置换不是对合），用正向那个会把"哪几条轴被归一化"标错。
-            to_nhwc = (0, 3, 1, 2)
-            normalised = sorted(to_nhwc[a] for a in range(axis, 4))
+            normalised = sorted(nchw_axis_to_nhwc(a, 4) for a in range(axis, 4))
             if normalised != list(range(4 - len(normalised), 4)):
                 raise Unsupported(
                     f"{label}: axis={axis} normalises NCHW axes {list(range(axis, 4))}, which in "
@@ -687,6 +694,204 @@ def translate(model):
                           "w": scale_name, "b": bias_name,
                           "p": (nhwc_axis, epsilon_bits, 0, 0)})
             shape_of[node.output[0]] = out_shape
+            continue
+
+        if kind == "Resize":
+            # The third of the composed operators G-214 deferred, and the one where the
+            # **attributes** decide whether the numbers are right. ONNX's defaults are
+            # `half_pixel` + `round_prefer_floor`, which pick a different source pixel than the
+            # runtime's integer `src = (dst * in) / out` -- accepting the default would be the
+            # HardSigmoid mistake again: a graph that looks right and computes other numbers. Only
+            # `asymmetric` + `floor` are translated, which is exactly what TFLite's
+            # `ResizeNearestNeighbor` computes with `half_pixel_centers = false`, so the two front
+            # ends still land on the same arithmetic.
+            #
+            # The target arrives as an *input* (`sizes` or `scales`), in NCHW order, possibly
+            # restricted to a subset of axes; the record wants four 8-bit extents in NHWC order,
+            # which is the packing `blobfmt` states next to the op code.
+            #
+            # G-214 推迟的组合算子里的第三个，也是**属性**决定数字对不对的那一个。ONNX 默认
+            # `half_pixel` + `round_prefer_floor`，取的源像素与运行期的整数 `src = (dst * in) / out`
+            # 不同——接受默认值会重演 HardSigmoid 那个错：图看起来对，算出来是别的数。只翻译
+            # `asymmetric` + `floor`，这恰好就是 TFLite 在 `half_pixel_centers = false` 时算的东西，
+            # 于是两个前端仍落在同一套算术上。
+            #
+            # 目标以**输入**（`sizes` 或 `scales`）到达，按 NCHW 顺序，可能只覆盖一部分轴；记录要
+            # 的是 NHWC 顺序的四个 8 位尺寸——即 `blobfmt` 在算子码旁写下的那个打包。
+            src = edge(node.input[0])
+            src_shape = shape_of.get(src)
+            if not src_shape:
+                raise Unsupported(f"{label}: the input shape is not known")
+            if len(src_shape) != 4:
+                raise Unsupported(f"{label}: rank {len(src_shape)}; only rank-4 resizes are "
+                                  "translated")
+            attrs = _attrs(node)
+
+            def _text(name, default):
+                return attrs[name].s.decode() if name in attrs else default
+
+            mode = _text("mode", "nearest")
+            coord = _text("coordinate_transformation_mode", "half_pixel")
+            nearest = _text("nearest_mode", "round_prefer_floor")
+            if mode != "nearest":
+                raise Unsupported(f"{label}: mode={mode}; the runtime operator implements "
+                                  "nearest only (bilinear is window arithmetic that belongs to "
+                                  "`conv2d`'s family)")
+            if coord != "asymmetric":
+                raise Unsupported(f"{label}: coordinate_transformation_mode={coord}; the runtime's "
+                                  "index rule is `src = (dst * in) / out`, which is ONNX's "
+                                  "'asymmetric' with nearest_mode='floor' -- half_pixel picks a "
+                                  "different source pixel and would compute other numbers")
+            if nearest != "floor":
+                raise Unsupported(f"{label}: nearest_mode={nearest}; only 'floor' matches "
+                                  "`src = (dst * in) / out`")
+            if "antialias" in attrs and int(attrs["antialias"].i) != 0:
+                raise Unsupported(f"{label}: antialias=1 is a different filter")
+            if _text("keep_aspect_ratio_policy", "stretch") != "stretch":
+                raise Unsupported(f"{label}: keep_aspect_ratio_policy="
+                                  f"{_text('keep_aspect_ratio_policy', 'stretch')}; the record "
+                                  "carries literal output extents")
+            nchw = [src_shape[0], src_shape[3], src_shape[1], src_shape[2]]
+            sizes = shapes.get(node.input[3]) if len(node.input) > 3 and node.input[3] else None
+            scales = weights.get(node.input[2]) if len(node.input) > 2 and node.input[2] else None
+            axes_attr = attrs.get("axes")
+            axes = [int(v) for v in axes_attr.ints] if axes_attr is not None else [0, 1, 2, 3]
+            axes = [axis + 4 if axis < 0 else axis for axis in axes]
+            if any(axis < 0 or axis >= 4 for axis in axes):
+                raise Unsupported(f"{label}: axes {axes} are outside rank 4")
+            if sizes is not None:
+                values = [int(v) for v in sizes]
+            elif scales is not None:
+                # ONNX: `output_dimension = floor(input_dimension * scale)`.
+                flat_scales = np.asarray(scales).ravel()
+                values = [int(math.floor(nchw[axis] * float(flat_scales[position])))
+                          for position, axis in enumerate(axes)]
+            else:
+                raise Unsupported(f"{label}: needs a static `sizes` or `scales` input")
+            if len(values) != len(axes):
+                raise Unsupported(f"{label}: {len(values)} size(s) for {len(axes)} axis/axes")
+            target = list(nchw)
+            for position, axis in enumerate(axes):
+                target[axis] = values[position]
+            if any(extent < 1 or extent > 255 for extent in target):
+                raise Unsupported(f"{label}: target {target} is outside 1..255, the eight bits "
+                                  "per axis the record carries")
+            nhwc = [target[0], target[2], target[3], target[1]]
+            packed = sum((nhwc[axis] & 0xFF) << (8 * axis) for axis in range(4))
+            declare(node.output[0], nhwc, b"")
+            nodes.append({"op": "resize", "in": src, "out": node.output[0],
+                          "p": (0, packed, 0, 0)})
+            shape_of[node.output[0]] = nhwc
+            continue
+
+        if kind == "Slice":
+            # The last of G-214's composed operators, and the one that is **not** a packing: the
+            # node record carries one axis (`p = (axis, start, end, step)`) while an ONNX `Slice`
+            # carries one entry per axis in four initializer-fed inputs. Rather than invent a
+            # variable-length record or squeeze a rank-4 slice into one axis, the translation
+            # **decomposes**: one node per axis, each naming exactly one axis, chained through
+            # intermediate slots. Slicing along distinct axes is independent -- step and bounds on
+            # one axis do not depend on another axis's extent -- so the chain is exact, and the
+            # element count shrinks at every step instead of the rank being silently compressed.
+            #
+            # Every number is resolved against the **known source extents** before it is packed:
+            # ONNX allows negative starts/ends (counted from the end) and any out-of-range values
+            # (clamped), while the record is `u32`. Resolving here is exact because the shapes are
+            # static, and it keeps the "no negative numbers in a `u32` field" rule the format
+            # states. A negative step is refused by name: the runtime refuses it too, and a
+            # reversal is a different index mapping, not a slice.
+            #
+            # G-214 的组合算子里的最后一个，也是**不能靠打包**解决的那一个：节点记录只带一条轴
+            #（`p = (axis, start, end, step)`），而 ONNX 的 `Slice` 用四个 initializer 输入、每条轴
+            # 一个条目。与其发明变长记录、或把秩 4 的切片挤进一条轴，翻译选择**分解**：每条轴一个
+            # 节点、每个节点只点名一条轴，用中间槽串起来。不同轴上的切片彼此独立——一条轴的步长与
+            # 边界不依赖另一条轴的长度——所以这条链是精确的，而且每一步都在缩小元素个数，而不是把
+            # 秩悄悄压掉。
+            #
+            # 每个数字在打包前都对着**已知的源尺寸**解开：ONNX 允许负的 start/end（自末尾数）与任意
+            # 越界值（夹取），而记录是 `u32`。因为形状是静态的，在这里解开是精确的，也维持了格式写明
+            # 的"`u32` 字段里不放负数"那条规矩。负步长按名字拒绝：运行期同样拒绝，而且反转是另一种
+            # 索引映射，不是切片。
+            src = edge(node.input[0])
+            src_shape = shape_of.get(src)
+            if not src_shape:
+                raise Unsupported(f"{label}: the input shape is not known")
+            rank = len(src_shape)
+            attrs = _attrs(node)
+
+            def _int_input(slot):
+                """A Slice operand the translator needs as numbers, or None when absent."""
+                if len(node.input) <= slot or not node.input[slot]:
+                    return None
+                values = shapes.get(node.input[slot])
+                if values is None:
+                    raise Unsupported(f"{label}: Slice operand {slot} must be a static integer "
+                                      "initializer; a computed slice of a static graph is not "
+                                      "translated")
+                return [int(v) for v in values]
+
+            if "starts" in attrs:
+                starts = _ints(attrs.get("starts"), [])
+                ends = _ints(attrs.get("ends"), [])
+                axes = _ints(attrs.get("axes"), list(range(len(starts))))
+                steps = [1] * len(starts)
+            else:
+                starts = _int_input(1)
+                ends = _int_input(2)
+                if starts is None or ends is None:
+                    raise Unsupported(f"{label}: Slice needs static `starts` and `ends`")
+                axes = _int_input(3)
+                axes = list(range(len(starts))) if axes is None else axes
+                steps = _int_input(4)
+                steps = [1] * len(starts) if steps is None else steps
+            if not len(starts) == len(ends) == len(axes) == len(steps):
+                raise Unsupported(f"{label}: starts/ends/axes/steps lengths disagree "
+                                  f"({len(starts)}/{len(ends)}/{len(axes)}/{len(steps)})")
+            if not starts:
+                # An empty Slice cuts nothing: it is an alias, not a node.
+                # 空的 Slice 什么都不切：它是别名，不是节点。
+                alias_of[node.output[0]] = src
+                shape_of[node.output[0]] = list(src_shape)
+                continue
+            current = src
+            current_shape = list(src_shape)
+            taken = set()
+            for position, raw_axis in enumerate(axes):
+                axis = raw_axis + rank if raw_axis < 0 else raw_axis
+                if axis < 0 or axis >= rank:
+                    raise Unsupported(f"{label}: axis {raw_axis} is outside rank {rank}")
+                # ONNX names an axis of the **NCHW** tensor; the blob slices its NHWC image.
+                # ONNX 的轴号指**NCHW** 张量，而 blob 切的是它的 NHWC 像。
+                axis = nchw_axis_to_nhwc(axis, rank)
+                if axis in taken:
+                    raise Unsupported(f"{label}: axis {axis} appears twice")
+                taken.add(axis)
+                step = steps[position]
+                if step < 1:
+                    raise Unsupported(f"{label}: step {step} on axis {axis}; the record and the "
+                                      "runtime both carry a non-negative step, and a reversal is "
+                                      "a different index mapping")
+                dim = int(src_shape[axis])
+                start = starts[position]
+                end = ends[position]
+                if start < 0:
+                    start += dim
+                if end < 0:
+                    end += dim
+                start = max(0, min(start, dim))
+                end = max(0, min(end, dim))
+                length = 0 if end <= start else (end - start + step - 1) // step
+                if length == 0:
+                    raise Unsupported(f"{label}: axis {axis} slices to nothing "
+                                      f"(start {start}, end {end}, step {step}, extent {dim})")
+                last = position == len(axes) - 1
+                out_name = node.output[0] if last else f"{node.output[0]}~s{position}"
+                current_shape[axis] = length
+                declare(out_name, list(current_shape), b"")
+                nodes.append({"op": "slice", "in": current, "out": out_name,
+                              "p": (axis, start, end, 0 if step == 1 else step)})
+                shape_of[out_name] = list(current_shape)
+                current = out_name
             continue
 
         if kind == "LeakyRelu":

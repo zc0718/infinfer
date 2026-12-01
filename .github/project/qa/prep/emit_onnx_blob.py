@@ -625,6 +625,117 @@ def selftest() -> int:
         print("[emit_onnx_blob] FAIL LayerNormalization translated axis=3, which normalises a "
               "second axis in NHWC", file=sys.stderr)
 
+    # 3h. `Resize`: the target arrives as an `sizes` initializer in NCHW order and the record wants
+    # four 8-bit extents in NHWC order, so the assertion is the **packed word**, not "it
+    # translated". The attributes matter just as much: ONNX's defaults (`half_pixel` +
+    # `round_prefer_floor`) pick a different source pixel than the runtime's integer
+    # `src = (dst * in) / out`, so a model that asks for the default must be refused by name rather
+    # than translated into a graph with other numbers.
+    #
+    # 3h. `Resize`：目标以 NCHW 顺序的 `sizes` initializer 到达，而记录要 NHWC 顺序的四个 8 位尺寸，
+    # 所以要断言的是**打包后的字**，不是"它翻译了"。属性同样重要：ONNX 默认（`half_pixel` +
+    # `round_prefer_floor`）取的源像素与运行期整数映射 `src = (dst * in) / out` 不同，所以要求默认值
+    # 的模型必须按名字拒绝，而不是翻译成一张算出别的数的图。
+    rz = onnx.ModelProto()
+    rz.CopyFrom(model)
+    rz_node = rz.graph.node.add()
+    rz_node.op_type = "Resize"
+    rz_node.name = "resize"
+    rz_node.input.extend(["p", "", "", "rz_sizes"])
+    rz_node.output.extend(["rz_out"])
+    rz_node.attribute.extend([onnx.helper.make_attribute("mode", "nearest"),
+                              onnx.helper.make_attribute("coordinate_transformation_mode",
+                                                         "asymmetric"),
+                              onnx.helper.make_attribute("nearest_mode", "floor")])
+    rz_sizes = onnx.numpy_helper.from_array(
+        np.array([1, 3, 2, 2], dtype=np.int64), "rz_sizes")
+    rz.graph.initializer.append(rz_sizes)
+    rz.graph.output[0].name = "rz_out"
+    if onnx_subset.check(rz):
+        failures += 1
+        print(f"[emit_onnx_blob] FAIL Resize was refused: {onnx_subset.check(rz)}", file=sys.stderr)
+    else:
+        _version, _node_count, _slot_count, rz_slots = blobfmt.walk_slots(onnx_subset.translate(rz))
+        op, _act, _ins, rz_outs, params = blobfmt.nodes(onnx_subset.translate(rz))[-1]
+        want_packed = 1 | (2 << 8) | (2 << 16) | (3 << 24)
+        if op != blobfmt.OP["resize"]:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL Resize did not translate to a resize node: {op}",
+                  file=sys.stderr)
+        elif params[0] != 0 or params[1] != want_packed:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL Resize packed p={params}; wanted mode 0 and the NHWC "
+                  f"extents {hex(want_packed)}", file=sys.stderr)
+        elif list(rz_slots[rz_outs[0]]["dims"]) != [1, 2, 2, 3]:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL the resize output slot is "
+                  f"{list(rz_slots[rz_outs[0]]['dims'])}, [1,2,2,3] expected", file=sys.stderr)
+        else:
+            print("[emit_onnx_blob] PASS Resize packs the NHWC extents into one word")
+    rz_default = onnx.ModelProto()
+    rz_default.CopyFrom(rz)
+    del rz_default.graph.node[-1].attribute[:]
+    try:
+        onnx_subset.translate(rz_default)
+    except onnx_subset.Unsupported as exc:
+        if "half_pixel" in str(exc):
+            print(f"[emit_onnx_blob] PASS Resize refuses ONNX's default coordinate mode: {exc}")
+        else:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL Resize refused the default mode without naming it: {exc}",
+                  file=sys.stderr)
+    else:
+        failures += 1
+        print("[emit_onnx_blob] FAIL Resize translated half_pixel, which picks other pixels",
+              file=sys.stderr)
+
+    # 3i. `Slice`: the record carries one axis, ONNX carries one entry per axis, so the translation
+    # **decomposes** into a chain of single-axis nodes rather than inventing a record or squeezing
+    # the rank. The assertion is on both nodes' packed parameters and on the intermediate slot's
+    # extents -- a chain that forgot to shrink the intermediate would still produce a valid blob.
+    #
+    # 3i. `Slice`：记录只带一条轴、ONNX 每条轴一个条目，所以翻译**分解**成一串单轴节点，而不是发明
+    # 记录或把秩挤掉。断言打在两个节点的打包参数与中间槽的尺寸上——忘了缩小中间槽的链照样能产出合法
+    # blob。
+    sl = onnx.ModelProto()
+    sl.CopyFrom(model)
+    sl_node = sl.graph.node.add()
+    sl_node.op_type = "Slice"
+    sl_node.name = "slice"
+    sl_node.input.extend(["g", "sl_starts", "sl_ends", "sl_axes", "sl_steps"])
+    sl_node.output.extend(["sl_out"])
+    for name, values in (("sl_starts", [1, 0]), ("sl_ends", [4, 2]),
+                         ("sl_axes", [2, 3]), ("sl_steps", [1, 1])):
+        sl.graph.initializer.append(
+            onnx.numpy_helper.from_array(np.array(values, dtype=np.int64), name))
+    sl.graph.output[0].name = "sl_out"
+    if onnx_subset.check(sl):
+        failures += 1
+        print(f"[emit_onnx_blob] FAIL Slice was refused: {onnx_subset.check(sl)}", file=sys.stderr)
+    else:
+        sl_blob = onnx_subset.translate(sl)
+        _version, _node_count, _slot_count, sl_slots = blobfmt.walk_slots(sl_blob)
+        sl_nodes = blobfmt.nodes(sl_blob)
+        tail = [entry for entry in sl_nodes if entry[0] == blobfmt.OP["slice"]]
+        if len(tail) != 2:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL Slice did not decompose into two single-axis nodes: "
+                  f"{[entry[0] for entry in sl_nodes]}", file=sys.stderr)
+        elif tuple(tail[0][4]) != (1, 1, 4, 0) or tuple(tail[1][4]) != (2, 0, 2, 0):
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL Slice packed {tail[0][4]} then {tail[1][4]}; wanted "
+                  "(1,1,4,0) then (2,0,2,0)", file=sys.stderr)
+        elif list(sl_slots[tail[0][3][0]]["dims"]) != [1, 3, 4, 3]:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL the intermediate slot is "
+                  f"{list(sl_slots[tail[0][3][0]]['dims'])}, [1,3,4,3] expected", file=sys.stderr)
+        elif list(sl_slots[tail[1][3][0]]["dims"]) != [1, 3, 2, 3]:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL the slice output is "
+                  f"{list(sl_slots[tail[1][3][0]]['dims'])}, [1,3,2,3] expected", file=sys.stderr)
+        else:
+            print("[emit_onnx_blob] PASS Slice decomposes into one single-axis node per axis")
+
     # 4. ONNX's default HardSigmoid is a different function and must be refused.
     shifted = onnx.ModelProto()
     shifted.CopyFrom(model)
