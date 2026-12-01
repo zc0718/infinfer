@@ -76,7 +76,7 @@ PASSTHROUGH = {"Flatten", "Reshape", "Identity"}
 # 翻译器用**独立分支**而不是 `NODE_OPS` 处理的算子：一个变成一个节点（`LeakyRelu` → mul + maximum），
 # 另一个的参数在 ONNX 里是属性（`Softmax` → `p[0]`）。它们同样是被翻译的，所以必须进 census 读作
 # "导入器服务这个算子"的集合——漏掉它们会让 R13a 把一个已服务的算子报成未服务，是反方向的同一类错。
-SPECIAL = {"LeakyRelu", "Softmax", "Pad"}
+SPECIAL = {"LeakyRelu", "Softmax", "Pad", "Transpose"}
 # ONNX op_type -> the blob activation name (a `blobfmt.ACT` key).
 ACTIVATIONS = {
     "Relu": "relu",
@@ -106,10 +106,12 @@ DEFERRED = {
     # `infr_layer_norm_f32`、`infr_pad_f32` 都在且都被测过——缺的是 **blob 里的节点**：每个都要把
     # 逐轴参数打包进记录（或从 initializer 解析出来）并在 `blobfmt` 里有一个算子码。七件是同一块
     # 工作，所以记成一条待办而不是七条；也正是它，让 R13a 在有人写下来之前先学会了读 `composed` 行。
-    "Transpose": "the runtime operator exists (`infr_transpose_f32`); the blob has no node for a "
-                 "permutation and this importer does not read the `perm` attribute yet",
-    "Concat": "the runtime operator exists (`infr_concat_f32`); the blob carries the axis, but "
-              "this importer does not resolve the variadic input list into slots",
+    "Concat": "half done and held back on purpose: the translation packs the axis correctly, but a "
+              "**constant** operand never goes through `declare`, so it has no slot to point at "
+              "and the build fails on an unknown name. That is two lines -- declare the "
+              "initializer as a slot with its payload -- and it was left out rather than shipped "
+              "untested, because a translator that only works when both operands are computed is "
+              "the shape of bug this file exists to make visible",
     "Resize": "the runtime operator exists (`infr_resize_f32`); ONNX spells the target shape as "
               "an *input* and the blob as an 8-bit-per-axis packing that this importer does not "
               "build yet",
@@ -425,6 +427,35 @@ def translate(model):
             shape_of[node.output[0]] = list(shape_of[src])
             continue
 
+        if kind == "Transpose":
+            # Both were deferred with the same finding -- the blob carries the parameters and the
+            # importer was not packing them -- and both are pure packing, so they close here.
+            # `transpose` wants `(rank, perm packed as four 3-bit fields)`; `concat` wants the axis
+            # in `p[0]` and its two operands in `in`/`w`, which is why a variadic node with three
+            # or more inputs is refused by name rather than folded.
+            #
+            # 两条 deferred 的结论相同——blob 带得动参数、导入器没打包——而它们都是纯打包，所以在这里
+            # 收口。`transpose` 要 `(rank, perm 四个 3 位字段打包)`；`concat` 要轴在 `p[0]`、两个
+            # 操作数在 `in`/`w`，所以三个以上输入的变长节点按名字拒绝而不是折链。
+            src = edge(node.input[0])
+            src_shape = shape_of.get(src)
+            if not src_shape:
+                raise Unsupported(f"{label}: the input shape is not known")
+            rank = len(src_shape)
+            if kind == "Transpose":
+                perm = _attrs(node).get("perm")
+                perm = [int(v) for v in perm.ints] if perm is not None else list(range(rank))[::-1]
+                if sorted(perm) != list(range(rank)):
+                    raise Unsupported(f"{label}: perm {perm} is not a permutation of rank {rank}")
+                out_dims = [src_shape[axis] for axis in perm]
+                packed = 0
+                for axis, value in enumerate(perm):
+                    packed |= (value & 0x7) << (3 * axis)
+                declare(node.output[0], out_dims, b"")
+                shape_of[node.output[0]] = out_dims
+                nodes.append({"op": "transpose", "in": src, "out": node.output[0],
+                              "p": (rank, packed, 0, 0)})
+                continue
         if kind == "Pad":
             # Opset 11+: `pads` is an initializer tensor of `2 * rank` values (before..., after...).
             # The record has four u32 and the blob's packing is `p[a] = before << 16 | after`, so

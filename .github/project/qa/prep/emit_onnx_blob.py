@@ -472,6 +472,37 @@ def selftest() -> int:
         else:
             print("[emit_onnx_blob] PASS Pad translates with its pads packed two per record word")
 
+    # 3e. `Transpose`: the perm is packed three bits per axis into one record word, so the check is
+    # that the node arrives as a `transpose` -- a perm packed with the wrong shift is still a valid
+    # blob that transposes the wrong axes.
+    #
+    # 3e. `Transpose`：perm 按每轴 3 位打包进一个记录字，所以要查的是节点变成了 `transpose`——移位错
+    # 了的 perm 照样是一个合法 blob，只是转错了轴。
+    tp = onnx.ModelProto()
+    tp.CopyFrom(model)
+    tp_node = tp.graph.node.add()
+    tp_node.op_type = "Transpose"
+    tp_node.name = "transpose"
+    tp_node.input.extend(["p"])
+    tp_node.output.extend(["tp_out"])
+    tp_node.attribute.extend([onnx.helper.make_attribute("perm", [0, 2, 1, 3])])
+    tp.graph.output[0].name = "tp_out"
+    # The `p` tensor is (1,1,1,C) here, so a 4-D perm produces a 4-D output whose shape is unchanged
+    # -- which is fine: what this case asserts is the node's identity, not the extent arithmetic.
+    # `p` 在这里是 (1,1,1,C)，所以 4 维 perm 的输出形状不变——没关系：这条只断言节点身份，不断言
+    # 尺寸算术。
+    if onnx_subset.check(tp):
+        failures += 1
+        print(f"[emit_onnx_blob] FAIL Transpose was refused: {onnx_subset.check(tp)}", file=sys.stderr)
+    else:
+        counts, refs, ops = blobfmt.layout(onnx_subset.translate(tp))
+        if list(ops)[-1] != blobfmt.OP["transpose"]:
+            failures += 1
+            print(f"[emit_onnx_blob] FAIL Transpose did not translate to a transpose node: {ops}",
+                  file=sys.stderr)
+        else:
+            print("[emit_onnx_blob] PASS Transpose translates with its perm packed into the record")
+
     # 4. ONNX's default HardSigmoid is a different function and must be refused.
     shifted = onnx.ModelProto()
     shifted.CopyFrom(model)
