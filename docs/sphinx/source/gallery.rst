@@ -265,7 +265,7 @@ _micro-speech-real-model
    * - gate
      - ``local-package-track``
    * - evidence
-     - commit ``PENDING``, recorded 2026-12-01 on zc Linux, GCC 13
+     - commit ``e1f8251``, recorded 2026-12-01 on zc Linux, GCC 13
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
    * - not claimed
