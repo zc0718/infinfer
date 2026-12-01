@@ -1,0 +1,43 @@
+/*
+** STM32U575 (ST, Cortex-M33) -- written here, because Renode 1.17.1 ships no
+** STM32U5 model (measured 2026-12-01: `stm32u5` matches zero files under
+** platforms/; its closest shipped M33 board is the NUCLEO-WBA52CG, a different
+** part with a different map).
+**
+** RAM 64K is the default work area of the OpenOCD scripts this board names
+** (`target/stm32u5x.cfg` -> `target/stm32x5x_common.cfg`, 0x10000 at 0x20000000):
+** a verified lower bound for the part, not the datasheet figure.
+**
+** ARMv8-M mainline with an FPU is the profile this board exists for: it is the
+** only one in the set whose core can run the reference tier built with a hardware
+** FPU, which is what makes the two build modes of the same bodies comparable on a
+** named board rather than only on a generic machine.
+**
+** STM32U575（ST，Cortex-M33）—— 自写，因为 Renode 1.17.1 没有 STM32U5 模型（2026-12-01
+** 实测：platforms/ 下 `stm32u5` 命中 0；它最近的 M33 板是 NUCLEO-WBA52CG，那是另一颗芯片、
+** 另一套映射）。
+**
+** RAM 64K 是 OpenOCD 脚本 `stm32u5x.cfg` → `stm32x5x_common.cfg` 的默认 work area
+** （0x10000 @0x20000000），是这颗芯片的**已核验下界**而不是数据手册值。
+**
+** 带 FPU 的 ARMv8-M mainline 正是这块板存在的理由：全集合里只有它的核能把参考档以
+** **硬件 FPU** 编出来跑，于是同一批体的两种编译方式可以在**一块具名板**上对照，
+** 而不只是在通用机型上。
+*/
+
+sram: Memory.MappedMemory @ sysbus 0x20000000
+    size: 0x10000
+
+flash: Memory.MappedMemory @ sysbus 0x08000000
+    size: 0x40000
+
+nvic: IRQControllers.NVIC @ sysbus 0xE000E000
+    priorityMask: 0xF0
+    systickFrequency: 160000000
+    IRQ -> cpu@0
+
+cpu: CPU.CortexM @ sysbus
+    cpuType: "cortex-m33"
+    nvic: nvic
+
+semihosting: CPU.SemihostingHandler @ cpu

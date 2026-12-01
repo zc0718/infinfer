@@ -102,6 +102,42 @@ without a second emulator installed.
      - ``rv64-virt``
      - not a purchasable board and not claimed as one: it proves the ``rvv``
        bodies execute under a second RISC-V implementation
+   * - GigaDevice GD32F470 *(written here)*
+     - M4
+     - ``mps2-an386``
+     - the board this repository's own benchmark config targets; Renode has no
+       GD32 model at all, so the description is ours and says so
+   * - GigaDevice GD32L233 *(written here)*
+     - M23
+     - none
+     - the only ARMv8-M *baseline* core in the set, and the only row here with
+       no QEMU precursor -- no machine in the generic sweep models an M23, so
+       this board is the first evidence for that profile. Its 4K budget is the
+       tightest anywhere here: four chains fit, the rest are declared
+   * - ST STM32F205 *(written here)*
+     - M3
+     - ``mps2-an385``
+     - a second M3, on a flash base and a map a purchaser can check; the parity
+       chain is *not* declared here (see below)
+   * - ST STM32U575 *(written here)*
+     - M33F
+     - ``mps2-an505``
+     - ARMv8-M mainline with an FPU and the DSP extension: the only board here
+       that can run both the intrinsics tier and the hardware-FPU build
+
+Two facts about the four written here, because they are easy to over-read. Their
+RAM is taken from the **work area** of the OpenOCD script each board names -- a
+region OpenOCD can only use if it fits in real memory, so it is a verified lower
+bound and not the datasheet figure. And *capacity beyond that floor is not
+claimed*: the boards whose chains fall short declare them (``chains_why``), which
+is the same discipline the 32K CC2538 board established. Supplying the datasheet
+figure is what moves a chain from the declared-short list to the passing list.
+
+The STM32F205 entry is also where a wrong assumption got caught: Cortex-M3 is
+ARMv7-M **without** the DSP extension -- that is the difference between M3 and M4
+-- so declaring the intrinsics tier there made the parity chain exit 12 ("the
+matrix claims this tier but nothing registered"). The claim was withdrawn with
+the measurement recorded, and the M4 and M33 boards pass the same chain.
 
 What it takes to add one
 ------------------------

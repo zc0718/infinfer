@@ -1,0 +1,41 @@
+{
+  "id": "renode-m3-stm32f205",
+  "backend": "renode",
+  "arch": "arm",
+  "exit": "semihost-sys-exit",
+  "timeout_s": 180,
+  "toolchain": {
+    "triplet": "arm-none-eabi",
+    "package": "arm-toolchain/11.3.rel1",
+    "version_probe": "11.3"
+  },
+  "platform": "stm32f205",
+  "vendor_board": "ST STM32F205 (Cortex-M3)",
+  "cpu": "cortex-m3",
+  "hardware_ref": [
+    "baremetal-cortex-m3"
+  ],
+  "ld": {
+    "flash": {
+      "origin": "0x08000000",
+      "length": "256K"
+    },
+    "ram": {
+      "origin": "0x20000000",
+      "length": "64K"
+    }
+  },
+  "notes": "The only shipped STM32F2 model is none -- Renode has no F2 platform, so this one is written against the same map the board's OpenOCD script uses. The profile matters for the tier parity chain: it compares the scalar reference against the DSP intrinsics tier on the core this part uses. RAM 64K is that script's work area, a verified lower bound.",
+  "chains": [
+    "k0",
+    "k1",
+    "k2",
+    "k2i8",
+    "k4",
+    "k5",
+    "k6",
+    "k7"
+  ],
+  "tier": null,
+  "tier_why": "Cortex-M3 is ARMv7-M *without* the DSP extension -- that is the difference between M3 and M4, and it was measured here rather than assumed: with `tier: arm_m` declared, the parity chain exited 12 on this board, which is the code the chain uses for 'the matrix claims this tier but it registered nothing'. The M4 board (GD32F470) and the M33 board (STM32U575) both pass the same chain, so the exclusion is about the core profile, not about the platform description."
+}

@@ -1,0 +1,37 @@
+{
+  "id": "renode-m23-gd32l233",
+  "backend": "renode",
+  "arch": "arm",
+  "exit": "semihost-sys-exit",
+  "timeout_s": 180,
+  "toolchain": {
+    "triplet": "arm-none-eabi",
+    "package": "arm-toolchain/11.3.rel1",
+    "version_probe": "11.3"
+  },
+  "platform": "gd32l233",
+  "vendor_board": "GigaDevice GD32L233 (Cortex-M23)",
+  "cpu": "cortex-m23",
+  "hardware_ref": [
+    "baremetal-cortex-m3"
+  ],
+  "ld": {
+    "flash": {
+      "origin": "0x08000000",
+      "length": "256K"
+    },
+    "ram": {
+      "origin": "0x20000000",
+      "length": "4K"
+    }
+  },
+  "notes": "The only ARMv8-M baseline core in the set, and the tightest budget: 4K is the work area of the OpenOCD script this board names, so it is a verified lower bound rather than a datasheet figure. Chains that cannot link in 4K are declared in `chains`, which is the same discipline the 32K CC2538 board established -- a small part is in the set to make 'fits' testable, not to make the row green.",
+  "chains": [
+    "k0",
+    "k1",
+    "k2i8",
+    "k7"
+  ],
+  "chains_why": "4K is the tightest budget in the set (again a work area, i.e. a verified lower bound), so k2, k4, k5 and k6 do not link. This is the ARMv8-M baseline cell: it says four chains fit 4 KiB of RAM on a real core profile, and it says nothing about the part's actual RAM beyond that floor.",
+  "tier": null
+}

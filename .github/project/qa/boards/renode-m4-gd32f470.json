@@ -1,0 +1,47 @@
+{
+  "id": "renode-m4-gd32f470",
+  "backend": "renode",
+  "arch": "arm",
+  "exit": "semihost-sys-exit",
+  "timeout_s": 180,
+  "toolchain": {
+    "triplet": "arm-none-eabi",
+    "package": "arm-toolchain/11.3.rel1",
+    "version_probe": "11.3"
+  },
+  "platform": "gd32f470",
+  "vendor_board": "GigaDevice GD32F470 (Cortex-M4)",
+  "cpu": "cortex-m4",
+  "hardware_ref": [
+    "baremetal-cortex-m4"
+  ],
+  "ld": {
+    "flash": {
+      "origin": "0x08000000",
+      "length": "256K"
+    },
+    "ram": {
+      "origin": "0x20000000",
+      "length": "32K"
+    }
+  },
+  "notes": "The HIL board this repository's own benchmark config targets, modelled for the first time here: Renode ships no GD32 part. Two facts carry the claim -- the flash base (0x08000000, the map the board's OpenOCD script works against) and the RAM budget (32K, that script's work area, i.e. a verified lower bound). Capacity beyond 32K is NOT claimed: no artifact on this machine states this die's real RAM (gaps G-192), and the linker script -- not the model -- is what enforces the budget the chains are built against.",
+  "chains": [
+    "k0",
+    "k1",
+    "k2i8",
+    "k4",
+    "k5",
+    "k6",
+    "k7",
+    "k3"
+  ],
+  "chains_why": "k2 does not link here: its `.bss` does not fit the 32K this model declares. That number is the OpenOCD work area of the script this board names, i.e. the largest RAM figure a local artifact will vouch for -- the part itself has more, but claiming it would mean writing a datasheet figure down as if it had been measured (gaps G-192). The ceiling is declared so the row stays green for the right reason; supply the datasheet figure and k2 joins the list.",
+  "tier": {
+    "name": "arm_m",
+    "claims": [
+      "base"
+    ],
+    "why": "Cortex-M4 with the DSP extension: the only HIL board in `benchmark/platform/` that also has a model here, so this is where the tier parity chain meets a named board"
+  }
+}

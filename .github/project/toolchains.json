@@ -226,6 +226,18 @@
       "why_not_in_ci": "same reason as kat-chains -- no cross toolchains and no Renode in the project-gates job -- and one more: this track answers a question the CI machine cannot (does the artifact boot a named vendor board), so running it there would turn an evidence instrument into a red job"
     },
     {
+      "id": "kat-renode-hil",
+      "command": "python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-gd32f470 renode-m23-gd32l233 renode-m3-stm32f205 renode-m33-stm32u575 --no-variants",
+      "profiles": [
+        "cortex-m23",
+        "cortex-m3",
+        "cortex-m4",
+        "cortex-m33"
+      ],
+      "runs_from": "preflight, or any machine with the house ARM toolchain and Renode; measured green 2026-12-01: 29 PASS, 2 named SKIP, 0 FAIL on the four boards `benchmark/platform/` names but Renode does not ship",
+      "why_not_in_ci": "same reason as kat-renode: no cross toolchain and no Renode on the gates job. It is a separate entry rather than four more boards on that command because the platform descriptions here are OURS, and mixing authored models into a row that otherwise evidences Renode's own vendor descriptions would hide which half is which"
+    },
+    {
       "id": "kat-trace",
       "command": "python3 .github/project/qa/kat/run_trace.py --float soft",
       "profiles": [

@@ -198,7 +198,7 @@ _python-adaptation-loop
 _vendor-board-boot
 ------------------
 
-**Claim.** the same KAT images that pass on the generic QEMU machines also boot and pass on five Renode vendor-board models, including a 32K M3 part that cannot even link the convolution chain
+**Claim.** the same KAT images that pass on the generic QEMU machines also boot and pass on nine Cortex-M and RISC-V board models: five descriptions Renode ships, and four written here for the boards this repository's own benchmark config names but Renode does not model -- including a 4K ARMv8-M baseline part and a 32K M4 that cannot link the convolution chain
 
 .. list-table::
    :widths: 18 82
@@ -231,7 +231,7 @@ _vendor-board-boot
    * - not claimed
      - throughput or timing of any kind. Renode is not cycle accurate; this claim is about booting a named board, not about how fast it runs (plan P4.2b, ladder L5)
    * - reproduce
-     - ``python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-stm32f407 renode-m3-cc2538 renode-m7-stm32f767 renode-m33-stm32wba52 renode-rv64-virt-v --no-variants  (needs the house toolchains and Renode: RENODE_BIN or a portable release under ~/.cache/renode -- see toolchains.json:heavy_checks)``
+     - ``python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-stm32f407 renode-m3-cc2538 renode-m7-stm32f767 renode-m33-stm32wba52 renode-rv64-virt-v --no-variants  and  python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-gd32f470 renode-m23-gd32l233 renode-m3-stm32f205 renode-m33-stm32u575 --no-variants  (needs the house toolchains and Renode; see toolchains.json:heavy_checks)``
 
 _trace-data-independence
 ------------------------

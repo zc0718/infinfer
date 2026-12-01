@@ -1,0 +1,43 @@
+/*
+** STM32F205 (ST, Cortex-M3) -- written here, because Renode 1.17.1 ships no
+** STM32F2 model (measured 2026-12-01: `stm32f2` matches zero files under
+** platforms/; the family exists only as ST's own silicon and OpenOCD's script).
+**
+** RAM 64K is the work area of the OpenOCD script this board names
+** (`target/stm32f2x.cfg`, 0x10000 at 0x20000000): a verified lower bound for the
+** part, not the datasheet figure. Flash starts at 0x08000000 for the same reason
+** the OpenOCD script does -- that is where this family boots.
+**
+** The Cortex-M3 profile is load bearing for the tier parity chain, which compares
+** the scalar reference against the DSP intrinsics tier on the very core this part
+** uses; a generic M3 machine proves the comparison, a named M3 board proves it on
+** a map somebody can buy.
+**
+** STM32F205（ST，Cortex-M3）—— 自写，因为 Renode 1.17.1 没有 STM32F2 模型（2026-12-01
+** 实测：platforms/ 下 `stm32f2` 命中 0；这一家族只存在于 ST 自己的硅和 OpenOCD 的脚本里）。
+**
+** RAM 64K 是 OpenOCD 脚本 `target/stm32f2x.cfg` 的 work area（0x10000 @0x20000000），
+** 是这颗芯片的**已核验下界**而不是数据手册值。flash 从 0x08000000 起，理由与那份脚本
+** 相同——这个家族就从这里启动。
+**
+** Cortex-M3 这个 profile 对档位 parity 链是有承重的：那条链要在这颗芯片用的同一种核上
+** 把 scalar 参考实现与 DSP intrinsics 档逐位比一遍。通用 M3 机型证明得了这个比较，
+** 具名 M3 板证明的是"在一块能买到的板的地址映射上"它同样成立。
+*/
+
+sram: Memory.MappedMemory @ sysbus 0x20000000
+    size: 0x10000
+
+flash: Memory.MappedMemory @ sysbus 0x08000000
+    size: 0x40000
+
+nvic: IRQControllers.NVIC @ sysbus 0xE000E000
+    priorityMask: 0xF0
+    systickFrequency: 120000000
+    IRQ -> cpu@0
+
+cpu: CPU.CortexM @ sysbus
+    cpuType: "cortex-m3"
+    nvic: nvic
+
+semihosting: CPU.SemihostingHandler @ cpu

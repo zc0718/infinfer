@@ -1,0 +1,47 @@
+/*
+** GD32F470 (GigaDevice, Cortex-M4) -- written here rather than borrowed,
+** because Renode 1.17.1 has no GD32 model at all (measured 2026-12-01: `gd32`
+** matches zero files under platforms/).
+**
+** What is checkable and what is a budget:
+**
+**   flash base 0x08000000, RAM base 0x20000000 -- the same map the OpenOCD
+**   target script this repository's board config names (`target/stm32f4x.cfg`)
+**   works against, which is why the bench config for this board names an STM32F4
+**   script in the first place.
+**   RAM 32K is the size of that script's *work area* (0x8000 at 0x20000000):
+**   OpenOCD can only use a work area that fits in real RAM, so 32K is a verified
+**   lower bound for this part. It is a floor, not the datasheet figure.
+**   flash 256K is a budget we declare, not a measurement -- every KAT image is
+**   far smaller, and the linker script enforces the number that matters.
+**
+** This model claims "the same image boots at the flash base of that part and
+** runs the chains the profile declares". It does not claim the part's exact
+** capacities, and it cannot: no artifact on this machine states them (see
+** gaps G-192).
+**
+** GD32F470（兆易，Cortex-M4）—— 自写而非借用：Renode 1.17.1 根本没有 GD32 模型
+** （2026-12-01 实测：platforms/ 下 `gd32` 命中 0）。可核对的部分与预算的部分分开
+** 写：flash 基址 0x08000000、RAM 基址 0x20000000 与本仓 bench 配置点名的 OpenOCD
+** 脚本（`target/stm32f4x.cfg`）一致；**RAM 32K 是该脚本的 work area 大小**
+** （0x8000 @0x20000000），OpenOCD 的 work area 必须落在真实 RAM 里，所以 32K 是
+** 这颗芯片 RAM 的**已核验下界**——是地板，不是数据手册值；flash 256K 是我们声明的
+** 预算而不是测量值，KAT 镜像远小于它，而真正起约束作用的是链接脚本。
+*/
+
+sram: Memory.MappedMemory @ sysbus 0x20000000
+    size: 0x8000
+
+flash: Memory.MappedMemory @ sysbus 0x08000000
+    size: 0x40000
+
+nvic: IRQControllers.NVIC @ sysbus 0xE000E000
+    priorityMask: 0xF0
+    systickFrequency: 168000000
+    IRQ -> cpu@0
+
+cpu: CPU.CortexM @ sysbus
+    cpuType: "cortex-m4"
+    nvic: nvic
+
+semihosting: CPU.SemihostingHandler @ cpu

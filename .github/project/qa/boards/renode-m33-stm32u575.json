@@ -1,0 +1,47 @@
+{
+  "id": "renode-m33-stm32u575",
+  "backend": "renode",
+  "arch": "arm",
+  "exit": "semihost-sys-exit",
+  "timeout_s": 180,
+  "toolchain": {
+    "triplet": "arm-none-eabi",
+    "package": "arm-toolchain/11.3.rel1",
+    "version_probe": "11.3"
+  },
+  "platform": "stm32u575",
+  "vendor_board": "ST STM32U575 (Cortex-M33)",
+  "cpu": "cortex-m33",
+  "hardware_ref": [
+    "baremetal-cortex-m33"
+  ],
+  "ld": {
+    "flash": {
+      "origin": "0x08000000",
+      "length": "256K"
+    },
+    "ram": {
+      "origin": "0x20000000",
+      "length": "64K"
+    }
+  },
+  "notes": "The only core in the set that can run the reference tier built with a hardware FPU, which is what makes the two build modes comparable on a named board. Modelled here because Renode's closest M33 board is a different part (NUCLEO-WBA52CG). RAM 64K is the default work area of the U5 OpenOCD scripts, a verified lower bound.",
+  "chains": [
+    "k0",
+    "k1",
+    "k2",
+    "k2i8",
+    "k4",
+    "k5",
+    "k6",
+    "k7",
+    "k3"
+  ],
+  "tier": {
+    "name": "arm_m",
+    "claims": [
+      "base"
+    ],
+    "why": "ARMv8-M mainline with the DSP extension and an FPU: the only board in the set that can run both the arm_m cell and the FPU build of the reference tier"
+  }
+}
