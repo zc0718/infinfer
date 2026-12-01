@@ -60,6 +60,7 @@ For detailed settings in project-level meta, conan recipe, or cmake file, see:
    Execution determinism <guides/execution-determinism>
    Which toolchains may build this <guides/toolchain-scope>
    Building without Conan <guides/building-without-conan>
+   How a tflite model maps onto these operators <guides/operator-mapping>
    Performance (measured) <performance>
    Scope and boundaries <scope>
    :numbered:
