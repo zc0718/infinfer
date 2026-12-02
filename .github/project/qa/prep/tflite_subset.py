@@ -352,7 +352,14 @@ def depthwise_filter(model, tensor, payload, kind="f32"):
 # 本导入器能写进 v3 blob 的量化算子。它**不是**"执行器能跑它们"的声称：blob 侧与执行器侧是分开的
 # 两步（gaps G-233），台账写明每一格缺的是哪一侧。`SOFTMAX` 在这里是因为真实量化模型含它，而第一步
 # 的判据是导入器的产出而不是执行。
-QUANTISED_OPS = {"CONV_2D", "DEPTHWISE_CONV_2D", "FULLY_CONNECTED", "RESHAPE", "SOFTMAX"}
+# The operators the blob has a quantised form for. `TRANSPOSE_CONV` joined when the operator gained
+# an int8 body; the two real unet decoders are int8 throughout, so leaving it out was the only thing
+# standing between them and a blob.
+#
+# blob 里有量化形式的算子。`TRANSPOSE_CONV` 在算子有了 int8 本体之后加入；两个真实 unet 解码器从头到尾
+# 都是 int8，所以此前拦住它们的只有这一条。
+QUANTISED_OPS = {"CONV_2D", "DEPTHWISE_CONV_2D", "FULLY_CONNECTED", "RESHAPE", "SOFTMAX",
+                 "TRANSPOSE_CONV"}
 
 
 def _tensor_is_constant(model, tensor):
