@@ -1,0 +1,12 @@
+{
+  "graph": "hello_world_int8",
+  "source": "workspace/referential_repos/tflite-micro/tensorflow/lite/micro/examples/hello_world/models/hello_world_int8.tflite",
+  "blob_version": 3,
+  "blob_bytes": 1188,
+  "note": "the real TFLite-Micro sine model, translated by tflite_subset and executed by the int8 reader one sample at a time; `input.i8` holds one byte per sample and `expect.i8` one output byte per sample",
+  "input_scale": 0.024480115622282028,
+  "input_zero_point": -128,
+  "output_scale": 0.008290956728160381,
+  "output_zero_point": 5,
+  "samples": 8
+}

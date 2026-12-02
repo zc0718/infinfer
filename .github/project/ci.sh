@@ -89,6 +89,11 @@ python3 .github/project/qa/prep/tflite_subset.py || status=1
 # **导入器**——把这条界线写明，才不会有依赖悄悄变成跳过。
 python3 .github/project/qa/prep/emit_k2_i8_blob.py --selftest || status=1
 python3 .github/project/qa/prep/emit_k_i8_conv_fc.py --selftest || status=1
+# This one needs the real model and the schema, so it skips with a reason on a clean runner -- the
+# same boundary as `tflite_subset` above, and the reason is printed rather than implied.
+# 这一份要真实模型与 schema，所以干净 runner 上按理由跳过——与上面的 `tflite_subset` 同一条界线，
+# 而且理由是被打印出来的，不是暗示的。
+python3 .github/project/qa/prep/emit_hello_i8_blob.py --selftest || status=1
 python3 .github/project/docs/capability_surface.py --check || status=1
 python3 .github/project/docs/gallery_surface.py --check || status=1
 python3 .github/project/docs/performance_surface.py --check || status=1

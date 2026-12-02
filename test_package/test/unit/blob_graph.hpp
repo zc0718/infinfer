@@ -1234,13 +1234,38 @@ inline void apply_quant(const I8Slot& slot, const std::vector<unsigned char>& by
     }
 }
 
-// Run a v3 blob whose only operator is input -> conv2d -> output, all int8.
+// The node's activation, in the int8 domain. `RELU` is `max(q, zero_point)` and not a clamp at
+// 0: zero is not the int8 zero, the zero point is -- `max(q, 0)` would turn every negative
+// dequantised value into `q = 0`, which is a large positive number. The other activations are
+// refused by name rather than approximated with this clamp.
+//
+// 节点的激活，在 int8 域里。`RELU` 是 `max(q, 零点)` 而不是对 0 截断：int8 的零不是 0，是零点——
+// `max(q, 0)` 会把每个负的反量化值变成 `q = 0`，那是个很大的正数。其它激活按名字拒绝，而不是拿
+// 这个截断去近似。
+inline bool apply_i8_activation(std::uint8_t act, std::int8_t* data, std::size_t count, std::int32_t zero_point,
+                                std::string* err) {
+    if (act == 0) {
+        return true;
+    }
+    if (act != INFR_ACT_RELU) {
+        *err = "int8 activation " + std::to_string(act) + " is not implemented by this reader";
+        return false;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        if (static_cast<std::int32_t>(data[i]) < zero_point) {
+            data[i] = static_cast<std::int8_t>(zero_point);
+        }
+    }
+    return true;
+}
+
+// Run a v3 blob whose nodes are `input -> conv2d/fc -> ...`, all int8.
 //
 // `out` receives the output slot's bytes; `out_bytes` must equal its element count. The arena is
 // byte-addressed because that is what an int8 slot is, and it only has to hold the output slot:
 // the weights and the bias are constants and live in the blob's own image.
 //
-// 跑一张 v3 blob，唯一算子是 input -> conv2d -> output、全 int8。`out` 收到输出槽的字节，
+// 跑一张 v3 blob，节点是 `input -> conv2d/fc -> ...`、全 int8。`out` 收到输出槽的字节，
 // `out_bytes` 必须等于它的元素数。arena 按字节寻址，因为 int8 槽就是一字节；它只需要装输出
 // 槽——权重与偏置是常量，住在 blob 自己的映像里。
 inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8_t* input, std::size_t input_len,
@@ -1356,6 +1381,16 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         // 与上面卷积用的一样，这才让“读取器按模型声明的算子分派”成为一句关于数据的话，而不是关于
         // 第二份实现的话。
         if (node->op == kOpFc) {
+            // The reference tier is registered explicitly: a reader that only ever ran convolutions
+            // never needed to, and "no tier serves this" would otherwise depend on which test ran
+            // first in the binary. Registration is idempotent, so doing it per node costs nothing.
+            //
+            // 参考档显式注册：只跑过卷积的读取器从不需要注册，否则“没有档位能服务”会取决于二进制里哪
+            // 个测试先跑。注册是幂等的，所以逐节点调用不花什么。
+            if (infr_kernel_register_scalar() != INFR_OK) {
+                *err = "the scalar tier did not register";
+                return false;
+            }
             const infr_kernel_desc* dot = infr_kernel_find_best("dot", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR);
             const infr_kernel_desc* requant = infr_kernel_find_best("requant", INFR_DTYPE_I32, INFR_QUANT_PER_TENSOR);
             if (dot == nullptr || requant == nullptr) {
@@ -1411,6 +1446,9 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
                     return false;
                 }
             }
+            if (!apply_i8_activation(node->act, static_cast<std::int8_t*>(out_data), out_c, out_slot.zero_point, err)) {
+                return false;
+            }
             continue;
         }
 
@@ -1428,6 +1466,10 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         const infr_status status = infr_conv2d_i8(&in_tensor, &w_tensor, bias.data(), &params, &out_tensor, workspace);
         if (status != INFR_OK) {
             *err = std::string("infr_conv2d_i8: ") + infr_status_str(status);
+            return false;
+        }
+        if (!apply_i8_activation(node->act, static_cast<std::int8_t*>(out_data), count[node->out_slot],
+                                 out_slot.zero_point, err)) {
             return false;
         }
     }

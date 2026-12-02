@@ -124,6 +124,53 @@ TEST(GraphBlobI8, RunsAChainOfTwoDifferentOperators) {
     EXPECT_EQ(0U, infr_workspace_used(&workspace));
 }
 
+// The real model: TFLite-Micro's `hello_world_int8`, translated by the importer and executed by
+// this reader one sample at a time. Everything above this test is a graph built here; this one is
+// a `.tflite` file nobody in this repository wrote, so it is the first place where "the int8 route
+// closes on a real model" is a fact rather than a plan.
+//
+// The inputs are eight points across the interval the model's own scale and zero point can
+// represent, and the outputs cross the output zero point -- so a chain that ignored its input
+// (eight identical bytes) or that lost the sign would fail here even if the fixture were
+// regenerated wrongly.
+//
+// 真实模型：TFLite-Micro 的 `hello_world_int8`，由导入器翻译、由这个读取器逐样本执行。上面每个测试都
+// 是这里手搭的图；这一份是**本仓没人写过**的 `.tflite` 文件，所以“int8 路线在真实模型上闭合”在这里
+// 第一次成为事实而不是计划。
+//
+// 输入是模型自己的 scale 与零点能表示的区间上的八个点，输出**穿过**输出零点——所以忽略输入（八个相同
+// 字节）或丢了符号的链即使夹具被重算错也会在这里红。
+TEST(GraphBlobI8, RunsTheRealQuantisedModelSampleBySample) {
+    const std::string dir = std::string(RESOURCES_PATH) + "/kat/hello_i8";
+    const auto blob = read_bytes(dir + "/model.blob");
+    const auto input = read_bytes(dir + "/input.i8");
+    const auto expected = read_bytes(dir + "/expect.i8");
+    ASSERT_FALSE(blob.empty());
+    ASSERT_EQ(expected.size(), input.size());
+    ASSERT_EQ(8U, expected.size());
+
+    bool saw_positive = false;
+    bool saw_negative = false;
+    for (std::size_t sample = 0; sample < input.size(); ++sample) {
+        std::int8_t got = 0;
+        std::vector<unsigned char> arena(4096U, 0);
+        alignas(8) std::uint8_t workspace_bytes[kWorkspaceBytes] = {};
+        infr_workspace workspace{};
+        ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+        std::string err;
+        ASSERT_TRUE(infrb::run_i8(blob, reinterpret_cast<const std::int8_t*>(input.data()) + sample, 1U, &got, 1U,
+                                  &arena, &workspace, &err))
+            << "sample " << sample << ": " << err;
+        EXPECT_EQ(static_cast<int>(static_cast<std::int8_t>(expected[sample])), static_cast<int>(got))
+            << "sample " << sample;
+        saw_positive = saw_positive || got > 0;
+        saw_negative = saw_negative || got < 0;
+        EXPECT_EQ(0U, infr_workspace_used(&workspace));
+    }
+    EXPECT_TRUE(saw_positive);
+    EXPECT_TRUE(saw_negative);
+}
+
 TEST(GraphBlobI8, RefusesAVersionItDoesNotRead) {
     auto blob = read_bytes(fixture_dir() + "/model.blob");
     ASSERT_GE(blob.size(), 12U);
