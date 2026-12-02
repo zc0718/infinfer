@@ -366,10 +366,25 @@ typedef enum infr_activation { /* NOLINT(performance-enum-size): these are C ABI
      */
                                INFR_ACT_SILU = 8,
                                /**
+   * @brief [en] `1 / (1 + exp(-x))`.
+   * @brief [zh] `1 / (1 + exp(-x))`。
+   * @note [en] The **kernel** `sigmoid` has existed since the LSTM work; what was missing was an
+   *            *activation code*, so a graph could say "this node's output is a sigmoid" instead of
+   *            naming a second node. A detector is the first model here that needs exactly that: its
+   *            class branch is `sigmoid(conv(x))`, and its SiLU is `x * sigmoid(x)` -- one fused
+   *            activation applied to a copy, not two nodes (gaps G-302).
+   * @note [zh] **内核** `sigmoid` 从 LSTM 那批工作起就有；缺的是一个*激活码*，让一张图能说"这个节点
+   *            的输出取 sigmoid"而不必再开一个节点。检测器是树里第一个正好需要它的模型：类分支是
+   *            `sigmoid(conv(x))`，SiLU 是 `x * sigmoid(x)`——那是对一个拷贝施加的一个融合激活，不是
+   *            两个节点（gaps G-302）。
+   * @since 0.1.0
+   */
+                               INFR_ACT_SIGMOID = 9,
+                               /**
    * @brief [en] Number of codes (not an activation).
    * @brief [zh] 码值个数（不是激活）。
    */
-                               INFR_ACT_COUNT = 9
+                               INFR_ACT_COUNT = 10
 } infr_activation;
 
 /* Install-only guard: this header is the ABI, so a C99 consumer must be able to
@@ -381,7 +396,7 @@ typedef enum infr_activation { /* NOLINT(performance-enum-size): these are C ABI
  * 它，尽管库 本身按 C11 构建。该属性由 `header_dialect_gate`
  * 守住；没有守卫，他们连 include 都过不去。 */
 #if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
-_Static_assert(INFR_ACT_COUNT == 9, "activation codes are contract; extend the enum and the switch together");
+_Static_assert(INFR_ACT_COUNT == 10, "activation codes are contract; extend the enum and the switch together");
 #endif
 
 /**

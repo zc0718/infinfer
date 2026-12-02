@@ -280,7 +280,7 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
 # 节点上的融合激活属性。`silu` 是 `sigmoid` 接 `mul` 的一个**写法**，不是第四条逻辑曲线：它在这里是
 # 因为检测器节点的激活是一个属性，而把乘积写成单独节点的图，多了一处会把操作数顺序写错的地方。
 ACT = {"none": 0, "relu": 1, "relu_n1_to_1": 2, "relu6": 3, "tanh": 4, "sign_bit": 5,
-       "hard_swish": 6, "hard_sigmoid": 7, "silu": 8}
+       "hard_swish": 6, "hard_sigmoid": 7, "silu": 8, "sigmoid": 9}
 
 
 def short_name(name: str) -> str:

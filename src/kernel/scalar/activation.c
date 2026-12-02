@@ -164,6 +164,30 @@ static void act_silu_f32(const float *in, float *out, uint32_t n) {
     }
 }
 
+/**
+ * @brief [en] `1 / (1 + expf(-x))`, the logistic curve as a *fused activation*.
+ * @brief [zh] `1 / (1 + expf(-x))`，作为*融合激活*的逻辑曲线。
+ * @note [en] The body is the same expression the `sigmoid` kernel uses, written out rather than
+ *            called: an activation body has signature `(in, out, n)` and the kernel takes
+ *            `(pointers, count, params)`, so calling it would mean fabricating three arrays per
+ *            node. Keeping the two spellings identical is what the contract test pins -- a
+ *            detector's class branch goes through this one, so a drift here would show up as a
+ *            score that is right to five digits.
+ * @note [zh] 本体与 `sigmoid` 内核是同一个表达式，写出来而不是调用：激活体的签名是 `(in, out, n)`，
+ *            内核是 `(指针数组, 个数, 参数)`，调用它就等于为每个节点伪造三个数组。两种写法一致由
+ *            contract 用例钉住——检测器的类分支走的是这里，所以这里漂移会表现成一个"前五位都对"的
+ *            分数。
+ * @note [en] In-place is trivially safe here: every element is read before it is written.
+ * @note [zh] 就地调用在这里天然安全：每个元素都是先读后写。
+ * @since 0.1.0
+ */
+static void act_sigmoid_f32(const float *in, float *out, uint32_t n) {
+    uint32_t i;
+    for (i = 0; i < n; ++i) {
+        out[i] = 1.0F / (1.0F + expf(-in[i]));
+    }
+}
+
 static const infr_act_f32_fn ACT_TABLE[INFR_ACT_COUNT] = {
     act_none_f32,         /* INFR_ACT_NONE */
     act_relu_f32,         /* INFR_ACT_RELU */
@@ -174,6 +198,7 @@ static const infr_act_f32_fn ACT_TABLE[INFR_ACT_COUNT] = {
     act_hard_swish_f32,   /* INFR_ACT_HARD_SWISH */
     act_hard_sigmoid_f32, /* INFR_ACT_HARD_SIGMOID */
     act_silu_f32,         /* INFR_ACT_SILU */
+    act_sigmoid_f32,      /* INFR_ACT_SIGMOID */
 };
 
 /* A plain compile-time assertion now: the reference bodies are C11 like every other

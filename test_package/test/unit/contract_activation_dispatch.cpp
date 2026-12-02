@@ -135,3 +135,53 @@ TEST(ContractActivation, SiluIsTheSameInPlaceAndOutOfPlace) {
             << "in place and out of place disagree at " << inputs[i];
     }
 }
+
+TEST(ContractActivation, SigmoidIsTheLogisticCurveAndAgreesWithItsKernel) {
+    /* The activation code exists because a detector's class branch is `sigmoid(conv(x))` and its SiLU
+     * is `x * sigmoid(x)` -- one fused activation on a copy, not a second node (G-302). Two claims,
+     * and the second is the reason this test sits next to `silu`:  the **kernel** `sigmoid` and this
+     * activation body must compute the same numbers, because the LSTM path calls the kernel and a
+     * detector calls the body, and a drift between them would show up as a score that is right to
+     * five digits.
+     *
+     * 这个激活码存在，是因为检测器的类分支是 `sigmoid(conv(x))`、SiLU 是 `x * sigmoid(x)`——对一个拷贝
+     * 施加的一个融合激活，而不是第二个节点（G-302）。两条陈述，而第二条正是这条用例挨着 `silu` 的原因：
+     * **内核** `sigmoid` 与这个激活体必须算出同样的数，因为 LSTM 那条路调用内核、检测器调用这里的体，
+     * 两者漂移会表现成一个"前五位都对"的分数。 */
+    const infr_act_f32_fn fn = infr_activation_f32(INFR_ACT_SIGMOID);
+    ASSERT_NE(nullptr, fn);
+    EXPECT_EQ(INFR_ACT_COUNT, 10) << "a new code without a table row must fail to build, not to dispatch";
+
+    const float inputs[6] = {0.0F, 1.0F, -1.0F, 12.5F, -12.5F, 0.048390F};
+    float body[6] = {};
+    fn(inputs, body, 6U);
+    float aliased[6] = {inputs[0], inputs[1], inputs[2], inputs[3], inputs[4], inputs[5]};
+    fn(aliased, aliased, 6U);
+
+    /* The registry has to be initialised before it can be asked -- the same omission that made NMS
+     * report `NOT_IMPLEMENTED` for an operator that was implemented (G-296). A test is a caller too.
+     *
+     * 注册表要先初始化才能问——正是这个遗漏让 NMS 对一个**确实实现了的**算子报 `NOT_IMPLEMENTED`
+     * （G-296）。用例也是调用方。 */
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const infr_kernel_desc* kernel = infr_kernel_find_best("sigmoid", INFR_DTYPE_F32, INFR_QUANT_NONE);
+    ASSERT_NE(nullptr, kernel);
+    float through_kernel[6] = {};
+    const void* kernel_in[1] = {inputs};
+    void* kernel_out[1] = {through_kernel};
+    ASSERT_EQ(INFR_OK, kernel->fn(kernel_in, kernel_out, 6U, nullptr));
+
+    for (std::size_t i = 0U; i < 6U; ++i) {
+        const double closed = 1.0 / (1.0 + std::exp(-static_cast<double>(inputs[i])));
+        EXPECT_NEAR(closed, body[i], 1e-6) << "sigmoid at " << inputs[i];
+        /* Bitwise against the kernel: same expression, same input, so any difference is a defect
+         * rather than rounding -- and `1e-6` would have hidden it.
+         *
+         * 对着内核比**位**：同样的表达式、同样的输入，于是任何差异都是缺陷而不是舍入——`1e-6` 会把它
+         * 藏起来。 */
+        EXPECT_EQ(0, std::memcmp(&through_kernel[i], &body[i], sizeof(float)))
+            << "activation body and kernel disagree at " << inputs[i];
+        EXPECT_EQ(0, std::memcmp(&through_kernel[i], &aliased[i], sizeof(float)))
+            << "an aliased call must agree bitwise at " << inputs[i];
+    }
+}

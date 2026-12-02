@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""P4.5③: a YOLO-shaped detector, exported to ONNX, so the **importer** can be measured against it.
+
+What this is and what it is not, stated first because the difference is the whole point:
+
+  * **It is a faithful detector graph**: the block vocabulary a YOLOv11 head actually needs --
+    `Conv` with stride, SiLU, a CSP-style split/concat block, `SPPF` (three chained max-pools plus a
+    concat), a nearest-neighbour upsample joined by a concat, and a `DFL` head (a 1x1 conv producing
+    `4 * reg_max` channels, a **channel-axis** softmax, a weighted sum with a fixed prior, then
+    `sigmoid` on the class branch).
+  * **It is not a trained network**: the weights come from a fixed-seed generator, exactly as the
+    MobileNetV3 case did ("权重先用 LCG 造，待 P5.3 导入器再把真权重换进同一个 blob 形状"). What P4.5③
+    has to prove here is that the vocabulary and the importer can **carry** a detector, that the
+    numbers come out the same, and that NMS picks the same boxes -- none of which depends on the
+    weights having been trained. mAP is not claimed and cannot be.
+
+  * **BatchNorm is folded away before export**, the way `ultralytics`' own `fuse()` does it. The blob
+    has no normalisation-by-statistics node and should not grow one for inference: at inference time
+    BN is an affine map, and folding it is what every deployable export already does. Doing it here
+    rather than in the importer keeps the importer honest about what the graph says.
+
+The measurement this file exists for is `onnx_subset.check()` on the exported graph: the refusal list
+is the **factual** answer to "what does a real detector still need from us", which is what the plan
+has been guessing at.
+
+**它是**一张忠实的检测器图（YOLOv11 头真正需要的块词汇：带步长的 `Conv`、SiLU、CSP 式拆分/拼接块、
+三个串联 max-pool 加拼接的 `SPPF`、最近邻上采样再拼接、以及 `DFL` 头——1x1 卷积出 `4 * reg_max`
+通道、**通道轴** softmax、按固定先验加权求和、类分支 `sigmoid`）；**它不是**一个训练好的网络，权重
+来自固定种子的生成器，与 MobileNetV3 那个案例完全一样。P4.5③ 要证明的是词汇表与导入器能**承载**
+检测器、数能对上、NMS 选出同一批框——这些都不依赖权重是否训练过；mAP 不主张，也不可能主张。
+**BatchNorm 在导出前折掉**，与 `ultralytics` 自己的 `fuse()` 一致：推理期 BN 就是一个仿射映射，
+可部署的导出都这么做；在导出端折而不是在导入器里折，是为了让导入器对"图到底说了什么"保持诚实。
+
+本文件存在的目的是对导出的图跑 `onnx_subset.check()`：那份拒绝清单才是"一个真实检测器还需要我们
+做什么"的**事实**答案，而计划此前一直在猜。
+"""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import sys
+
+import torch
+import torch.nn as nn
+
+ROOT = pathlib.Path(__file__).resolve().parents[4]
+OUT = ROOT / "test_package" / "resources" / "kat" / "detector"
+SEED = 1102
+REG_MAX = 4          # DFL bins per side; real YOLO uses 16, and 4 keeps the fixture small
+NUM_CLASSES = 3
+INPUT = 32           # a 32x32 image: two stride-2 stages leave an 8x8 grid
+
+
+class Conv(nn.Module):
+    """`Conv2d(bias=False) + BatchNorm + SiLU` -- the block every YOLO conv is.
+
+    BatchNorm is kept in the module (so the state dict looks like a trained model's) and folded away by
+    `fuse()` before export. Writing the conv without BN would have made the export trivially
+    importable and would have skipped the folding question entirely, which is the part a real model
+    forces you to answer.
+    """
+
+    def __init__(self, cin: int, cout: int, k: int = 3, s: int = 1):
+        super().__init__()
+        self.conv = nn.Conv2d(cin, cout, k, s, padding=k // 2, bias=False)
+        self.bn = nn.BatchNorm2d(cout)
+        self.act = nn.SiLU(inplace=True)
+
+    def forward(self, x):
+        return self.act(self.bn(self.conv(x)))
+
+
+class Bottleneck(nn.Module):
+    def __init__(self, channels: int):
+        super().__init__()
+        self.a = Conv(channels, channels, 3)
+        self.b = Conv(channels, channels, 3)
+
+    def forward(self, x):
+        return x + self.b(self.a(x))
+
+
+class C3k2ish(nn.Module):
+    """A CSP-style block: split the channels, run a bottleneck on one half, concat, then project.
+
+    `Split` is not a node in the blob, so this is written as two `Conv` branches on the same input
+    followed by a `Concat` -- which is what the compiler of a real export ends up with anyway, and it
+    is honest about it: the graph says two convs and a concat, so nothing has to be invented to
+    import it.
+    """
+
+    def __init__(self, cin: int, cout: int):
+        super().__init__()
+        half = cout // 2
+        self.left = Conv(cin, half, 1)
+        self.right = Bottleneck(half)
+        self.merge = Conv(cout, cout, 1)
+
+    def forward(self, x):
+        return self.merge(torch.cat([self.left(x), self.right(self.left(x))], dim=1))
+
+
+class SPPF(nn.Module):
+    """Three chained max-pools plus a concat: the spatial pyramid every YOLO has."""
+
+    def __init__(self, cin: int, cout: int):
+        super().__init__()
+        self.pool = nn.MaxPool2d(5, 1, 2)
+        self.a = Conv(cin, cin // 2, 1)
+        self.b = Conv(cin * 2, cout, 1)
+
+    def forward(self, x):
+        h = self.a(x)
+        p1 = self.pool(h)
+        p2 = self.pool(p1)
+        p3 = self.pool(p2)
+        return self.b(torch.cat([h, p1, p2, p3], dim=1))
+
+
+class DFLHead(nn.Module):
+    """The distribution-focal head: a conv to `4 * reg_max` channels, a **channel-axis** softmax, and
+    a weighted sum against the `[0, 1, ..., reg_max-1]` prior.
+
+    The prior is a constant; the softmax is over axis 1 and not the last axis, which is the detail
+    that makes this head interesting for this library: our `softmax` takes an axis, so this is
+    expressible without a transpose -- and this export is what says whether that is true or merely
+    believed.
+    """
+
+    def __init__(self, cin: int, side: int):
+        super().__init__()
+        self.side = side
+        self.reg = nn.Conv2d(cin, 4 * REG_MAX, 1)
+        self.cls = nn.Conv2d(cin, NUM_CLASSES, 1)
+        self.register_buffer("prior", torch.arange(REG_MAX, dtype=torch.float32).view(1, 1, REG_MAX, 1, 1))
+
+    def forward(self, x):
+        dist = self.reg(x)
+        n, _, h, w = dist.shape
+        # `[n, 4*reg_max, h, w] -> [n, 4, reg_max, h, w]`: the reshape is element-preserving, and the
+        # softmax is then over the `reg_max` axis, which is neither the first nor the last.
+        dist = dist.view(n, 4, REG_MAX, h, w)
+        prob = torch.softmax(dist, dim=2)
+        sides = (prob * self.prior).sum(dim=2)          # `[n, 4, h, w]`, already in grid units
+        scores = torch.sigmoid(self.cls(x))             # `[n, nc, h, w]`
+        return sides, scores
+
+
+class Detector(nn.Module):
+    """Backbone -> SPPF -> upsample+concat neck -> one DFL head.
+
+    One scale and not three: the acceptance for this case is the operator set, the numerics and the
+    NMS answer, and every extra scale multiplies the fixture's size without adding a new kind of node.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.stem = Conv(3, 8, 3, 2)          # 32 -> 16
+        self.down = Conv(8, 16, 3, 2)         # 16 -> 8
+        self.block = C3k2ish(16, 16)
+        self.sppf = SPPF(16, 16)
+        self.up = nn.Upsample(scale_factor=2, mode="nearest")
+        self.merge = Conv(16 + 8, 16, 1)
+        self.head = DFLHead(16, INPUT // 4)
+
+    def forward(self, x):
+        low = self.stem(x)                     # 16x16, 8 channels: the skip
+        feat = self.sppf(self.block(self.down(low)))
+        feat = self.merge(torch.cat([self.up(feat), low], dim=1))
+        sides, scores = self.head(feat)
+        # Flatten to the two operands NMS wants: boxes as `[n, h*w, 4]` corners and scores as
+        # `[n, h*w]`. The decode below is the same arithmetic a YOLO does -- the grid centre plus the
+        # predicted distances -- written so that the graph outputs real corner boxes.
+        n, _, h, w = sides.shape
+        grid_y, grid_x = torch.meshgrid(torch.arange(h, dtype=torch.float32),
+                                        torch.arange(w, dtype=torch.float32), indexing="ij")
+        centre_x = (grid_x + 0.5).reshape(1, 1, h, w)
+        centre_y = (grid_y + 0.5).reshape(1, 1, h, w)
+        x1 = centre_x - sides[:, 0:1]
+        y1 = centre_y - sides[:, 1:2]
+        x2 = centre_x + sides[:, 2:3]
+        y2 = centre_y + sides[:, 3:4]
+        boxes = torch.cat([y1, x1, y2, x2], dim=1).permute(0, 2, 3, 1).reshape(n, h * w, 4)
+        flat_scores = scores.max(dim=1).values.reshape(n, h * w)
+        return boxes, flat_scores
+
+
+def fuse(module: nn.Module) -> None:
+    """Fold every `Conv` block's BN into its conv, in place.
+
+    `y = bn(conv(x))` with `bn` an affine map is `y = scale * conv(x) + shift`, so the conv's weights
+    and its (absent) bias absorb both. Numerically this is exact up to the order of operations, which
+    is why the comparison tolerance is not relaxed for it.
+    """
+    for name, child in module.named_children():
+        fuse(child)
+        if isinstance(child, Conv):
+            scale = child.bn.weight / torch.sqrt(child.bn.running_var + child.bn.eps)
+            shift = child.bn.bias - child.bn.running_mean * scale
+            child.conv.weight.data = child.conv.weight.data * scale.view(-1, 1, 1, 1)
+            child.conv.bias = nn.Parameter(shift.data.clone())
+            child.bn = nn.Identity()
+
+
+def build() -> Detector:
+    torch.manual_seed(SEED)
+    model = Detector().eval()
+    fuse(model)
+    return model
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Export the detector case to ONNX.")
+    parser.add_argument("--check", action="store_true",
+                        help="compare against the committed file instead of writing it")
+    args = parser.parse_args()
+
+    model = build()
+    sample = torch.zeros(1, 3, INPUT, INPUT)
+    with torch.no_grad():
+        boxes, scores = model(sample)
+    OUT.mkdir(parents=True, exist_ok=True)
+    onnx_path = OUT / "detector.onnx"
+    torch.onnx.export(model, sample, onnx_path, input_names=["image"],
+                      output_names=["boxes", "scores"], opset_version=17, do_constant_folding=True)
+    # Raw fp32 and **not** a `torch.save` pickle: every other fixture in this tree is bytes with a
+    # declared shape, a pickle is a `pickle.load` away from running code, and a `.pt` would also
+    # make the reader need torch to check a number torch produced once.
+    #
+    # 裸 fp32 而**不是** `torch.save` 的 pickle：本树其它夹具都是"字节 + 声明的形状"，而 pickle 距离
+    # "执行代码"只差一次 `pickle.load`；`.pt` 还会让读取方为了核对一个 torch 曾经算过的数而需要 torch。
+    boxes.detach().numpy().astype("<f4").tofile(OUT / "boxes.f32")
+    scores.detach().numpy().astype("<f4").tofile(OUT / "scores.f32")
+
+    import onnx
+
+    graph = onnx.load(str(onnx_path))
+    kinds = sorted({node.op_type for node in graph.graph.node})
+    print(f"detector: {onnx_path.stat().st_size} B, {len(graph.graph.node)} nodes, ops = {kinds}")
+    print(f"detector: boxes {tuple(boxes.shape)}, scores {tuple(scores.shape)}, "
+          f"scores in [{scores.min():.4f}, {scores.max():.4f}]")
+
+    # The measurement this whole file is for.
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import onnx_subset
+
+    problems = onnx_subset.check(graph)
+    if problems:
+        print(f"detector: the importer refuses {len(problems)} thing(s):")
+        for name, reason in problems:
+            print(f"  - {name}: {reason}")
+    else:
+        print("detector: the importer accepts the whole graph")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
