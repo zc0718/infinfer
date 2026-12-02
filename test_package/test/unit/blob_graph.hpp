@@ -90,6 +90,11 @@ constexpr std::uint8_t kOpLayerNorm = 12;
 // The first operator that needs the variadic record: ONNX `LSTM` at `seq_length == 1`.
 // 第一个需要变长记录的算子：ONNX 的 `LSTM` 在 `seq_length == 1`。
 constexpr std::uint8_t kOpLstm = 13;
+// The fused LSTM: fifteen operands, one output. It shares nothing with `kOpLstm` but the
+// arithmetic, and that arithmetic lives in the L2 operators, not here.
+// fused LSTM：十五个操作数、一个输出。它与 `kOpLstm` 只共享算术，而那份算术住在 L2 算子里，不在
+// 这里。
+constexpr std::uint8_t kOpLstmFused = 19;
 /* B1: the four elemental operators, appended for the same reason the blob format appended them --
  * a code is a decoder contract, so nothing above this line moves.
  *
@@ -115,15 +120,18 @@ struct Slot {
     std::size_t arena = 0;   // float offset into the caller's arena
 };
 
-// v4's node record, and the shape every version is translated into: `in_count` inputs followed by
-// `out_count` outputs, ten references in all. `parse()` turns the v2/v3 record into this on the way
-// in, so the thirteen operator arms below have exactly one shape to handle -- the same rule the C
-// executor follows.
+// v4's node record, widened by v5, and the shape every version is translated into: `in_count`
+// inputs followed by `out_count` outputs. `parse()` turns the v2/v3 record into this on the way in,
+// so the operator arms below have exactly one shape to handle -- the same rule the C executor
+// follows. The array is sixteen because the fused LSTM reads fifteen operands (gaps G-245); a v4
+// record only carries ten, and `parse()` pads the rest.
 //
-// v4 的节点记录，也是所有版本被翻译成的形状：`in_count` 个输入后接 `out_count` 个输出，一共十个
-// 引用。`parse()` 把 v2/v3 记录转成它，于是下面十三个算子分支只需要处理一种形状——与 C 执行器
-// 遵循同一条规则。
-constexpr std::uint32_t kRefMax = 10;
+// v4 的节点记录（v5 又把它加宽），也是所有版本被翻译成的形状：`in_count` 个输入后接 `out_count` 个
+// 输出。`parse()` 把 v2/v3 记录转成它，于是下面每个算子分支只需要处理一种形状——与 C 执行器同一
+// 条规则。数组取十六，因为 fused LSTM 读十五个操作数（gaps G-245）；v4 记录只带十个，其余由
+// `parse()` 补齐。
+constexpr std::uint32_t kRefMax = 16;
+constexpr std::uint32_t kRefMaxV4 = 10;
 constexpr std::uint32_t kMaxOutputs = 4;
 
 struct Node {
@@ -131,7 +139,7 @@ struct Node {
     std::uint8_t act = 0;
     std::uint8_t in_count = 0;
     std::uint8_t out_count = 0;
-    std::uint32_t refs[kRefMax] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    std::uint32_t refs[kRefMax] = {};
     std::uint32_t p[4] = {0, 0, 0, 0};
 };
 
@@ -266,13 +274,14 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
         return false;
     }
     out->version = detail::read_u32(bytes.data() + 8);
-    if (out->version != 2 && out->version != 4) {
+    if (out->version != 2 && out->version != 4 && out->version != 5) {
         *err = "unsupported blob version " + std::to_string(out->version) +
-               " (this reader is v2 or v4; v3 is the int8 path with its own reader)";
+               " (this reader is v2, v4 or v5; v3 is the int8 path with its own reader)";
         return false;
     }
-    const bool variadic = out->version == 4;
-    const std::size_t node_stride = variadic ? 60U : 36U;
+    const bool variadic = out->version >= 4;
+    const std::uint32_t limit = out->version >= 5 ? kRefMax : kRefMaxV4;
+    const std::size_t node_stride = out->version >= 5 ? 84U : (variadic ? 60U : 36U);
     const std::size_t slot_stride = variadic ? 60U : 44U;
     const std::uint32_t node_count = detail::read_u32(bytes.data() + 12);
     const std::uint32_t slot_count = detail::read_u32(bytes.data() + 16);
@@ -296,8 +305,12 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
         if (variadic) {
             node.in_count = p[2];
             node.out_count = p[3];
-            if (node.in_count == 0 || node.out_count == 0 ||
-                static_cast<std::uint32_t>(node.in_count) + node.out_count > kRefMax) {
+            // `input` is the one operand-less node: it names the slot the graph starts from. Every
+            // other operator needs at least one operand.
+            // `input` 是唯一没有操作数的节点：它点名图从哪个槽开始。其余算子至少要有一个操作数。
+            const bool operand_less_input = node.op == kOpInput && node.in_count == 0;
+            if ((!operand_less_input && node.in_count == 0) || node.out_count == 0 ||
+                static_cast<std::uint32_t>(node.in_count) + node.out_count > limit) {
                 *err = "node " + std::to_string(i) + " declares " + std::to_string(node.in_count) + " in / " +
                        std::to_string(node.out_count) + " out";
                 return false;
@@ -306,17 +319,20 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
                 *err = "node " + std::to_string(i) + " has more outputs than a view can carry";
                 return false;
             }
-            for (std::uint32_t k = 0; k < kRefMax; ++k) {
+            for (std::uint32_t k = 0; k < limit; ++k) {
                 node.refs[k] = detail::read_u32(p + 4 + (4U * k));
             }
-            for (std::uint32_t k = static_cast<std::uint32_t>(node.in_count) + node.out_count; k < kRefMax; ++k) {
+            for (std::uint32_t k = limit; k < kRefMax; ++k) {
+                node.refs[k] = kNoSlot;
+            }
+            for (std::uint32_t k = static_cast<std::uint32_t>(node.in_count) + node.out_count; k < limit; ++k) {
                 if (node.refs[k] != kNoSlot) {
                     *err = "node " + std::to_string(i) + " has a reference past its counts";
                     return false;
                 }
             }
             for (std::uint32_t k = 0; k < 4; ++k) {
-                node.p[k] = detail::read_u32(p + 4 + (4U * kRefMax) + (4U * k));
+                node.p[k] = detail::read_u32(p + 4 + (4U * limit) + (4U * k));
             }
             offset += node_stride;
             continue;
@@ -1028,6 +1044,49 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             params.clip = clip;
             status = infr_lstm_f32(&x_t, &w_t, &r_t, optional_b, &h_t, &c_t, optional_p, &params, &h_next, &c_next,
                                    workspace);
+        } else if (node.op == kOpLstmFused) {
+            // The operator's own input order, position for position: activation, four input
+            // matrices (`i, f, c, o`), four recurrent matrices, four biases, two states, and then
+            // the single output. The arm binds them by position rather than by name because the
+            // blob has no names -- and because a permuted gate would run happily.
+            //
+            // 该算子自己的输入顺序，逐位置：激活、四个输入矩阵（`i, f, c, o`）、四个循环矩阵、四个
+            // 偏置、两个状态，然后那一个输出。本分支按位置而不是名字绑定，因为 blob 里没有名字——
+            // 也因为门序错了照样能跑。
+            infr_lstm_fused_params params{};
+            infr_lstm_fused_weights weights{};
+            infr_tensor slots_t[15];
+            infr_tensor out_t;
+            if (node.in_count != 15 || node.out_count != 1) {
+                *err = where + ": a fused LSTM node takes 15 inputs and exactly 1 output";
+                return false;
+            }
+            for (std::uint8_t k = 0; k < 15; ++k) {
+                if (!detail::bind(blob, arena, node.refs[k], &slots_t[k], err)) {
+                    *err = where + ": " + *err;
+                    return false;
+                }
+            }
+            if (!detail::bind(blob, arena, node.refs[15], &out_t, err)) {
+                *err = where + ": " + *err;
+                return false;
+            }
+            weights.input_to_input = &slots_t[1];
+            weights.input_to_forget = &slots_t[2];
+            weights.input_to_cell = &slots_t[3];
+            weights.input_to_output = &slots_t[4];
+            weights.recurrent_to_input = &slots_t[5];
+            weights.recurrent_to_forget = &slots_t[6];
+            weights.recurrent_to_cell = &slots_t[7];
+            weights.recurrent_to_output = &slots_t[8];
+            weights.input_gate_bias = &slots_t[9];
+            weights.forget_gate_bias = &slots_t[10];
+            weights.cell_gate_bias = &slots_t[11];
+            weights.output_gate_bias = &slots_t[12];
+            params.timesteps = node.p[0];
+            params.input_size = node.p[1];
+            params.hidden_size = node.p[2];
+            status = infr_lstm_fused_f32(&slots_t[0], &slots_t[13], &slots_t[14], &weights, &params, &out_t, workspace);
         } else {
             *err = where + ": unknown op " + std::to_string(node.op);
             return false;

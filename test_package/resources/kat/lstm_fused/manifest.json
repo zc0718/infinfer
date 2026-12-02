@@ -1,0 +1,9 @@
+{
+  "graph": "lstm_fused",
+  "blob_version": 5,
+  "blob_bytes": 1328,
+  "timesteps": 3,
+  "input_size": 2,
+  "hidden_size": 2,
+  "note": "the first node that needs version 5: fifteen operands in the operator's own order, one output, and (T, I, H) in the record rather than in a second copy"
+}
