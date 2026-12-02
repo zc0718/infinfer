@@ -1126,6 +1126,132 @@ infr_status infr_lstm_fused_f32(const infr_tensor *input, const infr_tensor *ini
                                 const infr_tensor *initial_cell_state, const infr_lstm_fused_weights *weights,
                                 const infr_lstm_fused_params *params, infr_tensor *output, infr_workspace *workspace);
 
+/**
+ * @ingroup group_runtime
+ * @brief [en] Geometry of a transpose convolution -- the operator a decoder uses to grow a feature
+ *            map back toward the input's resolution.
+ * @brief [zh] 转置卷积的几何——解码器用来把特征图放大回接近输入分辨率的算子。
+ * @note [en] The padding is carried as **four numbers**, not as a SAME/VALID flag. A model states the
+ *            output extent it wants, and the two halves of the padding that follows from it are not
+ *            equal when the total is odd; deriving them here from an enumeration would mean
+ *            guessing, and a guess that is one pixel off shifts every output without failing
+ *            anything visible.
+ * @note [zh] 填充以**四个数**携带，而不是一个 SAME/VALID 标志。模型给出它想要的输出尺寸，而由它
+ *           推出的填充两半在总数为奇数时并不相等；在这里从枚举去推等于猜，而错一个像素的猜测会把
+ *           每个输出整体平移，并且不会让任何东西显式失败。
+ * @since 0.1.0
+ */
+typedef struct infr_conv_transpose_params {
+    /**
+     * @brief [en] Filter height in pixels.
+     * @brief [zh] 滤波器高度（像素）。
+     */
+    uint32_t kernel_h;
+    /**
+     * @brief [en] Filter width in pixels.
+     * @brief [zh] 滤波器宽度（像素）。
+     */
+    uint32_t kernel_w;
+    /**
+     * @brief [en] Vertical step between two input pixels' contributions; must be non-zero.
+     * @brief [zh] 相邻输入像素贡献之间的垂直步长；不得为零。
+     */
+    uint32_t stride_h;
+    /**
+     * @brief [en] Horizontal step; must be non-zero.
+     * @brief [zh] 水平步长；不得为零。
+     */
+    uint32_t stride_w;
+    /**
+     * @brief [en] Channels the input carries.
+     * @brief [zh] 输入携带的通道数。
+     */
+    uint32_t in_channels;
+    /**
+     * @brief [en] Channels the filter produces.
+     * @brief [zh] 滤波器产出的通道数。
+     */
+    uint32_t out_channels;
+    /**
+     * @brief [en] Rows of the output discarded above the first input pixel's contribution.
+     * @brief [zh] 输出顶端被丢弃的行数（第一个输入像素贡献之上）。
+     */
+    uint32_t pad_top;
+    /**
+     * @brief [en] Rows discarded below the last one.
+     * @brief [zh] 底端被丢弃的行数。
+     */
+    uint32_t pad_bottom;
+    /**
+     * @brief [en] Columns discarded left of the first input pixel's contribution.
+     * @brief [zh] 左侧被丢弃的列数。
+     */
+    uint32_t pad_left;
+    /**
+     * @brief [en] Columns discarded right of the last one.
+     * @brief [zh] 右侧被丢弃的列数。
+     */
+    uint32_t pad_right;
+} infr_conv_transpose_params;
+
+/**
+ * @brief [en] Output shape of a transpose convolution: `[1, out_h, out_w, out_channels]`.
+ * @brief [zh] 转置卷积的输出形状：`[1, out_h, out_w, out_channels]`。
+ * @param params [en] Geometry; must not be NULL.
+ * @param params [zh] 几何参数；不得为 NULL。
+ * @param input_shape [en] Rank-4 NHWC input descriptor; must not be NULL.
+ * @param input_shape [zh] 4 维 NHWC 输入描述符；不得为 NULL。
+ * @param out_shape [en] Receives the output descriptor.
+ * @param out_shape [zh] 接收输出描述符。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL argument, a rank other than 4, a zero
+ *         stride, a zero channel count, or a padding wider than the map it would produce.
+ * @note [en] `out = (in - 1) * stride + kernel - pad_top - pad_bottom`, computed once here so the
+ *            caller and the operator cannot disagree about it.
+ * @note [zh] `out = (in - 1) * stride + kernel - pad_top - pad_bottom`，只在这里算一次，于是调用方
+ *           与算子不会对它有不同意见。
+ * @since 0.1.0
+ */
+infr_status infr_conv_transpose_output_shape(const infr_conv_transpose_params *params, const infr_shape *input_shape,
+                                             infr_shape *out_shape);
+
+/**
+ * @brief [en] fp32 transpose convolution over an NHWC tensor.
+ * @brief [zh] 在 NHWC 张量上做 fp32 转置卷积。
+ * @param input [en] Rank-4 NHWC input, `[1, in_h, in_w, in_channels]`.
+ * @param input [zh] 4 维 NHWC 输入，`[1, in_h, in_w, in_channels]`。
+ * @param filter [en] HWOC filter, `[kernel_h, kernel_w, out_channels, in_channels]` -- the layout a
+ *             model stores, **not** the OHWI one the forward convolution reads.
+ * @param filter [zh] HWOC 滤波器，`[kernel_h, kernel_w, out_channels, in_channels]`——模型存储的布局，
+ *            **不是**前向卷积读的 OHWI。
+ * @param bias [en] Optional `[out_channels]`; NULL means no bias. Applied once per output pixel.
+ * @param bias [zh] 可选的 `[out_channels]`；NULL 表示无偏置。每个输出像素应用一次。
+ * @param params [en] Geometry; cross-checked against the tensors, never trusted.
+ * @param params [zh] 几何参数；与张量核对，绝不直接相信。
+ * @param output [en] fp32 `[1, out_h, out_w, out_channels]`; every element is written.
+ * @param output [zh] fp32 `[1, out_h, out_w, out_channels]`；每个元素都会被写。
+ * @param workspace [en] Scratch source; must hold `out_channels + in_channels` floats (one
+ *             accumulator and one gathered input row).
+ * @param workspace [zh] 临时空间来源；需能放下 `out_channels + in_channels` 个 float（一份累加器与
+ *            一行 gather 到的输入）。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments or a shape that disagrees with
+ *         `params`; INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_BUFFER_TOO_SMALL when the
+ *         workspace is short; INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ * @note [en] The loop is written from the **output's** point of view: a stride greater than one would
+ *            leave holes in any input-driven formulation, so each output pixel asks which filter taps
+ *            land on a real input pixel and which do not. The dot products are calls to the
+ *            registered `fc` and the bias step is a call to the registered `add`, exactly as in the
+ *            forward convolution, so a faster tier for those two cells makes this operator faster
+ *            without touching this file.
+ * @note [zh] 循环是从**输出**的视角写的：步长大于 1 时，任何"输入驱动"的写法都会留下空洞，所以
+ *            每个输出像素自己去问哪些滤波器抽头落在真实输入像素上、哪些不落。点积是对已注册 `fc`
+ *            的调用，偏置步是对已注册 `add` 的调用，与前向卷积完全一致——于是那两个格换到更快的
+ *            档位时，本算子自动变快，不必改这个文件。
+ * @since 0.1.0
+ */
+infr_status infr_conv_transpose_f32(const infr_tensor *input, const infr_tensor *filter, const float *bias,
+                                    const infr_conv_transpose_params *params, infr_tensor *output,
+                                    infr_workspace *workspace);
+
 #ifdef __cplusplus
 }
 #endif
