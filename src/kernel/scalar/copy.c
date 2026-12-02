@@ -48,6 +48,10 @@ infr_status infr_scalar_copy_f32(const void *const *inputs, void *const *outputs
     if (element_count == 0U) {
         return INFR_OK;
     }
-    memcpy(outputs[0], inputs[0], (size_t)element_count * sizeof(float));
+    /* memcpy **is** this kernel: the length comes from a validated tensor shape and the caller
+     * owns both buffers. `memcpy_s` does not exist on a freestanding target.
+     * memcpy 就是这个内核本身：长度来自校验过的张量形状，两块缓冲区都由调用方持有。裸机目标上
+     * 没有 `memcpy_s`。 */
+    memcpy(outputs[0], inputs[0], (size_t)element_count * sizeof(float)); /* DevSkim: ignore DS121708 */
     return INFR_OK;
 }

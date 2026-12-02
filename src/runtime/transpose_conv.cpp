@@ -228,7 +228,9 @@ infr_status infr_conv_transpose_f32(const infr_tensor* input, const infr_tensor*
                         continue;
                     }
                     const float* source = input_rows + ((((size_t)ih * plan.in_w) + (size_t)iw) * plan.in_c);
-                    std::memcpy(row, source, (size_t)plan.in_c * sizeof(float));
+                    /* Both extents are the operator's own validated geometry. */
+                    /* 两个长度都是算子自己校验过的几何。 */
+                    std::memcpy(row, source, (size_t)plan.in_c * sizeof(float)); /* DevSkim: ignore DS121708 */
                     for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
                         /* OHWI: the tap for this output channel is a contiguous `in_channels` row.
                          *
@@ -359,8 +361,8 @@ infr_status infr_conv_transpose_i8(const infr_tensor* input, const infr_tensor* 
                         continue;
                     }
                     const int8_t* source = in + ((((size_t)ih * plan.in_w) + (size_t)iw) * plan.in_c);
-                    std::memcpy(window + ((((size_t)kh * plan.kw) + kw) * plan.in_c), source,
-                                (size_t)plan.in_c * sizeof(int8_t));
+                    std::memcpy(window + ((((size_t)kh * plan.kw) + kw) * plan.in_c), // DevSkim: ignore DS121708
+                                source, (size_t)plan.in_c * sizeof(int8_t));
                 }
             }
             int8_t* pixel = out + (((size_t)oh * plan.out_w) + ow) * plan.out_c;

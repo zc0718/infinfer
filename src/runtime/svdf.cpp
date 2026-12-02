@@ -122,10 +122,14 @@ infr_status infr_svdf_f32(const infr_tensor* input, const infr_tensor* weights_f
      *
      * 然后移位、丢掉最旧的一行：这是本库里唯一会写操作数的地方，而它是头文件写明的契约，不是优化。 */
     if (plan.memory_size > 1U) {
-        std::memmove(memory, memory + (size_t)plan.num_filters,
+        /* `memmove` and not `memcpy`: source and destination overlap, and a "safer function"
+         * rewrite here would be the defect. The length is the state the operator owns.
+         * 用 `memmove` 而不是 `memcpy`：源与目标重叠，改成所谓更安全的函数才是缺陷。长度是算子
+         * 自己的那块状态。 */
+        std::memmove(memory, memory + (size_t)plan.num_filters, // DevSkim: ignore DS154189
                      (size_t)(plan.memory_size - 1U) * plan.num_filters * sizeof(float));
     }
-    std::memcpy(memory + ((size_t)(plan.memory_size - 1U) * plan.num_filters), activation,
+    std::memcpy(memory + ((size_t)(plan.memory_size - 1U) * plan.num_filters), activation, // DevSkim: ignore DS121708
                 (size_t)plan.num_filters * sizeof(float));
 
     /* Then the time mixing. `weights_time` is `[filter][unit]`, so the operand for one unit is a
@@ -157,7 +161,7 @@ infr_status infr_svdf_f32(const infr_tensor* input, const infr_tensor* weights_f
             }
         }
     }
-    std::memcpy(out, unit, (size_t)plan.num_units * sizeof(float));
+    std::memcpy(out, unit, (size_t)plan.num_units * sizeof(float)); /* DevSkim: ignore DS121708 */
     status = INFR_OK;
 
 /* One release for every exit, rather than the same two lines after each kernel call. The first
