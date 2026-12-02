@@ -933,6 +933,199 @@ infr_status infr_lstm_f32(const infr_tensor *x, const infr_tensor *w, const infr
                           const infr_lstm_params *params, infr_tensor *h_out, infr_tensor *c_out,
                           infr_workspace *workspace);
 
+/**
+ * @brief [en] Shape of a sequence-level fused LSTM, named after the TFLite operator it serves.
+ * @brief [zh] 序列级 fused LSTM 的形状，按它服务的那个 TFLite 算子命名。
+ * @note [en] Three extents and nothing else: the gates' activation, the clip and `time_major` are
+ *            attributes of the *model*, and the two this operator implements are the ones every
+ * reference model uses (measured: five fused LSTM nodes across four models, all with the default
+ * activation and no clip).
+ * @note [zh] 只有三个尺寸：门的激活函数、钳位与 `time_major` 都是**模型**的属性，而本算子实现
+ *            的那两项正是每个参考模型都在用的（实测：四个模型里五个 fused LSTM 节点，全部是默认
+ *            激活、没有钳位）。
+ * @since 0.1.0
+ */
+typedef struct infr_lstm_fused_params {
+    /**
+     * @brief [en] `T` in the input's `[1, T, input_size]`.
+     * @brief [zh] 输入 `[1, T, input_size]` 里的 `T`。
+     */
+    uint32_t timesteps;
+    /**
+     * @brief [en] `I` in the input's `[1, T, input_size]`.
+     * @brief [zh] 输入 `[1, T, input_size]` 里的 `I`。
+     */
+    uint32_t input_size;
+    /**
+     * @brief [en] `H`: the gate width, and the last extent of the output.
+     * @brief [zh] `H`：门的宽度，也是输出的最后一维。
+     */
+    uint32_t hidden_size;
+} infr_lstm_fused_params;
+
+/**
+ * @brief [en] Every operand TFLite's `UNIDIRECTIONAL_SEQUENCE_LSTM` can carry, as pointers.
+ * @brief [zh] TFLite 的 `UNIDIRECTIONAL_SEQUENCE_LSTM` 能携带的每一个操作数，以指针给出。
+ * @note [en] The field order is the operator's input order on purpose, so an importer can fill this
+ *            struct from `op.inputs` by index without a lookup table -- and so "which input is
+ *            which" has one answer instead of two.
+ * @note [zh] 字段顺序刻意就是该算子的输入顺序，于是导入器可以按**下标**从 `op.inputs` 填这个结构
+ *            体、不需要查表——"第几个输入是什么"也因此只有一个答案。
+ * @note [en] The last seven fields are the parts this subset does **not** implement: peepholes,
+ *            projection and layer normalisation. They are fields rather than omissions so that "the
+ *            model does not have them" and "we do not implement them" can be told apart: a non-NULL
+ *            pointer here is refused with `INFR_ERR_UNSUPPORTED`, while a NULL one is silent. A
+ *            measured fact sits behind that choice -- all five fused LSTM nodes in the reference
+ *            corpus leave every one of them absent.
+ * @note [zh] 最后七个字段是这个子集**不实现**的部分：窥孔、投影与层归一化。它们做成字段而不是直接
+ *            省略，是为了让"模型没有它们"和"我们不实现它们"能被区分开：这里非 NULL 会以
+ *            `INFR_ERR_UNSUPPORTED` 被拒绝，NULL 则无声。这个选择背后有一条实测事实——参考语料里
+ *            五个 fused LSTM 节点全部把这七项留空。
+ * @since 0.1.0
+ */
+typedef struct infr_lstm_fused_weights {
+    /**
+     * @brief [en] `input_to_*`: `[hidden, input_size]` each.
+     * @brief [zh] `input_to_*`：各为 `[hidden, input_size]`。
+     */
+    const infr_tensor *input_to_input;
+    /**
+     * @brief [en] `input_to_forget`: `[hidden, input_size]`.
+     * @brief [zh] `input_to_forget`：`[hidden, input_size]`。
+     */
+    const infr_tensor *input_to_forget;
+    /**
+     * @brief [en] `input_to_cell`: `[hidden, input_size]`.
+     * @brief [zh] `input_to_cell`：`[hidden, input_size]`。
+     */
+    const infr_tensor *input_to_cell;
+    /**
+     * @brief [en] `input_to_output`: `[hidden, input_size]`.
+     * @brief [zh] `input_to_output`：`[hidden, input_size]`。
+     */
+    const infr_tensor *input_to_output;
+    /**
+     * @brief [en] `recurrent_to_*`: `[hidden, hidden]` each.
+     * @brief [zh] `recurrent_to_*`：各为 `[hidden, hidden]`。
+     */
+    const infr_tensor *recurrent_to_input;
+    /**
+     * @brief [en] `recurrent_to_forget`: `[hidden, hidden]`.
+     * @brief [zh] `recurrent_to_forget`：`[hidden, hidden]`。
+     */
+    const infr_tensor *recurrent_to_forget;
+    /**
+     * @brief [en] `recurrent_to_cell`: `[hidden, hidden]`.
+     * @brief [zh] `recurrent_to_cell`：`[hidden, hidden]`。
+     */
+    const infr_tensor *recurrent_to_cell;
+    /**
+     * @brief [en] `recurrent_to_output`: `[hidden, hidden]`.
+     * @brief [zh] `recurrent_to_output`：`[hidden, hidden]`。
+     */
+    const infr_tensor *recurrent_to_output;
+    /**
+     * @brief [en] Gate biases, `[hidden]` each, in the operator's `i, f, c, o` order.
+     * @brief [zh] 门偏置，各为 `[hidden]`，按该算子的 `i, f, c, o` 顺序。
+     */
+    const infr_tensor *input_gate_bias;
+    /**
+     * @brief [en] `forget_gate_bias`: `[hidden]`.
+     * @brief [zh] `forget_gate_bias`：`[hidden]`。
+     */
+    const infr_tensor *forget_gate_bias;
+    /**
+     * @brief [en] `cell_gate_bias`: `[hidden]`.
+     * @brief [zh] `cell_gate_bias`：`[hidden]`。
+     */
+    const infr_tensor *cell_gate_bias;
+    /**
+     * @brief [en] `output_gate_bias`: `[hidden]`.
+     * @brief [zh] `output_gate_bias`：`[hidden]`。
+     */
+    const infr_tensor *output_gate_bias;
+    /**
+     * @brief [en] Peepholes: **must be NULL**, this subset does not implement them.
+     * @brief [zh] 窥孔：**必须为 NULL**，本子集不实现。
+     */
+    const infr_tensor *cell_to_input;
+    /**
+     * @brief [en] `cell_to_forget`: must be NULL.
+     * @brief [zh] `cell_to_forget`：必须为 NULL。
+     */
+    const infr_tensor *cell_to_forget;
+    /**
+     * @brief [en] `cell_to_output`: must be NULL.
+     * @brief [zh] `cell_to_output`：必须为 NULL。
+     */
+    const infr_tensor *cell_to_output;
+    /**
+     * @brief [en] Projection: must be NULL.
+     * @brief [zh] 投影：必须为 NULL。
+     */
+    const infr_tensor *projection;
+    /**
+     * @brief [en] Layer-normalisation coefficients: **must all be NULL**.
+     * @brief [zh] 层归一化系数：**必须全部为 NULL**。
+     */
+    const infr_tensor *input_layer_norm_coefficient;
+    /**
+     * @brief [en] `forget_layer_norm_coefficient`: must be NULL.
+     * @brief [zh] `forget_layer_norm_coefficient`：必须为 NULL。
+     */
+    const infr_tensor *forget_layer_norm_coefficient;
+    /**
+     * @brief [en] `cell_layer_norm_coefficient`: must be NULL.
+     * @brief [zh] `cell_layer_norm_coefficient`：必须为 NULL。
+     */
+    const infr_tensor *cell_layer_norm_coefficient;
+    /**
+     * @brief [en] `output_layer_norm_coefficient`: must be NULL.
+     * @brief [zh] `output_layer_norm_coefficient`：必须为 NULL。
+     */
+    const infr_tensor *output_layer_norm_coefficient;
+} infr_lstm_fused_weights;
+
+/**
+ * @brief [en] A whole unrolled sequence of one fused LSTM layer: `T` steps, no state kept between
+ *            calls.
+ * @brief [zh] 一层 fused LSTM 的整条展开序列：`T` 步，调用之间不留状态。
+ * @param input [en] fp32 `[1, T, I]`.
+ * @param input [zh] fp32 `[1, T, I]`。
+ * @param initial_output_state [en] fp32 `[1, H]`; the caller's `h_0`.
+ * @param initial_output_state [zh] fp32 `[1, H]`；调用方的 `h_0`。
+ * @param initial_cell_state [en] fp32 `[1, H]`; the caller's `c_0`.
+ * @param initial_cell_state [zh] fp32 `[1, H]`；调用方的 `c_0`。
+ * @param weights [en] The four gate matrices, four recurrent matrices, four biases; the seven
+ *              optional fields must be NULL.
+ * @param weights [zh] 四个门矩阵、四个循环矩阵、四个偏置；七个可选字段必须为 NULL。
+ * @param params [en] `T`, `I` and `H`; cross-checked against the tensors, never trusted.
+ * @param params [zh] `T`、`I` 与 `H`；与张量核对，绝不直接相信。
+ * @param output [en] fp32 `[1, T, H]`: every step's hidden state. The **final cell state is not an
+ *             output** -- a sequence that needs to continue calls this operator on the concatenated
+ *             sequence, and a model that needs `c_T` would need the projection subset as well.
+ * @param output [zh] fp32 `[1, T, H]`：每一步的隐藏状态。**最终元胞状态不是输出**——需要接着算的
+ *             序列把两段拼接后整体调用本算子，而需要 `c_T` 的模型同时也要投影那一档。
+ * @param workspace [en] Scratch source; must hold `10 * H` floats (four for the gates, four for the
+ *             recurrent row, one for the cell state, one for a temporary).
+ * @param workspace [zh] 临时空间来源；需能放下 `10 * H` 个 float（四份门、四份循环贡献、一份元胞
+ *             状态、一份临时）。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments or a shape that disagrees with
+ *         `params`; INFR_ERR_UNSUPPORTED for a non-fp32 tensor, a non-NULL optional weight, or
+ *         `hidden_size` too wide to index in 32 bits; INFR_ERR_BUFFER_TOO_SMALL when the workspace
+ *         cannot hold `10 * H` floats; INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ * @note [en] The gate order is the operator's `i, f, c, o` -- **not** ONNX's `i, o, f, c`. The two
+ *            runs are written out in the implementation rather than derived from an index, because
+ *            a gate permutation is exactly the kind of mistake that still produces plausible
+ *            numbers.
+ * @note [zh] 门序是该算子的 `i, f, c, o`——**不是** ONNX 的 `i, o, f, c`。两套顺序在实现里直接写
+ *            出来，而不是由下标推导，因为门序搞错恰好是那种"还能算出看起来合理的数"的错误。
+ * @since 0.1.0
+ */
+infr_status infr_lstm_fused_f32(const infr_tensor *input, const infr_tensor *initial_output_state,
+                                const infr_tensor *initial_cell_state, const infr_lstm_fused_weights *weights,
+                                const infr_lstm_fused_params *params, infr_tensor *output, infr_workspace *workspace);
+
 #ifdef __cplusplus
 }
 #endif
