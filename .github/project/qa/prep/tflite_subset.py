@@ -918,21 +918,42 @@ def translate(model):
                                   f"{len(op.outputs)} outputs; the record carries one -- a model "
                                   "that also wants the final states needs the state region (P4.7)")
             operands = [resolved(named(op.inputs[slot])) for slot in wanted]
-            for slot in (18, 19):
-                # The two carried states are what would need a persistent region, and a blob has no
-                # such region: this arm runs one whole sequence per call, so they arrive as
-                # constants (a zero-filled buffer is the normal case). The activation at 0 is *not*
-                # checked -- it is an ordinary tensor that a previous node or the graph input feeds,
-                # and demanding it be constant would refuse every real model.
-                #
-                # 两个携带状态才是需要持久区域的东西，而 blob 没有这种区域：本分支一次跑一整条序列，
-                # 所以它们以常量到达（全零缓冲是常态）。第 0 个（激活）**不查**——它是普通张量，由前
-                # 一个节点或图输入喂进来，要求它是常量会拒掉每一个真实模型。
-                if subgraph.tensors[op.inputs[slot]].buffer in (None, 0) or not bytes(
-                        model.buffers[subgraph.tensors[op.inputs[slot]].buffer].data or b""):
-                    raise Unsupported(f"op{index}: UNIDIRECTIONAL_SEQUENCE_LSTM input {slot} is a "
-                                      "runtime tensor; a carried state needs a persistent region, "
-                                      "which the blob does not have (P4.7)")
+            # The two carried states are variable tensors in a real model, and an uninitialised one
+            # means "starts at zero" -- which is exactly the value the operator's caller would pass
+            # for a single whole-sequence run. So a state with no payload buffer becomes a
+            # **zero-filled constant slot** instead of being refused: the graph stays self-contained,
+            # and a model that does carry a non-zero initial state keeps that buffer untouched.
+            #
+            # What this arm still cannot do is *carry state between calls* -- that is the persistent
+            # region a blob does not have (P4.7), and it is why the operator refuses a variable
+            # state rather than pretending.
+            #
+            # 两个携带状态在真实模型里是可变张量，而未初始化的那个含义就是"从零开始"——正是调用方
+            # 为一次整段运行会传的值。所以没有负载缓冲的状态变成**全零常量槽**而不是被拒：图保持自包含，
+            # 而带非零初值的模型原样保留它自己的缓冲。
+            #
+            # 本分支仍然做不到的是**跨调用携带状态**——那是 blob 没有的持久区（P4.7），也是算子对可变
+            # 状态直接拒绝而不是假装的原因。
+            for slot, operand in ((18, operands[13]), (19, operands[14])):
+                tensor = subgraph.tensors[op.inputs[slot]]
+                holder = (model.buffers[tensor.buffer]
+                          if tensor.buffer is not None and 0 <= int(tensor.buffer) < len(model.buffers)
+                          else None)
+                payload = bytes(holder.data or b"") if holder is not None else b""
+                if payload:
+                    continue
+                position = slot_of[operand]
+                entry = slots[position]
+                width = 4 if len(entry) == 3 else {blobfmt.DTYPE_I8: 1}.get(entry[3], 4)
+                elements = 1
+                for extent in entry[1]:
+                    elements *= int(extent)
+                slots[position] = (entry[0], entry[1], b"\0" * (width * elements)) + tuple(entry[3:])
+            if subgraph.tensors[op.inputs[0]].type != schema.TensorType.FLOAT32:
+                raise Unsupported(f"op{index}: UNIDIRECTIONAL_SEQUENCE_LSTM on "
+                                  f"{enum_name(schema.TensorType, subgraph.tensors[op.inputs[0]].type)}; "
+                                  "the operator is fp32 in this subset, and an int8 gate requantisation "
+                                  "is a separate piece of arithmetic")
             input_dims = shape_of[operands[0]]
             weight_dims = tensor_shape(model, subgraph.tensors[op.inputs[1]])
             if len(input_dims) != 3 or input_dims[0] != 1:

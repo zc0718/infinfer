@@ -282,6 +282,10 @@ def encode_node(index_of, node, version: int = VERSION_V2) -> bytes:
         limit = REF_MAX_V5 if version == VERSION_V5 else REF_MAX
         inputs = list(node.get("inputs", ()))
         outputs = list(node.get("outputs", ()))
+        # Remembered before the upward translation below, because "one spelling per node" can only
+        # be checked against what the caller actually wrote.
+        # 在下面的向上翻译之前先记住，因为"一个节点只用一种写法"只能对着调用方**本来写的**检查。
+        spelled_variadic = bool(inputs)
         # The `input` node is written in the v2/v3 spelling (`out`) by both front ends, because it
         # has no operands to list. Accepting that spelling for this one operator keeps the callers
         # from having to know which version their blob will end up being.
@@ -289,6 +293,18 @@ def encode_node(index_of, node, version: int = VERSION_V2) -> bytes:
         # 接受那种写法，调用方就不必知道自己最终会写出哪个版本。
         if node["op"] == "input" and not outputs and "out" in node:
             outputs = [node["out"]]
+        # The v2/v3 spelling is translated **up** rather than refused: a graph that carries one
+        # operator needing the wide record still has ordinary nodes written the old way, and making
+        # every caller spell every node twice would be a second way to say the same thing. The rule
+        # that survives is "a node uses one spelling, not two", which is checked below.
+        #
+        # v2/v3 的写法是**向上翻译**而不是拒绝：一张图里即便有一个需要宽记录的算子，其余普通节点仍
+        # 是旧写法，让每个调用方把每个节点都拼两遍就是同一个东西的第二种说法。保留下来的规则是
+        # "一个节点只用一种写法"，那一条在下面检查。
+        if not inputs and "in" in node:
+            inputs = [node[key] for key in ("in", "w", "b") if key in node]
+            if not outputs and "out" in node:
+                outputs = [node["out"]]
         # The `input` node is the one with no operands: it names the slot the graph starts from.
         # Every other operator needs at least one, and the decoder enforces that per-op.
         # `input` 节点是唯一没有操作数的：它点名图从哪个槽开始。其余算子至少要有一个，解码器按算子
@@ -299,7 +315,7 @@ def encode_node(index_of, node, version: int = VERSION_V2) -> bytes:
             raise SystemExit(f"blobfmt: v{version} node {node.get('op')} has {len(inputs) + len(outputs)} "
                              f"references, max {limit}")
         for old_key in (("in", "w", "b") if node["op"] == "input" else ("in", "out", "w", "b")):
-            if old_key in node:
+            if old_key in node and spelled_variadic:
                 raise SystemExit(f"blobfmt: v{version} node {node.get('op')} uses the v2/v3 `{old_key}` spelling")
         refs = [index_of[name] for name in inputs] + [index_of[name] for name in outputs]
         refs += [NO_SLOT] * (limit - len(refs))
