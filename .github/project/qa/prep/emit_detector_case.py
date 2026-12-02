@@ -134,6 +134,20 @@ class DFLHead(nn.Module):
         self.reg = nn.Conv2d(cin, 4 * REG_MAX, 1)
         self.cls = nn.Conv2d(cin, NUM_CLASSES, 1)
         self.register_buffer("prior", torch.arange(REG_MAX, dtype=torch.float32).view(1, 1, REG_MAX, 1, 1))
+        # **The expectation is a 1x1 convolution**, and that is a statement about the vocabulary rather
+        # than a trick (G-302): an expectation over `reg_max` bins with a fixed prior *is* a linear
+        # map on that axis, so a conv with the prior as its weights computes the same function. The
+        # `ReduceSum` spelling needs a general reduce node that the blob does not have and should not
+        # grow for this; the convolution spelling is one the format already carries. Both spellings
+        # are checked against ONNX Runtime's own answer, so the choice costs no evidence.
+        #
+        # **期望就是一个 1x1 卷积**，而且这是关于词汇表的陈述而不是取巧（G-302）：用固定先验对 `reg_max`
+        # 个箱求期望**就是**那条轴上的一次线性映射，所以权重为先验的卷积算出同一个函数。`ReduceSum`
+        # 那种拼写需要一个通用归约节点，而 blob 没有、也不该为这件事长出一个；卷积那种拼写格式本来就
+        # 承载得住。两种拼写都要对着 ONNX Runtime 自己的答案核对，所以这个选择不损失任何证据。
+        self.expect = nn.Conv2d(REG_MAX, 1, 1, bias=False)
+        with torch.no_grad():
+            self.expect.weight.copy_(self.prior.reshape(1, REG_MAX, 1, 1))
 
     def forward(self, x):
         dist = self.reg(x)
@@ -142,8 +156,11 @@ class DFLHead(nn.Module):
         # softmax is then over the `reg_max` axis, which is neither the first nor the last.
         dist = dist.view(n, 4, REG_MAX, h, w)
         prob = torch.softmax(dist, dim=2)
-        sides = (prob * self.prior).sum(dim=2)          # `[n, 4, h, w]`, already in grid units
-        scores = torch.sigmoid(self.cls(x))             # `[n, nc, h, w]`
+        # `[n, 4, reg_max, h, w] -> [n*4, reg_max, h, w]` for the 1x1 expectation, then back. The
+        # reshape is element-preserving, which is the only kind this importer accepts.
+        flat = prob.reshape(n * 4, REG_MAX, h, w)
+        sides = self.expect(flat).view(n, 4, h, w)      # `[n, 4, h, w]`, already in grid units
+        scores = torch.sigmoid(self.cls(x))             # `[n, nc, h, w]`, per class
         return sides, scores
 
 
@@ -182,8 +199,14 @@ class Detector(nn.Module):
         x2 = centre_x + sides[:, 2:3]
         y2 = centre_y + sides[:, 3:4]
         boxes = torch.cat([y1, x1, y2, x2], dim=1).permute(0, 2, 3, 1).reshape(n, h * w, 4)
-        flat_scores = scores.max(dim=1).values.reshape(n, h * w)
-        return boxes, flat_scores
+        # The **class max stays out of the graph**: `ultralytics` also takes it after the forward pass,
+        # right before NMS, and NMS in this library takes one score per box. Putting it in the graph
+        # would need a `ReduceMax` node the blob does not have, for a reduction the caller performs
+        # anyway.
+        #
+        # **类间最大不进图**：`ultralytics` 也是在 forward 之后、NMS 之前取它，而本库的 NMS 每个框只收
+        # 一个分数。把它放进图里需要一个 blob 没有的 `ReduceMax` 节点，为的却是一次调用方反正要做的归约。
+        return boxes, scores
 
 
 def fuse(module: nn.Module) -> None:
@@ -232,6 +255,13 @@ def main() -> int:
     # "执行代码"只差一次 `pickle.load`；`.pt` 还会让读取方为了核对一个 torch 曾经算过的数而需要 torch。
     boxes.detach().numpy().astype("<f4").tofile(OUT / "boxes.f32")
     scores.detach().numpy().astype("<f4").tofile(OUT / "scores.f32")
+    # The two host-side steps the case needs next, written out here so the fixture carries them rather
+    # than a reader having to re-derive them: the class max and the flattened per-box score NMS reads.
+    #
+    # 案例下一步需要的两个**宿主侧**步骤，写在这里，好让夹具带着它们，而不是让读取方重新推导一遍：
+    # 类间最大，以及 NMS 读的那种每框一个分数。
+    scores.max(dim=1).values.reshape(-1).detach().numpy().astype("<f4").tofile(
+        OUT / "box_scores.f32")
 
     import onnx
 
@@ -250,8 +280,24 @@ def main() -> int:
         print(f"detector: the importer refuses {len(problems)} thing(s):")
         for name, reason in problems:
             print(f"  - {name}: {reason}")
-    else:
-        print("detector: the importer accepts the whole graph")
+        return 1
+    print("detector: the importer accepts the whole graph")
+
+    # And the half that a check cannot give: the **blob**. Written next to the ONNX so the host test
+    # runs the graph our importer actually produced, and the ONNX outputs are the reference it is held
+    # to. A `check()` that says "accepted" while `translate()` raises would be the worst kind of
+    # green.
+    #
+    # 还有 check 给不了的那一半：**blob**。写在 ONNX 旁边，于是宿主用例跑的是本导入器真正产出的图，
+    # 而 ONNX 的输出是它要对齐的参考。一个 `check()` 说"接受"、`translate()` 却抛异常的绿，是最糟的绿。
+    blob = onnx_subset.translate(graph)
+    (OUT / "detector.blob").write_bytes(blob)
+
+    import blobfmt
+
+    print(f"detector: blob {len(blob)} B, ops = {[entry[0] for entry in blobfmt.nodes(blob)]}")
+    print(f"detector: slots per node = {blobfmt.layout(blob)[0][:6]} ..., "
+          f"{len(blobfmt.walk_slots(blob))} slots in total")
     return 0
 
 

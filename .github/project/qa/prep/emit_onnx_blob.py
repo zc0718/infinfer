@@ -365,14 +365,22 @@ def selftest() -> int:
     outside = onnx.ModelProto()
     outside.CopyFrom(model)
     extra = outside.graph.node.add()
-    extra.op_type = "Sigmoid"
+    # `Erf` and not `Sigmoid`: the latter became an activation code when the detector case needed it
+    # (G-302), so it is *inside* the subset now and this step would be testing the consumer-count rule
+    # while claiming to test "an op outside the subset is named". A self-test that quietly stops
+    # testing its own sentence is worse than no self-test.
+    #
+    # 用 `Erf` 而不是 `Sigmoid`：后者在检测器案例需要它时成了激活码（G-302），于是它**在**子集里了，
+    # 这一步会变成在测"消费者个数"规则，却声称在测"子集外的算子被点名"。一条悄悄不再测自己那句话的
+    # 自检，比没有自检更糟。
+    extra.op_type = "Erf"
     extra.name = "not_in_subset"
     extra.input.append("g")
     extra.output.append("sigmoid_out")
     outside.graph.output[0].name = "sigmoid_out"
     problems = onnx_subset.check(outside)
     hit = [reason for name, reason in problems if name == "not_in_subset"]
-    if hit and "Sigmoid" in hit[0]:
+    if hit and "Erf" in hit[0]:
         print(f"[emit_onnx_blob] PASS an unsupported op is named: {hit[0]}")
     else:
         failures += 1

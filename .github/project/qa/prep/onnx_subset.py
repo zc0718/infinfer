@@ -81,6 +81,13 @@ SPECIAL = {"LeakyRelu", "Softmax", "Pad", "Transpose", "Concat", "LayerNormaliza
 # ONNX op_type -> the blob activation name (a `blobfmt.ACT` key).
 ACTIVATIONS = {
     "Relu": "relu",
+    # `sigmoid` became an activation code when the detector case asked for it (G-302): a class
+    # branch is `sigmoid(conv(x))`, and without the code the graph had to spell it as a second
+    # node whose output the blob would then have to store.
+    #
+    # `sigmoid` 在检测器案例要求它时成了激活码（G-302）：类分支是 `sigmoid(conv(x))`，没有这个码
+    # 时图只能把它拼成第二个节点，blob 还得为那个节点的输出分配一个槽。
+    "Sigmoid": "sigmoid",
     "Clip": "relu6",          # the (0, 6) form only; checked in `check()`
     "HardSigmoid": "hard_sigmoid",
     "HardSwish": "hard_swish",
@@ -203,6 +210,39 @@ def shape_constants(model):
     return shapes
 
 
+def silu_pairs(model):
+    """`{sigmoid_output: base}` for every `Mul(Sigmoid(base), base)` in the graph.
+
+    This is how `torch.nn.SiLU` exports to ONNX, and it is the one activation pattern that cannot ride
+    on its producer: `Sigmoid`'s input has **two** consumers (the sigmoid and the multiply), so the
+    usual "fuse the activation into the node that produced the tensor" rule would change the value
+    the other consumer sees. The pattern is recognised **whole** instead -- one fused `silu` on the
+    producer, and the multiply becomes an alias -- which is also what keeps the two spellings
+    honest: `silu(x)` and `mul(sigmoid(x), x)` must translate to the same node, or a model and this
+    library would disagree about how many nodes a detector's conv block has.
+
+    这就是 `torch.nn.SiLU` 导出到 ONNX 的样子，也是唯一**不能**让激活"骑"在产出者上的模式：`Sigmoid`
+    的输入有**两个**消费者（sigmoid 与乘法），常规的"把激活融进产出该张量的节点"会改变另一个消费者
+    看到的值。所以这个模式是**整体**识别的——产出者上一个融合 `silu`，乘法退化成别名——这也让两种
+    拼写保持诚实：`silu(x)` 与 `mul(sigmoid(x), x)` 必须翻译成同一个节点，否则模型与本库会在
+    "检测器的卷积块有几个节点"这件事上各说各话。
+    """
+    sigmoid_of = {}
+    for node in model.graph.node:
+        if node.op_type == "Sigmoid" and len(node.input) == 1:
+            sigmoid_of[node.output[0]] = node.input[0]
+    pairs = {}
+    for node in model.graph.node:
+        if node.op_type != "Mul" or len(node.input) != 2:
+            continue
+        first, second = node.input[0], node.input[1]
+        if sigmoid_of.get(first) == second:
+            pairs[first] = second
+        elif sigmoid_of.get(second) == first:
+            pairs[second] = first
+    return pairs
+
+
 def check(model):
     """`[(node_name, reason)]` for everything outside the subset.
 
@@ -210,6 +250,7 @@ def check(model):
     here" without running it.
     """
     problems = []
+    silu_outputs = set(silu_pairs(model))
     opset = max((entry.version for entry in model.opset_import), default=0)
     if opset > MAX_OPSET:
         problems.append(("<model>", f"opset {opset} is newer than this importer knows (<={MAX_OPSET})"))
@@ -281,6 +322,14 @@ def check(model):
                 problems.append((label, "alpha/beta scaling has no representation in a blob node"))
             if "transB" not in attrs or attrs["transB"].i != 1:
                 problems.append((label, "only transB=1 is accepted (a blob stores the weight as (out, in))"))
+        # A `Sigmoid` that is one half of `Mul(Sigmoid(base), base)` is not a riding activation: the
+        # pair is fused into a single `silu` on `base`'s producer, so the "two consumers" objection
+        # does not apply -- the second consumer is the multiply that the fusion absorbs.
+        #
+        # 作为 `Mul(Sigmoid(base), base)` 一半的 `Sigmoid` 不是骑乘式激活：这一对会被融成 `base` 产出
+        # 者上的一个 `silu`，所以"两个消费者"这条反对不适用——第二个消费者就是被融掉的那次乘法。
+        if node.op_type == "Sigmoid" and node.output[0] in silu_outputs:
+            continue
         if node.op_type in ACTIVATIONS and node.input:
             source = node.input[0]
             if source in graph_inputs:
@@ -413,6 +462,7 @@ def translate(model):
     slot_of = {}
     shape_of = {}
     alias_of = {}
+    silu_outputs = set(silu_pairs(model))
     nodes = []          # {"op": <OP key>, "in"/"out"/"w"/"b": names, "p": tuple, "act": key}
 
     def declare(name, dims, payload):
@@ -935,6 +985,25 @@ def translate(model):
                           "p": (0, 0, 0, 0)})
             continue
 
+        # `Mul(Sigmoid(base), base)` is one `silu`, not a sigmoid followed by a multiply -- and it has
+        # to be folded **here**, before the generic `Mul` arm, because after the sigmoid has "ridden"
+        # on the producer both operands would alias the same slot and the multiply would square the
+        # sigmoid (the aliasing defect G-296's neighbourhood is full of).
+        #
+        # `Mul(Sigmoid(base), base)` 是一个 `silu`，不是"先 sigmoid 再乘"——而且必须在通用 `Mul` 分支
+        # **之前**折掉：一旦 sigmoid"骑"到产出者上，两个操作数就会别名到同一个槽，乘法会把 sigmoid 平方
+        # （G-296 附近全是这类别名缺陷）。
+        if kind == "Mul" and any(operand in silu_outputs for operand in node.input):
+            pair_output = next(operand for operand in node.input if operand in silu_outputs)
+            base = silu_pairs(model)[pair_output]
+            stamp_act(edge(base), "silu")
+            alias_of[node.output[0]] = edge(base)
+            shape_of[node.output[0]] = list(shape_of[edge(base)])
+            continue
+        if kind == "Sigmoid" and node.output[0] in silu_outputs:
+            # Its value is produced by the `Mul` arm above, fused into the base tensor's producer.
+            # 它的值由上面的 `Mul` 分支产出，已融进 base 张量的产出者。
+            continue
         if kind in ACTIVATIONS:
             src = edge(node.input[0])
             stamp_act(src, ACTIVATIONS[kind])
