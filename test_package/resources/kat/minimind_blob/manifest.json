@@ -1,0 +1,17 @@
+{
+  "graph": "minimind",
+  "blob_version": 5,
+  "blob_bytes": 101356,
+  "nodes": 47,
+  "slots": 76,
+  "positions": 6,
+  "hidden": 32,
+  "layers": 2,
+  "heads": 4,
+  "kv_heads": 2,
+  "head_dim": 8,
+  "intermediate": 64,
+  "vocab": 64,
+  "model_minimind_sha256_16": "333fd29bf3b25009",
+  "note": "the whole decoder is constant, tokens included: this blob is a closed object, and its single leaf is the [tokens, vocab] logits"
+}

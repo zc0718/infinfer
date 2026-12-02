@@ -128,37 +128,40 @@ static void act_hard_sigmoid_f32(const float *in, float *out, uint32_t n) {
 /* Row order is contract: index == infr_activation value (see kernel.h). */
 
 /**
- * @brief [en] `x * sigmoid(x)`: two registered cells, not a third sigmoid.
- * @brief [zh] `x * sigmoid(x)`：两个已注册的格，不是第三个 sigmoid。
- * @note [en] The signature has no way to report a status, so the two cell calls are made and their
- *            results are trusted here. That is sound because both take the same arguments this
- *            function already validated as non-NULL by construction (`in`, `out` and `n` come from
- *            a caller that owns them), and because a NULL-argument status cannot arise from a
- *            pointer this function produced itself. A composed activation with a failure mode would
- *            have needed `infr_activation_f32` to change shape, which is a bigger decision than
- *            this row deserves.
- * @note [zh] 这个签名没有返回状态的余地，所以两次格调用做完就当作成功。这是成立的：两个格的参数都由
- *            本函数自己产生（`in`、`out`、`n` 来自持有它们的调用方），而空参数那种状态不可能来自
- *            这里造出来的指针。一个**有**失败模式的组合激活，就必须改 `infr_activation_f32` 的形状，
- *            而那是比这一行表项大得多的决定。
+ * @brief [en] `x * sigmoid(x)`, in place safe.
+ * @brief [zh] `x * sigmoid(x)`，就地安全。
+ * @note [en] **This row may be called with `out == in`, and the first version
+ was wrong because of it.**
+ *            It was written as two cell calls over the whole block -- `sigmoid`
+ into `out`, then
+ *            `out *= in` -- which is right only when the two buffers are distinct. Every executor
+ *            in this repository applies an activation to the node's own output, so `out == in` is
+ *            the *normal* call, and the second cell then read the sigmoid it had just written: the
+ *            block computed `sigmoid(x)**2` and nothing said so. The whole-net `minimind` blob
+ *            found it, because a decoder is the first model in the tree that multiplies an
+ *            activation by its own input; on the fixtures that came before, `silu` had never been
+ *            applied in place.
+ * @note [zh] **这一行会被以 `out == in` 调用，而第一版正是因此写错的。** 它被写成整块两次格调用
+ *            ——先把 `sigmoid` 写进 `out`，再 `out *= in`——那只在两个缓冲区不同的时候才对。本仓库
+ *            每个执行器都把激活施加在节点自己的输出上，所以 `out == in` 才是**常规**调用，于是第
+ *            二次格调用读到的是它刚写进去的 sigmoid：整块算出了 `sigmoid(x)**2`，而且没有任何东西
+ *            声张。整网 `minimind` blob 发现了它，因为解码器是树里第一个把激活乘上它自己输入的模型；
+ *            在它之前的夹具里，`silu` 从未被就地施加过。
+ * @note [en] The per-element form below keeps the numbers identical to the composition for distinct
+ *            buffers (same `1 / (1 + expf(-x))`, same `x * s`), and the reason it must be a loop is
+ *            the one above: the input has to be read **before** the output is written. A future
+ *            composed activation that needs its input twice owes the same argument.
+ * @note [zh] 下面的逐元素写法对不同的缓冲区与那种组合给出**相同**的数（同样的 `1 / (1 + expf(-x))`、
+ *            同样的 `x * s`）；而它必须写成循环的理由就是上一条：输入要在输出被写**之前**读。将来任何
+ *            需要读两次输入的组合激活，都欠同一条论证。
  * @since 0.1.0
  */
 static void act_silu_f32(const float *in, float *out, uint32_t n) {
-    if (n == 0U) {
-        return;
+    uint32_t i;
+    for (i = 0; i < n; ++i) {
+        const float value = in[i];
+        out[i] = value * (1.0F / (1.0F + expf(-value)));
     }
-    /* `out = sigmoid(in)` then `out *= in`. Two calls over the whole block rather than one loop:
-     * that is what keeps this a composition of cells instead of a fourth copy of the logistic
-     * curve.
-     *
-     * 先 `out = sigmoid(in)`，再 `out *= in`。整块两次调用而不是写一个循环：这才让这里是格的组合，
-     * 而不是第三条逻辑曲线的副本。 */
-    const void *sigmoid_in[1] = {(const void *)in};
-    void *sigmoid_out[1] = {(void *)out};
-    const void *multiply_in[2] = {(const void *)out, (const void *)in};
-    void *multiply_out[1] = {(void *)out};
-    (void)infr_scalar_sigmoid_f32(sigmoid_in, sigmoid_out, n, NULL);
-    (void)infr_scalar_mul_f32(multiply_in, multiply_out, n, NULL);
 }
 
 static const infr_act_f32_fn ACT_TABLE[INFR_ACT_COUNT] = {

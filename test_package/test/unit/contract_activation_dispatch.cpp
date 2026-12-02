@@ -13,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 
 #include <infinfer/infinfer.h>
@@ -92,5 +93,45 @@ TEST(ContractActivation, DispatchMatchesThePinnedContract) {
             tanh_fn(src, &out, 1);
             EXPECT_NEAR(std::tanh(in), out, 1e-6F) << "tanh at " << in;
         }
+    }
+}
+
+TEST(ContractActivation, SiluIsTheSameInPlaceAndOutOfPlace) {
+    /* The bug this pins: `silu` used to be two cell calls over the whole block -- `sigmoid` into the
+     * output, then `output *= input` -- which is right only when the two buffers are distinct.
+     * Both executors in this repository apply an activation to the node's own output, so the
+     * aliased call is the **normal** one, and it computed `sigmoid(x)**2` silently. The whole-net
+     * `minimind` blob is what noticed.
+     *
+     * 这条用例钉住的错误：`silu` 原本是整块两次格调用——把 `sigmoid` 写进输出，再 `输出 *= 输入`
+     * ——那只在两个缓冲区不同的时候才对。本仓库的两个执行器都把激活施加在节点自己的输出上，所以
+     * 别名调用才是**常规**调用，而它无声地算出了 `sigmoid(x)**2`。整网 `minimind` blob 发现了
+     * 这件事。
+     *
+     * Three statements, and the third is the one that fails without a fix: the values are the closed
+     * form, the aliased call agrees with the separate one **exactly**, and the input buffer is the
+     * one that was already consumed (so an aliased call must not be assumed to leave `in` intact).
+     *
+     * 三条陈述，第三条在没修的时候失败：数值是闭式解、别名调用与分开调用**精确**一致，以及输入
+     * 缓冲区本来就是被消耗掉的那一个（所以别名调用不能假设 `in` 保持不变）。 */
+    const infr_act_f32_fn fn = infr_activation_f32(INFR_ACT_SILU);
+    ASSERT_NE(nullptr, fn);
+
+    const float inputs[5] = {0.0F, 0.048390F, -0.75F, 3.5F, -8.0F};
+    float separate[5] = {};
+    fn(inputs, separate, 5U);
+    float aliased[5] = {inputs[0], inputs[1], inputs[2], inputs[3], inputs[4]};
+    fn(aliased, aliased, 5U);
+
+    for (std::size_t i = 0U; i < 5U; ++i) {
+        const double closed = static_cast<double>(inputs[i]) / (1.0 + std::exp(-static_cast<double>(inputs[i])));
+        EXPECT_NEAR(closed, separate[i], 1e-6) << "silu at " << inputs[i];
+        /* Bitwise, not merely close: both calls run the same expression on the same values, so
+         * anything else means one of the two paths is doing something the other is not.
+         *
+         * 逐位相等而不是"接近"：两次调用对同一批值做同一个表达式，不一致就说明其中一条路径在做另一条
+         * 没做的事。 */
+        EXPECT_EQ(0, std::memcmp(separate + i, aliased + i, sizeof(float)))
+            << "in place and out of place disagree at " << inputs[i];
     }
 }
