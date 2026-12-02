@@ -18,6 +18,9 @@
 #if defined(KAT_CHAIN_HELLOI8)
 #include "kat_chain_helloi8.h"
 #endif
+#if defined(KAT_CHAIN_LSTMREAL)
+#include "kat_chain_lstmreal.h"
+#endif
 #if defined(KAT_CHAIN_K3)
 #include "kat_chain_k3.h"
 #endif
@@ -46,6 +49,8 @@
 #include "generated/kat_k2i8_image.h"
 #elif defined(KAT_CHAIN_HELLOI8)
 #include "generated/kat_helloi8_image.h"
+#elif defined(KAT_CHAIN_LSTMREAL)
+#include "generated/kat_lstmreal_image.h"
 #elif defined(KAT_CHAIN_K2)
 #include "generated/kat_k2_image.h"
 #elif defined(KAT_CHAIN_K1)
@@ -160,6 +165,31 @@ typedef kat_helloi8_result kat_result;
 #define kat_run kat_helloi8_run
 #define kat_expect_len kat_helloi8_expect_len
 #define kat_expect kat_helloi8_expect
+#elif defined(KAT_CHAIN_LSTMREAL)
+/* Self-comparing, for the same reason k8 is: the expectation was produced by an interpreter over
+ * the blob's own slots, not by a host run of this library, so there is nothing of ours to bake and
+ * nothing for the driver to compare. The chain compares its own ten scores against those bytes with
+ * `1e-5` and returns the verdict; the exit code carries it.
+ *
+ * One consequence worth stating: the target is *not* held to bit equality with the host here.
+ * `expf`, `tanhf` and the sigmoid's division are libm calls, and newlib and glibc round them
+ * differently in the last place -- a memcmp would go red for a reason that has nothing to do with
+ * this library's arithmetic. What the target does have to do is agree with the written rule, which
+ * is what the tolerance states.
+ *
+ * 与 k8 同理自比对：期望值来自读 blob 自己槽的解释器，而不是本库某次宿主运行，所以没有我们的
+ * 东西可烘焙、驱动也没有东西要比。链把自己的十个分数对着那些字节按 `1e-5` 比完并返回判定，退出码
+ * 承载它。
+ *
+ * 有一个后果值得写出来：这里的目标端**不**被要求与宿主逐位相等。`expf`、`tanhf` 以及 sigmoid 里的
+ * 除法都是 libm 调用，newlib 与 glibc 在最后一位上舍入不同——memcmp 会为一个与本库算术无关的理由
+ * 变红。目标端真正要做到的是与那条书面规则一致，容差说的正是这件事。
+ */
+#define KAT_SELFCOMPARING 1
+typedef kat_lstmreal_result kat_result;
+#define kat_run kat_lstmreal_run
+#define kat_expect_len kat_lstmreal_expect_len
+#define kat_expect kat_lstmreal_expect
 #elif defined(KAT_CHAIN_K2)
 typedef kat_k2_result kat_result;
 #define kat_run kat_k2_run
@@ -190,6 +220,7 @@ typedef kat_k0_result kat_result;
  * 调算子时变成那一档。发射器与校验器必须一致，否则 golden 在一个档下发射、在另一个档
  * 下比较——每条链末尾的 memcmp 会为了与图无关的理由变红。 */
 #if defined(KAT_CHAIN_K2) || defined(KAT_CHAIN_K2M) || defined(KAT_CHAIN_K2I8) || defined(KAT_CHAIN_HELLOI8) || \
+    defined(KAT_CHAIN_LSTMREAL) || \
     defined(KAT_CHAIN_K4) || \
     defined(KAT_CHAIN_K7)
 static int kat_pin_reference_tier(void) { return infr_kernel_set_tier(INFR_TIER_SCALAR) == INFR_OK ? 0 : 1; }

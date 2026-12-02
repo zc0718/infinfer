@@ -81,7 +81,7 @@ KERNEL_SOURCES = [
 # The L2 operators live in C++17 (`src/runtime`). A chain that calls them has to be
 # linked by the C++ driver even though every source file it *writes* is C.
 CPP_SOURCES = sorted((ROOT / "src/runtime").glob("*.cpp"))
-CHAINS_NEEDING_CPP = {"k2", "k2m", "k2i8", "helloi8", "k4", "k5", "k6", "k7", "k8"}
+CHAINS_NEEDING_CPP = {"k2", "k2m", "k2i8", "helloi8", "lstmreal", "k4", "k5", "k6", "k7", "k8"}
 CHAIN_SOURCES = {
     "k0": [HERE / "kat_chain.c"],
     "k1": [HERE / "kat_chain_k1.c"],
@@ -101,6 +101,7 @@ CHAIN_SOURCES = {
     # 目标端的真实量化模型：同一个执行器跑导入器从 `hello_world_int8.tflite` 写出的 v3 blob。
     # 这是第一条期望值来自“本仓没人写过”的模型的链。
     "helloi8": [HERE / "kat_chain_helloi8.c", HERE / "blob_graph.c"],
+    "lstmreal": [HERE / "kat_chain_lstmreal.c", HERE / "blob_graph.c"],
     "k3": [HERE / "kat_chain_k3.c"],
     # The first chain whose operator is *composed*: the blob drives `infr_slice_f32`, so the target
     # also proves the run-coalescing survives a hand-built node table. Small enough to travel as C
@@ -141,6 +142,11 @@ CHAIN_FLAGS = {
     "k2m": ["-DKAT_CHAIN_K2M"],
     "k2i8": ["-DKAT_CHAIN_K2I8"],
     "helloi8": ["-DKAT_CHAIN_HELLOI8"],
+    # The fused arm is behind its own switch for the same reason the ONNX one is: only this chain
+    # calls it, and an image that carries an operator it never runs pays flash for nothing.
+    # fused 分支与 ONNX 那个同样放在自己的开关后面：只有这条链调它，带一个从不运行的算子进镜像
+    # 等于白付 flash。
+    "lstmreal": ["-DKAT_CHAIN_LSTMREAL", "-DKAT_BLOB_WITH_LSTM_FUSED"],
     "k3": ["-DKAT_CHAIN_K3"],
     "k4": ["-DKAT_CHAIN_K4"],
     "k5": ["-DKAT_CHAIN_K5"],
@@ -160,6 +166,7 @@ CHAIN_IDS = {
     "k2m": "k2m_mobilenet",
     "k2i8": "k2_i8_conv",
     "helloi8": "hello_i8",
+    "lstmreal": "lstm_real",
     "k3": "k3_tier_parity",
     "k4": "k4_slice",
     "k5": "k5_composed",
@@ -275,11 +282,16 @@ def sources(chain, tier=None):
         extra = sorted((ROOT / f"src/kernel/{tier}").glob("*.c"))
         if not extra:
             raise SystemExit(f"run_kat: no sources under src/kernel/{tier}/")
-    elif chain == "k2m":
-        # The blob as a linker-visible object rather than as 1.4 MB of C source. Generated
-        # next to the header by `emit_k2m_blob_header()`, and listed here so every build of
-        # this chain -- host and target -- links the same bytes.
-        extra = [GENERATED / "kat_k2m_blob.S"]
+    elif chain in ("k2m", "lstmreal"):
+        # The blob as a linker-visible object rather than as a C array: 1.4 MB for MobileNet, and
+        # 39 KB for the translated LSTM, which is past the point where spelling bytes as text buys
+        # anything. Generated next to the header by the chain's own emitter, and listed here so
+        # every build of the chain -- host and target -- links the same bytes.
+        #
+        # blob 以链接可见对象而不是 C 数组的形式进来：MobileNet 是 1.4 MB，译出来的 LSTM 是 39 KB，
+        # 都已经过了"把字节拼成文本还有任何好处"的那条线。由该链自己的发射器生成在头文件旁边，并在
+        # 这里登记，于是这条链的每一次构建——宿主与目标——链接的是同一份字节。
+        extra = [GENERATED / f"kat_{'k2m' if chain == 'k2m' else 'lstmreal'}_blob.S"]
     if chain in CHAINS_NEEDING_CPP:
         # The composed operators call `infr_kernel_init` on every entry, and that function
         # names all five register functions, so an image that links only the scalar bodies
@@ -645,6 +657,8 @@ def emit_fixture_headers(chain):
         emit_k2i8_headers()
     elif chain == "helloi8":
         emit_helloi8_headers()
+    elif chain == "lstmreal":
+        emit_lstmreal_headers()
     elif chain == "k4":
         emit_k4_headers()
     elif chain == "k5":
@@ -727,6 +741,42 @@ def emit_helloi8_headers():
 
     raw_header(fixture / "input.i8", "kat_helloi8_input_bytes", GENERATED / "kat_helloi8_input.h")
     raw_header(fixture / "expect.i8", "kat_helloi8_expect_bytes", GENERATED / "kat_helloi8_expect.h")
+
+
+def emit_lstmreal_headers():
+    """The translated real model's three arrays, from its one committed fixture.
+
+    The blob is 39,908 B, so it travels as an `.incbin` segment rather than a C array: spelling that
+    many bytes as text would add six figures of source to review for no benefit. The input and the
+    expectation are small enough to stay arrays.
+
+    The expectation is `emit_lstm_real_blob.py`'s interpreter over the blob's own slots -- a
+    separate implementation of the written rule, computed before any executor ran. It is compared
+    with `1e-5` rather than byte for byte, and the chain's header says why: that reference is Python
+    double arithmetic, so last-bit equality is not a claim either side makes.
+
+    blob 有 39,908 B，所以走 `.incbin` 段而不是 C 数组：把这个多的字节拼成文本，只是给 review 增加
+    六位数的源码而没有收益。输入与期望都小到可以留作数组。
+
+    期望值来自 `emit_lstm_real_blob.py` 读 blob 自己槽的解释器——那条书面规则的另一个实现，在任何
+    执行器跑起来之前算出。比较用 `1e-5` 而不是逐字节，理由写在链头里：那份参考是 Python 的双精度
+    算术，所以"最后一位相等"不是任何一方的主张。
+    """
+    fixture = ROOT / "test_package/resources/kat/lstm_real"
+    run([sys.executable, PREP / "emit_blob_image.py", "--segment", "--name", "kat_lstmreal_blob",
+         fixture / "blob.bin", GENERATED / "kat_lstmreal_blob.h"])
+
+    def raw_header(source, name, out):
+        data = pathlib.Path(source).read_bytes()
+        body = ",".join(str(byte) for byte in data)
+        pathlib.Path(out).write_text(
+            f"/* Generated by run_kat.py from {pathlib.Path(source).name}; do not edit. */\n"
+            "#pragma once\n"
+            f"static const unsigned char {name}[] = {{{body}}};\n"
+            f"#define {name.upper()}_LEN {len(data)}u\n")
+
+    raw_header(fixture / "input.bin", "kat_lstmreal_input_bytes", GENERATED / "kat_lstmreal_input.h")
+    raw_header(fixture / "expect.bin", "kat_lstmreal_expect_bytes", GENERATED / "kat_lstmreal_expect.h")
 
 
 def emit_k2m_blob_header():
@@ -1072,7 +1122,8 @@ def run_k3(boards, cc, use_variants=True):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--chain", choices=["k0", "k1", "k2", "k2m", "k2i8", "helloi8", "k3", "k4", "k5", "k6", "k7", "k8",
+    ap.add_argument("--chain", choices=["k0", "k1", "k2", "k2m", "k2i8", "helloi8", "lstmreal",
+                                       "k3", "k4", "k5", "k6", "k7", "k8",
                                     "both", "all"],
                     default="both")
     ap.add_argument("--cc", default=os.environ.get("CC", "cc"))
@@ -1094,7 +1145,7 @@ def main():
     # 而 `k4` 会重复这件事。这里写全而不是从 CHAIN_SOURCES 派生，是因为 `both` 是两条 scalar 链的
     # 历史别名。
     chains = {"both": ["k0", "k1"],
-              "all": ["k0", "k1", "k2", "k2i8", "helloi8", "k2m", "k3", "k4", "k5", "k6", "k7", "k8"]}.get(args.chain, [args.chain])
+              "all": ["k0", "k1", "k2", "k2i8", "helloi8", "lstmreal", "k2m", "k3", "k4", "k5", "k6", "k7", "k8"]}.get(args.chain, [args.chain])
     # Two tracks, and only one of them is the default. The vendor-board profiles
     # (`backend: renode`) need a Renode install, which the QEMU sweep must not
     # silently start depending on: a defaulted sweep that fails because a second

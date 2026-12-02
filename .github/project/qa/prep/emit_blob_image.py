@@ -44,7 +44,7 @@ def main() -> int:
     #
     # 两个版本走同一条路：本文件的职责是字节进、字节出，所以它不该长出"哪些版本存在"的第二套
     # 判断。在乎版本的是读取器。
-    if version not in (blobfmt.VERSION_V2, blobfmt.VERSION):
+    if version not in (blobfmt.VERSION_V2, blobfmt.VERSION, blobfmt.VERSION_V4, blobfmt.VERSION_V5):
         print(f"emit_blob_image: unsupported version {version} "
               f"(expected {blobfmt.VERSION_V2} or {blobfmt.VERSION})", file=sys.stderr)
         return 1

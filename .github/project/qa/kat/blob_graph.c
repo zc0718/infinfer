@@ -20,6 +20,12 @@
 
 #define KAT_BLOB_HEADER 24U
 #define KAT_BLOB_NODE 36U
+/* v5 widens the record to sixteen references: the fused LSTM reads fifteen operands and writes one
+ * (gaps G-245), which is four more than the ceiling v4 chose for a one-step LSTM.
+ *
+ * v5 把记录加宽到十六个引用：fused LSTM 读十五个操作数、写一个（gaps G-245），比 v4 为一步 LSTM
+ * 定的上限多四个。 */
+#define KAT_BLOB_NODE_V5 84U
 #define KAT_BLOB_NODE_V4 60U
 #define KAT_BLOB_SLOT_V2 44U
 #define KAT_BLOB_SLOT_V3 60U
@@ -47,6 +53,7 @@
 #define KAT_BLOB_OP_MINIMUM 16U
 #define KAT_BLOB_OP_DIV 17U
 #define KAT_BLOB_OP_PAD 18U
+#define KAT_BLOB_OP_LSTM_FUSED 19U
 /* The LSTM arm is compiled in only when the chain asks for it. Not a size guess: with the arm
  * present the k2 MobileNet image overflows AN505's 32 KiB sram0 window by 524 bytes, and 32 KiB is
  * what the board has, not a number to raise. A build without the macro reports `KAT_BLOB_ERR_OP`
@@ -92,10 +99,17 @@ static const char *binary_kernel_name(uint8_t op) {
  * v4 的节点记录：`in_count` 个输入后接 `out_count` 个输出，一共十个引用。取十而不是八，是因为
  * 带窥孔的一步 LSTM 是七个输入（`x, h, c, W, R, B, P`）加两个输出；第一个真实用户就会撑破的上限
  * 只是为了好看才定的上限。 */
-#define KAT_BLOB_REF_MAX 10U
+#define KAT_BLOB_REF_MAX 16U
+/* v4's record still carries ten, and its parameter block still starts right after those ten, so
+ * the count is kept per version rather than reusing the widened one.
+ *
+ * v4 的记录仍然只带十个引用，它的参数块也仍然紧跟在那十个之后，所以是**按版本**记这个数目，而不是
+ * 拿加宽后的那个顶上。 */
+#define KAT_BLOB_REF_V4 10U
 #define KAT_BLOB_VERSION_V2 2U
 #define KAT_BLOB_VERSION_V3 3U
 #define KAT_BLOB_VERSION_V4 4U
+#define KAT_BLOB_VERSION_V5 5U
 /* Packing rules for the multi-value operands; the format states them, this mirrors them. */
 #define KAT_BLOB_PERM_OF(packed, axis) (((packed) >> (3U * (axis))) & 0x7U)
 #define KAT_BLOB_DIM_OF(packed, axis) (((packed) >> (8U * (axis))) & 0xFFU)
@@ -247,7 +261,8 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
         return KAT_BLOB_ERR_HEADER;
     }
     version = rd_u32(bytes + 8);
-    if ((version != KAT_BLOB_VERSION_V2 && version != KAT_BLOB_VERSION_V3 && version != KAT_BLOB_VERSION_V4) ||
+    if ((version != KAT_BLOB_VERSION_V2 && version != KAT_BLOB_VERSION_V3 &&
+         version != KAT_BLOB_VERSION_V4 && version != KAT_BLOB_VERSION_V5) ||
         rd_u32(bytes + 20) != 0U) {
         return KAT_BLOB_ERR_VERSION;
     }
@@ -256,7 +271,9 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
     if (node_count > KAT_BLOB_MAX_NODES || slot_count > KAT_BLOB_MAX_SLOTS) {
         return KAT_BLOB_ERR_TABLE;
     }
-    node_stride = version == KAT_BLOB_VERSION_V4 ? KAT_BLOB_NODE_V4 : KAT_BLOB_NODE;
+    node_stride = version == KAT_BLOB_VERSION_V5
+                      ? KAT_BLOB_NODE_V5
+                      : (version == KAT_BLOB_VERSION_V4 ? KAT_BLOB_NODE_V4 : KAT_BLOB_NODE);
     slot_stride = version == KAT_BLOB_VERSION_V2 ? KAT_BLOB_SLOT_V2 : KAT_BLOB_SLOT_V3;
     offset = KAT_BLOB_HEADER + (node_count * node_stride);
     if (offset > byte_len) {
@@ -265,26 +282,35 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
     for (i = 0U; i < node_count; ++i) {
         const unsigned char *p = bytes + KAT_BLOB_HEADER + (i * node_stride);
         uint32_t at = 0U;
-        if (version == KAT_BLOB_VERSION_V4) {
+        if (version == KAT_BLOB_VERSION_V4 || version == KAT_BLOB_VERSION_V5) {
+            uint32_t limit = version == KAT_BLOB_VERSION_V5 ? KAT_BLOB_REF_MAX : KAT_BLOB_REF_V4;
             nodes[i].op = p[0];
             nodes[i].act = p[1];
             nodes[i].in_count = p[2];
             nodes[i].out_count = p[3];
-            if (nodes[i].in_count == 0U || nodes[i].out_count == 0U ||
-                ((uint32_t)nodes[i].in_count + (uint32_t)nodes[i].out_count) > KAT_BLOB_REF_MAX ||
+            /* An `input` node is the one operator with no operands: it names the slot the graph
+             * starts from, and demanding one would refuse the only node shape that has none.
+             *
+             * `input` 是唯一没有操作数的算子：它点名图从哪个槽开始，要求它有操作数会拒掉唯一一种
+             * 本来就没有的形状。 */
+            if ((nodes[i].in_count == 0U && nodes[i].op != KAT_BLOB_OP_INPUT) || nodes[i].out_count == 0U ||
+                ((uint32_t)nodes[i].in_count + (uint32_t)nodes[i].out_count) > limit ||
                 (uint32_t)nodes[i].out_count > KAT_BLOB_MAX_OUTPUTS) {
                 return KAT_BLOB_ERR_TABLE;
             }
-            for (k = 0U; k < KAT_BLOB_REF_MAX; ++k) {
+            for (k = 0U; k < limit; ++k) {
                 nodes[i].refs[k] = rd_u32(p + 4 + (4U * k));
             }
-            for (k = (uint32_t)nodes[i].in_count + (uint32_t)nodes[i].out_count; k < KAT_BLOB_REF_MAX; ++k) {
+            for (k = limit; k < KAT_BLOB_REF_MAX; ++k) {
+                nodes[i].refs[k] = KAT_BLOB_NO_SLOT;
+            }
+            for (k = (uint32_t)nodes[i].in_count + (uint32_t)nodes[i].out_count; k < limit; ++k) {
                 if (nodes[i].refs[k] != KAT_BLOB_NO_SLOT) {
                     return KAT_BLOB_ERR_TABLE;
                 }
             }
             for (k = 0U; k < 4U; ++k) {
-                nodes[i].p[k] = rd_u32(p + 4 + (4U * KAT_BLOB_REF_MAX) + (4U * k));
+                nodes[i].p[k] = rd_u32(p + 4 + (4U * limit) + (4U * k));
             }
             continue;
         }
@@ -933,6 +959,66 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             status = infr_lstm_f32(&x_t, &w_t, &r_t, optional_b, &h_t, &c_t, optional_p, &params, &h_next, &c_next,
                                    workspace);
 #endif /* KAT_BLOB_WITH_LSTM */
+#if defined(KAT_BLOB_WITH_LSTM_FUSED)
+        } else if (node->op == KAT_BLOB_OP_LSTM_FUSED) {
+            /* The whole sequence in one call: fifteen operands in the operator's own order --
+             * activation, four input-to-gate matrices (`i, f, c, o`), four recurrent ones, four
+             * biases, then the two carried states -- and one output covering every timestep.
+             *
+             * 整段序列一次调用：十五个操作数按算子自己的顺序——激活、四个输入门矩阵（`i, f, c, o`）、
+             * 四个循环矩阵、四个偏置，最后是两个携带状态——输出覆盖全部时间步。
+             *
+             * The states are operands 13 and 14 rather than 1 and 2, which is what a first reading
+             * of the operator's signature suggests. They are last because that is the record the
+             * importer writes (TFLite's own operand order), and reading them from 1 and 2 would
+             * silently use two weight matrices as state -- the kind of mistake that produces
+             * finite, plausible numbers.
+             *
+             * 状态是第 13、14 个操作数而不是第 1、2 个——那是照着算子签名第一眼的错觉。它们在最后，
+             * 因为导入器写的就是这个顺序（TFLite 自己的操作数顺序），而把 1、2 当状态会让两个权重
+             * 矩阵悄悄充当状态——那种会产出一堆有限且看起来合理的数字的错误。 */
+            infr_lstm_fused_params fused_params;
+            infr_lstm_fused_weights fused_weights;
+            infr_tensor fused_operands[15];
+            infr_tensor fused_out;
+            uint32_t fused_at;
+            if (node->in_count != 15U || node->out_count != 1U) {
+                return KAT_BLOB_ERR_TABLE;
+            }
+            for (fused_at = 0U; fused_at < 15U; ++fused_at) {
+                if (!bind_slot(bytes, &slots[node->refs[fused_at]], arena, &fused_operands[fused_at])) {
+                    return KAT_BLOB_ERR_SLOT;
+                }
+            }
+            if (!bind_slot(bytes, &slots[node->refs[15]], arena, &fused_out)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            fused_weights.input_to_input = &fused_operands[1];
+            fused_weights.input_to_forget = &fused_operands[2];
+            fused_weights.input_to_cell = &fused_operands[3];
+            fused_weights.input_to_output = &fused_operands[4];
+            fused_weights.recurrent_to_input = &fused_operands[5];
+            fused_weights.recurrent_to_forget = &fused_operands[6];
+            fused_weights.recurrent_to_cell = &fused_operands[7];
+            fused_weights.recurrent_to_output = &fused_operands[8];
+            fused_weights.input_gate_bias = &fused_operands[9];
+            fused_weights.forget_gate_bias = &fused_operands[10];
+            fused_weights.cell_gate_bias = &fused_operands[11];
+            fused_weights.output_gate_bias = &fused_operands[12];
+            fused_weights.cell_to_input = 0;
+            fused_weights.cell_to_forget = 0;
+            fused_weights.cell_to_output = 0;
+            fused_weights.projection = 0;
+            fused_weights.input_layer_norm_coefficient = 0;
+            fused_weights.forget_layer_norm_coefficient = 0;
+            fused_weights.cell_layer_norm_coefficient = 0;
+            fused_weights.output_layer_norm_coefficient = 0;
+            fused_params.timesteps = node->p[0];
+            fused_params.input_size = node->p[1];
+            fused_params.hidden_size = node->p[2];
+            status = infr_lstm_fused_f32(&fused_operands[0], &fused_operands[13], &fused_operands[14],
+                                         &fused_weights, &fused_params, &fused_out, workspace);
+#endif /* KAT_BLOB_WITH_LSTM_FUSED */
         } else {
             return KAT_BLOB_ERR_OP;
         }
