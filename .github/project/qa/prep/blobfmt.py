@@ -179,6 +179,20 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # The fused LSTM: fifteen operands plus one output, which is why v5 exists.
       # fused LSTM：十五个操作数加一个输出，v5 就是为它存在的。
       "lstm_fused": 19,
+      # Transpose convolution, `inputs = [input, filter, bias?]`, `outputs = [output]`. The four
+      # parameters pack the geometry in pairs, the same way `pad` packs its amounts:
+      #   p[0] = kernel_h << 16 | kernel_w
+      #   p[1] = stride_h << 16 | stride_w
+      #   p[2] = pad_top  << 16 | pad_bottom
+      #   p[3] = pad_left << 16 | pad_right
+      # The channel counts are **not** in the record: every slot carries its own extent, so the
+      # input's last axis is the input channels and the output's last axis is the output channels.
+      # A second copy of a number the slots already hold is a second thing that can disagree.
+      #
+      # 转置卷积，`inputs = [输入, 滤波器, 偏置?]`，`outputs = [输出]`。四个参数按对打包几何，与 `pad`
+      # 打包填充量是同一种做法。通道数**不进**记录：每个槽自带尺寸，输入的末轴就是输入通道、输出的末轴
+      # 就是输出通道。槽已经持有的数字再写一份，就是第二件可能与它分歧的东西。
+      "transpose_conv": 20,
       }
 ACT = {"none": 0, "relu": 1, "relu_n1_to_1": 2, "relu6": 3, "tanh": 4, "sign_bit": 5,
        "hard_swish": 6, "hard_sigmoid": 7}

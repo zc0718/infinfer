@@ -84,6 +84,13 @@ BUILTINS = {
     # 第一个真实语音模型需要的三个，也是第一批滤波器布局与 TFLite 强相关的算子：`CONV_2D` 本来就是
     # OHWI（blob 的卷积读的布局），深度卷积的滤波器不是（见 `depthwise_filter`），
     # `FULLY_CONNECTED` 则是 ONNX `Gemm` 那条路交给 `fc` 的同一个 `[out][in]` 矩阵。
+    # A transpose convolution shares the filter layout with `CONV_2D` -- OHWI, measured on the real
+    # models rather than assumed from the operator's name -- so it needs no transformation here,
+    # only the geometry, which is derived from the output extent the model asks for.
+    #
+    # 转置卷积的滤波器布局与 `CONV_2D` 相同——OHWI，是在真实模型上量出来的而不是从算子名字猜的——
+    # 所以这里不需要变换，只需要几何，而几何由模型要求的输出尺寸推出来。
+    "TRANSPOSE_CONV": "transpose_conv",
     "CONV_2D": "conv2d",
     "DEPTHWISE_CONV_2D": "conv2d",
     "FULLY_CONNECTED": "fc",
@@ -371,8 +378,17 @@ def _type_problems(model, subgraph, op, label, schema, builtin):
     激活是形状/argsort 的结果，本导入器没有对应节点）；`int8` 只在 blob 里存在该算子的量化形式时
     才翻译，因为 fp32 节点读 int8 字节只会算出乱码。"""
     problems = []
-    for slot in tuple(op.inputs) + tuple(op.outputs):
+    for position, slot in enumerate(tuple(op.inputs) + tuple(op.outputs)):
         if slot < 0 or slot >= len(subgraph.tensors):
+            continue
+        # A `TRANSPOSE_CONV`'s first operand is the **output shape**: an int32 tensor that describes
+        # the result rather than feeding the arithmetic. It is dropped during translation, so
+        # holding it to the "int32 must be a constant" rule would refuse a model for a tensor that
+        # never reaches the blob.
+        #
+        # `TRANSPOSE_CONV` 的第一个操作数是**输出形状**：一个描述结果、并不参与算术的 int32 张量。
+        # 它在翻译时被丢掉，所以拿"int32 必须是常量"去要求它，等于为一个根本进不了 blob 的张量拒掉模型。
+        if builtin == "TRANSPOSE_CONV" and position == 0:
             continue
         tensor = subgraph.tensors[slot]
         if tensor.type == schema.TensorType.INT64 and _tensor_is_constant(model, tensor):
@@ -524,8 +540,23 @@ def translate(model):
     # blob 版本跟着槽走：宽度都能用 fp32 表达的图保持它一直有的 v2 记录，只有量化图才需要 v3。
     quantised = any(tensor.type == schema.TensorType.INT8 for tensor in subgraph.tensors)
 
+    # A `TRANSPOSE_CONV`'s first operand is the **output shape**, which is a description of the
+    # result rather than data the graph computes with. Declaring it as a slot would leave a runtime
+    # slot with no writer, and both executors read such a slot as a **graph input** -- so the blob
+    # would ask the caller for a buffer the model never had. The extent it carries is not lost: the
+    # output tensor declares the same extent statically, and that is where the geometry comes from.
+    #
+    # `TRANSPOSE_CONV` 的第一个操作数是**输出形状**，它是对结果的描述而不是图用来计算的数据。把它
+    # 声明成槽会留下一个没有写者的运行期槽，而两份执行器都把这种槽读成**图输入**——于是 blob 会向
+    # 调用方索要一个模型里根本不存在的缓冲区。它携带的尺寸并没有丢：输出张量静态地声明了同一个尺寸，
+    # 几何正是从那里来的。
+    shape_operands = {op.inputs[0] for op in subgraph.operators
+                      if codes[op.opcodeIndex] == "TRANSPOSE_CONV" and op.inputs[0] >= 0}
+
     for index, tensor in enumerate(subgraph.tensors):
         name = tensor_name(tensor, index)
+        if index in shape_operands:
+            continue
         if name in aliases:
             # The alias target is declared where it is produced. Declaring the reshape's own name
             # too would leave a runtime slot with no writer, and both executors report such a slot
@@ -599,6 +630,64 @@ def translate(model):
                            for a in range(min(rank, 4)))
             nodes.append({"op": BUILTINS[builtin], "in": src, "out": out_name,
                           "p": packed + (0,) * (4 - len(packed))})
+            continue
+        if builtin == "TRANSPOSE_CONV":
+            # `inputs = [output_shape, filter, input, bias?]`; the first one is a description, not
+            # data, and is dropped. The geometry comes from the output tensor's own extents, which
+            # are static in every model that can become a blob -- a slot needs a fixed extent, so a
+            # model whose output is shaped at run time cannot be one anyway.
+            #
+            # `inputs = [输出形状, 滤波器, 输入, 偏置?]`；第一个是描述而不是数据，丢掉。几何来自输出
+            # 张量自己的尺寸，而在每个能变成 blob 的模型里它都是静态的——槽本来就需要固定尺寸，所以
+            # 输出尺寸在运行期才定的模型根本成不了 blob。
+            if any(extent <= 0 for extent in out_dims):
+                raise Unsupported(f"op{index}: TRANSPOSE_CONV produces {out_dims}; a slot needs a "
+                                  "fixed extent, and this model's output is shaped at run time")
+            src = resolved(named(op.inputs[2]))
+            filter_name = resolved(named(op.inputs[1]))
+            filter_dims = shape_of[filter_name]
+            if len(filter_dims) != 4 or len(out_dims) != 4:
+                raise Unsupported(f"op{index}: TRANSPOSE_CONV with rank {len(filter_dims)} filter and "
+                                  f"rank {len(out_dims)} output; both are rank four")
+            out_c, kernel_h, kernel_w, in_c = (int(v) for v in filter_dims)
+            input_dims = shape_of[src]
+            if len(input_dims) != 4 or int(input_dims[3]) != in_c or int(out_dims[3]) != out_c:
+                raise Unsupported(f"op{index}: TRANSPOSE_CONV channel counts disagree: input "
+                                  f"{input_dims}, filter {filter_dims}, output {out_dims}")
+            options = op.builtinOptions
+            stride_h = int(getattr(options, "strideH", 1) or 1)
+            stride_w = int(getattr(options, "strideW", 1) or 1)
+            activation = int(getattr(options, "fusedActivationFunction", 0) or 0)
+            if activation != 0:
+                raise Unsupported(f"op{index}: TRANSPOSE_CONV fuses activation {activation}; the "
+                                  "blob's node carries one activation byte and the fused set is "
+                                  "smaller than TFLite's")
+            # TFLite states SAME or VALID and then hands the wanted extent; the padding is what is
+            # left over, and it is derived here rather than approximated with a half-kernel rule --
+            # an odd total does not split evenly, and guessing shifts the whole map.
+            #
+            # TFLite 说 SAME 或 VALID，然后给出想要的尺寸；填充是**剩下的那部分**，在这里推出来而不是
+            # 用"半个核"的规则去近似——总数为奇数时并不平分，猜错就把整张图平移。
+            span_h = (int(input_dims[1]) - 1) * stride_h + kernel_h
+            span_w = (int(input_dims[2]) - 1) * stride_w + kernel_w
+            pad_total_h = span_h - int(out_dims[1])
+            pad_total_w = span_w - int(out_dims[2])
+            padding = int(getattr(options, "padding", 0) or 0)
+            if pad_total_h < 0 or pad_total_w < 0:
+                raise Unsupported(f"op{index}: TRANSPOSE_CONV asks for {out_dims}, which is larger "
+                                  f"than {(span_h, span_w)} that its input and filter can produce")
+            if padding == 1 and (pad_total_h != 0 or pad_total_w != 0):
+                raise Unsupported(f"op{index}: TRANSPOSE_CONV is VALID but {out_dims} implies "
+                                  f"{(pad_total_h, pad_total_w)} of padding")
+            pad_top = pad_total_h // 2
+            pad_left = pad_total_w // 2
+            node = {"op": BUILTINS[builtin], "in": src, "w": filter_name, "out": out_name,
+                    "p": ((kernel_h << 16) | kernel_w, (stride_h << 16) | stride_w,
+                          (pad_top << 16) | (pad_total_h - pad_top),
+                          (pad_left << 16) | (pad_total_w - pad_left))}
+            if len(op.inputs) > 3 and op.inputs[3] >= 0:
+                node["b"] = resolved(named(op.inputs[3]))
+            nodes.append(node)
             continue
         if builtin == "SOFTMAX":
             src = resolved(named(op.inputs[0]))
@@ -1708,6 +1797,45 @@ def selftest():
     if [node[4] for node in slice_nodes] != [(1, 1, 3, 0), (2, 1, 4, 0)]:
         raise Unsupported(f"SLICE decomposed to {[node[4] for node in slice_nodes]}, expected "
                           "[(1, 1, 3, 0), (2, 1, 4, 0)]")
+
+    transpose_options = schema.TransposeConvOptionsT()
+    transpose_options.padding = schema.Padding.SAME
+    transpose_options.strideH = 2
+    transpose_options.strideW = 2
+    # Operand order is TFLite's: `[output_shape, filter, input, bias]`. The shape tensor is a graph
+    # **input** here rather than a constant, because the real models carry it that way -- it is
+    # produced by a stack op or fed by the caller -- and the arm has to work without ever reading
+    # its contents: the output tensor's own extents already say what the geometry is.
+    #
+    # 操作数顺序是 TFLite 的：`[输出形状, 滤波器, 输入, 偏置]`。形状张量在这里是图**输入**而不是常量，
+    # 因为真实模型就是这样带的——由 stack 算子产出或由调用方喂入——而分支必须在完全不读它内容的情况下
+    # 工作：输出张量自己的尺寸已经说明了几何。
+    transpose_model = make_model(
+        [("x", [1, 3, 4, 2], schema.TensorType.FLOAT32, None),
+         ("shape", [4], schema.TensorType.INT32, None),
+         ("w", [3, 3, 3, 2], schema.TensorType.FLOAT32, None),
+         ("b", [3], schema.TensorType.FLOAT32, None),
+         ("y", [1, 5, 7, 3], schema.TensorType.FLOAT32, None)],
+        [("TRANSPOSE_CONV", [1, 2, 0, 3], [4], transpose_options)])
+    if check(transpose_model):
+        raise Unsupported(f"TRANSPOSE_CONV was refused: {check(transpose_model)}")
+    transpose_blob = translate(transpose_model)
+    transpose_nodes = blobfmt.nodes(transpose_blob)
+    if [node[0] for node in transpose_nodes] != [blobfmt.OP["input"],
+                                                 blobfmt.OP["transpose_conv"]]:
+        raise Unsupported(f"TRANSPOSE_CONV emitted {[node[0] for node in transpose_nodes]}, "
+                          "expected an input node and its own")
+    # 3x3 kernel, stride 2, and an extent that leaves one pixel of padding on each side:
+    # `(3 - 1) * 2 + 3 - 5 = 2` rows of padding, split a row on each side.
+    #
+    # 3×3 核、步长 2，以及一个恰好留下每侧一像素填充的尺寸：`(3 - 1) * 2 + 3 - 5 = 2` 行填充，
+    # 上下各一行。
+    if transpose_nodes[1][4] != ((3 << 16) | 3, (2 << 16) | 2, (1 << 16) | 1, (1 << 16) | 1):
+        raise Unsupported(f"TRANSPOSE_CONV packed {transpose_nodes[1][4]}")
+    _version, _nodes, _slots, transpose_slots = blobfmt.walk_slots(transpose_blob)
+    if any(slot["name"] == "shape" for slot in transpose_slots):
+        raise Unsupported("TRANSPOSE_CONV declared its output_shape operand as a slot; that slot "
+                          "has no writer and reads as a graph input")
 
     pool_options = schema.Pool2DOptionsT()
     pool_options.filterHeight = 2

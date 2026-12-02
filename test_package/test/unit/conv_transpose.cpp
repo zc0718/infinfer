@@ -72,8 +72,9 @@ std::vector<float> scatter_reference(const std::vector<float>& input, const std:
                         float accumulator = 0.0F;
                         for (std::uint32_t ic = 0; ic < in_c; ++ic) {
                             const float x = input[((static_cast<std::size_t>(ih) * in_w) + iw) * in_c + ic];
+                            /* OHWI, the same layout the operator reads. */
                             const float w =
-                                filter[(((static_cast<std::size_t>(kh_i) * kw) + kw_i) * out_c + oc) * in_c + ic];
+                                filter[((((static_cast<std::size_t>(oc) * kh) + kh_i) * kw) + kw_i) * in_c + ic];
                             accumulator += x * w;
                         }
                         out[((static_cast<std::size_t>(oh) * out_w) + ow) * out_c + oc] += accumulator;
@@ -137,7 +138,8 @@ void run_case(const geometry& g, std::uint32_t expected_out_h, std::uint32_t exp
 
     infr_tensor in_tensor{};
     ASSERT_EQ(INFR_OK, infr_tensor_init(&in_tensor, input.data(), INFR_DTYPE_F32, &in_shape));
-    const std::uint32_t filter_dims[4] = {g.kh, g.kw, g.out_c, g.in_c};
+    /* `[out_channels, kernel_h, kernel_w, in_channels]`: the layout a model stores. */
+    const std::uint32_t filter_dims[4] = {g.out_c, g.kh, g.kw, g.in_c};
     infr_shape filter_shape{};
     ASSERT_EQ(INFR_OK, infr_shape_init(&filter_shape, 4U, filter_dims));
     infr_tensor filter_tensor{};
@@ -220,7 +222,7 @@ TEST(ConvTranspose, RefusesAGeometryThatDisagreesWithItsOwnOutput) {
     std::vector<float> filter(54U, 1.0F);
     infr_tensor in_tensor{};
     ASSERT_EQ(INFR_OK, infr_tensor_init(&in_tensor, input.data(), INFR_DTYPE_F32, &in_shape));
-    const std::uint32_t filter_dims[4] = {3U, 3U, 2U, 2U};
+    const std::uint32_t filter_dims[4] = {2U, 3U, 3U, 2U};
     infr_shape filter_shape{};
     ASSERT_EQ(INFR_OK, infr_shape_init(&filter_shape, 4U, filter_dims));
     infr_tensor filter_tensor{};
@@ -273,7 +275,7 @@ TEST(ConvTranspose, RefusesAWorkspaceTooSmallForOneInputRow) {
     std::vector<float> filter(3U * 3U * 4U * 8U, 1.0F);
     infr_tensor in_tensor{};
     ASSERT_EQ(INFR_OK, infr_tensor_init(&in_tensor, input.data(), INFR_DTYPE_F32, &in_shape));
-    const std::uint32_t filter_dims[4] = {3U, 3U, 4U, 8U};
+    const std::uint32_t filter_dims[4] = {4U, 3U, 3U, 8U};
     infr_shape filter_shape{};
     ASSERT_EQ(INFR_OK, infr_shape_init(&filter_shape, 4U, filter_dims));
     infr_tensor filter_tensor{};

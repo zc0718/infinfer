@@ -1219,10 +1219,13 @@ infr_status infr_conv_transpose_output_shape(const infr_conv_transpose_params *p
  * @brief [zh] 在 NHWC 张量上做 fp32 转置卷积。
  * @param input [en] Rank-4 NHWC input, `[1, in_h, in_w, in_channels]`.
  * @param input [zh] 4 维 NHWC 输入，`[1, in_h, in_w, in_channels]`。
- * @param filter [en] HWOC filter, `[kernel_h, kernel_w, out_channels, in_channels]` -- the layout a
- *             model stores, **not** the OHWI one the forward convolution reads.
- * @param filter [zh] HWOC 滤波器，`[kernel_h, kernel_w, out_channels, in_channels]`——模型存储的布局，
- *            **不是**前向卷积读的 OHWI。
+ * @param filter [en] OHWI filter, `[out_channels, kernel_h, kernel_w, in_channels]` -- the same
+ *             layout the forward convolution reads, which is also the one TFLite stores. Measured
+ *             rather than assumed: two real models carry `[64, 3, 4, 64]` and `[32, 3, 4, 32]`
+ *             against inputs whose last axis is 64 and 32.
+ * @param filter [zh] OHWI 滤波器，`[out_channels, kernel_h, kernel_w, in_channels]`——与前向卷积读的
+ *            布局相同，也是 TFLite 存储的那一个。量过而不是猜的：两个真实模型的滤波器是
+ *            `[64, 3, 4, 64]` 与 `[32, 3, 4, 32]`，对应输入的末轴正是 64 与 32。
  * @param bias [en] Optional `[out_channels]`; NULL means no bias. Applied once per output pixel.
  * @param bias [zh] 可选的 `[out_channels]`；NULL 表示无偏置。每个输出像素应用一次。
  * @param params [en] Geometry; cross-checked against the tensors, never trusted.

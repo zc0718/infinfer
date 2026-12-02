@@ -61,8 +61,17 @@ infr_status build_plan(const infr_tensor* input, const infr_tensor* filter, cons
     if (in_c != params->in_channels || out_c != params->out_channels) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (filter->shape.dims[0] != params->kernel_h || filter->shape.dims[1] != params->kernel_w ||
-        filter->shape.dims[2] != params->out_channels || filter->shape.dims[3] != params->in_channels) {
+    /* OHWI, the layout the forward convolution reads and the layout TFLite stores: measured on two
+     * real models, `[64, 3, 4, 64]` against a `[1, 1, 5, 64]` input and `[32, 3, 4, 32]` against
+     * `[1, 1, 20, 32]`. My first version assumed the transposed convention (HWOC) because the
+     * operator is called "transpose"; the arithmetic of a transpose convolution is transposed, its
+     * **filter storage is not**.
+     *
+     * OHWI，前向卷积读的布局，也是 TFLite 存储的布局：在两个真实模型上量过——`[64, 3, 4, 64]` 对
+     * `[1, 1, 5, 64]` 输入、`[32, 3, 4, 32]` 对 `[1, 1, 20, 32]`。我的第一版按"转置卷积"这个名字假设
+     * 了转置的约定（HWOC）；转置的是**算术**，滤波器的**存储不是**。 */
+    if (filter->shape.dims[0] != params->out_channels || filter->shape.dims[1] != params->kernel_h ||
+        filter->shape.dims[2] != params->kernel_w || filter->shape.dims[3] != params->in_channels) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
     /* The output extent is the caller's statement of intent; check that the padding agrees with it
@@ -222,8 +231,10 @@ infr_status infr_conv_transpose_f32(const infr_tensor* input, const infr_tensor*
                     const float* source = input_rows + ((((size_t)ih * plan.in_w) + (size_t)iw) * plan.in_c);
                     std::memcpy(row, source, (size_t)plan.in_c * sizeof(float));
                     for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
-                        /* HWOC: the tap for this output channel is a contiguous `in_channels` row. */
-                        const float* weight = taps + ((((size_t)kh * plan.kw) + kw) * plan.out_c + oc) * plan.in_c;
+                        /* OHWI: the tap for this output channel is a contiguous `in_channels` row.
+                         *
+                         * OHWI：这个输出通道的抽头是一段连续的 `in_channels` 行。 */
+                        const float* weight = taps + (((((size_t)oc * plan.kh) + kh) * plan.kw) + kw) * plan.in_c;
                         const void* sources[2] = {row, weight};
                         void* dest = &acc[oc];
                         status = dot->fn(sources, &dest, plan.in_c, nullptr);
