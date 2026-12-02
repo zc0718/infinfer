@@ -1364,6 +1364,57 @@ infr_status infr_svdf_f32(const infr_tensor *input, const infr_tensor *weights_f
                           const float *bias, infr_tensor *state, const infr_svdf_params *params, infr_tensor *output,
                           infr_workspace *workspace);
 
+/**
+ * @ingroup group_runtime
+ * @brief [en] Root-mean-square normalisation: what a decoder layer does before its attention block.
+ * @brief [zh] 均方根归一化：解码器层在注意力块之前做的那一步。
+ * @note [en] It is **not** layer normalisation and the difference is not cosmetic: the mean is not
+ *            subtracted, so the result keeps the row's sign and its offset. A decoder built with
+ *            layer normalisation here produces plausible-looking numbers, which is why this is its
+ *            own operator rather than a mode of `infr_layer_norm_f32`.
+ * @note [zh] 它**不是**层归一化，差别也不在措辞：这里不减均值，所以结果保留该行的符号与偏移。若在这一步
+ *           用层归一化，产出的数字照样看起来合理——这正是它必须单独一个算子、而不是
+ *           `infr_layer_norm_f32` 的一个模式的原因。
+ * @since 0.1.0
+ */
+typedef struct infr_rms_norm_params {
+    /**
+     * @brief [en] Added to the mean square before the reciprocal square root.
+     * @brief [zh] 在取倒数平方根之前加到均方上的量。
+     */
+    float epsilon;
+} infr_rms_norm_params;
+
+/**
+ * @brief [en] fp32 root-mean-square normalisation over the **last** axis, with a per-element weight.
+ * @brief [zh] 在**末轴**上的 fp32 均方根归一化，带逐元素权重。
+ * @param input [en] fp32, any rank; each row along the last axis is normalised on its own.
+ * @param input [zh] fp32，任意秩；沿末轴的每一行各自归一化。
+ * @param weight [en] fp32 with exactly the last axis's extent.
+ * @param weight [zh] fp32，长度恰为末轴长度。
+ * @param params [en] Geometry; must not be NULL.
+ * @param params [zh] 几何参数；不得为 NULL。
+ * @param output [en] Same shape as `input`; every element is written.
+ * @param output [zh] 与 `input` 同形状；每个元素都会被写。
+ * @param workspace [en] Scratch source; must hold `rows * last * 3` floats (squares, the scaled row
+ *             and one temporary scalar block).
+ * @param workspace [zh] 临时空间来源；需能放下 `rows * last * 3` 个 float（平方、缩放后的行，以及一块
+ *            标量临时区）。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments or a weight whose extent disagrees
+ *         with the last axis; INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_BUFFER_TOO_SMALL
+ *         when the workspace is short; INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ * @note [en] Composed from registered cells -- `mul` for the squares, `sum` for their total, `scale`
+ *            for the mean and for the broadcast of the single factor, `add` for epsilon, `rsqrt` for
+ *            the reciprocal root and `mul` again for the weight -- so the arithmetic has one
+ *            definition per step and a faster tier for any of them makes this faster.
+ * @note [zh] 由已注册的格拼成——`mul` 算平方、`sum` 求和、`scale` 算均值并把单一因子广播出去、`add`
+ *           加 epsilon、`rsqrt` 取倒数根、再用一次 `mul` 上权重——于是每一步的算术只有一个定义，其中
+ *           任何一格换到更快的档位，本算子就更快。
+ * @since 0.1.0
+ */
+infr_status infr_rms_norm_f32(const infr_tensor *input, const infr_tensor *weight, const infr_rms_norm_params *params,
+                              infr_tensor *output, infr_workspace *workspace);
+
 #ifdef __cplusplus
 }
 #endif
