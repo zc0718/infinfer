@@ -1655,6 +1655,83 @@ typedef struct infr_embedding_params {
 infr_status infr_embedding_f32(const infr_tensor *table, const int32_t *indices, const infr_embedding_params *params,
                                infr_tensor *output);
 
+
+/**
+ * @ingroup group_runtime
+ * @brief [en] Geometry and thresholds of a greedy non-maximum suppression.
+ * @brief [zh] 贪心非极大值抑制的几何与阈值。
+ * @note [en] `max_output_size` is the **shape** of the answer, not a suggestion: a blob's slots are
+ *            static, so the number of boxes a graph may keep has to be a property of the graph. This
+ *            is how TFLite solves the same problem, and it is why the output is a fixed-size index
+ *            slot padded with `-1` plus a count rather than a variable-length list.
+ * @note [zh] `max_output_size` 是答案的**形状**而不是建议：blob 的槽是静态的，所以一张图最多能留下
+ *            多少个框必须是图的属性。TFLite 解决同一个问题用的是同一个办法，也正是输出要做成"定长下标
+ *            槽（未用填 `-1`）+ 一个计数"而不是变长列表的原因。
+ * @since 0.1.0
+ */
+typedef struct infr_nms_params {
+    /**
+     * @brief [en] Upper bound on kept boxes; the output slot holds this many indices, `-1` beyond
+     *            the count.
+     * @brief [zh] 保留框数的上限；输出槽就装这么多个下标，计数之后填 `-1`。
+     */
+    uint32_t max_output_size;
+    /**
+     * @brief [en] IoU above which a lower-scoring box is suppressed. Strictly greater suppresses,
+     *            so `1.0` suppresses nothing that is not a duplicate.
+     * @brief [zh] 高于该 IoU 的低分框被抑制。**严格大于**才抑制，于是 `1.0` 除了完全重合之外什么都不
+     *            抑制。
+     */
+    float iou_threshold;
+    /**
+     * @brief [en] Boxes scoring below this are dropped before any comparison; a zero keeps all of
+     *            them, including negatives.
+     * @brief [zh] 分数低于该值的框在任何比较之前就被丢掉；取零则全部保留，包括负分。
+     */
+    float score_threshold;
+} infr_nms_params;
+
+/**
+ * @brief [en] Greedy non-maximum suppression over `[boxes, 4]` and `[boxes]`.
+ * @brief [zh] 在 `[boxes, 4]` 与 `[boxes]` 上的贪心非极大值抑制。
+ * @param boxes [en] fp32 `[count, 4]`, corners in TFLite's order: `[y1, x1, y2, x2]`. A box whose
+ *              `y2 < y1` or `x2 < x1` contributes zero area.
+ * @param boxes [zh] fp32 `[count, 4]`，角点按 TFLite 的顺序：`[y1, x1, y2, x2]`。`y2 < y1` 或
+ *              `x2 < x1` 的框面积按零算。
+ * @param scores [en] fp32 `[count]`; the greedy order is by this, ties broken by **lower index**.
+ * @param scores [zh] fp32 `[count]`；贪心顺序按它，同分时**下标小的优先**。
+ * @param params [en] Thresholds and the output bound; must not be NULL.
+ * @param params [zh] 阈值与输出上界；不得为 NULL。
+ * @param selected [en] Receives `max_output_size` indices in selection order, then `-1`. Written in
+ *                 full on every success, so a caller never reads a stale tail.
+ * @param selected [zh] 收到 `max_output_size` 个下标（按选中顺序），其后是 `-1`。成功时**整块**
+ *                 都会写，调用方不会读到上一轮的尾巴。
+ * @param selected_count [en] Receives how many of those indices are real.
+ * @param selected_count [zh] 收到其中有多少个是真下标。
+ * @param workspace [en] Scratch source; must hold `3 * count` floats (the order, and the sort's
+ *             two temporaries).
+ * @param workspace [zh] 临时空间来源；需能放下 `count * 3` 个 float（顺序表与排序用的两块临时区）。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a box tensor that is not
+ *         `[count, 4]`, a score tensor whose length disagrees, or a zero `max_output_size`;
+ *         INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_BUFFER_TOO_SMALL when the
+ *         workspace is short.
+ * @note [en] The output is a sequence of **integers**, so its judge is equality, not a tolerance:
+ *            one wrong index is a wrong answer and there is no rounding to hide behind. That is
+ *            also why the fixture carries a hand-checkable box set rather than random ones.
+ * @note [zh] 输出是一串**整数**，所以它的判据是相等而不是容差：错一个下标就是错答案，没有舍入可以
+ *            躲。这也是夹具用一组能手算的框、而不是随机框的原因。
+ * @note [en] Ties: two boxes with the same score are taken in index order, which keeps the result
+ *            a function of the input rather than of the sort's stability. The suppression is
+ *            "strictly greater than `iou_threshold`", so a pair that touches exactly at the
+ *            threshold survives -- a threshold of `1.0` therefore suppresses only exact duplicates.
+ * @note [zh] 同分：同分的两个框按下标顺序取，于是结果由输入决定、而不是由排序是否稳定决定。抑制条件
+ *            是**严格大于** `iou_threshold`，所以恰好落在阈值上的两个框都会留下——阈值为 `1.0` 时只有
+ *            完全重合才会被抑制。
+ * @since 0.1.0
+ */
+infr_status infr_nms_f32(const infr_tensor *boxes, const infr_tensor *scores, const infr_nms_params *params,
+                         int32_t *selected, uint32_t *selected_count, infr_workspace *workspace);
+
 #ifdef __cplusplus
 }
 #endif

@@ -785,3 +785,45 @@ composed:
     uses: [fc, max, shift, exp, sum, scale, div, add, copy]
     kat: minimind
     grad: todo
+
+  # ---- Detection needs it, and the owner's decision is that the block is real (G-291) ----------
+  # NMS is the operator this tree deliberately did *not* have, on the grounds that a model with it
+  # could not be exported. That reasoning is gone: a detection head is in scope, so the operator is
+  # in scope, and the shape that makes it expressible is `max_output_size` -- an upper bound the
+  # graph declares, so the output is a fixed-size index slot plus a count instead of a
+  # variable-length list.
+  #
+  # NMS 是本树**故意没有**的算子，理由是带它的模型导不出来。那条理由不成立了：检测头在范围内，
+  # 于是算子在范围内；让它可表达的形态是 `max_output_size`——一张图自己声明的上界，于是输出是定长
+  # 下标槽加一个计数，而不是变长列表。
+  #
+  # `uses: [copy]` is the truth and not a formality: the score block is gathered into the workspace
+  # through the registered `copy` cell, so a faster `copy` tier makes this operator faster. The
+  # pairwise IoU arithmetic is six scalar flops per pair and is written inline: vectorising a
+  # decision between two boxes is not a composition, and a row that named `mul`/`div` here would be
+  # describing arithmetic this operator does not call.
+  #
+  # `uses: [copy]` 是事实而不是形式：分数块经由已注册的 `copy` 格搬进工作区，所以 `copy` 换快档本
+  # 算子就变快。逐对 IoU 的算术是每对六次标量浮点运算、内联写的：把"两个框之间的一个判断"向量化不叫
+  # 组合，而在这里写 `mul`/`div` 的行会描述本算子并不调用的算术。
+  nms:
+    # The two TF-Lite spellings are the *same* function with different scalar inputs, and both
+    # exist in the wild, so both are claimed; the ONNX op is not, and the reason is in
+    # `onnx_subset.DEFERRED` rather than here -- ONNX's NMS takes `max_output_size` as an *input
+    # tensor* and suppresses per batch per class, which is a translation this importer does not
+    # write yet. Claiming it here would describe a path that does not exist.
+    #
+    # 两个 TF-Lite 拼写是**同一个**函数配不同的标量输入，野外两种都有，所以都声称；ONNX 的算子
+    # 不声称，理由在 `onnx_subset.DEFERRED` 而不在这里——ONNX 的 NMS 把 `max_output_size` 当作
+    # **输入张量**、还按 batch 按类分别抑制，是本导入器尚未写的翻译。在这里声称它等于描述一条不
+    # 存在的路径。
+    tflite: [NON_MAX_SUPPRESSION_V4, NON_MAX_SUPPRESSION_V5]
+    onnx: []
+    uses: [copy]
+    kat: nms
+    grad: no-grad
+    grad_why: >-
+      a selection, not a computation: the answer is a list of integer indices, and there is no
+      derivative of "which box was kept". A detector trains through a matching rule that assigns
+      ground truth to anchors, which is a loss-side decision rather than a derivative of this
+      operator

@@ -114,6 +114,11 @@ DEFERRED = {
     "ReduceSum": "the blob has `mean_hw` and no general reduce -- a reduction needs an axis "
                  "and a shape rule the format does not carry",
     "ReduceMax": "same as ReduceSum; `max` is a kernel, not a graph node in this format",
+    "NonMaxSuppression": "the operator exists in the blob as op 27, but ONNX's spelling puts "
+                         "`max_output_size` in an *input tensor* and suppresses per batch per class "
+                         "(the blob has one flat coordinate list and one score list, and every bound "
+                         "is a node parameter), so translating it means building a loop over batch x "
+                         "class with a per-class slice: that is the detection front-end (PLAN P4.8)",
     "LSTM": "the cell exists as `infr_lstm_f32`, shaped like `onnx.LSTM` at `seq_length == 1`, and "
             "the v4 blob can carry its six-to-seven inputs and two outputs -- what this importer "
             "still does not do is unroll a sequence and permute nothing (ONNX's order is ours), so "

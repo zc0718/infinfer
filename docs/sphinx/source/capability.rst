@@ -467,6 +467,11 @@ Composed operators
    * - MEAN
    * - ReduceMean
    * - graph_kat_k2_conv_micro
+   * - ``nms``
+   * - ``copy``
+   * - NON_MAX_SUPPRESSION_V4, NON_MAX_SUPPRESSION_V5
+   * - —
+   * - nms
    * - ``pad``
    * - ``copy``
    * - PAD, PADV2
@@ -511,8 +516,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 14 · ``todo`` 9 · ``no-grad`` 22
-(28 kernels + 17 composed operators).
+**Now**: ``done`` 14 · ``todo`` 9 · ``no-grad`` 23
+(28 kernels + 18 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -674,6 +679,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - composed
    * - done
    * - ``ComposedGrad/MeanIsDifferentiableAsSumThenScale``
+   * - ``nms``
+   * - composed
+   * - no-grad
+   * - a selection, not a computation: the answer is a list of integer indices, and there is no derivative of "which box was kept"
    * - ``pad``
    * - composed
    * - no-grad

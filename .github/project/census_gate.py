@@ -599,6 +599,13 @@ TFLITE_CLAIM_PLAN = {
     "DEQUANTIZE": "not served: the same reason as QUANTIZE, seen from the other direction",
     "SUM": "not served: the blob has no reduction op -- `sum` is a kernel a composed row can use, "
            "not a node the format can express",
+    "NON_MAX_SUPPRESSION_V4": "served by the blob as op 27 and by `infr_nms_f32` today, but the "
+                               "translator arm is the debt: V4 carries its bounds as *options*, V5 "
+                               "as *input tensors*, so one arm has to read both spellings into the "
+                               "same node parameters (PLAN P4.8)",
+    "NON_MAX_SUPPRESSION_V5": "the same operator and the same debt as V4; the two differ only in "
+                              "where the bounds arrive (``options`` vs tensors), which is exactly "
+                              "what the missing arm has to absorb",
     "REDUCE_MAX": "not served for the same reason as SUM: kernel `max` really *is* a reduction (its "
                   "matrix note says it returns the value and not the index), but the blob has no "
                   "reduction node, so no `.tflite` graph carrying REDUCE_MAX can be emitted today",
