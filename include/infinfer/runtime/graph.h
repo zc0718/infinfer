@@ -1468,6 +1468,116 @@ typedef struct infr_rope_params {
 infr_status infr_rope_f32(const infr_tensor *input, const infr_tensor *cos_table, const infr_tensor *sin_table,
                           const infr_rope_params *params, infr_tensor *output, infr_workspace *workspace);
 
+/**
+ * @ingroup group_runtime
+ * @brief [en] Geometry of a scaled dot-product attention.
+ * @brief [zh] 缩放点积注意力的几何。
+ * @since 0.1.0
+ */
+typedef struct infr_attention_params {
+    /**
+     * @brief [en] Number of query heads; cross-checked against the query's first axis.
+     * @brief [zh] 查询头的个数；与查询的首轴核对。
+     */
+    uint32_t heads;
+    /**
+     * @brief [en] Multiplier applied to the scores before the softmax, normally `1/sqrt(dim)`.
+     * @brief [zh] softmax 之前乘在分数上的系数，通常是 `1/sqrt(dim)`。
+     */
+    float scale;
+    /**
+     * @brief [en] Non-zero to make query `i` attend only to keys up to its own position.
+     * @brief [zh] 非零时，第 `i` 个查询只看得到它自己位置及之前的键。
+     */
+    uint8_t causal;
+} infr_attention_params;
+
+/**
+ * @brief [en] fp32 scaled dot-product attention over `[heads, positions, dim]`, one head at a time.
+ * @brief [zh] 在 `[heads, positions, dim]` 上逐头做 fp32 缩放点积注意力。
+ * @param query [en] `[heads, tq, dim]`.
+ * @param query [zh] `[heads, tq, dim]`。
+ * @param key [en] `[kv_heads, tkv, dim]`, with `heads % kv_heads == 0`.
+ * @param key [zh] `[kv_heads, tkv, dim]`，且 `heads % kv_heads == 0`。
+ * @param value [en] `[kv_heads, tkv, dim]`, the same shape as `key`.
+ * @param value [zh] `[kv_heads, tkv, dim]`，与 `key` 同形状。
+ * @param params [en] Heads, scale and whether the mask is causal.
+ * @param params [zh] 头数、缩放系数，以及掩码是否因果。
+ * @param output [en] `[heads, tq, dim]`; every element is written.
+ * @param output [zh] `[heads, tq, dim]`；每个元素都会被写。
+ * @param workspace [en] Scratch source; needs `tkv + dim` floats.
+ * @param workspace [zh] 临时空间来源；需能放下 `tkv + dim` 个 float。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a rank other than 3, an extent
+ *         mismatch or a head count that does not divide; INFR_ERR_UNSUPPORTED for a non-fp32
+ *         tensor; INFR_ERR_BUFFER_TOO_SMALL when the workspace is short; INFR_ERR_NOT_IMPLEMENTED
+ *         when a required kernel is missing.
+ * @note [en] Grouped-query attention is handled by **mapping**, not by copying: when the key has
+ *            fewer heads than the query, query head `h` reads key head `h / (heads / kv_heads)`.
+ *            `repeat_kv` in a decoder materialises a copy of every key head; this operator does not
+ *            need one, and the identity is checked by a test rather than assumed.
+ * @note [zh] 分组查询注意力靠**映射**而不是复制：当键的头数少于查询时，第 `h` 个查询头读的键头是
+ *            `h / (heads / kv_heads)`。解码器里的 `repeat_kv` 会把每个键头复制一份；本算子不需要，
+ *            而这个等价关系由测试钉住，而不是假设。
+ * @note [en] With `causal` set and `tq < tkv`, query `i` is taken to be position `tkv - tq + i`, so it
+ *            attends to keys `0..tkv - tq + i`. That is the alignment a decoder has when it feeds one
+ *            new position to a cache of `tkv - 1` older ones, and getting it backwards shifts every
+ *            row by one token -- plausible output, wrong model.
+ * @note [zh] 置上 `causal` 且 `tq < tkv` 时，第 `i` 个查询被当作位置 `tkv - tq + i`，于是它看键
+ *            `0..tkv - tq + i`。这正是解码器把一个新位置喂给 `tkv - 1` 个旧位置的缓存时的对齐方式；
+ *            弄反了就是每一行都错开一个词——输出照样合理，模型是错的。
+ * @note [en] No mask tensor: a causal mask is a property of the geometry, and a caller that has an
+ *            arbitrary mask should fold it into the scores before calling. The operator reads only the
+ *            prefix it is allowed to see, so a future score is never computed, let alone exponentiated.
+ * @note [zh] 没有掩码张量：因果掩码是几何的性质，有任意掩码的调用方应当先把它折进分数里。本算子只读
+ *            它被允许看到的前缀，所以未来的分数根本不会被计算，更不会被取指数。
+ * @since 0.1.0
+ */
+infr_status infr_attention_f32(const infr_tensor *query, const infr_tensor *key, const infr_tensor *value,
+                               const infr_attention_params *params, infr_tensor *output, infr_workspace *workspace);
+
+/**
+ * @ingroup group_runtime
+ * @brief [en] How many rows an embedding lookup gathers.
+ * @brief [zh] 一次嵌入查表取多少行。
+ * @since 0.1.0
+ */
+typedef struct infr_embedding_params {
+    /**
+     * @brief [en] Number of indices; cross-checked against the output's first axis.
+     * @brief [zh] 下标的个数；与输出的首轴核对。
+     */
+    uint32_t tokens;
+} infr_embedding_params;
+
+/**
+ * @brief [en] Row gather: `output[i] = table[indices[i]]`, one `copy` per token.
+ * @brief [zh] 行收集：`output[i] = table[indices[i]]`，每个词一次 `copy`。
+ * @param table [en] fp32 `[vocab, dim]`; the rows that can be named.
+ * @param table [zh] fp32 `[vocab, dim]`；可以被点名的行。
+ * @param indices [en] `params->tokens` int32 values, each in `[0, vocab)`.
+ * @param indices [zh] `params->tokens` 个 int32 值，每个都在 `[0, vocab)` 内。
+ * @param params [en] How many indices to read.
+ * @param params [zh] 读几个下标。
+ * @param output [en] fp32 `[tokens, dim]`; every element is written.
+ * @param output [zh] fp32 `[tokens, dim]`；每个元素都会被写。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a shape that is not
+ *         `[vocab, dim]`-by-`[tokens, dim]`, a negative or out-of-range index, or a count that
+ *         disagrees; INFR_ERR_UNSUPPORTED for a table that is not fp32; INFR_ERR_NOT_IMPLEMENTED
+ *         when the `copy` cell is missing.
+ * @note [en] There is no arithmetic here, which is the point: an embedding lookup is a row copy, and
+ *            writing it as a matrix product against a one-hot row would do `vocab` multiplies to
+ *            produce a copy. The indices are **checked**, because an out-of-range index is the one
+ *            way a caller can make this operator read outside its table.
+ * @note [zh] 这里没有算术，而这就是重点：嵌入查表就是复制一行，把它写成对着 one-hot 行的矩阵乘，
+ *            会用 `vocab` 次乘法去产生一次复制。下标是**检查过**的，因为越界下标是调用方让本算子
+ *            读到表外去的唯一办法。
+ * @note [en] No workspace: nothing is accumulated, so there is nothing to accumulate into.
+ * @note [zh] 没有临时空间：没有任何东西被累加，也就没有地方需要累加。
+ * @since 0.1.0
+ */
+infr_status infr_embedding_f32(const infr_tensor *table, const int32_t *indices, const infr_embedding_params *params,
+                               infr_tensor *output);
+
 #ifdef __cplusplus
 }
 #endif
