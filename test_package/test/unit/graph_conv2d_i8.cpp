@@ -12,6 +12,7 @@
 // no code with the operator or with the kernels it calls.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -45,9 +46,82 @@ void bind_i8(i8_fixture* fixture, std::vector<std::int8_t>* input_data, std::vec
     EXPECT_EQ(INFR_OK, infr_tensor_init(&fixture->output, output_data->data(), INFR_DTYPE_I8, &out_shape));
 }
 
-// The written rule, transcribed: `(accumulator + bias) * multiplier + zero_point`, saturated in the
-// double domain, rounded half away from zero. Nothing here calls the library.
-std::int8_t reference_requant(std::int64_t accumulator, std::int32_t bias, double multiplier, std::int32_t zero_point) {
+// The written rule, transcribed twice on purpose: once as the fixed-point pair the reference
+// int8 kernels execute, once as the same ratio kept in `double`.
+//
+// Two transcriptions rather than one, because the two encodings are **not** equal: the float path
+// re-rounds a product the fixed-point path already rounded, so they differ by one LSB wherever a
+// product lands on a boundary. Naming both makes the difference a measured fact
+// (`ExactAndPortableEncodingsDifferByAtMostOneLsb` below) instead of a surprise the next time a
+// fixture is re-derived by hand.
+struct ReferencePair {
+    std::int32_t multiplier;
+    std::int32_t shift;
+};
+
+// The reference `QuantizeMultiplier`: `frexp`, round half away from zero into Q0.31, halve on
+// overflow, clamp at both ends. Written from the definition, never from the library.
+ReferencePair reference_pair(double ratio) {
+    ReferencePair pair{0, 0};
+    if (!(ratio > 0.0)) {
+        return pair;
+    }
+    int exponent = 0;
+    const double mantissa = std::frexp(ratio, &exponent);
+    const auto scaled = static_cast<std::int64_t>((mantissa * 2147483648.0) + 0.5);
+    std::int64_t multiplier = scaled;
+    if (multiplier == 2147483648LL) {
+        multiplier /= 2;
+        exponent += 1;
+    }
+    if (exponent < -31) {
+        return pair;
+    }
+    if (exponent > 30) {
+        pair.multiplier = std::numeric_limits<std::int32_t>::max();
+        pair.shift = 30;
+        return pair;
+    }
+    pair.multiplier = static_cast<std::int32_t>(multiplier);
+    pair.shift = exponent;
+    return pair;
+}
+
+// `RoundingDivideByPOT` plus `SaturatingRoundingDoublingHighMul`: the two primitives, with the
+// rounding expressed as an integer comparison so a boundary value is decided by arithmetic rather
+// than by a float's tie-breaking.
+std::int32_t reference_multiply_by_q31(std::int64_t acc, ReferencePair pair) {
+    const std::int64_t left_shifted = (pair.shift > 0) ? acc * (static_cast<std::int64_t>(1) << pair.shift) : acc;
+    const std::int64_t product = left_shifted * static_cast<std::int64_t>(pair.multiplier);
+    const std::int64_t nudge =
+        product >= 0 ? (static_cast<std::int64_t>(1) << 30) : (1 - (static_cast<std::int64_t>(1) << 30));
+    std::int64_t high = (product + nudge) / (static_cast<std::int64_t>(1) << 31);
+    const int shift = pair.shift > 0 ? 0 : -pair.shift;
+    if (shift > 0) {
+        const std::int64_t mask = (static_cast<std::int64_t>(1) << shift) - 1;
+        const std::int64_t remainder = high & mask;
+        const std::int64_t threshold = (mask >> 1) + (high < 0 ? 1 : 0);
+        high = (high >> shift) + (remainder > threshold ? 1 : 0);
+    }
+    return static_cast<std::int32_t>(high);
+}
+
+std::int8_t reference_requant(std::int64_t accumulator, std::int32_t bias, ReferencePair pair,
+                              std::int32_t zero_point) {
+    const std::int32_t scaled = reference_multiply_by_q31(accumulator + bias, pair) + zero_point;
+    if (scaled < std::numeric_limits<std::int8_t>::min()) {
+        return std::numeric_limits<std::int8_t>::min();
+    }
+    if (scaled > std::numeric_limits<std::int8_t>::max()) {
+        return std::numeric_limits<std::int8_t>::max();
+    }
+    return static_cast<std::int8_t>(scaled);
+}
+
+// The portable encoding of the same ratio: `* multiplier + zero_point`, saturated in the double
+// domain, rounded half away from zero.
+std::int8_t reference_requant_portable(std::int64_t accumulator, std::int32_t bias, double multiplier,
+                                       std::int32_t zero_point) {
     const double scaled = (static_cast<double>(accumulator + bias) * multiplier) + static_cast<double>(zero_point);
     if (scaled <= static_cast<double>(std::numeric_limits<std::int8_t>::min())) {
         return std::numeric_limits<std::int8_t>::min();
@@ -103,7 +177,7 @@ reference_conv_i8(const std::vector<std::int8_t>& in, uint32_t in_h, uint32_t in
                 const std::int32_t channel_bias = bias != nullptr ? (*bias)[oc] : 0;
                 const double multiplier = (static_cast<double>(input_scale) * weight_scales[oc]) / output_scale;
                 out[(static_cast<size_t>(oy) * out_w + ox) * out_c + oc] =
-                    reference_requant(acc, channel_bias, multiplier, output_zero_point);
+                    reference_requant(acc, channel_bias, reference_pair(multiplier), output_zero_point);
             }
         }
     }
@@ -321,4 +395,37 @@ TEST(GraphConv2dI8, RejectsSubsetsItDoesNotPromise) {
               infr_conv2d_i8(nullptr, &fixture.filter, nullptr, &fixture.params, &fixture.output, &workspace));
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
               infr_conv2d_i8(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output, nullptr));
+}
+
+// Two encodings of one ratio: the fixed-point pair the int8 tail executes, and the float that
+// ratio projects to. This test exists because turning the exact path on moved three expectations
+// by exactly one LSB -- and "one LSB, on boundary products only" is the entire size of the
+// difference between the two rules. Two assertions, because each catches a different mistake: a
+// difference of two means the derivation itself is wrong, and a difference of zero everywhere
+// means one rule silently replaced the other and this comparison stopped measuring anything.
+TEST(GraphConv2dI8, ExactAndPortableEncodingsDifferByAtMostOneLsb) {
+    const double ratios[] = {0.0244 * 0.012 / 0.31, 0.0244 * 0.037 / 0.31, 0.5, 1.7, 0.0244 * 0.001 / 0.9};
+    const std::int32_t zero_points[] = {0, -7, 5};
+    int differing = 0;
+    int total = 0;
+    int worst = 0;
+    for (const double ratio : ratios) {
+        const ReferencePair pair = reference_pair(ratio);
+        ASSERT_NE(0, pair.multiplier) << "ratio " << ratio;
+        for (const std::int32_t zero_point : zero_points) {
+            for (std::int32_t acc = -20000; acc <= 20000; acc += 7) {
+                const int exact = static_cast<int>(reference_requant(acc, 0, pair, zero_point));
+                const int portable = static_cast<int>(reference_requant_portable(acc, 0, ratio, zero_point));
+                const int delta = std::abs(exact - portable);
+                ++total;
+                differing += (delta != 0) ? 1 : 0;
+                worst = std::max(worst, delta);
+            }
+        }
+    }
+    EXPECT_GT(total, 0);
+    EXPECT_GT(differing, 0) << "the two encodings agree on every sampled accumulator, which means one of "
+                               "the two references above stopped being the rule it names";
+    EXPECT_LE(worst, 1) << "over this grid the two encodings may differ by one LSB and no more; a larger "
+                           "gap means the multiplier itself is different, not that rounding went the other way";
 }

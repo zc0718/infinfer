@@ -20,6 +20,7 @@ Machine-level? No. It uses only the standard library, so `ci.sh` can run it and 
 import argparse
 import hashlib
 import json
+import math
 import pathlib
 import struct
 import sys
@@ -82,8 +83,83 @@ def as_i8(value):
     return value - 256 if value > 127 else value
 
 
-def requant(acc, bias_value, multiplier, zero_point):
-    """One rounding, one clamp -- the written rule, in the double domain."""
+def as_f32(value):
+    """The value the blob actually stores.
+
+    Not a formality: the ratio is derived from three fp32 scales on the C side, and a Python
+    double such as `0.010` is not the fp32 number that gets written. Deriving the multiplier from
+    the double and comparing bitwise against a library that derived it from the fp32 would be
+    comparing two different ratios and blaming the rounding for the difference.
+
+    不是形式问题：比率在 C 侧由三段 fp32 scale 推出，而 Python 的 `0.010` 并不是写进 blob 的那
+    个 fp32 数。用 double 推乘子再和"从 fp32 推"的库逐位比较，比的是两个不同的比率，却会把差异
+    算到舍入头上。
+    """
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def quantize_multiplier(ratio):
+    """Split a ratio into `(Q0.31 multiplier, shift)`, the way the reference kernels do."""
+    if not (ratio > 0.0) or ratio != ratio:
+        return 0, 0
+    mantissa, exponent = math.frexp(ratio)
+    # `mantissa` is in [0.5, 1), so this lands in [2^30, 2^31) and only reaches 2^31 by rounding
+    # up -- which is why the halving below exists.
+    quantized = int((mantissa * 2147483648.0) + 0.5)
+    if quantized == 2147483648:
+        quantized //= 2
+        exponent += 1
+    if exponent < -31:
+        return 0, 0
+    if exponent > 30:
+        return 2147483647, 30
+    return quantized, exponent
+
+
+def high_mul_q31(a, b):
+    """`round(a * b / 2^31)` with the reference's asymmetric nudge."""
+    product = a * b
+    nudge = (1 << 30) if product >= 0 else (1 - (1 << 30))
+    total = product + nudge
+    # Truncation towards zero, not floor: `//` floors in Python, and every negative product would
+    # then be one LSB low.
+    quotient = abs(total) // (1 << 31)
+    return quotient if total >= 0 else -quotient
+
+
+def round_shift_right(x, exponent):
+    """Right shift with the same half-away-from-zero rounding; `x >> exponent` floors."""
+    if exponent <= 0:
+        return x
+    mask = (1 << exponent) - 1
+    remainder = x & mask
+    threshold = (mask >> 1) + (1 if x < 0 else 0)
+    return (x >> exponent) + (1 if remainder > threshold else 0)
+
+
+def multiply_by_q31(x, multiplier, shift):
+    """The reference requantisation core: a high multiply and a rounded shift."""
+    left = shift if shift > 0 else 0
+    right = 0 if shift > 0 else -shift
+    pre_shifted = max(-2147483648, min(2147483647, x * (1 << left)))
+    return round_shift_right(high_mul_q31(pre_shifted, multiplier), right)
+
+
+def requant(acc, bias_value, pair, zero_point):
+    """One rounding, one clamp -- the rule the reference int8 kernels execute."""
+    scaled = multiply_by_q31(acc + bias_value, pair[0], pair[1]) + zero_point
+    return max(-128, min(127, scaled))
+
+
+def requant_portable(acc, bias_value, multiplier, zero_point):
+    """The same ratio kept as a float, i.e. the *other* encoding of the same number.
+
+    Kept so the fixture's own selftest can measure how far the two encodings drift apart instead
+    of asserting that they are equal -- they are not: the float path re-rounds a product the
+    fixed-point path already rounded, so they differ by one LSB wherever a product lands on the
+    boundary. Measurements over this fixture are what turned a "should be the same" assumption
+    into a number.
+    """
     scaled = ((acc + bias_value) * multiplier) + zero_point
     if scaled <= -128.0:
         return -128
@@ -93,15 +169,22 @@ def requant(acc, bias_value, multiplier, zero_point):
 
 
 def reference_stage(values, in_h, in_w, in_c, weights, bias, weight_scales, pad, groups,
-                    input_scale, output_scale, output_zero_point):
+                    input_scale, output_scale, output_zero_point, rule=None):
     """One convolution stage, from the definition.
 
     Written out rather than imported: `infr_scalar_requantize_i32` lives in the library, and a
     reference that calls the code under test proves nothing about the code under test.
 
+    `rule` exists for one measurement: the selftest recomputes the same stages with the *other*
+    encoding of the same ratio, so "the two encodings agree" is a number in this file rather than
+    an assumption in a comment.
+
     按定义写出一层卷积。刻意不 import `infr_scalar_requantize_i32`：调用被测代码的"参考实现"
-    证明不了被测代码。
+    证明不了被测代码。`rule` 只服务于一件事：selftest 用同一个比率的**另一种写法**再算一
+    遍，于是"两种写法一致"是这个文件里的一个数字，而不是注释里的一句假设。
     """
+    if rule is None:
+        rule = lambda acc, b, pair, ratio, zp: requant(acc, b, pair, zp)  # noqa: E731
     out_c = len(weights)
     in_per_group = in_c // groups
     out_per_group = out_c // groups
@@ -122,12 +205,14 @@ def reference_stage(values, in_h, in_w, in_c, weights, bias, weight_scales, pad,
                                 continue
                             src = ((iy * in_w) + ix) * in_c + (group * in_per_group) + ci
                             acc += values[src] * weights[oc][ky][kx][ci]
-                multiplier = (input_scale * weight_scales[oc]) / output_scale
-                out.append(requant(acc, bias[oc], multiplier, output_zero_point))
+                # The ratio in `double` from the **fp32** scales, multiplied then divided -- the
+                # same expression, in the same order, that the C side evaluates.
+                ratio = (as_f32(input_scale) * as_f32(weight_scales[oc])) / as_f32(output_scale)
+                out.append(rule(acc, bias[oc], quantize_multiplier(ratio), ratio, output_zero_point))
     return out
 
 
-def reference(input_bytes, weights, bias, dw_weights, dw_bias):
+def reference(input_bytes, weights, bias, dw_weights, dw_bias, rule=None):
     """The expected output of both stages, chained exactly as the blob chains them.
 
     The intermediate is requantised to int8 before the second stage reads it, because that is what
@@ -139,9 +224,9 @@ def reference(input_bytes, weights, bias, dw_weights, dw_bias):
     """
     activations = [as_i8(b) for b in input_bytes]
     middle = reference_stage(activations, IN_H, IN_W, IN_C, weights, bias, WEIGHT_SCALES, 0, 1,
-                             INPUT_SCALE, MID_SCALE, MID_ZERO_POINT)
+                             INPUT_SCALE, MID_SCALE, MID_ZERO_POINT, rule)
     return reference_stage(middle, MID_H, MID_W, OUT_C, dw_weights, dw_bias, DW_SCALES, DW_PAD,
-                           OUT_C, MID_SCALE, OUTPUT_SCALE, OUTPUT_ZERO_POINT)
+                           OUT_C, MID_SCALE, OUTPUT_SCALE, OUTPUT_ZERO_POINT, rule)
 
 
 def weights_and_bias():
@@ -296,6 +381,17 @@ def selftest():
         # (b) reproducible: computing it twice from the same inputs must give the same bytes.
         again = reference(input_bytes, *weights_and_bias())
         assert again == expected, "the reference is not deterministic"
+
+        # (b') the two encodings of the same ratio are measured, not assumed equal: the portable
+        # one re-rounds a product the fixed-point one already rounded, so they must differ by one
+        # LSB wherever a product lands on a boundary -- and nowhere else. If a change ever made
+        # them differ by two, the pair derivation itself is wrong.
+        portable = reference(input_bytes, *weights_and_bias(),
+                             rule=lambda acc, b, pair, ratio, zp: requant_portable(acc, b, ratio, zp))
+        drift = [abs(a - b) for a, b in zip(expected, portable)]
+        assert max(drift) <= 1, f"the two encodings differ by {max(drift)} LSB"
+        print(f"[emit_k2_i8_blob] exact vs portable: {sum(1 for d in drift if d)} of {len(drift)} "
+              f"elements differ, max {max(drift)} LSB")
 
         # (c) inside the subset: no saturation in the nominal case, and a zero input landing on
         # the output zero point -- the two properties the operator's own tests lean on.

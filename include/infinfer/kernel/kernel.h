@@ -169,6 +169,41 @@ typedef struct infr_quant {
    */
     float requant_multiplier;
     /**
+   * @brief [en] The exact form of `requant_multiplier`: a Q0.31 multiplier in
+   * `[2^30, 2^31)`, or 0 when no exact form was resolved.
+   * @brief [zh] `requant_multiplier` 的精确形式：`[2^30, 2^31)` 内的 Q0.31
+   * 乘子；未解析出精确形式时为 0。
+   * @note [en] The pair `(requant_multiplier_q31, requant_shift)` is what the
+   * reference int8 kernels actually execute:
+   * `RoundingDivideByPOT(SaturatingRoundingDoublingHighMul(acc, q31), -shift)`.
+   *            `requant_multiplier` is the same number written as a float, kept
+   * because a body that cannot use the pair -- a future 16-bit path, or a
+   * caller that only knows the portable form -- still has an answer, and
+   * because a blob or a test written before the pair existed keeps its
+   * meaning.
+   * @note [zh] `(requant_multiplier_q31, requant_shift)` 这对数才是参考 int8
+   * 内核真正执行的形式；`requant_multiplier` 是同一个数的 float 写法，留着它是
+   *            因为用不上这对数的体（将来的 16 位路径、或只认识可移植形式的调用方）
+   *            仍然要有答案，也让早于这对数存在的 blob 与测试保持原义。
+   * @note [en] Two encodings of one number means exactly one writer:
+   * `infr_quant_set_requant()` writes both, and the float is computed *from*
+   * the pair, so they cannot drift. Hand-filling this struct (the parity tests
+   * do) may leave the pair at 0, which means "portable form only" and is not an
+   * error.
+   * @note [zh] 一个数两种写法，所以写的人只有一个：`infr_quant_set_requant()`
+   * 同时写两处，且 float 是**从这对数算出来**的，两者不可能漂移。手工填这个结构体
+   *            （对拍测试就是这么做的）可以留 0，那表示“只有可移植形式”，不是错误。
+   * @since 0.1.0
+   */
+    int32_t requant_multiplier_q31;
+    /**
+   * @brief [en] Right shift applied after the Q0.31 high multiply; negative
+   * means "shift right by this many bits".
+   * @brief [zh] Q0.31 高位乘之后的移位量，负值表示右移相应位数。
+   * @since 0.1.0
+   */
+    int32_t requant_shift;
+    /**
    * @brief [en] Per-channel scales, or NULL.
    * @brief [zh] 逐通道 scale，可为 NULL。
    */
@@ -356,6 +391,66 @@ infr_act_f32_fn infr_activation_f32(infr_activation act);
  * @since 0.1.0
  */
 infr_status infr_activation_from_code(uint32_t code, infr_activation *out);
+
+/**
+ * @brief [en] Split a requantisation ratio into the fixed-point pair the
+ *            reference int8 kernels execute.
+ * @brief [zh] 把再量化比率解成参考 int8 内核实际执行的定点对。
+ * @param ratio [en] `(scale_a * scale_b) / scale_out`, computed in `double`
+ * from the fp32 scales -- the same expression in the same precision that the
+ *              reference kernels use. Zero, negative and NaN all resolve to
+ *              `(0, 0)`.
+ * @param ratio [zh] `(scale_a * scale_b) / scale_out`，由 fp32 scale 在
+ * `double` 里算出——与参考内核同一个表达式、同一个精度。零、负与 NaN 都解成
+ *              `(0, 0)`。
+ * @param multiplier [en] Receives a Q0.31 multiplier in `[2^30, 2^31)`; must not
+ * be NULL.
+ * @param multiplier [zh] 接收 `[2^30, 2^31)` 内的 Q0.31 乘子；不得为 NULL。
+ * @param shift [en] Receives the shift applied after the high multiply; must
+ * not be NULL.
+ * @param shift [zh] 接收高位乘之后的移位量；不得为 NULL。
+ * @note [en] The algorithm is the reference `QuantizeMultiplier` transcribed,
+ * **including its two clamps** (`shift < -31` zeroes the pair, `shift > 30`
+ * pins it to `(2^31 - 1, 30)`). "Same arithmetic as the reference kernels" is
+ * the whole point: a multiplier one LSB off shifts an int8 output by one LSB,
+ * and a model whose outputs drift one LSB per layer cannot be compared with the
+ * reference at all.
+ * @note [zh] 算法是参考实现 `QuantizeMultiplier` 的转写，**连同它的两处夹取**
+ * （`shift < -31` 归零、`shift > 30` 钉成 `(2^31 - 1, 30)`）。“与参考内核同一套算
+ * 术”正是此处的全部意义：乘子差一个 LSB，int8 输出就差一个 LSB，而层层漂一个
+ * LSB 的模型根本无法与参考比较。
+ * @note [en] Declared beside `infr_quant` rather than in a graph header because a
+ * kernel-tier caller has to be able to fill a `infr_quant` without pulling in
+ *            the runtime; resolving the pair is parameter arithmetic, not data
+ *            arithmetic, which is why no kernel body calls it.
+ * @note [zh] 声明放在 `infr_quant` 旁边而不是某个图层头里：内核层的调用方必须能在
+ * 不引入运行期的情况下填满一个 `infr_quant`。解这对数是**参数**算术、不是数据算术
+ *            ——这也正是没有任何内核体调用它的原因。
+ * @since 0.1.0
+ */
+void infr_quantize_multiplier(double ratio, int32_t *multiplier, int32_t *shift);
+
+/**
+ * @brief [en] Write a requantisation ratio into `quant`, filling both the exact
+ * pair and the portable float.
+ * @brief [zh] 把再量化比率写进 `quant`，精确定点对与可移植 float 一次填好。
+ * @param quant [en] Parameters to fill; NULL is a no-op.
+ * @param quant [zh] 待填写的参数；NULL 为空操作。
+ * @param ratio [en] `(scale_a * scale_b) / scale_out` in `double`.
+ * @param ratio [zh] `double` 域内的 `(scale_a * scale_b) / scale_out`。
+ * @note [en] The only writer of the two encodings, so they cannot disagree: the
+ * float is the pair projected back to `q31 * 2^shift / 2^31`, which is
+ *            within the pair's own rounding error -- below float resolution.
+ *            A ratio that resolves to `(0, 0)` (below `2^-31`, or
+ *            non-positive) also writes a zero float, which every int8 body
+ *            already rejects as "does not requantise".
+ * @note [zh] 两种写法的唯一写入点，因此它们不可能不一致：float 是把定点对投影回
+ * `q31 * 2^shift / 2^31` 的结果，误差是定点对自身的舍入误差——低于 float 的分辨
+ *            率。解成 `(0, 0)` 的比率（小于 `2^-31`，或非正）同时写 0 的 float，
+ *            而每个 int8 体本来就把这种情况当作“不做再量化”拒绝掉。
+ * @since 0.1.0
+ */
+void infr_quant_set_requant(infr_quant *quant, double ratio);
 
 /**
  * @brief [en] Quantize n floats to int8 using resolved parameters.

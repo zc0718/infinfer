@@ -109,3 +109,75 @@ TEST(QuantMultiplier, ReproducesEveryRatioToWithinHalfAnLsb) {
             << "ratio " << ratio << " multiplier " << multiplier << " shift " << shift;
     }
 }
+
+namespace {
+
+// The registered `requant` cell, which is how the library's own int8 tails reach the definition.
+const infr_kernel_desc* requant_cell() {
+    EXPECT_EQ(INFR_OK, infr_kernel_register_scalar());
+    return infr_kernel_find("requant", INFR_DTYPE_I32, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
+}
+
+
+} // namespace
+
+// The exact path, driven through the registry the way the library drives it. The three ratios are
+// picked for their branches rather than for realism: `1.7` is above one, so the shift is positive
+// and the operand is multiplied *before* the high multiply; the conv ratio is below one, the
+// common case; and `1e12` hits the `(2^31 - 1, 30)` clamp, which is the only way to reach the
+// saturating branches without inventing a multiplier by hand.
+TEST(QuantMultiplier, TheRegisteredCellExecutesTheFixedPointPair) {
+    struct Case {
+        double ratio;
+        std::int32_t accumulator;
+        std::int32_t zero_point;
+        std::int8_t expected;
+    };
+    // Values computed by hand against the reference's own two-step arithmetic -- which is *not*
+    // ideal rounding, and the `acc 1` case is where that shows: `1 * 0.25` is 0.25, which ideal
+    // rounding sends to 0, but the reference rounds the doubled operand first (`round(0.5) = 1`)
+    // and then shifts, so its answer is 1. Reproducing that quirk is the point of the exercise;
+    // "fixing" it here would put this test back in disagreement with every reference kernel.
+    const Case cases[] = {
+        {1.7, 100, 0, 127}, {1.7, -100, 0, -128}, {0.25, 3, 0, 1},     {0.25, 3, -7, -6},
+        {0.25, 1, 0, 1},    {1e12, 1, 0, 127},    {1e12, -1, 0, -128}, {1e12, 0, 0, 0},
+    };
+    for (const Case& item : cases) {
+        infr_quant quant{};
+        quant.kind = INFR_QUANT_PER_TENSOR;
+        quant.scale = 1.0F;
+        quant.zero_point = item.zero_point;
+        infr_quant_set_requant(&quant, item.ratio);
+        ASSERT_NE(0, quant.requant_multiplier_q31) << "ratio " << item.ratio;
+        const infr_kernel_desc* kernel = requant_cell();
+        ASSERT_NE(nullptr, kernel);
+        std::int8_t out = 0;
+        const void* inputs[2] = {&item.accumulator, nullptr};
+        void* outputs[1] = {&out};
+        ASSERT_EQ(INFR_OK, kernel->fn(inputs, outputs, 1U, &quant)) << "ratio " << item.ratio;
+        EXPECT_EQ(static_cast<int>(item.expected), static_cast<int>(out))
+            << "ratio " << item.ratio << " acc " << item.accumulator;
+    }
+}
+
+// Two rules, one struct: the writer always fills both, and a ratio the pair cannot hold leaves the
+// portable field at zero so the int8 cells keep refusing it by name.
+TEST(QuantMultiplier, TheWriterKeepsBothEncodingsAndRefusesWhatThePairCannotHold) {
+    infr_quant quant{};
+    quant.requant_multiplier_q31 = 12345;
+    quant.requant_shift = 7;
+    infr_quant_set_requant(&quant, 0.25);
+    EXPECT_EQ(1073741824, quant.requant_multiplier_q31);
+    EXPECT_EQ(-1, quant.requant_shift);
+    EXPECT_FLOAT_EQ(0.25F, quant.requant_multiplier);
+
+    // Below 2^-31: no pair, and a zero float rather than a tiny one, because a tiny one would let
+    // the cell run with a multiplier that means nothing.
+    infr_quant_set_requant(&quant, 1e-12);
+    EXPECT_EQ(0, quant.requant_multiplier_q31);
+    EXPECT_EQ(0, quant.requant_shift);
+    EXPECT_EQ(0.0F, quant.requant_multiplier);
+
+    // NULL is a no-op, not a crash: the contract says "may be NULL".
+    infr_quant_set_requant(nullptr, 0.25);
+}

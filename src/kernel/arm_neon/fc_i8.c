@@ -43,8 +43,6 @@ infr_status infr_arm_neon_fc_i8(const void *const *inputs, void *const *outputs,
     int32x4_t acc;
     int32_t lanes[4];
     int32_t total;
-    double scaled;
-    int32_t rounded;
     uint32_t i = 0U;
 
     if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
@@ -71,10 +69,8 @@ infr_status infr_arm_neon_fc_i8(const void *const *inputs, void *const *outputs,
         total += (int32_t)x[i] * (int32_t)w[i];
     }
 
-    /* The same three lines the reference writes, calling the reference's own clamp. */
-    scaled = ((double)total * (double)quant->requant_multiplier) + (double)quant->zero_point;
-    rounded = (int32_t)(scaled >= 0.0 ? scaled + 0.5 : scaled - 0.5);
-    out[0] = infr_scalar_clamp_i8(rounded);
+    /* The tail is the reference's own requantizer, so rounding and saturation have one definition. */
+    out[0] = infr_scalar_requantize_i32(total, quant);
     return INFR_OK;
 }
 

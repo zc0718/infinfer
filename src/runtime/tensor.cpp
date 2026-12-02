@@ -131,6 +131,8 @@ infr_status infr_tensor_init(infr_tensor* tensor, void* data, infr_dtype dtype, 
      *
      * 0 表示“这张张量不做再量化”：只有点积内核读它，且它们会拒绝非正值而不是把输出清零。 */
     tensor->quant.requant_multiplier = 0.0F;
+    tensor->quant.requant_multiplier_q31 = 0;
+    tensor->quant.requant_shift = 0;
     tensor->quant.channel_scales = nullptr;
     tensor->quant.channel_zero_points = nullptr;
     tensor->quant.channel_count = 0U;

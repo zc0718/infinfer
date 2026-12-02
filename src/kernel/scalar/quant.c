@@ -1,6 +1,8 @@
 // Conan::ImportStart
 #include <infinfer/kernel/kernel.h>
 
+#include <math.h>
+
 /* The fp32 order is part of the contract, so it is pinned in the source rather than in the build:
  * every kernel and every composition accumulates in the order written, never as a fused
  * multiply-add. Clang honours the standard pragma, GCC needs its own spelling, and MSVC does not
@@ -179,6 +181,148 @@ infr_status infr_scalar_dequantize_i8(const void *const *inputs, void *const *ou
     return infr_dequantize_i8((const int8_t *)inputs[0], (float *)outputs[0], element_count, quant);
 }
 
+/* The fixed-point tail of the reference kernels, transcribed rather than re-derived.
+ *
+ * Two primitives, because the reference splits it that way and the split is what makes the
+ * rounding auditable: a high multiply that returns `round(a * b / 2^31)` from a 64-bit product,
+ * and a right shift that rounds the same way. The nudge in the first is asymmetric on purpose
+ * (`+2^30` for a non-negative product, `1 - 2^30` for a negative one) -- that asymmetry is exactly
+ * "round half away from zero" once the division truncates towards zero, which is why it cannot be
+ * replaced by an arithmetic shift plus one constant.
+ *
+ * 参考内核的定点尾部，转写而不是重新推导。两个原语，因为参考就是这么切的，而这么切才能让
+ * 舍入可审计：一个高位乘把 64 位乘积变回 `round(a * b / 2^31)`，一个右移用同样的规则舍入。
+ * 第一个里的偏移量刻意不对称（非负乘积 `+2^30`，负乘积 `1 - 2^30`）——除法向零截断时，正是
+ * 这个不对称等于“半远离零”，所以它不能被换成“算术右移加一个常数”。 */
+
+static int32_t high_mul_q31(int32_t a, int32_t b) {
+    const int64_t product = (int64_t)a * (int64_t)b;
+    const int64_t nudge = product >= 0 ? (int64_t)(1 << 30) : (int64_t)(1 - (1 << 30));
+    const int64_t shifted = (product + nudge) / (int64_t)((int64_t)1 << 31);
+    if (shifted > (int64_t)INT32_MAX) {
+        return INT32_MAX;
+    }
+    if (shifted < (int64_t)INT32_MIN) {
+        return INT32_MIN;
+    }
+    return (int32_t)shifted;
+}
+
+/* Shifts right by `exponent` (0..31) with the same half-away-from-zero rounding. The threshold is
+ * raised by one for negative `x` because `x >> exponent` floors rather than truncates. */
+static int32_t round_shift_right(int32_t x, int exponent) {
+    int32_t mask;
+    int32_t remainder;
+    int32_t threshold;
+    if (exponent <= 0) {
+        return x;
+    }
+    mask = (int32_t)(((int64_t)1 << exponent) - 1);
+    remainder = x & mask;
+    threshold = (mask >> 1) + (x < 0 ? 1 : 0);
+    return (x >> exponent) + (remainder > threshold ? 1 : 0);
+}
+
+/* `MultiplyByQuantizedMultiplier`: the positive-shift case multiplies *before* the high multiply,
+ * so a ratio above one keeps its precision instead of being shifted after the rounding. The
+ * left-shifted operand is computed in int64 and saturated: the reference relies on int32 wrap
+ * there, which only a ratio above 2^30 could reach. */
+static int32_t multiply_by_q31(int32_t x, int32_t multiplier, int shift) {
+    const int left = shift > 0 ? shift : 0;
+    const int right = shift > 0 ? 0 : -shift;
+    int32_t pre_shifted = x;
+    if (left > 0) {
+        const int64_t wide = (int64_t)x * ((int64_t)1 << left);
+        if (wide > (int64_t)INT32_MAX) {
+            pre_shifted = INT32_MAX;
+        } else if (wide < (int64_t)INT32_MIN) {
+            pre_shifted = INT32_MIN;
+        } else {
+            pre_shifted = (int32_t)wide;
+        }
+    }
+    return round_shift_right(high_mul_q31(pre_shifted, multiplier), right);
+}
+
+/**
+ * @brief [en] Split a requantisation ratio into a Q0.31 multiplier and a shift.
+ * @brief [zh] 把一个再量化比率拆成 Q0.31 乘子与移位。
+ * @note [en] A transcription of the reference `QuantizeMultiplier`, clamps
+ * included. The two clamps are the part a "just multiply by the ratio"
+ * implementation does not have: a shift below -31 means the ratio is below
+ * 2^-31 and cannot be represented at all, and a shift above 30 would overflow
+ * the Q0.31 multiplier on use.
+ * @note [zh] 参考实现 `QuantizeMultiplier` 的转写，连夹取一起。这两处夹取正是
+ * “直接乘比率”那种写法没有的部分：指数低于 -31 意味着比率小于 2^-31、根本无法
+ *            表示；高于 30 则在用的时候会溢出 Q0.31 乘子。
+ * @note [en] A non-positive ratio and a NaN both resolve to `(0, 0)`: the pair
+ * has no representation for "requantise to nothing", and a multiplier that
+ *             silently zeroes an output is worse than a loud refusal downstream.
+ * @note [zh] 非正比率与 NaN 都解成 `(0, 0)`：这对数无法表示“什么都不再量化”，\n *            而一个静默把输出清零的乘子，比下游一次响亮的拒绝更糟。
+ * @since 0.1.0
+ */
+void infr_quantize_multiplier(double ratio, int32_t *multiplier, int32_t *shift) {
+    int exponent = 0;
+    double mantissa;
+    int64_t quantized;
+
+    if (multiplier == NULL || shift == NULL) {
+        return;
+    }
+    *multiplier = 0;
+    *shift = 0;
+    /* NaN fails the `>` comparison too, which is the intent. */
+    if (!(ratio > 0.0)) {
+        return;
+    }
+    mantissa = frexp(ratio, &exponent);
+    /* `mantissa` lands in [0.5, 1), so the product is in [2^30, 2^31) before
+     * rounding and only reaches 2^31 by rounding up -- which is why the
+     * accumulator is int64 and the halving below exists. */
+    quantized = (int64_t)((mantissa * 2147483648.0) + 0.5);
+    if (quantized == (int64_t)2147483648) {
+        quantized /= 2;
+        exponent += 1;
+    }
+    if (exponent < -31) {
+        return;
+    }
+    if (exponent > 30) {
+        *multiplier = INT32_MAX;
+        *shift = 30;
+        return;
+    }
+    *multiplier = (int32_t)quantized;
+    *shift = exponent;
+}
+
+/**
+ * @brief [en] Write a ratio into both encodings of `infr_quant`.
+ * @brief [zh] 把一个比率写进 `infr_quant` 的两种写法。
+ * @note [en] The float is derived *from* the pair on purpose. Writing
+ * `(float)ratio` instead would leave two numbers computed two ways, and a
+ * reader could not tell which one a kernel used; deriving it makes the float a
+ * projection of the only truth.
+ * @note [zh] float 是**从**定点对算出来的，这是刻意的。若改写成 `(float)ratio`，
+ * 就变成两个数各算一遍，读代码的人无法判断内核用的是哪一个；从定点对投影出来，
+ *            float 就只是唯一真值的投影。
+ * @since 0.1.0
+ */
+void infr_quant_set_requant(infr_quant *quant, double ratio) {
+    if (quant == NULL) {
+        return;
+    }
+    infr_quantize_multiplier(ratio, &quant->requant_multiplier_q31, &quant->requant_shift);
+    if (quant->requant_multiplier_q31 == 0) {
+        /* Below 2^-31 or non-positive: "does not requantise" is the only
+         * honest portable encoding of a ratio the pair cannot hold. */
+        quant->requant_multiplier = 0.0F;
+        return;
+    }
+    quant->requant_multiplier =
+        (float)((double)quant->requant_multiplier_q31 * ldexp(1.0, quant->requant_shift) / 2147483648.0);
+}
+
 /**
  * @brief [en] Turn an int32 accumulator into one int8: multiply by the resolved
  * multiplier, add the zero point, round half away from zero, saturate.
@@ -198,17 +342,33 @@ infr_status infr_scalar_dequantize_i8(const void *const *inputs, void *const *ou
  * @note [zh] 饱和在 double 域内、整数转换之前完成：int32
  * 累加器乘任何乘子都可能离开 8 位范围，
  *            而越界的浮点→整数转换是未定义行为，不会自己截断。
+ * @note [en] When `requant_multiplier_q31` is set, the fixed-point pair wins:
+ * it is the form the reference kernels execute, so a model that matches the
+ * reference in the pair would otherwise be re-rounded by this function's
+ * double arithmetic and drift by an LSB. The double path stays for callers
+ * that only filled the float (the parity tests do), which is the portable
+ * encoding described on the struct.
+ * @note [zh] 只要 `requant_multiplier_q31` 被填过，定点对就优先：那才是参考内核
+ * 执行的形式，否则“在定点对上与参考一致”的模型会被这里的 double 算术重新舍入一
+ * 次、漂掉一个 LSB。double 路径留给只填了 float 的调用方（对拍测试就是如此），
+ *            也就是结构体上描述的“可移植写法”。
  * @since 0.1.0
  */
 int8_t infr_scalar_requantize_i32(int32_t acc, const infr_quant *quant) {
-    const double scaled = ((double)acc * (double)quant->requant_multiplier) + (double)quant->zero_point;
-    if (scaled <= (double)INT8_MIN) {
-        return (int8_t)INT8_MIN;
+    if (quant->requant_multiplier_q31 != 0) {
+        const int32_t scaled = multiply_by_q31(acc, quant->requant_multiplier_q31, quant->requant_shift);
+        return infr_scalar_clamp_i8(scaled + quant->zero_point);
     }
-    if (scaled >= (double)INT8_MAX) {
-        return (int8_t)INT8_MAX;
+    {
+        const double scaled = ((double)acc * (double)quant->requant_multiplier) + (double)quant->zero_point;
+        if (scaled <= (double)INT8_MIN) {
+            return (int8_t)INT8_MIN;
+        }
+        if (scaled >= (double)INT8_MAX) {
+            return (int8_t)INT8_MAX;
+        }
+        return (int8_t)(scaled >= 0.0 ? scaled + 0.5 : scaled - 0.5);
     }
-    return (int8_t)(scaled >= 0.0 ? scaled + 0.5 : scaled - 0.5);
 }
 
 /**

@@ -167,16 +167,22 @@ int8_t gather_one_i8(const int8_t* in, const conv_plan& plan, uint32_t channel, 
 
 /* Per-output-channel requantization multiplier, `(input.scale * weight.scale) / output.scale`.
  * A per-tensor filter is the degenerate case and is read through the same helper, so the
- * inner loop never learns which scheme was declared. */
+ * inner loop never learns which scheme was declared.
+ *
+ * The ratio is computed in `double` from the three fp32 scales -- the expression and the
+ * precision the reference uses -- and `infr_quant_set_requant` then fills the exact fixed-point
+ * pair *and* the portable float from that one number, so no caller can see two encodings that
+ * disagree about which one to read. */
 bool channel_multiplier(const infr_tensor& filter, const infr_tensor& input, const infr_tensor& output,
-                        uint32_t channel, float* multiplier) {
+                        uint32_t channel, infr_quant* quant) {
     const float weight_scale =
         filter.quant.kind == INFR_QUANT_PER_CHANNEL ? filter.quant.channel_scales[channel] : filter.quant.scale;
     if (!(weight_scale > 0.0F)) {
         return false;
     }
-    *multiplier = (input.quant.scale * weight_scale) / output.quant.scale;
-    return *multiplier > 0.0F;
+    infr_quant_set_requant(quant, (static_cast<double>(input.quant.scale) * static_cast<double>(weight_scale)) /
+                                      static_cast<double>(output.quant.scale));
+    return quant->requant_multiplier > 0.0F;
 }
 
 } // namespace
@@ -574,7 +580,7 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                 infr_quant quant{};
                 quant.kind = INFR_QUANT_PER_TENSOR;
                 quant.zero_point = output->quant.zero_point;
-                if (!channel_multiplier(*filter, *input, *output, 0U, &quant.requant_multiplier)) {
+                if (!channel_multiplier(*filter, *input, *output, 0U, &quant)) {
                     status = INFR_ERR_INVALID_ARGUMENT;
                     break;
                 }
@@ -589,7 +595,7 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                     infr_quant quant{};
                     quant.kind = INFR_QUANT_PER_TENSOR;
                     quant.zero_point = output->quant.zero_point;
-                    if (!channel_multiplier(*filter, *input, *output, oc, &quant.requant_multiplier)) {
+                    if (!channel_multiplier(*filter, *input, *output, oc, &quant)) {
                         status = INFR_ERR_INVALID_ARGUMENT;
                         break;
                     }

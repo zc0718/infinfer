@@ -44,8 +44,6 @@ infr_status infr_x86_fc_i8(const void *const *inputs, void *const *outputs, uint
     const int8_t *w;
     int8_t *out;
     int32_t total;
-    double scaled;
-    int32_t rounded;
     __m128i acc;
     const __m128i zero = _mm_setzero_si128();
     uint32_t i = 0U;
@@ -79,10 +77,8 @@ infr_status infr_x86_fc_i8(const void *const *inputs, void *const *outputs, uint
         total += (int32_t)x[i] * (int32_t)w[i];
     }
 
-    /* The same three lines the reference writes, calling the reference's own clamp. */
-    scaled = ((double)total * (double)quant->requant_multiplier) + (double)quant->zero_point;
-    rounded = (int32_t)(scaled >= 0.0 ? scaled + 0.5 : scaled - 0.5);
-    out[0] = infr_scalar_clamp_i8(rounded);
+    /* The tail is the reference's own requantizer, so rounding and saturation have one definition. */
+    out[0] = infr_scalar_requantize_i32(total, quant);
     return INFR_OK;
 }
 

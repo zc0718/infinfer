@@ -1221,6 +1221,8 @@ inline void apply_quant(const I8Slot& slot, const std::vector<unsigned char>& by
     quant->scale = slot.scale;
     quant->zero_point = slot.zero_point;
     quant->requant_multiplier = 0.0F;
+    quant->requant_multiplier_q31 = 0;
+    quant->requant_shift = 0;
     quant->channel_scales = nullptr;
     if (scales != nullptr && slot.scale_count != 0U) {
         for (std::uint32_t i = 0; i < slot.scale_count; ++i) {
