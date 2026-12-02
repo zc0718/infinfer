@@ -93,15 +93,18 @@ TEST(Nms, SuppressesByIouKeepsTheRestAndPadsWithMinusOne) {
                                     &workspace));
     EXPECT_EQ(0U, infr_workspace_used(&workspace));
     /* A survives, B is suppressed by `81/119 = 0.681 > 0.5`, C survives, D is an exact duplicate of
-     * A and is suppressed at `IoU = 1.0`. The tail is `-1`, not left as it was.
+     * A and is suppressed at `IoU = 1.0`. The tail is `0`, not left as it was and not `-1` -- `0` is
+     * TFLite's padding value (G-298, measured against its kernel), and a ported graph may feed this
+     * slot straight into a `Gather`.
      *
      * A 留下；B 被 `81/119 = 0.681 > 0.5` 抑制；C 留下；D 与 A 完全重合，`IoU = 1.0` 时被抑制。
-     * 尾巴是 `-1`，而不是保持原样。 */
+     * 尾巴是 `0`，不是保持原样、也不是 `-1`——`0` 是 TFLite 的填充值（G-298，对着它的 kernel 量出来的），
+     * 而照它写的模型可能把这个槽直接喂给 `Gather`。 */
     ASSERT_EQ(2U, count);
     EXPECT_EQ(0, selected[0]);
     EXPECT_EQ(2, selected[1]);
-    EXPECT_EQ(-1, selected[2]);
-    EXPECT_EQ(-1, selected[3]);
+    EXPECT_EQ(0, selected[2]);
+    EXPECT_EQ(0, selected[3]);
 }
 
 TEST(Nms, AThresholdOfOneSuppressesOnlyExactDuplicates) {
@@ -142,7 +145,7 @@ TEST(Nms, TheScoreThresholdFiltersBeforeTheGreedyLoop) {
                                     &workspace));
     ASSERT_EQ(1U, count);
     EXPECT_EQ(0, selected[0]);
-    EXPECT_EQ(-1, selected[1]);
+    EXPECT_EQ(0, selected[1]) << "the unused slot is TFLite's padding, which is zero";
 }
 
 TEST(Nms, TiesAreBrokenByIndexSoTheAnswerDoesNotDependOnTheSort) {

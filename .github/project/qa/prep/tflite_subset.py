@@ -25,6 +25,7 @@ to a blob node, or say here why it does not.
 
 import math
 import pathlib
+import struct
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
@@ -126,6 +127,17 @@ BUILTINS = {
     # G-240）：矩阵从前端落地起就声称着它们，而"导入器能否服务"从来没人问过。`RELU` 不在此列，
     # 因为它是折成产出节点的激活字节，而不是自成节点。
     "TRANSPOSE": "transpose",
+    # Both spellings, because they are the same function with the bounds arriving in different
+    # places: V4 carries them as `options`, V5 as **input tensors**. The blob node takes them as
+    # parameters either way, so the two arms differ only in where they are read -- and the fact that
+    # the blob cannot express a *dynamic* bound is the reason `max_output_size` has to be a constant
+    # here, refused by name when it is not.
+    #
+    # 两种拼写都要，因为它们是同一个函数、只是把边界从不同的地方送进来：V4 用 `options`、V5 用
+    # **输入张量**。blob 节点两种情况下都把边界当参数，所以两条分支只差"从哪儿读"——而 blob 表
+    # 达不了**动态**上界，正是这里 `max_output_size` 必须为常量、且不是常量时按名拒绝的理由。
+    "NON_MAX_SUPPRESSION_V4": "nms",
+    "NON_MAX_SUPPRESSION_V5": "nms",
     "CONCATENATION": "concat",
     "SLICE": "slice",
     "MAX_POOL_2D": "max_pool2d",
@@ -405,6 +417,17 @@ def _type_problems(model, subgraph, op, label, schema, builtin):
         # 它在翻译时被丢掉，所以拿"int32 必须是常量"去要求它，等于为一个根本进不了 blob 的张量拒掉模型。
         if builtin == "TRANSPOSE_CONV" and position == 0:
             continue
+        # NMS is the one operator whose **outputs** are int32 by nature -- they are indices, not a
+        # shape or an argsort intermediate -- so its outputs are exempt from the "int32 must be a
+        # constant" rule. The rule keeps its reason for every other operator: a computed int32
+        # activation elsewhere really is a result this importer has no node for.
+        #
+        # NMS 是唯一一个**输出**天然是 int32 的算子——它们是下标，不是形状也不是 argsort 的中间结果
+        # ——所以它的输出不受"int32 必须是常量"这条规则约束。对其余算子这条规则保留它原本的理由：
+        # 别处算出来的 int32 激活确实是本导入器没有对应节点的结果。
+        if builtin in ("NON_MAX_SUPPRESSION_V4", "NON_MAX_SUPPRESSION_V5") and \
+                position >= len(op.inputs):
+            continue
         tensor = subgraph.tensors[slot]
         if tensor.type == schema.TensorType.INT64 and _tensor_is_constant(model, tensor):
             continue
@@ -420,6 +443,31 @@ def _type_problems(model, subgraph, op, label, schema, builtin):
             problems.append((label, f"tensor {tensor_name(tensor, slot)!r} is int8 and "
                                     f"{builtin} has no quantised form in this importer"))
     return problems
+
+
+def _scalar_constant(model, schema, tensor, index, what):
+    """One float/int32 scalar from a constant tensor, or a refusal that names it.
+
+    V5 carries its bounds as tensors, and the blob can only carry them as node parameters -- so the
+    tensor has to be a **constant**. Reading a runtime tensor's buffer here would return zeros and
+    the translated graph would then suppress nothing, which is the kind of wrong answer that looks
+    like a working model.
+
+    V5 把边界当张量给，而 blob 只能把它们当节点参数——所以那个张量必须是**常量**。在这里读一个运行期
+    张量的缓冲区会读到零,译出来的图于是什么都不抑制，这正是那种"看起来能跑"的错答案。
+    """
+    import numpy as np
+
+    if tensor is None:
+        raise Unsupported(f"op{index}: {what} is absent")
+    holder = tensor.buffer if tensor.buffer is not None else 0
+    raw = bytes(model.buffers[holder].data)
+    if not raw:
+        raise Unsupported(f"op{index}: {what} is not a constant; a blob node carries its bounds as "
+                          "parameters, and a slot's extent is static")
+    if tensor.type == schema.TensorType.FLOAT32:
+        return float(np.frombuffer(raw, dtype="<f4")[0])
+    return int(np.frombuffer(raw, dtype="<i4")[0])
 
 
 def operator_codes(model, schema):
@@ -568,9 +616,25 @@ def translate(model):
     shape_operands = {op.inputs[0] for op in subgraph.operators
                       if codes[op.opcodeIndex] == "TRANSPOSE_CONV" and op.inputs[0] >= 0}
 
+    # An NMS node is the one place where the generic "every tensor is an fp32 slot" rule is wrong on
+    # both sides: its three bounds are read as **node parameters** (a slot for them would be a
+    # constant nothing reads), and its two outputs are **int32** index lists (an fp32 slot would make
+    # the reader refuse the graph). Both are left to the arm below, which knows the widths.
+    #
+    # NMS 节点是"每个张量都是 fp32 槽"这条通用规则在两侧都不成立的唯一一处：它的三个边界被当作
+    # **节点参数**读（给它们建槽等于留下没人读的常量），它的两个输出是 **int32** 下标表（fp32 槽
+    # 会让读取器拒绝这张图）。两者都留给下面那条分支，它知道宽度。
+    nms_bounds = set()
+    nms_outputs = set()
+    for op in subgraph.operators:
+        if codes[op.opcodeIndex] in ("NON_MAX_SUPPRESSION_V4", "NON_MAX_SUPPRESSION_V5"):
+            nms_outputs.update(int(t) for t in op.outputs if t >= 0)
+            if len(op.inputs) >= 5:
+                nms_bounds.update(int(t) for t in op.inputs[2:5] if t >= 0)
+
     for index, tensor in enumerate(subgraph.tensors):
         name = tensor_name(tensor, index)
-        if index in shape_operands:
+        if index in shape_operands or index in nms_outputs or index in nms_bounds:
             continue
         if name in aliases:
             # The alias target is declared where it is produced. Declaring the reshape's own name
@@ -848,6 +912,72 @@ def translate(model):
             packed = sum((int(axis) & 0x7) << (3 * position) for position, axis in enumerate(perm))
             nodes.append({"op": "transpose", "in": resolved(named(op.inputs[0])), "out": out_name,
                           "p": (rank, packed, 0, 0)})
+            continue
+        if builtin in ("NON_MAX_SUPPRESSION_V4", "NON_MAX_SUPPRESSION_V5"):
+            # `inputs = [boxes, scores]` and `outputs = [selected, count]`, whatever the opcode says.
+            #
+            # **Which side the bounds arrive on is not decided by the opcode** (G-299). The schema
+            # says V4 carries them in `options` and V5 as three extra tensors, but TFLite's own
+            # converter today emits `NON_MAX_SUPPRESSION_V4` with **five inputs** and
+            # `builtinOptionsType: 0` -- measured on the model in `test_package/resources/kat/nms_kat/`,
+            # which this repository generated and then imported. So the arm reads the operand list
+            # rather than the name: five inputs means tensors, two means options, and anything else
+            # is refused. A translation that trusted the opcode would have refused the only real
+            # model this project has.
+            #
+            # `inputs = [框, 分数]`、`outputs = [选中下标, 计数]`，不论 opcode 说的是什么。
+            #
+            # **边界从哪一侧进来不是 opcode 决定的**（G-299）。schema 说 V4 放在 `options`、V5 放三个
+            # 额外张量，但 TFLite 自己的转换器今天发出的是**五个输入**、`builtinOptionsType: 0` 的
+            # `NON_MAX_SUPPRESSION_V4`——这是在 `test_package/resources/kat/nms_kat/` 里那个本仓生成
+            # 再导入的模型上量出来的。所以这条分支读的是操作数表而不是名字：五个输入就是张量、两个
+            # 就是 options，其它一律拒绝。相信 opcode 的翻译会拒掉本项目唯一一份真实模型。
+            if len(op.outputs) != 2:
+                raise Unsupported(f"op{index}: {builtin} with {len(op.outputs)} outputs; the blob's "
+                                  "node writes [selected, count] and nothing else")
+            selected_name = named(op.outputs[0])
+            count_name = named(op.outputs[1])
+            if len(op.inputs) >= 5:
+                # `[boxes, scores, max_output_size, iou_threshold, score_threshold]`, and all three
+                # bounds must be **constants**: a blob slot has a fixed extent, so a bound that
+                # arrives at run time cannot be a node parameter. Refused by name rather than by
+                # reading a buffer that is still empty.
+                #
+                # `[框, 分数, 最大输出数, iou 阈值, 分数阈值]`，三个边界都必须是**常量**：blob 槽尺寸
+                # 固定，于是运行期才到的上界不能是节点参数。按名拒绝，而不是去读一块还空着的缓冲区。
+                bound = _scalar_constant(model, schema, subgraph.tensors[op.inputs[2]], index,
+                                         "max_output_size")
+                iou = _scalar_constant(model, schema, subgraph.tensors[op.inputs[3]], index,
+                                       "iou_threshold")
+                score = _scalar_constant(model, schema, subgraph.tensors[op.inputs[4]], index,
+                                         "score_threshold")
+            elif len(op.inputs) == 2 and op.builtinOptions is not None:
+                options = op.builtinOptions
+                bound = int(getattr(options, "maxOutputSize", 0) or 0)
+                iou = float(getattr(options, "iouThreshold", 0.0) or 0.0)
+                score = float(getattr(options, "scoreThreshold", 0.0) or 0.0)
+            else:
+                raise Unsupported(f"op{index}: {builtin} with {len(op.inputs)} inputs and "
+                                  f"builtinOptionsType {op.builtinOptionsType}; expected either five "
+                                  "inputs (bounds as tensors) or two inputs plus options")
+            if bound <= 0:
+                raise Unsupported(f"op{index}: {builtin} with max_output_size {bound}; a blob's "
+                                  "index slot needs a positive bound to have a width")
+            # Both outputs are int32 runtime slots. `declare` with an empty payload is what makes
+            # them runtime rather than constant, and int32 is the width the format gained for
+            # embedding's indices -- this is the first producer on that channel.
+            #
+            # 两个输出都是 int32 运行期槽。空载荷的 `declare` 才是把它们做成运行期而不是常量的那一
+            # 步，而 int32 正是格式为嵌入下标放宽的那条通道——这里是它上面的第一个产出者。
+            declare(selected_name, [bound], b"", "i32")
+            declare(count_name, [1], b"", "i32")
+            nodes.append({"op": BUILTINS[builtin],
+                          "inputs": [resolved(named(op.inputs[0])), resolved(named(op.inputs[1]))],
+                          "outputs": [selected_name, count_name],
+                          "p": (bound,
+                                struct.unpack("<I", struct.pack("<f", iou))[0],
+                                struct.unpack("<I", struct.pack("<f", score))[0],
+                                0)})
             continue
         if builtin == "CONCATENATION":
             # Two inputs, because the blob's node reads `in` and `w`. A three-way concatenation is
@@ -1273,6 +1403,16 @@ def translate(model):
     if any(len(node.get("inputs", ())) + len(node.get("outputs", ())) > blobfmt.REF_MAX
            for node in nodes):
         version = blobfmt.VERSION_V5
+    elif any(node.get("inputs") or node.get("outputs") for node in nodes):
+        # The variadic spelling did not exist in v3, and a v3 encoder silently ignores those keys --
+        # which is exactly what happened to the first NMS translation: the node came out with an
+        # empty reference list and the blob still parsed. Any node that names its operands as lists
+        # therefore needs v4 or later, independent of how many there are.
+        #
+        # 变长写法在 v3 里不存在，而 v3 的编码器会**静默忽略**那两个键——NMS 的第一次翻译就是这样：
+        # 节点出来时引用表是空的，而 blob 仍然能解析。所以任何用列表点名操作数的节点都至少要 v4，
+        # 与引用个数无关。
+        version = blobfmt.VERSION_V4
     elif any(len(spec) > 3 for spec in slots):
         version = blobfmt.VERSION
     else:

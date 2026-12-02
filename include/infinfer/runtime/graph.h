@@ -1663,17 +1663,27 @@ infr_status infr_embedding_f32(const infr_tensor *table, const int32_t *indices,
  * @note [en] `max_output_size` is the **shape** of the answer, not a suggestion: a blob's slots are
  *            static, so the number of boxes a graph may keep has to be a property of the graph. This
  *            is how TFLite solves the same problem, and it is why the output is a fixed-size index
- *            slot padded with `-1` plus a count rather than a variable-length list.
+ *            slot padded with `0` plus a count rather than a variable-length list.
  * @note [zh] `max_output_size` 是答案的**形状**而不是建议：blob 的槽是静态的，所以一张图最多能留下
  *            多少个框必须是图的属性。TFLite 解决同一个问题用的是同一个办法，也正是输出要做成"定长下标
- *            槽（未用填 `-1`）+ 一个计数"而不是变长列表的原因。
+ *            槽（未用填 `0`）+ 一个计数"而不是变长列表的原因。
+ * @note [en] **`0` and not `-1`, and that was measured rather than chosen** (G-298). The padding
+ *            is TFLite's: `NON_MAX_SUPPRESSION_V4` with `pad_to_max_output_size` fills the tail
+ *            with zero, and a model written against it may feed that slot straight into a `Gather`
+ *            -- so a `-1` here would be a nicer sentinel and a wrong port. `selected_count` is what
+ *            says where the real indices end, and it is the only thing that does.
+ * @note [zh] **填 `0` 而不是 `-1`，而且是量出来的、不是选的**（G-298）。这是 TFLite 的填充值：带
+ *            `pad_to_max_output_size` 的 `NON_MAX_SUPPRESSION_V4` 把尾巴填成零，而照它写的模型可能
+ *            把这个槽直接喂给 `Gather`——所以在这里填 `-1` 是一个更漂亮的哨兵值和一个错误的移植。
+ *            "真下标到哪儿为止"由 `selected_count` 说，也只有它说。
  * @since 0.1.0
  */
 typedef struct infr_nms_params {
     /**
-     * @brief [en] Upper bound on kept boxes; the output slot holds this many indices, `-1` beyond
-     *            the count.
-     * @brief [zh] 保留框数的上限；输出槽就装这么多个下标，计数之后填 `-1`。
+     * @brief [en] Upper bound on kept boxes; the output slot holds this many indices, `0` beyond
+     *            the count (TFLite's padding value see the note above).
+     * @brief [zh] 保留框数的上限；输出槽就装这么多个下标，计数之后填 `0`（TFLite 的填充值，见上面
+     *            的注释）。
      */
     uint32_t max_output_size;
     /**
@@ -1702,9 +1712,9 @@ typedef struct infr_nms_params {
  * @param scores [zh] fp32 `[count]`；贪心顺序按它，同分时**下标小的优先**。
  * @param params [en] Thresholds and the output bound; must not be NULL.
  * @param params [zh] 阈值与输出上界；不得为 NULL。
- * @param selected [en] Receives `max_output_size` indices in selection order, then `-1`. Written in
+ * @param selected [en] Receives `max_output_size` indices in selection order, then `0`. Written in
  *                 full on every success, so a caller never reads a stale tail.
- * @param selected [zh] 收到 `max_output_size` 个下标（按选中顺序），其后是 `-1`。成功时**整块**
+ * @param selected [zh] 收到 `max_output_size` 个下标（按选中顺序），其后是 `0`。成功时**整块**
  *                 都会写，调用方不会读到上一轮的尾巴。
  * @param selected_count [en] Receives how many of those indices are real.
  * @param selected_count [zh] 收到其中有多少个是真下标。

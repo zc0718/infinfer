@@ -6,7 +6,7 @@
 
 #include "blob_graph.h"
 #include "generated/kat_nms_blob.h"
-#include "generated/kat_nms_image.h"
+#include "generated/kat_nms_expect.h"
 #include "kat_chain_nms.h"
 // Conan::ImportEnd
 
@@ -66,7 +66,7 @@ int kat_nms_run(kat_nms_result *result) {
     }
     memcpy(result->selected, view.outs[0], 3U * sizeof(int32_t));
     memcpy(&result->count, view.outs[1], sizeof(int32_t));
-    if (memcmp(result, kat_expect_bytes, sizeof(kat_nms_result)) != 0) {
+    if (memcmp(result, kat_nms_expect_bytes, sizeof(kat_nms_result)) != 0) {
         return KAT_BLOB_ERR_MISMATCH;
     }
     return KAT_BLOB_OK;

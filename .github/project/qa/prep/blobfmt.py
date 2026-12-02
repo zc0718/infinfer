@@ -258,7 +258,8 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # Non-maximum suppression: `inputs = [boxes, scores]`, `outputs = [selected, count]`,
       # `p = (max_output_size, iou_threshold as float bits, score_threshold as float bits, 0)`.
       # This is the first op whose **output** is int32: boxes are `[n, 4]` in TFLite's corner order
-      # `[y1, x1, y2, x2]`, `selected` is `max_output_size` int32 indices padded with `-1`, and
+      # `[y1, x1, y2, x2]`, `selected` is `max_output_size` int32 indices padded with `0` (TFLite's
+      # own padding value, G-298), and
       # `count` is a one-element int32 slot. The bound is a node parameter precisely because a
       # static-shape format cannot carry a list whose length depends on the data -- that was the
       # whole objection, and `max_output_size` is the answer to it rather than a way around it.
@@ -266,7 +267,8 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # 非极大值抑制：`inputs = [框, 分数]`，`outputs = [选中下标, 计数]`，
       # `p = (max_output_size, iou 阈值的 float 位, 分数阈值的 float 位, 0)`。这是第一个**输出**
       # 为 int32 的算子：框是 TFLite 角点序 `[y1, x1, y2, x2]` 的 `[n, 4]`，`selected` 是
-      # `max_output_size` 个 int32 下标、未用填 `-1`，`count` 是一元 int32 槽。上界之所以是节点
+      # `max_output_size` 个 int32 下标、未用填 `0`（TFLite 自己的填充值，G-298），`count` 是一元
+      # int32 槽。上界之所以是节点
       # 参数，正是因为静态形状格式载不动"长度随数据变"的列表——那本来就是全部反对意见，而
       # `max_output_size` 是对它的回答，不是绕开它。
       "nms": 27,

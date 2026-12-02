@@ -65,9 +65,11 @@ SCORE_THRESHOLD = 0.05
 #   A kept                          -> IoU(A,B) = 0.6807 > 0.6, so B is suppressed
 #   C kept                          -> IoU(A,D) = 1.0    > 0.6, so D is suppressed
 #   total kept = 2
-# The third slot stays `-1` because `max_output_size = 3` and only two survived, which is the
-# padding rule the format needs and the reason the count is a separate output.
-EXPECTED_SELECTED = [0, 2, -1]
+# The third slot stays `0` because `max_output_size = 3` and only two survived, which is the padding
+# rule the format needs and the reason the count is a separate output. **`0` and not `-1`**: TFLite
+# pads with zero (G-298, measured against TFLite's own kernel by `emit_nms_tflite_oracle.py`), and a
+# ported graph may feed this slot straight into a `Gather`.
+EXPECTED_SELECTED = [0, 2, 0]
 EXPECTED_COUNT = 2
 
 
@@ -99,7 +101,7 @@ def reference() -> tuple[list, int]:
                 break
         if not suppressed:
             kept.append(candidate)
-    padded = kept + [-1] * (MAX_OUTPUT_SIZE - len(kept))
+    padded = kept + [0] * (MAX_OUTPUT_SIZE - len(kept))
     return padded, len(kept)
 
 
@@ -163,7 +165,7 @@ def selftest(data: bytes) -> None:
     #
     # 以及这份夹具赖以成立的 IoU，**打印**而不是断言，于是注释里的数可以和代码算出的数对上。
     print(f"nms selftest: {len(data)} B, IoU(A,B) = {iou(BOXES[0], BOXES[1]):.6f}, "
-          f"selected = {padded}, count = {count}, expected [0, 2, -1] / 2")
+          f"selected = {padded}, count = {count}, expected [0, 2, 0] / 2")
 
 
 def main() -> int:
@@ -186,6 +188,19 @@ def main() -> int:
             raise SystemExit(f"nms fixture differs from the emitter: {args.out} "
                              f"({len(existing)} B on disk, {len(data)} B emitted)")
         print(f"nms fixture matches ({len(data)} bytes)")
+        # The third party in the meeting: TFLite's own kernel, recorded by `emit_nms_tflite_oracle.py`.
+        # Our reference and TFLite have to agree, and this is the place the two files are compared --
+        # so a change to either one that the other does not follow fails here rather than in a test
+        # that happens to read only one of them.
+        #
+        # 在同一答案上相遇的第三方：TFLite 自己的 kernel，由 `emit_nms_tflite_oracle.py` 记录。我们
+        # 这份参考与 TFLite 必须一致，两个文件就在这里比较——于是任何一方改了而另一方没跟，都在这里失败，
+        # 而不是在一个恰好只读其中一个的用例里。
+        oracle = args.out.parent / "tflite_expect.bin"
+        if oracle.exists() and oracle.read_bytes() != struct.pack("<4i", *EXPECTED_SELECTED, EXPECTED_COUNT):
+            raise SystemExit(f"nms fixture disagrees with TFLite's recorded answer: {oracle}")
+        if oracle.exists():
+            print("nms expectation agrees with TFLite's recorded answer")
         return 0
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes(data)

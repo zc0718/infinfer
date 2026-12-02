@@ -113,10 +113,14 @@ infr_status infr_nms_f32(const infr_tensor* boxes, const infr_tensor* scores, co
      * never reads the previous frame's tail. `-1` is the padding, which is also why the count is a
      * separate output: the list is fixed-length and the count is what says where it ends.
      *
-     * 成功时整块输出都会写，于是跨帧复用同一个槽的调用方不会读到上一帧的尾巴。填充值是 `-1`，这也
-     * 正是计数是**另一个**输出的原因：表是定长的，而计数说明它到哪儿为止。 */
+     * 成功时整块输出都会写，于是跨帧复用同一个槽的调用方不会读到上一帧的尾巴。
+     *
+     * 填充值是 **`0`**，不是 `-1`：这是 TFLite 的填充值（G-298，量出来的）。带
+     * `pad_to_max_output_size` 的 `NON_MAX_SUPPRESSION_V4` 把尾巴填零，而照它写的模型可能把这个
+     * 槽直接喂给 `Gather`——`-1` 在这里是个更漂亮的哨兵值和一个错误的移植。计数是**另一个**输出，
+     * 也只有它说明真下标到哪儿为止。 */
     for (std::uint32_t i = 0U; i < params->max_output_size; ++i) {
-        selected[i] = -1;
+        selected[i] = 0;
     }
     *selected_count = 0U;
 
