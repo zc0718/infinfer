@@ -87,6 +87,21 @@ NODE_SIZE_V4 = 60
 # 取十是因为带窥孔的一步 LSTM 是七个输入（`x, h, c, W, R, B, P`）加两个输出：第一个真实用户就会
 # 撑破的上限，只是为了好看才定的上限。
 REF_MAX = 10
+# Version 5 widens that array to sixteen, because the first operator that needed more was TFLite's
+# fused LSTM: it reads **fifteen** operands -- the activation, four input matrices, four recurrent
+# matrices, four gate biases and two carried states -- and writes one, sixteen in all. The
+# alternative to widening the record was to spell the operator as a composed subgraph, and a
+# subgraph cannot express a loop that carries state between steps; a format that cannot say "loop"
+# cannot claim to serve sequence models. v2/v3/v4 stay readable, and since the committed fixtures
+# are exactly those versions, the old paths keep their own regression.
+#
+# v5 把那个数组加宽到十六：第一个需要更多的算子是 TFLite 的 fused LSTM——它读**十五个**操作数
+# （激活、四个输入矩阵、四个循环矩阵、四个门偏置、两个携带状态）并写一个，一共十六个。加宽记录
+# 之外的另一种做法是把这个算子写成组合子图，而子图表达不了带状态的循环；一个说不出"循环"的格式
+# 也就不能声称服务序列模型。v2/v3/v4 继续可读，而既有夹具正是这几个版本，于是老路径自带回归。
+VERSION_V5 = 5
+NODE_SIZE_V5 = 84  # 4-byte header, sixteen 32-bit references, four parameters
+REF_MAX_V5 = 16
 DTYPE_F32 = 1
 DTYPE_I8 = 2
 DTYPE_I32 = 3
@@ -160,7 +175,11 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # 常量填充。一条记录只有四个 u32，而秩 4 的张量每条轴两个填充量，正好可以共用一个字：
       # `p[a] = before << 16 | after`。这个代价写出来而不是留给人撞：秩 ≤ 4、每个量 < 65536，
       # 与 transpose/resize 已有的"打包就把打包规则写下来"是同一条规矩。
-      "pad": 18}
+      "pad": 18,
+      # The fused LSTM: fifteen operands plus one output, which is why v5 exists.
+      # fused LSTM：十五个操作数加一个输出，v5 就是为它存在的。
+      "lstm_fused": 19,
+      }
 ACT = {"none": 0, "relu": 1, "relu_n1_to_1": 2, "relu6": 3, "tanh": 4, "sign_bit": 5,
        "hard_swish": 6, "hard_sigmoid": 7}
 
@@ -259,21 +278,22 @@ def encode_node(index_of, node, version: int = VERSION_V2) -> bytes:
         name = node.get(key)
         return NO_SLOT if name is None else index_of[name]
 
-    if version == VERSION_V4:
+    if version in (VERSION_V4, VERSION_V5):
+        limit = REF_MAX_V5 if version == VERSION_V5 else REF_MAX
         inputs = list(node.get("inputs", ()))
         outputs = list(node.get("outputs", ()))
         if not inputs or not outputs:
-            raise SystemExit(f"blobfmt: v4 node {node.get('op')} needs both `inputs` and `outputs`")
-        if len(inputs) + len(outputs) > REF_MAX:
-            raise SystemExit(f"blobfmt: v4 node {node.get('op')} has {len(inputs) + len(outputs)} "
-                             f"references, max {REF_MAX}")
+            raise SystemExit(f"blobfmt: v{version} node {node.get('op')} needs both `inputs` and `outputs`")
+        if len(inputs) + len(outputs) > limit:
+            raise SystemExit(f"blobfmt: v{version} node {node.get('op')} has {len(inputs) + len(outputs)} "
+                             f"references, max {limit}")
         for old_key in ("in", "out", "w", "b"):
             if old_key in node:
-                raise SystemExit(f"blobfmt: v4 node {node.get('op')} uses the v2/v3 `{old_key}` spelling")
+                raise SystemExit(f"blobfmt: v{version} node {node.get('op')} uses the v2/v3 `{old_key}` spelling")
         refs = [index_of[name] for name in inputs] + [index_of[name] for name in outputs]
-        refs += [NO_SLOT] * (REF_MAX - len(refs))
+        refs += [NO_SLOT] * (limit - len(refs))
         return (struct.pack("<BBBB", OP[node["op"]], ACT[node.get("act", "none")], len(inputs), len(outputs)) +
-                struct.pack(f"<{REF_MAX}I", *refs) +
+                struct.pack(f"<{limit}I", *refs) +
                 struct.pack("<4I", *node.get("p", (0, 0, 0, 0))))
 
     return (struct.pack("<BBH", OP[node["op"]], ACT[node.get("act", "none")], 0) +
@@ -314,13 +334,13 @@ def walk_slots(data: bytes):
     if len(data) < HEADER_SIZE or data[:8] != MAGIC:
         raise SystemExit("blobfmt: not an INFRKAT blob")
     version, node_count, slot_count, reserved = struct.unpack_from("<IIII", data, 8)
-    if version not in (VERSION_V2, VERSION, VERSION_V4):
+    if version not in (VERSION_V2, VERSION, VERSION_V4, VERSION_V5):
         raise SystemExit(f"blobfmt: unsupported version {version} (this reader is "
-                         f"v{VERSION_V2}, v{VERSION} or v{VERSION_V4})")
+                         f"v{VERSION_V2}, v{VERSION}, v{VERSION_V4} or v{VERSION_V5})")
     if reserved != 0:
         raise SystemExit("blobfmt: header reserved field is not zero")
     header = SLOT_HEADER_SIZE if version == VERSION_V2 else SLOT_HEADER_SIZE_V3
-    node_stride = NODE_SIZE_V4 if version == VERSION_V4 else NODE_SIZE
+    node_stride = NODE_SIZE_V5 if version == VERSION_V5 else (NODE_SIZE_V4 if version == VERSION_V4 else NODE_SIZE)
     offset = HEADER_SIZE
     if offset + node_count * node_stride > len(data):
         raise SystemExit("blobfmt: node table runs past the end of the blob")
@@ -334,7 +354,7 @@ def walk_slots(data: bytes):
         dims = list(struct.unpack_from("<4I", data, offset + 24))
         (byte_len,) = struct.unpack_from("<I", data, offset + 40)
         quant = {"kind": "none", "scale": 0.0, "zero_point": 0, "channel_scales": []}
-        if version == VERSION:
+        if version in (VERSION, VERSION_V4, VERSION_V5):
             kind, _r0, _r1, _r2, scale, zero_point, channel_count = struct.unpack_from(
                 "<BBBBfiI", data, offset + 44)
             quant = {
@@ -387,18 +407,20 @@ def nodes(data: bytes):
     version, node_count, _slot_count, _slots = walk_slots(data)
     decoded = []
     for index in range(node_count):
-        if version == VERSION_V4:
-            base = HEADER_SIZE + (index * NODE_SIZE_V4)
+        if version in (VERSION_V4, VERSION_V5):
+            limit = REF_MAX_V5 if version == VERSION_V5 else REF_MAX
+            stride = NODE_SIZE_V5 if version == VERSION_V5 else NODE_SIZE_V4
+            base = HEADER_SIZE + (index * stride)
             op, act, in_count, out_count = struct.unpack_from("<BBBB", data, base)
-            if in_count == 0 or out_count == 0 or (in_count + out_count) > REF_MAX:
-                raise SystemExit(f"blobfmt: v4 node {index} declares {in_count} in / {out_count} out")
-            refs = struct.unpack_from(f"<{REF_MAX}I", data, base + 4)
+            if in_count == 0 or out_count == 0 or (in_count + out_count) > limit:
+                raise SystemExit(f"blobfmt: v{version} node {index} declares {in_count} in / {out_count} out")
+            refs = struct.unpack_from(f"<{limit}I", data, base + 4)
             for slot in refs[in_count + out_count:]:
                 if slot != NO_SLOT:
-                    raise SystemExit(f"blobfmt: v4 node {index} has a reference past its counts")
+                    raise SystemExit(f"blobfmt: v{version} node {index} has a reference past its counts")
             inputs = tuple(refs[:in_count])
             outputs = tuple(refs[in_count:in_count + out_count])
-            params = struct.unpack_from("<4I", data, base + 4 + (REF_MAX * 4))
+            params = struct.unpack_from("<4I", data, base + 4 + (limit * 4))
         else:
             base = HEADER_SIZE + (index * NODE_SIZE)
             op = data[base]
