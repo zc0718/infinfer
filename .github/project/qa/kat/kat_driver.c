@@ -21,6 +21,9 @@
 #if defined(KAT_CHAIN_LSTMREAL)
 #include "kat_chain_lstmreal.h"
 #endif
+#if defined(KAT_CHAIN_TRANSCONV)
+#include "kat_chain_transconv.h"
+#endif
 #if defined(KAT_CHAIN_K3)
 #include "kat_chain_k3.h"
 #endif
@@ -51,6 +54,8 @@
 #include "generated/kat_helloi8_image.h"
 #elif defined(KAT_CHAIN_LSTMREAL)
 #include "generated/kat_lstmreal_image.h"
+#elif defined(KAT_CHAIN_TRANSCONV)
+#include "generated/kat_transconv_image.h"
 #elif defined(KAT_CHAIN_K2)
 #include "generated/kat_k2_image.h"
 #elif defined(KAT_CHAIN_K1)
@@ -165,6 +170,11 @@ typedef kat_helloi8_result kat_result;
 #define kat_run kat_helloi8_run
 #define kat_expect_len kat_helloi8_expect_len
 #define kat_expect kat_helloi8_expect
+#elif defined(KAT_CHAIN_TRANSCONV)
+typedef kat_transconv_result kat_result;
+#define kat_run kat_transconv_run
+#define kat_expect_len kat_transconv_expect_len
+#define kat_expect kat_transconv_expect
 #elif defined(KAT_CHAIN_LSTMREAL)
 /* Self-comparing, for the same reason k8 is: the expectation was produced by an interpreter over
  * the blob's own slots, not by a host run of this library, so there is nothing of ours to bake and
@@ -220,7 +230,7 @@ typedef kat_k0_result kat_result;
  * 调算子时变成那一档。发射器与校验器必须一致，否则 golden 在一个档下发射、在另一个档
  * 下比较——每条链末尾的 memcmp 会为了与图无关的理由变红。 */
 #if defined(KAT_CHAIN_K2) || defined(KAT_CHAIN_K2M) || defined(KAT_CHAIN_K2I8) || defined(KAT_CHAIN_HELLOI8) || \
-    defined(KAT_CHAIN_LSTMREAL) || \
+    defined(KAT_CHAIN_LSTMREAL) || defined(KAT_CHAIN_TRANSCONV) || \
     defined(KAT_CHAIN_K4) || \
     defined(KAT_CHAIN_K7)
 static int kat_pin_reference_tier(void) { return infr_kernel_set_tier(INFR_TIER_SCALAR) == INFR_OK ? 0 : 1; }

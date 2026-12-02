@@ -54,6 +54,7 @@
 #define KAT_BLOB_OP_DIV 17U
 #define KAT_BLOB_OP_PAD 18U
 #define KAT_BLOB_OP_LSTM_FUSED 19U
+#define KAT_BLOB_OP_TRANSPOSE_CONV 20U
 /* The LSTM arm is compiled in only when the chain asks for it. Not a size guess: with the arm
  * present the k2 MobileNet image overflows AN505's 32 KiB sram0 window by 524 bytes, and 32 KiB is
  * what the board has, not a number to raise. A build without the macro reports `KAT_BLOB_ERR_OP`
@@ -959,6 +960,47 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             status = infr_lstm_f32(&x_t, &w_t, &r_t, optional_b, &h_t, &c_t, optional_p, &params, &h_next, &c_next,
                                    workspace);
 #endif /* KAT_BLOB_WITH_LSTM */
+#if defined(KAT_BLOB_WITH_TRANSPOSE_CONV)
+        } else if (node->op == KAT_BLOB_OP_TRANSPOSE_CONV) {
+            /* `inputs = [input, filter, bias?]`; the four parameters pack the geometry in pairs, and
+             * the channel counts come from the slots. The data type is a single `ctx` rather than a
+             * registry lookup: the transpose convolution is an L2 operator, not a kernel.
+             *
+             * `inputs = [输入, 滤波器, 偏置?]`；四个参数把几何按对打包，通道数来自槽。dtype 是一次
+             * `ctx` 而不是注册表查找：转置卷积是 L2 算子，不是内核。 */
+            infr_conv_transpose_params tconv_params;
+            infr_tensor tconv_in;
+            infr_tensor tconv_w;
+            infr_tensor tconv_b;
+            infr_tensor tconv_out;
+            const float *tconv_bias = 0;
+            if (node->in_count < 2U || node->in_count > 3U || node->out_count != 1U) {
+                return KAT_BLOB_ERR_TABLE;
+            }
+            if (!bind_slot(bytes, &slots[node->refs[0]], arena, &tconv_in) ||
+                !bind_slot(bytes, &slots[node->refs[1]], arena, &tconv_w) ||
+                !bind_slot(bytes, &slots[node->refs[node->in_count]], arena, &tconv_out)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            if (node->in_count > 2U) {
+                if (!bind_slot(bytes, &slots[node->refs[2]], arena, &tconv_b)) {
+                    return KAT_BLOB_ERR_SLOT;
+                }
+                tconv_bias = (const float *)tconv_b.data;
+            }
+            tconv_params.kernel_h = node->p[0] >> 16;
+            tconv_params.kernel_w = node->p[0] & 0xFFFFU;
+            tconv_params.stride_h = node->p[1] >> 16;
+            tconv_params.stride_w = node->p[1] & 0xFFFFU;
+            tconv_params.pad_top = node->p[2] >> 16;
+            tconv_params.pad_bottom = node->p[2] & 0xFFFFU;
+            tconv_params.pad_left = node->p[3] >> 16;
+            tconv_params.pad_right = node->p[3] & 0xFFFFU;
+            tconv_params.in_channels = tconv_in.shape.dims[3];
+            tconv_params.out_channels = tconv_w.shape.dims[0];
+            status = infr_conv_transpose_f32(&tconv_in, &tconv_w, tconv_bias, &tconv_params, &tconv_out,
+                                             workspace);
+#endif /* KAT_BLOB_WITH_TRANSPOSE_CONV */
 #if defined(KAT_BLOB_WITH_LSTM_FUSED)
         } else if (node->op == KAT_BLOB_OP_LSTM_FUSED) {
             /* The whole sequence in one call: fifteen operands in the operator's own order --

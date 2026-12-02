@@ -1,0 +1,34 @@
+{
+  "graph": "transpose_conv",
+  "blob_version": 2,
+  "blob_bytes": 500,
+  "input": [
+    1,
+    3,
+    4,
+    2
+  ],
+  "filter": [
+    3,
+    3,
+    3,
+    2
+  ],
+  "output": [
+    1,
+    5,
+    7,
+    3
+  ],
+  "stride": [
+    2,
+    2
+  ],
+  "padding": [
+    1,
+    1,
+    1,
+    1
+  ],
+  "note": "the filter is OHWI, the layout the real models carry; the padding is four numbers because an odd total does not split evenly"
+}

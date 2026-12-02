@@ -95,6 +95,10 @@ constexpr std::uint8_t kOpLstm = 13;
 // fused LSTM：十五个操作数、一个输出。它与 `kOpLstm` 只共享算术，而那份算术住在 L2 算子里，不在
 // 这里。
 constexpr std::uint8_t kOpLstmFused = 19;
+// Transpose convolution. The four parameters pack the geometry in pairs, the same way `pad` packs
+// its amounts; the channel counts come from the slots rather than the record.
+// 转置卷积。四个参数把几何按对打包，与 `pad` 打包填充量是同一种做法；通道数来自槽而不是记录。
+constexpr std::uint8_t kOpTransposeConv = 20;
 /* B1: the four elemental operators, appended for the same reason the blob format appended them --
  * a code is a decoder contract, so nothing above this line moves.
  *
@@ -1044,6 +1048,55 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             params.clip = clip;
             status = infr_lstm_f32(&x_t, &w_t, &r_t, optional_b, &h_t, &c_t, optional_p, &params, &h_next, &c_next,
                                    workspace);
+        } else if (node.op == kOpTransposeConv) {
+            infr_tensor in_t{};
+            infr_tensor w_t{};
+            if (!detail::bind(blob, arena, in_of(node), &in_t, err) ||
+                !detail::bind(blob, arena, w_of(node), &w_t, err)) {
+                *err = where + ": " + *err;
+                return false;
+            }
+            const Slot& w_slot = blob.slots[w_of(node)];
+            if (in_t.shape.rank != 4 || w_slot.rank != 4) {
+                *err = where + ": a transpose convolution is a rank-four operator on both sides";
+                return false;
+            }
+            infr_conv_transpose_params params{};
+            params.kernel_h = node.p[0] >> 16;
+            params.kernel_w = node.p[0] & 0xFFFFU;
+            params.stride_h = node.p[1] >> 16;
+            params.stride_w = node.p[1] & 0xFFFFU;
+            params.pad_top = node.p[2] >> 16;
+            params.pad_bottom = node.p[2] & 0xFFFFU;
+            params.pad_left = node.p[3] >> 16;
+            params.pad_right = node.p[3] & 0xFFFFU;
+            params.in_channels = in_t.shape.dims[3];
+            params.out_channels = w_slot.dims[0];
+            if (w_slot.dims[1] != params.kernel_h || w_slot.dims[2] != params.kernel_w ||
+                w_slot.dims[3] != params.in_channels) {
+                *err = where + ": filter dims are not [oc, kernel_h, kernel_w, in]";
+                return false;
+            }
+            infr_shape derived{};
+            infr_status status = infr_conv_transpose_output_shape(&params, &in_t.shape, &derived);
+            if (status != INFR_OK) {
+                *err = where + ": infr_conv_transpose_output_shape: " + infr_status_str(status);
+                return false;
+            }
+            if (!detail::same_dims(out_slot, derived)) {
+                *err = where + ": declared output dims disagree with the transpose geometry";
+                return false;
+            }
+            const float* bias = nullptr;
+            if (node.in_count > 2) {
+                infr_tensor b_t{};
+                if (!detail::bind(blob, arena, node.refs[2], &b_t, err)) {
+                    *err = where + ": " + *err;
+                    return false;
+                }
+                bias = static_cast<const float*>(b_t.data);
+            }
+            status = infr_conv_transpose_f32(&in_t, &w_t, bias, &params, &out_t, workspace);
         } else if (node.op == kOpLstmFused) {
             // The operator's own input order, position for position: activation, four input
             // matrices (`i, f, c, o`), four recurrent matrices, four biases, two states, and then
