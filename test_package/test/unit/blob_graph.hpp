@@ -105,6 +105,20 @@ constexpr std::uint8_t kOpTransposeConv = 20;
 // 奇异值滤波器。它的状态操作数才是这一个有意思的地方：算子**写**它，所以那个槽必须是运行期内存，而
 // 想让这一层跨调用记住东西的调用方要自己留住 arena。
 constexpr std::uint8_t kOpSvdf = 21;
+// Attention over a prompt, and one decode step over a key/value cache. Appended, never inserted:
+// a code is a decoder contract.
+// `attention`        `p = (heads, scale bits, causal, 0)`, `inputs = [query, key, value]`
+// `attention_cache`  `p = (heads, position, scale bits, 0)`, `inputs = [query, key, value, k_cache,
+//                    v_cache]` -- the two caches are written operands, so they must be persistent
+//                    runtime slots; a constant cache would be a write into the blob's own bytes.
+//
+// 整段提示上的注意力，以及在一份键/值缓存上的一步解码。追加而不插入：码是解码器的契约。
+// `attention`       `p = (头数, scale 的位, 是否因果, 0)`，`inputs = [查询, 键, 值]`
+// `attention_cache` `p = (头数, 槽位, scale 的位, 0)`，`inputs = [查询, 键, 值, 键缓存, 值缓存]`——
+//                   两个缓存是被写入的操作数，所以必须是持久的运行期槽；常量缓存意味着往 blob 自己的
+//                   字节里写。
+constexpr std::uint8_t kOpAttention = 23;
+constexpr std::uint8_t kOpAttentionCache = 24;
 /* B1: the four elemental operators, appended for the same reason the blob format appended them --
  * a code is a decoder contract, so nothing above this line moves.
  *
@@ -553,7 +567,17 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
                 tail += need;
             }
             for (std::size_t index = 0; index < count; ++index) {
-                if (is_runtime[index] && last_use[index] == position) {
+                /* A **persistent** slot is never released: its contents have to be there when the graph
+                 * is called again, so handing its memory to a later dead buffer would destroy the state
+                 * the caller keeps. The `kvdecode` fixture found this: the caches were correct at the
+                 * end of the decode nodes and had been overwritten by the gathering `concat`s three
+                 * nodes later, which only shows up on the *second* call of a real decoder.
+                 *
+                 * **持久**槽永不被释放：它的内容必须在图下次被调用时还在，把它的内存交给后面某个死
+                 * 缓冲区，等于毁掉调用方留着的状态。`kvdecode` 夹具发现了这一点：缓存在解码节点结束时
+                 * 是对的，三个节点之后被收拢的 `concat` 覆盖了——而这在真实解码器的**第二次**调用才
+                 * 会显现。 */
+                if (is_runtime[index] && last_use[index] == position && (out->slots[index].flags & 1U) == 0U) {
                     free_blocks.push_back(Free{out->slots[index].arena, detail::slot_floats(out->slots[index])});
                 }
             }
@@ -1200,6 +1224,66 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             params.input_size = node.p[1];
             params.hidden_size = node.p[2];
             status = infr_lstm_fused_f32(&slots_t[0], &slots_t[13], &slots_t[14], &weights, &params, &out_t, workspace);
+        } else if (node.op == kOpAttention) {
+            infr_tensor q_t{};
+            infr_tensor k_t{};
+            infr_tensor v_t{};
+            if (node.in_count != 3 || node.out_count != 1 || !detail::bind(blob, arena, node.refs[0], &q_t, err) ||
+                !detail::bind(blob, arena, node.refs[1], &k_t, err) ||
+                !detail::bind(blob, arena, node.refs[2], &v_t, err)) {
+                *err = where + ": " +
+                       (node.in_count != 3 || node.out_count != 1
+                            ? "an attention node takes [query, key, value] and one output"
+                            : *err);
+                return false;
+            }
+            infr_attention_params params{};
+            params.heads = node.p[0];
+            /* The scale is a float, so it travels as its bit pattern -- the same way `lstm` carries
+             * its clip. A blob parameter is four bytes and a float is four bytes; spelling the
+             * conversion out at the two places that read it is cheaper than a second field.
+             *
+             * 缩放是 float，所以以位模式旅行——与 `lstm` 携带 clip 相同。blob 参数是四个字节，float
+             * 也是四个字节；在读取它的两处把转换写出来，比多一个字段便宜。 */
+            static_assert(sizeof params.scale == sizeof node.p[1], "fp32 and uint32 are the same width");
+            std::memcpy(&params.scale, &node.p[1], sizeof params.scale);
+            params.causal = static_cast<std::uint8_t>(node.p[2]);
+            status = infr_attention_f32(&q_t, &k_t, &v_t, &params, &out_t, workspace);
+        } else if (node.op == kOpAttentionCache) {
+            infr_tensor q_t{};
+            infr_tensor k_t{};
+            infr_tensor v_t{};
+            infr_tensor k_cache_t{};
+            infr_tensor v_cache_t{};
+            if (node.in_count != 5 || node.out_count != 1 || !detail::bind(blob, arena, node.refs[0], &q_t, err) ||
+                !detail::bind(blob, arena, node.refs[1], &k_t, err) ||
+                !detail::bind(blob, arena, node.refs[2], &v_t, err) ||
+                !detail::bind(blob, arena, node.refs[3], &k_cache_t, err) ||
+                !detail::bind(blob, arena, node.refs[4], &v_cache_t, err)) {
+                *err = where + ": " +
+                       (node.in_count != 5 || node.out_count != 1
+                            ? "a cache-attention node takes [q, k, v, k_cache, v_cache] and one output"
+                            : *err);
+                return false;
+            }
+            /* A constant cache would be a write into the blob's own bytes, which flash does not take;
+             * a cache the *caller* supplies would be a place the caller can forget to keep. Both are
+             * refused for the same reason the SVDF state is: the graph owns it.
+             *
+             * 常量缓存意味着往 blob 自己的字节里写，而 flash 不接受写入；由**调用方**提供的缓存则是
+             * 调用方可以忘记保存的地方。两者被拒绝的理由与 SVDF 的状态相同：它由图持有。 */
+            for (const std::uint32_t ref : {node.refs[3], node.refs[4]}) {
+                if (ref >= static_cast<std::uint32_t>(blob.slots.size()) || blob.slots[ref].byte_len != 0) {
+                    *err = where + ": a key/value cache must be a persistent runtime slot, not a constant";
+                    return false;
+                }
+            }
+            infr_attention_cache_params params{};
+            params.heads = node.p[0];
+            params.position = node.p[1];
+            static_assert(sizeof params.scale == sizeof node.p[2], "fp32 and uint32 are the same width");
+            std::memcpy(&params.scale, &node.p[2], sizeof params.scale);
+            status = infr_attention_cache_f32(&q_t, &k_t, &v_t, &k_cache_t, &v_cache_t, &params, &out_t, workspace);
         } else {
             *err = where + ": unknown op " + std::to_string(node.op);
             return false;

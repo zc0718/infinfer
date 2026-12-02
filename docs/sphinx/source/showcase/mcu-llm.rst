@@ -28,18 +28,19 @@ today.
      - ``add``, ``layer_norm``, ``mul``, ``sigmoid``, ``tanh``
      - nothing at the arithmetic level
    * - the key/value cache
-     - --
-     - an operator that **owns** the cache: appends the new key/value rows and reads the whole
-       history. Today a caller would have to re-feed the history every token, which costs the
-       quadratic work the cache exists to avoid
+     - ``attention_cache``: appends the new key/value rows and attends over the history in **one**
+       call, so a caller cannot append twice or forget to append
+     - nothing at the operator level. A blob carries one node per decode step, because the slot index
+       is a node parameter and a blob is a graph specialised to one call
    * - the cache as storage
-     - --
-     - a persistent region. A blob is read-only weights plus an arena the caller lends for one
-       call; nothing in it survives to the next token
+     - a slot flag marks a buffer **persistent**: the graph owns it across calls, the executor neither
+       asks the caller for it nor reuses its memory
+     - a memory budget on a physical part (flash / RAM / peak arena for a whole model)
 
-So the honest summary is: **every piece of the arithmetic is already a kernel here, and the two
-pieces that make it a decode loop are not.** That is a smaller gap than "we have no LLM support",
-and a larger one than "we could run it today".
+So the honest summary is: **the decode loop is expressible here now.** Both pieces that were missing
+-- the operator that owns the cache, and storage that survives between calls -- exist and are graded
+below. What is still missing is the last two rows of every other page's ladder: a whole model through
+the blob path on a part, and its memory budget.
 
 Nothing on this page softens the refusal in :doc:`../scope`: the MCU tier promises the
 convolution, fully-connected and recurrent families and nothing beyond them, and a language model
@@ -51,14 +52,19 @@ needs across *calls*, which today has no home here at all.
 Where it ran
 ------------
 
-**Not yet on this library.** An implementation outside this repository has reported a small
-language model running on a 36 MB microcontroller; that number is theirs, not a measurement made
-here, and this page does not borrow it.
+**Host.** A real ``MiniMindForCausalLM`` (two layers, four query heads over two key heads, tied
+embeddings) runs out of this library's operators, and its logits agree with the model's own to
+``6e-8``. The same model run as **one decode step per token**, each layer keeping a key/value cache,
+agrees with the single-call pass at every position to the same ``6e-8`` -- which is the check this
+page used to say would come last.
 
-When the two missing pieces exist, this is the order the evidence will arrive in, and each step
-gets graded the way every other page is: ``host``, then ``simulator``, then ``one target`` with a
-memory budget, then a token-by-token check that the cached path produces the **same** logits as
-running the whole sequence in one call.
+**Simulator.** Two emulated parts -- QEMU's Cortex-M4 and Renode's ST STM32F407 and STM32F767 --
+run a graph of one prompt pass and three decode steps over a **persistent** cache, and the third
+step equals the prompt's third row byte for byte on all three.
+
+**Not yet: one physical target with a memory budget**, for a whole model rather than a three-position
+graph. That is the remaining rung, and it needs the model's weights as a blob (about 100 KB at the
+size used above) plus a flash/RAM/peak-arena row like every other page carries.
 
 What it is not
 --------------
@@ -68,5 +74,8 @@ What it is not
 - **Not a promise of a speed.** A transformer on an MCU is memory-bandwidth-bound long before it is
   arithmetic-bound, and the performance numbers in :doc:`../performance` are what this library has
   actually measured, on the operators it has.
+- **Not the whole model through the blob path.** What ran on the emulated parts is a graph that
+  exercises the cache operator end to end, not a trained model's full forward. The host run is the
+  full forward; the target run is the operator path under it.
 - **Not a substitute for the real capability boundary.** :doc:`../capability` remains the list of
   what is served; this page is a destination, not a status.

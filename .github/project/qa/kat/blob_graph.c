@@ -56,6 +56,17 @@
 #define KAT_BLOB_OP_LSTM_FUSED 19U
 #define KAT_BLOB_OP_TRANSPOSE_CONV 20U
 #define KAT_BLOB_OP_SVDF 21U
+/* Attention over a prompt and one decode step over a key/value cache. Appended, as always.
+ *
+ * `attention`        p = (heads, scale bits, causal, 0), inputs = [q, k, v]
+ * `attention_cache`  p = (heads, position, scale bits, 0), inputs = [q, k, v, k_cache, v_cache]
+ *
+ * 整段提示上的注意力，以及在一份键/值缓存上的一步解码。一如既往是追加。
+ *
+ * `attention`        p = (头数, scale 的位, 是否因果, 0)，inputs = [q, k, v]
+ * `attention_cache`  p = (头数, 槽位, scale 的位, 0)，inputs = [q, k, v, 键缓存, 值缓存] */
+#define KAT_BLOB_OP_ATTENTION 23U
+#define KAT_BLOB_OP_ATTENTION_CACHE 24U
 /* The slot flag bit the format states; mirrors `blobfmt.SLOT_FLAG_PERSISTENT`. */
 #define KAT_BLOB_SLOT_PERSISTENT 1U
 /* The LSTM arm is compiled in only when the chain asks for it. Not a size guess: with the arm
@@ -511,7 +522,17 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             /* Release every slot whose last use was this node, keeping the list sorted by
          * offset so the scan above is first-fit. */
             for (k = 0U; k < slot_count; ++k) {
-                if (slots[k].byte_len == 0U && last_use[k] == i && written[k] != 0) {
+                /* A persistent slot is never released: its contents have to be there when the graph is
+                 * called again. The `kvdecode` fixture found this on the host side -- the caches were
+                 * right at the end of the decode nodes and overwritten by the gathering `concat`s
+                 * afterwards -- and the executor has to obey the same rule or the two decoders disagree
+                 * about what "persistent" means.
+                 *
+                 * 持久槽永不被释放：它的内容必须在图下次被调用时还在。`kvdecode` 夹具在宿主侧发现了
+                 * 这一点——缓存在解码节点结束时是对的，之后被收拢的 `concat` 覆盖——执行器也必须守同
+                 * 一条规则，否则两个解码器对"持久"的理解就不一致。 */
+                if (slots[k].byte_len == 0U && last_use[k] == i && written[k] != 0 &&
+                    (slots[k].flags & KAT_BLOB_SLOT_PERSISTENT) == 0U) {
                     uint32_t at = free_count;
                     while (at > 0U && free_off[at - 1U] > slots[k].arena) {
                         free_off[at] = free_off[at - 1U];
@@ -1033,6 +1054,74 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             status = infr_svdf_f32(&svdf_in, &svdf_feature, &svdf_time, svdf_bias_ptr, &svdf_state,
                                    &svdf_params, &svdf_out, workspace);
 #endif /* KAT_BLOB_WITH_SVDF */
+#if defined(KAT_BLOB_WITH_ATTENTION)
+        } else if (node->op == KAT_BLOB_OP_ATTENTION) {
+            /* The two extents a slot cannot state -- how many query heads there are and the score
+             * scale -- plus whether the mask is causal. Everything else comes from the slots.
+             *
+             * 槽说不出来的两个尺寸——几个查询头与分数缩放——加上掩码是否因果。其余全部来自槽。 */
+            infr_attention_params attention_params;
+            infr_tensor attention_q;
+            infr_tensor attention_k;
+            infr_tensor attention_v;
+            infr_tensor attention_out;
+            union {
+                uint32_t u;
+                float f;
+            } attention_scale;
+            if (node->in_count != 3U || node->out_count != 1U) {
+                return KAT_BLOB_ERR_TABLE;
+            }
+            if (!bind_slot(bytes, &slots[node->refs[0]], arena, &attention_q) ||
+                !bind_slot(bytes, &slots[node->refs[1]], arena, &attention_k) ||
+                !bind_slot(bytes, &slots[node->refs[2]], arena, &attention_v) ||
+                !bind_slot(bytes, &slots[node->refs[3]], arena, &attention_out)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            attention_params.heads = node->p[0];
+            attention_scale.u = node->p[1];
+            attention_params.scale = attention_scale.f;
+            attention_params.causal = (uint8_t)node->p[2];
+            status = infr_attention_f32(&attention_q, &attention_k, &attention_v, &attention_params,
+                                        &attention_out, workspace);
+        } else if (node->op == KAT_BLOB_OP_ATTENTION_CACHE) {
+            /* The caches are written operands, so a constant one would be a write into the blob's own
+             * bytes; the executor refuses it here for the same reason the host reader does.
+             *
+             * 缓存是被写入的操作数，所以常量缓存等于往 blob 自己的字节里写；执行器在这里拒绝它，
+             * 理由与宿主读取器相同。 */
+            infr_attention_cache_params cache_params;
+            infr_tensor cache_q;
+            infr_tensor cache_k;
+            infr_tensor cache_v;
+            infr_tensor cache_key;
+            infr_tensor cache_value;
+            infr_tensor cache_out;
+            union {
+                uint32_t u;
+                float f;
+            } cache_scale;
+            if (node->in_count != 5U || node->out_count != 1U) {
+                return KAT_BLOB_ERR_TABLE;
+            }
+            if (slots[node->refs[3]].byte_len != 0U || slots[node->refs[4]].byte_len != 0U) {
+                return KAT_BLOB_ERR_TABLE;
+            }
+            if (!bind_slot(bytes, &slots[node->refs[0]], arena, &cache_q) ||
+                !bind_slot(bytes, &slots[node->refs[1]], arena, &cache_k) ||
+                !bind_slot(bytes, &slots[node->refs[2]], arena, &cache_v) ||
+                !bind_slot(bytes, &slots[node->refs[3]], arena, &cache_key) ||
+                !bind_slot(bytes, &slots[node->refs[4]], arena, &cache_value) ||
+                !bind_slot(bytes, &slots[node->refs[5]], arena, &cache_out)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            cache_params.heads = node->p[0];
+            cache_params.position = node->p[1];
+            cache_scale.u = node->p[2];
+            cache_params.scale = cache_scale.f;
+            status = infr_attention_cache_f32(&cache_q, &cache_k, &cache_v, &cache_key, &cache_value,
+                                              &cache_params, &cache_out, workspace);
+#endif /* KAT_BLOB_WITH_ATTENTION */
 #if defined(KAT_BLOB_WITH_TRANSPOSE_CONV)
         } else if (node->op == KAT_BLOB_OP_TRANSPOSE_CONV) {
             /* `inputs = [input, filter, bias?]`; the four parameters pack the geometry in pairs, and

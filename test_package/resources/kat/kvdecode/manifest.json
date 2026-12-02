@@ -1,0 +1,12 @@
+{
+  "graph": "kvdecode",
+  "blob_version": 5,
+  "blob_bytes": 2076,
+  "heads": 1,
+  "kv_heads": 1,
+  "dim": 2,
+  "positions": 3,
+  "capacity": 3,
+  "scale": 1.0,
+  "note": "the expectation is [prompt row 0..2, decode out 0..2]; the chain also asserts that decode out 2 equals prompt row 2, which is the same statement as 'a decode step is a full pass that stops early'"
+}

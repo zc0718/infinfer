@@ -203,6 +203,30 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # `p = (滤波器数, 单元数, 记忆步数, 0)`。**状态**才是有意思的那个操作数：它由算子写入，所以必须是
       # 运行期槽——没有写者的槽会被读成图输入，而这正是对的：想让这一层记住东西的调用方，得自己带记忆来。
       "svdf": 21,
+      # Attention, `inputs = [query, key, value]`, `outputs = [output]`, `p = (heads, scale as float
+      # bits, causal, 0)`. Every extent comes from the slots -- heads from the query's first axis,
+      # the row counts from the second, the head width from the third -- so the record carries only
+      # what a slot cannot say: how many query heads there are, the score scale, and whether the mask
+      # is causal. The scale is a **float** and travels as its bit pattern, the same way `lstm`
+      # carries its clip.
+      #
+      # 注意力，`inputs = [查询, 键, 值]`，`outputs = [输出]`，`p = (头数, scale 的 float 位,
+      # 是否因果, 0)`。所有尺寸都来自槽——头数读查询的首轴、行数读第二轴、头宽读第三轴——所以记录只
+      # 携带槽说不出来的东西：几个查询头、分数缩放、以及掩码是否因果。缩放是 **float**，以位模式旅行，
+      # 与 `lstm` 携带 clip 同为一种做法。
+      "attention": 23,
+      # One decode step: `inputs = [query, key, value, key_cache, value_cache]`, `outputs = [output]`,
+      # `p = (heads, position, scale as float bits, 0)`. The caches are **written** operands, so they
+      # must be persistent runtime slots: a constant cache would be a write into the blob's own bytes,
+      # and a cache the caller supplies would be a place the caller can forget. `position` is static
+      # per node -- a decoder therefore emits one node per step, which is what a blob is: a graph
+      # specialised to one call.
+      #
+      # 一步解码：`inputs = [查询, 键, 值, 键缓存, 值缓存]`，`outputs = [输出]`，
+      # `p = (头数, 槽位, scale 的 float 位, 0)`。缓存是**被写入**的操作数，所以必须是持久的运行期槽：
+      # 常量缓存意味着往 blob 自己的字节里写，而由调用方提供的缓存则是调用方可以忘掉的地方。`position`
+      # 每个节点是静态的——所以解码器按步发节点，这正是 blob 的本相：为一次调用特化的图。
+      "attention_cache": 24,
       }
 ACT = {"none": 0, "relu": 1, "relu_n1_to_1": 2, "relu6": 3, "tanh": 4, "sign_bit": 5,
        "hard_swish": 6, "hard_sigmoid": 7}

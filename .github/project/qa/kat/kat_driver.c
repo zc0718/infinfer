@@ -27,6 +27,9 @@
 #if defined(KAT_CHAIN_SVDF)
 #include "kat_chain_svdf.h"
 #endif
+#if defined(KAT_CHAIN_KVDECODE)
+#include "kat_chain_kvdecode.h"
+#endif
 #if defined(KAT_CHAIN_K3)
 #include "kat_chain_k3.h"
 #endif
@@ -61,6 +64,8 @@
 #include "generated/kat_transconv_image.h"
 #elif defined(KAT_CHAIN_SVDF)
 #include "generated/kat_svdf_image.h"
+#elif defined(KAT_CHAIN_KVDECODE)
+#include "generated/kat_kvdecode_image.h"
 #elif defined(KAT_CHAIN_K2)
 #include "generated/kat_k2_image.h"
 #elif defined(KAT_CHAIN_K1)
@@ -180,6 +185,20 @@ typedef kat_svdf_result kat_result;
 #define kat_run kat_svdf_run
 #define kat_expect_len kat_svdf_expect_len
 #define kat_expect kat_svdf_expect
+#elif defined(KAT_CHAIN_KVDECODE)
+/* Self-comparing for the same reason `lstmreal` is: the softmax calls `expf`, and newlib and glibc
+ * round it differently in the last place, so a driver-side memcmp would go red for a reason that is
+ * not this library's arithmetic. The chain holds itself to the written `1e-5` rule and, separately,
+ * to a byte-exact statement about its own two paths.
+ *
+ * 与 `lstmreal` 同理自比对：softmax 调 `expf`，newlib 与 glibc 在最后一位上舍入不同，于是驱动侧的
+ * memcmp 会为一个不是本库算术的理由变红。链自己按书面 `1e-5` 规则判定，另外还断言一条关于它自己
+ * 两条路径的逐字节陈述。 */
+#define KAT_SELFCOMPARING 1
+typedef kat_kvdecode_result kat_result;
+#define kat_run kat_kvdecode_run
+#define kat_expect_len kat_kvdecode_expect_len
+#define kat_expect kat_kvdecode_expect
 #elif defined(KAT_CHAIN_TRANSCONV)
 typedef kat_transconv_result kat_result;
 #define kat_run kat_transconv_run
@@ -241,6 +260,7 @@ typedef kat_k0_result kat_result;
  * 下比较——每条链末尾的 memcmp 会为了与图无关的理由变红。 */
 #if defined(KAT_CHAIN_K2) || defined(KAT_CHAIN_K2M) || defined(KAT_CHAIN_K2I8) || defined(KAT_CHAIN_HELLOI8) || \
     defined(KAT_CHAIN_LSTMREAL) || defined(KAT_CHAIN_TRANSCONV) || defined(KAT_CHAIN_SVDF) || \
+    defined(KAT_CHAIN_KVDECODE) || \
     defined(KAT_CHAIN_K4) || \
     defined(KAT_CHAIN_K7)
 static int kat_pin_reference_tier(void) { return infr_kernel_set_tier(INFR_TIER_SCALAR) == INFR_OK ? 0 : 1; }
