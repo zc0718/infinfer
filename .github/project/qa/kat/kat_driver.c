@@ -15,6 +15,9 @@
 #if defined(KAT_CHAIN_K2I8)
 #include "kat_chain_k2i8.h"
 #endif
+#if defined(KAT_CHAIN_HELLOI8)
+#include "kat_chain_helloi8.h"
+#endif
 #if defined(KAT_CHAIN_K3)
 #include "kat_chain_k3.h"
 #endif
@@ -41,6 +44,8 @@
 #include "generated/kat_k4_image.h"
 #elif defined(KAT_CHAIN_K2I8)
 #include "generated/kat_k2i8_image.h"
+#elif defined(KAT_CHAIN_HELLOI8)
+#include "generated/kat_helloi8_image.h"
 #elif defined(KAT_CHAIN_K2)
 #include "generated/kat_k2_image.h"
 #elif defined(KAT_CHAIN_K1)
@@ -150,6 +155,11 @@ typedef kat_k2i8_result kat_result;
 #define kat_run kat_k2i8_run
 #define kat_expect_len kat_k2i8_expect_len
 #define kat_expect kat_k2i8_expect
+#elif defined(KAT_CHAIN_HELLOI8)
+typedef kat_helloi8_result kat_result;
+#define kat_run kat_helloi8_run
+#define kat_expect_len kat_helloi8_expect_len
+#define kat_expect kat_helloi8_expect
 #elif defined(KAT_CHAIN_K2)
 typedef kat_k2_result kat_result;
 #define kat_run kat_k2_run
@@ -179,7 +189,8 @@ typedef kat_k0_result kat_result;
  * 带向量档的构建上（x86-64、aarch64、armv7hf+neon-vfpv4、rv64gcv），策略会在第一次
  * 调算子时变成那一档。发射器与校验器必须一致，否则 golden 在一个档下发射、在另一个档
  * 下比较——每条链末尾的 memcmp 会为了与图无关的理由变红。 */
-#if defined(KAT_CHAIN_K2) || defined(KAT_CHAIN_K2M) || defined(KAT_CHAIN_K2I8) || defined(KAT_CHAIN_K4) || \
+#if defined(KAT_CHAIN_K2) || defined(KAT_CHAIN_K2M) || defined(KAT_CHAIN_K2I8) || defined(KAT_CHAIN_HELLOI8) || \
+    defined(KAT_CHAIN_K4) || \
     defined(KAT_CHAIN_K7)
 static int kat_pin_reference_tier(void) { return infr_kernel_set_tier(INFR_TIER_SCALAR) == INFR_OK ? 0 : 1; }
 #else

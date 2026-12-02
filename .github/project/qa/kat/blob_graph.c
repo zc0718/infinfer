@@ -985,8 +985,19 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
 
 #define KAT_I8_SLOT_HEADER 60U
 #define NO_SLOT_I8 0xFFFFFFFFU
-#define KAT_I8_MAX_SLOTS 8U
-#define KAT_I8_MAX_NODES 4U
+/* Sized for a real model, not for the smallest fixture. `hello_world_int8` is three `fc` layers and
+ * carries ten slots -- an input, three weights, three biases, two intermediates and an output --
+ * which is more than eight. The first version of this file said 8 and the chain failed with
+ * `KAT_BLOB_ERR_TABLE`; the limit is a target-side fact (these arrays live on the stack, about
+ * 1.3 KB for 16 slots and 8 nodes), so it is raised with the number written down rather than
+ * discovered again by the next model.
+ *
+ * 按真实模型定尺寸，不按最小夹具。`hello_world_int8` 是三层 `fc`、带十个槽——输入、三份权重、
+ * 三份偏置、两个中间结果、一个输出——超过 8。本文件初版写的就是 8，链以 `KAT_BLOB_ERR_TABLE`
+ * 失败；这个上限是目标端的事实（这些数组住在栈上，16 槽 + 8 节点约 1.3 KB），所以抬高的同时把
+ * 数字写下来，而不是让下一个模型再发现一次。 */
+#define KAT_I8_MAX_SLOTS 16U
+#define KAT_I8_MAX_NODES 8U
 #define KAT_I8_DTYPE_F32 1U
 #define KAT_I8_DTYPE_I8 2U
 #define KAT_I8_DTYPE_I32 3U
@@ -1012,6 +1023,31 @@ static float rd_f32(const unsigned char *p) {
 
 static int32_t rd_i32(const unsigned char *p) { return (int32_t)rd_u32(p); }
 
+/* The node's activation, applied in the int8 domain. `RELU` is `max(q, zero_point)` and not a
+ * clamp at 0: zero is not the int8 zero, the zero point is -- `max(q, 0)` would turn every negative
+ * dequantised value into `q = 0`, a large positive number. Every other activation is refused by
+ * name, because silently skipping one is a reader reporting success for arithmetic it did not do.
+ *
+ * 节点的激活，在 int8 域里应用。`RELU` 是 `max(q, 零点)` 而不是对 0 截断：int8 的零不是 0，是零点
+ * ——`max(q, 0)` 会把每个负的反量化值变成 `q = 0`，那是个很大的正数。其它激活按名拒绝：静默跳过
+ * 一个激活，就是对自己没做的算术报成功的读取器。
+ */
+static int apply_i8_activation(uint32_t act, int8_t *data, uint32_t count, int32_t zero_point) {
+    uint32_t i;
+    if (act == 0U) {
+        return 0;
+    }
+    if (act != (uint32_t)INFR_ACT_RELU) {
+        return -1;
+    }
+    for (i = 0U; i < count; ++i) {
+        if ((int32_t)data[i] < zero_point) {
+            data[i] = (int8_t)zero_point;
+        }
+    }
+    return 0;
+}
+
 int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t *input, uint32_t input_len,
                     unsigned char *arena, uint32_t arena_len, infr_workspace *workspace, int8_t *out,
                     uint32_t out_len) {
@@ -1023,6 +1059,7 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
     uint32_t node_w_slot[KAT_I8_MAX_NODES];
     uint32_t node_b_slot[KAT_I8_MAX_NODES];
     uint32_t node_p[KAT_I8_MAX_NODES][4];
+    uint32_t node_act[KAT_I8_MAX_NODES];
     uint32_t node_count;
     uint32_t slot_count;
     uint32_t offset;
@@ -1069,6 +1106,7 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
         const unsigned char *p = bytes + offset + (index * 36U);
         uint32_t k;
         node_op[index] = (uint32_t)p[0];
+        node_act[index] = (uint32_t)p[1];
         node_in_slot[index] = rd_u32(p + 4);
         node_out_slot[index] = rd_u32(p + 8);
         node_w_slot[index] = rd_u32(p + 12);
@@ -1126,7 +1164,7 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
     for (index = 0U; index < node_count; ++index) {
         if (node_op[index] == 0U) { /* input */
             input_slot = node_out_slot[index];
-        } else if (node_op[index] == 1U) { /* conv2d */
+        } else if (node_op[index] == 1U || node_op[index] == 4U) { /* conv2d or fc */
             if (conv_count >= KAT_I8_MAX_NODES) {
                 return KAT_BLOB_ERR_TABLE;
             }
@@ -1220,6 +1258,70 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
         for (axis = 0U; axis < b_slot->dims[0]; ++axis) {
             bias_local[axis] = rd_i32(bytes + b_slot->payload + (4U * axis));
         }
+        if (node_op[node] == 4U) {
+            /* Fully connected: the same two cells a convolution is built from -- a raw integer dot
+             * product into an int32 accumulator, then one requantisation that adds the bias -- and
+             * the input zero point folded into the bias per output channel, which is the only way
+             * "the quantised zero" disappears before a pure integer dot product.
+             *
+             * 全连接：与卷积同两个格子——纯整数点积进 int32 累加器，再一次加入偏置的再量化；输入
+             * 零点按输出通道折进偏置，这是“量化零”在纯整数点积之前消失的唯一位置。 */
+            const infr_kernel_desc *dot;
+            const infr_kernel_desc *requant;
+            const uint32_t in_count = slot_count_of[in_index];
+            const uint32_t out_count = slot_count_of[out_index];
+            uint32_t oc;
+            if (w_slot->payload == 0U || (uint64_t)in_count * (uint64_t)out_count != (uint64_t)w_slot->byte_len) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            if (infr_kernel_register_scalar() != INFR_OK) {
+                return KAT_BLOB_ERR_OP;
+            }
+            dot = infr_kernel_find_best("dot", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR);
+            requant = infr_kernel_find_best("requant", INFR_DTYPE_I32, INFR_QUANT_PER_TENSOR);
+            if (dot == NULL || requant == NULL) {
+                return KAT_BLOB_ERR_OP;
+            }
+            for (oc = 0U; oc < out_count; ++oc) {
+                const int8_t *row = (const int8_t *)(const void *)(bytes + w_slot->payload + (oc * in_count));
+                const void *dot_inputs[2] = {(const void *)in_data, (const void *)row};
+                int32_t accumulator = 0;
+                void *dot_outputs[1] = {(void *)&accumulator};
+                infr_quant cell = {0};
+                int32_t channel_bias = bias_local[oc];
+                const void *requant_inputs[2];
+                void *requant_outputs[1];
+                float weight_scale = w_slot->scale;
+                if (w_slot->scale_count != 0U) {
+                    weight_scale = rd_f32(bytes + w_slot->scales_at + (4U * oc));
+                }
+                if (dot->fn(dot_inputs, dot_outputs, in_count, NULL) != INFR_OK) {
+                    return KAT_BLOB_ERR_OP;
+                }
+                if (in_slot->zero_point != 0) {
+                    int32_t weight_sum = 0;
+                    uint32_t i;
+                    for (i = 0U; i < in_count; ++i) {
+                        weight_sum += (int32_t)row[i];
+                    }
+                    channel_bias -= in_slot->zero_point * weight_sum;
+                }
+                cell.kind = INFR_QUANT_PER_TENSOR;
+                cell.scale = out_slot->scale;
+                cell.zero_point = out_slot->zero_point;
+                infr_quant_set_requant(&cell, ((double)in_slot->scale * (double)weight_scale) / (double)out_slot->scale);
+                requant_inputs[0] = (const void *)&accumulator;
+                requant_inputs[1] = (const void *)&channel_bias;
+                requant_outputs[0] = (void *)((int8_t *)out_data + oc);
+                if (requant->fn(requant_inputs, requant_outputs, 1U, &cell) != INFR_OK) {
+                    return KAT_BLOB_ERR_OP;
+                }
+            }
+            if (apply_i8_activation(node_act[node], (int8_t *)out_data, out_count, out_slot->zero_point) != 0) {
+                return KAT_BLOB_ERR_OP;
+            }
+            continue;
+        }
         params.kernel_h = node_p[node][0];
         params.kernel_w = node_p[node][0];
         params.stride_h = node_p[node][1];
@@ -1232,6 +1334,10 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
 
         status = infr_conv2d_i8(&in_tensor, &w_tensor, bias_local, &params, &out_tensor, workspace);
         if (status != INFR_OK) {
+            return KAT_BLOB_ERR_OP;
+        }
+        if (apply_i8_activation(node_act[node], (int8_t *)out_data, slot_count_of[out_index], out_slot->zero_point) !=
+            0) {
             return KAT_BLOB_ERR_OP;
         }
     }
