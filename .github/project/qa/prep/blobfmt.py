@@ -282,12 +282,23 @@ def encode_node(index_of, node, version: int = VERSION_V2) -> bytes:
         limit = REF_MAX_V5 if version == VERSION_V5 else REF_MAX
         inputs = list(node.get("inputs", ()))
         outputs = list(node.get("outputs", ()))
-        if not inputs or not outputs:
+        # The `input` node is written in the v2/v3 spelling (`out`) by both front ends, because it
+        # has no operands to list. Accepting that spelling for this one operator keeps the callers
+        # from having to know which version their blob will end up being.
+        # `input` 节点由两个前端按 v2/v3 的写法（`out`）给出，因为它没有操作数可列。只对这一个算子
+        # 接受那种写法，调用方就不必知道自己最终会写出哪个版本。
+        if node["op"] == "input" and not outputs and "out" in node:
+            outputs = [node["out"]]
+        # The `input` node is the one with no operands: it names the slot the graph starts from.
+        # Every other operator needs at least one, and the decoder enforces that per-op.
+        # `input` 节点是唯一没有操作数的：它点名图从哪个槽开始。其余算子至少要有一个，解码器按算子
+        # 分别检查。
+        if (not inputs and node["op"] != "input") or not outputs:
             raise SystemExit(f"blobfmt: v{version} node {node.get('op')} needs both `inputs` and `outputs`")
         if len(inputs) + len(outputs) > limit:
             raise SystemExit(f"blobfmt: v{version} node {node.get('op')} has {len(inputs) + len(outputs)} "
                              f"references, max {limit}")
-        for old_key in ("in", "out", "w", "b"):
+        for old_key in (("in", "w", "b") if node["op"] == "input" else ("in", "out", "w", "b")):
             if old_key in node:
                 raise SystemExit(f"blobfmt: v{version} node {node.get('op')} uses the v2/v3 `{old_key}` spelling")
         refs = [index_of[name] for name in inputs] + [index_of[name] for name in outputs]
@@ -412,7 +423,8 @@ def nodes(data: bytes):
             stride = NODE_SIZE_V5 if version == VERSION_V5 else NODE_SIZE_V4
             base = HEADER_SIZE + (index * stride)
             op, act, in_count, out_count = struct.unpack_from("<BBBB", data, base)
-            if in_count == 0 or out_count == 0 or (in_count + out_count) > limit:
+            op_name = {code: name for name, code in OP.items()}.get(op, f"<{op}>")
+            if out_count == 0 or (in_count == 0 and op_name != "input") or (in_count + out_count) > limit:
                 raise SystemExit(f"blobfmt: v{version} node {index} declares {in_count} in / {out_count} out")
             refs = struct.unpack_from(f"<{limit}I", data, base + 4)
             for slot in refs[in_count + out_count:]:

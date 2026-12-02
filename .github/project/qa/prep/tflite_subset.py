@@ -94,6 +94,13 @@ BUILTINS = {
     # `STRIDED_SLICE` 不会走到二元分支——它有独立分支、会变成一串单轴 `slice` 节点——但仍列在这里，
     # 这样 `check()` 接受这个算子，算子自身的类型规则（整数常量）也会作用到它身上。
     "STRIDED_SLICE": "slice",
+    # The fused LSTM. Its fifteen operands are why blob version 5 exists (gaps G-245); `check()`
+    # accepts it here so the operator's own type rule applies, and the arm below spells the fifteen
+    # references out in the operator's order.
+    #
+    # fused LSTM。它的十五个操作数就是 blob v5 存在的理由（gaps G-245）；`check()` 在这里接受它，
+    # 于是算子自身的类型规则会用上，而下面的分支按该算子的顺序把这十五个引用写出来。
+    "UNIDIRECTIONAL_SEQUENCE_LSTM": "lstm_fused",
     # The six whose blob operators already existed and only the TFLite parameter arm was missing.
     # They were the seven entries R13's second door found (gaps G-240): the matrix had claimed them
     # since the front end landed, and nothing had ever asked whether the importer could serve them.
@@ -873,6 +880,73 @@ def translate(model):
             producer["out"] = out_name
             shape_of[out_name] = list(out_dims)
             continue
+        if builtin == "UNIDIRECTIONAL_SEQUENCE_LSTM":
+            # Fifteen operands in the operator's own order: the activation, four input matrices
+            # (`i, f, c, o`), four recurrent matrices, four biases, and the two carried states. The
+            # order is the operator's -- not ONNX's `i, o, f, c` -- and it is written out here
+            # because a permuted gate produces plausible numbers instead of an error.
+            #
+            # `absent` is spelled `-1` in the model; `present` filters those out, so an operand this
+            # format cannot carry (0..19 are the ones it can, 20..23 are the layer-normalisation
+            # coefficients) is refused by name rather than shifted into the wrong slot.
+            #
+            # 十五个操作数按该算子自己的顺序：激活、四个输入矩阵（`i, f, c, o`）、四个循环矩阵、
+            # 四个偏置、两个携带状态。顺序是该算子的，**不是** ONNX 的 `i, o, f, c`；写在这里是因为
+            # 门序搞错会算出看起来合理的数字而不是报错。
+            #
+            # `absent` 在模型里是 `-1`，`present` 把它们滤掉；于是本格式装不下的东西（0..19 是它能
+            # 装的，20..23 是层归一化系数）会按名拒绝，而不是错位到相邻的槽里。
+            # The measured set: every real node in the reference corpus provides exactly these
+            # fifteen and leaves the seven optional families absent (gaps G-243). Anything else is
+            # named, because a model that carries a peephole would otherwise run with that term
+            # silently dropped and still produce plausible numbers.
+            #
+            # 实测集合：参考语料里每个真实节点都恰好提供这十五个、把七个可选族留空（gaps G-243）。
+            # 别的组合按名拒绝，因为带窥孔的模型若悄悄丢掉那一项，仍会算出看起来合理的数字。
+            # Positions, not values: an entry holds a *tensor index* and the question is
+            # which of the operator's input positions are filled.
+            # 要的是**位置**不是值：条目里存的是张量下标，而这里问的是该算子的哪些输入位置被填了。
+            present = [position for position, slot in enumerate(op.inputs) if int(slot) >= 0]
+            wanted = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15, 18, 19]
+            if present != wanted:
+                raise Unsupported(f"op{index}: UNIDIRECTIONAL_SEQUENCE_LSTM provides inputs "
+                                  f"{present}; this subset implements {wanted} -- peepholes (9..11), "
+                                  "projection (16, 17) and the layer-normalisation coefficients "
+                                  "(20..23) are refused by name")
+            if len(op.outputs) != 1:
+                raise Unsupported(f"op{index}: UNIDIRECTIONAL_SEQUENCE_LSTM with "
+                                  f"{len(op.outputs)} outputs; the record carries one -- a model "
+                                  "that also wants the final states needs the state region (P4.7)")
+            operands = [resolved(named(op.inputs[slot])) for slot in wanted]
+            for slot in (18, 19):
+                # The two carried states are what would need a persistent region, and a blob has no
+                # such region: this arm runs one whole sequence per call, so they arrive as
+                # constants (a zero-filled buffer is the normal case). The activation at 0 is *not*
+                # checked -- it is an ordinary tensor that a previous node or the graph input feeds,
+                # and demanding it be constant would refuse every real model.
+                #
+                # 两个携带状态才是需要持久区域的东西，而 blob 没有这种区域：本分支一次跑一整条序列，
+                # 所以它们以常量到达（全零缓冲是常态）。第 0 个（激活）**不查**——它是普通张量，由前
+                # 一个节点或图输入喂进来，要求它是常量会拒掉每一个真实模型。
+                if subgraph.tensors[op.inputs[slot]].buffer in (None, 0) or not bytes(
+                        model.buffers[subgraph.tensors[op.inputs[slot]].buffer].data or b""):
+                    raise Unsupported(f"op{index}: UNIDIRECTIONAL_SEQUENCE_LSTM input {slot} is a "
+                                      "runtime tensor; a carried state needs a persistent region, "
+                                      "which the blob does not have (P4.7)")
+            input_dims = shape_of[operands[0]]
+            weight_dims = tensor_shape(model, subgraph.tensors[op.inputs[1]])
+            if len(input_dims) != 3 or input_dims[0] != 1:
+                raise Unsupported(f"op{index}: input {list(input_dims)}; [1, T, I] is what the "
+                                  "operator reads")
+            if len(weight_dims) != 2:
+                raise Unsupported(f"op{index}: input weights rank {len(weight_dims)}; [H, I] expected")
+            hidden, input_size = int(weight_dims[0]), int(weight_dims[1])
+            if int(input_dims[2]) != input_size:
+                raise Unsupported(f"op{index}: input width {int(input_dims[2])} against weights "
+                                  f"[{hidden}, {input_size}]")
+            nodes.append({"op": "lstm_fused", "inputs": operands, "outputs": [out_name],
+                          "p": (int(input_dims[1]), input_size, hidden, 0)})
+            continue
         if builtin in ("CONV_2D", "DEPTHWISE_CONV_2D"):
             # Both land on the blob's one `conv2d` node, because the blob's convolution **is**
             # difference the front end has to get right is the filter layout (see
@@ -1029,7 +1103,19 @@ def translate(model):
                       "p": (0, 0, 0, 0)})
 
     nodes.insert(0, {"op": "input", "out": resolved(named(subgraph.inputs[0]))})
-    version = blobfmt.VERSION if any(len(spec) > 3 for spec in slots) else blobfmt.VERSION_V2
+    # The version follows the widest thing in the blob, not a mode switch: a slot carrying a dtype
+    # needs v3, and a node carrying more than v4's ten references needs v5. Stating it that way is
+    # what keeps "an unquantised graph that fits in v2 is byte-for-byte what it always was" true.
+    #
+    # 版本跟着 blob 里**最宽的那个东西**走，而不是一个模式开关：槽带 dtype 就要 v3，节点的引用超过
+    # v4 的十个就要 v5。这样写才让"能装在 v2 里的未量化图逐字节与以前一样"这句话继续成立。
+    if any(len(node.get("inputs", ())) + len(node.get("outputs", ())) > blobfmt.REF_MAX
+           for node in nodes):
+        version = blobfmt.VERSION_V5
+    elif any(len(spec) > 3 for spec in slots):
+        version = blobfmt.VERSION
+    else:
+        version = blobfmt.VERSION_V2
     return blobfmt.build(slots, nodes, version=version)
 
 
@@ -1477,6 +1563,71 @@ def selftest():
             raise Unsupported(f"a uint8 tensor was refused without naming its width: {exc}")
     else:
         raise Unsupported("a uint8 graph was accepted into a slot table that cannot state it")
+
+    # The fused LSTM: the one operator whose graph node needs blob version 5 (gaps G-245). Asserted
+    # on the three things a reader would miss -- the version the record forces, the fifteen
+    # references in the operator's own order, and the packed `(T, I, H)`.
+    #
+    # fused LSTM：唯一需要 blob v5 的图节点（gaps G-245）。断在读取者会漏掉的三件事上——记录逼出来
+    # 的版本、按算子自己顺序的十五个引用、以及打包的 `(T, I, H)`。
+    lstm_names = ["lstm_x"] + [f"lstm_w{i}" for i in range(14)]
+    lstm_specs = [("lstm_x", [1, 3, 2], schema.TensorType.FLOAT32, None)]
+    lstm_shape = {"wi": [2, 2], "ri": [2, 2], "b": [2], "state": [1, 2]}
+    for position in range(1, 15):
+        if position <= 4:
+            dims, size = lstm_shape["wi"], 4
+        elif position <= 8:
+            dims, size = lstm_shape["ri"], 4
+        elif position <= 12:
+            dims, size = lstm_shape["b"], 2
+        else:
+            dims, size = lstm_shape["state"], 2
+        lstm_specs.append((lstm_names[position], dims, schema.TensorType.FLOAT32,
+                           np.zeros(size, dtype="<f4").tobytes()))
+    lstm_specs.append(("lstm_y", [1, 3, 2], schema.TensorType.FLOAT32, None))
+    # Twenty-four entries with `-1` at the optional families, which is how a real model spells it.
+    # 二十四个条目、可选族处写 `-1`，真实模型就是这么写的。
+    def lstm_inputs(*extra):
+        # Slot position -> tensor index. They differ because the operator's input list has gaps:
+        # the activation is tensor 0, the eight matrices are 1..8, the four biases 9..12, the two
+        # states 13..14, and the output is 15.
+        # 位置 -> 张量下标。两者不同，因为该算子的输入表有空位：激活是张量 0，八个矩阵 1..8，
+        # 四个偏置 9..12，两个状态 13..14，输出 15。
+        entries = [-1] * 24
+        mapping = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8,
+                   12: 9, 13: 10, 14: 11, 15: 12, 18: 13, 19: 14}
+        for slot, index in mapping.items():
+            entries[slot] = index
+        for slot, index in extra:
+            entries[slot] = index
+        return entries
+
+    lstm_model = make_model(lstm_specs,
+                            [("UNIDIRECTIONAL_SEQUENCE_LSTM", lstm_inputs(), [15], None)])
+    if check(lstm_model):
+        raise Unsupported(f"UNIDIRECTIONAL_SEQUENCE_LSTM was refused: {check(lstm_model)}")
+    lstm_blob = translate(lstm_model)
+    lstm_version, _n, _s, _entries = blobfmt.walk_slots(lstm_blob)
+    if lstm_version != blobfmt.VERSION_V5:
+        raise Unsupported(f"a fused LSTM produced a v{lstm_version} blob; sixteen references need v5")
+    lstm_node = blobfmt.nodes(lstm_blob)[1]
+    if lstm_node[0] != blobfmt.OP["lstm_fused"] or len(lstm_node[2]) != 15 or len(lstm_node[3]) != 1:
+        raise Unsupported(f"the fused LSTM node is {lstm_node[0]} with {len(lstm_node[2])} in / "
+                          f"{len(lstm_node[3])} out")
+    if lstm_node[4] != (3, 2, 2, 0):
+        raise Unsupported(f"the fused LSTM packed {lstm_node[4]}, expected (T, I, H) = (3, 2, 2, 0)")
+    # A layer-normalised LSTM carries inputs 20..23, which this subset refuses by name.
+    ln_specs = list(lstm_specs)
+    ln_specs.append(("lstm_ln", [2], schema.TensorType.FLOAT32, np.zeros(2, dtype="<f4").tobytes()))
+    ln_model = make_model(ln_specs,
+                          [("UNIDIRECTIONAL_SEQUENCE_LSTM", lstm_inputs((20, 15)), [15], None)])
+    try:
+        translate(ln_model)
+    except Unsupported as exc:
+        if "layer-normalisation" not in str(exc):
+            raise Unsupported(f"a layer-normalised LSTM was refused without naming the family: {exc}")
+    else:
+        raise Unsupported("a layer-normalised fused LSTM was translated into the subset that has none")
 
     # The six arms R13's second door found (gaps G-240), each with the assertion that matters: the
     # **packed value** in the node, not "it translated". A front end that emits the right operator
