@@ -193,6 +193,16 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # 打包填充量是同一种做法。通道数**不进**记录：每个槽自带尺寸，输入的末轴就是输入通道、输出的末轴
       # 就是输出通道。槽已经持有的数字再写一份，就是第二件可能与它分歧的东西。
       "transpose_conv": 20,
+      # SVDF, `inputs = [input, weights_feature, weights_time, bias?, state]`, `outputs = [output]`,
+      # `p = (num_filters, num_units, memory_size, 0)`. The **state** is the interesting operand: it
+      # is written by the operator, so it must be a runtime slot -- a slot with no writer reads as a
+      # graph input, which is exactly right, because a caller that wants the layer to remember
+      # something has to bring the memory.
+      #
+      # SVDF，`inputs = [输入, 特征权重, 时间权重, 偏置?, 状态]`，`outputs = [输出]`，
+      # `p = (滤波器数, 单元数, 记忆步数, 0)`。**状态**才是有意思的那个操作数：它由算子写入，所以必须是
+      # 运行期槽——没有写者的槽会被读成图输入，而这正是对的：想让这一层记住东西的调用方，得自己带记忆来。
+      "svdf": 21,
       }
 ACT = {"none": 0, "relu": 1, "relu_n1_to_1": 2, "relu6": 3, "tanh": 4, "sign_bit": 5,
        "hard_swish": 6, "hard_sigmoid": 7}

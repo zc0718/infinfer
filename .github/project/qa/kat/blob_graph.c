@@ -55,6 +55,7 @@
 #define KAT_BLOB_OP_PAD 18U
 #define KAT_BLOB_OP_LSTM_FUSED 19U
 #define KAT_BLOB_OP_TRANSPOSE_CONV 20U
+#define KAT_BLOB_OP_SVDF 21U
 /* The LSTM arm is compiled in only when the chain asks for it. Not a size guess: with the arm
  * present the k2 MobileNet image overflows AN505's 32 KiB sram0 window by 524 bytes, and 32 KiB is
  * what the board has, not a number to raise. A build without the macro reports `KAT_BLOB_ERR_OP`
@@ -960,6 +961,47 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             status = infr_lstm_f32(&x_t, &w_t, &r_t, optional_b, &h_t, &c_t, optional_p, &params, &h_next, &c_next,
                                    workspace);
 #endif /* KAT_BLOB_WITH_LSTM */
+#if defined(KAT_BLOB_WITH_SVDF)
+        } else if (node->op == KAT_BLOB_OP_SVDF) {
+            /* `[input, weights_feature, weights_time, bias?, state]`, and the last one is written by
+             * the operator: a constant state slot is refused here for the same reason the reader
+             * refuses it on the host -- the blob's bytes do not take writes.
+             *
+             * `[输入, 特征权重, 时间权重, 偏置?, 状态]`，最后那个由算子写入：常量状态槽在这里被拒绝，
+             * 理由与宿主读取器相同——blob 自己的字节不接受写入。 */
+            infr_svdf_params svdf_params;
+            infr_tensor svdf_in;
+            infr_tensor svdf_feature;
+            infr_tensor svdf_time;
+            infr_tensor svdf_bias;
+            infr_tensor svdf_state;
+            infr_tensor svdf_out;
+            const float *svdf_bias_ptr = 0;
+            if (node->in_count < 4U || node->in_count > 5U || node->out_count != 1U) {
+                return KAT_BLOB_ERR_TABLE;
+            }
+            if (!bind_slot(bytes, &slots[node->refs[0]], arena, &svdf_in) ||
+                !bind_slot(bytes, &slots[node->refs[1]], arena, &svdf_feature) ||
+                !bind_slot(bytes, &slots[node->refs[2]], arena, &svdf_time) ||
+                !bind_slot(bytes, &slots[node->refs[node->in_count - 1U]], arena, &svdf_state) ||
+                !bind_slot(bytes, &slots[node->refs[node->in_count]], arena, &svdf_out)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            if (slots[node->refs[node->in_count - 1U]].byte_len != 0U) {
+                return KAT_BLOB_ERR_TABLE;
+            }
+            if (node->in_count == 5U) {
+                if (!bind_slot(bytes, &slots[node->refs[3]], arena, &svdf_bias)) {
+                    return KAT_BLOB_ERR_SLOT;
+                }
+                svdf_bias_ptr = (const float *)svdf_bias.data;
+            }
+            svdf_params.num_filters = node->p[0];
+            svdf_params.num_units = node->p[1];
+            svdf_params.memory_size = node->p[2];
+            status = infr_svdf_f32(&svdf_in, &svdf_feature, &svdf_time, svdf_bias_ptr, &svdf_state,
+                                   &svdf_params, &svdf_out, workspace);
+#endif /* KAT_BLOB_WITH_SVDF */
 #if defined(KAT_BLOB_WITH_TRANSPOSE_CONV)
         } else if (node->op == KAT_BLOB_OP_TRANSPOSE_CONV) {
             /* `inputs = [input, filter, bias?]`; the four parameters pack the geometry in pairs, and

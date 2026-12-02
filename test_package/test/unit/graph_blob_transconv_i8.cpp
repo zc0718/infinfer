@@ -50,10 +50,9 @@ TEST(GraphBlobTransposeConvI8, RunsAPerChannelQuantisedTransposeConvolution) {
      *
      * 版本是被断言的，因为正是 int8 图让它成为 v3 记录：v2 blob 没有 dtype 也没有量化，里面的 int8
      * 张量会被当成浮点读。 */
-    const std::uint32_t version = static_cast<std::uint32_t>(blob_bytes[8]) |
-                                  (static_cast<std::uint32_t>(blob_bytes[9]) << 8) |
-                                  (static_cast<std::uint32_t>(blob_bytes[10]) << 16) |
-                                  (static_cast<std::uint32_t>(blob_bytes[11]) << 24);
+    const std::uint32_t version =
+        static_cast<std::uint32_t>(blob_bytes[8]) | (static_cast<std::uint32_t>(blob_bytes[9]) << 8) |
+        (static_cast<std::uint32_t>(blob_bytes[10]) << 16) | (static_cast<std::uint32_t>(blob_bytes[11]) << 24);
     EXPECT_EQ(3U, version);
 
     std::vector<unsigned char> arena(512, 0U);
@@ -62,8 +61,8 @@ TEST(GraphBlobTransposeConvI8, RunsAPerChannelQuantisedTransposeConvolution) {
     infr_workspace workspace{};
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
     std::string err;
-    ASSERT_TRUE(infrb::run_i8(blob_bytes, reinterpret_cast<const std::int8_t*>(input_bytes.data()),
-                              input_bytes.size(), out.data(), out.size(), &arena, &workspace, &err))
+    ASSERT_TRUE(infrb::run_i8(blob_bytes, reinterpret_cast<const std::int8_t*>(input_bytes.data()), input_bytes.size(),
+                              out.data(), out.size(), &arena, &workspace, &err))
         << err;
     EXPECT_EQ(0U, infr_workspace_used(&workspace));
     for (std::size_t i = 0; i < expect_bytes.size(); ++i) {

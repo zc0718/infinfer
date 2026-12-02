@@ -91,6 +91,14 @@ BUILTINS = {
     # 转置卷积的滤波器布局与 `CONV_2D` 相同——OHWI，是在真实模型上量出来的而不是从算子名字猜的——
     # 所以这里不需要变换，只需要几何，而几何由模型要求的输出尺寸推出来。
     "TRANSPOSE_CONV": "transpose_conv",
+    # The singular-value filter: a bank of filters whose activations are remembered for a few steps.
+    # Its state is a variable tensor in the model, so the importer keeps it as a **runtime** slot --
+    # unlike the fused LSTM's carried states, which are zero-filled because that operator reads them
+    # and this one writes to them.
+    #
+    # 奇异值滤波器：一组滤波器，其激活值被记住若干步。它的状态在模型里是可变张量，所以导入器把它保留为
+    # **运行期**槽——与 fused LSTM 的携带状态不同：那个算子读它们，而这个算子写它。
+    "SVDF": "svdf",
     "CONV_2D": "conv2d",
     "DEPTHWISE_CONV_2D": "conv2d",
     "FULLY_CONNECTED": "fc",
@@ -637,6 +645,42 @@ def translate(model):
                            for a in range(min(rank, 4)))
             nodes.append({"op": BUILTINS[builtin], "in": src, "out": out_name,
                           "p": packed + (0,) * (4 - len(packed))})
+            continue
+        if builtin == "SVDF":
+            # `inputs = [input, weights_feature, weights_time, bias, state]`; the state is written by
+            # the operator, so it must not be a constant. Keeping it as a slot with no writer is
+            # what makes it a graph input, and the extent it carries is the memory the layer keeps.
+            #
+            # `inputs = [输入, 特征权重, 时间权重, 偏置, 状态]`；状态由算子写入，所以不能是常量。把它保留
+            # 成没有写者的槽，就让它成为图输入，而它携带的尺寸就是这一层保留的记忆。
+            src = resolved(named(op.inputs[0]))
+            feature_name = resolved(named(op.inputs[1]))
+            time_name = resolved(named(op.inputs[2]))
+            state_name = resolved(named(op.inputs[4]))
+            feature_dims = shape_of[feature_name]
+            time_dims = shape_of[time_name]
+            state_dims = shape_of[state_name]
+            if len(feature_dims) != 2 or len(time_dims) != 2 or len(state_dims) != 3:
+                raise Unsupported(f"op{index}: SVDF with weights_feature {feature_dims}, weights_time "
+                                  f"{time_dims} and state {state_dims}; expected rank 2, 2 and 3")
+            options = op.builtinOptions
+            if int(getattr(options, "rank", 1) or 1) != 1:
+                raise Unsupported(f"op{index}: SVDF rank {options.rank}; the operator here is the "
+                                  "rank-one case")
+            if int(getattr(options, "fusedActivationFunction", 0) or 0) != 0:
+                raise Unsupported(f"op{index}: SVDF fuses activation {options.fusedActivationFunction}")
+            # Five operands do not fit the `in/w/b` spelling, so this node uses the variadic one:
+            # `[input, weights_feature, weights_time, bias?, state]`, in that order, because the
+            # operator reads them positionally and a permutation would run happily.
+            #
+            # 五个操作数装不进 `in/w/b` 写法，所以这个节点用变长那种：按顺序
+            # `[输入, 特征权重, 时间权重, 偏置?, 状态]`——算子按位置读它们，而顺序错位照样能跑。
+            operands = [src, feature_name, time_name]
+            if len(op.inputs) > 3 and op.inputs[3] >= 0:
+                operands.append(resolved(named(op.inputs[3])))
+            operands.append(state_name)
+            nodes.append({"op": BUILTINS[builtin], "inputs": operands, "outputs": [out_name],
+                          "p": (int(feature_dims[0]), int(time_dims[1]), int(state_dims[1]), 0)})
             continue
         if builtin == "TRANSPOSE_CONV":
             # `inputs = [output_shape, filter, input, bias?]`; the first one is a description, not

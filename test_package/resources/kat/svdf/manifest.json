@@ -1,0 +1,9 @@
+{
+  "graph": "svdf",
+  "blob_version": 4,
+  "blob_bytes": 552,
+  "num_filters": 2,
+  "num_units": 2,
+  "memory_size": 3,
+  "note": "the state is a runtime slot with no writer, so it reads as a graph input; the two expectations are the first call from zero and the second from the state the first one left"
+}

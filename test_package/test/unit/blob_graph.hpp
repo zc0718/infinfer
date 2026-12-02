@@ -99,6 +99,12 @@ constexpr std::uint8_t kOpLstmFused = 19;
 // its amounts; the channel counts come from the slots rather than the record.
 // 转置卷积。四个参数把几何按对打包，与 `pad` 打包填充量是同一种做法；通道数来自槽而不是记录。
 constexpr std::uint8_t kOpTransposeConv = 20;
+// The singular-value filter. Its state operand is the reason this one is interesting: the operator
+// **writes** to it, so the slot has to be runtime memory and a caller that wants the layer to
+// remember something between calls keeps the arena.
+// 奇异值滤波器。它的状态操作数才是这一个有意思的地方：算子**写**它，所以那个槽必须是运行期内存，而
+// 想让这一层跨调用记住东西的调用方要自己留住 arena。
+constexpr std::uint8_t kOpSvdf = 21;
 /* B1: the four elemental operators, appended for the same reason the blob format appended them --
  * a code is a decoder contract, so nothing above this line moves.
  *
@@ -1048,6 +1054,51 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             params.clip = clip;
             status = infr_lstm_f32(&x_t, &w_t, &r_t, optional_b, &h_t, &c_t, optional_p, &params, &h_next, &c_next,
                                    workspace);
+        } else if (node.op == kOpSvdf) {
+            infr_tensor in_t{};
+            infr_tensor feature_t{};
+            infr_tensor time_t{};
+            infr_tensor state_t{};
+            if (!detail::bind(blob, arena, in_of(node), &in_t, err) ||
+                !detail::bind(blob, arena, w_of(node), &feature_t, err)) {
+                *err = where + ": " + *err;
+                return false;
+            }
+            /* The variadic spelling carries the rest positionally: `[input, weights_feature,
+             * weights_time, bias?, state]`. The last one is always the state.
+             *
+             * 变长写法把其余操作数按位置携带：`[输入, 特征权重, 时间权重, 偏置?, 状态]`。最后一个永远是
+             * 状态。 */
+            const std::uint32_t state_ref = node.refs[node.in_count - 1];
+            const bool has_bias = node.in_count == 5;
+            if (node.in_count < 4 || node.in_count > 5 || !detail::bind(blob, arena, node.refs[2], &time_t, err) ||
+                !detail::bind(blob, arena, state_ref, &state_t, err)) {
+                *err = where + ": an SVDF node takes [input, feature, time, bias?, state]";
+                return false;
+            }
+            if (state_ref < static_cast<std::uint32_t>(blob.slots.size()) && blob.slots[state_ref].byte_len != 0) {
+                *err = where + ": the SVDF state is a constant slot; the operator writes to it and "
+                               "flash does not take writes";
+                return false;
+            }
+            infr_svdf_params params{};
+            params.num_filters = node.p[0];
+            params.num_units = node.p[1];
+            params.memory_size = node.p[2];
+            const float* bias = nullptr;
+            if (has_bias) {
+                infr_tensor b_t{};
+                if (!detail::bind(blob, arena, node.refs[3], &b_t, err)) {
+                    *err = where + ": " + *err;
+                    return false;
+                }
+                bias = static_cast<const float*>(b_t.data);
+            }
+            infr_status status = infr_svdf_f32(&in_t, &feature_t, &time_t, bias, &state_t, &params, &out_t, workspace);
+            if (status != INFR_OK) {
+                *err = where + ": infr_svdf_f32: " + infr_status_str(status);
+                return false;
+            }
         } else if (node.op == kOpTransposeConv) {
             infr_tensor in_t{};
             infr_tensor w_t{};
@@ -1396,8 +1447,8 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             continue;
         }
         if (node.op != kOpConv2d && node.op != kOpFc && node.op != kOpTransposeConv) {
-            *err = "this reader runs input -> conv2d/fc/transpose_conv nodes only; node " +
-                   std::to_string(i) + " has op " + std::to_string(node.op);
+            *err = "this reader runs input -> conv2d/fc/transpose_conv nodes only; node " + std::to_string(i) +
+                   " has op " + std::to_string(node.op);
             return false;
         }
         ops.push_back(&node);
@@ -1529,8 +1580,7 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             if (w_slot.quant_kind == 2U) {
                 w_tensor.quant.kind = INFR_QUANT_PER_CHANNEL;
                 w_tensor.quant.scale = w_slot.scale;
-                w_tensor.quant.channel_scales =
-                    reinterpret_cast<const float*>(blob.bytes.data() + w_slot.scales_at);
+                w_tensor.quant.channel_scales = reinterpret_cast<const float*>(blob.bytes.data() + w_slot.scales_at);
                 w_tensor.quant.channel_count = w_slot.scale_count;
             } else {
                 w_tensor.quant.kind = INFR_QUANT_PER_TENSOR;
