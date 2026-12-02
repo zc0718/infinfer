@@ -41,6 +41,7 @@ import argparse
 import pathlib
 import sys
 
+import numpy as np
 import torch
 import torch.nn as nn
 
@@ -150,16 +151,26 @@ class DFLHead(nn.Module):
             self.expect.weight.copy_(self.prior.reshape(1, REG_MAX, 1, 1))
 
     def forward(self, x):
-        dist = self.reg(x)
+        dist = self.reg(x)                              # `[n, 4*reg_max, h, w]`
         n, _, h, w = dist.shape
-        # `[n, 4*reg_max, h, w] -> [n, 4, reg_max, h, w]`: the reshape is element-preserving, and the
-        # softmax is then over the `reg_max` axis, which is neither the first nor the last.
-        dist = dist.view(n, 4, REG_MAX, h, w)
-        prob = torch.softmax(dist, dim=2)
-        # `[n, 4, reg_max, h, w] -> [n*4, reg_max, h, w]` for the 1x1 expectation, then back. The
-        # reshape is element-preserving, which is the only kind this importer accepts.
-        flat = prob.reshape(n * 4, REG_MAX, h, w)
-        sides = self.expect(flat).view(n, 4, h, w)      # `[n, 4, h, w]`, already in grid units
+        # Each side is narrowed out and then softened over its **whole** channel axis. The
+        # obvious spelling -- `dist.view(n, 4, reg_max, h, w)`, `softmax(dim=2)`,
+        # `reshape(n*4, reg_max, h, w)` -- was written first and had to be taken out: the two
+        # reshapes are element-count preserving but **not** layout preserving, so an importer
+        # that treats a Reshape as an alias (this one does, and must, because the blob stores
+        # no strides) reads a 4-bin softmax as a 16-bin one and asks the next conv for the wrong
+        # channel count. Narrowing first keeps every tensor at rank 4 and every softmax on the
+        # axis the blob can actually normalise.
+        #
+        # 每一侧先被切出来，再对**整条**通道轴做 softmax。最直观的写法——
+        # `dist.view(n, 4, reg_max, h, w)`、`softmax(dim=2)`、`reshape(n*4, reg_max, h, w)`
+        # ——先写过，被拿掉了：那两个 reshape 只保元素个数、**不保布局**，而把 Reshape 当别名的
+        # 导入器（本导入器必须这样，blob 不存 stride）会把 4 箱的 softmax 读成 16 箱，于是下一个
+        # 卷积拿到的通道数不对。先切分则每个张量都留在 rank 4，每个 softmax 都落在 blob 真能归一
+        # 化的那条轴上。
+        sides = torch.cat([self.expect(torch.softmax(dist[:, side * REG_MAX:(side + 1) * REG_MAX],
+                                                    dim=1))
+                           for side in range(4)], dim=1)   # `[n, 4, h, w]`, already in grid units
         scores = torch.sigmoid(self.cls(x))             # `[n, nc, h, w]`, per class
         return sides, scores
 
@@ -240,7 +251,16 @@ def main() -> int:
     args = parser.parse_args()
 
     model = build()
-    sample = torch.zeros(1, 3, INPUT, INPUT)
+    # A **seeded pseudo-random** image and not zeros. Zeros are cheap and they were what the first
+    # export used, but half of this graph is bias-only arithmetic on zeros, so a misplaced weight
+    # can survive it: the class scores all sat in [0.46, 0.55], which is what a sigmoid fed
+    # near-zero logits looks like whether the conv weights are in the right order or not.
+    #
+    # **固定种子伪随机**图像，不是全零。全零便宜，第一版导出正是用它，但这张图有一半是在零上做
+    # 只有偏置的算术，放错一个权重也可能活下来：类分数全挤在 [0.46, 0.55]，而那正是"卷积权重顺序
+    # 对与不对都长这样"的 sigmoid。
+    sample = torch.from_numpy(
+        np.random.default_rng(SEED).uniform(-1.0, 1.0, size=(1, 3, INPUT, INPUT)).astype("<f4"))
     with torch.no_grad():
         boxes, scores = model(sample)
     OUT.mkdir(parents=True, exist_ok=True)
@@ -253,6 +273,7 @@ def main() -> int:
     #
     # 裸 fp32 而**不是** `torch.save` 的 pickle：本树其它夹具都是"字节 + 声明的形状"，而 pickle 距离
     # "执行代码"只差一次 `pickle.load`；`.pt` 还会让读取方为了核对一个 torch 曾经算过的数而需要 torch。
+    sample.numpy().astype("<f4").tofile(OUT / "image.f32")
     boxes.detach().numpy().astype("<f4").tofile(OUT / "boxes.f32")
     scores.detach().numpy().astype("<f4").tofile(OUT / "scores.f32")
     # The two host-side steps the case needs next, written out here so the fixture carries them rather
@@ -292,6 +313,39 @@ def main() -> int:
     # 而 ONNX 的输出是它要对齐的参考。一个 `check()` 说"接受"、`translate()` 却抛异常的绿，是最糟的绿。
     blob = onnx_subset.translate(graph)
     (OUT / "detector.blob").write_bytes(blob)
+
+    # The reference the host test is held to is **ONNX Runtime's** answer, and torch's is kept as a
+    # second opinion: ORT runs the exported graph, so it also validates that the export said what
+    # the module meant. Where the two disagree the export is the suspect, and that is worth knowing
+    # before the blob is blamed.
+    #
+    # 宿主用例对齐的参考是 **ONNX Runtime** 的答案，torch 的那份作为第二个意见：ORT 跑的是导出
+    # 出来的图，所以它也检验了"导出的东西就是模块的意思"。两者不一致时可疑的是导出，而在怪到 blob
+    # 头上之前知道这一点很值得。
+    import onnxruntime
+
+    session = onnxruntime.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    ort_boxes, ort_scores = session.run(["boxes", "scores"], {"image": sample.numpy()})
+    ort_boxes = np.asarray(ort_boxes, dtype=np.float32)
+    ort_scores = np.asarray(ort_scores, dtype=np.float32)
+    torch_gap = max(float(np.max(np.abs(ort_boxes - boxes.numpy()))),
+                    float(np.max(np.abs(ort_scores - scores.numpy()))))
+    print(f"detector: onnxruntime vs torch, max abs = {torch_gap:.3e}")
+    if torch_gap > 1e-5:
+        print("[emit_detector_case] the export does not agree with the module it was exported "
+              "from", file=sys.stderr)
+        return 1
+    ort_boxes.astype("<f4").tofile(OUT / "boxes.f32")
+    ort_scores.astype("<f4").tofile(OUT / "scores.f32")
+    # The two host-side steps the case needs next, written out here so the fixture carries them
+    # rather than a reader having to re-derive them: the class max and the flattened per-box score
+    # NMS reads. The class max is taken over the class axis, which is the second axis of the NCHW
+    # score tensor -- `ultralytics` takes it there too, right before NMS.
+    #
+    # 案例下一步需要的两个**宿主侧**步骤，写在这里好让夹具带着它们，而不是让读取方重新推导一遍：
+    # 类间最大，以及 NMS 读的那种每框一个分数。类间最大在类轴上取，也就是 NCHW 分数张量的第二条
+    # 轴——`ultralytics` 也是在 NMS 之前那一处取。
+    ort_scores.max(axis=1).reshape(-1).astype("<f4").tofile(OUT / "box_scores.f32")
 
     import blobfmt
 

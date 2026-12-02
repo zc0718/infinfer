@@ -471,6 +471,25 @@ def translate(model):
         slot_of[name] = len(slots)
         slots.append((name, dims, payload))
 
+    def declare_constant(name, dims, payload):
+        """Declare a constant, or reuse the slot if a previous node already named it.
+
+        A constant is not *produced* by anything, so several nodes naming it is normal rather than
+        an error -- the decode's grid constant feeds four subtractions. The dims are compared
+        instead of assumed because a slot that is reused must hold the same layout for every use.
+
+        常量不是被谁**生产**的，所以被多个节点点名是常态而不是错误——解码里的网格常量被四次减法
+        用到。尺寸要比较而不是假定：复用的槽对每种用途都必须装同一种布局。
+        """
+        if name in slot_of:
+            existing = list(slots[slot_of[name]][1])
+            if existing != list(dims):
+                raise Unsupported(f"<model>: the constant {name!r} is named twice, as "
+                                  f"{existing} and as {list(dims)} -- a shared slot holds one "
+                                  "layout")
+            return
+        declare(name, dims, payload)
+
     def edge(name):
         """Follow Flatten/Reshape/activation aliases to the tensor that actually holds bytes."""
         seen = set()
@@ -537,28 +556,82 @@ def translate(model):
             # 不走 `declare`，于是 `shape_of` 没有它、槽表也没有名字。下面两处都修了，而且这个修法
             # 是通用的——任何带常量操作数的算子都需要这三行，所以它们住在一个助手函数里，而不是每个
             # 分支各写一遍。
-            src = edge(node.input[0])
-            src_shape = shape_of.get(src)
-            if not src_shape:
-                raise Unsupported(f"{label}: the input shape is not known")
-            if len(node.input) != 2:
-                raise Unsupported(f"{label}: {len(node.input)} inputs -- the blob's concat node "
-                                  "is binary, and folding a variadic concat would change the "
-                                  "association order silently")
+            operands = [edge(name) for name in node.input]
+            if len(operands) < 2:
+                raise Unsupported(f"{label}: {len(operands)} input(s) -- a concat needs two")
+
+            def concat_operand_dims(name):
+                """The operand's extent in the blob's layout (NHWC), or a refusal.
+
+                操作数在 blob 布局（NHWC）下的尺寸，否则拒绝。
+                """
+                if name in shape_of:
+                    return list(shape_of[name])
+                # A constant never goes through `declare`, so `shape_of` has no entry for it and
+                # its dims come back in ONNX order; the runtime concatenates NHWC.
+                # 常量不走 `declare`，`shape_of` 里没它，而且拿到的尺寸是 ONNX 顺序；运行期拼的是
+                # NHWC。
+                dims = ensure_constant_slot(name, declare, shape_of, slot_of, weights)
+                return _nchw_to_nhwc(list(dims)) if name in weights and len(dims) == 4 else list(dims)
+
+            src_shape = concat_operand_dims(operands[0])
             rank = len(src_shape)
             axis = int(_attrs(node).get("axis").i) if "axis" in _attrs(node) else 0
             if axis < 0:
                 axis += rank
             if axis < 0 or axis >= rank:
                 raise Unsupported(f"{label}: axis {axis} is outside rank {rank}")
-            other = edge(node.input[1])
-            other_shape = ensure_constant_slot(other, declare, shape_of, slot_of, weights)
-            out_dims = list(src_shape)
-            out_dims[axis] += other_shape[axis]
-            declare(node.output[0], out_dims, b"")
-            shape_of[node.output[0]] = out_dims
-            nodes.append({"op": "concat", "in": src, "out": node.output[0], "w": other,
-                          "p": (axis, 0, 0, 0)})
+            # ONNX names an axis of the **NCHW** tensor; `shape_of` holds the NHWC image, so the
+            # axis has to be mapped before it is used to grow an extent. Unmapped, a channel
+            # concat (ONNX axis 1) grows the *height* instead, and the next conv asks for
+            # 16 channels from an 8-channel input -- which is how this was found.
+            # ONNX 的轴号指 **NCHW** 张量，而 `shape_of` 装的是 NHWC 像，所以用它改维度之前必须先
+            # 映射。不映射时，通道拼接（ONNX 的轴 1）长的是**高**，紧接着的 conv 就会向一个 8 通道
+            # 输入要 16 通道——这个缺陷就是这么暴露的。
+            axis = nchw_axis_to_nhwc(axis, rank)
+            # A variadic concat is folded into a binary chain. The earlier version refused it,
+            # on the grounds that folding changes the association order -- that argument holds
+            # for a non-associative operator (subtract, divide) but not here: concatenation is
+            # associative, `cat([cat([a,b]),c]) == cat([a,cat([b,c])])` element for element,
+            # along an axis that every link of the chain carries in `p[0]`. The cost is real and
+            # is the reason the refusal existed: each link materialises an intermediate slot
+            # that a variadic kernel would not need. The detector's SPPF concat has four
+            # operands, so refusing would have meant the operator is unimplemented for real
+            # graphs, not merely unimplemented for wide ones.
+            #
+            # 多输入 concat 折成二元链。上一版按名字拒绝，理由是"折链会悄悄改变结合顺序"——
+            # 这个理由对**非结合**算子（减法、除法）成立，对拼接不成立：拼接是结合的，
+            # `cat([cat([a,b]),c]) == cat([a,cat([b,c])])` 逐元素相等，而链上每一环都把轴带在
+            # `p[0]` 里。代价是真实的，也正是当初拒绝的理由：每一环都要多物化一个中间槽，多变
+            # 量核不需要。但检测头的 SPPF concat 有四个操作数，拒绝它等于"这个算子在真图上
+            # 没实现"，而不只是"对宽的没实现"。
+            accumulator = operands[0]
+            accumulator_dims = list(src_shape)
+            for position, operand in enumerate(operands[1:], start=1):
+                operand_dims = concat_operand_dims(operand)
+                if len(operand_dims) != rank:
+                    raise Unsupported(f"{label}: operand {position} has rank "
+                                      f"{len(operand_dims)}, rank {rank} expected")
+                for axis_index in range(rank):
+                    if axis_index == axis:
+                        continue
+                    if operand_dims[axis_index] != accumulator_dims[axis_index]:
+                        raise Unsupported(
+                            f"{label}: operand {position} has extent "
+                            f"{operand_dims[axis_index]} on axis {axis_index} where the "
+                            f"accumulated tensor has {accumulator_dims[axis_index]}; only the "
+                            "concatenated axis may differ")
+                is_last = position == len(operands) - 1
+                out_name = node.output[0] if is_last else \
+                    f"{node.output[0]}__concat{position}"
+                out_dims = list(accumulator_dims)
+                out_dims[axis] += operand_dims[axis]
+                declare(out_name, out_dims, b"")
+                shape_of[out_name] = out_dims
+                nodes.append({"op": "concat", "in": accumulator, "out": out_name, "w": operand,
+                              "p": (axis, 0, 0, 0)})
+                accumulator = out_name
+                accumulator_dims = out_dims
             continue
 
         if kind == "Transpose":
@@ -652,6 +725,20 @@ def translate(model):
                 axis += len(src_shape)
             if axis < 0 or axis >= len(src_shape):
                 raise Unsupported(f"{label}: axis {axis} is outside rank {len(src_shape)}")
+            # ONNX names an axis of the **NCHW** tensor and the runtime normalises the axis of the
+            # NHWC image the blob stores, so `axis=1` (the channel axis, which is what a softmax
+            # before a box decode means) is axis 3 here. Unmapped it normalises the *height* -- and
+            # this is the third place that maps an ONNX axis onto this layout, after layer-norm and
+            # slice, each of which was found the same way: by a real model. It was found here by the
+            # detector's DFL head, whose softmax over four bins disagreed with ONNX Runtime by 0.24
+            # while the four `Slice` nodes feeding it agreed to 5e-7.
+            #
+            # ONNX 的轴号指**NCHW** 张量，而运行期归一化的是 blob 所存 NHWC 像的轴，所以 `axis=1`
+            # （通道轴，也就是框解码前那次 softmax 的意思）在这里是轴 3。不映射时它归一化的是
+            # **高**——这是继层归一化与切片之后第三处把 ONNX 轴映射到本布局的代码，每一处都是用
+            # 真模型发现的：这里是检测头的 DFL，它对四个箱的 softmax 与 ONNX Runtime 差 0.24，而
+            # 喂给它的四个 `Slice` 节点与它差 5e-7。
+            axis = nchw_axis_to_nhwc(axis, len(src_shape))
             declare(node.output[0], list(src_shape), b"")
             nodes.append({"op": "softmax", "in": src, "out": node.output[0],
                           "p": (axis, 0, 0, 0)})
@@ -974,11 +1061,20 @@ def translate(model):
                 raise Unsupported(f"{label}: the last axis is {channels}")
             alpha = float(_attrs(node).get("alpha").f) if "alpha" in _attrs(node) else 0.01
             alpha_name = f"{node.name or node.output[0]}~alpha"
-            declare(alpha_name, [1, 1, 1, channels],
-                    np.ascontiguousarray(np.full((channels,), alpha, dtype="<f4")).tobytes())
+            # Slots are declared **produced before named**: the operator's own outputs, then the
+            # constants it reads. This branch used to write the constant first, which made a
+            # different slot order from every other branch; nothing depended on the order, which is
+            # exactly why the difference survived -- two blobs that mean the same thing differed in
+            # their bytes for no reason. The self-test that pinned the old order now pins the rule.
+            #
+            # 槽按**先产出、后点名**的顺序声明：算子自己的输出，然后它读的常量。这个分支原本先写常量，
+            # 于是槽序与其它每个分支都不同；没有任何东西依赖这个顺序，而这也正是它活下来的原因——两个
+            # 意思相同的 blob 在字节上无理由地不同。原先钉住旧顺序的自检，现在钉的是那条规则。
             scaled = f"{node.output[0]}~scaled"
             declare(scaled, list(src_shape), b"")
             declare(node.output[0], list(src_shape), b"")
+            declare(alpha_name, [1, 1, 1, channels],
+                    np.ascontiguousarray(np.full((channels,), alpha, dtype="<f4")).tobytes())
             nodes.append({"op": "mul", "in": src, "out": scaled, "w": alpha_name,
                           "p": (1, 0, 0, 0)})
             nodes.append({"op": "maximum", "in": src, "out": node.output[0], "w": scaled,
@@ -1039,9 +1135,27 @@ def translate(model):
             ow = (src_shape[2] + 2 * pad - kw) // stride + 1
             shape_of[node.output[0]] = [src_shape[0], oh, ow, out_c]
             declare(node.output[0], shape_of[node.output[0]], b"")
-            payload = nchw_to_nhwc_payload(weight)
-            declare(node.input[1], _nchw_to_nhwc(list(weight.shape)), payload.tobytes())
-            if bias is not None:
+            # A weight may be **shared** by several conv nodes -- the detector's DFL head runs
+            # the same expectation conv on each of the four sides, so its initializer is named by
+            # four nodes. The record refers to operands by index, so one slot serves all four;
+            # declaring it again would read as "this tensor is produced twice", which is what the
+            # first version of this branch did. The dims are compared rather than assumed,
+            # because the slot holds NHWC permuted bytes and a tensor that is also used as a raw
+            # operand elsewhere would mean the two uses want different layouts.
+            #
+            # 权重可以**被共享**——检测头的 DFL 对四侧跑同一个期望卷积，那个 initializer 被四个
+            # 节点点名。记录按**下标**引用操作数，所以一个槽服务四个节点；再声明一次会被读成"这个
+            # 张量被生产了两次"，第一版分支正是这样。尺寸要比较而不是假定：槽里装的是 NHWC 置换后
+            # 的字节，而同一个张量若在别处被当作裸操作数使用，两种用途要的布局就不同了。
+            weight_dims = _nchw_to_nhwc(list(weight.shape))
+            if node.input[1] in slot_of:
+                shared_dims = list(slots[slot_of[node.input[1]]][1])
+                if shared_dims != weight_dims:
+                    raise Unsupported(f"{label}: the weight {node.input[1]!r} is shared with a "
+                                      f"slot of shape {shared_dims}, {weight_dims} expected")
+            else:
+                declare(node.input[1], weight_dims, nchw_to_nhwc_payload(weight).tobytes())
+            if bias is not None and bias_name not in slot_of:
                 declare(bias_name, list(bias.shape), np.ascontiguousarray(bias, dtype="<f4").tobytes())
             nodes.append({"op": "conv2d", "in": src, "out": node.output[0],
                           "w": node.input[1], "b": bias_name,
@@ -1122,7 +1236,29 @@ def translate(model):
                                   "w": gate, "p": (1, 0, 0, 0)})
                     continue
 
-            lhs_shape = shape_of[src]
+            lhs_shape = shape_of.get(src)
+            if lhs_shape is None:
+                # A constant on the **left**: torch folds the decode's meshgrid term (`grid + 0.5`)
+                # into an initializer, so `centre - side` arrives with the constant first and the
+                # computed tensor second. Only the right side was handled below, and until the
+                # left was too, a real detector died on a `KeyError` naming an initializer -- a
+                # name that is not a node at all, which is what made it look like a graph defect.
+                #
+                # 常量在**左边**：torch 把解码里的网格项（`grid + 0.5`）折进 initializer，于是
+                # `centre - side` 到达时常量在前、算出来的张量在后。下面只处理了右边，左边没处理，
+                # 于是真检测器死在一个指向 initializer 的 `KeyError` 上——那个名字根本不是节点，这
+                # 也正是它看起来像图缺陷的原因。
+                if src not in weights:
+                    raise Unsupported(f"{label}: the left operand {src!r} is not a known tensor")
+                array = np.asarray(weights[src], dtype=np.float32)
+                if array.ndim == 4:
+                    lhs_shape = _nchw_to_nhwc(list(array.shape))
+                    left_payload = nchw_to_nhwc_payload(array).tobytes()
+                else:
+                    lhs_shape = list(array.shape)
+                    left_payload = np.ascontiguousarray(array, dtype="<f4").tobytes()
+                shape_of[src] = lhs_shape
+                declare_constant(src, lhs_shape, left_payload)
             gate_name = node.input[1]
             rhs = weights.get(gate_name)
             if rhs is None:
@@ -1143,7 +1279,18 @@ def translate(model):
                                   "supported")
             rhs_nhwc = _nchw_to_nhwc(list(rhs.shape)) if rhs.ndim == 4 else list(rhs.shape)
             if rhs_nhwc == lhs_shape:
-                payload = np.ascontiguousarray(rhs, dtype="<f4").tobytes()
+                # Equal extents say nothing about the **order** of the elements: the blob's tensor
+                # is NHWC and the initializer is NCHW, so a rank-4 constant has to be permuted
+                # here exactly like the gate case below. Storing it unpermuted keeps every shape
+                # check happy and changes the arithmetic, which is the worst combination.
+                #
+                # 尺寸相等并不说明元素的**顺序**：blob 的张量是 NHWC、initializer 是 NCHW，所以
+                # rank-4 常量在这里必须和下面的门控分支一样做置换。不置换则所有形状检查都通过、算术
+                # 却变了，这是最糟的组合。
+                if rhs.ndim == 4:
+                    payload = nchw_to_nhwc_payload(rhs).tobytes()
+                else:
+                    payload = np.ascontiguousarray(rhs, dtype="<f4").tobytes()
                 params = (0, 0, 0, 0)
             elif kind in ("Mul", "Div") and rhs.ndim == 4 and rhs_nhwc[:3] == [1, 1, 1] \
                     and rhs_nhwc[3] == lhs_shape[3]:
@@ -1161,20 +1308,59 @@ def translate(model):
             # 先声明输出、再声明操作数：其它分支都是这个顺序。让槽表顺序取决于算子种类，只会
             # 给"意思相同的两个 blob"制造无谓的差异。
             declare(node.output[0], shape_of[node.output[0]], b"")
-            declare(gate_name, rhs_nhwc, payload)
+            declare_constant(gate_name, rhs_nhwc, payload)
             nodes.append({"op": NODE_OPS[kind], "in": src, "out": node.output[0],
                           "w": gate_name, "p": params})
             continue
 
         raise Unsupported(f"{label}: op {kind} is not in the subset")
 
+    # Every graph output is **declared** by a trailing `output` node, in the model's order. This is
+    # the general form of "the answer is these slots": a detector answers with `boxes` *and*
+    # `scores`, and the older rule (a blob's output is its last node's) can only ever say one of
+    # them. A single-output model gets the same treatment, so there is one rule rather than two --
+    # and the declaration changes nothing about the arithmetic (G-304).
+    #
+    # 每个图输出都由末尾一个 `output` 节点**声明**，顺序与模型一致。这是"答案是这些槽"的一般形式：检测器的
+    # 答案是 `boxes` **和** `scores`，而旧规则（blob 的输出就是最后一个节点的输出）永远只能说其中一个。
+    # 单输出模型走同一条路，于是只有一条规则而不是两条——而这次声明不改变任何算术（G-304）。
     graph_outputs = [entry.name for entry in model.graph.output]
-    if len(graph_outputs) != 1:
-        raise Unsupported(f"<model>: exactly one graph output is supported, found {len(graph_outputs)}")
     produced = {entry["out"] for entry in nodes}
-    if edge(graph_outputs[0]) not in produced:
-        raise Unsupported(f"<model>: output {graph_outputs[0]!r} is not produced by a translated node")
-    if nodes[-1]["out"] != edge(graph_outputs[0]):
-        raise Unsupported("<model>: a blob's output is its last node's, so the graph output must "
-                          f"be produced last (it is {graph_outputs[0]!r})")
-    return blobfmt.build(slots, nodes)
+    declared = []
+    for name in graph_outputs:
+        resolved = edge(name)
+        if resolved not in produced:
+            raise Unsupported(f"<model>: output {name!r} is not produced by a translated node")
+        declared.append(resolved)
+    # The declaration is written **only where the old rule cannot say the same thing**, so every
+    # blob this importer wrote before today keeps its exact bytes. The old rule is "the answer is
+    # the last node's outputs"; when that list is already what the model answers with, a
+    # declaration would be a second spelling of one sentence. It is needed exactly when the model
+    # answers with something the last node does not -- `boxes` *and* `scores` from a graph whose
+    # last node produces only `boxes`.
+    #
+    # 声明**只在旧规则说不出同一句话的地方**写，于是本导入器今天之前写下的每个 blob 都保持逐字节
+    # 不变。旧规则是"答案是最后一个节点的输出"；当那张表已经就是模型的答案时，声明只是同一句话的
+    # 第二种写法。它恰好在模型答出最后一个节点没有的东西时才需要——图的最后一个节点只产出
+    # `boxes`，而模型答的是 `boxes` **和** `scores`。
+    # The last node's outputs, read in **either** spelling. Most branches here write the v2/v3
+    # form (`out`), so a comparison that only looked at an `outputs` key silently found an empty
+    # list and appended a declaration to every graph -- which turns a byte-identical promise into a
+    # version bump on all of them.
+    #
+    # 最后一个节点的输出，**两种写法**都要认。这里多数分支写的是 v2/v3 形式（`out`），所以只看
+    # `outputs` 键的比较会静悄悄地读到空表、给每张图都加上声明——把"逐字节不变"的承诺变成所有 blob
+    # 的一次版本升级。
+    last = nodes[-1]
+    last_outputs = list(last["outputs"]) if "outputs" in last else (
+        [last["out"]] if last.get("out") is not None else [])
+    if declared == last_outputs:
+        return blobfmt.build(slots, nodes)
+    # A declaration names two or more slots and produces none, which the v2/v3 record cannot say:
+    # it has exactly one `out` field. The wide record exists for this, and a graph that needs it
+    # is a graph whose answer is wider than one tensor.
+    #
+    # 声明点名两个以上槽、自己不产出任何槽，v2/v3 记录说不出这件事：它只有一个 `out` 字段。宽
+    # 记录正是为这个存在的，而需要它的图就是"答案宽于一个张量"的图。
+    nodes.append({"op": "output", "inputs": declared})
+    return blobfmt.build(slots, nodes, version=blobfmt.VERSION_V5)

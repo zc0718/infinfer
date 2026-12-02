@@ -50,6 +50,15 @@
 
 #define KAT_BLOB_NO_SLOT 0xFFFFFFFFU
 #define KAT_BLOB_OP_INPUT 0U
+/* A **declaration** node: `inputs = [slot...]`, no outputs, nothing computed. It is how a blob
+ * says "these slots are the answer" when the answer is more than the last node's output -- a
+ * detector's `boxes` and `scores`. A blob without one keeps the older rule, so every image built
+ * before this line decodes to the same graph (G-304).
+ *
+ * 一个**声明**节点：`inputs = [槽...]`、无输出、不算任何东西。当答案不止最后一个节点的输出时
+ * （检测器的 `boxes` 与 `scores`），blob 靠它说"这些槽是答案"。没有它的 blob 沿用旧规则，于是
+ * 这一行之前构建的每个镜像解出同一张图（G-304）。 */
+#define KAT_BLOB_OP_OUTPUT 28U
 #define KAT_BLOB_OP_CONV2D 1U
 #define KAT_BLOB_OP_MAX_POOL2D 2U
 #define KAT_BLOB_OP_MEAN_HW 3U
@@ -359,7 +368,8 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
              *
              * `input` 是唯一没有操作数的算子：它点名图从哪个槽开始，要求它有操作数会拒掉唯一一种
              * 本来就没有的形状。 */
-            if ((nodes[i].in_count == 0U && nodes[i].op != KAT_BLOB_OP_INPUT) || nodes[i].out_count == 0U ||
+            if ((nodes[i].in_count == 0U && nodes[i].op != KAT_BLOB_OP_INPUT) ||
+                (nodes[i].out_count == 0U && nodes[i].op != KAT_BLOB_OP_OUTPUT) ||
                 ((uint32_t)nodes[i].in_count + (uint32_t)nodes[i].out_count) > limit ||
                 (uint32_t)nodes[i].out_count > KAT_BLOB_MAX_OUTPUTS) {
                 return KAT_BLOB_ERR_TABLE;
@@ -486,6 +496,17 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             written[ref] = 1;
             if (nodes[i].op != KAT_BLOB_OP_INPUT) {
                 computed[ref] = 1;
+            }
+        }
+        /* The declaration's inputs are **read at the very end**, so their last use is this node:
+         * without this line the arena planner would hand a declared output's memory to a later
+         * buffer, and the answer would be overwritten after it was computed.
+         *
+         * 声明节点的输入是在**最后**读的，所以它们的最后使用就是这个节点：没有这一行，arena 规划器会
+         * 把被声明的输出的内存交给后面的缓冲区，答案在算完之后被覆盖。 */
+        if (nodes[i].op == KAT_BLOB_OP_OUTPUT) {
+            for (k = 0U; k < (uint32_t)nodes[i].in_count; ++k) {
+                last_use[nodes[i].refs[k]] = i;
             }
         }
     }
@@ -666,7 +687,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
         const uint32_t out_idx = node->refs[node->in_count];
         const uint32_t w_idx = node->in_count > 1U ? node->refs[1] : KAT_BLOB_NO_SLOT;
         const uint32_t b_idx = node->in_count > 2U ? node->refs[2] : KAT_BLOB_NO_SLOT;
-        if (node->op == KAT_BLOB_OP_INPUT) {
+        if (node->op == KAT_BLOB_OP_INPUT || node->op == KAT_BLOB_OP_OUTPUT) {
             continue;
         }
         out_slot = &slots[out_idx];
@@ -1432,9 +1453,16 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
      * 它以前读到的。 */
     {
         const kat_blob_node *last = &nodes[node_count - 1U];
-        view->out_count = (uint32_t)last->out_count;
+        /* An `output` node **declares** the answer (its inputs, in order); without one the last
+         * node's outputs are the answer, which is what every image written before the code decodes
+         * to.
+         *
+         * `output` 节点**声明**答案（它的输入，按顺序）；没有它时最后一个节点的输出就是答案，那正是
+         * 这个码出现之前写下的每个镜像所解码成的样子。 */
+        const int declared = last->op == KAT_BLOB_OP_OUTPUT;
+        view->out_count = declared ? (uint32_t)last->in_count : (uint32_t)last->out_count;
         for (k = 0U; k < view->out_count; ++k) {
-            const uint32_t ref = last->refs[last->in_count + k];
+            const uint32_t ref = declared ? last->refs[k] : last->refs[last->in_count + k];
             view->outs[k] = arena + slots[ref].arena;
             view->out_lens[k] = slot_floats(&slots[ref]);
         }

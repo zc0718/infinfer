@@ -136,6 +136,15 @@ constexpr std::uint8_t kOpRope = 26;
 // int32"只在操作数是下标表的地方"被接受；这里是同一条通道的另一端——一张由图**产出**的下标表——
 // 所以 `bind()` 仍然拒绝它，下面的分支直接取槽的字节。
 constexpr std::uint8_t kOpNms = 27;
+/* A **declaration**, not a computation**: `inputs = [slot...]`, `outputs = []`, and running it does
+ * nothing at all. It exists because "a blob's output is its last node's" cannot say `boxes` *and*
+ * `scores`, which is every detector's graph. Append-only like every code above it: a blob with no
+ * `output` node keeps the old meaning, byte for byte (G-304).
+ *
+ * 一个**声明**而不是计算：`inputs = [槽...]`、`outputs = []`，跑它什么也不做。它存在的原因是
+ * "blob 的输出就是最后一个节点的输出"说不出 `boxes` **和** `scores`，而那是每张检测器的图都有的事。
+ * 与上面每个码一样是追加：没有 `output` 节点的 blob 逐字节保留旧含义（G-304）。 */
+constexpr std::uint8_t kOpOutput = 28;
 /* B1: the four elemental operators, appended for the same reason the blob format appended them --
  * a code is a decoder contract, so nothing above this line moves.
  *
@@ -215,6 +224,19 @@ struct Blob {
 inline std::vector<std::uint32_t> output_slots(const Blob& blob) {
     std::vector<std::uint32_t> slots;
     if (blob.nodes.empty()) {
+        return slots;
+    }
+    // An `output` node **declares** the answer: one slot per input, in order. Without one the graph
+    // keeps the older rule (the last node's outputs), so every blob written before this line decodes
+    // to the same list.
+    //
+    // `output` 节点**声明**答案：每个输入一个槽、按顺序。没有它时图沿用旧规则（最后一个节点的输出），
+    // 所以这一行之前写下的每个 blob 解出同一张表。
+    if (blob.nodes.back().op == kOpOutput) {
+        const Node& declaration = blob.nodes.back();
+        for (std::uint32_t k = 0; k < declaration.in_count; ++k) {
+            slots.push_back(declaration.refs[k]);
+        }
         return slots;
     }
     const Node& last = blob.nodes.back();
@@ -362,7 +384,13 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
             // other operator needs at least one operand.
             // `input` 是唯一没有操作数的节点：它点名图从哪个槽开始。其余算子至少要有一个操作数。
             const bool operand_less_input = node.op == kOpInput && node.in_count == 0;
-            if ((!operand_less_input && node.in_count == 0) || node.out_count == 0 ||
+            // `output` is the mirror image: it names the slots that are the answer and produces
+            // none, so it is the one node whose `out_count` may be zero (G-304).
+            // `output` 是镜像的那一个：它点名哪些槽是答案、自己不产出槽，所以它是唯一 `out_count`
+            // 允许为 0 的节点（G-304）。
+            const bool result_less_output = node.op == kOpOutput && node.out_count == 0;
+            if ((!operand_less_input && node.in_count == 0) ||
+                (node.out_count == 0 && !result_less_output) ||
                 static_cast<std::uint32_t>(node.in_count) + node.out_count > limit) {
                 *err = "node " + std::to_string(i) + " declares " + std::to_string(node.in_count) + " in / " +
                        std::to_string(node.out_count) + " out";
@@ -643,8 +671,14 @@ inline std::uint32_t input_slot(const Blob& blob) {
     return slots.empty() ? kNoSlot : slots.front();
 }
 
-// The slot `run()` produces: the output of the last node.
-inline std::uint32_t output_slot(const Blob& blob) { return blob.nodes.empty() ? kNoSlot : out_of(blob.nodes.back()); }
+// The slot `run()` produces: the **first declared** output, or the last node's when the graph declares
+// none. The declaration form exists because a detector answers with `boxes` *and* `scores` (G-304).
+// `run()` 产出的槽：**第一个被声明**的输出；图没声明时就是最后一个节点的输出。声明这种写法存在，是因为
+// 检测器的答案既有 `boxes` 又有 `scores`（G-304）。
+inline std::uint32_t output_slot(const Blob& blob) {
+    const std::vector<std::uint32_t> declared = output_slots(blob);
+    return declared.empty() ? kNoSlot : declared.front();
+}
 
 namespace detail {
 
@@ -789,7 +823,11 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             continue;
         }
         infr_tensor out_t{};
-        if (node.op == kOpInput) {
+        if (node.op == kOpInput || node.op == kOpOutput) {
+            /* A declaration computes nothing, so there is no output tensor to bind. The `output`
+             * node writes no slot at all -- `out_count` is zero by design.
+             *
+             * 声明节点什么都不算，所以没有输出张量可绑。`output` 节点根本不写槽——`out_count` 按定义是零。 */
             continue;
         }
         if (!detail::bind(blob, arena, out_of(node), &out_t, err)) {

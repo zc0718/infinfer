@@ -187,6 +187,15 @@ def _expected_blob(model):
         {"op": "minimum", "in": "mx", "out": "mn", "w": "gb", "p": (0, 0, 0, 0)},
         {"op": "mean_hw", "in": "mn", "out": "p"},
         {"op": "fc", "in": "p", "out": "y", "w": "fc_w", "b": "fc_b"},
+        # **No** `output` declaration here, and that is the point of this golden: the importer only
+        # writes one where the old rule ("the answer is the last node's outputs") cannot say the
+        # same thing, so a single-output graph gets none and this blob stays byte-identical to what
+        # it was before declarations existed (G-304). A declaration pinned into this file would be
+        # that promise restated as its opposite.
+        #
+        # 这里**没有** `output` 声明，而这正是这份黄金的要点：导入器只在旧规则（"答案是最后一个节点
+        # 的输出"）说不出同一句话的地方才写一个，所以单输出图一个也没有，这份 blob 与"声明存在之前"
+        # 逐字节相同（G-304）。把声明钉进这个文件，等于把那条承诺改写成它的反面。
     ]
     return blobfmt.build(slots, nodes)
 
@@ -328,6 +337,34 @@ def fixed_input(model):
     return (np.arange(count, dtype=np.float32) / 16.0 - 1.0).reshape(dims)
 
 
+def computation_ops(op_codes):
+    """An op-code list with a trailing `output` declaration removed.
+
+    A graph that answers with several tensors ends in a declaration; a single-output graph carries
+    none, because the older rule ("the answer is the last node's outputs") already says the same
+    thing (G-304). Both spellings occur in the cases below, and an index written for one of them is
+    silently wrong for the other -- `[-2]` on a two-node graph still returns a code, just not the
+    one that was meant.
+
+    图表的算子码，去掉末尾的 `output` 声明。答出多个张量的图以声明收尾；单输出图不带声明，因为旧
+    规则（"答案是最后一个节点的输出"）已经说了同一句话（G-304）。下面的案例里两种写法都有，而为其
+    中一种写死的下标在另一种上**静悄悄**地错——两节点图上的 `[-2]` 照样返回一个码，只是不是想要的
+    那个。
+    """
+    ops = list(op_codes)
+    if ops and ops[-1] == blobfmt.OP["output"]:
+        ops.pop()
+    return ops
+
+
+def computation_node(blob):
+    """`blobfmt.nodes` with a trailing declaration removed -- "the node this operator became"."""
+    decoded = blobfmt.nodes(blob)
+    if decoded and decoded[-1][0] == blobfmt.OP["output"]:
+        decoded = decoded[:-1]
+    return decoded[-1]
+
+
 def selftest() -> int:
     import onnx
 
@@ -409,12 +446,33 @@ def selftest() -> int:
     else:
         counts, refs, ops = blobfmt.layout(onnx_subset.translate(leaky))
         want = [blobfmt.OP["input"], blobfmt.OP["mul"], blobfmt.OP["maximum"]]
-        tail = list(ops)[-2:]
+        # These graphs are variants of the reference model, so the op list is long and what this
+        # check reads is its **end**. A single-output graph carries no `output` declaration -- the
+        # older rule ("the answer is the last node's outputs") already says the same thing, so the
+        # last two ops are the computation -- while a graph that answers with several tensors ends
+        # in a declaration and leaves the two computations one step earlier (G-304). Reading the
+        # tail positionally in both cases means this line cannot drift into passing on an empty
+        # comparison, which is what a `[-1]`-only version of it did.
+        #
+        # 这些图是参考模型的变体，所以算子表很长，而这条检查读的是它的**末尾**。单输出图不带 `output`
+        # 声明——旧规则（"答案是最后一个节点的输出"）已经说了同一句话，所以最后两个算子就是计算——
+        # 而答出多个张量的图以声明收尾，两个计算算子早一步（G-304）。两种情况都按位置读尾巴，这条
+        # 检查就不会漂成"对着空的东西比较"，而只写 `[-1]` 的那一版正是那样。
+        declared = list(ops)[-1] == blobfmt.OP["output"]
+        tail = list(ops)[-3:-1] if declared else list(ops)[-2:]
         if tail != want[1:]:
             failures += 1
             print(f"[emit_onnx_blob] FAIL LeakyRelu did not lower to mul+maximum: {tail}",
                   file=sys.stderr)
-        elif not (counts[-3] is None and counts[-2] is not None and counts[-1] is not None):
+        elif not (counts[-3] is not None and counts[-2] is not None and counts[-1] is None):
+            # The lowering appends its two produced slots and then the constant, in that order:
+            # `~scaled`, the operator's output, and `~alpha`. Reading the last three is what pins
+            # "the alpha operand is the one constant slot" -- and its position, because a branch
+            # that declared the constant first made a different blob for the same graph.
+            #
+            # 降级依次追加两个被产出的槽，然后是常量：`~scaled`、算子输出、`~alpha`。读最后三个正是
+            # 在钉住"alpha 操作数是那一个常量槽"——以及它的位置，因为"先声明常量"的分支会给同一张图
+            # 写出不同的 blob。
             failures += 1
             print(f"[emit_onnx_blob] FAIL the alpha operand is not the one constant slot: {counts}",
                   file=sys.stderr)
@@ -441,7 +499,8 @@ def selftest() -> int:
         print(f"[emit_onnx_blob] FAIL Softmax was refused: {onnx_subset.check(sm)}", file=sys.stderr)
     else:
         counts, refs, ops = blobfmt.layout(onnx_subset.translate(sm))
-        if list(ops)[-1] != blobfmt.OP["softmax"]:
+        ops = computation_ops(ops)
+        if not ops or ops[-1] != blobfmt.OP["softmax"]:
             failures += 1
             print(f"[emit_onnx_blob] FAIL Softmax did not translate to a softmax node: {ops}",
                   file=sys.stderr)
@@ -473,7 +532,8 @@ def selftest() -> int:
         print(f"[emit_onnx_blob] FAIL Pad was refused: {onnx_subset.check(pd)}", file=sys.stderr)
     else:
         counts, refs, ops = blobfmt.layout(onnx_subset.translate(pd))
-        if list(ops)[-1] != blobfmt.OP["pad"]:
+        ops = computation_ops(ops)
+        if not ops or ops[-1] != blobfmt.OP["pad"]:
             failures += 1
             print(f"[emit_onnx_blob] FAIL Pad did not translate to a pad node: {ops}",
                   file=sys.stderr)
@@ -504,7 +564,8 @@ def selftest() -> int:
         print(f"[emit_onnx_blob] FAIL Transpose was refused: {onnx_subset.check(tp)}", file=sys.stderr)
     else:
         counts, refs, ops = blobfmt.layout(onnx_subset.translate(tp))
-        if list(ops)[-1] != blobfmt.OP["transpose"]:
+        ops = computation_ops(ops)
+        if not ops or ops[-1] != blobfmt.OP["transpose"]:
             failures += 1
             print(f"[emit_onnx_blob] FAIL Transpose did not translate to a transpose node: {ops}",
                   file=sys.stderr)
@@ -533,7 +594,8 @@ def selftest() -> int:
         print(f"[emit_onnx_blob] FAIL Concat was refused: {onnx_subset.check(cc)}", file=sys.stderr)
     else:
         counts, refs, ops = blobfmt.layout(onnx_subset.translate(cc))
-        if list(ops)[-1] != blobfmt.OP["concat"]:
+        ops = computation_ops(ops)
+        if not ops or ops[-1] != blobfmt.OP["concat"]:
             failures += 1
             print(f"[emit_onnx_blob] FAIL Concat did not translate to a concat node: {ops}",
                   file=sys.stderr)
@@ -579,7 +641,12 @@ def selftest() -> int:
         blob = onnx_subset.translate(ln)
         _version, _node_count, _slot_count, decoded_slots = blobfmt.walk_slots(blob)
         decoded_nodes = blobfmt.nodes(blob)
-        op, _act, ins, outs, params = decoded_nodes[-1]
+        # "The node this operator became", read positionally only after the trailing declaration
+        # (if any) is removed: this graph is single-output, so it has none, and a `[-2]` written for
+        # the multi-output case would quietly read the wrong node.
+        # 先去掉末尾的声明（如果有）再按位置取"这个算子变成了哪个节点"：这张图是单输出的、没有声明，
+        # 而为多输出情形写的 `[-2]` 会静悄悄地读到错的那个节点。
+        op, _act, ins, outs, params = computation_node(blob)
         want_eps = int(np.array([1e-5], dtype="<f4").view("<u4")[0])
         scale_slot = decoded_slots[ins[1]]
         bias_slot = decoded_slots[ins[2]]
@@ -664,7 +731,7 @@ def selftest() -> int:
         print(f"[emit_onnx_blob] FAIL Resize was refused: {onnx_subset.check(rz)}", file=sys.stderr)
     else:
         _version, _node_count, _slot_count, rz_slots = blobfmt.walk_slots(onnx_subset.translate(rz))
-        op, _act, _ins, rz_outs, params = blobfmt.nodes(onnx_subset.translate(rz))[-1]
+        op, _act, _ins, rz_outs, params = computation_node(onnx_subset.translate(rz))
         want_packed = 1 | (2 << 8) | (2 << 16) | (3 << 24)
         if op != blobfmt.OP["resize"]:
             failures += 1

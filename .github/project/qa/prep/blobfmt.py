@@ -272,6 +272,15 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # 参数，正是因为静态形状格式载不动"长度随数据变"的列表——那本来就是全部反对意见，而
       # `max_output_size` 是对它的回答，不是绕开它。
       "nms": 27,
+      # A **declaration**, not an operator: `inputs = [slot...]`, no outputs, and running it does
+      # nothing. It exists because "a blob's output is its last node's" cannot say `boxes` *and*
+      # `scores`, which is every detector. Append-only like every code above it: a blob with no
+      # `output` node keeps the old meaning byte for byte (G-304).
+      #
+      # 一个**声明**而不是算子：`inputs = [槽...]`、无输出、跑它什么也不做。它存在的原因是"blob 的输出
+      # 就是最后一个节点的输出"说不出 `boxes` **和** `scores`，而那是每张检测器图都有的事。与上面每个
+      # 码一样是追加：没有 `output` 节点的 blob 逐字节保留旧含义（G-304）。
+      "output": 28,
       }
 # The node's fused-activation attribute. `silu` is a **spelling** of `sigmoid` followed by `mul`, not a
 # fourth logistic curve: it is here because a detector node's activation is an attribute, and a graph
@@ -413,14 +422,32 @@ def encode_node(index_of, node, version: int = VERSION_V2) -> bytes:
         # 是旧写法，让每个调用方把每个节点都拼两遍就是同一个东西的第二种说法。保留下来的规则是
         # "一个节点只用一种写法"，那一条在下面检查。
         if not inputs and "in" in node:
-            inputs = [node[key] for key in ("in", "w", "b") if key in node]
-            if not outputs and "out" in node:
+            # `is not None` and not just "the key is there": a node written the v2/v3 way carries
+            # `"b": None` when it has no bias, and the v2 writer turns that None into `NO_SLOT`.
+            # Copying the key straight into the operand list makes it a *reference* instead, and
+            # the first wide-record graph with a bias-free conv died on `KeyError: None` -- a
+            # message that names nothing, which is what made it worth fixing here rather than at
+            # the call site.
+            #
+            # 用 `is not None` 而不只是"键在"：按 v2/v3 写法给出的节点没有偏置时带着 `"b": None`，
+            # v2 写入器会把这个 None 变成 `NO_SLOT`。把键直接抄进操作数表，它就变成一条**引用**，
+            # 于是第一张带"无偏置卷积"的宽记录图死于 `KeyError: None`——一条什么都没点名的消息，
+            # 这也正是值得在这里修、而不是在调用点修的原因。
+            inputs = [node[key] for key in ("in", "w", "b") if node.get(key) is not None]
+            if not outputs and node.get("out") is not None:
                 outputs = [node["out"]]
         # The `input` node is the one with no operands: it names the slot the graph starts from.
         # Every other operator needs at least one, and the decoder enforces that per-op.
         # `input` 节点是唯一没有操作数的：它点名图从哪个槽开始。其余算子至少要有一个，解码器按算子
         # 分别检查。
-        if (not inputs and node["op"] != "input") or not outputs:
+        # An `output` declaration names the slots that are the answer and produces none: it is the
+        # one operator whose `outputs` list is empty, because satisfying it *is* producing the
+        # graph's answer rather than a tensor (G-304).
+        #
+        # `output` 声明点名"哪些槽是答案"、自己不产出任何槽：它是唯一 `outputs` 为空的算子，因为
+        # 满足它就是产出**图的答案**，而不是产出一个张量（G-304）。
+        declares_only = node["op"] == "output"
+        if (not inputs and node["op"] != "input") or (not outputs and not declares_only):
             raise SystemExit(f"blobfmt: v{version} node {node.get('op')} needs both `inputs` and `outputs`")
         if len(inputs) + len(outputs) > limit:
             raise SystemExit(f"blobfmt: v{version} node {node.get('op')} has {len(inputs) + len(outputs)} "
@@ -556,7 +583,11 @@ def nodes(data: bytes):
             base = HEADER_SIZE + (index * stride)
             op, act, in_count, out_count = struct.unpack_from("<BBBB", data, base)
             op_name = {code: name for name, code in OP.items()}.get(op, f"<{op}>")
-            if out_count == 0 or (in_count == 0 and op_name != "input") or (in_count + out_count) > limit:
+            # `output` is the one operator that declares without producing, so it is the one with
+            # a legal `out_count` of zero.
+            # `output` 是唯一"只声明不产出"的算子，所以也是唯一 `out_count` 允许为 0 的算子。
+            if ((out_count == 0 and op_name != "output") or (in_count == 0 and op_name != "input")
+                    or (in_count + out_count) > limit):
                 raise SystemExit(f"blobfmt: v{version} node {index} declares {in_count} in / {out_count} out")
             refs = struct.unpack_from(f"<{limit}I", data, base + 4)
             for slot in refs[in_count + out_count:]:

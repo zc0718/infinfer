@@ -104,7 +104,9 @@ TEST(BlobNms, TheGraphDecidesWhichBoxesSurviveAndSaysHowManyItPicked) {
      * the threshold. Two kept out of a bound of three, so the tail is `0` (TFLite's padding).
      *
      * A 留下；B 在 `IoU = 81/119 = 0.6807 > 0.6` 处被抑制；C 留下；D 是 A 的精确复制、在
-     * `IoU = 1.0` 处被抑制；E 因为分数低于阈值而根本不成候选。上界 3 里留下 2 个，所以尾巴是 `-1`。 */
+     * `IoU = 1.0` 处被抑制；E 因为分数低于阈值而根本不成候选。上界 3 里留下 2 个，所以尾巴是 `0`
+     * （TFLite 的内核就是这么填的，G-298；早先这里写的是 `-1`，那是我们自己的猜测而不是它实测出来的
+     * 答案）。 */
     EXPECT_EQ(2U, picked[0]);
     EXPECT_EQ(0, chosen[0]);
     EXPECT_EQ(2, chosen[1]);
