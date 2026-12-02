@@ -381,18 +381,43 @@ TEST(GraphBlobMinimind, DecodeStepsOverACacheEqualThePassTheyPrefix) {
         ASSERT_NEAR(expected[i], produced[i], 1e-6) << "decode logit " << i;
     }
 
-    /* And the statement between the two blobs: the same three rows the prompt pass produces, from a
-     * graph that only ever saw one token at a time. `1e-6` and not equality, because the two paths
-     * do the same arithmetic in a different order -- the cache holds what the *decode* path
-     * computed, not what the prompt pass did.
+    /* The statement the library makes about itself, and it is **exact**: run the prompt blob here and
+     * require the decode blob's three rows to equal its first three rows byte for byte. Both are this
+     * library's own arithmetic on the same weights; a tolerance here would hide exactly the defect it
+     * exists to catch (a cache row written at the wrong offset, a RoPE row off by one).
      *
-     * 以及两张 blob 之间那句话：整段产出的同样三行，而这张图一次只见过一个词。用 `1e-6` 而不是
-     * 相等，因为两条路径以不同顺序做同样的算术——缓存里装的是**解码**路径算出来的东西，不是整段
-     * 算的。 */
+     * Measured before it was asserted: with every slot pinned in both blobs, `nrm`/`q`/`qn`/`qr`/
+     * `ctx`/`prj`/`pn`/`ga`/`mlp`/`h` are bit-identical between the two paths, and the attention
+     * output is too once it is compared in the layout both shapes share. So the claim below is not a
+     * hope -- it is what the arithmetic does.
+     *
+     * 本库关于自己的那条断言，而且是**精确**的：在这里把整段 blob 也跑一遍，要求解码 blob 的三行与
+     * 它的前三行**逐字节**相等。两者都是本库自己的算术、同一份权重；在这里用容差，恰好会掩盖它专门
+     * 要抓的缺陷（缓存行写错位置、RoPE 行差一）。
+     *
+     * 先量再断言：两张 blob 的所有槽都钉住后，`nrm`/`q`/`qn`/`qr`/`ctx`/`prj`/`pn`/`ga`/`mlp`/`h`
+     * 两条路径逐位相同，注意力输出在两种形状共有的布局下也相同。所以下面这句话不是希望，是算术。 */
+    std::vector<std::uint8_t> prompt_bytes = read_bytes(fixture_dir() + "/model.blob");
+    infrb::Blob prompt_blob;
+    ASSERT_TRUE(infrb::parse(prompt_bytes, &prompt_blob, &err)) << err;
+    std::vector<float> prompt_arena(prompt_blob.arena_floats, 0.0F);
+    alignas(8) std::uint8_t prompt_workspace_bytes[8192] = {};
+    infr_workspace prompt_workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&prompt_workspace, prompt_workspace_bytes, sizeof(prompt_workspace_bytes)));
+    ASSERT_TRUE(infrb::run(prompt_blob, prompt_arena.data(), prompt_arena.size(), &prompt_workspace, &err)) << err;
+    const std::vector<std::uint32_t> prompt_leaves = infrb::output_slots(prompt_blob);
+    ASSERT_EQ(1U, prompt_leaves.size());
+    const float* prompt_rows = prompt_arena.data() + prompt_blob.slots[prompt_leaves[0]].arena;
+    /* One ulp-level difference would mean the two paths order their arithmetic differently; zero is
+     * what eight rounds of `kvdecode` said to expect, and it is what happens.
+     *
+     * 差一个 ulp 就说明两条路径的算术顺序不同；而零才是 `kvdecode` 八轮下来该期待的数，也确实如此。 */
+    EXPECT_EQ(0, std::memcmp(prompt_rows, produced, expected.size() * sizeof(float)))
+        << "a decode step is not bit-identical to the prompt row it repeats";
     double worst = 0.0;
     for (std::size_t i = 0U; i < expected.size(); ++i) {
         worst = std::max(worst, std::fabs(static_cast<double>(pass[i]) - produced[i]));
     }
-    RecordProperty("decode_vs_prompt_rows", brief(worst));
-    EXPECT_LE(worst, 1e-6) << "decode rows vs the prompt pass's rows";
+    RecordProperty("decode_vs_torch", brief(worst));
+    EXPECT_LE(worst, 1e-6) << "decode rows vs the model's own logits";
 }
