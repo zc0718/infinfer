@@ -1415,6 +1415,59 @@ typedef struct infr_rms_norm_params {
 infr_status infr_rms_norm_f32(const infr_tensor *input, const infr_tensor *weight, const infr_rms_norm_params *params,
                               infr_tensor *output, infr_workspace *workspace);
 
+/**
+ * @ingroup group_runtime
+ * @brief [en] Geometry of a rotary position embedding: the angle tables and how many positions they
+ *            cover.
+ * @brief [zh] 旋转位置编码的几何：角度表以及它们覆盖多少个位置。
+ * @note [en] The tables are **constants**. A decoder computes `cos`/`sin` from positions once, and a
+ *            graph that carried them as computed values would need `cos` and `sin` kernels that
+ *            nothing else here asks for; carrying them as data also makes the operator exactly as
+ *            testable as the arithmetic it performs.
+ * @note [zh] 角度表是**常量**。解码器只算一次 `cos`/`sin`，而把图里当成算出来的值携带，就需要
+ *            `cos`/`sin` 两个格，而这里别处并不需要它们；作为数据携带也让本算子与它执行的算术一样
+ *            可测。
+ * @since 0.1.0
+ */
+typedef struct infr_rope_params {
+    /**
+     * @brief [en] Number of positions the input's first axis covers.
+     * @brief [zh] 输入首轴覆盖的位置数。
+     */
+    uint32_t positions;
+} infr_rope_params;
+
+/**
+ * @brief [en] fp32 rotary position embedding over `[positions, heads, dim]`.
+ * @brief [zh] 在 `[positions, heads, dim]` 上的 fp32 旋转位置编码。
+ * @param input [en] Rank-3 `[positions, heads, dim]`; `dim` must be even.
+ * @param input [zh] 3 维 `[positions, heads, dim]`；`dim` 必须是偶数。
+ * @param cos_table [en] `[positions, dim]`, the cosine of each position's angles.
+ * @param cos_table [zh] `[positions, dim]`，每个位置的角的余弦。
+ * @param sin_table [en] `[positions, dim]`, the sines of the same angles.
+ * @param sin_table [zh] `[positions, dim]`，同一组角的正弦。
+ * @param params [en] Geometry; cross-checked against the tensors, never trusted.
+ * @param params [zh] 几何参数；与张量核对，绝不直接相信。
+ * @param output [en] Same shape as `input`; every element is written.
+ * @param output [zh] 与 `input` 同形状；每个元素都会被写。
+ * @param workspace [en] Scratch source; must hold `dim` floats (the two rotated halves).
+ * @param workspace [zh] 临时空间来源；需能放下 `dim` 个 float（旋转后的两个半区）。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, an odd `dim`, or a table whose
+ *         shape disagrees; INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_BUFFER_TOO_SMALL
+ *         when the workspace is short; INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ * @note [en] The rotation is the "rotate half" convention a decoder uses: the first half is turned
+ *            against the second half, so element `i` of the lower half mixes with element `i` of
+ *            the upper half and not with its neighbour. The interleaved convention produces the
+ *            same kind of plausible-but-wrong numbers a permuted gate does, which is why the pairing
+ *            is written out in the implementation rather than derived.
+ * @note [zh] 用的是解码器的"旋转一半"约定：前半区对着后半区转，于是低半区的第 `i` 个元素与高半区的
+ *            第 `i` 个元素混合，而不是与它的邻居。交错约定会产出与"门序搞错"同类的、看起来合理但错误的
+ *            数字——这正是配对方式在实现里被写出来而不是推导出来的原因。
+ * @since 0.1.0
+ */
+infr_status infr_rope_f32(const infr_tensor *input, const infr_tensor *cos_table, const infr_tensor *sin_table,
+                          const infr_rope_params *params, infr_tensor *output, infr_workspace *workspace);
+
 #ifdef __cplusplus
 }
 #endif

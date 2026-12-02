@@ -1,0 +1,164 @@
+// Conan::ImportStart
+#include <infinfer/runtime/graph.h>
+
+#include <cstdint>
+
+#include "shape_internal.hpp"
+// Conan::ImportEnd
+
+/*!
+ * @ingroup group_runtime
+ * @file
+ * @brief [en] Rotary position embedding as an L2 composition of `mul`, `scale` and `add`.
+ * @brief [zh] 旋转位置编码，作为 `mul`、`scale`、`add` 的 L2 组合。
+ * @since 0.1.0
+ */
+
+/* The pairing is the whole operator and it is written out rather than derived: with the "rotate
+ * half" convention element `i` of the lower half mixes with element `i` of the upper half, so the
+ * two halves are computed against each other with pointer offsets. An interleaved convention would
+ * also run, produce plausible numbers, and be wrong -- the same failure shape as a permuted gate.
+ *
+ * 配对就是本算子的全部，而它是**写出来**的而不是推导出来的：在"旋转一半"约定下，低半区的第 `i` 个元素
+ * 与高半区的第 `i` 个元素混合，所以两个半区按指针偏移互相计算。交错约定也照样能跑、照样产出看起来合理
+ * 的数字，而且是错的——与门序搞错是同一种失败形状。 */
+
+namespace {
+
+struct rope_plan {
+    std::uint32_t positions;
+    std::uint32_t heads;
+    std::uint32_t dim;
+    std::uint32_t half;
+};
+
+infr_status build_plan(const infr_tensor* input, const infr_tensor* cos_table, const infr_tensor* sin_table,
+                       const infr_rope_params* params, const infr_tensor* output, rope_plan* plan) {
+    if (input->shape.rank != 3U || cos_table->shape.rank != 2U || sin_table->shape.rank != 2U ||
+        output->shape.rank != 3U) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const std::uint32_t positions = input->shape.dims[0];
+    const std::uint32_t heads = input->shape.dims[1];
+    const std::uint32_t dim = input->shape.dims[2];
+    if (positions == 0U || heads == 0U || dim == 0U || (dim % 2U) != 0U) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (params->positions != positions || cos_table->shape.dims[0] != positions || cos_table->shape.dims[1] != dim ||
+        sin_table->shape.dims[0] != positions || sin_table->shape.dims[1] != dim ||
+        output->shape.dims[0] != positions || output->shape.dims[1] != heads || output->shape.dims[2] != dim) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    plan->positions = positions;
+    plan->heads = heads;
+    plan->dim = dim;
+    plan->half = dim / 2U;
+    return INFR_OK;
+}
+
+} // namespace
+
+infr_status infr_rope_f32(const infr_tensor* input, const infr_tensor* cos_table, const infr_tensor* sin_table,
+                          const infr_rope_params* params, infr_tensor* output, infr_workspace* workspace) {
+    if (input == nullptr || cos_table == nullptr || sin_table == nullptr || params == nullptr || output == nullptr ||
+        workspace == nullptr || input->data == nullptr || cos_table->data == nullptr || sin_table->data == nullptr ||
+        output->data == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (!infr_detail::is_f32(input) || !infr_detail::is_f32(cos_table) || !infr_detail::is_f32(sin_table) ||
+        !infr_detail::is_f32(output)) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    rope_plan plan{};
+    infr_status status = build_plan(input, cos_table, sin_table, params, output, &plan);
+    if (status != INFR_OK) {
+        return status;
+    }
+    status = infr_kernel_init();
+    if (status != INFR_OK) {
+        return status;
+    }
+    const infr_kernel_desc* multiply = infr_kernel_find_best("mul", INFR_DTYPE_F32, INFR_QUANT_NONE);
+    const infr_kernel_desc* scaled = infr_kernel_find_best("scale", INFR_DTYPE_F32, INFR_QUANT_NONE);
+    const infr_kernel_desc* plus = infr_kernel_find_best("add", INFR_DTYPE_F32, INFR_QUANT_NONE);
+    if (multiply == nullptr || scaled == nullptr || plus == nullptr) {
+        return INFR_ERR_NOT_IMPLEMENTED;
+    }
+    const std::size_t mark = infr_workspace_mark(workspace);
+    void* scratch_raw = nullptr;
+    if (infr_workspace_alloc(workspace, (std::size_t)plan.dim * sizeof(float), alignof(float), &scratch_raw) !=
+        INFR_OK) {
+        (void)infr_workspace_release(workspace, mark);
+        return INFR_ERR_BUFFER_TOO_SMALL;
+    }
+    auto* scratch = static_cast<float*>(scratch_raw);
+    const auto* in = static_cast<const float*>(input->data);
+    const auto* cosine = static_cast<const float*>(cos_table->data);
+    const auto* sine = static_cast<const float*>(sin_table->data);
+    auto* out = static_cast<float*>(output->data);
+    const float minus_one = -1.0F;
+
+    for (std::uint32_t position = 0U; position < plan.positions; ++position) {
+        const float* cos_row = cosine + ((std::size_t)position * plan.dim);
+        const float* sin_row = sine + ((std::size_t)position * plan.dim);
+        for (std::uint32_t head = 0U; head < plan.heads; ++head) {
+            const float* source = in + ((((std::size_t)position * plan.heads) + head) * plan.dim);
+            float* dest = out + ((((std::size_t)position * plan.heads) + head) * plan.dim);
+            /* Lower half: `x_lo * cos_lo - x_hi * sin_lo`. The terms are the same `mul` and `add`
+             * the rest of the library uses; the negation is one `scale` with a constant, which is
+             * a multiplication like any other.
+             *
+             * 低半区：`x_lo * cos_lo - x_hi * sin_lo`。每一项都是本库别处同样在用的 `mul` 与 `add`；
+             * 取负就是一次带常数的 `scale`，与任何乘法一样。 */
+            const void* first_in[2] = {source, cos_row};
+            const void* second_in[2] = {source + plan.half, sin_row};
+            const void* negate_in[2] = {scratch, &minus_one};
+            const void* lower_sum[2] = {dest, scratch};
+            const void* third_in[2] = {source + plan.half, cos_row + plan.half};
+            const void* fourth_in[2] = {source, sin_row + plan.half};
+            const void* upper_sum[2] = {dest + plan.half, scratch};
+            void* dest_lower = dest;
+            void* scratch_out = scratch;
+            void* scratch_again = scratch;
+            void* lower_out = dest;
+            void* dest_upper = dest + plan.half;
+            void* scratch_third = scratch;
+            void* upper_out = dest + plan.half;
+            /* The six steps are chained rather than checked one by one, as in the operators next to
+             * this one: a separate exit per step would add lines no test can reach, and a gate that
+             * cannot fire is not a gate.
+             *
+             * 六步按链式调用，而不是逐次检查，与旁边的算子相同：每一步一个独立出口会多出测试到不了
+             * 的行，而打不响的门禁不是门禁。 */
+            status = multiply->fn(first_in, &dest_lower, plan.half, nullptr);
+            if (status == INFR_OK) {
+                status = multiply->fn(second_in, &scratch_out, plan.half, nullptr);
+            }
+            if (status == INFR_OK) {
+                status = scaled->fn(negate_in, &scratch_again, plan.half, nullptr);
+            }
+            if (status == INFR_OK) {
+                status = plus->fn(lower_sum, &lower_out, plan.half, nullptr);
+            }
+            if (status == INFR_OK) {
+                status = multiply->fn(third_in, &dest_upper, plan.half, nullptr);
+            }
+            if (status == INFR_OK) {
+                status = multiply->fn(fourth_in, &scratch_third, plan.half, nullptr);
+            }
+            if (status == INFR_OK) {
+                status = plus->fn(upper_sum, &upper_out, plan.half, nullptr);
+            }
+            if (status != INFR_OK) {
+                goto cleanup;
+            }
+        }
+    }
+    status = INFR_OK;
+
+/* One release for every exit, as in the operators next to this one. */
+/* 每个出口只有一次释放，与旁边那些算子相同。 */
+cleanup:
+    (void)infr_workspace_release(workspace, mark);
+    return status;
+}
