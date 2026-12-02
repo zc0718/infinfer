@@ -668,15 +668,15 @@ infr_status infr_pad_f32(const infr_tensor *input, const infr_pad_params *params
  * @brief [zh] 缩放后的轴从哪个输入元素取值。
  * @since 0.1.0
  */
-typedef enum infr_resize_mode {
-    /**
+typedef enum infr_resize_mode { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
+                                /**
      * @brief [en] Nearest neighbour, `src = (dst * in) / out` in integer arithmetic -- the
      *            asymmetric mapping ONNX and TFLite exporters emit, and the default upsample of
      *            the detection models this library targets.
      * @brief [zh] 最近邻，`src = (dst * in) / out` 全程整数——即 ONNX 与 TFLite 导出器产生的
      *            asymmetric 映射，也是本库面向的检测模型默认的上采样方式。
      */
-    INFR_RESIZE_NEAREST = 0
+                                INFR_RESIZE_NEAREST = 0
 } infr_resize_mode;
 
 /**

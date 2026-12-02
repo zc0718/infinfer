@@ -33,34 +33,49 @@ extern "C" {
 /**
  * @brief [en] Status codes; numeric values are stable across releases.
  * @brief [zh] 状态码；数值在各版本间保持稳定。
+ * @note [en] Every enum in this header carries `NOLINT(performance-enum-size)`, and the reason is a
+ *            language limit rather than a preference. That check's advice is "use `std::uint8_t` as
+ *            the base type", a C++-only spelling: `typedef enum : uint8_t` does not parse as C99,
+ *            and this header is the C ABI -- `header_dialect_gate` holds it to C99 on purpose. The
+ *            only way to narrow an enum from C is `-fshort-enums`, which changes every enum at once
+ *            and is therefore an ABI decision, not a per-enum one. Suppressing it here rather than
+ *            in `.github/misc/.clang-tidy` is deliberate: that file belongs to the template, and a
+ *            zero-change scaffold contract is worth more than a tidy configuration that reads
+ *            slightly better.
+ * @note [zh] 本头文件里每个枚举都带 `NOLINT(performance-enum-size)`，理由在语言限制而不在偏好。那条
+ *            检查的建议是「用 `std::uint8_t` 作基类型」，这是 **C++ 专有**写法：`typedef enum :
+ *            uint8_t` 在 C99 里不解析，而本头就是 C ABI——`header_dialect_gate` 是**故意**要求它按
+ *            C99 过的。从 C 里把枚举变窄只剩 `-fshort-enums` 一条路，那是一次性改变所有枚举的 ABI
+ *            决定，不是逐个枚举的决定。抑制写在这里而不是 `.github/misc/.clang-tidy` 是刻意的：那个
+ *            文件属于模板，而「脚手架零变更」这份契约比一份读起来顺一点的 tidy 配置更值钱。
  * @since 0.1.0
  */
-typedef enum infr_status {
-    /**
+typedef enum infr_status { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
+                           /**
    * @brief [en] Success.
    * @brief [zh] 成功。
    */
-    INFR_OK = 0,
-    /**
+                           INFR_OK = 0,
+                           /**
    * @brief [en] A pointer, length or parameter is invalid.
    * @brief [zh] 指针、长度或参数非法。
    */
-    INFR_ERR_INVALID_ARGUMENT = 1,
-    /**
+                           INFR_ERR_INVALID_ARGUMENT = 1,
+                           /**
    * @brief [en] The requested combination is not declared in the matrix.
    * @brief [zh] 请求的组合未在矩阵中声明。
    */
-    INFR_ERR_UNSUPPORTED = 2,
-    /**
+                           INFR_ERR_UNSUPPORTED = 2,
+                           /**
    * @brief [en] The destination cannot hold the result.
    * @brief [zh] 目标缓冲区容不下结果。
    */
-    INFR_ERR_BUFFER_TOO_SMALL = 3,
-    /**
+                           INFR_ERR_BUFFER_TOO_SMALL = 3,
+                           /**
    * @brief [en] The contract exists but the implementation does not.
    * @brief [zh] 契约存在但实现缺失。
    */
-    INFR_ERR_NOT_IMPLEMENTED = 4
+                           INFR_ERR_NOT_IMPLEMENTED = 4
 } infr_status;
 
 /**
@@ -73,32 +88,32 @@ typedef enum infr_status {
  *            `src/kernel/matrix.yml`，声明了却没有用例就是缺陷。
  * @since 0.1.0
  */
-typedef enum infr_dtype {
-    /**
+typedef enum infr_dtype { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
+                          /**
    * @brief [en] IEEE-754 binary32.
    * @brief [zh] IEEE-754 binary32。
    */
-    INFR_DTYPE_F32 = 1,
-    /**
+                          INFR_DTYPE_F32 = 1,
+                          /**
    * @brief [en] Signed 8-bit integer.
    * @brief [zh] 有符号 8 位整数。
    */
-    INFR_DTYPE_I8 = 2,
-    /**
+                          INFR_DTYPE_I8 = 2,
+                          /**
    * @brief [en] Unsigned 8-bit integer.
    * @brief [zh] 无符号 8 位整数。
    */
-    INFR_DTYPE_U8 = 3,
-    /**
+                          INFR_DTYPE_U8 = 3,
+                          /**
    * @brief [en] Signed 16-bit integer.
    * @brief [zh] 有符号 16 位整数。
    */
-    INFR_DTYPE_I16 = 4,
-    /**
+                          INFR_DTYPE_I16 = 4,
+                          /**
    * @brief [en] Signed 32-bit integer.
    * @brief [zh] 有符号 32 位整数。
    */
-    INFR_DTYPE_I32 = 5
+                          INFR_DTYPE_I32 = 5
 } infr_dtype;
 
 /**
@@ -106,22 +121,22 @@ typedef enum infr_dtype {
  * @brief [zh] 内核被实例化时的量化方案。
  * @since 0.1.0
  */
-typedef enum infr_quant_kind {
-    /**
+typedef enum infr_quant_kind { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
+                               /**
    * @brief [en] Unquantized (float) arithmetic.
    * @brief [zh] 非量化（浮点）运算。
    */
-    INFR_QUANT_NONE = 0,
-    /**
+                               INFR_QUANT_NONE = 0,
+                               /**
    * @brief [en] One scale/zero point for the whole tensor.
    * @brief [zh] 整张量共用一组 scale/zero point。
    */
-    INFR_QUANT_PER_TENSOR = 1,
-    /**
+                               INFR_QUANT_PER_TENSOR = 1,
+                               /**
    * @brief [en] One scale/zero point per channel.
    * @brief [zh] 每个通道各一组 scale/zero point。
    */
-    INFR_QUANT_PER_CHANNEL = 2
+                               INFR_QUANT_PER_CHANNEL = 2
 } infr_quant_kind;
 
 /**
@@ -235,42 +250,42 @@ typedef struct infr_quant {
  *            骨架证明等价，不靠人工评审。
  * @since 0.1.0
  */
-typedef enum infr_tier {
-    /**
+typedef enum infr_tier { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
+                         /**
    * @brief [en] Reference implementation.
    * @brief [zh] 参考实现。
    */
-    INFR_TIER_SCALAR = 0,
-    /**
+                         INFR_TIER_SCALAR = 0,
+                         /**
    * @brief [en] Same C, left to the auto-vectorizer.
    * @brief [zh] 同源 C，交给自动向量化。
    */
-    INFR_TIER_AUTOVEC = 1,
-    /**
+                         INFR_TIER_AUTOVEC = 1,
+                         /**
    * @brief [en] x86 SSE2/AVX2 intrinsics.
    * @brief [zh] x86 SSE2/AVX2 intrinsics。
    */
-    INFR_TIER_X86 = 2,
-    /**
+                         INFR_TIER_X86 = 2,
+                         /**
    * @brief [en] AArch32/AArch64 NEON.
    * @brief [zh] AArch32/AArch64 NEON。
    */
-    INFR_TIER_ARM_NEON = 3,
-    /**
+                         INFR_TIER_ARM_NEON = 3,
+                         /**
    * @brief [en] Cortex-M DSP / MVE.
    * @brief [zh] Cortex-M DSP / MVE。
    */
-    INFR_TIER_ARM_M = 4,
-    /**
+                         INFR_TIER_ARM_M = 4,
+                         /**
    * @brief [en] RISC-V Vector 1.0.
    * @brief [zh] RISC-V Vector 1.0。
    */
-    INFR_TIER_RVV = 5,
-    /**
+                         INFR_TIER_RVV = 5,
+                         /**
    * @brief [en] Optional vendor backend (CMSIS-NN and peers).
    * @brief [zh] 可选的厂商后端（CMSIS-NN 等）。
    */
-    INFR_TIER_VENDOR = 6
+                         INFR_TIER_VENDOR = 6
 } infr_tier;
 
 /**
@@ -286,43 +301,43 @@ typedef enum infr_tier {
  *            正是"表格行与它声称的码值漂移"这一类缺陷。
  * @since 0.1.0
  */
-typedef enum infr_activation {
-    /**
+typedef enum infr_activation { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
+                               /**
    * @brief [en] Identity.
    * @brief [zh] 恒等。
    */
-    INFR_ACT_NONE = 0,
-    /**
+                               INFR_ACT_NONE = 0,
+                               /**
    * @brief [en] max(x, 0).
    * @brief [zh] max(x, 0)。
    */
-    INFR_ACT_RELU = 1,
-    /**
+                               INFR_ACT_RELU = 1,
+                               /**
    * @brief [en] Clip to [-1, 1].
    * @brief [zh] 截断到 [-1, 1]。
    */
-    INFR_ACT_RELU_N1_TO_1 = 2,
-    /**
+                               INFR_ACT_RELU_N1_TO_1 = 2,
+                               /**
    * @brief [en] Clip to [0, 6].
    * @brief [zh] 截断到 [0, 6]。
    */
-    INFR_ACT_RELU6 = 3,
-    /**
+                               INFR_ACT_RELU6 = 3,
+                               /**
    * @brief [en] Hyperbolic tangent.
    * @brief [zh] 双曲正切。
    */
-    INFR_ACT_TANH = 4,
-    /**
+                               INFR_ACT_TANH = 4,
+                               /**
    * @brief [en] Sign bit as float (TFLite sign-bit).
    * @brief [zh] 符号位转浮点（TFLite sign-bit）。
    */
-    INFR_ACT_SIGN_BIT = 5,
-    /**
+                               INFR_ACT_SIGN_BIT = 5,
+                               /**
    * @brief [en] x * relu6(x + 3) / 6.
    * @brief [zh] x * relu6(x + 3) / 6。
    */
-    INFR_ACT_HARD_SWISH = 6,
-    /**
+                               INFR_ACT_HARD_SWISH = 6,
+                               /**
    * @brief [en] relu6(x + 3) / 6.
    * @brief [zh] relu6(x + 3) / 6。
    * @note [en] The gate MobileNetV3's squeeze-and-excite block applies to its
@@ -334,8 +349,8 @@ typedef enum infr_activation {
    * 一次除法），而且单独给一个码值，而不是 "去掉乘法的
    * hard-swish"，这样后端可以对两者分别融合。
    */
-    INFR_ACT_HARD_SIGMOID = 7,
-    /**
+                               INFR_ACT_HARD_SIGMOID = 7,
+                               /**
      * @brief [en] `x * sigmoid(x)`, the gate every YOLOv11 block uses.
      * @brief [zh] `x * sigmoid(x)`，YOLOv11 的每个块都用它。
      * @note [en] A **spelling**, not a new kernel: the body is `sigmoid` followed by `mul`, two cells
@@ -349,12 +364,12 @@ typedef enum infr_activation {
      *           边手写 `mul` 的检测器，是没人会无意中导出对的检测器。代价是一行表项，另一条路是每个
      *           导入器都把同一个两节点模式写一遍、并在某处把操作数顺序写反。
      */
-    INFR_ACT_SILU = 8,
-    /**
+                               INFR_ACT_SILU = 8,
+                               /**
    * @brief [en] Number of codes (not an activation).
    * @brief [zh] 码值个数（不是激活）。
    */
-    INFR_ACT_COUNT = 9
+                               INFR_ACT_COUNT = 9
 } infr_activation;
 
 /* Install-only guard: this header is the ABI, so a C99 consumer must be able to
