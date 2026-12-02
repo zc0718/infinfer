@@ -227,6 +227,34 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # 常量缓存意味着往 blob 自己的字节里写，而由调用方提供的缓存则是调用方可以忘掉的地方。`position`
       # 每个节点是静态的——所以解码器按步发节点，这正是 blob 的本相：为一次调用特化的图。
       "attention_cache": 24,
+      # Embedding lookup: `inputs = [table, indices]`, `outputs = [output]`, `p = (tokens, 0, 0, 0)`.
+      # The **indices** are the reason this op needs a slot dtype that is not fp32: they are int32, and
+      # the fp32 readers accept exactly one non-f32 dtype -- int32 -- for exactly this operand. A
+      # numeric operand in int32 is still refused, so the invariant "every tensor is fp32" survives
+      # where it matters and only the index channel is widened.
+      #
+      # 嵌入查表：`inputs = [表, 下标]`，`outputs = [输出]`，`p = (词数, 0, 0, 0)`。**下标**正是这个算子
+      # 需要非 fp32 槽类型的原因：它们是 int32，而 fp32 读取器只接受一种非 f32 类型——int32——且只为
+      # 这一个操作数。数值操作数用 int32 仍被拒绝，于是"每个张量都是 fp32"这条不变量在该管用的地方
+      # 仍然成立，只有索引这一路被放宽。
+      "embedding": 22,
+      # RMS normalisation over the last axis: `inputs = [x, weight]`, `outputs = [output]`,
+      # `p = (epsilon as float bits, 0, 0, 0)`. The `axis` the operator exposes is not in the record
+      # because this vocabulary only ever needs the last axis -- that is what a decoder's norm is, and
+      # a second spelling would be a second thing to get wrong.
+      #
+      # 沿末轴的均方根归一化：`inputs = [x, 权重]`，`outputs = [输出]`，`p = (epsilon 的 float 位, 0, 0, 0)`。
+      # 算子暴露的 `axis` 不进记录，因为这个词表只需要末轴——解码器的归一化就是末轴，多一种写法就是多
+      # 一处能弄错的地方。
+      "rms_norm": 25,
+      # Rotary position embedding: `inputs = [x, cos, sin]`, `outputs = [output]`,
+      # `p = (positions, start, 0, 0)`. `start` is what makes a decode step expressible: the tables are
+      # constants covering every position, and one step reads the row of the token it is producing.
+      #
+      # 旋转位置编码：`inputs = [x, cos, sin]`，`outputs = [输出]`，`p = (位置数, 起始行, 0, 0)`。
+      # `start` 正是让解码一步可表达的东西：表是覆盖所有位置的常量，而一步只读它正在生成的那个词的
+      # 那一行。
+      "rope": 26,
       }
 # The node's fused-activation attribute. `silu` is a **spelling** of `sigmoid` followed by `mul`, not a
 # fourth logistic curve: it is here because a detector node's activation is an attribute, and a graph

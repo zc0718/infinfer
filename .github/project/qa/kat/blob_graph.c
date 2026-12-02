@@ -67,8 +67,28 @@
  * `attention_cache`  p = (头数, 槽位, scale 的位, 0)，inputs = [q, k, v, 键缓存, 值缓存] */
 #define KAT_BLOB_OP_ATTENTION 23U
 #define KAT_BLOB_OP_ATTENTION_CACHE 24U
+/* The three words a decoder's whole graph needs and a convolutional model never did.
+ *
+ * `embedding`  p = (tokens, 0, 0, 0), inputs = [table, **int32** indices]
+ * `rms_norm`   p = (epsilon bits, 0, 0, 0), inputs = [x, weight]
+ * `rope`       p = (positions, start, 0, 0), inputs = [x, cos, sin]
+ *
+ * 解码器的整图需要、而卷积模型从不需要的三个词。
+ *
+ * `embedding`  p = (词数, 0, 0, 0)，inputs = [词表, **int32** 下标]
+ * `rms_norm`   p = (epsilon 的位, 0, 0, 0)，inputs = [x, 权重]
+ * `rope`       p = (位置数, 起点, 0, 0)，inputs = [x, cos, sin] */
+#define KAT_BLOB_OP_EMBEDDING 22U
+#define KAT_BLOB_OP_RMS_NORM 25U
+#define KAT_BLOB_OP_ROPE 26U
 /* The slot flag bit the format states; mirrors `blobfmt.SLOT_FLAG_PERSISTENT`. */
 #define KAT_BLOB_SLOT_PERSISTENT 1U
+/* Bytes per slot header: id, dtype, rank, four dims, byte length, quant kind, scale, zero point and
+ * scale count. Defined here because both the fp32 reader and the int8 one step over it.
+ *
+ * 每个槽头的字节数：id、dtype、rank、四个维度、字节数、量化类型、scale、零点与 scale 个数。放在
+ * 这里是因为 fp32 读取器和 int8 读取器都要跨过它。 */
+#define KAT_BLOB_SLOT_HEADER 60U
 /* The LSTM arm is compiled in only when the chain asks for it. Not a size guess: with the arm
  * present the k2 MobileNet image overflows AN505's 32 KiB sram0 window by 524 bytes, and 32 KiB is
  * what the board has, not a number to raise. A build without the macro reports `KAT_BLOB_ERR_OP`
@@ -676,13 +696,25 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             float *out_data = arena + out_slot->arena;
             const float *in_data = arena + slots[in_idx].arena;
             uint32_t oc;
+            uint32_t row;
+            uint32_t rows;
             if (!bind_slot(bytes, &slots[in_idx], arena, &in_t) || !bind_slot(bytes, w_slot, arena, &w_t)) {
                 return KAT_BLOB_ERR_SLOT;
             }
-            if (w_slot->rank != 2U || slot_floats(&slots[in_idx]) != w_slot->dims[1] ||
-                slot_floats(out_slot) != w_slot->dims[0]) {
+            /* Several **rows** per node: a decoder's projections are `[tokens, in]`, and the per-row
+             * spelling needs one node and one slot per token per projection. `rows` comes from the
+             * operands the caller declared, so `rows == 1` is the single-vector case every blob
+             * written before this line uses.
+             *
+             * 一个节点处理**多行**：解码器的投影是 `[tokens, in]`，逐行写法要为每个词、每个投影各备
+             * 一个节点和一个槽。`rows` 由调用方声明的操作数推出，`rows == 1` 就是这一行之前每个 blob
+             * 都在用的单向量情形。 */
+            if (w_slot->rank != 2U || w_slot->dims[1] == 0U ||
+                slot_floats(&slots[in_idx]) % w_slot->dims[1] != 0U ||
+                (slot_floats(&slots[in_idx]) / w_slot->dims[1]) * w_slot->dims[0] != slot_floats(out_slot)) {
                 return KAT_BLOB_ERR_SHAPE;
             }
+            rows = slot_floats(&slots[in_idx]) / w_slot->dims[1];
             if (infr_kernel_register_scalar() != INFR_OK) {
                 return INFR_ERR_NOT_IMPLEMENTED;
             }
@@ -693,18 +725,22 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             w_data = constant_of(bytes, w_slot);
             b_data = b_idx == KAT_BLOB_NO_SLOT ? 0 : constant_of(bytes, &slots[b_idx]);
             status = INFR_OK;
-            for (oc = 0U; oc < w_slot->dims[0]; ++oc) {
-                const void *inputs[2];
-                void *outputs[1];
-                float acc = 0.0F;
-                inputs[0] = in_data;
-                inputs[1] = &w_data[oc * w_slot->dims[1]];
-                outputs[0] = &acc;
-                status = fc->fn(inputs, outputs, w_slot->dims[1], 0);
-                if (status != INFR_OK) {
-                    break;
+            for (row = 0U; row < rows && status == INFR_OK; ++row) {
+                const float *row_in = in_data + (row * w_slot->dims[1]);
+                float *row_out = out_data + (row * w_slot->dims[0]);
+                for (oc = 0U; oc < w_slot->dims[0]; ++oc) {
+                    const void *inputs[2];
+                    void *outputs[1];
+                    float acc = 0.0F;
+                    inputs[0] = row_in;
+                    inputs[1] = &w_data[oc * w_slot->dims[1]];
+                    outputs[0] = &acc;
+                    status = fc->fn(inputs, outputs, w_slot->dims[1], 0);
+                    if (status != INFR_OK) {
+                        break;
+                    }
+                    row_out[oc] = acc + (b_data == 0 ? 0.0F : b_data[oc]);
                 }
-                out_data[oc] = acc + (b_data == 0 ? 0.0F : b_data[oc]);
             }
         } else if (node->op == KAT_BLOB_OP_SLICE) {
             /* One axis, four numbers: `p[0]` axis, `p[1]` start, `p[2]` end (`TO_END` for the
@@ -1122,6 +1158,74 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             status = infr_attention_cache_f32(&cache_q, &cache_k, &cache_v, &cache_key, &cache_value,
                                               &cache_params, &cache_out, workspace);
 #endif /* KAT_BLOB_WITH_ATTENTION */
+#if defined(KAT_BLOB_WITH_MINIMIND)
+        } else if (node->op == KAT_BLOB_OP_EMBEDDING) {
+            /* The indices are not a tensor: they are read straight out of the blob's bytes as int32,
+             * which is the one place a reader here touches a non-fp32 payload.
+             *
+             * 下标不是张量：直接从 blob 的字节里按 int32 读，这是这里唯一接触非 fp32 载荷的地方。 */
+            infr_embedding_params emb_params;
+            infr_tensor emb_table;
+            infr_tensor emb_out;
+            if (node->in_count != 2U || node->out_count != 1U) {
+                return KAT_BLOB_ERR_TABLE;
+            }
+            /* The fp32 slot record keeps the payload offset, not the dtype, so the index slot's type is
+             * read back out of the header the offset was derived from -- one word, at a fixed place,
+             * rather than a second copy of the slot table.
+             *
+             * fp32 的槽记录只留载荷偏移、不留 dtype，所以索引槽的类型要从推导该偏移的那段头里读回来
+             * ——一个固定位置的词，而不是再存一份槽表。 */
+            if (slots[node->refs[1]].offset < KAT_BLOB_SLOT_HEADER ||
+                rd_u32(bytes + slots[node->refs[1]].offset - KAT_BLOB_SLOT_HEADER + 16U) != 3U) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            if (!bind_slot(bytes, &slots[node->refs[0]], arena, &emb_table) ||
+                !bind_slot(bytes, &slots[node->refs[2]], arena, &emb_out)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            emb_params.tokens = node->p[0];
+            status = infr_embedding_f32(
+                &emb_table, (const int32_t *) (bytes + slots[node->refs[1]].offset), &emb_params, &emb_out);
+        } else if (node->op == KAT_BLOB_OP_RMS_NORM) {
+            infr_rms_norm_params rms_params;
+            infr_tensor rms_x;
+            infr_tensor rms_w;
+            infr_tensor rms_out;
+            union {
+                uint32_t u;
+                float f;
+            } rms_epsilon;
+            if (node->in_count != 2U || node->out_count != 1U) {
+                return KAT_BLOB_ERR_TABLE;
+            }
+            if (!bind_slot(bytes, &slots[node->refs[0]], arena, &rms_x) ||
+                !bind_slot(bytes, &slots[node->refs[1]], arena, &rms_w) ||
+                !bind_slot(bytes, &slots[node->refs[2]], arena, &rms_out)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            rms_epsilon.u = node->p[0];
+            rms_params.epsilon = rms_epsilon.f;
+            status = infr_rms_norm_f32(&rms_x, &rms_w, &rms_params, &rms_out, workspace);
+        } else if (node->op == KAT_BLOB_OP_ROPE) {
+            infr_rope_params rope_params;
+            infr_tensor rope_x;
+            infr_tensor rope_cos;
+            infr_tensor rope_sin;
+            infr_tensor rope_out;
+            if (node->in_count != 3U || node->out_count != 1U) {
+                return KAT_BLOB_ERR_TABLE;
+            }
+            if (!bind_slot(bytes, &slots[node->refs[0]], arena, &rope_x) ||
+                !bind_slot(bytes, &slots[node->refs[1]], arena, &rope_cos) ||
+                !bind_slot(bytes, &slots[node->refs[2]], arena, &rope_sin) ||
+                !bind_slot(bytes, &slots[node->refs[3]], arena, &rope_out)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            rope_params.positions = node->p[0];
+            rope_params.start = node->p[1];
+            status = infr_rope_f32(&rope_x, &rope_cos, &rope_sin, &rope_params, &rope_out, workspace);
+#endif /* KAT_BLOB_WITH_MINIMIND */
 #if defined(KAT_BLOB_WITH_TRANSPOSE_CONV)
         } else if (node->op == KAT_BLOB_OP_TRANSPOSE_CONV) {
             /* `inputs = [input, filter, bias?]`; the four parameters pack the geometry in pairs, and
@@ -1273,7 +1377,6 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
  * 就是它们不漂移的保证。
  * ------------------------------------------------------------------------------------------- */
 
-#define KAT_I8_SLOT_HEADER 60U
 #define NO_SLOT_I8 0xFFFFFFFFU
 /* Sized for a real model, not for the smallest fixture. `hello_world_int8` is three `fc` layers and
  * carries ten slots -- an input, three weights, three biases, two intermediates and an output --
@@ -1409,7 +1512,7 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
     for (index = 0U; index < slot_count; ++index) {
         const unsigned char *p = bytes + offset;
         uint32_t k;
-        if (byte_len < offset + KAT_I8_SLOT_HEADER) {
+        if (byte_len < offset + KAT_BLOB_SLOT_HEADER) {
             return KAT_BLOB_ERR_SLOT;
         }
         slots[index].dtype = rd_u32(p + 16);
@@ -1422,7 +1525,7 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
         slots[index].scale = rd_f32(p + 48);
         slots[index].zero_point = rd_i32(p + 52);
         slots[index].scale_count = rd_u32(p + 56);
-        offset += KAT_I8_SLOT_HEADER;
+        offset += KAT_BLOB_SLOT_HEADER;
         slots[index].payload = offset;
         if (byte_len < offset + slots[index].byte_len) {
             return KAT_BLOB_ERR_SLOT;

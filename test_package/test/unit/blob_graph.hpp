@@ -119,6 +119,14 @@ constexpr std::uint8_t kOpSvdf = 21;
 //                   字节里写。
 constexpr std::uint8_t kOpAttention = 23;
 constexpr std::uint8_t kOpAttentionCache = 24;
+// Embedding, RMS normalisation and RoPE: the three words a decoder's graph needs that a convolutional
+// model never did. `embedding` is the only node that consumes an **int32** slot -- its indices -- and
+// that is the only place the readers accept a non-fp32 dtype.
+// 嵌入、均方根归一化与 RoPE：解码器的图需要而卷积模型从不需要的三个词。`embedding` 是唯一消费
+// **int32** 槽的节点——它的下标——那也是两个读取器接受非 fp32 类型的唯一地方。
+constexpr std::uint8_t kOpEmbedding = 22;
+constexpr std::uint8_t kOpRmsNorm = 25;
+constexpr std::uint8_t kOpRope = 26;
 /* B1: the four elemental operators, appended for the same reason the blob format appended them --
  * a code is a decoder contract, so nothing above this line moves.
  *
@@ -133,6 +141,7 @@ inline std::uint32_t perm_of(std::uint32_t packed, std::uint32_t axis) { return 
 
 inline std::uint32_t dim_of(std::uint32_t packed, std::uint32_t axis) { return (packed >> (8U * axis)) & 0xFFU; }
 constexpr std::uint32_t kDtypeF32 = 1;
+constexpr std::uint32_t kDtypeI32 = 3;
 
 struct Slot {
     std::string name;
@@ -416,8 +425,14 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
          * 只有存在量化记录时才读那个字节。 */
         slot.flags = variadic ? static_cast<std::uint32_t>(p[45]) : 0U;
         offset += slot_stride;
-        if (slot.dtype != kDtypeF32) {
-            *err = "slot " + slot.name + " dtype " + std::to_string(slot.dtype) + " is not F32";
+        /* F32 for every numeric operand, plus I32 for the **index** channel of an embedding: both are
+         * four bytes wide, so every size computation below stays the same, and `bind()` still refuses
+         * an int32 slot as a tensor -- the widening reaches the one operand that is not a tensor.
+         *
+         * 每个数值操作数都是 F32，另加嵌入的**索引**通道可以用 I32：两者都是四字节，所以下面所有尺寸
+         * 计算不变；而 `bind()` 仍拒绝把 int32 槽当张量绑——这次放宽只到达那个不是张量的操作数。 */
+        if (slot.dtype != kDtypeF32 && slot.dtype != kDtypeI32) {
+            *err = "slot " + slot.name + " dtype " + std::to_string(slot.dtype) + " is neither F32 nor I32";
             return false;
         }
         if (slot.rank > 4) {
@@ -619,6 +634,14 @@ inline const float* slot_const(const Blob& blob, std::uint32_t index) {
 
 inline bool bind(Blob& blob, float* arena, std::uint32_t index, infr_tensor* tensor, std::string* err) {
     const Slot& slot = blob.slots[index];
+    if (slot.dtype != kDtypeF32) {
+        /* An int32 slot is an index list, not a tensor; binding it as fp32 would be the lie this
+         * check exists to prevent.
+         *
+         * int32 槽是下标表而不是张量；把它当 fp32 绑，正是这道检查要防的谎。 */
+        *err = "slot " + slot.name + " is int32 and can only be used as embedding indices";
+        return false;
+    }
     infr_shape shape{};
     const infr_status status = infr_shape_init(&shape, static_cast<std::uint8_t>(slot.rank), slot.dims);
     if (status != INFR_OK) {
@@ -746,11 +769,23 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
                 return false;
             }
             const Slot& w_slot = blob.slots[w_of(node)];
-            if (w_slot.rank != 2 || detail::slot_floats(blob.slots[in_of(node)]) != w_slot.dims[1] ||
-                detail::slot_floats(blob.slots[out_of(node)]) != w_slot.dims[0]) {
+            /* Several **rows** per node, because a decoder's projections are `[tokens, in]` and the
+             * per-row spelling needs one node and one slot per token per projection -- a two-layer
+             * model at six tokens would carry a hundred and twenty of each. `rows` is derived from
+             * the operands the caller declared, so a single-row node is the `rows == 1` case and
+             * every blob written before this line keeps decoding to the same graph.
+             *
+             * 一个节点处理**多行**：解码器的投影是 `[tokens, in]`，而逐行写法要为每个词、每个投影各
+             * 备一个节点和一个槽——六词两层模型会各带一百多个。`rows` 由调用方声明的那两个操作数推出，
+             * 所以单行节点就是 `rows == 1` 的情形，而这一行之前写下的每个 blob 仍解码成同一张图。 */
+            const std::size_t in_floats = detail::slot_floats(blob.slots[in_of(node)]);
+            const std::size_t out_floats = detail::slot_floats(blob.slots[out_of(node)]);
+            if (w_slot.rank != 2 || w_slot.dims[1] == 0U || in_floats % w_slot.dims[1] != 0U ||
+                (in_floats / w_slot.dims[1]) * w_slot.dims[0] != out_floats) {
                 *err = where + ": fc weight is not [out, in] or its input/output extent disagrees";
                 return false;
             }
+            const std::size_t rows = in_floats / w_slot.dims[1];
             const infr_kernel_desc* fc = infr_kernel_find("fc", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_SCALAR);
             if (fc == nullptr) {
                 *err = where + ": the fc kernel is not registered";
@@ -760,16 +795,20 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             const float* in_data = detail::slot_data(blob, arena, in_of(node));
             const float* w_data = detail::slot_const(blob, w_of(node));
             const float* b_data = b_of(node) == kNoSlot ? nullptr : detail::slot_const(blob, b_of(node));
-            for (std::uint32_t oc = 0; oc < w_slot.dims[0]; ++oc) {
-                float acc = 0.0F;
-                const void* dot_inputs[2] = {in_data, w_data + (static_cast<std::size_t>(oc) * w_slot.dims[1])};
-                void* dot_output[1] = {&acc};
-                const infr_status dot = fc->fn(dot_inputs, dot_output, w_slot.dims[1], nullptr);
-                if (dot != INFR_OK) {
-                    *err = where + ": fc kernel failed: " + infr_status_str(dot);
-                    return false;
+            for (std::size_t row = 0U; row < rows; ++row) {
+                const float* row_in = in_data + (row * w_slot.dims[1]);
+                float* row_out = out_data + (row * w_slot.dims[0]);
+                for (std::uint32_t oc = 0; oc < w_slot.dims[0]; ++oc) {
+                    float acc = 0.0F;
+                    const void* dot_inputs[2] = {row_in, w_data + (static_cast<std::size_t>(oc) * w_slot.dims[1])};
+                    void* dot_output[1] = {&acc};
+                    const infr_status dot = fc->fn(dot_inputs, dot_output, w_slot.dims[1], nullptr);
+                    if (dot != INFR_OK) {
+                        *err = where + ": fc kernel failed: " + infr_status_str(dot);
+                        return false;
+                    }
+                    row_out[oc] = acc + (b_data == nullptr ? 0.0F : b_data[oc]);
                 }
-                out_data[oc] = acc + (b_data == nullptr ? 0.0F : b_data[oc]);
             }
         } else if (node.op == kOpSlice) {
             infr_tensor in_t{};
@@ -1284,6 +1323,60 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             static_assert(sizeof params.scale == sizeof node.p[2], "fp32 and uint32 are the same width");
             std::memcpy(&params.scale, &node.p[2], sizeof params.scale);
             status = infr_attention_cache_f32(&q_t, &k_t, &v_t, &k_cache_t, &v_cache_t, &params, &out_t, workspace);
+        } else if (node.op == kOpEmbedding) {
+            infr_tensor table_t{};
+            infr_tensor out_e{};
+            /* The output sits at the reference **after** the two inputs, as in every arm here; writing
+             * `refs[1]` would bind the index list as the result.
+             *
+             * 输出在两个输入**之后**的那个引用上，这里每个分支都是如此；写成 `refs[1]` 会把下标表当成
+             * 结果绑上去。 */
+            if (node.in_count != 2 || node.out_count != 1 || !detail::bind(blob, arena, node.refs[0], &table_t, err) ||
+                !detail::bind(blob, arena, node.refs[2], &out_e, err)) {
+                *err = where + ": an embedding node takes [table, indices] and one output";
+                return false;
+            }
+            /* The indices are the one operand that is not a tensor: an int32 constant the reader
+             * hands over as an index list, which is why `bind` refuses int32 slots everywhere else.
+             *
+             * 下标是唯一不是张量的操作数：一个由读取器直接当索引表交出去的 int32 常量——这也是
+             * `bind` 在别处一律拒绝 int32 槽的原因。 */
+            const Slot& index_slot = blob.slots[node.refs[1]];
+            if (index_slot.dtype != kDtypeI32 || index_slot.byte_len == 0U) {
+                *err = where + ": embedding indices must be an int32 constant";
+                return false;
+            }
+            infr_embedding_params params{};
+            params.tokens = node.p[0];
+            status = infr_embedding_f32(&table_t,
+                                        reinterpret_cast<const std::int32_t*>(blob.bytes.data() + index_slot.payload),
+                                        &params, &out_e);
+        } else if (node.op == kOpRmsNorm) {
+            infr_tensor x_t{};
+            infr_tensor w_t{};
+            if (node.in_count != 2 || node.out_count != 1 || !detail::bind(blob, arena, node.refs[0], &x_t, err) ||
+                !detail::bind(blob, arena, node.refs[1], &w_t, err)) {
+                *err = where + ": an rms_norm node takes [x, weight] and one output";
+                return false;
+            }
+            infr_rms_norm_params params{};
+            static_assert(sizeof params.epsilon == sizeof node.p[0], "fp32 and uint32 are the same width");
+            std::memcpy(&params.epsilon, &node.p[0], sizeof params.epsilon);
+            status = infr_rms_norm_f32(&x_t, &w_t, &params, &out_t, workspace);
+        } else if (node.op == kOpRope) {
+            infr_tensor x_t{};
+            infr_tensor cos_t{};
+            infr_tensor sin_t{};
+            if (node.in_count != 3 || node.out_count != 1 || !detail::bind(blob, arena, node.refs[0], &x_t, err) ||
+                !detail::bind(blob, arena, node.refs[1], &cos_t, err) ||
+                !detail::bind(blob, arena, node.refs[2], &sin_t, err)) {
+                *err = where + ": a rope node takes [x, cos, sin] and one output";
+                return false;
+            }
+            infr_rope_params params{};
+            params.positions = node.p[0];
+            params.start = node.p[1];
+            status = infr_rope_f32(&x_t, &cos_t, &sin_t, &params, &out_t, workspace);
         } else {
             *err = where + ": unknown op " + std::to_string(node.op);
             return false;
