@@ -421,3 +421,65 @@ TEST(GraphBlobMinimind, DecodeStepsOverACacheEqualThePassTheyPrefix) {
     RecordProperty("decode_vs_torch", brief(worst));
     EXPECT_LE(worst, 1e-6) << "decode rows vs the model's own logits";
 }
+
+TEST(BlobMinimind, TheBlobAgreesWithLlamacppToWithinTheCriterionOfP64) {
+    /* P6.4's criterion, executed: the same tiny model run twice -- once through this library's blob
+     * path and once through **llama.cpp** -- with every one of the `6 x 64` logits inside `1e-5`.
+     *
+     * P6.4 的判据，被执行：同一个 tiny 模型跑两遍——一遍走本库的 blob 路径、一遍走 **llama.cpp**——
+     * `6 x 64` 个 logits 全部落在 `1e-5` 之内。
+     *
+     * `llama_logits.f32` is llama.cpp's answer, produced by `.github/project/qa/prep/probe_gguf_logits.cpp`
+     * against the GGUF that `emit_minimind_gguf.py` writes from this same fixture. CI needs no
+     * llama.cpp: it reads the recorded bytes, which is the same arrangement the TFLite oracle uses.
+     * Re-generate with `python3 .github/project/qa/prep/p64_oracle.py` on a machine that has one.
+     *
+     * `llama_logits.f32` 是 llama.cpp 的答案，由 `probe_gguf_logits.cpp` 对着 `emit_minimind_gguf.py`
+     * 从同一份夹具写出的 GGUF 产生。CI 不需要 llama.cpp：它读入库的字节，与 TFLite 那个 oracle 是同一
+     * 套安排。在有 llama.cpp 的机器上用 `p64_oracle.py` 重新生成。
+     *
+     * **Every row** is compared and not just the last: a decoder that gets the final position right
+     * and the others wrong has a causal-mask defect, and the last row alone cannot see it.
+     *
+     * **每一行**都比，不只是最后一行：一个最后位置对、其余位置错的解码器，是因果掩码有缺陷，而只看最后
+     * 一行看不见它。 */
+    const std::vector<std::uint8_t> blob_bytes = read_bytes(fixture_dir() + "/model.blob");
+    const std::vector<float> llama = read_floats(fixture_dir() + "/../minimind_tiny/llama_logits.f32");
+    ASSERT_FALSE(blob_bytes.empty());
+    ASSERT_FALSE(llama.empty()) << "the llama.cpp logits are committed next to the tiny fixture";
+
+    infrb::Blob blob;
+    std::string err;
+    ASSERT_TRUE(infrb::parse(blob_bytes, &blob, &err)) << err;
+
+    std::vector<float> arena(blob.arena_floats, 0.0F);
+    alignas(8) std::uint8_t workspace_bytes[8192] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    ASSERT_TRUE(infrb::run(blob, arena.data(), arena.size(), &workspace, &err)) << err;
+
+    const std::vector<std::uint32_t> leaves = infrb::output_slots(blob);
+    ASSERT_EQ(1U, leaves.size());
+    const infrb::Slot& leaf = blob.slots[leaves[0]];
+    const float* produced = arena.data() + leaf.arena;
+    const std::size_t count = infrb::detail::slot_floats(leaf);
+    ASSERT_EQ(count, llama.size()) << "the two engines disagree about the shape of the answer";
+
+    double worst = 0.0;
+    std::size_t worst_at = 0U;
+    for (std::size_t i = 0U; i < count; ++i) {
+        const double gap = std::fabs(static_cast<double>(produced[i]) - llama[i]);
+        if (gap > worst) {
+            worst = gap;
+            worst_at = i;
+        }
+    }
+    /* `1e-5` is the criterion, and the measured number is printed so a value that creeps up toward
+     * it is visible before it becomes a failure. P6.4 has no interest in a passing test that no
+     * longer says anything about the margin.
+     *
+     * `1e-5` 是判据，而量到的数字会打印出来，于是朝它爬升的过程在变成失败之前就看得见。P6.4 不关心
+     * 一个通过了、却不再说明任何余量的用例。 */
+    std::printf("p6.4: max |blob - llama.cpp| = %.3e at index %zu of %zu\n", worst, worst_at, count);
+    EXPECT_LT(worst, 1e-5) << "P6.4's criterion is 1e-5 on every row";
+}
