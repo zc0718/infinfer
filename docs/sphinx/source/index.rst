@@ -63,6 +63,7 @@ For detailed settings in project-level meta, conan recipe, or cmake file, see:
    How a tflite model maps onto these operators <guides/operator-mapping>
    Performance (measured) <performance>
    Scope and boundaries <scope>
+   Capability showcase <showcase/index>
    :numbered:
    :maxdepth: 2
 
