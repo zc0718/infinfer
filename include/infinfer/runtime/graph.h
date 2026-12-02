@@ -1255,6 +1255,115 @@ infr_status infr_conv_transpose_f32(const infr_tensor *input, const infr_tensor 
                                     const infr_conv_transpose_params *params, infr_tensor *output,
                                     infr_workspace *workspace);
 
+/**
+ * @brief [en] int8 transpose convolution over an NHWC tensor, with an int32 bias and one
+ *            requantisation.
+ * @brief [zh] 在 NHWC 张量上做 int8 转置卷积，偏置为 int32，全程只再量化一次。
+ * @param input [en] Rank-4 NHWC int8 input, `[1, in_h, in_w, in_channels]`, quantised per tensor
+ *             with **zero point zero**.
+ * @param input [zh] 4 维 NHWC int8 输入，`[1, in_h, in_w, in_channels]`，逐张量量化且**零点为零**。
+ * @param filter [en] OHWI int8 filter, `[out_channels, kernel_h, kernel_w, in_channels]`, per tensor
+ *             or per output channel.
+ * @param filter [zh] OHWI int8 滤波器，`[out_channels, kernel_h, kernel_w, in_channels]`，逐张量或
+ *            逐输出通道。
+ * @param bias [en] Optional `[out_channels]` int32; NULL means no bias. Added to the accumulator
+ *             **before** the requantisation.
+ * @param bias [zh] 可选的 `[out_channels]` int32；NULL 表示无偏置。加在累加器上、**再量化之前**。
+ * @param params [en] Geometry; cross-checked against the tensors, never trusted.
+ * @param params [zh] 几何参数；与张量核对，绝不直接相信。
+ * @param output [en] int8 `[1, out_h, out_w, out_channels]`, quantised per tensor; every element is
+ *             written.
+ * @param output [zh] int8 `[1, out_h, out_w, out_channels]`，逐张量量化；每个元素都会被写。
+ * @param workspace [en] Scratch source; must hold `kernel_h * kernel_w * in_channels` bytes and
+ *             `out_channels` int32 accumulators.
+ * @param workspace [zh] 临时空间来源；需能放下 `kernel_h * kernel_w * in_channels` 字节与
+ *             `out_channels` 个 int32 累加器。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments or a shape that disagrees with
+ *         `params`; INFR_ERR_UNSUPPORTED for a dtype or quantisation outside the subset, **including
+ *         an input whose zero point is not zero**; INFR_ERR_BUFFER_TOO_SMALL when the workspace is
+ *         short; INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ * @note [en] The gathered window is the whole receptive field in the **filter's** order, with zeros
+ *            where no input pixel lands, so one dot product per output channel covers a pixel's
+ *            taps. That is also why an asymmetric input is refused: a non-zero zero point would need
+ *            a correction whose weight sum changes per output pixel, and getting it wrong shifts
+ *            every output by a constant no result makes visible.
+ * @note [zh] gather 出来的窗口是**按滤波器顺序**排的整个感受野，没有输入像素落进来的位置是零，于是
+ *           每个输出通道一次点积就覆盖了一个像素的全部抽头。也正是因为这样，非对称输入被拒绝：非零
+ *           零点需要一个逐输出像素权重和都不同的校正，做错了会让每个输出平移一个常数，而结果里没有
+ *           东西把它显出来。
+ * @since 0.1.0
+ */
+infr_status infr_conv_transpose_i8(const infr_tensor *input, const infr_tensor *filter, const int32_t *bias,
+                                   const infr_conv_transpose_params *params, infr_tensor *output,
+                                   infr_workspace *workspace);
+
+/**
+ * @ingroup group_runtime
+ * @brief [en] Geometry of a singular-value-filtered (SVDF) layer: a bank of filters whose outputs are
+ *            remembered for a few steps and then mixed into the units.
+ * @brief [zh] 奇异值滤波（SVDF）层的几何：一组滤波器，其输出被记住若干步、再混合成单元。
+ * @note [en] `memory_size` is the number of past activations the layer keeps; the state tensor is
+ *            `[1, memory_size, num_filters]` and the operator **advances it** in place, which is
+ *            what makes this the one operator here whose output depends on the previous call.
+ * @note [zh] `memory_size` 是这一层保留多少个过去的激活值；状态张量是 `[1, memory_size, num_filters]`，
+ *           算子**就地推进**它——这正是本算子在这里独一无二的地方：它的输出依赖上一次调用。
+ * @since 0.1.0
+ */
+typedef struct infr_svdf_params {
+    /**
+     * @brief [en] Number of filters in the bank; the state's last axis.
+     * @brief [zh] 滤波器组里的滤波器个数；状态张量的末轴。
+     */
+    uint32_t num_filters;
+    /**
+     * @brief [en] Number of units; the output's last axis.
+     * @brief [zh] 单元个数；输出张量的末轴。
+     */
+    uint32_t num_units;
+    /**
+     * @brief [en] Steps of history the state holds; must match the state tensor's middle axis.
+     * @brief [zh] 状态保存的历史步数；必须与状态张量的中轴一致。
+     */
+    uint32_t memory_size;
+} infr_svdf_params;
+
+/**
+ * @brief [en] fp32 SVDF over one input row: advance the state, then mix it into the units.
+ * @brief [zh] 单行输入的 fp32 SVDF：推进状态，再把状态混合成单元。
+ * @param input [en] Rank-2 `[1, input_size]`.
+ * @param input [zh] 2 维 `[1, input_size]`。
+ * @param weights_feature [en] `[num_filters, input_size]`.
+ * @param weights_feature [zh] `[num_filters, input_size]`。
+ * @param weights_time [en] `[num_filters, num_units]` -- the mix applied to the remembered row.
+ * @param weights_time [zh] `[num_filters, num_units]`——作用在记住的那一行上的混合。
+ * @param bias [en] Optional `[num_units]`; NULL means no bias.
+ * @param bias [zh] 可选的 `[num_units]`；NULL 表示无偏置。
+ * @param state [en] `[1, memory_size, num_filters]`, **advanced in place**: the oldest row is
+ *             dropped, the rest shift down, and this call's activations take the last row.
+ * @param state [zh] `[1, memory_size, num_filters]`，**就地推进**：最旧的一行被丢掉，其余下移，本次
+ *            调用的激活值占据最后一行。
+ * @param params [en] Geometry; cross-checked against every tensor, never trusted.
+ * @param params [zh] 几何参数；与每个张量核对，绝不直接相信。
+ * @param output [en] fp32 `[1, num_units]`.
+ * @param output [zh] fp32 `[1, num_units]`。
+ * @param workspace [en] Scratch source; must hold `num_filters + num_units` floats.
+ * @param workspace [zh] 临时空间来源；需能放下 `num_filters + num_units` 个 float。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments or a shape that disagrees with
+ *         `params`; INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_BUFFER_TOO_SMALL when the
+ *         workspace is short; INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ * @note [en] The time mixing is `num_filters` multiplications per unit per remembered row, run
+ *            through the registered `mul` and `add` cells. That is a **call per term**, which the
+ *            depthwise story already showed is the expensive shape; a `dot`-shaped cell over a
+ *            transposed weight layout is the obvious follow-up and has not been measured yet.
+ * @note [zh] 时间混合是"每个单元、每行历史、`num_filters` 次乘法"，走已注册的 `mul` 与 `add`。这是
+ *            **每项一次调用**的形状，而深度卷积那段经历已经说明这是贵的那种；把权重换一次转置再用
+ *            `dot` 形状的格是显而易见的后续，但还没量过。
+ * @since 0.1.0
+ */
+infr_status infr_svdf_f32(const infr_tensor *input, const infr_tensor *weights_feature, const infr_tensor *weights_time,
+                          const float *bias, infr_tensor *state, const infr_svdf_params *params, infr_tensor *output,
+                          infr_workspace *workspace);
+
 #ifdef __cplusplus
 }
 #endif

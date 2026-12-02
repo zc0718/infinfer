@@ -197,8 +197,7 @@ infr_status infr_conv_transpose_f32(const infr_tensor* input, const infr_tensor*
                 void* dest = pixel;
                 status = sum_vec->fn(sources, &dest, plan.out_c, nullptr);
                 if (status != INFR_OK) {
-                    (void)infr_workspace_release(workspace, mark);
-                    return status;
+                    goto cleanup;
                 }
             }
             for (uint32_t kh = 0U; kh < plan.kh; ++kh) {
@@ -239,8 +238,7 @@ infr_status infr_conv_transpose_f32(const infr_tensor* input, const infr_tensor*
                         void* dest = &acc[oc];
                         status = dot->fn(sources, &dest, plan.in_c, nullptr);
                         if (status != INFR_OK) {
-                            (void)infr_workspace_release(workspace, mark);
-                            return status;
+                            goto cleanup;
                         }
                     }
                     {
@@ -248,14 +246,167 @@ infr_status infr_conv_transpose_f32(const infr_tensor* input, const infr_tensor*
                         void* dest = pixel;
                         status = sum_vec->fn(sources, &dest, plan.out_c, nullptr);
                         if (status != INFR_OK) {
-                            (void)infr_workspace_release(workspace, mark);
-                            return status;
+                            goto cleanup;
                         }
                     }
                 }
             }
         }
     }
+    status = INFR_OK;
+
+/* One release for every exit, as in `svdf.cpp`: the duplicated pair after each kernel call made the
+ * function longer and left lines no test can reach.
+ *
+ * 每个出口只有一次释放，与 `svdf.cpp` 相同：每个内核调用后重复的那两行既把函数拉长，又留下测试到不了
+ * 的行。 */
+cleanup:
     (void)infr_workspace_release(workspace, mark);
-    return INFR_OK;
+    return status;
+}
+
+infr_status infr_conv_transpose_i8(const infr_tensor* input, const infr_tensor* filter, const int32_t* bias,
+                                   const infr_conv_transpose_params* params, infr_tensor* output,
+                                   infr_workspace* workspace) {
+    if (input == nullptr || filter == nullptr || params == nullptr || output == nullptr || workspace == nullptr ||
+        input->data == nullptr || filter->data == nullptr || output->data == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* The subset is the forward int8 convolution's, for the forward int8 convolution's reasons: an
+     * unsupported dtype answers UNSUPPORTED before the geometry is looked at, and an *asymmetric*
+     * input is refused rather than approximated. Here the refusal has a second, sharper edge: this
+     * operator gathers zeros where no input pixel lands, so a non-zero input zero point would need a
+     * correction whose weight sum differs per output pixel -- and getting it wrong shifts every
+     * output by a constant that nothing in the result makes visible.
+     *
+     * 这个子集就是前向 int8 卷积的子集，理由也一样：不支持的 dtype 在几何之前回答 UNSUPPORTED，
+     * 非对称输入拒绝而不是近似。这里的拒绝还有更锋利的一面：本算子在"没有输入像素落进来"的位置
+     * gather 的是**零**，所以非零输入零点需要一个逐输出像素权重和都不同的校正——做错了会让每个输出
+     * 平移一个常数，而结果里没有任何东西把它显出来。 */
+    const bool input_ok = input->dtype == INFR_DTYPE_I8 && input->quant.kind == INFR_QUANT_PER_TENSOR &&
+                          input->quant.scale > 0.0F && input->quant.zero_point == 0;
+    const bool filter_ok = filter->dtype == INFR_DTYPE_I8 &&
+                           ((filter->quant.kind == INFR_QUANT_PER_TENSOR && filter->quant.scale > 0.0F) ||
+                            (filter->quant.kind == INFR_QUANT_PER_CHANNEL && filter->quant.channel_scales != nullptr));
+    const bool output_ok =
+        output->dtype == INFR_DTYPE_I8 && output->quant.kind == INFR_QUANT_PER_TENSOR && output->quant.scale > 0.0F;
+    if (!input_ok || !filter_ok || !output_ok) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    transpose_plan plan{};
+    infr_status status = build_plan(input, filter, params, output, &plan);
+    if (status != INFR_OK) {
+        return status;
+    }
+    status = infr_kernel_init();
+    if (status != INFR_OK) {
+        return status;
+    }
+    const infr_kernel_desc* dot = infr_kernel_find_best("dot", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR);
+    const infr_kernel_desc* requant = infr_kernel_find_best("requant", INFR_DTYPE_I32, INFR_QUANT_PER_TENSOR);
+    if (dot == nullptr || requant == nullptr) {
+        return INFR_ERR_NOT_IMPLEMENTED;
+    }
+    /* The gathered window is the whole receptive field in the **filter's** order, zeros where no
+     * pixel lands: one dot product per output channel over `kernel_h * kernel_w * in_channels`,
+     * exactly like the forward convolution, instead of an int32 accumulation loop that would have
+     * to re-implement rounding. Zeros contribute nothing, so the arithmetic is the definition.
+     *
+     * gather 出来的窗口是**按滤波器顺序**排的整个感受野，没有像素落进来的位置是零：每个输出通道一次
+     * `kernel_h * kernel_w * in_channels` 的点积，与前向卷积完全一样，而不是另写一段 int32 累加
+     * ——那会把舍入再定义一遍。零不贡献任何东西，所以算术就是定义本身。 */
+    const size_t window_len = (size_t)plan.kh * plan.kw * plan.in_c;
+    const size_t mark = infr_workspace_mark(workspace);
+    void* window_raw = nullptr;
+    void* accum_raw = nullptr;
+    status = infr_workspace_alloc(workspace, window_len * sizeof(int8_t), alignof(int8_t), &window_raw);
+    if (status == INFR_OK) {
+        status = infr_workspace_alloc(workspace, (size_t)plan.out_c * sizeof(int32_t), alignof(int32_t), &accum_raw);
+    }
+    if (status != INFR_OK) {
+        /* Released here rather than through the label below: a `goto` that jumps over the
+         * declarations underneath is not allowed, and the compiler said so the first time.
+         *
+         * 在这里释放而不是走下面的标签：跳过下方声明的 `goto` 是不允许的，编译器第一次就说了。 */
+        (void)infr_workspace_release(workspace, mark);
+        return status;
+    }
+    auto* window = static_cast<int8_t*>(window_raw);
+    auto* accum = static_cast<int32_t*>(accum_raw);
+    const auto* in = static_cast<const int8_t*>(input->data);
+    const auto* weights = static_cast<const int8_t*>(filter->data);
+    auto* out = static_cast<int8_t*>(output->data);
+
+    for (uint32_t oh = 0U; oh < plan.out_h && status == INFR_OK; ++oh) {
+        for (uint32_t ow = 0U; ow < plan.out_w && status == INFR_OK; ++ow) {
+            std::memset(window, 0, window_len);
+            for (uint32_t kh = 0U; kh < plan.kh; ++kh) {
+                const long long numerator_h = (long long)oh + (long long)plan.pad_top - (long long)kh;
+                if (numerator_h < 0 || (numerator_h % (long long)plan.stride_h) != 0) {
+                    continue;
+                }
+                const long long ih = numerator_h / (long long)plan.stride_h;
+                if (ih < 0 || (uint64_t)ih >= plan.in_h) {
+                    continue;
+                }
+                for (uint32_t kw = 0U; kw < plan.kw; ++kw) {
+                    const long long numerator_w = (long long)ow + (long long)plan.pad_left - (long long)kw;
+                    if (numerator_w < 0 || (numerator_w % (long long)plan.stride_w) != 0) {
+                        continue;
+                    }
+                    const long long iw = numerator_w / (long long)plan.stride_w;
+                    if (iw < 0 || (uint64_t)iw >= plan.in_w) {
+                        continue;
+                    }
+                    const int8_t* source = in + ((((size_t)ih * plan.in_w) + (size_t)iw) * plan.in_c);
+                    std::memcpy(window + ((((size_t)kh * plan.kw) + kw) * plan.in_c), source,
+                                (size_t)plan.in_c * sizeof(int8_t));
+                }
+            }
+            int8_t* pixel = out + (((size_t)oh * plan.out_w) + ow) * plan.out_c;
+            for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
+                const int8_t* row = weights + ((size_t)oc * window_len);
+                const void* dot_inputs[2] = {window, row};
+                void* dot_output[1] = {&accum[oc]};
+                status = dot->fn(dot_inputs, dot_output, (uint32_t)window_len, nullptr);
+                if (status != INFR_OK) {
+                    break;
+                }
+            }
+            if (status != INFR_OK) {
+                break;
+            }
+            const bool per_channel = filter->quant.kind == INFR_QUANT_PER_CHANNEL;
+            if (!per_channel) {
+                infr_quant quant{};
+                quant.kind = INFR_QUANT_PER_TENSOR;
+                quant.zero_point = output->quant.zero_point;
+                infr_quant_set_requant(&quant, (double)input->quant.scale * (double)filter->quant.scale /
+                                                   (double)output->quant.scale);
+                const void* requant_inputs[2] = {accum, bias};
+                void* requant_outputs[1] = {pixel};
+                status = requant->fn(requant_inputs, requant_outputs, plan.out_c, &quant);
+            } else {
+                for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
+                    infr_quant quant{};
+                    quant.kind = INFR_QUANT_PER_TENSOR;
+                    quant.zero_point = output->quant.zero_point;
+                    infr_quant_set_requant(&quant, (double)input->quant.scale *
+                                                       (double)filter->quant.channel_scales[oc] /
+                                                       (double)output->quant.scale);
+                    const int32_t* channel_bias = bias == nullptr ? nullptr : (bias + oc);
+                    const void* requant_inputs[2] = {&accum[oc], channel_bias};
+                    void* requant_outputs[1] = {&pixel[oc]};
+                    status = requant->fn(requant_inputs, requant_outputs, 1U, &quant);
+                    if (status != INFR_OK) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    status = INFR_OK;
+cleanup:
+    (void)infr_workspace_release(workspace, mark);
+    return status;
 }

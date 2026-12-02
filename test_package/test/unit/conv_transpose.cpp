@@ -297,3 +297,223 @@ TEST(ConvTranspose, RefusesAWorkspaceTooSmallForOneInputRow) {
               infr_conv_transpose_f32(&in_tensor, &filter_tensor, nullptr, &params, &out_tensor, &workspace));
     EXPECT_EQ(0U, infr_workspace_used(&workspace));
 }
+
+namespace {
+
+/* The integer definition, written from the input's side, with the same saturation the requantisation
+ * applies. Scales are 1.0 throughout this case, so the requantisation is an exact copy with a clamp
+ * and the comparison can be equality rather than a rounding discussion.
+ *
+ * 整数定义，从输入侧写，饱和规则与再量化相同。本用例全程 scale=1.0，所以再量化就是带截断的精确
+ * 复制，比较可以是相等而不必讨论舍入。 */
+std::vector<std::int8_t> scatter_reference_i8(const std::vector<std::int8_t>& input,
+                                              const std::vector<std::int8_t>& filter, const std::int32_t* bias,
+                                              std::uint32_t in_h, std::uint32_t in_w, std::uint32_t in_c,
+                                              std::uint32_t kh, std::uint32_t kw, std::uint32_t out_c,
+                                              std::uint32_t stride_h, std::uint32_t stride_w, std::uint32_t pad_top,
+                                              std::uint32_t pad_left, std::uint32_t out_h, std::uint32_t out_w) {
+    std::vector<std::int32_t> accum(static_cast<std::size_t>(out_h) * out_w * out_c, 0);
+    for (std::uint32_t oh = 0; oh < out_h; ++oh) {
+        for (std::uint32_t ow = 0; ow < out_w; ++ow) {
+            for (std::uint32_t oc = 0; oc < out_c; ++oc) {
+                accum[((static_cast<std::size_t>(oh) * out_w) + ow) * out_c + oc] = bias[oc];
+            }
+        }
+    }
+    for (std::uint32_t ih = 0; ih < in_h; ++ih) {
+        for (std::uint32_t iw = 0; iw < in_w; ++iw) {
+            for (std::uint32_t kh_i = 0; kh_i < kh; ++kh_i) {
+                const long long oh = (static_cast<long long>(ih) * stride_h) - pad_top + kh_i;
+                if (oh < 0 || oh >= static_cast<long long>(out_h)) {
+                    continue;
+                }
+                for (std::uint32_t kw_i = 0; kw_i < kw; ++kw_i) {
+                    const long long ow = (static_cast<long long>(iw) * stride_w) - pad_left + kw_i;
+                    if (ow < 0 || ow >= static_cast<long long>(out_w)) {
+                        continue;
+                    }
+                    for (std::uint32_t oc = 0; oc < out_c; ++oc) {
+                        std::int32_t sum = 0;
+                        for (std::uint32_t ic = 0; ic < in_c; ++ic) {
+                            sum +=
+                                static_cast<std::int32_t>(
+                                    input[((static_cast<std::size_t>(ih) * in_w) + iw) * in_c + ic]) *
+                                static_cast<std::int32_t>(
+                                    filter[((((static_cast<std::size_t>(oc) * kh) + kh_i) * kw) + kw_i) * in_c + ic]);
+                        }
+                        accum[((static_cast<std::size_t>(oh) * out_w) + ow) * out_c + oc] += sum;
+                    }
+                }
+            }
+        }
+    }
+    std::vector<std::int8_t> out(accum.size(), 0);
+    for (std::size_t i = 0; i < accum.size(); ++i) {
+        std::int32_t value = accum[i];
+        if (value > 127) {
+            value = 127;
+        }
+        if (value < -128) {
+            value = -128;
+        }
+        out[i] = static_cast<std::int8_t>(value);
+    }
+    return out;
+}
+
+} // namespace
+
+TEST(ConvTranspose, RunsTheInt8PathWithTheSameGeometry) {
+    infr_conv_transpose_params params{};
+    params.kernel_h = 3U;
+    params.kernel_w = 3U;
+    params.stride_h = 2U;
+    params.stride_w = 2U;
+    params.in_channels = 2U;
+    params.out_channels = 2U;
+    params.pad_top = 1U;
+    params.pad_bottom = 1U;
+    params.pad_left = 1U;
+    params.pad_right = 1U;
+
+    const std::uint32_t in_dims[4] = {1U, 2U, 2U, 2U};
+    const std::uint32_t filter_dims[4] = {2U, 3U, 3U, 2U};
+    const std::uint32_t out_dims[4] = {1U, 3U, 3U, 2U};
+    infr_shape in_shape{};
+    infr_shape filter_shape{};
+    infr_shape out_shape{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&in_shape, 4U, in_dims));
+    ASSERT_EQ(INFR_OK, infr_shape_init(&filter_shape, 4U, filter_dims));
+    ASSERT_EQ(INFR_OK, infr_shape_init(&out_shape, 4U, out_dims));
+
+    std::vector<std::int8_t> input{1, -2, 3, 4, -5, 6, 7, -8};
+    std::vector<std::int8_t> filter{1,  0,  -1, 2, 0, 1,  1, -1, 2, 0,  -2, 1,  1, 1, -1, -1, 2, 2,
+                                    -2, -2, 0,  1, 0, -1, 1, 2,  3, -1, -2, -3, 1, 0, -1, 1,  0, -1};
+    std::vector<std::int32_t> bias{7, -9};
+
+    infr_tensor in_tensor{};
+    infr_tensor filter_tensor{};
+    infr_tensor out_tensor{};
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&in_tensor, input.data(), INFR_DTYPE_I8, &in_shape));
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&filter_tensor, filter.data(), INFR_DTYPE_I8, &filter_shape));
+    std::vector<std::int8_t> out(static_cast<std::size_t>(3 * 3 * 2), 0);
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&out_tensor, out.data(), INFR_DTYPE_I8, &out_shape));
+    /* Scale one everywhere: the requantisation becomes a copy with a clamp, so the reference below
+     * does not have to re-derive a rounding rule to be comparable.
+     *
+     * 处处 scale 为 1：再量化变成带截断的复制，于是下面的参考不必再推导一遍舍入规则才可比。 */
+    in_tensor.quant.kind = INFR_QUANT_PER_TENSOR;
+    in_tensor.quant.scale = 1.0F;
+    filter_tensor.quant.kind = INFR_QUANT_PER_TENSOR;
+    filter_tensor.quant.scale = 1.0F;
+    out_tensor.quant.kind = INFR_QUANT_PER_TENSOR;
+    out_tensor.quant.scale = 1.0F;
+
+    alignas(8) std::uint8_t workspace_bytes[512] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    ASSERT_EQ(INFR_OK,
+              infr_conv_transpose_i8(&in_tensor, &filter_tensor, bias.data(), &params, &out_tensor, &workspace));
+    EXPECT_EQ(0U, infr_workspace_used(&workspace));
+
+    const auto reference =
+        scatter_reference_i8(input, filter, bias.data(), 2U, 2U, 2U, 3U, 3U, 2U, 2U, 2U, 1U, 1U, 3U, 3U);
+    ASSERT_EQ(reference.size(), out.size());
+    for (std::size_t i = 0; i < reference.size(); ++i) {
+        EXPECT_EQ(static_cast<int>(reference[i]), static_cast<int>(out[i])) << "element " << i;
+    }
+
+    /* An asymmetric input is refused *by contract*, not approximated: the gathered window uses zeros
+     * where no pixel lands, so a non-zero zero point would need a per-pixel weight-sum correction
+     * that nothing in the output would reveal if it were wrong.
+     *
+     * 非对称输入按**契约**拒绝，而不是近似：gather 出来的窗口在没有像素落进来的位置是零，所以非零零点
+     * 需要一个逐像素的权重和校正——而它做错了，输出里没有任何东西会显出来。 */
+    infr_tensor asymmetric{};
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&asymmetric, input.data(), INFR_DTYPE_I8, &in_shape));
+    asymmetric.quant.kind = INFR_QUANT_PER_TENSOR;
+    asymmetric.quant.scale = 1.0F;
+    asymmetric.quant.zero_point = -3;
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED,
+              infr_conv_transpose_i8(&asymmetric, &filter_tensor, bias.data(), &params, &out_tensor, &workspace));
+    EXPECT_EQ(0U, infr_workspace_used(&workspace));
+
+    /* And a float tensor as the destination is a dtype the int8 entry point does not serve. The
+     * first version of this assertion handed it the *input* tensor, which is int8 and therefore
+     * passed the dtype gate -- so the operator answered INVALID_ARGUMENT about the shape instead,
+     * and the test failed for a reason that had nothing to do with what it meant to check.
+     *
+     * 而把一个浮点张量当目标，是 int8 入口不服务的 dtype。这条断言的第一版递进去的是**输入**张量，
+     * 它本来就是 int8、于是通过了 dtype 检查——所以算子改为对形状回答 INVALID_ARGUMENT，测试为了一个
+     * 与它想检查的东西无关的理由红了。 */
+    std::vector<float> float_out(static_cast<std::size_t>(3 * 3 * 2), 0.0F);
+    infr_tensor float_tensor{};
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&float_tensor, float_out.data(), INFR_DTYPE_F32, &out_shape));
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED,
+              infr_conv_transpose_i8(&in_tensor, &filter_tensor, bias.data(), &params, &float_tensor, &workspace));
+}
+
+TEST(ConvTranspose, RunsThePerChannelInt8PathAndWithoutABias) {
+    infr_conv_transpose_params params{};
+    params.kernel_h = 3U;
+    params.kernel_w = 3U;
+    params.stride_h = 2U;
+    params.stride_w = 2U;
+    params.in_channels = 2U;
+    params.out_channels = 2U;
+    params.pad_top = 1U;
+    params.pad_bottom = 1U;
+    params.pad_left = 1U;
+    params.pad_right = 1U;
+
+    const std::uint32_t in_dims[4] = {1U, 2U, 2U, 2U};
+    const std::uint32_t filter_dims[4] = {2U, 3U, 3U, 2U};
+    const std::uint32_t out_dims[4] = {1U, 3U, 3U, 2U};
+    infr_shape in_shape{};
+    infr_shape filter_shape{};
+    infr_shape out_shape{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&in_shape, 4U, in_dims));
+    ASSERT_EQ(INFR_OK, infr_shape_init(&filter_shape, 4U, filter_dims));
+    ASSERT_EQ(INFR_OK, infr_shape_init(&out_shape, 4U, out_dims));
+
+    std::vector<std::int8_t> input{1, -2, 3, 4, -5, 6, 7, -8};
+    std::vector<std::int8_t> filter{1,  0,  -1, 2, 0, 1,  1, -1, 2, 0,  -2, 1,  1, 1, -1, -1, 2, 2,
+                                    -2, -2, 0,  1, 0, -1, 1, 2,  3, -1, -2, -3, 1, 0, -1, 1,  0, -1};
+    std::vector<std::int32_t> no_bias{0, 0};
+    /* One scale per output channel, both one: the per-channel path is exercised with the same
+     * numbers as the per-tensor one, so this case is about *which branch runs*, not about rounding.
+     *
+     * 每个输出通道一个 scale、都取 1：逐通道分支用与逐张量分支相同的一组数字被跑到，所以这个用例关心的
+     * 是**哪条分支在跑**，而不是舍入。 */
+    std::vector<float> channel_scales{1.0F, 1.0F};
+
+    infr_tensor in_tensor{};
+    infr_tensor filter_tensor{};
+    infr_tensor out_tensor{};
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&in_tensor, input.data(), INFR_DTYPE_I8, &in_shape));
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&filter_tensor, filter.data(), INFR_DTYPE_I8, &filter_shape));
+    std::vector<std::int8_t> out(static_cast<std::size_t>(3 * 3 * 2), 0);
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&out_tensor, out.data(), INFR_DTYPE_I8, &out_shape));
+    in_tensor.quant.kind = INFR_QUANT_PER_TENSOR;
+    in_tensor.quant.scale = 1.0F;
+    filter_tensor.quant.kind = INFR_QUANT_PER_CHANNEL;
+    filter_tensor.quant.channel_scales = channel_scales.data();
+    filter_tensor.quant.scale = 1.0F;
+    out_tensor.quant.kind = INFR_QUANT_PER_TENSOR;
+    out_tensor.quant.scale = 1.0F;
+
+    alignas(8) std::uint8_t workspace_bytes[512] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    /* A NULL bias is a legal operand, and the per-channel branch has to honour it the same way.
+     *
+     * NULL 偏置是合法操作数，逐通道分支也必须同样尊重它。 */
+    ASSERT_EQ(INFR_OK, infr_conv_transpose_i8(&in_tensor, &filter_tensor, nullptr, &params, &out_tensor, &workspace));
+    EXPECT_EQ(0U, infr_workspace_used(&workspace));
+
+    const auto reference =
+        scatter_reference_i8(input, filter, no_bias.data(), 2U, 2U, 2U, 3U, 3U, 2U, 2U, 2U, 1U, 1U, 3U, 3U);
+    for (std::size_t i = 0; i < reference.size(); ++i) {
+        EXPECT_EQ(static_cast<int>(reference[i]), static_cast<int>(out[i])) << "element " << i;
+    }
+}
