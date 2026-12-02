@@ -1251,22 +1251,22 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         return false;
     }
     std::uint32_t input_slot_index = kNoSlot;
-    std::vector<const I8Node*> convs;
+    std::vector<const I8Node*> ops;
     for (std::size_t i = 0; i < blob.nodes.size(); ++i) {
         const I8Node& node = blob.nodes[i];
         if (node.op == kOpInput) {
             input_slot_index = node.out_slot;
             continue;
         }
-        if (node.op != kOpConv2d) {
-            *err = "this reader runs input -> conv2d nodes only; node " + std::to_string(i) + " has op " +
+        if (node.op != kOpConv2d && node.op != kOpFc) {
+            *err = "this reader runs input -> conv2d/fc nodes only; node " + std::to_string(i) + " has op " +
                    std::to_string(node.op);
             return false;
         }
-        convs.push_back(&node);
+        ops.push_back(&node);
     }
-    if (convs.empty() || input_slot_index == kNoSlot) {
-        *err = "the graph needs one input node and at least one conv2d node";
+    if (ops.empty() || input_slot_index == kNoSlot) {
+        *err = "the graph needs one input node and at least one conv2d or fc node";
         return false;
     }
 
@@ -1280,7 +1280,7 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
     std::vector<std::size_t> at(blob.slots.size(), 0);
     std::vector<bool> placed(blob.slots.size(), false);
     std::size_t arena_need = 0;
-    for (const I8Node* node : convs) {
+    for (const I8Node* node : ops) {
         if (!placed[node->out_slot]) {
             count[node->out_slot] = element_count(blob.slots[node->out_slot]);
             at[node->out_slot] = arena_need;
@@ -1294,7 +1294,7 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
                std::to_string(count[input_slot_index]);
         return false;
     }
-    const std::size_t final_slot = convs.back()->out_slot;
+    const std::size_t final_slot = ops.back()->out_slot;
     if (count[final_slot] != out_bytes) {
         *err = "output buffer is " + std::to_string(out_bytes) + " bytes, slot declares " +
                std::to_string(count[final_slot]);
@@ -1305,7 +1305,7 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         return false;
     }
 
-    for (const I8Node* node : convs) {
+    for (const I8Node* node : ops) {
         const I8Slot& in_slot = blob.slots[node->in_slot];
         const I8Slot& w_slot = blob.slots[node->w_slot];
         const I8Slot& b_slot = blob.slots[node->b_slot];
@@ -1343,6 +1343,76 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
 
         const auto* bias_bytes = reinterpret_cast<const std::int32_t*>(blob.bytes.data() + b_slot.payload);
         std::vector<std::int32_t> bias(bias_bytes, bias_bytes + b_slot.dims[0]);
+
+        // A fully-connected layer is the same two cells a convolution is built from -- `dot` to the
+        // int32 accumulator, `requant` to add the bias and round once -- driven with the blob's own
+        // dims and scales. It is not a third arithmetic path: the tier that serves `dot` and the one
+        // that serves `requant` are the ones the convolution above uses, which is what makes "the
+        // reader dispatches on the operator the model declares" a statement about data rather than
+        // about a second implementation.
+        //
+        // 全连接层与卷积用的是同两个格子——`dot` 到 int32 累加器、`requant` 加偏置并只做一次舍入——
+        // 参数全部来自 blob 自己的维数与 scale。它不是第三条算术路径：跑 `dot` 和 `requant` 的档位
+        // 与上面卷积用的一样，这才让“读取器按模型声明的算子分派”成为一句关于数据的话，而不是关于
+        // 第二份实现的话。
+        if (node->op == kOpFc) {
+            const infr_kernel_desc* dot = infr_kernel_find_best("dot", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR);
+            const infr_kernel_desc* requant = infr_kernel_find_best("requant", INFR_DTYPE_I32, INFR_QUANT_PER_TENSOR);
+            if (dot == nullptr || requant == nullptr) {
+                *err = "no registered tier serves the dot + requant pair";
+                return false;
+            }
+            const std::size_t in_c = element_count(in_slot);
+            const std::size_t out_c = element_count(out_slot);
+            if (element_count(w_slot) != in_c * out_c) {
+                *err = "fc weights are " + std::to_string(element_count(w_slot)) + " bytes, " + std::to_string(in_c) +
+                       " x " + std::to_string(out_c) + " expected";
+                return false;
+            }
+            auto* in_bytes = static_cast<const std::int8_t*>(in_data);
+            for (std::size_t oc = 0; oc < out_c; ++oc) {
+                std::int32_t accumulator = 0;
+                const void* dot_inputs[2] = {in_bytes, w_data + (oc * in_c)};
+                void* dot_outputs[1] = {&accumulator};
+                infr_status status = dot->fn(dot_inputs, dot_outputs, static_cast<std::uint32_t>(in_c), nullptr);
+                if (status != INFR_OK) {
+                    *err = std::string("dot: ") + infr_status_str(status);
+                    return false;
+                }
+                infr_quant cell{};
+                cell.kind = INFR_QUANT_PER_TENSOR;
+                cell.scale = out_slot.scale;
+                cell.zero_point = out_slot.zero_point;
+                // A non-zero input zero point is folded into the bias per output channel
+                // (`-zp * sum(w)`), the same correction `infr_conv2d_i8` performs and for the same
+                // reason: the accumulator is a raw integer dot product, so "the quantised zero"
+                // only disappears if it is subtracted somewhere. Doing it here keeps the dot
+                // product itself exact rather than approximating it per element.
+                //
+                // 非零输入零点按输出通道折进偏置（`-zp * Σw`），与 `infr_conv2d_i8` 做的校正相同、
+                // 理由也相同：累加器是纯整数点积，“量化零”只有在某处被减掉才会消失。在这里做掉，
+                // 点积本身才保持精确，而不是逐元素近似。
+                std::int32_t channel_bias = oc < bias.size() ? bias[oc] : 0;
+                if (in_slot.zero_point != 0) {
+                    std::int32_t weight_sum = 0;
+                    for (std::size_t i = 0; i < in_c; ++i) {
+                        weight_sum += static_cast<std::int32_t>(w_data[(oc * in_c) + i]);
+                    }
+                    channel_bias -= in_slot.zero_point * weight_sum;
+                }
+                const float weight_scale = w_slot.scale_count != 0U ? w_scales[oc] : w_slot.scale;
+                infr_quant_set_requant(&cell, (static_cast<double>(in_slot.scale) * static_cast<double>(weight_scale)) /
+                                                  static_cast<double>(out_slot.scale));
+                const void* requant_inputs[2] = {&accumulator, &channel_bias};
+                void* requant_outputs[1] = {static_cast<std::int8_t*>(out_data) + oc};
+                status = requant->fn(requant_inputs, requant_outputs, 1U, &cell);
+                if (status != INFR_OK) {
+                    *err = std::string("requant: ") + infr_status_str(status);
+                    return false;
+                }
+            }
+            continue;
+        }
 
         infr_conv2d_params params{};
         params.kernel_h = node->p[0];

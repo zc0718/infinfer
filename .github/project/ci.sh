@@ -79,6 +79,16 @@ else
     echo "[ci] emit_onnx_blob.py --selftest NOT run: this python3 has no 'onnx' package"
 fi
 python3 .github/project/qa/prep/tflite_subset.py || status=1
+# The two int8 fixture generators are pure Python: no numpy, no flatbuffers, no generated schema, so
+# they run everywhere and their own claims stay checked on a clean runner. The `.tflite` *importer*
+# above is the one that needs the workspace schema; keeping the distinction explicit is what stops a
+# dependency from quietly turning into a skip.
+#
+# 两个 int8 夹具生成器都是纯 Python：不要 numpy、不要 flatbuffers、不要生成的 schema，所以在任何环境
+# 都能跑，它们自己的主张在干净 runner 上也被检查。需要 workspace schema 的是上面那个 `.tflite`
+# **导入器**——把这条界线写明，才不会有依赖悄悄变成跳过。
+python3 .github/project/qa/prep/emit_k2_i8_blob.py --selftest || status=1
+python3 .github/project/qa/prep/emit_k_i8_conv_fc.py --selftest || status=1
 python3 .github/project/docs/capability_surface.py --check || status=1
 python3 .github/project/docs/gallery_surface.py --check || status=1
 python3 .github/project/docs/performance_surface.py --check || status=1

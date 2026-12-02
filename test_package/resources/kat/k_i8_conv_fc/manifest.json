@@ -1,0 +1,23 @@
+{
+  "graph": "k_i8_conv_fc",
+  "blob_version": 3,
+  "blob_bytes": 859,
+  "blob_sha256": "ce04302d171a9e24",
+  "input_dims": [
+    1,
+    5,
+    5,
+    4
+  ],
+  "output_dims": [
+    1,
+    5
+  ],
+  "stages": [
+    "conv2d(dense)",
+    "fc"
+  ],
+  "mid_zero_point": -4,
+  "fc_zero_point": 7,
+  "note": "two int8 operators in one graph: the reader must pick each arm from the blob's own node table, and the FC's non-zero input zero point must be folded into its bias the same way the convolution folds it"
+}

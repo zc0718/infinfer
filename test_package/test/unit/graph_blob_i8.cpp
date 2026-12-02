@@ -84,10 +84,47 @@ TEST(GraphBlobI8, RunsTheCommittedV3Fixture) {
     EXPECT_EQ(0U, infr_workspace_used(&workspace));
 }
 
+// The same reader, a graph with **two different int8 operators** in it. This is the claim the
+// single-operator fixture cannot make: the arm is chosen from the operator the blob declares, the
+// two nodes share one arena, and the intermediate slot's non-zero zero point is folded into the
+// fully-connected bias the same way the convolution folds it. A reader that guessed the operator,
+// or that reused the convolution's scales for the FC, changes these five bytes.
+//
+// 同一个读取器跑一张**含两种 int8 算子**的图。这是单算子夹具无法主张的事：分支是按 blob 声明的算子
+// 选的，两个节点共用一块 arena，中间槽的非零零点与卷积一样被折进全连接偏置。猜算子、或让 FC 沿用卷
+// 积的 scale 的读取器，会改变这五个字节。
+TEST(GraphBlobI8, RunsAChainOfTwoDifferentOperators) {
+    const std::string dir = std::string(RESOURCES_PATH) + "/kat/k_i8_conv_fc";
+    const auto blob = read_bytes(dir + "/model.blob");
+    const auto input = read_bytes(dir + "/input.i8");
+    const auto expected = read_bytes(dir + "/expect.i8");
+    ASSERT_FALSE(blob.empty());
+    ASSERT_FALSE(input.empty());
+    ASSERT_EQ(5U, expected.size());
+
+    std::vector<std::int8_t> got(expected.size(), 0);
+    // Two runtime slots in this graph (the convolution's intermediate, 27 bytes, and the five-byte
+    // output), and the reader refuses rather than overrunning when this is short -- which is how
+    // this number was found: 20 bytes of "expected.size() * 4" was not enough.
+    //
+    // 这张图有两个运行期槽（卷积中间结果 27 B、输出 5 B），arena 不够时读取器是拒绝而不是越界——
+    // 这个数字就是这么找到的：`expected.size() * 4` 的 20 B 不够。
+    std::vector<unsigned char> arena(1024U, 0);
+    alignas(8) std::uint8_t workspace_bytes[kWorkspaceBytes] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+
+    std::string err;
+    ASSERT_TRUE(infrb::run_i8(blob, reinterpret_cast<const std::int8_t*>(input.data()), input.size(), got.data(),
+                              got.size(), &arena, &workspace, &err))
+        << err;
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        EXPECT_EQ(static_cast<int>(static_cast<std::int8_t>(expected[i])), static_cast<int>(got[i])) << "element " << i;
+    }
+    EXPECT_EQ(0U, infr_workspace_used(&workspace));
+}
+
 TEST(GraphBlobI8, RefusesAVersionItDoesNotRead) {
-    // The fixture, relabelled as version 2. The v3 reader must say so by name instead of reading on:
-    // "the old runtime refuses the new blob" and "the new runtime refuses to guess" are the same
-    // property seen from two sides, and this is the second side.
     auto blob = read_bytes(fixture_dir() + "/model.blob");
     ASSERT_GE(blob.size(), 12U);
     const std::uint32_t version = 2;
