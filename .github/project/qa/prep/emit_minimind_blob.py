@@ -56,9 +56,20 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import blobfmt  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
-SOURCE = ROOT / "test_package" / "resources" / "kat" / "minimind_tiny"
 FIXTURE = ROOT / "test_package" / "resources" / "kat" / "minimind_blob"
 DECODE_FIXTURE = ROOT / "test_package" / "resources" / "kat" / "minimind_decode"
+# The blob is emitted **from a profile's fixture**, and the profile is a directory name: `tiny` is
+# the six-token two-layer model, `nano` the same model at a size a 32 KB part can hold. Nothing
+# else changes -- which is the point of the degradation rule: one generator, one shape of graph,
+# smaller numbers.
+#
+# blob 是**从某个 profile 的夹具**发出来的，而 profile 就是目录名：`tiny` 是六词两层，`nano` 是同一个
+# 模型缩到 32 KB 板装得下。别的不变——这正是降级规则的意思：一个生成器、一种图形状、更小的数。
+SOURCES = {
+    "tiny": ROOT / "test_package" / "resources" / "kat" / "minimind_tiny",
+    "nano": ROOT / "test_package" / "resources" / "kat" / "minimind_nano",
+}
+SOURCE = SOURCES["tiny"]
 
 # The permutation `[positions, heads, dim] -> [heads, positions, dim]`, packed three bits per
 # axis because that is what the node record has room for. Written as a function of the rank so
@@ -568,6 +579,8 @@ def main() -> int:
     parser.add_argument("--decode-steps", type=int, default=0,
                         help="emit that many decode steps over a persistent cache instead of the "
                              "prompt pass")
+    parser.add_argument("--profile", choices=sorted(SOURCES), default="tiny",
+                        help="which fixture to emit a blob from")
     parser.add_argument("--selftest", action="store_true")
     arguments = parser.parse_args()
     if arguments.selftest:
@@ -576,7 +589,13 @@ def main() -> int:
               % (len(blob), node_count, slot_count, arena, len(expectation)))
         print("minimind decode selftest: %d nodes, arena %d floats" % (decode_nodes, decode_arena))
         return 0
-    out = arguments.out or str(DECODE_FIXTURE if arguments.decode_steps else FIXTURE)
+    global SOURCE
+    SOURCE = SOURCES[arguments.profile]
+    suffix = "" if arguments.profile == "tiny" else arguments.profile
+    default_out = (FIXTURE if not suffix else FIXTURE.with_name(FIXTURE.name + "_" + suffix)) \
+        if not arguments.decode_steps else \
+        (DECODE_FIXTURE if not suffix else DECODE_FIXTURE.with_name(DECODE_FIXTURE.name + "_" + suffix))
+    out = arguments.out or str(default_out)
     blob, expectation, nodes, specs = build(pathlib.Path(out), decode_steps=arguments.decode_steps)
     print("wrote %s (%d B, %d nodes, %d slots, %d floats of expectation)" %
           (out, len(blob), len(nodes), len(specs), len(expectation)))

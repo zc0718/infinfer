@@ -30,6 +30,14 @@
 #if defined(KAT_CHAIN_KVDECODE)
 #include "kat_chain_kvdecode.h"
 #endif
+/* The nano chain compiles the same header: it defines both `KAT_CHAIN_MINIMINDNANO` and
+ * `KAT_CHAIN_MINIMIND`, so the typedef block below is shared and only the sizes in the chain's own
+ * header differ. One chain source, two fixtures -- a second copy of the driver block would be a
+ * second place for the two profiles to drift.
+ *
+ * nano 链编译同一个头：它同时定义 `KAT_CHAIN_MINIMINDNANO` 与 `KAT_CHAIN_MINIMIND`，于是下面的
+ * typedef 块是共用的，只有链自己头文件里的尺寸不同。一份链源码、两份夹具——第二份驱动块就是两个
+ * profile 可以漂移的第二个地方。 */
 #if defined(KAT_CHAIN_MINIMIND)
 #include "kat_chain_minimind.h"
 #endif

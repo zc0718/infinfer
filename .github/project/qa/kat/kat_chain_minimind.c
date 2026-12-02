@@ -5,10 +5,49 @@
 #include <infinfer/infinfer.h>
 
 #include "blob_graph.h"
+/* One chain, two profiles: the same source compiles against whichever fixture the board can hold.
+ * `MINIMIND_PROFILE_NANO` is the size, not a different statement -- a 32 KB part runs the nano
+ * fixture through this exact code path, which is what makes "the tightest board still walks the
+ * whole path" a fact rather than an intention.
+ *
+ * 一条链、两个 profile：同一份源码对着板子装得下的那份夹具编译。`MINIMIND_PROFILE_NANO` 是**尺寸**，
+ * 不是另一句话——32 KB 的板子用这条一模一样的代码路径跑 nano 夹具，于是"最紧的板子也走完了整条通路"
+ * 是事实而不是意图。 */
+#if defined(MINIMIND_PROFILE_NANO)
+#include "generated/kat_minimind_nano_blob.h"
+#include "generated/kat_minimind_nano_decode_blob.h"
+#include "generated/kat_minimind_nano_decode_expect.h"
+#include "generated/kat_minimind_nano_expect.h"
+/* The generated macros carry the profile in their names, so the body below names them through
+ * aliases: **one body**, two fixtures. Threading a different name through every use is how the two
+ * profiles would start disagreeing about which graph they are describing.
+ *
+ * 生成的宏名字里带 profile，所以下面的正文通过别名去点它们：**一份正文**、两份夹具。把不同的名字
+ * 穿进每一处用法，正是两个 profile 开始对"自己在说哪张图"产生分歧的方式。 */
+/* The **array symbols** need aliases too: the body calls `kat_blob_run_multi(kat_minimind_blob,
+ * ...)`, and a macro that only renames the `KAT_`-spelled constants would leave the symbol itself
+ * pointing at a graph this profile never included.
+ *
+ * **数组符号**也要别名：正文里是 `kat_blob_run_multi(kat_minimind_blob, ...)`，只重命名 `KAT_`
+ * 拼法的常量，会让那个符号仍然指向本 profile 从未包含过的图。 */
+#define kat_minimind_blob kat_minimind_nano_blob
+#define kat_minimind_decode_blob kat_minimind_nano_decode_blob
+#define KAT_MINIMIND_BLOB kat_minimind_nano_blob
+#define KAT_MINIMIND_BLOB_LEN KAT_MINIMIND_NANO_BLOB_LEN
+#define KAT_MINIMIND_BLOB_ARENA KAT_MINIMIND_NANO_BLOB_ARENA
+#define KAT_MINIMIND_BLOB_OUT_FLOATS KAT_MINIMIND_NANO_BLOB_OUT_FLOATS
+#define KAT_MINIMIND_DECODE_BLOB kat_minimind_nano_decode_blob
+#define KAT_MINIMIND_DECODE_BLOB_LEN KAT_MINIMIND_NANO_DECODE_BLOB_LEN
+#define KAT_MINIMIND_DECODE_BLOB_ARENA KAT_MINIMIND_NANO_DECODE_BLOB_ARENA
+#define KAT_MINIMIND_DECODE_BLOB_OUT_FLOATS KAT_MINIMIND_NANO_DECODE_BLOB_OUT_FLOATS
+#define kat_minimind_expect_bytes kat_minimind_nano_expect_bytes
+#define kat_minimind_decode_expect_bytes kat_minimind_nano_decode_expect_bytes
+#else
 #include "generated/kat_minimind_blob.h"
 #include "generated/kat_minimind_decode_blob.h"
 #include "generated/kat_minimind_decode_expect.h"
 #include "generated/kat_minimind_expect.h"
+#endif
 #include "kat_chain_minimind.h"
 // Conan::ImportEnd
 
@@ -40,7 +79,11 @@
  *
  * 这张图的 arena 计划是 2,688 个 float，而且是**推出来的**而不是抄来的：C 执行器自己排活跃区间，驱动
  * 断言两边一致。计划之上留的余量是为了让变大后的图以"拒绝"而不是"越界"失败。 */
+#if defined(MINIMIND_PROFILE_NANO)
+#define MINIMIND_ARENA_FLOATS 640U
+#else
 #define MINIMIND_ARENA_FLOATS 2816U
+#endif
 /* `silu` and `attention` each need one row of scratch; the widest row is 64 floats, and the
  * workspace is also what `infr_workspace_used() == 0` proves was returned whole.
  *
@@ -59,8 +102,8 @@
  *
  * 整段的叶子是结果的前 `KAT_MINIMIND_BLOB_OUT_FLOATS` 个数，解码 blob 的叶子是其余部分；这条分界
  * 是格式的常量而不是运行期的 `if`。 */
-#define MINIMIND_PROMPT_FLOATS ((uint32_t)KAT_MINIMIND_BLOB_OUT_FLOATS)
-#define MINIMIND_DECODE_FLOATS ((uint32_t)KAT_MINIMIND_DECODE_BLOB_OUT_FLOATS)
+#define MINIMIND_PROMPT_FLOATS ((uint32_t)MINIMIND_PROMPT_OUT)
+#define MINIMIND_DECODE_FLOATS ((uint32_t)MINIMIND_DECODE_OUT)
 /* The arena the emitter derived **from the blob** is a floor, not a suggestion: the executor is
  * handed the larger of the two and the compiler refuses a chain whose budget is short. Baking the
  * derived number as an assertion is what turns "the plan says 2,688 floats" into something a red
@@ -70,8 +113,10 @@
  * 预算不足的链。把推出来的数写成断言，才让"计划说 2,688 个 float"变成一条能变红的断言守住的
  * 东西。 */
 typedef char minimind_arena_covers_the_plan[(MINIMIND_ARENA_FLOATS >= KAT_MINIMIND_BLOB_ARENA) ? 1 : -1];
-typedef char minimind_leaf_is_the_expectation[(KAT_MINIMIND_BLOB_OUT_FLOATS == 384u) ? 1 : -1];
-typedef char minimind_decode_leaf_is_the_expectation[(KAT_MINIMIND_DECODE_BLOB_OUT_FLOATS == 192u) ? 1 : -1];
+typedef char minimind_leaf_is_the_expectation[
+    (KAT_MINIMIND_BLOB_OUT_FLOATS == MINIMIND_PROMPT_FLOATS) ? 1 : -1];
+typedef char minimind_decode_leaf_is_the_expectation[
+    (KAT_MINIMIND_DECODE_BLOB_OUT_FLOATS == MINIMIND_DECODE_FLOATS) ? 1 : -1];
 typedef char minimind_arena_covers_the_decode_plan[(MINIMIND_ARENA_FLOATS >= KAT_MINIMIND_DECODE_BLOB_ARENA) ? 1 : -1];
 
 int kat_minimind_run(kat_minimind_result *result) {

@@ -30,8 +30,23 @@
 #define KAT_BLOB_SLOT_V2 44U
 #define KAT_BLOB_SLOT_V3 60U
 
+/* The executor's tables are static, and their size is **what the biggest graph this build must decode
+ * needs** -- not a number that every chain pays. A 256-node MobileNet needs 256; a 25-node decoder
+ * needs 25, and on a 32 KB Cortex-M the difference is the whole RAM (measured: the 256/256 tables
+ * alone are 21,504 B of nodes plus 9,216 B of slots, and the nano decoder then overflowed a 32 KB
+ * part by 7,304 bytes with everything else already small). So the ceiling is per build, defaulted
+ * to the wide value every existing chain was measured with.
+ *
+ * 执行器的表是静态的，而它的大小应该是**本次构建要解的最大图**需要的量，而不是每条链都付的常数。
+ * 256 节点的 MobileNet 需要 256；25 节点的解码器需要 25，而在 32 KB 的 Cortex-M 上这个差就是全部
+ * RAM（实测：光 256/256 两张表就是 21,504 B 节点 + 9,216 B 槽，于是 nano 解码器在其余部分都已经很小
+ * 的情况下仍然溢出 32 KB 板 7,304 字节）。所以上限按构建给，默认值就是每条既有链被量过时的那个宽值。 */
+#if !defined(KAT_BLOB_MAX_NODES)
 #define KAT_BLOB_MAX_NODES 256U
+#endif
+#if !defined(KAT_BLOB_MAX_SLOTS)
 #define KAT_BLOB_MAX_SLOTS 256U
+#endif
 
 #define KAT_BLOB_NO_SLOT 0xFFFFFFFFU
 #define KAT_BLOB_OP_INPUT 0U

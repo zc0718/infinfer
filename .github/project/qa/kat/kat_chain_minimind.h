@@ -32,21 +32,46 @@
  * @since 0.1.0
  */
 
+/* Two profiles, one chain: `tiny` is the six-token two-layer model, `nano` the same model at a size
+ * a 32 KB part can hold (the plan's degradation rule -- when a board cannot hold the model, shrink
+ * the model, do not add machinery). Only the sizes differ; every statement the chain makes is the
+ * same statement.
+ *
+ * 两个 profile、一条链：`tiny` 是六词两层模型，`nano` 是同一个模型缩到 32 KB 板装得下（计划的降级
+ * 规则——板子装不下就缩模型，不加机制）。只有尺寸不同，链说的每一句话都还是同一句话。 */
+#if defined(MINIMIND_PROFILE_NANO)
 /**
- * @brief [en] What the chain produces: the decoder's logits, six tokens by sixty-four words.
- * @brief [zh] 链产出的东西：解码器的 logits，六个词乘六十四个词表项。
+ * @brief [en] Two graphs' leaves, back to back: the prompt pass's `[3, 32]` logits, then the three
+ *            decode steps' `[3, 32]` logits.
+ * @brief [zh] 两张图的叶子，前后相接：整段的 `[3, 32]` logits，然后三步解码的 `[3, 32]` logits。
+ */
+#define MINIMIND_PROMPT_OUT 96U
+#define MINIMIND_DECODE_OUT 96U
+#else
+/**
+ * @brief [en] Two graphs' leaves, back to back: the prompt pass's `[6, 64]` logits, then the three
+ *            decode steps' `[3, 64]` logits.
+ * @brief [zh] 两张图的叶子，前后相接：整段的 `[6, 64]` logits，然后三步解码的 `[3, 64]` logits。
+ */
+#define MINIMIND_PROMPT_OUT 384U
+#define MINIMIND_DECODE_OUT 192U
+#endif
+
+/**
+ * @brief [en] What the chain produces: the decoder's logits from both shapes.
+ * @brief [zh] 链产出的东西：两种形状各自的 logits。
  */
 typedef struct kat_minimind_result {
     /**
-     * @brief [en] Two graphs' leaves, back to back: the prompt pass's `[6, 64]` logits, then the
-     *            three decode steps' `[3, 64]` logits. A mismatch index below 384 is the prompt
-     *            pass, at or above it the decode steps -- which is what makes one exit code say
-     *            which of the two shapes broke.
-     * @brief [zh] 两张图的叶子，前后相接：整段的 `[6, 64]` logits，然后是三步解码的 `[3, 64]`
-     *            logits。不一致下标小于 384 是整段、大于等于 384 是解码——于是同一个退出码能说清
-     *            两种形状是哪一种坏的。
+     * @brief [en] Two graphs' leaves, back to back: the prompt pass's logits, then the three decode
+     *            steps'. A mismatch index below `MINIMIND_PROMPT_OUT` is the prompt pass, at or
+     *            above it the decode steps -- which is what makes one exit code say which of the two
+     *            shapes broke.
+     * @brief [zh] 两张图的叶子，前后相接：整段的 logits，然后三步解码的。不一致下标小于
+     *            `MINIMIND_PROMPT_OUT` 是整段、大于等于它是解码——于是同一个退出码能说清两种形状是
+     *            哪一种坏的。
      */
-    float out[576];
+    float out[MINIMIND_PROMPT_OUT + MINIMIND_DECODE_OUT];
     /**
      * @brief [en] Number of numbers compared; the driver refuses a zero here.
      * @brief [zh] 比较过的数字个数；驱动拒绝零。

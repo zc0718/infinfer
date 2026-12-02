@@ -32,8 +32,44 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 MINIMIND = os.path.join(ROOT, "workspace", "referential_repos", "minimind")
 OUT_DIR = os.path.join(ROOT, "test_package", "resources", "kat", "minimind_tiny")
 
-# A configuration that keeps every structural feature of the shipped model and nothing else. The
-# numbers are small; the *shapes* are what matter.
+# Two profiles from one script, because the second one is not a different test -- it is the same
+# test on a part that cannot hold the first. `tiny` keeps every structural feature of the shipped
+# model (two layers, four query heads over two key heads, head-dim RMSNorm, gated MLP, tied
+# embeddings). `nano` keeps the *same* features at a size that fits a 32 KB Cortex-M: one layer,
+# two query heads over one key head, half the embedding, a third of the tokens.
+#
+# This is the plan's own degradation rule (§「判定标准是贯通，不是最优」+「一条固定顺序的降级路径」):
+# when a board cannot hold the model, **降规格** so the path is proven end to end -- do not add
+# machinery (streaming arenas) to make the big model fit a small part.
+#
+# 一个脚本两个 profile，因为第二个不是「另一个测试」——它是**同一件事在装不下第一种的板子上**。`tiny`
+# 保留了发布模型的结构特征（两层、4 查询头压 2 键头、头维 RMSNorm、门控 MLP、绑定嵌入）；`nano` 把
+# **同样的特征**缩到能进 32 KB Cortex-M 的大小。这是计划自己的降级规则：板子装不下就**降规格**让通路
+# 走完，而不是加机制（流式 arena）把大模型塞进小板。
+PROFILES = {
+    "tiny": dict(
+        out="minimind_tiny",
+        seed=7,
+        tokens=[1, 5, 9, 3, 17, 2],
+        config=dict(hidden_size=32, num_hidden_layers=2, num_attention_heads=4,
+                    num_key_value_heads=2, head_dim=8, vocab_size=64, intermediate_size=64,
+                    max_position_embeddings=16, rms_norm_eps=1e-6, rope_theta=1e6, dropout=0.0,
+                    tie_word_embeddings=True, flash_attn=True),
+    ),
+    "nano": dict(
+        out="minimind_nano",
+        seed=11,
+        tokens=[1, 5, 9],
+        config=dict(hidden_size=16, num_hidden_layers=1, num_attention_heads=2,
+                    num_key_value_heads=1, head_dim=8, vocab_size=32, intermediate_size=32,
+                    max_position_embeddings=8, rms_norm_eps=1e-6, rope_theta=1e6, dropout=0.0,
+                    tie_word_embeddings=True, flash_attn=True),
+    ),
+}
+# The `tiny` profile, still spelled as module-level names so every reader of this file (and the
+# existing `minimind_tiny` fixture) keeps meaning what it meant.
+#
+# `tiny` profile 仍以模块级名字出现，于是本文件的读者与既有 `minimind_tiny` 夹具的含义不变。
 CONFIG = dict(
     hidden_size=32,
     num_hidden_layers=2,
@@ -218,7 +254,22 @@ def serialise(arrays):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--profile", choices=sorted(PROFILES), default="tiny",
+                        help="which size to emit; `nano` is the same model at a size a 32 KB part "
+                             "can hold")
     args = parser.parse_args()
+    # The profile is applied by **rebinding the module-level names** rather than by threading a
+    # config through every consumer: `build()` and `serialise()` already read these globals, and a
+    # second parameter path would be a second place for the two profiles to disagree.
+    #
+    # profile 通过**重绑模块级名字**生效，而不是把 config 穿过每个消费者：`build()` 与
+    # `serialise()` 读的就是这些全局量，多一条参数路径就是多一处两个 profile 可以分歧的地方。
+    global CONFIG, TOKENS, SEED, OUT_DIR
+    spec = PROFILES[args.profile]
+    CONFIG = spec["config"]
+    TOKENS = spec["tokens"]
+    SEED = spec["seed"]
+    OUT_DIR = os.path.join(ROOT, "test_package", "resources", "kat", spec["out"])
     model_hash = hashlib.sha256(
         open(os.path.join(MINIMIND, "model", "model_minimind.py"), "rb").read()).hexdigest()[:16]
     blob, manifest = serialise(build())

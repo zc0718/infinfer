@@ -82,7 +82,7 @@ KERNEL_SOURCES = [
 # linked by the C++ driver even though every source file it *writes* is C.
 CPP_SOURCES = sorted((ROOT / "src/runtime").glob("*.cpp"))
 CHAINS_NEEDING_CPP = {"k2", "k2m", "k2i8", "helloi8", "lstmreal", "transconv", "svdf", "kvdecode",
-                     "minimind", "k4", "k5", "k6", "k7", "k8"}
+                     "minimind", "minimindnano", "minimindnano", "k4", "k5", "k6", "k7", "k8"}
 CHAIN_SOURCES = {
     "k0": [HERE / "kat_chain.c"],
     "k1": [HERE / "kat_chain_k1.c"],
@@ -107,6 +107,13 @@ CHAIN_SOURCES = {
     "svdf": [HERE / "kat_chain_svdf.c", HERE / "blob_graph.c"],
     "kvdecode": [HERE / "kat_chain_kvdecode.c", HERE / "blob_graph.c"],
     "minimind": [HERE / "kat_chain_minimind.c", HERE / "blob_graph.c"],
+    # The same two sources at a size a 32 KB part can hold. Two chain ids rather than a flag on one,
+    # because a chain id is what a board's `chains` list names -- and that list is how "this board
+    # was measured" is recorded.
+    #
+    # 同样两份源码，缩到 32 KB 板装得下的尺寸。用两个链 id 而不是给一个链加开关，因为链 id 正是板型
+    # `chains` 名单里写的那个名字——而那份名单就是"这块板量过"的记录。
+    "minimindnano": [HERE / "kat_chain_minimind.c", HERE / "blob_graph.c"],
     "k3": [HERE / "kat_chain_k3.c"],
     # The first chain whose operator is *composed*: the blob drives `infr_slice_f32`, so the target
     # also proves the run-coalescing survives a hand-built node table. Small enough to travel as C
@@ -162,6 +169,14 @@ CHAIN_FLAGS = {
     # blob 里既有 rank-3 槽、又有 int32 槽的链。
     "minimind": ["-DKAT_CHAIN_MINIMIND", "-DKAT_BLOB_WITH_MINIMIND",
                  "-DKAT_BLOB_WITH_ATTENTION"],
+    # The tables are sized to this chain's largest graph (77 nodes / 99 slots) instead of the
+    # 256/256 every other chain was measured with: on a 32 KB part that difference is the RAM.
+    #
+    # 表按本链最大的图（77 节点 / 99 槽）定尺寸，而不是其余链被量过时的 256/256：在 32 KB 的板子上
+    # 这个差就是 RAM 本身。
+    "minimindnano": ["-DKAT_CHAIN_MINIMIND", "-DKAT_CHAIN_MINIMINDNANO", "-DKAT_BLOB_WITH_MINIMIND",
+                     "-DKAT_BLOB_WITH_ATTENTION", "-DMINIMIND_PROFILE_NANO",
+                     "-DKAT_BLOB_MAX_NODES=96", "-DKAT_BLOB_MAX_SLOTS=112"],
     "k3": ["-DKAT_CHAIN_K3"],
     "k4": ["-DKAT_CHAIN_K4"],
     "k5": ["-DKAT_CHAIN_K5"],
@@ -186,6 +201,7 @@ CHAIN_IDS = {
     "svdf": "svdf",
     "kvdecode": "kvdecode",
     "minimind": "minimind",
+    "minimindnano": "minimind_nano",
     "k3": "k3_tier_parity",
     "k4": "k4_slice",
     "k5": "k5_composed",
@@ -337,7 +353,7 @@ def sources(chain, tier=None):
         extra = sorted((ROOT / f"src/kernel/{tier}").glob("*.c"))
         if not extra:
             raise SystemExit(f"run_kat: no sources under src/kernel/{tier}/")
-    elif chain in ("k2m", "lstmreal", "minimind"):
+    elif chain in ("k2m", "lstmreal", "minimind", "minimindnano"):
         # The blob as a linker-visible object rather than as a C array: 1.4 MB for MobileNet, and
         # 39 KB for the translated LSTM, which is past the point where spelling bytes as text buys
         # anything. Generated next to the header by the chain's own emitter, and listed here so
@@ -346,12 +362,14 @@ def sources(chain, tier=None):
         # blob 以链接可见对象而不是 C 数组的形式进来：MobileNet 是 1.4 MB，译出来的 LSTM 是 39 KB，
         # 都已经过了"把字节拼成文本还有任何好处"的那条线。由该链自己的发射器生成在头文件旁边，并在
         # 这里登记，于是这条链的每一次构建——宿主与目标——链接的是同一份字节。
-        segment = {"k2m": "k2m", "lstmreal": "lstmreal", "minimind": "minimind"}[chain]
+        segment = {"k2m": "k2m", "lstmreal": "lstmreal", "minimind": "minimind",
+                   "minimindnano": "minimind_nano"}[chain]
         extra = [GENERATED / f"kat_{segment}_blob.S"]
-        if chain == "minimind":
-            # Two graphs, two segments: the prompt pass and the three decode steps.
-            # 两张图、两个段：整段与三步解码。
-            extra.append(GENERATED / "kat_minimind_decode_blob.S")
+        if chain in ("minimind", "minimindnano"):
+            # Two graphs, two segments: the prompt pass and the three decode steps -- per profile.
+            # 两张图、两个段：整段与三步解码——每个 profile 一套。
+            segment_name = "kat_minimind_nano" if chain == "minimindnano" else "kat_minimind"
+            extra.append(GENERATED / f"{segment_name}_decode_blob.S")
     if chain in CHAINS_NEEDING_CPP:
         # The composed operators call `infr_kernel_init` on every entry, and that function
         # names all five register functions, so an image that links only the scalar bodies
@@ -725,8 +743,8 @@ def emit_fixture_headers(chain):
         emit_svdf_headers()
     elif chain == "kvdecode":
         emit_kvdecode_headers()
-    elif chain == "minimind":
-        emit_minimind_headers()
+    elif chain in ("minimind", "minimindnano"):
+        emit_minimind_headers(chain)
     elif chain == "k4":
         emit_k4_headers()
     elif chain == "k5":
@@ -847,7 +865,7 @@ def emit_lstmreal_headers():
     raw_header(fixture / "expect.bin", "kat_lstmreal_expect_bytes", GENERATED / "kat_lstmreal_expect.h")
 
 
-def emit_minimind_headers():
+def emit_minimind_headers(chain):
     """The whole decoder's blob as an `.incbin` segment, and its logits as an array.
 
     The blob is 101,356 bytes, past the point where spelling bytes as text buys anything -- the same
@@ -862,18 +880,21 @@ def emit_minimind_headers():
 
     没有输入需要发射：整个解码器都是常量、词也是，所以链不给任何缓冲区，被走到的是执行器的"零输入"路径。
     """
-    fixture = ROOT / "test_package/resources/kat/minimind_blob"
-    decode = ROOT / "test_package/resources/kat/minimind_decode"
-    run([sys.executable, PREP / "emit_blob_image.py", "--segment", "--name", "kat_minimind_blob",
-         fixture / "model.blob", GENERATED / "kat_minimind_blob.h"])
+    profile = "nano" if chain == "minimindnano" else "tiny"
+    suffix = "" if profile == "tiny" else "_" + profile
+    fixture = ROOT / "test_package/resources" / "kat" / ("minimind_blob" + suffix)
+    decode = ROOT / "test_package/resources" / "kat" / ("minimind_decode" + suffix)
+    prefix = "kat_minimind_nano" if profile == "nano" else "kat_minimind"
+    run([sys.executable, PREP / "emit_blob_image.py", "--segment", "--name", prefix + "_blob",
+         fixture / "model.blob", GENERATED / (prefix + "_blob.h")])
     # The second shape, from the same generator: three decode steps over a persistent cache. Both
     # leaves travel because the chain asserts both -- and the decode leaf's expected numbers are
     # the prompt pass's own first three rows, so a mismatch there names one of two graphs.
     #
     # 第二种形状，同一个生成器发的：三步解码走一份持久缓存。两个叶子都要带上，因为链两个都断言
     # ——而解码叶子的期望值就是整段自己的前三行，那里不一致能点名两张图之一。
-    run([sys.executable, PREP / "emit_blob_image.py", "--segment", "--name", "kat_minimind_decode_blob",
-         decode / "model.blob", GENERATED / "kat_minimind_decode_blob.h"])
+    run([sys.executable, PREP / "emit_blob_image.py", "--segment", "--name", prefix + "_decode_blob",
+         decode / "model.blob", GENERATED / (prefix + "_decode_blob.h")])
 
     def raw_header(source, name, out):
         data = pathlib.Path(source).read_bytes()
@@ -884,9 +905,9 @@ def emit_minimind_headers():
             f"static const unsigned char {name}[] = {{{body}}};\n"
             f"#define {name.upper()}_LEN {len(data)}u\n")
 
-    raw_header(fixture / "expect.f32", "kat_minimind_expect_bytes", GENERATED / "kat_minimind_expect.h")
-    raw_header(decode / "expect.f32", "kat_minimind_decode_expect_bytes",
-               GENERATED / "kat_minimind_decode_expect.h")
+    raw_header(fixture / "expect.f32", prefix + "_expect_bytes", GENERATED / (prefix + "_expect.h"))
+    raw_header(decode / "expect.f32", prefix + "_decode_expect_bytes",
+               GENERATED / (prefix + "_decode_expect.h"))
 
 
 def emit_transconv_headers():
@@ -1326,7 +1347,7 @@ def run_k3(boards, cc, use_variants=True):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--chain", choices=["k0", "k1", "k2", "k2m", "k2i8", "helloi8", "lstmreal",
-                                       "transconv", "svdf", "kvdecode", "minimind", "k3", "k4", "k5", "k6",
+                                       "transconv", "svdf", "kvdecode", "minimind", "minimindnano", "k3", "k4", "k5", "k6",
                                        "k7", "k8", "both", "all"],
                     default="both")
     ap.add_argument("--cc", default=os.environ.get("CC", "cc"))

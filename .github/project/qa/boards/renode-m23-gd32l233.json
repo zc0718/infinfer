@@ -33,8 +33,9 @@
     "k4",
     "k5",
     "k6",
-    "k7"
+    "k7",
+    "minimindnano"
   ],
   "tier": null,
-  "chains_why": "k2 does not link even in the real 32K map: its footprint is above 32K on this board (the 32K CC2538 board overflows by 30,924 bytes, and this one is the same shape). Everything else fits once the budget is the part's real 32K instead of the 4K work area -- k4, k5 and k6 joined the list on 2026-12-01 precisely because the floor had been standing in for the capacity. minimind needs 2,688 floats of arena (10.7 KB) for the prompt pass and one token's worth of decode state on top of the driver's own footprint: measured `region RAM overflowed by 16008 bytes` in this board's 32K map, with one arena shared between the two graphs. It is the arena, not the weights -- the blobs live in flash."
+  "chains_why": "k2 does not link even in the real 32K map: its footprint is above 32K on this board (the 32K CC2538 board overflows by 30,924 bytes, and this one is the same shape). Everything else fits once the budget is the part's real 32K instead of the 4K work area -- k4, k5 and k6 joined the list on 2026-12-01 precisely because the floor had been standing in for the capacity. minimind needs 2,688 floats of arena (10.7 KB) for the prompt pass and one token's worth of decode state on top of the driver's own footprint: measured `region RAM overflowed by 16008 bytes` in this board's 32K map, with one arena shared between the two graphs. It is the arena, not the weights -- the blobs live in flash. minmind-delta: the full fixture (`minimind`, 101 KB of weights, 2,688 floats of arena) still does not link here, but the **nano profile** of the same model does -- 1 layer, hidden 16, vocab 32, 3 tokens, arena 640 floats -- and it walks the whole path (prompt pass and three decode steps) through the same chain source. That is the plan's degradation rule: shrink the model, do not add machinery."
 }
