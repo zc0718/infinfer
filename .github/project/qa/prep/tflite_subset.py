@@ -181,6 +181,57 @@ def constant_ints(model, schema, tensor):
     return list(struct.unpack(f"<{count}{code}", raw[:count * struct.calcsize(code)]))
 
 
+def tensor_kind(tensor, schema):
+    """`"f32"`, `"i8"` or `"i32"` -- the three widths a v3 slot can carry -- or a named refusal.
+
+    The widths are the format's, not the model's: a `.tflite` file may hold `uint8` or `int16`
+    activations, and a slot table that cannot say `int16` would silently reinterpret the bytes.
+
+    `"f32"`/`"i8"`/`"i32"`——v3 槽能装的三种宽度——否则按名字拒绝。宽度是**格式**的而不是模型的：
+    `.tflite` 里可能有 `uint8` 或 `int16` 激活，而说不清 `int16` 的槽表会把字节悄悄重新解释。
+    """
+    if tensor.type == schema.TensorType.FLOAT32:
+        return "f32"
+    if tensor.type == schema.TensorType.INT8:
+        return "i8"
+    if tensor.type == schema.TensorType.INT32:
+        return "i32"
+    raise Unsupported(f"tensor {tensor_name(tensor, 0)!r} has type "
+                      f"{enum_name(schema.TensorType, tensor.type)}; a v3 slot carries f32, i8 or "
+                      "i32, and this front end does not translate another width")
+
+
+def quant_record(tensor, slot_dims):
+    """The blob's quantisation record for a tensor, or `None` when it carries none.
+
+    TFLite states one `scale` per tensor, or one per entry of `quantizedDimension` for a
+    per-channel weight. The blob's table is one entry per **outermost** axis entry, so a
+    per-channel tensor is accepted only when the count matches `slot_dims[0]` -- which it does
+    after the re-layouts this importer already applies (a depthwise filter's scales are per output
+    channel, and the re-layout makes output channels the outermost axis). Anything else would be
+    read with the wrong stride, which is invisible, so it is refused.
+
+    TFLite 的 `scale` 是每张量一个，或逐通道权重按 `quantizedDimension` 的每个条目一个。blob 的表是
+    每个**最外层**轴条目一个，所以逐通道张量只在数量与 `slot_dims[0]` 相符时才被接受——经过本导入器
+    已有的重排之后它确实相符（深度卷积的 scale 按输出通道，而重排让输出通道成为最外层轴）。其余情形
+    会按错误的步长被读过去，而这种错看不出来，所以按名字拒绝。
+    """
+    quant = getattr(tensor, "quantization", None)
+    scales = [float(v) for v in (quant.scale if quant is not None and quant.scale is not None else [])]
+    zero_points = [int(v) for v in
+                   (quant.zeroPoint if quant is not None and quant.zeroPoint is not None else [])]
+    if not scales:
+        return None
+    if len(scales) == 1:
+        return {"kind": "tensor", "scale": scales[0],
+                "zero_point": zero_points[0] if zero_points else 0, "channel_scales": ()}
+    if not slot_dims or int(slot_dims[0]) != len(scales):
+        raise Unsupported(f"tensor {tensor_name(tensor, 0)!r} carries {len(scales)} per-channel "
+                          f"scale(s) but its slot's outermost axis is "
+                          f"{int(slot_dims[0]) if slot_dims else 0}")
+    return {"kind": "channel", "scale": 0.0, "zero_point": 0, "channel_scales": scales}
+
+
 def enum_name(owner, code):
     """A schema enum's name for a code, read off the generated module rather than hand-copied.
 
@@ -223,7 +274,7 @@ def spatial_padding(padding, in_extent, kernel, stride):
     return (in_extent - kernel) // stride + 1, 0, 0
 
 
-def depthwise_filter(model, tensor, payload):
+def depthwise_filter(model, tensor, payload, kind="f32"):
     """`(1, kh, kw, oc)` -> `(oc, kh, kw, 1)`, the layout the blob's grouped convolution reads.
 
     This is a real transpose, not a reshape: TFLite's depthwise filter varies the channel fastest
@@ -240,12 +291,28 @@ def depthwise_filter(model, tensor, payload):
     if len(dims) != 4 or dims[0] != 1:
         raise Unsupported(f"depthwise filter {tensor.name!r} is {dims}; (1, kh, kw, oc) expected")
     kh, kw, oc = int(dims[1]), int(dims[2]), int(dims[3])
-    values = np.frombuffer(payload, dtype="<f4")
+    # The re-layout is the same arithmetic on whatever width the file holds: a quantised filter is
+    # `int8`, and reading its bytes as `float32` would transpose the wrong number of values.
+    # 重排对文件持有的任何宽度都是同一件算术：量化滤波器是 `int8`，把它的字节当 `float32` 读会按错误
+    # 的元素个数转置。
+    element = "<f4" if kind == "f32" else "i1"
+    values = np.frombuffer(payload, dtype=element)
     if values.size != kh * kw * oc:
         raise Unsupported(f"depthwise filter {tensor.name!r} holds {values.size} values, "
                           f"{kh}x{kw}x{oc} expected")
-    reordered = np.ascontiguousarray(values.reshape(kh, kw, oc).transpose(2, 0, 1), dtype="<f4")
+    reordered = np.ascontiguousarray(values.reshape(kh, kw, oc).transpose(2, 0, 1), dtype=element)
     return [oc, kh, kw, 1], reordered.tobytes()
+
+
+# Operators whose quantised form this importer can write into a v3 blob. It is **not** a claim
+# that an executor runs them: the blob side and the executor side are separate steps (gaps G-233),
+# and the ledger says which one is missing for each. `SOFTMAX` is here because a real quantised
+# model contains it and step 1 is judged on the importer's output, not on execution.
+#
+# 本导入器能写进 v3 blob 的量化算子。它**不是**"执行器能跑它们"的声称：blob 侧与执行器侧是分开的
+# 两步（gaps G-233），台账写明每一格缺的是哪一侧。`SOFTMAX` 在这里是因为真实量化模型含它，而第一步
+# 的判据是导入器的产出而不是执行。
+QUANTISED_OPS = {"CONV_2D", "DEPTHWISE_CONV_2D", "FULLY_CONNECTED", "RESHAPE", "SOFTMAX"}
 
 
 def _tensor_is_constant(model, tensor):
@@ -258,25 +325,36 @@ def _tensor_is_constant(model, tensor):
     return model.buffers[index].data is not None
 
 
-def _type_problems(model, subgraph, op, label, schema):
+def _type_problems(model, subgraph, op, label, schema, builtin):
     """Why this operator's tensors are outside the vocabulary this importer writes.
 
-    该算子的张量为什么不在本导入器写得出的词表里。"""
+    Three rules, each with its own reason: a width a v3 slot cannot state is refused by name; an
+    `int32` tensor has to be a constant (a computed int32 activation is a shape/argsort result this
+    importer has no node for); and an `int8` tensor is only translated where the blob has a
+    quantised form of that operator, because a fp32 node reading int8 bytes would compute
+    nonsense.
+
+    三条规则，各有各的理由：v3 槽说不出的宽度按名字拒绝；`int32` 张量必须是常量（算出来的 int32
+    激活是形状/argsort 的结果，本导入器没有对应节点）；`int8` 只在 blob 里存在该算子的量化形式时
+    才翻译，因为 fp32 节点读 int8 字节只会算出乱码。"""
     problems = []
     for slot in tuple(op.inputs) + tuple(op.outputs):
         if slot < 0 or slot >= len(subgraph.tensors):
             continue
         tensor = subgraph.tensors[slot]
-        if tensor.type == schema.TensorType.FLOAT32:
+        if tensor.type == schema.TensorType.INT64 and _tensor_is_constant(model, tensor):
             continue
-        if tensor.type in (schema.TensorType.INT32, schema.TensorType.INT64) \
-                and _tensor_is_constant(model, tensor):
+        try:
+            kind = tensor_kind(tensor, schema)
+        except Unsupported as refusal:
+            problems.append((label, str(refusal)))
             continue
-        problems.append((label, f"tensor {tensor.name!r} has type "
-                                f"{enum_name(schema.TensorType, tensor.type)}; this importer "
-                                "writes fp32 slots, so only fp32 activations and integer "
-                                "constants are translated -- a quantised graph is what the "
-                                "post-training step emits directly"))
+        if kind == "i32" and not _tensor_is_constant(model, tensor):
+            problems.append((label, f"tensor {tensor_name(tensor, slot)!r} is an int32 "
+                                    "activation; only integer constants are translated"))
+        elif kind == "i8" and builtin not in QUANTISED_OPS:
+            problems.append((label, f"tensor {tensor_name(tensor, slot)!r} is int8 and "
+                                    f"{builtin} has no quantised form in this importer"))
     return problems
 
 
@@ -323,7 +401,7 @@ def check(model):
             name = f"op{index}"
             builtin = codes[op.opcodeIndex]
             if builtin in BUILTINS or builtin in PASSTHROUGH:
-                problems.extend(_type_problems(model, subgraph, op, name, schema))
+                problems.extend(_type_problems(model, subgraph, op, name, schema, builtin))
                 continue
             reason = DEFERRED.get(builtin)
             if reason is None:
@@ -375,11 +453,22 @@ def translate(model):
             name = aliases[name]
         return name
 
-    def declare(name, dims, payload):
+    slot_dtype = {"f32": blobfmt.DTYPE_F32, "i8": blobfmt.DTYPE_I8, "i32": blobfmt.DTYPE_I32}
+
+    def declare(name, dims, payload, kind="f32"):
+        """One slot. `kind` says the width; f32 keeps the three-tuple spelling so every blob this
+        importer wrote before quantisation is byte-identical afterwards, and only a quantised
+        graph produces a v3 record.
+
+        一个槽。`kind` 说明宽度；f32 保持三元组写法，于是本导入器在量化之前写下的每个 blob 之后都
+        逐字节不变，只有量化图才产出 v3 记录。"""
         if name in slot_of:
             return
         slot_of[name] = len(slots)
-        slots.append((name, list(dims), payload))
+        if kind == "f32":
+            slots.append((name, list(dims), payload))
+        else:
+            slots.append((name, list(dims), payload, slot_dtype[kind], quant_record(tensor_of[name], dims)))
         shape_of[name] = list(dims)
 
     # Depthwise filters are declared in the layout the blob's grouped convolution reads, not in
@@ -388,8 +477,19 @@ def translate(model):
     #
     # 深度卷积的滤波器按 blob 分组卷积读的布局声明，而不是 TFLite 的（见 `depthwise_filter`）。
     # 先收集是因为槽表一次写成，槽的尺寸在声明那一刻就定死了。
+    # `declare` needs the tensor behind a slot to read its quantisation, and not every caller has
+    # it at hand; one map keeps a single spelling of "which tensor is this slot".
+    # `declare` 需要槽背后的张量来读量化参数，而并非每个调用点手边都有它；一张表让"这个槽对应
+    # 哪个张量"只有一种写法。
+    tensor_of = {tensor_name(tensor, i): tensor for i, tensor in enumerate(subgraph.tensors)}
+
     depthwise_filters = {op.inputs[1] for op in subgraph.operators
                          if codes[op.opcodeIndex] == "DEPTHWISE_CONV_2D"}
+
+    # The blob version follows the slots: a graph whose widths all fit fp32 keeps the v2 record
+    # it always had, and only a quantised graph needs v3.
+    # blob 版本跟着槽走：宽度都能用 fp32 表达的图保持它一直有的 v2 记录，只有量化图才需要 v3。
+    quantised = any(tensor.type == schema.TensorType.INT8 for tensor in subgraph.tensors)
 
     for index, tensor in enumerate(subgraph.tensors):
         name = tensor_name(tensor, index)
@@ -411,9 +511,15 @@ def translate(model):
         index_buffer = tensor.buffer if tensor.buffer is not None else 0
         holder = model.buffers[index_buffer] if 0 <= index_buffer < len(model.buffers) else None
         payload = bytes(holder.data) if holder is not None and holder.data is not None else b""
+        # In a graph with no int8 tensor every non-f32 tensor is an integer constant no node
+        # reads (a `RESHAPE` target, a `PAD` amounts array). Those keep the fp32 spelling they
+        # always had, so an unquantised graph still produces a v2 blob byte for byte.
+        # 在没有 int8 张量的图里，每个非 f32 张量都是没有节点去读的整数常量（`RESHAPE` 的目标、
+        # `PAD` 的填充量）。它们保持一直以来的 fp32 拼写，于是未量化的图仍逐字节产出 v2 blob。
+        kind = tensor_kind(tensor, schema) if quantised else "f32"
         if index in depthwise_filters:
-            dims, payload = depthwise_filter(model, tensor, payload)
-        declare(name, dims, payload)
+            dims, payload = depthwise_filter(model, tensor, payload, kind)
+        declare(name, dims, payload, kind)
 
     op_input = schema.BuiltinOperator
     for index, op in enumerate(subgraph.operators):
@@ -709,7 +815,8 @@ def translate(model):
                       "p": (0, 0, 0, 0)})
 
     nodes.insert(0, {"op": "input", "out": resolved(named(subgraph.inputs[0]))})
-    return blobfmt.build(slots, nodes)
+    version = blobfmt.VERSION if any(len(spec) > 3 for spec in slots) else blobfmt.VERSION_V2
+    return blobfmt.build(slots, nodes, version=version)
 
 
 def selftest():
@@ -1108,6 +1215,55 @@ def selftest():
     real_ops = [entry[0] for entry in blobfmt.nodes(translate(real))]
     if real_ops != [blobfmt.OP["input"], blobfmt.OP["fc"], blobfmt.OP["fc"], blobfmt.OP["fc"]]:
         raise Unsupported(f"the sine model did not translate to input + three fc: {real_ops}")
+    # A **quantised** real model, which is what the census says almost every model is (144 of 149).
+    # Step 1 of the quantised plan is judged here: the importer has to write a v3 blob whose slots
+    # carry the model's own widths and quantisation, and it is deliberately **not** claimed that an
+    # executor runs it yet -- that is step 3 (gaps G-233), and the ledger says so.
+    #
+    # **量化**的真实模型，而清点说几乎所有模型都是（149 里的 144）。量化计划的第一步在这里判定：
+    # 导入器要写出 v3 blob，槽带上模型自己的宽度与量化参数；这里**不**声称执行器能跑它——那是第三步
+    # （gaps G-233），台账写明了这一点。
+    int8_path = (ROOT / "workspace/referential_repos/tflite-micro/tensorflow/lite/micro/examples/"
+                 "hello_world/models/hello_world_int8.tflite")
+    if not int8_path.is_file():
+        raise Unsupported(f"the quantised case needs {int8_path.relative_to(ROOT)}")
+    int8_model = schema.ModelT.InitFromObj(
+        schema.Model.GetRootAsModel(bytearray(int8_path.read_bytes()), 0))
+    refused = check(int8_model)
+    if refused:
+        raise Unsupported(f"the quantised sine model was refused: {refused[:2]}")
+    int8_blob = translate(int8_model)
+    version, _node_count, _slot_count, int8_slots = blobfmt.walk_slots(int8_blob)
+    if version != blobfmt.VERSION:
+        raise Unsupported(f"a quantised graph produced a v{version} blob; v3 carries the widths")
+    widths = {slot["dtype"] for slot in int8_slots}
+    if widths - {blobfmt.DTYPE_I8, blobfmt.DTYPE_I32}:
+        raise Unsupported(f"the quantised blob carries widths {widths}; only i8 and i32 expected")
+    if blobfmt.DTYPE_I32 not in widths:
+        raise Unsupported("the quantised blob has no int32 slot, so the biases lost their width")
+    for slot in int8_slots:
+        if slot["dtype"] != blobfmt.DTYPE_I8:
+            continue
+        quant = slot["quant"]
+        if quant["kind"] not in ("tensor", "channel") or not (quant["scale"] > 0
+                                                              or quant["channel_scales"]):
+            raise Unsupported(f"the int8 slot {slot['name']!r} carries no usable quantisation: "
+                              f"{quant}")
+
+    # A width a v3 slot cannot state is refused by name rather than reinterpreted.
+    # v3 槽说不出的宽度按名字拒绝，而不是重新解释。
+    uint8_model = make_model(
+        [("x", [1, 2], schema.TensorType.UINT8, None),
+         ("y", [1, 2], schema.TensorType.UINT8, None)],
+        [("SOFTMAX", [0], [1], schema.SoftmaxOptionsT())])
+    try:
+        translate(uint8_model)
+    except Unsupported as exc:
+        if "UINT8" not in str(exc):
+            raise Unsupported(f"a uint8 tensor was refused without naming its width: {exc}")
+    else:
+        raise Unsupported("a uint8 graph was accepted into a slot table that cannot state it")
+
     return blob
 
 
@@ -1142,6 +1298,16 @@ def skip_reason():
         reasons.append(f"the TFLite schema is absent ({schema.relative_to(ROOT)}, which is "
                        "gitignored); restore workspace/referential_repos/tflite-micro to run the "
                        "selftest")
+    else:
+        # The schema is a generated module with its own dependency (`flatbuffers`), so "the file is
+        # there" is not the same as "it can be imported" -- and a skip that names the file while the
+        # import fails is the same false green this probe exists to prevent.
+        # schema 是生成模块、有自己的依赖（`flatbuffers`），所以"文件在"不等于"能导入"——而点名了
+        # 文件、导入却失败，正是这个探测本来要防的那种假绿。
+        try:
+            import schema_py_generated  # noqa: F401  (probe only)
+        except ModuleNotFoundError as missing:
+            reasons.append(f"the TFLite schema cannot be imported ({missing.name})")
     return "; ".join(reasons) if reasons else None
 
 
