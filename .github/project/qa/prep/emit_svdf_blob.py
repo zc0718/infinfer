@@ -83,7 +83,13 @@ def build(out_dir: pathlib.Path):
         # would be a write into the blob's own bytes.
         #
         # 状态刻意不带负载：算子要写它，而常量槽意味着往 blob 自己的字节里写。
-        ("svdf_state", [1, MEMORY, NUM_FILTERS], b"", blobfmt.DTYPE_F32, None),
+        # Flagged persistent: the graph owns this buffer across calls, so the executor does not ask
+        # the caller for it and does not copy over it between calls.
+        #
+        # 标记为持久：这块缓冲区跨调用由图持有，于是执行器不会向调用方索要它，也不会在两次调用之间
+        # 把它覆盖掉。
+        ("svdf_state", [1, MEMORY, NUM_FILTERS], b"", blobfmt.DTYPE_F32, None,
+         blobfmt.SLOT_FLAG_PERSISTENT),
         ("svdf_y", [1, NUM_UNITS], b"", blobfmt.DTYPE_F32, None),
     ]
     node = {"op": "svdf",
@@ -95,7 +101,8 @@ def build(out_dir: pathlib.Path):
     #
     # 版本四，因为记录要装五个操作数：v2 节点只有四个槽，而这个算子比它多一个。版本五也行但没必要——
     # 它的十六个引用是为 fused LSTM 的十五个准备的。
-    blob = blobfmt.build(specs, [{"op": "input", "out": "svdf_x"}, node], version=blobfmt.VERSION_V4)
+    blob = blobfmt.build(specs, [{"op": "input", "out": "svdf_x"}, node],
+                        version=blobfmt.VERSION_V4)
 
     history = [0.0] * (MEMORY * NUM_FILTERS)
     first = reference(history, ROWS[0])

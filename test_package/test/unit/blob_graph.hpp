@@ -122,6 +122,9 @@ constexpr std::uint32_t kDtypeF32 = 1;
 
 struct Slot {
     std::string name;
+    // Bit 0: persistent -- the graph owns this buffer across calls, so it is not a caller input.
+    // 位 0：持久——这块缓冲区跨调用由图持有，所以它不是调用方输入。
+    std::uint32_t flags = 0;
     std::uint32_t dtype = 0;
     std::uint32_t rank = 0;
     std::uint32_t dims[4] = {0, 0, 0, 0};
@@ -392,6 +395,12 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
             slot.dims[axis] = detail::read_u32(p + 24 + (4U * axis));
         }
         slot.byte_len = detail::read_u32(p + 40);
+        /* The flag byte after the quant kind; v4 and v5 carry it, v2 does not, and a v2 record has
+         * left `quant_kind` at zero so the byte is read only when a quant record is present.
+         *
+         * 标志字节在量化种类之后；v4 与 v5 携带它、v2 没有，而 v2 记录的 `quant_kind` 为零，所以
+         * 只有存在量化记录时才读那个字节。 */
+        slot.flags = variadic ? static_cast<std::uint32_t>(p[45]) : 0U;
         offset += slot_stride;
         if (slot.dtype != kDtypeF32) {
             *err = "slot " + slot.name + " dtype " + std::to_string(slot.dtype) + " is not F32";

@@ -234,8 +234,19 @@ def short_name(name: str) -> str:
     return name[:10] + "~" + digest
 
 
+# A slot's flags live in the first of the three bytes the v3+ header reserved. Bit 0 means
+# **persistent**: the graph owns that buffer across calls, so it is not a caller input and the
+# executor must not treat it as one. Zero is what every blob written before this line carries, so
+# nothing that exists changes meaning.
+#
+# 槽的标志放在 v3+ 头部预留的三个字节里的第一个。位 0 表示**持久**：那块缓冲区跨调用由**图**持有，
+# 所以它不是调用方输入，执行器也不能当它是。这一行之前写下的每个 blob 都携带零，所以既有产物没有
+# 任何东西改变含义。
+SLOT_FLAG_PERSISTENT = 1
+
+
 def slot(name: str, dims, payload: bytes, dtype: int = DTYPE_F32, quant=None,
-         version: int = VERSION_V2) -> bytes:
+         version: int = VERSION_V2, flags: int = 0) -> bytes:
     """One slot record. `payload` empty means a runtime buffer (the graph writes it).
 
     In v2 an empty payload meant "runtime" and a non-empty one meant "constant, 4 bytes per
@@ -261,8 +272,9 @@ def slot(name: str, dims, payload: bytes, dtype: int = DTYPE_F32, quant=None,
         raise SystemExit(f"blobfmt: slot {name} payload is {len(payload)} B, dims need {count * width} B")
     padded = list(dims) + [0] * (4 - len(dims))
     if version == VERSION_V2:
-        if dtype != DTYPE_F32 or quant is not None:
-            raise SystemExit(f"blobfmt: slot {name} needs v3 for a dtype or quantisation scheme")
+        if dtype != DTYPE_F32 or quant is not None or flags != 0:
+            raise SystemExit(f"blobfmt: slot {name} needs v3 for a dtype, a quantisation scheme or "
+                             "flags (v2's header has no room for them)")
         return (raw.ljust(16, b"\0") +
                 struct.pack("<II4II", DTYPE_F32, len(dims), *padded, len(payload)) + payload)
 
@@ -283,7 +295,7 @@ def slot(name: str, dims, payload: bytes, dtype: int = DTYPE_F32, quant=None,
             f"scale(s), {dims[0] if dims else 0} expected (one per outermost-axis entry)")
     return (raw.ljust(16, b"\0") +
             struct.pack("<II4II", dtype, len(dims), *padded, len(payload)) +
-            struct.pack("<BBBBfiI", kind, 0, 0, 0, scale, zero_point, len(channel_scales)) +
+            struct.pack("<BBBBfiI", kind, flags, 0, 0, scale, zero_point, len(channel_scales)) +
             payload + struct.pack(f"<{len(channel_scales)}f", *channel_scales))
 
 
@@ -364,8 +376,12 @@ def build(slot_specs, nodes, version: int = VERSION_V2) -> bytes:
         if len(spec) == 3:
             parts.append(slot(spec[0], spec[1], spec[2], version=version))
         else:
+            # A sixth element, when present, is the slot's flags -- `SLOT_FLAG_PERSISTENT` for a
+            # buffer the graph keeps across calls.
+            #
+            # 第六个元素（如果给出）是槽的标志——跨调用由图持有的缓冲区写 `SLOT_FLAG_PERSISTENT`。
             parts.append(slot(spec[0], spec[1], spec[2], dtype=spec[3], quant=spec[4],
-                              version=version))
+                              version=version, flags=spec[5] if len(spec) > 5 else 0))
     slot_bytes = b"".join(parts)
     node_bytes = b"".join(encode_node(index_of, node, version) for node in nodes)
     return (MAGIC + struct.pack("<IIII", version, len(nodes), len(slot_specs), 0) +
@@ -404,15 +420,16 @@ def walk_slots(data: bytes):
         dtype, rank = struct.unpack_from("<II", data, offset + 16)
         dims = list(struct.unpack_from("<4I", data, offset + 24))
         (byte_len,) = struct.unpack_from("<I", data, offset + 40)
-        quant = {"kind": "none", "scale": 0.0, "zero_point": 0, "channel_scales": []}
+        quant = {"kind": "none", "scale": 0.0, "zero_point": 0, "channel_scales": [], "flags": 0}
         if version in (VERSION, VERSION_V4, VERSION_V5):
-            kind, _r0, _r1, _r2, scale, zero_point, channel_count = struct.unpack_from(
+            kind, flags, _r1, _r2, scale, zero_point, channel_count = struct.unpack_from(
                 "<BBBBfiI", data, offset + 44)
             quant = {
                 "kind": {0: "none", 1: "tensor", 2: "channel"}.get(kind, f"kind{kind}"),
                 "scale": scale,
                 "zero_point": zero_point,
                 "channel_scales": [],
+                "flags": flags,
             }
         else:
             channel_count = 0

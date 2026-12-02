@@ -56,6 +56,8 @@
 #define KAT_BLOB_OP_LSTM_FUSED 19U
 #define KAT_BLOB_OP_TRANSPOSE_CONV 20U
 #define KAT_BLOB_OP_SVDF 21U
+/* The slot flag bit the format states; mirrors `blobfmt.SLOT_FLAG_PERSISTENT`. */
+#define KAT_BLOB_SLOT_PERSISTENT 1U
 /* The LSTM arm is compiled in only when the chain asks for it. Not a size guess: with the arm
  * present the k2 MobileNet image overflows AN505's 32 KiB sram0 window by 524 bytes, and 32 KiB is
  * what the board has, not a number to raise. A build without the macro reports `KAT_BLOB_ERR_OP`
@@ -120,6 +122,10 @@ static const char *binary_kernel_name(uint8_t op) {
 
 typedef struct kat_blob_slot {
     uint32_t rank;
+    /* Bit 0: persistent -- the graph owns this buffer across calls, so it is not a caller input.
+     *
+     * 位 0：持久——这块缓冲区跨调用由图持有，所以它不是调用方输入。 */
+    uint32_t flags;
     uint32_t dims[4];
     uint32_t byte_len;
     uint32_t offset;
@@ -359,6 +365,10 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             slots[i].dims[k] = rd_u32(p + 24 + (4U * k));
         }
         slots[i].byte_len = rd_u32(p + 40);
+        /* v2's header has no flag byte; v3 and later carry it right after the quant kind.
+         *
+         * v2 的头没有标志字节；v3 及以后把它放在量化种类之后。 */
+        slots[i].flags = version == KAT_BLOB_VERSION_V2 ? 0U : (uint32_t)p[45];
         if (rd_u32(p + 16) != 1U || slots[i].rank > 4U || (slot_stride == KAT_BLOB_SLOT_V3 && (uint32_t)p[44] != 0U)) {
             return KAT_BLOB_ERR_SLOT;
         }
@@ -421,7 +431,12 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
      * 顺序。 */
     graph_input_count = 0U;
     for (i = 0U; i < slot_count; ++i) {
-        if (slots[i].byte_len == 0U && computed[i] == 0) {
+        /* A flagged slot is the third kind: runtime, uncomputed, and **not the caller's**. It is
+         * the graph's own memory across calls, so it is neither asked for nor copied over.
+         *
+         * 被标记的槽是第三种：运行期、没有写者、但**不是调用方的**。它是图跨调用自己的内存，所以既
+         * 不索要也不覆盖。 */
+        if (slots[i].byte_len == 0U && computed[i] == 0 && (slots[i].flags & KAT_BLOB_SLOT_PERSISTENT) == 0U) {
             graph_input[graph_input_count] = i;
             ++graph_input_count;
         }
@@ -437,6 +452,22 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
         slots[graph_input[k]].arena = cursor;
         placed_at[graph_input[k]] = 1;
         cursor += slot_floats(&slots[graph_input[k]]);
+    }
+    /* Persistent slots next, and for the same reason the inputs are first: nothing writes them, so
+     * the node loop would never place them -- and an unplaced slot keeps `arena == 0`, which is
+     * where the first input lives. The operator then reads and writes the caller's row instead of
+     * its own state, which is exactly how the first version of this change failed: the second call
+     * disagreed with the reference because the state had been aliased onto the input.
+     *
+     * 持久槽紧接着放，理由与输入最先放相同：没有节点写它们，于是节点循环永远不会给它们落位——而没落位
+     * 的槽 `arena == 0`，那正是第一个输入所在的位置。算子于是读写调用方那一行而不是自己的状态，这正是
+     * 这个改法的第一版失败的样子：第二次调用与参考不一致，因为状态被别名到了输入上。 */
+    for (i = 0U; i < slot_count; ++i) {
+        if (slots[i].byte_len == 0U && computed[i] == 0 && (slots[i].flags & KAT_BLOB_SLOT_PERSISTENT) != 0U) {
+            slots[i].arena = cursor;
+            placed_at[i] = 1;
+            cursor += slot_floats(&slots[i]);
+        }
     }
     for (i = 0U; i < node_count; ++i) {
         for (uint32_t which = 0U; which < (uint32_t)nodes[i].out_count; ++which) {

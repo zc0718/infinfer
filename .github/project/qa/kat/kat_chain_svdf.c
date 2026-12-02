@@ -51,42 +51,24 @@ int kat_svdf_run(kat_svdf_result *result) {
     rows[1] = (const float *)(const void *)kat_svdf_input1_bytes;
     expects[0] = kat_svdf_expect0_bytes;
     expects[1] = kat_svdf_expect1_bytes;
-    /* **One** call on the target, and the reason is a measurement rather than a shortcut: the C
-     * executor copies every caller input into its own arena, so the state a call advances lives in
-     * memory the caller cannot read back. The second expectation -- the one that proves the state
-     * carried -- stays on the host, where the arena is the caller's own buffer.
+    /* **Two** calls on the target, sharing one arena. The state is a slot the blob flags
+     * **persistent**, so the executor neither asks the caller for it nor copies over it -- which is
+     * exactly what lets the second call see what the first one wrote. Before that flag existed
+     * this chain could only run once: the state lived in memory the caller could not reach.
      *
-     * That is the same missing piece the language-model page names: a blob has no persistent
-     * region, so an operator whose output depends on the previous call can be *verified* on the
-     * target but not yet *used* in a loop.
-     *
-     * 目标端只跑**一次**，理由是实测而不是图省事：C 执行器把调用方的每个输入都拷进它自己的 arena，
-     * 于是一次调用推进的状态落在调用方读不回来的内存里。那个能证明状态被携带的第二个期望值留在宿主——在
-     * 那里 arena 就是调用方自己的缓冲区。
-     *
-     * 这与语言模型那一页缺的是同一件东西：blob 没有持久区，所以输出依赖上一次调用的算子可以在目标端
-     * **验证**，还不能在循环里**使用**。 */
+     * 目标端**两次**调用，共用一块 arena。状态是 blob 标记为**持久**的槽，于是执行器既不向调用方
+     * 索要它、也不覆盖它——这正是第二次调用能看见第一次写了什么的原因。在那个标志存在之前，这条链
+     * 只能跑一次：状态落在调用方够不到的内存里。 */
     memset(arena, 0, sizeof arena);
-    for (step = 0U; step < 1U; ++step) {
-        /* Two buffers, because the blob declares two graph inputs: the row and the state. The state
-         * is the operator's operand, so the caller has to bring it -- there is nothing in the blob
-         * to start it from.
-         *
-         * 两块缓冲区，因为 blob 声明了两个图输入：输入行与状态。状态是算子的操作数，所以调用方必须带
-         * 它来——blob 里没有能拿它起步的东西。 */
-        static float state[6];
-        const float *buffers[2];
-        uint32_t lens[2];
-        buffers[0] = rows[step];
-        buffers[1] = state;
-        lens[0] = input_len;
-        lens[1] = 6U;
+    for (step = 0U; step < 2U; ++step) {
+        const float *row = rows[step];
+        const uint32_t row_len = input_len;
         int blob_status;
         status = infr_workspace_init(&workspace, workspace_bytes, sizeof workspace_bytes);
         if (status != INFR_OK) {
             return KAT_BLOB_ERR_ARENA;
         }
-        blob_status = kat_blob_run_multi(kat_svdf_blob, KAT_SVDF_BLOB_LEN, buffers, 2U, lens, arena,
+        blob_status = kat_blob_run_multi(kat_svdf_blob, KAT_SVDF_BLOB_LEN, &row, 1U, &row_len, arena,
                                         SVDF_ARENA_FLOATS, &workspace, &view);
         if (blob_status != KAT_BLOB_OK) {
             return blob_status;
