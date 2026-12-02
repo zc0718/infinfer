@@ -536,6 +536,171 @@ def importer_tables():
     }
 
 
+def matrix_tflite_ops(data):
+    """Every `.tflite` op the matrix claims, as `{op: [kernel, ...]}`.
+
+    The same rule as `matrix_onnx_ops`, on the second front end. It exists because R13 could only
+    see one door: the matrix has claimed `RELU`, `QUANTIZE`, `SOFTMAX`, `CONCATENATION` and others
+    on the `tflite:` side since the front end landed, and whether the importer serves them was
+    nobody's question. A claim the only path from a model cannot honour is a claim that will be
+    discovered by a user, not by this repository.
+
+    与 `matrix_onnx_ops` 同一条规则，换第二扇门。它存在的理由正是 R13 原来看不见第二扇门：自从
+    `.tflite` 前端落地，矩阵的 `tflite:` 一侧就一直声称着 `RELU`、`QUANTIZE`、`SOFTMAX`、
+    `CONCATENATION` 等算子，而"导入器是否服务它们"不是任何人的问题。一条模型唯一的入口做不到的
+    声称，最终会被使用者发现，而不是被本仓发现。
+    """
+    ops = {}
+    for section in ("kernels", "composed"):
+        for name, entry in sorted((data.get(section) or {}).items()):
+            for op in entry.get("tflite") or []:
+                if op:
+                    ops.setdefault(str(op), []).append(name)
+    return ops
+
+
+def tflite_tables():
+    """The `.tflite` importer's vocabulary as plain data, skipping when it cannot be read."""
+    prep = ROOT / ".github" / "project" / "qa" / "prep"
+    if str(prep) not in sys.path:
+        sys.path.insert(0, str(prep))
+    try:
+        import blobfmt  # noqa: E402
+        import tflite_subset  # noqa: E402  (path is set up above, on purpose)
+    except ModuleNotFoundError as missing:
+        raise SkipVocabulary(f"tflite_subset needs {missing.name}, which this host does not have")
+
+    return {
+        "translated": (set(tflite_subset.BUILTINS) | set(tflite_subset.PASSTHROUGH)
+                       | set(getattr(tflite_subset, "SPECIAL", set()))),
+        "deferred": dict(tflite_subset.DEFERRED),
+        "node_targets": set(tflite_subset.BUILTINS.values()),
+        "act_targets": set(tflite_subset.FUSED_ACTIVATIONS.values()),
+        "op_codes": set(blobfmt.OP),
+        "act_codes": set(blobfmt.ACT),
+    }
+
+
+# Every `.tflite` op the matrix claims and the importer does not serve yet, with what removes the
+# entry. The gate is a ratchet, not a waiver: an unserved claim that is not listed here is red, a
+# listed op that becomes served is red (a debt that outlives the work reads as current), and a
+# listed op nobody claims any more is red too. Each entry is either "translate: ..." with the asset
+# that makes it cheap, or "not served: ..." with the reason -- and "not served" is a decision, not
+# a backlog item.
+#
+# 矩阵声称、而导入器还不服务的每个 `.tflite` 算子，以及"什么能消掉这一条"。这道门是**棘轮**不是
+# 豁免：没列在这里的未服务声称是红的，列着却已经服务了也是红的（活过头的欠条读起来像现状），列着
+# 却没人再声称了同样红。每条要么是"translate: ..."并点明让它变便宜的那个既有资产，要么是
+# "not served: ..."并给出理由——而"不服务"是裁定，不是待办。
+TFLITE_CLAIM_PLAN = {
+    "CONCATENATION": "translate: the blob already has `concat`, and the ONNX side proves the shape",
+    "MAX_POOL_2D": "translate: blob `max_pool2d` exists; the TFLite parameter arm is what is missing",
+    "MEAN": "translate for `axes == [1, 2]` only, refusing other axes by name (blob `mean_hw` reduces "
+            "H,W and nothing else)",
+    "RESIZE_NEAREST_NEIGHBOR": "translate: blob `resize` exists with the same packed extents",
+    "SLICE": "translate: blob `slice` exists; TFLite carries begin/size rather than begin/end",
+    "TRANSPOSE": "translate: blob `transpose` exists with the packed permutation",
+    "RELU": "translate by folding it into the producing node's activation byte; a standalone relu "
+            "with nothing to fold into is refused by name",
+    "QUANTIZE": "not served: the blob is a typed graph, so a conversion node has no dtype to convert "
+                "into; a model whose boundary is fp32 runs on the fp32 path instead",
+    "DEQUANTIZE": "not served: the same reason as QUANTIZE, seen from the other direction",
+    "SUM": "not served: the blob has no reduction op -- `sum` is a kernel a composed row can use, "
+           "not a node the format can express",
+    "REDUCE_MAX": "not served, and the claim is wrong: kernel `max` is the elementwise maximum (blob "
+                  "`maximum`), while TFLITE's REDUCE_MAX is a reduction, so the matrix row should "
+                  "drop this claim rather than the importer learn it",
+}
+
+
+def check_tflite_vocabulary(problems, data=None, tables=None, plan=None):
+    """R13d: the `.tflite` importer's vocabulary and the matrix's `tflite:` claims must name each
+    other.
+
+    Three failures, the same three the ONNX half checks: a claim the importer neither translates
+    nor defers, a deferral that outlives the work or carries no reason, and a target the frozen
+    blob tables do not contain. The third is what turns "the importer is optimistic" into "the
+    importer would emit a blob nobody can execute", which is the only one of the three that would
+    fail at run time rather than at import time.
+
+    R13d 三条失败与 ONNX 那半边同构：声称了但既不翻译也不登记的、登记了却早已做完或没有理由的、
+    以及映射到冻结 blob 表里不存在的目标的。第三条把"导入器过于乐观"变成"导入器会产出没人能执行的
+    blob"——三者中唯一会在运行期而不是导入期暴露的。
+    """
+    if data is None or tables is None:
+        prep = ROOT / ".github" / "project" / "qa" / "prep"
+        if not (prep / "tflite_subset.py").is_file() or not MATRIX.is_file():
+            problems.append(
+                "R13d: .github/project/qa/prep/tflite_subset.py or src/kernel/matrix.yml is "
+                "missing, so the .tflite importer's vocabulary cannot be checked against the matrix"
+            )
+            return
+        data = load_yaml(MATRIX)
+        try:
+            tables = tflite_tables()
+        except SkipVocabulary as reason:
+            print(f"[census] .tflite importer vocabulary: skipped -- {reason}")
+            return
+
+    claims = matrix_tflite_ops(data)
+    if not claims:
+        problems.append(
+            "R13d: the matrix claims no .tflite op at all, so this rule would pass by scanning "
+            "nothing -- R13a is red for the same reason on the other front end"
+        )
+        return
+
+    translated = tables["translated"]
+    deferred = tables["deferred"]
+    plan = TFLITE_CLAIM_PLAN if plan is None else plan
+    for op, kernels in sorted(claims.items()):
+        if op in translated or op in deferred:
+            continue
+        plan_entry = plan.get(op)
+        if plan_entry is None:
+            problems.append(
+                f"R13d: {', '.join(kernels)} claims .tflite '{op}', which the importer neither "
+                f"translates nor defers -- the matrix says we serve it and the only path from a "
+                f".tflite model into this library cannot; translate it, say why in "
+                f"tflite_subset.DEFERRED, or record it in census_gate.TFLITE_CLAIM_PLAN"
+            )
+        elif not plan_entry.strip():
+            problems.append(
+                f"R13d: TFLITE_CLAIM_PLAN['{op}'] has no reason, which is how a plan becomes "
+                f"folklore"
+            )
+    # The ratchet's other two teeth: an entry that is now served, and an entry nobody claims.
+    for op in sorted(plan):
+        if op in translated:
+            problems.append(
+                f"R13d: TFLITE_CLAIM_PLAN still lists '{op}', which the importer now translates "
+                f"-- remove the entry, because a debt that outlives the work reads as current"
+            )
+        elif op not in claims:
+            problems.append(
+                f"R13d: TFLITE_CLAIM_PLAN lists '{op}', which no matrix row claims any more -- the "
+                f"entry describes a hole that is not there"
+            )
+    for op in sorted(deferred):
+        if op in translated:
+            problems.append(
+                f"R13d: tflite_subset.DEFERRED lists '{op}', which the importer translates -- a "
+                f"backlog entry that outlives the work reads as current while it is not"
+            )
+        if not str(deferred[op]).strip():
+            problems.append(
+                f"R13d: tflite_subset.DEFERRED['{op}'] has no reason, which is how a deferral "
+                f"becomes folklore"
+            )
+    for target in sorted(tables["node_targets"] - tables["op_codes"]):
+        problems.append(
+            f"R13d: the importer maps a node to op '{target}', which is not in blobfmt.OP -- the "
+            f"translation would emit a blob no executor can read"
+        )
+    for target in sorted(tables["act_targets"] - tables["act_codes"]):
+        problems.append(f"R13d: the importer maps an activation to '{target}', which is not in blobfmt.ACT")
+
+
 def check_importer_vocabulary(problems, data=None, tables=None):
     """R13: the importer's vocabulary and the matrix's `onnx:` claims must name each other.
 
@@ -688,6 +853,9 @@ def run_check(matrix_path, census_path, tests=None):
     if problems:
         return problems, []
     check_importer_vocabulary(problems, data)
+    if problems:
+        return problems, []
+    check_tflite_vocabulary(problems, data)
     if problems:
         return problems, []
     if tests is None:
@@ -1267,6 +1435,39 @@ def selftest():
     else:
         failures += 1
         print(f"[census:selftest] FAIL R13c expected the missing-target report, got {problems}")
+
+    # The `.tflite` half, three fixtures again -- and the plan is injected so each tooth can be
+    # shown on its own rather than all of them firing at once on the real table.
+    #
+    # `.tflite` 那半边，也是三个夹具——plan 是**注入**的，于是每颗齿都能单独演示，而不是在真实
+    # 表上一次全部响。
+    def r13d(matrix_ops, plan, **tables):
+        base = {"translated": {"SLICE"}, "deferred": {}, "node_targets": {"slice"},
+                "act_targets": {"relu"}, "op_codes": {"slice"}, "act_codes": {"relu"}}
+        base.update(tables)
+        found = []
+        check_tflite_vocabulary(
+            found, data={"kernels": {"slice": {"tflite": list(matrix_ops)}}}, tables=base, plan=plan)
+        return found
+
+    if r13d(["SLICE"], {}):
+        failures += 1
+        print(f"[census:selftest] FAIL R13d a vocabulary that names each other: "
+              f"{r13d(['SLICE'], {})}")
+    else:
+        print("[census:selftest] PASS R13d a .tflite claim the importer serves")
+    problems = r13d(["NOT_AN_OP"], {})
+    if any("R13d" in p and "NOT_AN_OP" in p for p in problems):
+        print("[census:selftest] PASS R13d an unserved claim with no plan")
+    else:
+        failures += 1
+        print(f"[census:selftest] FAIL R13d expected the unplanned-claim report, got {problems}")
+    problems = r13d(["SLICE"], {"SLICE": "translate: the blob has `slice`"})
+    if any("R13d" in p and "now translates" in p for p in problems):
+        print("[census:selftest] PASS R13d a plan entry that outlives the work")
+    else:
+        failures += 1
+        print(f"[census:selftest] FAIL R13d expected the stale-plan report, got {problems}")
 
     if failures:
         print(f"[census:selftest] FAIL ({failures} fixture(s))", file=sys.stderr)
