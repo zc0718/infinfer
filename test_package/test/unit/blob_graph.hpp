@@ -1395,9 +1395,9 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             input_slot_index = node.out_slot;
             continue;
         }
-        if (node.op != kOpConv2d && node.op != kOpFc) {
-            *err = "this reader runs input -> conv2d/fc nodes only; node " + std::to_string(i) + " has op " +
-                   std::to_string(node.op);
+        if (node.op != kOpConv2d && node.op != kOpFc && node.op != kOpTransposeConv) {
+            *err = "this reader runs input -> conv2d/fc/transpose_conv nodes only; node " +
+                   std::to_string(i) + " has op " + std::to_string(node.op);
             return false;
         }
         ops.push_back(&node);
@@ -1492,7 +1492,69 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         // 参数全部来自 blob 自己的维数与 scale。它不是第三条算术路径：跑 `dot` 和 `requant` 的档位
         // 与上面卷积用的一样，这才让“读取器按模型声明的算子分派”成为一句关于数据的话，而不是关于
         // 第二份实现的话。
-        if (node->op == kOpFc) {
+        if (node->op == kOpTransposeConv) {
+            infr_status status = INFR_OK;
+            /* The same shape as the forward convolution above, with the geometry unpacked from the
+             * record: `[input, filter, bias]`, and the bias is an int32 slot the operator adds
+             * before the requantisation.
+             *
+             * 与前向卷积同一形状，几何从记录里拆出来：`[输入, 滤波器, 偏置]`，而偏置是 int32 槽，
+             * 算子把它加在再量化之前。 */
+            if (infr_kernel_register_scalar() != INFR_OK) {
+                *err = "the scalar tier did not register";
+                return false;
+            }
+            const std::int32_t* bias_ptr = nullptr;
+            if (node->b_slot != kNoSlot) {
+                const I8Slot& bias_slot = blob.slots[node->b_slot];
+                bias_ptr = reinterpret_cast<const std::int32_t*>(blob.bytes.data() + bias_slot.payload);
+            }
+            infr_conv_transpose_params params{};
+            params.kernel_h = node->p[0] >> 16;
+            params.kernel_w = node->p[0] & 0xFFFFU;
+            params.stride_h = node->p[1] >> 16;
+            params.stride_w = node->p[1] & 0xFFFFU;
+            params.pad_top = node->p[2] >> 16;
+            params.pad_bottom = node->p[2] & 0xFFFFU;
+            params.pad_left = node->p[3] >> 16;
+            params.pad_right = node->p[3] & 0xFFFFU;
+            params.in_channels = in_slot.dims[3];
+            params.out_channels = w_slot.dims[0];
+            in_tensor.quant.kind = INFR_QUANT_PER_TENSOR;
+            in_tensor.quant.scale = in_slot.scale;
+            in_tensor.quant.zero_point = in_slot.zero_point;
+            out_tensor.quant.kind = INFR_QUANT_PER_TENSOR;
+            out_tensor.quant.scale = out_slot.scale;
+            out_tensor.quant.zero_point = out_slot.zero_point;
+            if (w_slot.quant_kind == 2U) {
+                w_tensor.quant.kind = INFR_QUANT_PER_CHANNEL;
+                w_tensor.quant.scale = w_slot.scale;
+                w_tensor.quant.channel_scales =
+                    reinterpret_cast<const float*>(blob.bytes.data() + w_slot.scales_at);
+                w_tensor.quant.channel_count = w_slot.scale_count;
+            } else {
+                w_tensor.quant.kind = INFR_QUANT_PER_TENSOR;
+                w_tensor.quant.scale = w_slot.scale;
+                w_tensor.quant.zero_point = w_slot.zero_point;
+            }
+            in_tensor.dtype = INFR_DTYPE_I8;
+            w_tensor.dtype = INFR_DTYPE_I8;
+            out_tensor.dtype = INFR_DTYPE_I8;
+            status = infr_conv_transpose_i8(&in_tensor, &w_tensor, bias_ptr, &params, &out_tensor, workspace);
+            if (status != INFR_OK) {
+                *err = std::string("infr_conv_transpose_i8: ") + infr_status_str(status);
+                return false;
+            }
+            /* `continue`, because the forward convolution's code sits *after* this chain rather
+             * than in an `else`: a transpose node that fell through it ran the forward
+             * convolution over its own operands and reported `infr_conv2d_i8` — which is exactly
+             * how this arm failed its first test.
+             *
+             * `continue`，因为前向卷积那段代码在这条链**之后**而不是放在 `else` 里：一路跌下去的转置
+             * 节点会拿自己的操作数跑一遍前向卷积并报出 `infr_conv2d_i8`——这正是本分支第一次跑测试时
+             * 的样子。 */
+            continue;
+        } else if (node->op == kOpFc) {
             // The reference tier is registered explicitly: a reader that only ever ran convolutions
             // never needed to, and "no tier serves this" would otherwise depend on which test ran
             // first in the binary. Registration is idempotent, so doing it per node costs nothing.

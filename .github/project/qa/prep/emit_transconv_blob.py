@@ -125,6 +125,68 @@ def build(out_dir: pathlib.Path):
     return blob, expected
 
 
+def build_i8(out_dir: pathlib.Path):
+    """The same geometry in int8. Scales are one throughout, and the filter carries one scale per
+    output channel, so the requantisation is an exact copy with a clamp and this fixture exercises
+    **the per-channel branch and the integer reference** rather than a rounding rule.
+
+    同一几何的 int8 版本。全程 scale 为一，滤波器每个输出通道一个 scale，于是再量化是带截断的精确复制，
+    这份夹具因此考的是**逐通道分支与整数参考**，而不是某条舍入规则。
+    """
+    inputs = [int(value) for value in field(IN_H * IN_W * IN_C, 12345, -4, 4)]
+    weights = [int(value) for value in field(OUT_C * KERNEL_H * KERNEL_W * IN_C, 777, -3, 3)]
+    bias = [int(value) for value in field(OUT_C, 99, -2, 2)]
+
+    def scatter() -> list:
+        accum = [[[bias[oc] for oc in range(OUT_C)] for _ in range(OUT_W)] for _ in range(OUT_H)]
+        for ih in range(IN_H):
+            for iw in range(IN_W):
+                for kh in range(KERNEL_H):
+                    oh = (ih * STRIDE_H) - PAD_TOP + kh
+                    if oh < 0 or oh >= OUT_H:
+                        continue
+                    for kw in range(KERNEL_W):
+                        ow = (iw * STRIDE_W) - PAD_LEFT + kw
+                        if ow < 0 or ow >= OUT_W:
+                            continue
+                        for oc in range(OUT_C):
+                            total = 0
+                            for ic in range(IN_C):
+                                total += inputs[((ih * IN_W) + iw) * IN_C + ic] * \
+                                         weights[((((oc * KERNEL_H) + kh) * KERNEL_W) + kw) * IN_C + ic]
+                            accum[oh][ow][oc] += total
+        return [max(-128, min(127, accum[oh][ow][oc]))
+                for oh in range(OUT_H) for ow in range(OUT_W) for oc in range(OUT_C)]
+
+    expected = scatter()
+    slots = [
+        ("tconv_x", [1, IN_H, IN_W, IN_C], b"", blobfmt.DTYPE_I8,
+         {"kind": "tensor", "scale": 1.0, "zero_point": 0}),
+        ("tconv_w", [OUT_C, KERNEL_H, KERNEL_W, IN_C], bytes((value & 0xFF) for value in weights),
+         blobfmt.DTYPE_I8, {"kind": "channel", "scale": 1.0, "zero_point": 0,
+                            "channel_scales": [1.0] * OUT_C}),
+        ("tconv_b", [OUT_C], struct.pack(f"<{OUT_C}i", *bias), blobfmt.DTYPE_I32, None),
+        ("tconv_y", [1, OUT_H, OUT_W, OUT_C], b"", blobfmt.DTYPE_I8,
+         {"kind": "tensor", "scale": 1.0, "zero_point": 0}),
+    ]
+    packed = ((KERNEL_H << 16) | KERNEL_W, (STRIDE_H << 16) | STRIDE_W,
+              (PAD_TOP << 16) | PAD_BOTTOM, (PAD_LEFT << 16) | PAD_RIGHT)
+    node = {"op": "transpose_conv", "in": "tconv_x", "w": "tconv_w", "b": "tconv_b",
+            "out": "tconv_y", "p": packed}
+    blob = blobfmt.build(slots, [{"op": "input", "out": "tconv_x"}, node], version=blobfmt.VERSION)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "model.blob").write_bytes(blob)
+    (out_dir / "input.i8").write_bytes(bytes((value & 0xFF) for value in inputs))
+    (out_dir / "expect.i8").write_bytes(bytes((value & 0xFF) for value in expected))
+    (out_dir / "manifest.json").write_text(json.dumps({
+        "graph": "transpose_conv_i8",
+        "blob_version": blobfmt.VERSION,
+        "blob_bytes": len(blob),
+        "note": "int8 weights with one scale per output channel, and an int32 bias",
+    }, indent=2) + "\n")
+    return blob, expected
+
+
 def selftest():
     import tempfile
 
@@ -162,8 +224,12 @@ def main() -> int:
         print(f"[emit_transconv_blob] selftest OK ({len(blob)} B, {len(expected)} outputs, "
               f"out {OUT_H}x{OUT_W}x{OUT_C}, argmax first = {expected.index(max(expected))})")
         return 0
-    blob, expected = build(pathlib.Path(arguments.out))
-    print(f"[emit_transconv_blob] {len(blob)} B, {len(expected)} outputs -> {arguments.out}")
+    target = pathlib.Path(arguments.out)
+    blob, expected = build(target)
+    print(f"[emit_transconv_blob] {len(blob)} B, {len(expected)} outputs -> {target}")
+    i8_target = target.parent / "transconv_i8"
+    i8_blob, i8_expected = build_i8(i8_target)
+    print(f"[emit_transconv_blob] int8: {len(i8_blob)} B, {len(i8_expected)} outputs -> {i8_target}")
     return 0
 
 

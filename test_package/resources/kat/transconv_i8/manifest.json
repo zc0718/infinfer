@@ -1,0 +1,6 @@
+{
+  "graph": "transpose_conv_i8",
+  "blob_version": 3,
+  "blob_bytes": 414,
+  "note": "int8 weights with one scale per output channel, and an int32 bias"
+}
