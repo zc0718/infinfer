@@ -724,3 +724,64 @@ composed:
       fc + bias, three sigmoids, two tanhs, three products, one add -- measured, see gaps G-178),
       so it is not expressible as nodes today and has no body of its own. The work item is a node
       of its own with a BPTT-style reverse, not a formula somebody forgot
+
+  # ---- The decoder's five words (P4.7, 2026-12-02) -------------------------------------------
+  # A transformer block is these five operators and nothing else, so they belong on the surface
+  # that answers "what is owed" rather than only in the graph header. Before this section they
+  # existed, ran on eight QEMU boards and six Renode boards, and were **invisible here** -- which
+  # is the drift P2.8 punishes: a capability the page has never heard of is a capability nobody
+  # promised, and a promise nobody made cannot be kept or broken.
+  #
+  # 一个 transformer 块就是这五个算子、别无他物，所以它们该出现在"欠什么"那张面上，而不是只活在
+  # 图的头文件里。在这一节之前，它们已经存在、已经在八块 QEMU 板与六块 Renode 板上跑过，却**在这
+  # 页上完全看不见**——这正是 P2.8 要罚的漂移：页面从没听说过的能力就是没人许过的承诺，而没人许过
+  # 的承诺既不能兑现也不能失约。
+  #
+  # The four front-end columns are empty on purpose. No served front-end subset produces these
+  # today: `onnx_subset` does not translate `SimplifiedLayerNormalization` or the fused attention
+  # ops, and TFLite has no RMSNorm, RoPE or attention operator at all. Claiming one would be a
+  # claim about an importer that has not been written, so the rows say "not mapped" instead of
+  # naming an op nobody can hand us yet.
+  #
+  # 四个前端列是**故意**空的。今天没有任何被服务的前端子集会产出它们：`onnx_subset` 不翻译
+  # `SimplifiedLayerNormalization` 与融合注意力算子，而 TFLite 根本没有 RMSNorm / RoPE / 注意力
+  # 算子。认领一个就等于对还没写的导入器作出主张，所以这几行写"未映射"，而不是点名一个今天没人能
+  # 交给我们的算子。
+  #
+  # `grad: todo` on all five is INV-9's honest token: a decoder that trains is a real thing, the
+  # derivative of each of these is textbook, and **nobody has written the test** -- so it is work
+  # left, not a decision that the job is somebody else's (`no-grad`) and not a claim (`done`).
+  #
+  # 五行的 `grad: todo` 是 INV-9 的诚实词：会训练的解码器是真实存在的，这五个的导数都是教科书内容，
+  # 而**没人写过测试**——所以那是剩下的工作，不是"这活儿不归我"的决定（`no-grad`），也不是主张
+  # （`done`）。
+  embedding:
+    tflite: []
+    onnx: []
+    uses: [copy]
+    kat: minimind
+    grad: todo
+  rms_norm:
+    tflite: []
+    onnx: []
+    uses: [copy, sum, mul, rsqrt, scale, add]
+    kat: minimind
+    grad: todo
+  rope:
+    tflite: []
+    onnx: []
+    uses: [mul, add, scale]
+    kat: minimind
+    grad: todo
+  attention:
+    tflite: []
+    onnx: []
+    uses: [fc, max, shift, exp, sum, scale, div, add, copy]
+    kat: minimind
+    grad: todo
+  attention_cache:
+    tflite: []
+    onnx: []
+    uses: [fc, max, shift, exp, sum, scale, div, add, copy]
+    kat: minimind
+    grad: todo

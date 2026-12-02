@@ -417,6 +417,16 @@ Composed operators
    * - ONNX op
    * - on-target chain
 
+   * - ``attention``
+   * - ``fc``, ``max``, ``shift``, ``exp``, ``sum``, ``scale``, ``div``, ``add``, ``copy``
+   * - —
+   * - —
+   * - minimind
+   * - ``attention_cache``
+   * - ``fc``, ``max``, ``shift``, ``exp``, ``sum``, ``scale``, ``div``, ``add``, ``copy``
+   * - —
+   * - —
+   * - minimind
    * - ``concat``
    * - ``copy``
    * - CONCATENATION
@@ -432,6 +442,11 @@ Composed operators
    * - DEPTHWISE_CONV_2D
    * - Conv
    * - graph_kat_k2_conv_micro
+   * - ``embedding``
+   * - ``copy``
+   * - —
+   * - —
+   * - minimind
    * - ``layer_norm``
    * - ``copy``, ``sum``, ``shift``, ``mul``, ``rsqrt``, ``scale``, ``add``
    * - —
@@ -462,6 +477,16 @@ Composed operators
    * - RESIZE_NEAREST_NEIGHBOR
    * - Resize
    * - k5_composed
+   * - ``rms_norm``
+   * - ``copy``, ``sum``, ``mul``, ``rsqrt``, ``scale``, ``add``
+   * - —
+   * - —
+   * - minimind
+   * - ``rope``
+   * - ``mul``, ``add``, ``scale``
+   * - —
+   * - —
+   * - minimind
    * - ``slice``
    * - ``copy``
    * - SLICE, STRIDED_SLICE
@@ -486,8 +511,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 14 · ``todo`` 4 · ``no-grad`` 22
-(28 kernels + 12 composed operators).
+**Now**: ``done`` 14 · ``todo`` 9 · ``no-grad`` 22
+(28 kernels + 17 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -609,6 +634,14 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - kernel
    * - no-grad
    * - this is itself a reverse body: a second derivative is out of scope, and writing `todo` here would put one on a work list nobody intends to build
+   * - ``attention``
+   * - composed
+   * - todo
+   * - —
+   * - ``attention_cache``
+   * - composed
+   * - todo
+   * - —
    * - ``concat``
    * - composed
    * - no-grad
@@ -621,6 +654,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - composed
    * - no-grad
    * - the reverse needs a *window-gather* reverse (scatter-add over patches) and this operator is an executor-level composition of gather/fc/add, not a graph node -- 
+   * - ``embedding``
+   * - composed
+   * - todo
+   * - —
    * - ``layer_norm``
    * - composed
    * - done
@@ -645,6 +682,14 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - composed
    * - no-grad
    * - the derivative depends on the sampling mode (nearest has no unique derivative where two sources tie, bilinear's is a second implementation of the interpolation)
+   * - ``rms_norm``
+   * - composed
+   * - todo
+   * - —
+   * - ``rope``
+   * - composed
+   * - todo
+   * - —
    * - ``slice``
    * - composed
    * - no-grad

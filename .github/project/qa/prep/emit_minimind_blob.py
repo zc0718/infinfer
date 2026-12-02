@@ -374,9 +374,17 @@ def build(out_dir: pathlib.Path, decode_steps: int = 0):
         #
         # 每层一份键/值缓存，持久：算子写它们，而跨步持有它们的是**图**而不是调用方。常量缓存被两个
         # 读取器都拒绝，因为把算子要写的缓冲区烧进 flash 不是一件事。
+        # Capacity is **exactly** the number of steps, not the model's maximum sequence length:
+        # the tightest cache a decoder can run with, so the last step writes the last row. With
+        # `positions` rows and three steps the boundary was never touched, and an off-by-one in
+        # the append is precisely the defect that only shows up at the boundary.
+        #
+        # 容量**正好**等于步数，而不是模型的最大序列长度：这是解码器能跑的最紧的缓存，所以最后一步
+        # 写的是最后一行。用 `positions` 行配三步，边界从没被碰过——而追加里的差一错误，正是只在
+        # 边界显形的那一类。
         for layer in range(layers):
             for name in (f"ck{layer}", f"cv{layer}"):
-                specs.append((name, [kv_heads, positions, head_dim], b"", blobfmt.DTYPE_F32, None,
+                specs.append((name, [kv_heads, decode_steps, head_dim], b"", blobfmt.DTYPE_F32, None,
                               blobfmt.SLOT_FLAG_PERSISTENT))
         pieces = []
         for step in range(decode_steps):
@@ -507,6 +515,12 @@ def selftest():
                 entry = by_name_decode[name]
                 assert entry["byte_len"] == 0, f"{name} carries a payload"
                 assert entry["quant"]["flags"] & blobfmt.SLOT_FLAG_PERSISTENT, f"{name} not persistent"
+                # The tight cache: as many rows as there are steps, so the last step appends to the
+                # last row. A cache one row longer would leave the boundary untested.
+                #
+                # 最紧的缓存：行数等于步数，于是最后一步追加到最后一行。多留一行就等于把边界留在
+                # 测试之外。
+                assert entry["dims"][1] == 3, f"{name} capacity {entry['dims'][1]}, 3 steps"
         # Three rows of logits, and the caller gets three int32 slots -- one per step.
         #
         # 三行 logits，而调用方拿到三个 int32 槽——每步一个。

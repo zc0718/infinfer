@@ -356,6 +356,13 @@ TEST(GraphBlobMinimind, DecodeStepsOverACacheEqualThePassTheyPrefix) {
         ASSERT_NE(nullptr, slot) << name;
         EXPECT_EQ(0U, slot->byte_len) << name << " carries a payload";
         EXPECT_NE(0U, slot->flags & 1U) << name << " is not flagged persistent";
+        /* Three rows for three steps: the tightest cache a decoder can run with, so the last step
+         * appends to the last row. A longer cache would leave the boundary -- the one place an
+         * off-by-one in the append hides -- outside the test.
+         *
+         * 三行配三步：解码器能跑的最紧的缓存，于是最后一步追加到最后一行。缓存长一行，就把边界
+         * ——追加里差一错误唯一藏身的地方——留在测试之外。 */
+        EXPECT_EQ(3U, slot->dims[1]) << name << " is not the tight capacity";
     }
     EXPECT_EQ(infrb::kNoSlot, infrb::input_slot(blob)) << "the decode blob is closed too";
 
