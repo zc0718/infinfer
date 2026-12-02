@@ -200,6 +200,42 @@ CHAIN_IDS = {
 # （flash / RAM / 峰值 arena）；把无 FPU 的 M3 和 RISC-V 板也拉进来，只是把 1.4 MB 的镜像
 # 复制六份，去回答一个没人问的问题。
 K2M_BOARDS = ("m4-an386", "m7-an500")
+# The whole-decoder chain carries **two** blobs -- the prompt pass and the three decode steps -- and
+# they are 101 KB and 114 KB of weights, so the pair does not fit the AN505 profile's FLASH region:
+# measured, `region FLASH overflowed by 217984 bytes`. That is a memory row about this fixture, not a
+# statement about the Cortex-M33, and the honest thing is to say which boards it does not fit rather
+# than shrink the model until every board agrees.
+#
+# 整解码器这条链带**两张** blob——整段与三步解码——分别是 101 KB 与 114 KB 的权重，所以这一对放不进
+# AN505 板型的 FLASH 区：实测 `region FLASH overflowed by 217984 bytes`。那是关于这份夹具的一行内存
+# 事实，不是关于 Cortex-M33 的陈述；诚实的做法是说清它放不进哪些板，而不是把模型缩到所有板都点头。
+MINIMIND_BLOBS_BYTES = 215604  # 101,356 B of prompt pass + 114,248 B of three decode steps
+# The two blobs are 210 KB of weights, so the pair does not fit the AN505 profile: measured,
+# `region FLASH overflowed by 217984 bytes`. That profile declares `flash.length = 32K` -- a machine
+# limit, not a statement about the Cortex-M33 -- so the eligibility rule is **the board's own
+# declared flash**, not a list of names: a profile that says how much flash it has has to have
+# enough for the blobs plus the code around them, and a profile that declares none is not bounded.
+#
+# 两张 blob 是 210 KB 权重，所以这一对放不进 AN505 板型：实测 `region FLASH overflowed by 217984
+# bytes`。那个板型自己声明了 `flash.length = 32K`——那是机器限制，不是关于 Cortex-M33 的陈述——
+# 所以准入规则用**板子自己声明的 flash**，而不是一张名字表：声明了多大 flash 的板型就得装得下两张
+# blob 加周围的代码，没声明的则没有这个界。
+MINIMIND_MIN_FLASH_BYTES = 240 * 1024
+
+
+def flash_bytes(board_name):
+    """A board's declared flash length in bytes, or None when it declares none.
+
+    板子声明了多少字节 flash；没声明就是 None。"""
+    ld = load_board(board_name).get("ld") or {}
+    text = (ld.get("flash") or {}).get("length")
+    if not text:
+        return None
+    match = re.fullmatch(r"\s*(0[xX][0-9a-fA-F]+|[0-9]+)\s*([kKmM]?)\s*", str(text))
+    if match is None:
+        raise SystemExit(f"run_kat: board {board_name} declares an unreadable flash length {text!r}")
+    value = int(match.group(1), 0)
+    return value * {"": 1, "k": 1024, "m": 1024 * 1024}[match.group(2).lower()]
 # k3 is the only chain that compiles tier sources: it compares the tier row of a cell against the
 # scalar row **on the target**, which is the evidence every other chain cannot give (k0/k1/k2 are
 # written on top of the scalar registry). Built per tier, because the other tiers' sources do not
@@ -312,6 +348,10 @@ def sources(chain, tier=None):
         # 这里登记，于是这条链的每一次构建——宿主与目标——链接的是同一份字节。
         segment = {"k2m": "k2m", "lstmreal": "lstmreal", "minimind": "minimind"}[chain]
         extra = [GENERATED / f"kat_{segment}_blob.S"]
+        if chain == "minimind":
+            # Two graphs, two segments: the prompt pass and the three decode steps.
+            # 两张图、两个段：整段与三步解码。
+            extra.append(GENERATED / "kat_minimind_decode_blob.S")
     if chain in CHAINS_NEEDING_CPP:
         # The composed operators call `infr_kernel_init` on every entry, and that function
         # names all five register functions, so an image that links only the scalar bodies
@@ -823,8 +863,17 @@ def emit_minimind_headers():
     没有输入需要发射：整个解码器都是常量、词也是，所以链不给任何缓冲区，被走到的是执行器的"零输入"路径。
     """
     fixture = ROOT / "test_package/resources/kat/minimind_blob"
+    decode = ROOT / "test_package/resources/kat/minimind_decode"
     run([sys.executable, PREP / "emit_blob_image.py", "--segment", "--name", "kat_minimind_blob",
          fixture / "model.blob", GENERATED / "kat_minimind_blob.h"])
+    # The second shape, from the same generator: three decode steps over a persistent cache. Both
+    # leaves travel because the chain asserts both -- and the decode leaf's expected numbers are
+    # the prompt pass's own first three rows, so a mismatch there names one of two graphs.
+    #
+    # 第二种形状，同一个生成器发的：三步解码走一份持久缓存。两个叶子都要带上，因为链两个都断言
+    # ——而解码叶子的期望值就是整段自己的前三行，那里不一致能点名两张图之一。
+    run([sys.executable, PREP / "emit_blob_image.py", "--segment", "--name", "kat_minimind_decode_blob",
+         decode / "model.blob", GENERATED / "kat_minimind_decode_blob.h"])
 
     def raw_header(source, name, out):
         data = pathlib.Path(source).read_bytes()
@@ -836,6 +885,8 @@ def emit_minimind_headers():
             f"#define {name.upper()}_LEN {len(data)}u\n")
 
     raw_header(fixture / "expect.f32", "kat_minimind_expect_bytes", GENERATED / "kat_minimind_expect.h")
+    raw_header(decode / "expect.f32", "kat_minimind_decode_expect_bytes",
+               GENERATED / "kat_minimind_decode_expect.h")
 
 
 def emit_transconv_headers():
@@ -1144,6 +1195,18 @@ def run_chain(chain, boards, cc, use_variants=True):
         if len(kept) != len(boards):
             print(f"[run_kat] k2m: restricted to {', '.join(kept)} (see K2M_BOARDS)", flush=True)
         boards = kept
+    if chain == "minimind":
+        small = [name for name in boards
+                 if flash_bytes(name) is not None and flash_bytes(name) < MINIMIND_MIN_FLASH_BYTES]
+        if small:
+            for name in small:
+                print(f"[run_kat] minimind: skipping {name} -- it declares "
+                      f"{flash_bytes(name) // 1024} KB of flash and the two blobs are "
+                      f"{MINIMIND_BLOBS_BYTES // 1024} KB before any code", flush=True)
+        boards = [name for name in boards if name not in small]
+        if not boards:
+            print("[run_kat] minimind: no board in this selection can hold the pair", flush=True)
+            return []
     print(f"[run_kat] {chain} 1/4 host emit", flush=True)
     blob = build_host_emit(cc, chain)
     print(f"[run_kat] {chain} 2/4 emit image header", flush=True)

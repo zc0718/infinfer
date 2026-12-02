@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -298,4 +299,93 @@ TEST(GraphBlobMinimind, EveryBlockIntermediateNamesWhereTheBlobPathDisagrees) {
      * 扫过去。 */
     EXPECT_TRUE(first_offender.empty()) << "the first tensor that disagrees is " << first_offender << " (worst "
                                         << first_worst << ")";
+}
+
+TEST(GraphBlobMinimind, DecodeStepsOverACacheEqualThePassTheyPrefix) {
+    /* The second shape a decoder runs in: one token per step, each rotating from its own row of the
+     * RoPE tables and appending to a persistent key/value cache. Three steps, and every row must
+     * equal the prompt pass's row for the same position -- which is the statement `kvdecode` makes
+     * about one attention op, made here about two whole transformer blocks.
+     *
+     * 解码器实际运行的第二种形状：每步一个词，各自从 RoPE 表的那一行开始旋转并追加进一份持久的
+     * 键/值缓存。三步，而每一行都必须等于整段在同一位置上的那一行——这正是 `kvdecode` 关于一个
+     * 注意力算子下的断言，在这里落成关于两个完整 transformer 块的断言。
+     *
+     * Two fixtures, one model: the expectation in `minimind_decode` is the prompt pass's first three
+     * rows, and this test also reads the prompt pass's own expectation to say so *between* the two
+     * blobs rather than only against the model.
+     *
+     * 两份夹具、一个模型：`minimind_decode` 的期望值就是整段的前三行，而这条用例还读整段自己的
+     * 期望值，于是那句话是在**两张 blob 之间**说的，而不只是对着模型说。 */
+    const std::vector<std::uint8_t> blob_bytes = read_bytes(fixture_dir() + "/../minimind_decode/model.blob");
+    const std::vector<float> expected = read_floats(fixture_dir() + "/../minimind_decode/expect.f32");
+    const std::vector<float> pass = read_floats(fixture_dir() + "/expect.f32");
+    ASSERT_FALSE(blob_bytes.empty());
+    ASSERT_EQ(3U * 64U, expected.size());
+    ASSERT_EQ(6U * 64U, pass.size());
+
+    infrb::Blob blob;
+    std::string err;
+    ASSERT_TRUE(infrb::parse(blob_bytes, &blob, &err)) << err;
+    /* Three steps of a block each, plus the gathering concats. Asserted rather than described: a
+     * generator that emitted two steps would still produce a blob that runs and a leaf whose size
+     * disagrees, which is a worse failure message than this one.
+     *
+     * 每步一个块的三步，加上收拢用的 concat。这是断言而不是描述：只发两步的生成器照样产出一张能跑
+     * 的 blob，只是叶子尺寸对不上——那个失败信息比这一条差。 */
+    EXPECT_EQ(143U, blob.nodes.size());
+    std::uint32_t cache_nodes = 0U;
+    std::set<std::uint32_t> positions;
+    for (const auto& node : blob.nodes) {
+        if (node.op == infrb::kOpAttentionCache) {
+            ++cache_nodes;
+            positions.insert(node.p[1]);
+        }
+    }
+    EXPECT_EQ(6U, cache_nodes) << "two blocks times three steps";
+    EXPECT_EQ(3U, positions.size()) << "each step must carry its own position";
+    EXPECT_EQ(0U, *positions.begin());
+    EXPECT_EQ(2U, *positions.rbegin());
+
+    /* The caches belong to the graph, not to the caller, and a constant one is refused by both
+     * readers -- the reason is in `kvdecode`: an operator writes them.
+     *
+     * 缓存属于图而不属于调用方，而常量缓存被两个读取器都拒绝——理由在 `kvdecode` 里：算子写它们。 */
+    for (const char* name : {"ck0", "cv0", "ck1", "cv1"}) {
+        const infrb::Slot* slot = by_name(blob, name);
+        ASSERT_NE(nullptr, slot) << name;
+        EXPECT_EQ(0U, slot->byte_len) << name << " carries a payload";
+        EXPECT_NE(0U, slot->flags & 1U) << name << " is not flagged persistent";
+    }
+    EXPECT_EQ(infrb::kNoSlot, infrb::input_slot(blob)) << "the decode blob is closed too";
+
+    std::vector<float> arena(blob.arena_floats, 0.0F);
+    alignas(8) std::uint8_t workspace_bytes[8192] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    ASSERT_TRUE(infrb::run(blob, arena.data(), arena.size(), &workspace, &err)) << err;
+    EXPECT_EQ(0U, infr_workspace_used(&workspace));
+
+    const std::vector<std::uint32_t> leaves = infrb::output_slots(blob);
+    ASSERT_EQ(1U, leaves.size());
+    const float* produced = arena.data() + blob.slots[leaves[0]].arena;
+    ASSERT_EQ(expected.size(), infrb::detail::slot_floats(blob.slots[leaves[0]]));
+    for (std::size_t i = 0U; i < expected.size(); ++i) {
+        ASSERT_NEAR(expected[i], produced[i], 1e-6) << "decode logit " << i;
+    }
+
+    /* And the statement between the two blobs: the same three rows the prompt pass produces, from a
+     * graph that only ever saw one token at a time. `1e-6` and not equality, because the two paths
+     * do the same arithmetic in a different order -- the cache holds what the *decode* path
+     * computed, not what the prompt pass did.
+     *
+     * 以及两张 blob 之间那句话：整段产出的同样三行，而这张图一次只见过一个词。用 `1e-6` 而不是
+     * 相等，因为两条路径以不同顺序做同样的算术——缓存里装的是**解码**路径算出来的东西，不是整段
+     * 算的。 */
+    double worst = 0.0;
+    for (std::size_t i = 0U; i < expected.size(); ++i) {
+        worst = std::max(worst, std::fabs(static_cast<double>(pass[i]) - produced[i]));
+    }
+    RecordProperty("decode_vs_prompt_rows", brief(worst));
+    EXPECT_LE(worst, 1e-6) << "decode rows vs the prompt pass's rows";
 }

@@ -232,7 +232,15 @@ inline std::vector<std::uint32_t> graph_inputs(const Blob& blob) {
     }
     std::vector<std::uint32_t> slots;
     for (std::uint32_t index = 0; index < blob.slots.size(); ++index) {
-        if (blob.slots[index].byte_len == 0 && !computed[index]) {
+        /* A **persistent** slot is the third kind: runtime, uncomputed, and not the caller's -- it
+         * is the graph's own memory across calls, so it is neither asked for nor copied over. The
+         * C executor has always said this; this reader did not, and the difference only shows up
+         * on a graph whose caches nothing produces, where `input_slot()` pointed at a cache.
+         *
+         * **持久**槽是第三种：运行期、没有写者、但不是调用方的——它是图跨调用的自己的内存，所以
+         * 既不索要也不覆盖。C 执行器一直是这么说的，而本读取器没有；差别只在"缓存没有生产者"的图
+         * 上显形，那里 `input_slot()` 会指向一份缓存。 */
+        if (blob.slots[index].byte_len == 0 && !computed[index] && (blob.slots[index].flags & 1U) == 0U) {
             slots.push_back(index);
         }
     }

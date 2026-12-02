@@ -1,0 +1,18 @@
+{
+  "graph": "minimind_decode",
+  "blob_version": 5,
+  "blob_bytes": 114248,
+  "nodes": 143,
+  "slots": 178,
+  "decode_steps": 3,
+  "positions": 6,
+  "hidden": 32,
+  "layers": 2,
+  "heads": 4,
+  "kv_heads": 2,
+  "head_dim": 8,
+  "intermediate": 64,
+  "vocab": 64,
+  "model_minimind_sha256_16": "333fd29bf3b25009",
+  "note": "one decode step per token, each rotating from its own row of the tables and appending to a persistent key/value cache; the leaf is [steps, vocab] and must equal the prompt pass's first `steps` rows"
+}

@@ -38,10 +38,15 @@
  */
 typedef struct kat_minimind_result {
     /**
-     * @brief [en] The blob's single leaf: `[tokens, vocab]` logits, row-major.
-     * @brief [zh] blob 唯一的叶子：`[词数, 词表]` 的 logits，行优先。
+     * @brief [en] Two graphs' leaves, back to back: the prompt pass's `[6, 64]` logits, then the
+     *            three decode steps' `[3, 64]` logits. A mismatch index below 384 is the prompt
+     *            pass, at or above it the decode steps -- which is what makes one exit code say
+     *            which of the two shapes broke.
+     * @brief [zh] 两张图的叶子，前后相接：整段的 `[6, 64]` logits，然后是三步解码的 `[3, 64]`
+     *            logits。不一致下标小于 384 是整段、大于等于 384 是解码——于是同一个退出码能说清
+     *            两种形状是哪一种坏的。
      */
-    float out[384];
+    float out[576];
     /**
      * @brief [en] Number of numbers compared; the driver refuses a zero here.
      * @brief [zh] 比较过的数字个数；驱动拒绝零。

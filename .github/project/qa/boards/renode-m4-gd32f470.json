@@ -36,7 +36,7 @@
     "k7",
     "k3"
   ],
-  "chains_why": "k2 does not link in the 32K this model declares. That number is still the OpenOCD work area, because no artifact for this part could be obtained (see `workspace/datasheets/SOURCES.md`: the platform-gd32 board set has no GD32F4 series, and the vendor download host blocks scripted clients). The part's real RAM is larger -- which is why the ceiling is declared with where it comes from instead of being filled in from memory.",
+  "chains_why": "k2 does not link in the 32K this model declares. That number is still the OpenOCD work area, because no artifact for this part could be obtained (see `workspace/datasheets/SOURCES.md`: the platform-gd32 board set has no GD32F4 series, and the vendor download host blocks scripted clients). The part's real RAM is larger -- which is why the ceiling is declared with where it comes from instead of being filled in from memory. minimind needs 2,688 floats of arena (10.7 KB) for the prompt pass and one token's worth of decode state on top of the driver's own footprint: measured `region RAM overflowed by 16008 bytes` in this board's 32K map, with one arena shared between the two graphs. It is the arena, not the weights -- the blobs live in flash.",
   "tier": {
     "name": "arm_m",
     "claims": [

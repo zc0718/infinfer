@@ -26,5 +26,8 @@
     "mabi": "lp64d",
     "why": "the rvv tier's twelve cells need the V extension on both sides; the platform description fixes cpuType to rv64imafdcv instead of asking QEMU for -cpu rv64,v=true"
   },
-  "notes": "RISC-V cell. No vendor board is claimed here on purpose: this is the generic virt machine with a 64-bit V-enabled core, so it proves the rvv bodies execute under a second RISC-V implementation, not that they run on a purchasable board (sifive-fu540 exists but is rv64imac without V, which would test nothing). The verdict is the finisher word read back through the monitor -- Renode has no SiFive test device, so the platform maps a page at 0x100000 rather than leaving the write unmapped and inferring the code from a warning."
+  "notes": "RISC-V cell. No vendor board is claimed here on purpose: this is the generic virt machine with a 64-bit V-enabled core, so it proves the rvv bodies execute under a second RISC-V implementation, not that they run on a purchasable board (sifive-fu540 exists but is rv64imac without V, which would test nothing). The verdict is the finisher word read back through the monitor -- Renode has no SiFive test device, so the platform maps a page at 0x100000 rather than leaving the write unmapped and inferring the code from a warning.",
+  "chains": [
+    "minimind"
+  ]
 }

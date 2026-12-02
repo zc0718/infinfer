@@ -58,6 +58,7 @@ import blobfmt  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 SOURCE = ROOT / "test_package" / "resources" / "kat" / "minimind_tiny"
 FIXTURE = ROOT / "test_package" / "resources" / "kat" / "minimind_blob"
+DECODE_FIXTURE = ROOT / "test_package" / "resources" / "kat" / "minimind_decode"
 
 # The permutation `[positions, heads, dim] -> [heads, positions, dim]`, packed three bits per
 # axis because that is what the node record has room for. Written as a function of the rank so
@@ -161,7 +162,12 @@ class fixture:
         return [cols]
 
 
-def build(out_dir: pathlib.Path):
+def build(out_dir: pathlib.Path, decode_steps: int = 0):
+    """Emit a blob and its expectation. `decode_steps == 0` is the prompt pass; otherwise the blob
+    is that many **decode steps**, one token each, over a persistent key/value cache.
+
+    Emit 一张 blob 与它的期望值。`decode_steps == 0` 是整段提示；否则这张 blob 是那么多**步解码**，
+    每步一个词，走一份持久的键/值缓存。"""
     source = fixture(SOURCE)
     positions = source.integer("positions")
     hidden = source.integer("hidden_size")
@@ -174,36 +180,45 @@ def build(out_dir: pathlib.Path):
 
     attention_scale = f32(1.0 / f32(math.sqrt(f32(head_dim))))
     epsilon_bits = scale_bits(source.real("rms_norm_eps"))
-
-    # Constants first, so the slot table reads as "what the model is" and then "what the graph
-    # does". Every weight keeps the shape the manifest gave it: `fc` demands a rank-2 weight
-    # `[out, in]` and this generator has no business reinterpreting that.
+    # The block's token count: six for the prompt pass, one for a decode step. Everything inside
+    # `block()` that carries a token axis reads this, so the two shapes cannot disagree about it.
     #
-    # 常量在前，于是槽表读起来先是"模型是什么"、再是"图做什么"。每个权重保持清单给的形状：
-    # `fc` 要求 rank-2 的 `[出, 入]` 权重，生成器没有资格重新解释它。
+    # 块的词数：整段取六、解码一步取一。`block()` 里凡是带词轴的都读它，于是两种形状不可能在
+    # 这件事上分歧。
+    axis_tokens = positions if decode_steps == 0 else 1
+
     specs = [
         ("emb_tok", [vocabulary, hidden], payload(source.floats("model.embed_tokens.weight")),
          blobfmt.DTYPE_F32, None),
         ("lm_head", [vocabulary, hidden], payload(source.floats("lm_head.weight")),
          blobfmt.DTYPE_F32, None),
-        ("norm_w", source.gain_dims("model.norm.weight"), payload(source.floats("model.norm.weight")), blobfmt.DTYPE_F32,
-         None),
+        ("norm_w", source.gain_dims("model.norm.weight"),
+         payload(source.floats("model.norm.weight")), blobfmt.DTYPE_F32, None),
         ("cos", source.dims("freqs_cos"), payload(source.floats("freqs_cos")), blobfmt.DTYPE_F32,
          None),
         ("sin", source.dims("freqs_sin"), payload(source.floats("freqs_sin")), blobfmt.DTYPE_F32,
          None),
-        # The copy that carries the activation: `mul(gate, ones)` with `act = silu`.
-        # 那个用来挂激活的拷贝：`mul(gate, ones)` 加 `act = silu`。
-        ("ones", [positions, intermediate], payload([1.0] * (positions * intermediate)),
-         blobfmt.DTYPE_F32, None),
-        # The one int32 slot in the tree. A reader that binds it as fp32 would read tokens as
-        # denormal noise and every number downstream would be finite and wrong.
+        # The copy that carries the activation: `mul(gate, ones)` with `act = silu`. Its shape
+        # follows the block's token count -- an unused constant is flash that says nothing.
         #
-        # 整棵树里唯一一个 int32 槽。把它当 fp32 绑的读取器会把词读成非规格化噪声，而下游每
-        # 一个数都有限且错。
-        ("tok", [positions], b"".join(struct.pack("<i", value) for value in
-                                      source.ints("tokens")), blobfmt.DTYPE_I32, None),
+        # 那个用来挂激活的拷贝：`mul(gate, ones)` 加 `act = silu`。它的形状随块的词数——用不上的
+        # 常量是笔下无话的 flash。
+        ("ones", [axis_tokens, intermediate], payload([1.0] * (axis_tokens * intermediate)),
+         blobfmt.DTYPE_F32, None),
     ]
+    # The int32 index list: one slot of six tokens for the prompt pass, one slot per step for a
+    # decode blob -- a blob is one call, and a step's token is a constant of that call.
+    #
+    # int32 下标表：整段是一个六词槽，解码 blob 是每步一个槽——一张 blob 就是一次调用，而一步的词是
+    # 那次调用的常量。
+    if decode_steps == 0:
+        specs.append(("tok", [positions], b"".join(struct.pack("<i", value) for value in
+                                                   source.ints("tokens")), blobfmt.DTYPE_I32, None))
+    else:
+        for step in range(decode_steps):
+            specs.append((f"tok{step}", [1], struct.pack("<i", source.ints("tokens")[step]),
+                          blobfmt.DTYPE_I32, None))
+
     nodes = []
 
     def constant(name: str, dims, values) -> str:
@@ -218,137 +233,192 @@ def build(out_dir: pathlib.Path):
         nodes.append({"op": op, "inputs": list(inputs), "outputs": [output], "p": tuple(p),
                       **({"act": act} if act != "none" else {})})
 
-    # `embedding` consumes the int32 index list and writes `[tokens, hidden]`.
-    # `embedding` 消费 int32 下标表，写 `[tokens, hidden]`。
-    hidden_state = runtime("h_in", [positions, hidden])
-    add("embedding", ["emb_tok", "tok"], hidden_state, (positions, 0, 0, 0))
-
-    head_perm = swap_first_two(3)
+    # Every weight, loaded once and shared by every step: a decode blob names the same constants a
+    # prompt blob does, because it is the same model.
+    #
+    # 所有权重只装一次、被每一步共用：解码 blob 点名的常量与整段 blob 完全相同，因为是同一个模型。
     for layer in range(layers):
         prefix = f"model.layers.{layer}."
-        tag = str(layer)
-        normed = runtime("nrm" + tag, [positions, hidden])
-        # quantised slots would need a quant patch; there is none
-        gain = constant("w_in" + tag, source.gain_dims(prefix + "input_layernorm.weight"),
-                        source.floats(prefix + "input_layernorm.weight"))
-        add("rms_norm", [hidden_state, gain], normed, (epsilon_bits, 0, 0, 0))
+        for name, short in (("input_layernorm.weight", f"w_in{layer}"),
+                            ("self_attn.q_proj.weight", f"w_q{layer}"),
+                            ("self_attn.k_proj.weight", f"w_k{layer}"),
+                            ("self_attn.v_proj.weight", f"w_v{layer}"),
+                            ("self_attn.o_proj.weight", f"w_o{layer}"),
+                            ("self_attn.q_norm.weight", f"w_qn{layer}"),
+                            ("self_attn.k_norm.weight", f"w_kn{layer}"),
+                            ("post_attention_layernorm.weight", f"w_po{layer}"),
+                            ("mlp.gate_proj.weight", f"w_g{layer}"),
+                            ("mlp.up_proj.weight", f"w_u{layer}"),
+                            ("mlp.down_proj.weight", f"w_d{layer}")):
+            full = prefix + name
+            constant(short, source.gain_dims(full) if full.endswith("norm.weight") else
+                     source.dims(full), source.floats(full))
 
+    head_perm = swap_first_two(3)
+
+    def block(tag: str, hidden_in: str, step) -> str:
+        """One transformer block, in either of the two shapes a decoder runs in.
+
+        `step is None` is the prompt pass: causal attention over every token. Otherwise it is **one
+        decode step at `step`** -- a single token, rotated from that row of the tables, appended to
+        the layer's persistent key/value cache, attending over `0..step`.
+
+        One function rather than two because the two shapes differ in exactly three places: the
+        token count, the RoPE row, and which attention node runs. A copy would be a second place for
+        the block's order to drift, and the order is the whole reason a wrong-but-plausible model is
+        possible.
+
+        一个 transformer 块，按解码器实际运行的两种形状之一展开：`step is None` 是整段提示（对每个
+        词做因果注意力）；否则是**第 `step` 步解码**——一个词、从表的那一行开始旋转、追加进该层的
+        持久键/值缓存，然后在 `0..step` 上做注意力。
+
+        写成一个函数而不是两个，是因为两种形状只差三处：词数、RoPE 行、跑哪个注意力节点。拷贝一份
+        就是给块的顺序多留一个会漂的地方，而那个顺序正是"错了也显得合理"的来源。"""
+        layer = int(tag[0])
+        suffix = tag if step is None else f"{tag}s{step}"
+        axis = axis_tokens
+        normed = runtime("nrm" + suffix, [axis, hidden])
+        add("rms_norm", [hidden_in, f"w_in{layer}"], normed, (epsilon_bits, 0, 0, 0))
         # The projection is declared as the orientation the head-dimension normalisation reads:
         # same elements, different rank. This is G-280's claim in the flesh.
         #
-        # 投影声明成头维归一化要读的朝向：同样的元素、不同的 rank。这就是 G-280 的主张落地
-        # 的样子。
-        q = runtime("q" + tag, [positions, heads, head_dim])
-        k = runtime("k" + tag, [positions, kv_heads, head_dim])
-        v = runtime("v" + tag, [positions, kv_heads, head_dim])
-        for name, slot, out_dim in (("q_proj", q, heads * head_dim),
-                                    ("k_proj", k, kv_heads * head_dim),
-                                    ("v_proj", v, kv_heads * head_dim)):
-            full = prefix + "self_attn." + name + ".weight"
-            weight = constant("w_" + name[0] + tag, source.dims(full), source.floats(full))
-            add("fc", [normed, weight], slot, (0, 0, 0, 0))
-
-        # The head norms are applied **before** RoPE in this model, and their weight is per
-        # head-dimension element -- which is why the slots above are rank-3.
+        # 投影声明成头维归一化要读的朝向：同样的元素、不同的 rank。这就是 G-280 的主张落地的样子。
+        shape_q = [axis, heads, head_dim]
+        shape_kv = [axis, kv_heads, head_dim]
+        q = runtime("q" + suffix, shape_q)
+        k = runtime("k" + suffix, shape_kv)
+        v = runtime("v" + suffix, shape_kv)
+        for name, slot in (("q_proj", q), ("k_proj", k), ("v_proj", v)):
+            add("fc", [normed, f"w_{name[0]}{layer}"], slot, (0, 0, 0, 0))
+        # The head norms are applied **before** RoPE in this model and their weight is per
+        # head-dimension element, which is why the slots above are rank-3.
         #
-        # 头维归一化在本模型里于 RoPE **之前**，其权重按头维元素给——上面那些槽是 rank-3 的
-        # 原因就在这里。
-        q_normed = runtime("qn" + tag, [positions, heads, head_dim])
-        k_normed = runtime("kn" + tag, [positions, kv_heads, head_dim])
-        q_gain = constant("w_qn" + tag, source.gain_dims(prefix + "self_attn.q_norm.weight"),
-                          source.floats(prefix + "self_attn.q_norm.weight"))
-        k_gain = constant("w_kn" + tag, source.gain_dims(prefix + "self_attn.k_norm.weight"),
-                          source.floats(prefix + "self_attn.k_norm.weight"))
-        add("rms_norm", [q, q_gain], q_normed, (epsilon_bits, 0, 0, 0))
-        add("rms_norm", [k, k_gain], k_normed, (epsilon_bits, 0, 0, 0))
-
-        q_rotated = runtime("qr" + tag, [positions, heads, head_dim])
-        k_rotated = runtime("kr" + tag, [positions, kv_heads, head_dim])
-        add("rope", [q_normed, "cos", "sin"], q_rotated, (positions, 0, 0, 0))
-        add("rope", [k_normed, "cos", "sin"], k_rotated, (positions, 0, 0, 0))
-
+        # 头维归一化在本模型里于 RoPE **之前**，其权重按头维元素给——上面那些槽是 rank-3 的原因。
+        q_normed = runtime("qn" + suffix, shape_q)
+        k_normed = runtime("kn" + suffix, shape_kv)
+        add("rms_norm", [q, f"w_qn{layer}"], q_normed, (epsilon_bits, 0, 0, 0))
+        add("rms_norm", [k, f"w_kn{layer}"], k_normed, (epsilon_bits, 0, 0, 0))
+        row = 0 if step is None else step
+        q_rotated = runtime("qr" + suffix, shape_q)
+        k_rotated = runtime("kr" + suffix, shape_kv)
+        add("rope", [q_normed, "cos", "sin"], q_rotated, (axis, row, 0, 0))
+        add("rope", [k_normed, "cos", "sin"], k_rotated, (axis, row, 0, 0))
         # Attention reads `[heads, tokens, dim]`, so the three operands are permuted. `v` is
-        # permuted too: its layout is written into a key/value cache later, and a cache built
-        # from the wrong orientation is a defect that only shows up at the second token.
+        # permuted too: its layout goes into a key/value cache, and a cache built from the wrong
+        # orientation is a defect that only shows up at the second token.
         #
-        # 注意力按 `[头, 词, 维]` 读，所以三个操作数都要置换。`v` 也要：它的朝向会被写进
-        # 键/值缓存，而用错朝向建起来的缓存，只有到第二个词才显形。
-        q_heads = runtime("qh" + tag, [heads, positions, head_dim])
-        k_heads = runtime("kh" + tag, [kv_heads, positions, head_dim])
-        v_heads = runtime("vh" + tag, [kv_heads, positions, head_dim])
+        # 注意力按 `[头, 词, 维]` 读，所以三个操作数都要置换。`v` 也要：它的朝向会被写进键/值缓存，
+        # 而用错朝向建起来的缓存，只有到第二个词才显形。
+        q_heads = runtime("qh" + suffix, [heads, axis, head_dim])
+        k_heads = runtime("kh" + suffix, [kv_heads, axis, head_dim])
+        v_heads = runtime("vh" + suffix, [kv_heads, axis, head_dim])
         add("transpose", [q_rotated], q_heads, (3, head_perm, 0, 0))
         add("transpose", [k_rotated], k_heads, (3, head_perm, 0, 0))
         add("transpose", [v], v_heads, (3, head_perm, 0, 0))
-
-        attended = runtime("at" + tag, [heads, positions, head_dim])
-        add("attention", [q_heads, k_heads, v_heads], attended,
-            (heads, scale_bits(attention_scale), 1, 0))
-        context = runtime("ctx" + tag, [positions, heads, head_dim])
+        attended = runtime("at" + suffix, [heads, axis, head_dim])
+        if step is None:
+            add("attention", [q_heads, k_heads, v_heads], attended,
+                (heads, scale_bits(attention_scale), 1, 0))
+        else:
+            add("attention_cache", [q_heads, k_heads, v_heads, f"ck{layer}", f"cv{layer}"],
+                attended, (heads, step, scale_bits(attention_scale), 0))
+        context = runtime("ctx" + suffix, [axis, heads, head_dim])
         add("transpose", [attended], context, (3, head_perm, 0, 0))
-
-        o_weight = constant("w_o" + tag, source.dims(prefix + "self_attn.o_proj.weight"),
-                            source.floats(prefix + "self_attn.o_proj.weight"))
-        projected = runtime("prj" + tag, [positions, hidden])
-        # `fc` derives its row count from the operands, so a rank-3 input of the right size is
-        # the same thing to it as a rank-2 one. That is the second half of G-280.
+        # `fc` derives its row count from the operands, so a rank-3 input of the right size is the
+        # same thing to it as a rank-2 one. That is the second half of G-280.
         #
-        # `fc` 的行数由操作数推出，所以元素数正确的 rank-3 输入与 rank-2 对它是同一件事。
-        # 这是 G-280 的另一半。
-        add("fc", [context, o_weight], projected, (0, 0, 0, 0))
-        residual = runtime("res" + tag, [positions, hidden])
-        add("add", [hidden_state, projected], residual, (0, 0, 0, 0))
-
-        post_gain = constant("w_po" + tag, source.gain_dims(prefix + "post_attention_layernorm.weight"),
-                             source.floats(prefix + "post_attention_layernorm.weight"))
-        post_normed = runtime("pn" + tag, [positions, hidden])
-        add("rms_norm", [residual, post_gain], post_normed, (epsilon_bits, 0, 0, 0))
-
-        gate = runtime("ga" + tag, [positions, intermediate])
-        up = runtime("up" + tag, [positions, intermediate])
+        # `fc` 的行数由操作数推出，所以元素数正确的 rank-3 输入与 rank-2 对它是同一件事。这是
+        # G-280 的另一半。
+        projected = runtime("prj" + suffix, [axis, hidden])
+        add("fc", [context, f"w_o{layer}"], projected, (0, 0, 0, 0))
+        residual = runtime("res" + suffix, [axis, hidden])
+        add("add", [hidden_in, projected], residual, (0, 0, 0, 0))
+        post_normed = runtime("pn" + suffix, [axis, hidden])
+        add("rms_norm", [residual, f"w_po{layer}"], post_normed, (epsilon_bits, 0, 0, 0))
+        gate = runtime("ga" + suffix, [axis, intermediate])
+        up = runtime("up" + suffix, [axis, intermediate])
         for name, slot in (("gate_proj", gate), ("up_proj", up)):
-            full = prefix + "mlp." + name + ".weight"
-            weight = constant("w_" + ("g" if name == "gate_proj" else "u") + tag,
-                              source.dims(full), source.floats(full))
-            add("fc", [post_normed, weight], slot, (0, 0, 0, 0))
-
-        activated_gate = runtime("sg" + tag, [positions, intermediate])
+            add("fc", [post_normed, f"w_{'g' if name == 'gate_proj' else 'u'}{layer}"], slot,
+                (0, 0, 0, 0))
+        activated_gate = runtime("sg" + suffix, [axis, intermediate])
         add("mul", [gate, "ones"], activated_gate, (0, 0, 0, 0), act="silu")
-        gated = runtime("ac" + tag, [positions, intermediate])
+        gated = runtime("ac" + suffix, [axis, intermediate])
         add("mul", [activated_gate, up], gated, (0, 0, 0, 0))
+        mlp = runtime("mlp" + suffix, [axis, hidden])
+        add("fc", [gated, f"w_d{layer}"], mlp, (0, 0, 0, 0))
+        out = runtime("h" + suffix, [axis, hidden])
+        add("add", [residual, mlp], out, (0, 0, 0, 0))
+        return out
 
-        down_weight = constant("w_d" + tag, source.dims(prefix + "mlp.down_proj.weight"),
-                               source.floats(prefix + "mlp.down_proj.weight"))
-        mlp = runtime("mlp" + tag, [positions, hidden])
-        add("fc", [gated, down_weight], mlp, (0, 0, 0, 0))
-        hidden_state = runtime("h" + tag, [positions, hidden])
-        add("add", [residual, mlp], hidden_state, (0, 0, 0, 0))
-
-    final_normed = runtime("fin", [positions, hidden])
-    add("rms_norm", [hidden_state, "norm_w"], final_normed, (epsilon_bits, 0, 0, 0))
-    # The last node's output is the blob's result, so the logits are the leaf: no gathering
-    # `concat` is needed here, unlike the multi-output kvdecode fixture.
-    #
-    # 最后一个节点的输出就是 blob 的结果，所以 logits 直接是叶子：与多输出的 kvdecode 夹具
-    # 不同，这里不需要收拢用的 `concat`。
-    logits = runtime("logits", [positions, vocabulary])
-    add("fc", [final_normed, "lm_head"], logits, (0, 0, 0, 0))
+    if decode_steps == 0:
+        hidden_state = runtime("h_in", [axis_tokens, hidden])
+        add("embedding", ["emb_tok", "tok"], hidden_state, (axis_tokens, 0, 0, 0))
+        for layer in range(layers):
+            hidden_state = block(str(layer), hidden_state, None)
+        final_normed = runtime("fin", [axis_tokens, hidden])
+        add("rms_norm", [hidden_state, "norm_w"], final_normed, (epsilon_bits, 0, 0, 0))
+        # The last node's output is the blob's result, so the logits are the leaf: no gathering
+        # `concat` is needed here, unlike the multi-output kvdecode fixture.
+        #
+        # 最后一个节点的输出就是 blob 的结果，所以 logits 直接是叶子：与多输出的 kvdecode 夹具不同，
+        # 这里不需要收拢用的 `concat`。
+        leaf = runtime("logits", [axis_tokens, vocabulary])
+        add("fc", [final_normed, "lm_head"], leaf, (0, 0, 0, 0))
+        expectation = source.floats("logits")
+        note = ("the whole decoder is constant, tokens included: this blob is a closed object, and "
+                "its single leaf is the [tokens, vocab] logits")
+    else:
+        # One key/value cache per layer, persistent: the operator writes them, and the graph -- not
+        # the caller -- owns them across the steps. A constant cache is refused by both readers,
+        # because flashing a buffer an operator writes is not a thing.
+        #
+        # 每层一份键/值缓存，持久：算子写它们，而跨步持有它们的是**图**而不是调用方。常量缓存被两个
+        # 读取器都拒绝，因为把算子要写的缓冲区烧进 flash 不是一件事。
+        for layer in range(layers):
+            for name in (f"ck{layer}", f"cv{layer}"):
+                specs.append((name, [kv_heads, positions, head_dim], b"", blobfmt.DTYPE_F32, None,
+                              blobfmt.SLOT_FLAG_PERSISTENT))
+        pieces = []
+        for step in range(decode_steps):
+            hidden_state = runtime(f"h{step}", [axis_tokens, hidden])
+            add("embedding", ["emb_tok", f"tok{step}"], hidden_state, (axis_tokens, 0, 0, 0))
+            for layer in range(layers):
+                hidden_state = block(str(layer), hidden_state, step)
+            final_normed = runtime(f"fin{step}", [axis_tokens, hidden])
+            add("rms_norm", [hidden_state, "norm_w"], final_normed, (epsilon_bits, 0, 0, 0))
+            piece = runtime(f"lg{step}", [axis_tokens, vocabulary])
+            add("fc", [final_normed, "lm_head"], piece, (0, 0, 0, 0))
+            pieces.append(piece)
+        # One leaf again, gathered by `concat` along the token axis: the blob reports only its last
+        # node's outputs, so N steps need one node that names all N rows.
+        #
+        # 仍然一个叶子，由 `concat` 沿词轴收拢：blob 只报告最后一个节点的输出，所以 N 步需要一个
+        # 点名全部 N 行的节点。
+        leaf = pieces[0]
+        for index in range(1, len(pieces)):
+            merged = runtime(f"cat{index}", [index + 1, vocabulary])
+            add("concat", [leaf, pieces[index]], merged, (0, 0, 0, 0))
+            leaf = merged
+        expectation = source.floats("logits")[:decode_steps * vocabulary]
+        note = ("one decode step per token, each rotating from its own row of the tables and "
+                "appending to a persistent key/value cache; the leaf is [steps, vocab] and must "
+                "equal the prompt pass's first `steps` rows")
 
     blob = blobfmt.build(specs, nodes, version=blobfmt.VERSION_V5)
-
-    expectation = source.floats("logits")
-    if len(expectation) != positions * vocabulary:
-        raise SystemExit("emit_minimind_blob: the fixture's logits are %d floats, %d expected" %
-                         (len(expectation), positions * vocabulary))
+    if len(expectation) != axis_tokens * vocabulary * (1 if decode_steps == 0 else decode_steps):
+        raise SystemExit("emit_minimind_blob: the expectation is %d floats, %d expected" %
+                         (len(expectation), axis_tokens * vocabulary))
 
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "model.blob").write_bytes(blob)
     (out_dir / "expect.f32").write_bytes(payload(expectation))
     (out_dir / "manifest.json").write_text(json.dumps({
-        "graph": "minimind",
+        "graph": "minimind_decode" if decode_steps else "minimind",
         "blob_version": blobfmt.VERSION_V5,
         "blob_bytes": len(blob),
         "nodes": len(nodes),
         "slots": len(specs),
+        "decode_steps": decode_steps,
         "positions": positions,
         "hidden": hidden,
         "layers": layers,
@@ -358,8 +428,7 @@ def build(out_dir: pathlib.Path):
         "intermediate": intermediate,
         "vocab": vocabulary,
         "model_minimind_sha256_16": source.settings.get("model_minimind_sha256_16", ""),
-        "note": ("the whole decoder is constant, tokens included: this blob is a closed object, "
-                 "and its single leaf is the [tokens, vocab] logits"),
+        "note": note,
     }, indent=2) + "\n")
     return blob, expectation, nodes, specs
 
@@ -402,7 +471,49 @@ def selftest():
         assert rank3, "no rank-3 slot: the head-dimension spelling was not used"
 
         arena = blobfmt.plan_arena(*_counts(blob))
-        return blob, expectation, node_count, slot_count, arena
+
+        # And the other shape, from the same builder: three decode steps over a persistent cache.
+        # Asserted separately because the two graphs fail differently -- a prompt pass with the
+        # wrong attention node still produces six rows, while a decode blob with the wrong cache
+        # wiring produces three rows that simply disagree with the prompt pass's.
+        #
+        # 以及同一个构造器给出的另一种形状：三步解码走一份持久缓存。单独断言，因为两张图的失败
+        # 方式不同——整段用错了注意力节点照样产出六行，而缓存接错的解码 blob 照样产出三行、只是
+        # 与整段对不上。
+        decode_blob, decode_expectation, decode_nodes, decode_specs = build(
+            pathlib.Path(scratch) / "decode", decode_steps=3)
+        version, node_count_decode, slot_count_decode, decode_slots = blobfmt.walk_slots(decode_blob)
+        assert version == blobfmt.VERSION_V5, f"decode version {version}"
+        assert node_count_decode == len(decode_nodes) and slot_count_decode == len(decode_specs)
+        # Three steps of one embedding plus two blocks plus a final norm and a head, then two
+        # `concat`s that gather the three rows into the single leaf.
+        #
+        # 三步、每步一个嵌入加两个块加一次最终归一化与一次输出投影，然后是两次把三行收进唯一叶子的
+        # `concat`。
+        per_step = 1 + (22 * layers) + 2
+        assert node_count_decode == (per_step * 3) + 2, f"{node_count_decode} decode nodes"
+        decoded_decode = blobfmt.nodes(decode_blob)
+        cache_nodes = [node for node in decoded_decode if node[0] == blobfmt.OP["attention_cache"]]
+        assert len(cache_nodes) == 3 * layers, f"{len(cache_nodes)} cache nodes"
+        # The position travels in the record, and it must equal the step: a blob that carried the
+        # prompt pass's `position` for every step would attend over a prefix it has not filled.
+        #
+        # 位置在记录里旅行，而且必须等于步号：给每步都带上整段那个 `position` 的 blob，会在自己还
+        # 没填满的前缀上做注意力。
+        assert sorted({node[4][1] for node in cache_nodes}) == list(range(3)), "cache positions"
+        by_name_decode = {entry["name"]: entry for entry in decode_slots}
+        for layer in range(layers):
+            for name in (f"ck{layer}", f"cv{layer}"):
+                entry = by_name_decode[name]
+                assert entry["byte_len"] == 0, f"{name} carries a payload"
+                assert entry["quant"]["flags"] & blobfmt.SLOT_FLAG_PERSISTENT, f"{name} not persistent"
+        # Three rows of logits, and the caller gets three int32 slots -- one per step.
+        #
+        # 三行 logits，而调用方拿到三个 int32 槽——每步一个。
+        assert len(decode_expectation) == 3 * source.integer("vocab_size"), "decode expectation"
+        assert len([e for e in decode_slots if e["dtype"] == blobfmt.DTYPE_I32]) == 3, "step tokens"
+        decode_arena = blobfmt.plan_arena(*_counts(decode_blob))
+        return blob, expectation, node_count, slot_count, arena, decode_arena, node_count_decode
 
 
 def _counts(blob: bytes):
@@ -437,17 +548,24 @@ def _counts(blob: bytes):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--out", default=str(FIXTURE))
+    parser.add_argument("--out", default=None,
+                        help="where to write; defaults to the prompt-pass fixture, or to the decode "
+                             "fixture when --decode-steps is used")
+    parser.add_argument("--decode-steps", type=int, default=0,
+                        help="emit that many decode steps over a persistent cache instead of the "
+                             "prompt pass")
     parser.add_argument("--selftest", action="store_true")
     arguments = parser.parse_args()
     if arguments.selftest:
-        blob, expectation, node_count, slot_count, arena = selftest()
+        blob, expectation, node_count, slot_count, arena, decode_arena, decode_nodes = selftest()
         print("minimind selftest: %d B, %d nodes, %d slots, arena %d floats, expectation %d floats"
               % (len(blob), node_count, slot_count, arena, len(expectation)))
+        print("minimind decode selftest: %d nodes, arena %d floats" % (decode_nodes, decode_arena))
         return 0
-    blob, expectation, nodes, specs = build(pathlib.Path(arguments.out))
+    out = arguments.out or str(DECODE_FIXTURE if arguments.decode_steps else FIXTURE)
+    blob, expectation, nodes, specs = build(pathlib.Path(out), decode_steps=arguments.decode_steps)
     print("wrote %s (%d B, %d nodes, %d slots, %d floats of expectation)" %
-          (arguments.out, len(blob), len(nodes), len(specs), len(expectation)))
+          (out, len(blob), len(nodes), len(specs), len(expectation)))
     return 0
 
 

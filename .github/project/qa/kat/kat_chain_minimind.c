@@ -6,6 +6,8 @@
 
 #include "blob_graph.h"
 #include "generated/kat_minimind_blob.h"
+#include "generated/kat_minimind_decode_blob.h"
+#include "generated/kat_minimind_decode_expect.h"
 #include "generated/kat_minimind_expect.h"
 #include "kat_chain_minimind.h"
 // Conan::ImportEnd
@@ -52,6 +54,13 @@
  * `expf` 是 libm 调用，所以目标端对齐的是那条书面规则、而不是宿主的最后一位：newlib 与 glibc 的舍入
  * 不同，memcmp 会为一个与本库无关的理由变红。 */
 #define MINIMIND_TOLERANCE 1e-5F
+/* The prompt pass's leaf is the first `KAT_MINIMIND_BLOB_OUT_FLOATS` numbers of the result and the
+ * decode blob's leaf the rest; the split is a constant of the format rather than a run-time `if`.
+ *
+ * 整段的叶子是结果的前 `KAT_MINIMIND_BLOB_OUT_FLOATS` 个数，解码 blob 的叶子是其余部分；这条分界
+ * 是格式的常量而不是运行期的 `if`。 */
+#define MINIMIND_PROMPT_FLOATS ((uint32_t)KAT_MINIMIND_BLOB_OUT_FLOATS)
+#define MINIMIND_DECODE_FLOATS ((uint32_t)KAT_MINIMIND_DECODE_BLOB_OUT_FLOATS)
 /* The arena the emitter derived **from the blob** is a floor, not a suggestion: the executor is
  * handed the larger of the two and the compiler refuses a chain whose budget is short. Baking the
  * derived number as an assertion is what turns "the plan says 2,688 floats" into something a red
@@ -62,15 +71,27 @@
  * 东西。 */
 typedef char minimind_arena_covers_the_plan[(MINIMIND_ARENA_FLOATS >= KAT_MINIMIND_BLOB_ARENA) ? 1 : -1];
 typedef char minimind_leaf_is_the_expectation[(KAT_MINIMIND_BLOB_OUT_FLOATS == 384u) ? 1 : -1];
+typedef char minimind_decode_leaf_is_the_expectation[(KAT_MINIMIND_DECODE_BLOB_OUT_FLOATS == 192u) ? 1 : -1];
+typedef char minimind_arena_covers_the_decode_plan[(MINIMIND_ARENA_FLOATS >= KAT_MINIMIND_DECODE_BLOB_ARENA) ? 1 : -1];
 
 int kat_minimind_run(kat_minimind_result *result) {
+    /* **One** arena, reused: the prompt pass and the decode steps run one after the other, exactly as
+     * a decoder's prefill and decode do, so they need the same buffer rather than two. That is not a
+     * saving invented for small parts -- two arenas cost 22 KB of a 32 KB Cortex-M23 and the build
+     * said so (`region RAM overflowed by 27272 bytes`); one costs the larger plan.
+     *
+     * **一块** arena，复用：整段与解码是先后跑的，正如解码器的 prefill 与 decode 那样，所以它们需要
+     * 的是同一块缓冲区而不是两块。这不是为小板子发明出来的节省——两块 arena 在 32 KB 的 Cortex-M23
+     * 上要 22 KB，构建当场就说了（`region RAM overflowed by 27272 bytes`）；一块只要较大的那份计划。 */
     static float arena[MINIMIND_ARENA_FLOATS];
     static uint8_t workspace_bytes[MINIMIND_WORKSPACE_BYTES];
     infr_workspace workspace;
     infr_status status;
     kat_blob_view view;
+    kat_blob_view decode_view;
     int blob_status;
     uint32_t i;
+    uint32_t difference_index;
 
     if (result == NULL) {
         return KAT_BLOB_ERR_INPUT;
@@ -92,10 +113,28 @@ int kat_minimind_run(kat_minimind_result *result) {
     if (infr_workspace_used(&workspace) != 0U) {
         return KAT_BLOB_ERR_ARENA;
     }
-    if (view.out_count == 0U || view.out_lens[0] != (uint32_t)(sizeof result->out / sizeof(float))) {
+    if (view.out_count == 0U || view.out_lens[0] != MINIMIND_PROMPT_FLOATS) {
         return KAT_BLOB_ERR_SHAPE;
     }
-    memcpy(result->out, view.outs[0], sizeof result->out);
+    memcpy(result->out, view.outs[0], MINIMIND_PROMPT_FLOATS * sizeof(float));
+    /* The second shape, in the same call: three decode steps over a persistent cache, each rotating
+     * from its own row of the tables. Its leaf is the prompt pass's first three rows -- the same
+     * statement `kvdecode` makes about one attention op, made here about two whole blocks.
+     *
+     * 同一个调用里的第二种形状：三步解码走一份持久缓存，各自从表的那一行开始旋转。它的叶子就是整段
+     * 的前三行——`kvdecode` 关于一个注意力算子下的断言，在这里落成关于两个完整块的断言。 */
+    blob_status = kat_blob_run_multi(kat_minimind_decode_blob, KAT_MINIMIND_DECODE_BLOB_LEN, NULL, 0U, NULL, arena,
+                                     MINIMIND_ARENA_FLOATS, &workspace, &decode_view);
+    if (blob_status != KAT_BLOB_OK) {
+        return blob_status;
+    }
+    if (infr_workspace_used(&workspace) != 0U) {
+        return KAT_BLOB_ERR_ARENA;
+    }
+    if (decode_view.out_count == 0U || decode_view.out_lens[0] != MINIMIND_DECODE_FLOATS) {
+        return KAT_BLOB_ERR_SHAPE;
+    }
+    memcpy(result->out + MINIMIND_PROMPT_FLOATS, decode_view.outs[0], MINIMIND_DECODE_FLOATS * sizeof(float));
     result->compared = (unsigned)(sizeof result->out / sizeof(float));
     result->elements = result->compared;
     result->mismatched = ~0u;
@@ -106,8 +145,15 @@ int kat_minimind_run(kat_minimind_result *result) {
      * 书面规则：三百八十四个数与模型自己的 logits 在 `1e-5` 内一致；第一处不一致胜出，于是退出码
      * 能点名一个下标。 */
     for (i = 0U; i < result->compared; ++i) {
-        const float *expected = (const float *)(const void *)kat_minimind_expect_bytes;
-        float difference = result->out[i] - expected[i];
+        const float *expected;
+        if (i < MINIMIND_PROMPT_FLOATS) {
+            expected = (const float *)(const void *)kat_minimind_expect_bytes;
+            difference_index = i;
+        } else {
+            expected = ((const float *)(const void *)kat_minimind_decode_expect_bytes);
+            difference_index = i - MINIMIND_PROMPT_FLOATS;
+        }
+        float difference = result->out[i] - expected[difference_index];
         if (difference < 0.0F) {
             difference = -difference;
         }

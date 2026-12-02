@@ -4,6 +4,7 @@
   "blob_bytes": 101356,
   "nodes": 47,
   "slots": 76,
+  "decode_steps": 0,
   "positions": 6,
   "hidden": 32,
   "layers": 2,

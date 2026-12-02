@@ -19,7 +19,7 @@
     "k0",
     "k1"
   ],
-  "chains_why": "k2 does not link here: `.bss` overflows the 32K RAM by 30,924 bytes (measured with this board's linker script). That is the point of having a 32K board in the set -- on the generic mps2-an385 (4M) the same chain links and runs, so 'it runs on Cortex-M3' was never a statement about a purchasable M3 part. Declaring it keeps the ceiling a number instead of a surprise.",
+  "chains_why": "k2 does not link here: `.bss` overflows the 32K RAM by 30,924 bytes (measured with this board's linker script). That is the point of having a 32K board in the set -- on the generic mps2-an385 (4M) the same chain links and runs, so 'it runs on Cortex-M3' was never a statement about a purchasable M3 part. Declaring it keeps the ceiling a number instead of a surprise. minimind needs 2,688 floats of arena (10.7 KB) for the prompt pass and one token's worth of decode state on top of the driver's own footprint: measured `region RAM overflowed by 16008 bytes` in this board's 32K map, with one arena shared between the two graphs. It is the arena, not the weights -- the blobs live in flash.",
   "ld": {
     "flash": {
       "origin": "0x00200000",
