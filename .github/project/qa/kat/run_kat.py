@@ -82,7 +82,7 @@ KERNEL_SOURCES = [
 # linked by the C++ driver even though every source file it *writes* is C.
 CPP_SOURCES = sorted((ROOT / "src/runtime").glob("*.cpp"))
 CHAINS_NEEDING_CPP = {"k2", "k2m", "k2i8", "helloi8", "lstmreal", "transconv", "svdf", "kvdecode",
-                     "k4", "k5", "k6", "k7", "k8"}
+                     "minimind", "k4", "k5", "k6", "k7", "k8"}
 CHAIN_SOURCES = {
     "k0": [HERE / "kat_chain.c"],
     "k1": [HERE / "kat_chain_k1.c"],
@@ -106,6 +106,7 @@ CHAIN_SOURCES = {
     "transconv": [HERE / "kat_chain_transconv.c", HERE / "blob_graph.c"],
     "svdf": [HERE / "kat_chain_svdf.c", HERE / "blob_graph.c"],
     "kvdecode": [HERE / "kat_chain_kvdecode.c", HERE / "blob_graph.c"],
+    "minimind": [HERE / "kat_chain_minimind.c", HERE / "blob_graph.c"],
     "k3": [HERE / "kat_chain_k3.c"],
     # The first chain whose operator is *composed*: the blob drives `infr_slice_f32`, so the target
     # also proves the run-coalescing survives a hand-built node table. Small enough to travel as C
@@ -154,6 +155,13 @@ CHAIN_FLAGS = {
     "transconv": ["-DKAT_CHAIN_TRANSCONV", "-DKAT_BLOB_WITH_TRANSPOSE_CONV"],
     "svdf": ["-DKAT_CHAIN_SVDF", "-DKAT_BLOB_WITH_SVDF"],
     "kvdecode": ["-DKAT_CHAIN_KVDECODE", "-DKAT_BLOB_WITH_ATTENTION"],
+    # A decoder needs three words a convolutional model never did, so this chain is the one that
+    # compiles them in -- and the only one whose blob carries both a rank-3 slot and an int32 one.
+    #
+    # 解码器需要三个卷积模型从不需要的词，所以这条链正是把它们编进来的那一条——也是唯一一条
+    # blob 里既有 rank-3 槽、又有 int32 槽的链。
+    "minimind": ["-DKAT_CHAIN_MINIMIND", "-DKAT_BLOB_WITH_MINIMIND",
+                 "-DKAT_BLOB_WITH_ATTENTION"],
     "k3": ["-DKAT_CHAIN_K3"],
     "k4": ["-DKAT_CHAIN_K4"],
     "k5": ["-DKAT_CHAIN_K5"],
@@ -177,6 +185,7 @@ CHAIN_IDS = {
     "transconv": "transconv",
     "svdf": "svdf",
     "kvdecode": "kvdecode",
+    "minimind": "minimind",
     "k3": "k3_tier_parity",
     "k4": "k4_slice",
     "k5": "k5_composed",
@@ -292,7 +301,7 @@ def sources(chain, tier=None):
         extra = sorted((ROOT / f"src/kernel/{tier}").glob("*.c"))
         if not extra:
             raise SystemExit(f"run_kat: no sources under src/kernel/{tier}/")
-    elif chain in ("k2m", "lstmreal"):
+    elif chain in ("k2m", "lstmreal", "minimind"):
         # The blob as a linker-visible object rather than as a C array: 1.4 MB for MobileNet, and
         # 39 KB for the translated LSTM, which is past the point where spelling bytes as text buys
         # anything. Generated next to the header by the chain's own emitter, and listed here so
@@ -301,7 +310,8 @@ def sources(chain, tier=None):
         # blob 以链接可见对象而不是 C 数组的形式进来：MobileNet 是 1.4 MB，译出来的 LSTM 是 39 KB，
         # 都已经过了"把字节拼成文本还有任何好处"的那条线。由该链自己的发射器生成在头文件旁边，并在
         # 这里登记，于是这条链的每一次构建——宿主与目标——链接的是同一份字节。
-        extra = [GENERATED / f"kat_{'k2m' if chain == 'k2m' else 'lstmreal'}_blob.S"]
+        segment = {"k2m": "k2m", "lstmreal": "lstmreal", "minimind": "minimind"}[chain]
+        extra = [GENERATED / f"kat_{segment}_blob.S"]
     if chain in CHAINS_NEEDING_CPP:
         # The composed operators call `infr_kernel_init` on every entry, and that function
         # names all five register functions, so an image that links only the scalar bodies
@@ -675,6 +685,8 @@ def emit_fixture_headers(chain):
         emit_svdf_headers()
     elif chain == "kvdecode":
         emit_kvdecode_headers()
+    elif chain == "minimind":
+        emit_minimind_headers()
     elif chain == "k4":
         emit_k4_headers()
     elif chain == "k5":
@@ -793,6 +805,37 @@ def emit_lstmreal_headers():
 
     raw_header(fixture / "input.bin", "kat_lstmreal_input_bytes", GENERATED / "kat_lstmreal_input.h")
     raw_header(fixture / "expect.bin", "kat_lstmreal_expect_bytes", GENERATED / "kat_lstmreal_expect.h")
+
+
+def emit_minimind_headers():
+    """The whole decoder's blob as an `.incbin` segment, and its logits as an array.
+
+    The blob is 101,356 bytes, past the point where spelling bytes as text buys anything -- the same
+    line the MobileNet and translated-LSTM chains are on. The expectation is 1,536 bytes and stays a
+    plain array.
+
+    Nothing is emitted for an input: the whole decoder is constant, tokens included, so the chain
+    passes no buffers and the executor's "zero inputs" path is the one that gets exercised.
+
+    blob 有 101,356 字节，已经过了"把字节拼成文本还有任何好处"那条线——MobileNet 与译出的 LSTM 两条链
+    也在同一侧。期望值 1,536 字节，仍留作普通数组。
+
+    没有输入需要发射：整个解码器都是常量、词也是，所以链不给任何缓冲区，被走到的是执行器的"零输入"路径。
+    """
+    fixture = ROOT / "test_package/resources/kat/minimind_blob"
+    run([sys.executable, PREP / "emit_blob_image.py", "--segment", "--name", "kat_minimind_blob",
+         fixture / "model.blob", GENERATED / "kat_minimind_blob.h"])
+
+    def raw_header(source, name, out):
+        data = pathlib.Path(source).read_bytes()
+        body = ",".join(str(byte) for byte in data)
+        pathlib.Path(out).write_text(
+            f"/* Generated by run_kat.py from {pathlib.Path(source).name}; do not edit. */\n"
+            "#pragma once\n"
+            f"static const unsigned char {name}[] = {{{body}}};\n"
+            f"#define {name.upper()}_LEN {len(data)}u\n")
+
+    raw_header(fixture / "expect.f32", "kat_minimind_expect_bytes", GENERATED / "kat_minimind_expect.h")
 
 
 def emit_transconv_headers():
@@ -1220,7 +1263,7 @@ def run_k3(boards, cc, use_variants=True):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--chain", choices=["k0", "k1", "k2", "k2m", "k2i8", "helloi8", "lstmreal",
-                                       "transconv", "svdf", "kvdecode", "k3", "k4", "k5", "k6",
+                                       "transconv", "svdf", "kvdecode", "minimind", "k3", "k4", "k5", "k6",
                                        "k7", "k8", "both", "all"],
                     default="both")
     ap.add_argument("--cc", default=os.environ.get("CC", "cc"))
@@ -1243,6 +1286,7 @@ def main():
     # 历史别名。
     chains = {"both": ["k0", "k1"],
               "all": ["k0", "k1", "k2", "k2i8", "helloi8", "lstmreal", "transconv", "svdf", "kvdecode",
+            "minimind",
                       "k2m", "k3", "k4", "k5", "k6", "k7", "k8"]}.get(args.chain, [args.chain])
     # Two tracks, and only one of them is the default. The vendor-board profiles
     # (`backend: renode`) need a Renode install, which the QEMU sweep must not

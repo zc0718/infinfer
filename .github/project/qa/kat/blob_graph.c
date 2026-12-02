@@ -89,6 +89,13 @@
  * 每个槽头的字节数：id、dtype、rank、四个维度、字节数、量化类型、scale、零点与 scale 个数。放在
  * 这里是因为 fp32 读取器和 int8 读取器都要跨过它。 */
 #define KAT_BLOB_SLOT_HEADER 60U
+/* The two slot dtypes the fp32 executor can address. The numbers are the format's, not an
+ * enum's: `blobfmt.DTYPE_F32` and `blobfmt.DTYPE_I32`.
+ *
+ * fp32 执行器能寻址的两种槽类型。数字是格式的，不是某个枚举的：`blobfmt.DTYPE_F32` 与
+ * `blobfmt.DTYPE_I32`。 */
+#define KAT_BLOB_DTYPE_F32 1U
+#define KAT_BLOB_DTYPE_I32 3U
 /* The LSTM arm is compiled in only when the chain asks for it. Not a size guess: with the arm
  * present the k2 MobileNet image overflows AN505's 32 KiB sram0 window by 524 bytes, and 32 KiB is
  * what the board has, not a number to raise. A build without the macro reports `KAT_BLOB_ERR_OP`
@@ -300,8 +307,8 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
         return KAT_BLOB_ERR_HEADER;
     }
     version = rd_u32(bytes + 8);
-    if ((version != KAT_BLOB_VERSION_V2 && version != KAT_BLOB_VERSION_V3 &&
-         version != KAT_BLOB_VERSION_V4 && version != KAT_BLOB_VERSION_V5) ||
+    if ((version != KAT_BLOB_VERSION_V2 && version != KAT_BLOB_VERSION_V3 && version != KAT_BLOB_VERSION_V4 &&
+         version != KAT_BLOB_VERSION_V5) ||
         rd_u32(bytes + 20) != 0U) {
         return KAT_BLOB_ERR_VERSION;
     }
@@ -310,9 +317,8 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
     if (node_count > KAT_BLOB_MAX_NODES || slot_count > KAT_BLOB_MAX_SLOTS) {
         return KAT_BLOB_ERR_TABLE;
     }
-    node_stride = version == KAT_BLOB_VERSION_V5
-                      ? KAT_BLOB_NODE_V5
-                      : (version == KAT_BLOB_VERSION_V4 ? KAT_BLOB_NODE_V4 : KAT_BLOB_NODE);
+    node_stride = version == KAT_BLOB_VERSION_V5 ? KAT_BLOB_NODE_V5
+                                                 : (version == KAT_BLOB_VERSION_V4 ? KAT_BLOB_NODE_V4 : KAT_BLOB_NODE);
     slot_stride = version == KAT_BLOB_VERSION_V2 ? KAT_BLOB_SLOT_V2 : KAT_BLOB_SLOT_V3;
     offset = KAT_BLOB_HEADER + (node_count * node_stride);
     if (offset > byte_len) {
@@ -400,7 +406,16 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
          *
          * v2 的头没有标志字节；v3 及以后把它放在量化种类之后。 */
         slots[i].flags = version == KAT_BLOB_VERSION_V2 ? 0U : (uint32_t)p[45];
-        if (rd_u32(p + 16) != 1U || slots[i].rank > 4U || (slot_stride == KAT_BLOB_SLOT_V3 && (uint32_t)p[44] != 0U)) {
+        /* Two four-byte types are readable here: fp32, and int32 for the **index list** an
+         * embedding consumes. Every size computation below is in four-byte units either way, and
+         * the operand that must be an index list is checked at its node rather than here -- a
+         * reader that refused the slot outright could not run a decoder at all.
+         *
+         * 这里可读两种四字节类型：fp32，以及嵌入消费的 **int32 下标表**。下面每个尺寸计算都是四
+         * 字节为单位，而"这个操作数必须是下标表"在它的节点上检查而不是这里——一个直接拒绝该槽的
+         * 读取器根本跑不了解码器。 */
+        if ((rd_u32(p + 16) != KAT_BLOB_DTYPE_F32 && rd_u32(p + 16) != KAT_BLOB_DTYPE_I32) || slots[i].rank > 4U ||
+            (slot_stride == KAT_BLOB_SLOT_V3 && (uint32_t)p[44] != 0U)) {
             return KAT_BLOB_ERR_SLOT;
         }
         offset += slot_stride;
@@ -709,8 +724,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
              * 一个节点处理**多行**：解码器的投影是 `[tokens, in]`，逐行写法要为每个词、每个投影各备
              * 一个节点和一个槽。`rows` 由调用方声明的操作数推出，`rows == 1` 就是这一行之前每个 blob
              * 都在用的单向量情形。 */
-            if (w_slot->rank != 2U || w_slot->dims[1] == 0U ||
-                slot_floats(&slots[in_idx]) % w_slot->dims[1] != 0U ||
+            if (w_slot->rank != 2U || w_slot->dims[1] == 0U || slot_floats(&slots[in_idx]) % w_slot->dims[1] != 0U ||
                 (slot_floats(&slots[in_idx]) / w_slot->dims[1]) * w_slot->dims[0] != slot_floats(out_slot)) {
                 return KAT_BLOB_ERR_SHAPE;
             }
@@ -1087,8 +1101,8 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             svdf_params.num_filters = node->p[0];
             svdf_params.num_units = node->p[1];
             svdf_params.memory_size = node->p[2];
-            status = infr_svdf_f32(&svdf_in, &svdf_feature, &svdf_time, svdf_bias_ptr, &svdf_state,
-                                   &svdf_params, &svdf_out, workspace);
+            status = infr_svdf_f32(&svdf_in, &svdf_feature, &svdf_time, svdf_bias_ptr, &svdf_state, &svdf_params,
+                                   &svdf_out, workspace);
 #endif /* KAT_BLOB_WITH_SVDF */
 #if defined(KAT_BLOB_WITH_ATTENTION)
         } else if (node->op == KAT_BLOB_OP_ATTENTION) {
@@ -1118,8 +1132,8 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             attention_scale.u = node->p[1];
             attention_params.scale = attention_scale.f;
             attention_params.causal = (uint8_t)node->p[2];
-            status = infr_attention_f32(&attention_q, &attention_k, &attention_v, &attention_params,
-                                        &attention_out, workspace);
+            status = infr_attention_f32(&attention_q, &attention_k, &attention_v, &attention_params, &attention_out,
+                                        workspace);
         } else if (node->op == KAT_BLOB_OP_ATTENTION_CACHE) {
             /* The caches are written operands, so a constant one would be a write into the blob's own
              * bytes; the executor refuses it here for the same reason the host reader does.
@@ -1155,8 +1169,8 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             cache_params.position = node->p[1];
             cache_scale.u = node->p[2];
             cache_params.scale = cache_scale.f;
-            status = infr_attention_cache_f32(&cache_q, &cache_k, &cache_v, &cache_key, &cache_value,
-                                              &cache_params, &cache_out, workspace);
+            status = infr_attention_cache_f32(&cache_q, &cache_k, &cache_v, &cache_key, &cache_value, &cache_params,
+                                              &cache_out, workspace);
 #endif /* KAT_BLOB_WITH_ATTENTION */
 #if defined(KAT_BLOB_WITH_MINIMIND)
         } else if (node->op == KAT_BLOB_OP_EMBEDDING) {
@@ -1185,8 +1199,8 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                 return KAT_BLOB_ERR_SLOT;
             }
             emb_params.tokens = node->p[0];
-            status = infr_embedding_f32(
-                &emb_table, (const int32_t *) (bytes + slots[node->refs[1]].offset), &emb_params, &emb_out);
+            status = infr_embedding_f32(&emb_table, (const int32_t *)(bytes + slots[node->refs[1]].offset), &emb_params,
+                                        &emb_out);
         } else if (node->op == KAT_BLOB_OP_RMS_NORM) {
             infr_rms_norm_params rms_params;
             infr_tensor rms_x;
@@ -1264,8 +1278,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             tconv_params.pad_right = node->p[3] & 0xFFFFU;
             tconv_params.in_channels = tconv_in.shape.dims[3];
             tconv_params.out_channels = tconv_w.shape.dims[0];
-            status = infr_conv_transpose_f32(&tconv_in, &tconv_w, tconv_bias, &tconv_params, &tconv_out,
-                                             workspace);
+            status = infr_conv_transpose_f32(&tconv_in, &tconv_w, tconv_bias, &tconv_params, &tconv_out, workspace);
 #endif /* KAT_BLOB_WITH_TRANSPOSE_CONV */
 #if defined(KAT_BLOB_WITH_LSTM_FUSED)
         } else if (node->op == KAT_BLOB_OP_LSTM_FUSED) {
@@ -1324,8 +1337,8 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             fused_params.timesteps = node->p[0];
             fused_params.input_size = node->p[1];
             fused_params.hidden_size = node->p[2];
-            status = infr_lstm_fused_f32(&fused_operands[0], &fused_operands[13], &fused_operands[14],
-                                         &fused_weights, &fused_params, &fused_out, workspace);
+            status = infr_lstm_fused_f32(&fused_operands[0], &fused_operands[13], &fused_operands[14], &fused_weights,
+                                         &fused_params, &fused_out, workspace);
 #endif /* KAT_BLOB_WITH_LSTM_FUSED */
         } else {
             return KAT_BLOB_ERR_OP;
@@ -1702,7 +1715,8 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
                 cell.kind = INFR_QUANT_PER_TENSOR;
                 cell.scale = out_slot->scale;
                 cell.zero_point = out_slot->zero_point;
-                infr_quant_set_requant(&cell, ((double)in_slot->scale * (double)weight_scale) / (double)out_slot->scale);
+                infr_quant_set_requant(&cell,
+                                       ((double)in_slot->scale * (double)weight_scale) / (double)out_slot->scale);
                 requant_inputs[0] = (const void *)&accumulator;
                 requant_inputs[1] = (const void *)&channel_bias;
                 requant_outputs[0] = (void *)((int8_t *)out_data + oc);

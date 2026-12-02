@@ -604,9 +604,19 @@ def layout(data: bytes):
     for op, _act, inputs, outputs, _params in nodes(data):
         ops.append(op)
         node_refs.append((inputs, outputs))
+    # A four-byte element is one float as far as an arena lane is concerned, so an int32 slot --
+    # the embedding index list -- is counted exactly like an fp32 one. Refusing it was right while
+    # "every slot is fp32" was true, and it stopped being true when a decoder's index channel
+    # arrived; an int8 slot still has to ask `layout_bytes`, because there its element width is
+    # genuinely a different unit.
+    #
+    # 四字节的元素在 arena 通道的意义上就是一个 float，所以 int32 槽——嵌入的下标表——与 fp32 槽
+    # 一样计数。拒绝它在"每个槽都是 fp32"成立时是对的，而解码器带来下标通道之后那句话不再成立；
+    # int8 槽仍然必须去问 `layout_bytes`，因为那里的元素宽度确实是另一个单位。
     for entry in slots:
-        if entry["dtype"] != DTYPE_F32:
-            raise SystemExit(f"blobfmt: slot {entry['name']} is not fp32")
+        if entry["dtype"] not in (DTYPE_F32, DTYPE_I32):
+            raise SystemExit(f"blobfmt: slot {entry['name']} is {entry['dtype']}, neither fp32 nor "
+                             "int32; a blob with mismatched element widths has to be sized in bytes")
     slot_counts = [None if entry["byte_len"] else entry["count"] for entry in slots]
     return slot_counts, node_refs, ops
 

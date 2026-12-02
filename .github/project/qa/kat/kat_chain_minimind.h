@@ -1,0 +1,89 @@
+// Conan::ImportStart
+#pragma once
+// Conan::ImportEnd
+
+/*!
+ * @brief [en] `minimind` chain: a whole decoder -- embedding, two transformer blocks, RMSNorm, RoPE,
+ *            attention and the head projection -- decoded out of one blob, on the target.
+ * @brief [zh] `minimind` 链：一整个解码器——嵌入、两个 transformer 块、RMSNorm、RoPE、注意力与
+ *            输出投影——从一张 blob 里解出来，在目标端跑通。
+ * @note [en] What the target adds that the host cannot. The host test runs the same blob through the
+ *            C++ reader; this runs it through the **C executor**, which is a second implementation of
+ *            the same format, and it runs it on a machine with no libm it did not bring, no 64-bit
+ *            `double` fast path and 32 KiB of SRAM window. Three things can only fail here: the arena
+ *            plan (the C side derives it independently and the driver asserts the two agree), the
+ *            per-op switch gating (`KAT_BLOB_WITH_MINIMIND`), and the int32 index channel on a target
+ *            whose `int` is 32 bits and whose `float` alignment is not the host's.
+ * @note [zh] 目标端能加什么、宿主加不了什么。宿主用例让同一张 blob 走 C++ 读取器；这里让它走 **C
+ *            执行器**——同一套格式的第二份实现——而且跑在一台没有自带 libm、没有 64 位 `double`
+ *            快路径、只有 32 KiB SRAM 窗口的机器上。有三件事只可能在这里失败：arena 计划（C 侧独立
+ *            算一遍，驱动断言两边一致）、逐算子开关门控（`KAT_BLOB_WITH_MINIMIND`）、以及 int32 下标
+ *            通道——目标端的 `int` 是 32 位、`float` 的对齐也不是宿主那样。
+ * @note [en] The comparison is `1e-5`, not the host's `1e-6`, and the reason is written down rather
+ *            than assumed: `silu` and `attention` both call `expf`, newlib and glibc round it
+ *            differently in the last place, and a difference in one lane of a 384-way comparison does
+ *            not mean the graph is wrong. What the target *can* claim exactly is that it ran the same
+ *            47 nodes in the same order and produced 384 numbers that all agree within the written
+ *            rule.
+ * @note [zh] 比较用 `1e-5` 而不是宿主的 `1e-6`，理由写在这里而不是靠默认：`silu` 与 `attention` 都调
+ *            `expf`，newlib 与 glibc 在最后一位上舍入不同，而几百个数里有一个不同并不说明图错了。目标
+ *            端**能**精确主张的是：它按同样的顺序跑了同样的 47 个节点，产出的 384 个数全部落在书面规则
+ *            之内。
+ * @since 0.1.0
+ */
+
+/**
+ * @brief [en] What the chain produces: the decoder's logits, six tokens by sixty-four words.
+ * @brief [zh] 链产出的东西：解码器的 logits，六个词乘六十四个词表项。
+ */
+typedef struct kat_minimind_result {
+    /**
+     * @brief [en] The blob's single leaf: `[tokens, vocab]` logits, row-major.
+     * @brief [zh] blob 唯一的叶子：`[词数, 词表]` 的 logits，行优先。
+     */
+    float out[384];
+    /**
+     * @brief [en] Number of numbers compared; the driver refuses a zero here.
+     * @brief [zh] 比较过的数字个数；驱动拒绝零。
+     */
+    unsigned compared;
+    /**
+     * @brief [en] Number of numbers the graph produced.
+     * @brief [zh] 图产出的数字个数。
+     */
+    unsigned elements;
+    /**
+     * @brief [en] Index of the first disagreeing number, or `~0u` when every one agreed.
+     * @brief [zh] 第一个不一致数字的下标，全部一致时是 `~0u`。
+     */
+    unsigned mismatched;
+    /**
+     * @brief [en] Always zero here: this chain has no matrix-versus-registry question to answer.
+     * @brief [zh] 这里恒为零：本链没有"矩阵与注册表"之争要回答。
+     */
+    unsigned missing;
+} kat_minimind_result;
+
+/**
+ * @brief [en] Run the graph and return the chain's verdict.
+ * @brief [zh] 跑图并返回链的判定。
+ * @param result [en] Receives the logits; also receives them when the verdict is a mismatch.
+ * @param result [zh] 收到 logits；判定为不一致时也照样收到。
+ * @return `KAT_BLOB_OK`, or the first thing that went wrong.
+ * @since 0.1.0
+ */
+int kat_minimind_run(kat_minimind_result *result);
+
+/**
+ * @brief [en] How many bytes `kat_minimind_expect` writes.
+ * @brief [zh] `kat_minimind_expect` 写多少字节。
+ * @since 0.1.0
+ */
+unsigned kat_minimind_expect_len(void);
+
+/**
+ * @brief [en] Copy the result into the driver's buffer.
+ * @brief [zh] 把结果拷进驱动的缓冲区。
+ * @since 0.1.0
+ */
+void kat_minimind_expect(const kat_minimind_result *result, unsigned char *out);

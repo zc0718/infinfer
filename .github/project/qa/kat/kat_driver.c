@@ -30,6 +30,9 @@
 #if defined(KAT_CHAIN_KVDECODE)
 #include "kat_chain_kvdecode.h"
 #endif
+#if defined(KAT_CHAIN_MINIMIND)
+#include "kat_chain_minimind.h"
+#endif
 #if defined(KAT_CHAIN_K3)
 #include "kat_chain_k3.h"
 #endif
@@ -199,6 +202,18 @@ typedef kat_kvdecode_result kat_result;
 #define kat_run kat_kvdecode_run
 #define kat_expect_len kat_kvdecode_expect_len
 #define kat_expect kat_kvdecode_expect
+#elif defined(KAT_CHAIN_MINIMIND)
+/* Self-comparing: the expectation is the model's own logits, and `silu` and `attention` both call
+ * `expf`, so newlib and glibc round differently in the last place. The chain holds itself to the
+ * written `1e-5` rule and the exit code carries its verdict.
+ *
+ * 自比对：期望值是模型自己的 logits，而 `silu` 与 `attention` 都调 `expf`，newlib 与 glibc 在最后
+ * 一位上舍入不同。链自己按书面 `1e-5` 规则判定，退出码携带它的结论。 */
+#define KAT_SELFCOMPARING 1
+typedef kat_minimind_result kat_result;
+#define kat_run kat_minimind_run
+#define kat_expect_len kat_minimind_expect_len
+#define kat_expect kat_minimind_expect
 #elif defined(KAT_CHAIN_TRANSCONV)
 typedef kat_transconv_result kat_result;
 #define kat_run kat_transconv_run
