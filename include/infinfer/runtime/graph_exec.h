@@ -60,25 +60,25 @@ extern "C" {
  * @brief [zh] 执行模式；决定图可以从哪几条腿分配。
  * @since 0.1.0
  */
-typedef enum infr_graph_mode {
-    /**
+typedef enum infr_graph_mode { /* NOLINT(performance-enum-size): C ABI enum in a header that must parse as C99, where a fixed narrower base type cannot be written; the note above `infr_status` in kernel.h has the whole reason. */
+                               /**
      * @brief [en] Forward only; non-parameter slots come from the reusable leg and `backward` is
      *            refused.
      * @brief [zh] 只做前向；非参数槽取自复用腿，`backward` 被拒绝。
      */
-    INFR_GRAPH_EVAL = 0,
-    /**
+                               INFR_GRAPH_EVAL = 0,
+                               /**
      * @brief [en] Forward plus reverse; non-parameter slots come from the retain leg and a second
      *            buffer per slot holds the gradient.
      * @brief [zh] 前向加反向；非参数槽取自保留腿，每个槽另有一块缓冲保存梯度。
      */
-    INFR_GRAPH_GRAD = 1,
-    /**
+                               INFR_GRAPH_GRAD = 1,
+                               /**
      * @brief [en] Same memory model as `INFR_GRAPH_GRAD`; declared for the parameter update that
      *            consumes the gradients, which this version does not perform.
      * @brief [zh] 与 `INFR_GRAPH_GRAD` 同一内存模型；为消费这些梯度的参数更新预留，本版本不做该更新。
      */
-    INFR_GRAPH_STEP = 2
+                               INFR_GRAPH_STEP = 2
 } infr_graph_mode;
 
 /**
