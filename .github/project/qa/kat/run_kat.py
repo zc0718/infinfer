@@ -82,7 +82,7 @@ KERNEL_SOURCES = [
 # linked by the C++ driver even though every source file it *writes* is C.
 CPP_SOURCES = sorted((ROOT / "src/runtime").glob("*.cpp"))
 CHAINS_NEEDING_CPP = {"k2", "k2m", "k2i8", "helloi8", "lstmreal", "transconv", "svdf", "kvdecode",
-                     "minimind", "minimindnano", "minimindnano", "k4", "k5", "k6", "k7", "k8"}
+                     "minimind", "minimindnano", "minimindnano", "k4", "k5", "k6", "k7", "k8", "nms"}
 CHAIN_SOURCES = {
     "k0": [HERE / "kat_chain.c"],
     "k1": [HERE / "kat_chain_k1.c"],
@@ -114,6 +114,12 @@ CHAIN_SOURCES = {
     # 同样两份源码，缩到 32 KB 板装得下的尺寸。用两个链 id 而不是给一个链加开关，因为链 id 正是板型
     # `chains` 名单里写的那个名字——而那份名单就是"这块板量过"的记录。
     "minimindnano": [HERE / "kat_chain_minimind.c", HERE / "blob_graph.c"],
+    # The fixture is 448 B, so it travels as C arrays like `k2i8` and `k4`. What makes this chain
+    # different is not its size but its answer: int32, compared by equality.
+    #
+    # 夹具 448 B，所以像 `k2i8` 与 `k4` 一样以 C 数组旅行。这条链的不同之处不是尺寸而是答案：int32，
+    # 按相等比较。
+    "nms": [HERE / "kat_chain_nms.c", HERE / "blob_graph.c"],
     "k3": [HERE / "kat_chain_k3.c"],
     # The first chain whose operator is *composed*: the blob drives `infr_slice_f32`, so the target
     # also proves the run-coalescing survives a hand-built node table. Small enough to travel as C
@@ -177,6 +183,7 @@ CHAIN_FLAGS = {
     "minimindnano": ["-DKAT_CHAIN_MINIMIND", "-DKAT_CHAIN_MINIMINDNANO", "-DKAT_BLOB_WITH_MINIMIND",
                      "-DKAT_BLOB_WITH_ATTENTION", "-DMINIMIND_PROFILE_NANO",
                      "-DKAT_BLOB_MAX_NODES=96", "-DKAT_BLOB_MAX_SLOTS=112"],
+    "nms": ["-DKAT_CHAIN_NMS", "-DKAT_BLOB_WITH_NMS"],
     "k3": ["-DKAT_CHAIN_K3"],
     "k4": ["-DKAT_CHAIN_K4"],
     "k5": ["-DKAT_CHAIN_K5"],
@@ -202,6 +209,7 @@ CHAIN_IDS = {
     "kvdecode": "kvdecode",
     "minimind": "minimind",
     "minimindnano": "minimind_nano",
+    "nms": "nms",
     "k3": "k3_tier_parity",
     "k4": "k4_slice",
     "k5": "k5_composed",
@@ -745,6 +753,8 @@ def emit_fixture_headers(chain):
         emit_kvdecode_headers()
     elif chain in ("minimind", "minimindnano"):
         emit_minimind_headers(chain)
+    elif chain == "nms":
+        emit_nms_headers()
     elif chain == "k4":
         emit_k4_headers()
     elif chain == "k5":
@@ -937,6 +947,20 @@ def emit_transconv_headers():
 
     raw_header(fixture / "input.f32", "kat_transconv_input_bytes", GENERATED / "kat_transconv_input.h")
     raw_header(fixture / "expect.f32", "kat_transconv_expect_bytes", GENERATED / "kat_transconv_expect.h")
+
+
+def emit_nms_headers():
+    """The NMS fixture's two arrays: the 448 B blob and its int32 expectation.
+
+    The expectation is `emit_nms_blob.py`'s reference -- three indices and a count -- and it is
+    int32, so the chain compares it with `memcmp` and no tolerance appears anywhere.
+
+    NMS 夹具的两个数组：448 B 的 blob 与其 int32 期望值。期望值是 `emit_nms_blob.py` 那份参考——三个
+    下标加一个计数——而且是 int32，所以链用 `memcmp` 比它，全流程不出现任何容差。
+    """
+    fixture = ROOT / "test_package/resources/kat/nms_kat"
+    run([sys.executable, PREP / "emit_blob_image.py", "--name", "kat_nms_blob",
+         fixture / "nms.bin", GENERATED / "kat_nms_blob.h"])
 
 
 def emit_svdf_headers():
@@ -1347,8 +1371,8 @@ def run_k3(boards, cc, use_variants=True):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--chain", choices=["k0", "k1", "k2", "k2m", "k2i8", "helloi8", "lstmreal",
-                                       "transconv", "svdf", "kvdecode", "minimind", "minimindnano", "k3", "k4", "k5", "k6",
-                                       "k7", "k8", "both", "all"],
+                                       "transconv", "svdf", "kvdecode", "minimind", "minimindnano", "nms", "k3",
+                                       "k4", "k5", "k6", "k7", "k8", "both", "all"],
                     default="both")
     ap.add_argument("--cc", default=os.environ.get("CC", "cc"))
     ap.add_argument("--boards", nargs="*", default=None,
@@ -1370,7 +1394,7 @@ def main():
     # 历史别名。
     chains = {"both": ["k0", "k1"],
               "all": ["k0", "k1", "k2", "k2i8", "helloi8", "lstmreal", "transconv", "svdf", "kvdecode",
-            "minimind",
+            "minimind", "minimindnano", "nms",
                       "k2m", "k3", "k4", "k5", "k6", "k7", "k8"]}.get(args.chain, [args.chain])
     # Two tracks, and only one of them is the default. The vendor-board profiles
     # (`backend: renode`) need a Renode install, which the QEMU sweep must not

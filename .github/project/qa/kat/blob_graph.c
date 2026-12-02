@@ -96,6 +96,12 @@
 #define KAT_BLOB_OP_EMBEDDING 22U
 #define KAT_BLOB_OP_RMS_NORM 25U
 #define KAT_BLOB_OP_ROPE 26U
+/* The first operator whose outputs are int32 rather than its inputs. Its answers are indices, so
+ * there is no fp32 view to bind: the two output slots are reached as raw int32.
+ *
+ * 第一个**输出**（而非输入）为 int32 的算子。它的答案是下标，所以没有 fp32 视图可绑：两个输出槽按
+ * int32 直接取。 */
+#define KAT_BLOB_OP_NMS 27U
 /* The slot flag bit the format states; mirrors `blobfmt.SLOT_FLAG_PERSISTENT`. */
 #define KAT_BLOB_SLOT_PERSISTENT 1U
 /* Bytes per slot header: id, dtype, rank, four dims, byte length, quant kind, scale, zero point and
@@ -569,30 +575,39 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                 cursor += need;
             }
             slots[target].arena = placed;
-            /* Release every slot whose last use was this node, keeping the list sorted by
-         * offset so the scan above is first-fit. */
-            for (k = 0U; k < slot_count; ++k) {
-                /* A persistent slot is never released: its contents have to be there when the graph is
-                 * called again. The `kvdecode` fixture found this on the host side -- the caches were
-                 * right at the end of the decode nodes and overwritten by the gathering `concat`s
-                 * afterwards -- and the executor has to obey the same rule or the two decoders disagree
-                 * about what "persistent" means.
-                 *
-                 * 持久槽永不被释放：它的内容必须在图下次被调用时还在。`kvdecode` 夹具在宿主侧发现了
-                 * 这一点——缓存在解码节点结束时是对的，之后被收拢的 `concat` 覆盖——执行器也必须守同
-                 * 一条规则，否则两个解码器对"持久"的理解就不一致。 */
-                if (slots[k].byte_len == 0U && last_use[k] == i && written[k] != 0 &&
-                    (slots[k].flags & KAT_BLOB_SLOT_PERSISTENT) == 0U) {
-                    uint32_t at = free_count;
-                    while (at > 0U && free_off[at - 1U] > slots[k].arena) {
-                        free_off[at] = free_off[at - 1U];
-                        free_len[at] = free_len[at - 1U];
-                        --at;
-                    }
-                    free_off[at] = slots[k].arena;
-                    free_len[at] = slot_floats(&slots[k]);
-                    ++free_count;
+        }
+        /* Release every slot whose last use was this node -- **after** all of its outputs are
+         * placed, not after each one. Releasing inside the output loop lets a node's second output
+         * reuse its first one's block: both die at the same node, so the free list looks like a
+         * perfectly good place for it. It never showed up because every operator here wrote exactly
+         * one slot until NMS, which writes two (`selected` and `count`) -- and the aliasing read as
+         * `selected[0]` returning the count.
+         *
+         * 节点**每个**输出都落位**之后**才释放死槽，而不是每落一个就释放。放在输出循环里，节点的
+         * 第二个输出就会复用第一个的块——两者的活跃区间在同一个节点结束，那块内存在空闲表里看着完全
+         * 可用。它一直没暴露是因为本库里每个算子都只写一个槽，直到 NMS 写两个（`selected` 与
+         * `count`）——而别名读出来是 `selected[0]` 返回了计数。 */
+        for (k = 0U; k < slot_count; ++k) {
+            /* A persistent slot is never released: its contents have to be there when the graph is
+             * called again. The `kvdecode` fixture found this on the host side -- the caches were
+             * right at the end of the decode nodes and overwritten by the gathering `concat`s
+             * afterwards -- and the executor has to obey the same rule or the two decoders disagree
+             * about what "persistent" means.
+             *
+             * 持久槽永不被释放：它的内容必须在图下次被调用时还在。`kvdecode` 夹具在宿主侧发现了
+             * 这一点——缓存在解码节点结束时是对的，之后被收拢的 `concat` 覆盖——执行器也必须守同
+             * 一条规则，否则两个解码器对"持久"的理解就不一致。 */
+            if (slots[k].byte_len == 0U && last_use[k] == i && written[k] != 0 &&
+                (slots[k].flags & KAT_BLOB_SLOT_PERSISTENT) == 0U) {
+                uint32_t at = free_count;
+                while (at > 0U && free_off[at - 1U] > slots[k].arena) {
+                    free_off[at] = free_off[at - 1U];
+                    free_len[at] = free_len[at - 1U];
+                    --at;
                 }
+                free_off[at] = slots[k].arena;
+                free_len[at] = slot_floats(&slots[k]);
+                ++free_count;
             }
         }
     }
@@ -1255,6 +1270,43 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             rope_params.start = node->p[1];
             status = infr_rope_f32(&rope_x, &rope_cos, &rope_sin, &rope_params, &rope_out, workspace);
 #endif /* KAT_BLOB_WITH_MINIMIND */
+#if defined(KAT_BLOB_WITH_NMS)
+        } else if (node->op == KAT_BLOB_OP_NMS) {
+            infr_nms_params nms_params;
+            infr_tensor nms_boxes;
+            infr_tensor nms_scores;
+            union {
+                uint32_t u;
+                float f;
+            } nms_scale;
+            int32_t *nms_selected;
+            uint32_t *nms_count;
+            if (node->in_count != 2U || node->out_count != 2U) {
+                return KAT_BLOB_ERR_TABLE;
+            }
+            /* Both outputs are int32 **runtime** slots. `bind_slot` builds an fp32 view, so it is
+             * not used for them: the slot's arena offset is the address, and the dtype was already
+             * accepted by the layout pass because int32 is four bytes wide like fp32.
+             *
+             * 两个输出都是 int32 的**运行期**槽。`bind_slot` 造的是 fp32 视图，所以不用于它们：
+             * 槽的 arena 偏移就是地址，而布局阶段已经接受了这个 dtype——int32 与 fp32 一样是四字节。
+             */
+            if (slots[node->refs[2]].byte_len != 0U || slots[node->refs[3]].byte_len != 0U) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            if (!bind_slot(bytes, &slots[node->refs[0]], arena, &nms_boxes) ||
+                !bind_slot(bytes, &slots[node->refs[1]], arena, &nms_scores)) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            nms_selected = (int32_t *)(arena + slots[node->refs[2]].arena);
+            nms_count = (uint32_t *)(arena + slots[node->refs[3]].arena);
+            nms_params.max_output_size = node->p[0];
+            nms_scale.u = node->p[1];
+            nms_params.iou_threshold = nms_scale.f;
+            nms_scale.u = node->p[2];
+            nms_params.score_threshold = nms_scale.f;
+            status = infr_nms_f32(&nms_boxes, &nms_scores, &nms_params, nms_selected, nms_count, workspace);
+#endif /* KAT_BLOB_WITH_NMS */
 #if defined(KAT_BLOB_WITH_TRANSPOSE_CONV)
         } else if (node->op == KAT_BLOB_OP_TRANSPOSE_CONV) {
             /* `inputs = [input, filter, bias?]`; the four parameters pack the geometry in pairs, and

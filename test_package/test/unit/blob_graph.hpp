@@ -127,6 +127,15 @@ constexpr std::uint8_t kOpAttentionCache = 24;
 constexpr std::uint8_t kOpEmbedding = 22;
 constexpr std::uint8_t kOpRmsNorm = 25;
 constexpr std::uint8_t kOpRope = 26;
+// Non-maximum suppression, and the first node whose **output** is int32 rather than its input. The
+// `embedding` note above says int32 is accepted "only where the operand is an index list"; this is
+// the other end of the same channel -- a list of indices the graph produces -- so `bind()` still
+// refuses it, and the arm below reaches the slot's bytes directly.
+//
+// 非极大值抑制，也是第一个**输出**（而非输入）为 int32 的节点。上面 `embedding` 那条注释说
+// int32"只在操作数是下标表的地方"被接受；这里是同一条通道的另一端——一张由图**产出**的下标表——
+// 所以 `bind()` 仍然拒绝它，下面的分支直接取槽的字节。
+constexpr std::uint8_t kOpNms = 27;
 /* B1: the four elemental operators, appended for the same reason the blob format appended them --
  * a code is a decoder contract, so nothing above this line moves.
  *
@@ -589,6 +598,21 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
                 produced.arena = tail;
                 tail += need;
             }
+        }
+        /* The dead buffers are released **after** every output of this node is placed, not after
+         * each one. Releasing inside the output loop lets the second output of a node reuse the
+         * first one's block -- both are dead at the end of the same node, so the free list looks
+         * like a fine place to put it. With one output per node the two orderings are identical,
+         * which is why this went unnoticed until NMS: it is the first operator here that writes two
+         * slots (`selected` and `count`), and the aliasing showed up as `selected[0]` reading the
+         * count.
+         *
+         * 死缓冲区在节点的**每个**输出都落位**之后**才释放，而不是每落一个就释放。放在输出循环里，
+         * 节点的第二个输出就会复用第一个的块——两者的活跃区间都在同一个节点结束时到期，于是那块内存在
+         * 空闲表里看着完全可用。每个节点只有一个输出时两种次序完全一样，这正是它一直没被发现的原因，
+         * 直到 NMS：它是本库里第一个写**两个**槽的算子（`selected` 与 `count`），而别名表现为
+         * `selected[0]` 读到了计数。 */
+        {
             for (std::size_t index = 0; index < count; ++index) {
                 /* A **persistent** slot is never released: its contents have to be there when the graph
                  * is called again, so handing its memory to a later dead buffer would destroy the state
@@ -685,6 +709,85 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
     for (std::uint32_t i = 0; i < blob.nodes.size(); ++i) {
         const Node& node = blob.nodes[i];
         const std::string where = "node " + std::to_string(i);
+        /* NMS is handled before the general path, not inside it: the general path binds the
+         * first output as an fp32 tensor and can apply an activation to it, and neither is true
+         * here -- the first output is an int32 index list. Handling it here keeps the refusal
+         * explicit instead of teaching `bind()` to pretend.
+         *
+         * NMS 在通用路径**之前**处理，而不是在它里面：通用路径把第一个输出绑成 fp32 张量、还能
+         * 给它叠激活，这两件在这里都不成立——第一个输出是 int32 下标表。放在这里让拒绝保持显式，
+         * 而不是教 `bind()` 假装。 */
+        if (node.op == kOpNms) {
+            infr_tensor boxes_t{};
+            infr_tensor scores_t{};
+            if (node.in_count != 2 || node.out_count != 2 || !detail::bind(blob, arena, node.refs[0], &boxes_t, err) ||
+                !detail::bind(blob, arena, node.refs[1], &scores_t, err)) {
+                *err = where + ": an nms node takes [boxes, scores] and [selected, count]";
+                return false;
+            }
+            /* The two outputs are int32 and both are **runtime** slots: a constant output would be
+         * a write into the blob's own bytes, which is the same reason the attention caches must
+         * be persistent. `bind()` refuses int32, so the pointers come from the slot itself --
+         * and the selected slot is checked to be wide enough for `max_output_size` entries,
+         * because an undersized index list would be a buffer overrun rather than a wrong
+         * number.
+         *
+         * 两个输出都是 int32、且都是**运行期**槽：常量输出等于往 blob 自己的字节里写，与注意力
+         * 缓存必须持久是同一个理由。`bind()` 拒绝 int32，所以指针直接从槽上取——并且检查选中槽
+         * 放得下 `max_output_size` 个条目，因为放不下会是越界写而不是一个错数。 */
+            const Slot& selected_slot = blob.slots[node.refs[2]];
+            const Slot& count_slot = blob.slots[node.refs[3]];
+            if (selected_slot.dtype != kDtypeI32 || count_slot.dtype != kDtypeI32) {
+                *err = where + ": nms outputs must both be int32 slots";
+                return false;
+            }
+            if (selected_slot.byte_len != 0U || count_slot.byte_len != 0U) {
+                *err = where + ": nms outputs must be runtime slots, not constants";
+                return false;
+            }
+            const std::uint32_t bound = node.p[0];
+            /* A runtime slot's capacity comes from its declared shape, since `byte_len` is zero by
+         * definition for one. Both outputs are int32, four bytes each.
+         *
+         * 运行期槽的容量来自它声明的形状——对运行期槽 `byte_len` 按定义是零。两个输出都是 int32、
+         * 各四字节。 */
+            const auto capacity = [](const Slot& slot) {
+                std::size_t elements = 1U;
+                for (std::uint32_t axis = 0U; axis < slot.rank; ++axis) {
+                    elements *= slot.dims[axis];
+                }
+                return elements * sizeof(std::int32_t);
+            };
+            if (selected_slot.rank != 1U ||
+                capacity(selected_slot) < static_cast<std::size_t>(bound) * sizeof(std::int32_t)) {
+                *err = where + ": nms selected slot holds " + std::to_string(capacity(selected_slot)) + " B, " +
+                       std::to_string(bound) + " indices need more";
+                return false;
+            }
+            if (count_slot.rank != 1U || capacity(count_slot) < sizeof(std::uint32_t)) {
+                *err = where + ": nms count slot holds " + std::to_string(capacity(count_slot)) +
+                       " B, one counter needs more";
+                return false;
+            }
+            infr_status status = INFR_OK;
+            infr_nms_params params{};
+            params.max_output_size = bound;
+            static_assert(sizeof params.iou_threshold == sizeof node.p[1], "fp32 and uint32 are the same width");
+            std::memcpy(&params.iou_threshold, &node.p[1], sizeof params.iou_threshold);
+            std::memcpy(&params.score_threshold, &node.p[2], sizeof params.score_threshold);
+            auto* selected_ptr = reinterpret_cast<std::int32_t*>(detail::slot_data(blob, arena, node.refs[2]));
+            auto* count_ptr = reinterpret_cast<std::uint32_t*>(detail::slot_data(blob, arena, node.refs[3]));
+            status = infr_nms_f32(&boxes_t, &scores_t, &params, selected_ptr, count_ptr, workspace);
+            if (status != INFR_OK) {
+                *err = where + ": operator failed: " + infr_status_str(status);
+                return false;
+            }
+            if (node.act != 0) {
+                *err = where + ": an nms node carries no activation";
+                return false;
+            }
+            continue;
+        }
         infr_tensor out_t{};
         if (node.op == kOpInput) {
             continue;
