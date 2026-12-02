@@ -246,6 +246,34 @@ infr_status infr_conv2d_i8(const infr_tensor *input, const infr_tensor *filter, 
                            const infr_conv2d_params *params, infr_tensor *output, infr_workspace *workspace);
 
 /**
+ * @brief [en] Resolve the requantisation ratio of an int8 operator into the fixed-point pair the
+ *            reference int8 kernels actually execute.
+ * @brief [zh] 把 int8 算子的再量化比率解成参考 int8 内核实际执行的定点对。
+ * @param ratio [en] `(input.scale * filter.scale) / output.scale`, computed in `double` from the
+ *              three fp32 scales -- the same expression in the same precision that the reference
+ *              kernels use. Zero, negative and NaN all resolve to `(0, 0)`.
+ * @param ratio [zh] `(input.scale * filter.scale) / output.scale`，由三段 fp32 scale 在 `double`
+ *              里算出——与参考内核同一个表达式、同一个精度。零、负与 NaN 都解成 `(0, 0)`。
+ * @param multiplier [en] Receives a Q0.31 multiplier in `[2^30, 2^31)`; must not be NULL.
+ * @param multiplier [zh] 接收 `[2^30, 2^31)` 内的 Q0.31 乘子；不得为 NULL。
+ * @param shift [en] Receives the right shift applied after the high-multiply; must not be NULL.
+ * @param shift [zh] 接收高位乘之后的右移量；不得为 NULL。
+ * @note [en] The algorithm is the reference `QuantizeMultiplier` transcribed, **including its two
+ *            clamps** (`shift < -31` zeroes the pair, `shift > 30` pins it to `(2^31 - 1, 30)`).
+ *            "Same arithmetic as the reference kernels" is the whole point: a multiplier one LSB
+ *            off shifts an int8 output by one LSB, and a model whose outputs drift one LSB per
+ *            layer cannot be compared with the reference at all.
+ * @note [zh] 算法是参考实现 `QuantizeMultiplier` 的转写，**连同它的两处夹取**（`shift < -31` 归零、
+ *            `shift > 30` 钉成 `(2^31 - 1, 30)`）。"与参考内核同一套算术"正是此处的全部意义：乘子差
+ *            一个 LSB，int8 输出就差一个 LSB，而层层漂一个 LSB 的模型根本无法与参考比较。
+ * @note [en] This lives at the graph layer rather than in a kernel because it resolves *parameters*
+ *            rather than computing data: the kernels receive the pair, they do not derive it.
+ * @note [zh] 它住在图这一层而不是内核里，因为它解的是**参数**而不是数据：内核收到这对数，而不推导它。
+ * @since 0.1.0
+ */
+void infr_quantize_multiplier(double ratio, int32_t *multiplier, int32_t *shift);
+
+/**
  * @brief [en] Window geometry of a pooling operator.
  * @brief [zh] 池化算子的窗口几何。
  * @since 0.1.0
