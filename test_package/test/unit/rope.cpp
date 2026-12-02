@@ -137,6 +137,39 @@ TEST(Rope, RotatesEachHeadAgainstItsOwnHalves) {
         }
     }
 
+    /* The tables may be longer than the call needs, and `start` says which row to begin at: a decode
+     * step passes `positions = 1` with the row of the token it is producing. Two rows are prepended
+     * here so that `start = 2` must land on the row that used to be row 0.
+     *
+     * 表可以比本次调用需要的长，`start` 指定从哪一行开始：解码一步传 `positions = 1`，以及它正在
+     * 生成的那个词所在的行。这里在前面塞两行，于是 `start = 2` 必须正好落在原来第 0 行的位置。 */
+    std::vector<float> padded_cos{9.0F, 9.0F, 9.0F, 9.0F, 9.0F, 9.0F, 9.0F, 9.0F};
+    std::vector<float> padded_sin(padded_cos.size(), 7.0F);
+    padded_cos.insert(padded_cos.end(), std::begin(kCos), std::end(kCos));
+    padded_sin.insert(padded_sin.end(), std::begin(kSin), std::end(kSin));
+    const std::uint32_t padded_dims[2] = {kPositions + 2U, kDim};
+    infr_shape padded_shape{};
+    infr_tensor padded_cos_tensor{};
+    infr_tensor padded_sin_tensor{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&padded_shape, 2U, padded_dims));
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&padded_cos_tensor, padded_cos.data(), INFR_DTYPE_F32, &padded_shape));
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&padded_sin_tensor, padded_sin.data(), INFR_DTYPE_F32, &padded_shape));
+    std::vector<float> shifted(kElements, 0.0F);
+    infr_tensor shifted_tensor{};
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&shifted_tensor, shifted.data(), INFR_DTYPE_F32, &input_shape));
+    infr_rope_params offset_params = params;
+    offset_params.start = 2U;
+    ASSERT_EQ(INFR_OK, infr_rope_f32(&input_tensor, &padded_cos_tensor, &padded_sin_tensor, &offset_params,
+                                     &shifted_tensor, &workspace));
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        EXPECT_EQ(out[i], shifted[i]) << "element " << i;
+    }
+    /* A start that would read past the table is refused rather than clamped. */
+    /* 会读到表外的 `start` 被拒绝，而不是被夹住。 */
+    offset_params.start = 1U;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              infr_rope_f32(&input_tensor, &cos_tensor, &sin_tensor, &offset_params, &out_tensor, &workspace));
+
     /* An odd `dim` has no halves to rotate between, and a table whose position count disagrees is
      * refused rather than read past.
      *

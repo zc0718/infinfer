@@ -1435,6 +1435,19 @@ typedef struct infr_rope_params {
      * @brief [zh] 输入首轴覆盖的位置数。
      */
     uint32_t positions;
+    /**
+     * @brief [en] First row of the angle tables this call reads; the tables must cover
+     *            `start + positions` rows.
+     * @brief [zh] 本次调用读的第一行角度表；表必须覆盖 `start + positions` 行。
+     * @note [en] A decode step rotates **one** position, and the angle it needs is row `position` of a
+     *            table that was computed once. Without this offset the caller would have to slice the
+     *            table per step -- and a blob's slice offsets are static, so the whole decoder would
+     *            have to be re-emitted for every position.
+     * @note [zh] 解码一步只旋转**一个**位置，而它要的角是一次算好的表里的第 `position` 行。没有这个
+     *            偏移，调用方就得逐步切片——而 blob 的切片偏移是静态的，于是整个解码器得按位置重新
+     *            生成一遍。
+     */
+    uint32_t start;
 } infr_rope_params;
 
 /**
@@ -1534,6 +1547,70 @@ typedef struct infr_attention_params {
  */
 infr_status infr_attention_f32(const infr_tensor *query, const infr_tensor *key, const infr_tensor *value,
                                const infr_attention_params *params, infr_tensor *output, infr_workspace *workspace);
+
+/**
+ * @ingroup group_runtime
+ * @brief [en] Geometry of a decode step: which slot of the cache this token occupies.
+ * @brief [zh] 解码一步的几何：这个词占缓存的哪一格。
+ * @since 0.1.0
+ */
+typedef struct infr_attention_cache_params {
+    /**
+     * @brief [en] Number of query heads; cross-checked against the query's first axis.
+     * @brief [zh] 查询头的个数；与查询的首轴核对。
+     */
+    uint32_t heads;
+    /**
+     * @brief [en] Slot the new key and value are written to, and the last slot attended to.
+     * @brief [zh] 新的键与值写入的槽位，也是被注意到的最后一个槽位。
+     */
+    uint32_t position;
+    /**
+     * @brief [en] Multiplier applied to the scores before the softmax, normally `1/sqrt(dim)`.
+     * @brief [zh] softmax 之前乘在分数上的系数，通常是 `1/sqrt(dim)`。
+     */
+    float scale;
+} infr_attention_cache_params;
+
+/**
+ * @brief [en] One decode step: append the new key and value to the cache, then attend over it.
+ * @brief [zh] 一步解码：把新的键与值追加进缓存，然后在缓存上做一次注意力。
+ * @param query [en] `[heads, 1, dim]`, the new token's query.
+ * @param query [zh] `[heads, 1, dim]`，新词的查询。
+ * @param key [en] `[kv_heads, 1, dim]`, the new token's key.
+ * @param key [zh] `[kv_heads, 1, dim]`，新词的键。
+ * @param value [en] `[kv_heads, 1, dim]`, the new token's value.
+ * @param value [zh] `[kv_heads, 1, dim]`，新词的值。
+ * @param key_cache [en] `[kv_heads, capacity, dim]`, written in place at `params->position`.
+ * @param key_cache [zh] `[kv_heads, capacity, dim]`，在 `params->position` 处原地写入。
+ * @param value_cache [en] `[kv_heads, capacity, dim]`, written in place at `params->position`.
+ * @param value_cache [zh] `[kv_heads, capacity, dim]`，在 `params->position` 处原地写入。
+ * @param params [en] Heads, the slot this token occupies, and the score scale.
+ * @param params [zh] 头数、本词占的槽位，以及分数缩放系数。
+ * @param output [en] `[heads, 1, dim]`; every element is written.
+ * @param output [zh] `[heads, 1, dim]`；每个元素都会被写。
+ * @param workspace [en] Scratch source; needs `capacity + dim` floats.
+ * @param workspace [zh] 临时空间来源；需能放下 `capacity + dim` 个 float。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a rank other than 3, an extent
+ *         mismatch, a head count that does not divide, or a `position` outside the cache;
+ *         INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_BUFFER_TOO_SMALL when the workspace
+ *         is short; INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ * @note [en] Appending and attending are **one** call on purpose. A decoder that appends in one step and
+ *            attends in another has two places to get the slot index wrong, and a wrong slot produces a
+ *            model that runs, answers, and is subtly worse. Here the index is read once.
+ * @note [zh] 追加与注意力**合成一次**调用是有意的。把追加和注意力拆成两步的解码器，有两处会把槽位
+ *            写错；而写错的槽位产出一个能跑、能答、只是悄悄变差的模型。这里那个下标只被读一次。
+ * @note [en] The read range is `0..position` inclusive, so the token attends to itself -- that is what a
+ *            decoder's causal mask means at `tq = 1`. The cache slots above `position` are untouched and
+ *            never read, so a shorter sequence after a longer one is impossible to express by accident.
+ * @note [zh] 读取范围是闭区间 `0..position`，于是本词也能看到自己——这正是 `tq = 1` 时因果掩码的含义。
+ *            `position` 以上的槽位既不写也不读，所以"先跑长序列再跑短序列"这种事不可能被误表达。
+ * @since 0.1.0
+ */
+infr_status infr_attention_cache_f32(const infr_tensor *query, const infr_tensor *key, const infr_tensor *value,
+                                     infr_tensor *key_cache, infr_tensor *value_cache,
+                                     const infr_attention_cache_params *params, infr_tensor *output,
+                                     infr_workspace *workspace);
 
 /**
  * @ingroup group_runtime

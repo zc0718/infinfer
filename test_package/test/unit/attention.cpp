@@ -266,3 +266,178 @@ TEST(Attention, RefusesGeometryItCannotServe) {
               infr_attention_f32(&quantised_query, &made.k, &made.v, &params, &made.out, &workspace));
     EXPECT_EQ(0U, infr_workspace_used(&workspace));
 }
+
+TEST(AttentionCache, EveryStepEqualsTheSameRowOfAFullPass) {
+    /* Four positions through the cache, one at a time, against one causal pass over the same numbers.
+     * The comparison is **equality**: a decode step reads the same prefix in the same order as the full
+     * pass does, so anything but bit-equality means the step is reading a different range.
+     *
+     * 同一组数字，一路是四个位置逐个过缓存，一路是整段因果跑一遍。比较用**相等**：解码一步与整段读取
+     * 的前缀、顺序都相同，只要不是逐位相等，就说明那一步读的范围不一样。 */
+    const geometry g{2U, 1U, 4U, 4U, 2U};
+    std::vector<float> q{1.0F,   -0.5F, 0.25F, 1.5F,  -1.0F, 0.75F, 0.5F,  1.25F,
+                         -0.75F, 2.0F,  0.5F,  -1.5F, 1.0F,  0.25F, -0.5F, 1.75F};
+    std::vector<float> k{0.5F, 1.0F, -1.0F, 0.5F, 2.0F, -0.5F, 0.25F, -1.5F};
+    std::vector<float> v{1.0F, -1.0F, 0.25F, 2.0F, -3.0F, 0.5F, 0.75F, 1.5F};
+    ASSERT_EQ(static_cast<std::size_t>(g.heads) * g.queries * g.dim, q.size());
+    ASSERT_EQ(static_cast<std::size_t>(g.kv_heads) * g.keys * g.dim, k.size());
+
+    std::vector<float> full(static_cast<std::size_t>(g.heads) * g.queries * g.dim, 0.0F);
+    tensors all{};
+    make_tensors(g, q, k, v, full, all);
+    infr_attention_params params{};
+    params.heads = g.heads;
+    params.scale = 0.5F;
+    params.causal = 1U;
+    alignas(8) std::uint8_t workspace_bytes[256] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    ASSERT_EQ(INFR_OK, infr_attention_f32(&all.q, &all.k, &all.v, &params, &all.out, &workspace));
+
+    /* The caches start filled with a sentinel: a step that forgot to write, or wrote to the wrong slot,
+     * leaves the sentinel where a key or value should be, and the numbers then disagree. Slots past the
+     * last position must still hold it afterwards -- nothing reads or writes past `position`.
+     *
+     * 缓存以哨兵填满：漏写一步、或写到别的槽位，哨兵就会留在本该是键或值的地方，数字随即对不上。最后
+     * 一个位置之后的槽位事后必须仍是哨兵——`position` 以外既不读也不写。 */
+    constexpr float kSentinel = -7.0F;
+    std::vector<float> k_cache(static_cast<std::size_t>(g.kv_heads) * (g.keys + 2U) * g.dim, kSentinel);
+    std::vector<float> v_cache(k_cache.size(), kSentinel);
+    const std::uint32_t capacity = g.keys + 2U;
+    const std::uint32_t cache_dims[3] = {g.kv_heads, capacity, g.dim};
+    infr_shape cache_shape{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&cache_shape, 3U, cache_dims));
+    infr_tensor k_cache_tensor{};
+    infr_tensor v_cache_tensor{};
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&k_cache_tensor, k_cache.data(), INFR_DTYPE_F32, &cache_shape));
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&v_cache_tensor, v_cache.data(), INFR_DTYPE_F32, &cache_shape));
+
+    const std::uint32_t step_dims[3] = {g.heads, 1U, g.dim};
+    const std::uint32_t kv_step_dims[3] = {g.kv_heads, 1U, g.dim};
+    infr_shape step_shape{};
+    infr_shape kv_step_shape{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&step_shape, 3U, step_dims));
+    ASSERT_EQ(INFR_OK, infr_shape_init(&kv_step_shape, 3U, kv_step_dims));
+
+    for (std::uint32_t position = 0U; position < g.keys; ++position) {
+        std::vector<float> q_step(static_cast<std::size_t>(g.heads) * g.dim, 0.0F);
+        std::vector<float> k_step(static_cast<std::size_t>(g.kv_heads) * g.dim, 0.0F);
+        std::vector<float> v_step(k_step.size(), 0.0F);
+        for (std::uint32_t head = 0U; head < g.heads; ++head) {
+            for (std::uint32_t d = 0U; d < g.dim; ++d) {
+                q_step[(static_cast<std::size_t>(head) * g.dim) + d] =
+                    q[(((static_cast<std::size_t>(head) * g.queries) + position) * g.dim) + d];
+            }
+        }
+        for (std::uint32_t head = 0U; head < g.kv_heads; ++head) {
+            for (std::uint32_t d = 0U; d < g.dim; ++d) {
+                k_step[(static_cast<std::size_t>(head) * g.dim) + d] =
+                    k[(((static_cast<std::size_t>(head) * g.keys) + position) * g.dim) + d];
+                v_step[(static_cast<std::size_t>(head) * g.dim) + d] =
+                    v[(((static_cast<std::size_t>(head) * g.keys) + position) * g.dim) + d];
+            }
+        }
+        infr_tensor q_tensor{};
+        infr_tensor k_tensor{};
+        infr_tensor v_tensor{};
+        std::vector<float> step_out(q_step.size(), 0.0F);
+        infr_tensor out_tensor{};
+        ASSERT_EQ(INFR_OK, infr_tensor_init(&q_tensor, q_step.data(), INFR_DTYPE_F32, &step_shape));
+        ASSERT_EQ(INFR_OK, infr_tensor_init(&k_tensor, k_step.data(), INFR_DTYPE_F32, &kv_step_shape));
+        ASSERT_EQ(INFR_OK, infr_tensor_init(&v_tensor, v_step.data(), INFR_DTYPE_F32, &kv_step_shape));
+        ASSERT_EQ(INFR_OK, infr_tensor_init(&out_tensor, step_out.data(), INFR_DTYPE_F32, &step_shape));
+
+        infr_attention_cache_params cache_params{};
+        cache_params.heads = g.heads;
+        cache_params.position = position;
+        cache_params.scale = 0.5F;
+        ASSERT_EQ(INFR_OK, infr_attention_cache_f32(&q_tensor, &k_tensor, &v_tensor, &k_cache_tensor, &v_cache_tensor,
+                                                    &cache_params, &out_tensor, &workspace));
+        EXPECT_EQ(0U, infr_workspace_used(&workspace));
+        for (std::uint32_t head = 0U; head < g.heads; ++head) {
+            for (std::uint32_t d = 0U; d < g.dim; ++d) {
+                const std::size_t mine = (static_cast<std::size_t>(head) * g.dim) + d;
+                const std::size_t want = (((static_cast<std::size_t>(head) * g.queries) + position) * g.dim) + d;
+                EXPECT_EQ(full[want], step_out[mine]) << "position " << position << " head " << head << " dim " << d;
+            }
+        }
+    }
+
+    /* What the cache holds now: the four keys and values that went in, in order, and the sentinel still
+     * in the two slots nobody named.
+     *
+     * 缓存里现在是进去的四组键与值，按顺序；没人点名的两个槽位仍然是哨兵。 */
+    for (std::uint32_t head = 0U; head < g.kv_heads; ++head) {
+        for (std::uint32_t position = 0U; position < capacity; ++position) {
+            for (std::uint32_t d = 0U; d < g.dim; ++d) {
+                const std::size_t at = (((static_cast<std::size_t>(head) * capacity) + position) * g.dim) + d;
+                const float want_key = position < g.keys
+                                           ? k[(((static_cast<std::size_t>(head) * g.keys) + position) * g.dim) + d]
+                                           : kSentinel;
+                const float want_value = position < g.keys
+                                             ? v[(((static_cast<std::size_t>(head) * g.keys) + position) * g.dim) + d]
+                                             : kSentinel;
+                EXPECT_EQ(want_key, k_cache[at]) << "key head " << head << " slot " << position;
+                EXPECT_EQ(want_value, v_cache[at]) << "value head " << head << " slot " << position;
+            }
+        }
+    }
+}
+
+TEST(AttentionCache, RefusesASlotItCannotWriteAndShapesThatDoNotFit) {
+    const geometry g{2U, 1U, 1U, 1U, 2U};
+    std::vector<float> q(static_cast<std::size_t>(g.heads) * g.dim, 1.0F);
+    std::vector<float> k(static_cast<std::size_t>(g.kv_heads) * g.dim, 0.5F);
+    std::vector<float> v(static_cast<std::size_t>(g.kv_heads) * g.dim, 0.25F);
+    std::vector<float> out(q.size(), 0.0F);
+    tensors step{};
+    make_tensors(g, q, k, v, out, step);
+
+    const std::uint32_t capacity = 2U;
+    const std::uint32_t cache_dims[3] = {g.kv_heads, capacity, g.dim};
+    infr_shape cache_shape{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&cache_shape, 3U, cache_dims));
+    std::vector<float> k_cache(static_cast<std::size_t>(g.kv_heads) * capacity * g.dim, 0.0F);
+    std::vector<float> v_cache(k_cache.size(), 0.0F);
+    infr_tensor k_cache_tensor{};
+    infr_tensor v_cache_tensor{};
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&k_cache_tensor, k_cache.data(), INFR_DTYPE_F32, &cache_shape));
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&v_cache_tensor, v_cache.data(), INFR_DTYPE_F32, &cache_shape));
+
+    alignas(8) std::uint8_t workspace_bytes[128] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    infr_attention_cache_params params{};
+    params.heads = g.heads;
+    params.position = capacity; /* one past the last writable slot */
+    params.scale = 0.5F;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_attention_cache_f32(&step.q, &step.k, &step.v, &k_cache_tensor,
+                                                                  &v_cache_tensor, &params, &step.out, &workspace));
+    EXPECT_EQ(0U, infr_workspace_used(&workspace));
+
+    /* A workspace that cannot hold the score row is refused before the cache is touched -- a refusal
+     * must not leave the caller's state half-written, or the next step inherits it.
+     *
+     * 放不下分数行的临时区在缓存被碰之前就拒绝——拒绝绝不能留下写了一半的状态，否则下一步会继承它。 */
+    params.position = 0U;
+    alignas(8) std::uint8_t tiny_bytes[8] = {};
+    infr_workspace tiny{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&tiny, tiny_bytes, sizeof(tiny_bytes)));
+    EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL, infr_attention_cache_f32(&step.q, &step.k, &step.v, &k_cache_tensor,
+                                                                  &v_cache_tensor, &params, &step.out, &tiny));
+    for (const float value : k_cache) {
+        EXPECT_EQ(0.0F, value) << "the cache must be untouched by a refused call";
+    }
+
+    /* Two query rows are a prompt, not a decode step, and this operator does not pretend otherwise. */
+    /* 两行查询是整段提示而不是一步解码，本算子不假装自己能办。 */
+    const geometry two{2U, 1U, 2U, 1U, 2U};
+    std::vector<float> q_two(static_cast<std::size_t>(two.heads) * two.queries * two.dim, 1.0F);
+    std::vector<float> out_two(q_two.size(), 0.0F);
+    tensors wide{};
+    make_tensors(two, q_two, k, v, out_two, wide);
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_attention_cache_f32(&wide.q, &wide.k, &wide.v, &k_cache_tensor,
+                                                                  &v_cache_tensor, &params, &wide.out, &workspace));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_attention_cache_f32(nullptr, &step.k, &step.v, &k_cache_tensor,
+                                                                  &v_cache_tensor, &params, &step.out, &workspace));
+}

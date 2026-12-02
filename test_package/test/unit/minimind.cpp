@@ -220,9 +220,21 @@ class decoder {
     }
 
     bool rotate(const std::vector<float>& x, std::uint32_t heads, float* y) {
+        return rotate_rows(x, heads, fixture_.integer("positions"), 0U, y);
+    }
+
+    /* `rows` positions starting at table row `start`: a prompt rotates all of them from row 0, a decode
+     * step rotates one from row `position`. Sharing one helper means the two paths cannot drift apart
+     * in the table convention -- which is the part of RoPE that fails quietly.
+     *
+     * `rows` 个位置，从表的第 `start` 行开始：整段提示从第 0 行转全部，解码一步只转一个、从第
+     * `position` 行开始。共用一个助手，两条路径就不可能在表的约定上漂移——而那正是 RoPE 里出错也不
+     * 声张的部分。 */
+    bool rotate_rows(const std::vector<float>& x, std::uint32_t heads, std::uint32_t rows, std::uint32_t start,
+                     float* y) {
         const std::uint32_t positions = fixture_.integer("positions");
         const std::uint32_t dim = fixture_.integer("head_dim");
-        const std::uint32_t dims[3] = {positions, heads, dim};
+        const std::uint32_t dims[3] = {rows, heads, dim};
         const std::uint32_t table_dims[2] = {positions, dim};
         infr_tensor input{};
         infr_tensor cosine{};
@@ -237,8 +249,43 @@ class decoder {
             return false;
         }
         infr_rope_params params{};
-        params.positions = positions;
+        params.positions = rows;
+        params.start = start;
         return infr_rope_f32(&input, &cosine, &sine, &params, &output, &workspace_) == INFR_OK;
+    }
+
+    /* One decode step over a key/value cache: append this token, then attend the single query row. */
+    /* 在键/值缓存上走一步解码：把这个词追加上去，然后对那一条查询行做注意力。 */
+    bool attend_cached(const float* q, const float* k, const float* v, float* key_cache, float* value_cache,
+                       std::uint32_t kv_heads, std::uint32_t capacity, std::uint32_t position, float* y) {
+        const std::uint32_t heads = fixture_.integer("num_attention_heads");
+        const std::uint32_t dim = fixture_.integer("head_dim");
+        const std::uint32_t q_dims[3] = {heads, 1U, dim};
+        const std::uint32_t kv_dims[3] = {kv_heads, 1U, dim};
+        const std::uint32_t cache_dims[3] = {kv_heads, capacity, dim};
+        infr_tensor query{};
+        infr_tensor key{};
+        infr_tensor value{};
+        infr_tensor output{};
+        infr_tensor cache_key{};
+        infr_tensor cache_value{};
+        infr_shape q_shape{};
+        infr_shape kv_shape{};
+        infr_shape cache_shape{};
+        if (!make_tensor(&query, const_cast<float*>(q), 3U, q_dims, &q_shape) ||
+            !make_tensor(&key, const_cast<float*>(k), 3U, kv_dims, &kv_shape) ||
+            !make_tensor(&value, const_cast<float*>(v), 3U, kv_dims, &kv_shape) ||
+            !make_tensor(&output, y, 3U, q_dims, &q_shape) ||
+            !make_tensor(&cache_key, key_cache, 3U, cache_dims, &cache_shape) ||
+            !make_tensor(&cache_value, value_cache, 3U, cache_dims, &cache_shape)) {
+            return false;
+        }
+        infr_attention_cache_params params{};
+        params.heads = heads;
+        params.position = position;
+        params.scale = 1.0F / std::sqrt(static_cast<float>(dim));
+        return infr_attention_cache_f32(&query, &key, &value, &cache_key, &cache_value, &params, &output,
+                                        &workspace_) == INFR_OK;
     }
 
     /* `[positions, heads, dim]` to `[heads, positions, dim]`, which is the orientation attention
@@ -541,4 +588,132 @@ TEST(Minimind, OneForwardMatchesTheModelThatProducedIt) {
         ASSERT_NEAR(want, logits[i], kTolerance) << "logits, element " << i;
     }
     RecordProperty("logits_max_abs_diff", helper::brief(worst_logits));
+}
+
+TEST(Minimind, DecodingTokenByTokenReproducesTheFullPass) {
+    /* The same model, the same weights, but the forward is done as **one decode step per token**: each
+     * layer keeps a key/value cache, every step appends the new pair and attends over the prefix, and
+     * the RoPE tables are entered at that token's row. Every step's logits must equal the full pass's
+     * logits for the same position.
+     *
+     * 同一个模型、同一份权重，但前向被拆成**每个词一步解码**：每层保留一份键/值缓存，每步追加新的
+     * 一对、在前缀上做注意力，RoPE 表从那个词所在的行进入。每一步的 logits 必须等于整段前向在同一
+     * 位置上的 logits。
+     *
+     * This is the shape a decoder actually runs in, and it is where four things can go wrong at once:
+     * the cache slot, the RoPE row, the causal range (a step must see itself), and the per-layer state
+     * ordering. Comparing against the full pass pins all four without a second reference: the full pass
+     * is already checked against torch.
+     *
+     * 这正是解码器实际的运行形状，也是四件事可以同时出错的地方：缓存槽位、RoPE 行号、因果范围（一步
+     * 必须看得到自己）、以及逐层状态的顺序。对着整段前向比较就把四件都钉住了，而且不需要第二份参考：
+     * 整段前向已经对着 torch 验过了。 */
+    fixture source;
+    ASSERT_TRUE(source.load(fixture_directory()));
+    const std::uint32_t positions = source.integer("positions");
+    const std::uint32_t hidden = source.integer("hidden_size");
+    const std::uint32_t layers = source.integer("num_hidden_layers");
+    const std::uint32_t heads = source.integer("num_attention_heads");
+    const std::uint32_t kv_heads = source.integer("num_key_value_heads");
+    const std::uint32_t head_dim = source.integer("head_dim");
+    const std::uint32_t intermediate = source.integer("intermediate_size");
+    const std::uint32_t vocabulary = source.integer("vocab_size");
+    const float* embedding = source.floats("model.embed_tokens.weight");
+    const float* head = source.floats("lm_head.weight");
+    const std::int32_t* tokens = source.integers("tokens");
+    ASSERT_NE(nullptr, embedding);
+    ASSERT_NE(nullptr, head);
+    ASSERT_NE(nullptr, tokens);
+
+    decoder runner(source);
+    ASSERT_TRUE(runner.prepare());
+
+    /* One cache per layer, sized to the whole prompt: the decode path does not know how many tokens it
+     * will see, and a cache that is too large is a bound rather than a cost.
+     *
+     * 每层一份缓存，按整段提示的大小分配：解码路径不知道会见到多少词，而缓存大一点是一个上界，不是
+     * 一份开销。 */
+    std::vector<std::vector<float>> key_caches(layers);
+    std::vector<std::vector<float>> value_caches(layers);
+    for (std::uint32_t layer = 0U; layer < layers; ++layer) {
+        key_caches[layer].assign(static_cast<std::size_t>(kv_heads) * positions * head_dim, 0.0F);
+        value_caches[layer].assign(key_caches[layer].size(), 0.0F);
+    }
+
+    std::vector<float> hidden_state(hidden, 0.0F);
+    std::vector<float> normed(hidden, 0.0F);
+    std::vector<float> q(static_cast<std::size_t>(heads) * head_dim, 0.0F);
+    std::vector<float> k(static_cast<std::size_t>(kv_heads) * head_dim, 0.0F);
+    std::vector<float> v(static_cast<std::size_t>(kv_heads) * head_dim, 0.0F);
+    std::vector<float> q_rotated(q.size(), 0.0F);
+    std::vector<float> k_rotated(k.size(), 0.0F);
+    std::vector<float> q_heads(q.size(), 0.0F);
+    std::vector<float> k_heads(k.size(), 0.0F);
+    std::vector<float> v_heads(k.size(), 0.0F);
+    std::vector<float> attended(q.size(), 0.0F);
+    std::vector<float> context(q.size(), 0.0F);
+    std::vector<float> projected(hidden, 0.0F);
+    std::vector<float> gate(intermediate, 0.0F);
+    std::vector<float> up(intermediate, 0.0F);
+    std::vector<float> activated(intermediate, 0.0F);
+    std::vector<float> logits(vocabulary, 0.0F);
+
+    const std::uint32_t one_row_q[3] = {1U, heads, head_dim};
+    const std::uint32_t one_row_kv[3] = {1U, kv_heads, head_dim};
+    const std::uint32_t head_major_q[3] = {heads, 1U, head_dim};
+    const std::uint32_t head_major_kv[3] = {kv_heads, 1U, head_dim};
+    double worst = 0.0;
+    for (std::uint32_t position = 0U; position < positions; ++position) {
+        ASSERT_TRUE(runner.embed(embedding, vocabulary, hidden, tokens + position, 1U, hidden_state.data()));
+        for (std::uint32_t layer = 0U; layer < layers; ++layer) {
+            const std::string prefix = "model.layers." + std::to_string(layer) + ".";
+            ASSERT_TRUE(runner.rms_norm(hidden_state.data(), 1U, hidden,
+                                        source.floats(prefix + "input_layernorm.weight"), normed.data()));
+            ASSERT_TRUE(runner.linear(normed.data(), 1U, source.floats(prefix + "self_attn.q_proj.weight"),
+                                      heads * head_dim, hidden, q.data()));
+            ASSERT_TRUE(runner.linear(normed.data(), 1U, source.floats(prefix + "self_attn.k_proj.weight"),
+                                      kv_heads * head_dim, hidden, k.data()));
+            ASSERT_TRUE(runner.linear(normed.data(), 1U, source.floats(prefix + "self_attn.v_proj.weight"),
+                                      kv_heads * head_dim, hidden, v.data()));
+            ASSERT_TRUE(runner.rms_norm(q.data(), heads, head_dim, source.floats(prefix + "self_attn.q_norm.weight"),
+                                        q.data()));
+            ASSERT_TRUE(runner.rms_norm(k.data(), kv_heads, head_dim, source.floats(prefix + "self_attn.k_norm.weight"),
+                                        k.data()));
+            ASSERT_TRUE(runner.rotate_rows(q, heads, 1U, position, q_rotated.data()));
+            ASSERT_TRUE(runner.rotate_rows(k, kv_heads, 1U, position, k_rotated.data()));
+            ASSERT_TRUE(runner.transpose_heads(q_rotated.data(), one_row_q, head_major_q, q_heads.data()));
+            ASSERT_TRUE(runner.transpose_heads(k_rotated.data(), one_row_kv, head_major_kv, k_heads.data()));
+            ASSERT_TRUE(runner.transpose_heads(v.data(), one_row_kv, head_major_kv, v_heads.data()));
+            ASSERT_TRUE(runner.attend_cached(q_heads.data(), k_heads.data(), v_heads.data(), key_caches[layer].data(),
+                                             value_caches[layer].data(), kv_heads, positions, position,
+                                             attended.data()));
+            ASSERT_TRUE(runner.transpose_heads(attended.data(), head_major_q, one_row_q, context.data()));
+            ASSERT_TRUE(runner.linear(context.data(), 1U, source.floats(prefix + "self_attn.o_proj.weight"), hidden,
+                                      heads * head_dim, projected.data()));
+            ASSERT_TRUE(runner.add_into(hidden_state.data(), projected.data(), hidden));
+            ASSERT_TRUE(runner.rms_norm(hidden_state.data(), 1U, hidden,
+                                        source.floats(prefix + "post_attention_layernorm.weight"), normed.data()));
+            ASSERT_TRUE(runner.linear(normed.data(), 1U, source.floats(prefix + "mlp.gate_proj.weight"), intermediate,
+                                      hidden, gate.data()));
+            ASSERT_TRUE(runner.linear(normed.data(), 1U, source.floats(prefix + "mlp.up_proj.weight"), intermediate,
+                                      hidden, up.data()));
+            ASSERT_TRUE(runner.silu_mul(gate.data(), up.data(), intermediate, activated.data()));
+            ASSERT_TRUE(runner.linear(activated.data(), 1U, source.floats(prefix + "mlp.down_proj.weight"), hidden,
+                                      intermediate, projected.data()));
+            ASSERT_TRUE(runner.add_into(hidden_state.data(), projected.data(), hidden));
+        }
+        ASSERT_TRUE(
+            runner.rms_norm(hidden_state.data(), 1U, hidden, source.floats("model.norm.weight"), normed.data()));
+        ASSERT_TRUE(runner.linear(normed.data(), 1U, head, vocabulary, hidden, logits.data()));
+        const float* expected = source.floats("logits");
+        double step_worst = 0.0;
+        for (std::uint32_t entry = 0U; entry < vocabulary; ++entry) {
+            const double want = expected[(static_cast<std::size_t>(position) * vocabulary) + entry];
+            step_worst = std::max(step_worst, std::fabs(want - logits[entry]));
+            ASSERT_NEAR(want, logits[entry], kTolerance)
+                << "decoded logits at position " << position << ", entry " << entry;
+        }
+        worst = std::max(worst, step_worst);
+    }
+    RecordProperty("decode_max_abs_diff", helper::brief(worst));
 }

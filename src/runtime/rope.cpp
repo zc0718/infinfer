@@ -27,6 +27,7 @@ namespace {
 
 struct rope_plan {
     std::uint32_t positions;
+    std::uint32_t start;
     std::uint32_t heads;
     std::uint32_t dim;
     std::uint32_t half;
@@ -44,12 +45,19 @@ infr_status build_plan(const infr_tensor* input, const infr_tensor* cos_table, c
     if (positions == 0U || heads == 0U || dim == 0U || (dim % 2U) != 0U) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (params->positions != positions || cos_table->shape.dims[0] != positions || cos_table->shape.dims[1] != dim ||
-        sin_table->shape.dims[0] != positions || sin_table->shape.dims[1] != dim ||
+    /* The tables must cover the rows this call reads, and no more is required: a decoder keeps one table
+     * of every position it can ever reach and passes `start` per step, so demanding exactly `positions`
+     * rows would refuse the only shape the decode path has.
+     *
+     * 表必须覆盖本次调用读的那些行，此外不要求更多：解码器保留一张覆盖所有可能位置的表、每步传
+     * `start`，所以要求行数恰好等于 `positions` 会把解码路径唯一的形状拒之门外。 */
+    if (params->positions != positions || cos_table->shape.dims[1] != dim || sin_table->shape.dims[1] != dim ||
+        cos_table->shape.dims[0] < params->start + positions || sin_table->shape.dims[0] < params->start + positions ||
         output->shape.dims[0] != positions || output->shape.dims[1] != heads || output->shape.dims[2] != dim) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
     plan->positions = positions;
+    plan->start = params->start;
     plan->heads = heads;
     plan->dim = dim;
     plan->half = dim / 2U;
@@ -99,8 +107,8 @@ infr_status infr_rope_f32(const infr_tensor* input, const infr_tensor* cos_table
     const float minus_one = -1.0F;
 
     for (std::uint32_t position = 0U; position < plan.positions; ++position) {
-        const float* cos_row = cosine + ((std::size_t)position * plan.dim);
-        const float* sin_row = sine + ((std::size_t)position * plan.dim);
+        const float* cos_row = cosine + ((std::size_t)(plan.start + position) * plan.dim);
+        const float* sin_row = sine + ((std::size_t)(plan.start + position) * plan.dim);
         for (std::uint32_t head = 0U; head < plan.heads; ++head) {
             const float* source = in + ((((std::size_t)position * plan.heads) + head) * plan.dim);
             float* dest = out + ((((std::size_t)position * plan.heads) + head) * plan.dim);
