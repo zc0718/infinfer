@@ -336,10 +336,25 @@ typedef enum infr_activation {
    */
     INFR_ACT_HARD_SIGMOID = 7,
     /**
+     * @brief [en] `x * sigmoid(x)`, the gate every YOLOv11 block uses.
+     * @brief [zh] `x * sigmoid(x)`，YOLOv11 的每个块都用它。
+     * @note [en] A **spelling**, not a new kernel: the body is `sigmoid` followed by `mul`, two cells
+     *            that are already registered, and a tier that speeds either of them up speeds this up.
+     *            It gets a code because a graph node's activation is an attribute, and a detector that
+     *            has to spell `mul` next to every convolution is a detector nobody exports by accident
+     *            -- the measured cost is one table row, and the alternative is every importer writing
+     *            the same two-node pattern and getting the operand order wrong somewhere.
+     * @note [zh] 它是一个**写法**，不是新内核：体内是 `sigmoid` 接 `mul`，两个格都已注册，任何一格
+     *           变快它就变快。它单独占一个码，是因为节点上的激活是一个属性——而一个必须在每个卷积旁
+     *           边手写 `mul` 的检测器，是没人会无意中导出对的检测器。代价是一行表项，另一条路是每个
+     *           导入器都把同一个两节点模式写一遍、并在某处把操作数顺序写反。
+     */
+    INFR_ACT_SILU = 8,
+    /**
    * @brief [en] Number of codes (not an activation).
    * @brief [zh] 码值个数（不是激活）。
    */
-    INFR_ACT_COUNT = 8
+    INFR_ACT_COUNT = 9
 } infr_activation;
 
 /* Install-only guard: this header is the ABI, so a C99 consumer must be able to
@@ -351,7 +366,7 @@ typedef enum infr_activation {
  * 它，尽管库 本身按 C11 构建。该属性由 `header_dialect_gate`
  * 守住；没有守卫，他们连 include 都过不去。 */
 #if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
-_Static_assert(INFR_ACT_COUNT == 8, "activation codes are contract; extend the enum and the switch together");
+_Static_assert(INFR_ACT_COUNT == 9, "activation codes are contract; extend the enum and the switch together");
 #endif
 
 /**

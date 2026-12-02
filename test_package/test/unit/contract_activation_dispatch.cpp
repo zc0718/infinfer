@@ -41,14 +41,36 @@ TEST(ContractActivation, DispatchMatchesThePinnedContract) {
         float want;
     };
     const Case cases[] = {
-        {INFR_ACT_RELU, -2.0F, 0.0F},        {INFR_ACT_RELU, 3.0F, 3.0F},         {INFR_ACT_RELU_N1_TO_1, -2.0F, -1.0F},
-        {INFR_ACT_RELU_N1_TO_1, 0.5F, 0.5F}, {INFR_ACT_RELU_N1_TO_1, 9.0F, 1.0F}, {INFR_ACT_RELU6, -1.0F, 0.0F},
-        {INFR_ACT_RELU6, 10.0F, 6.0F},       {INFR_ACT_SIGN_BIT, -2.0F, -1.0F},   {INFR_ACT_SIGN_BIT, 3.0F, 1.0F},
-        {INFR_ACT_HARD_SWISH, 0.0F, 0.0F},   {INFR_ACT_HARD_SWISH, 3.0F, 3.0F},   {INFR_ACT_HARD_SWISH, -4.0F, 0.0F},
+        {INFR_ACT_RELU, -2.0F, 0.0F},
+        {INFR_ACT_RELU, 3.0F, 3.0F},
+        {INFR_ACT_RELU_N1_TO_1, -2.0F, -1.0F},
+        {INFR_ACT_RELU_N1_TO_1, 0.5F, 0.5F},
+        {INFR_ACT_RELU_N1_TO_1, 9.0F, 1.0F},
+        {INFR_ACT_RELU6, -1.0F, 0.0F},
+        {INFR_ACT_RELU6, 10.0F, 6.0F},
+        {INFR_ACT_SIGN_BIT, -2.0F, -1.0F},
+        {INFR_ACT_SIGN_BIT, 3.0F, 1.0F},
+        {INFR_ACT_HARD_SWISH, 0.0F, 0.0F},
+        {INFR_ACT_HARD_SWISH, 3.0F, 3.0F},
+        {INFR_ACT_HARD_SWISH, -4.0F, 0.0F},
         /* hard-sigmoid is the SE gate: relu6(x + 3) / 6, so it saturates at 0 and 1
          * and is exactly 0.5 at the origin. 0.5 is the case a "sigmoid" typo would
          * still pass, which is why the two saturation ends are here as well. */
-        {INFR_ACT_HARD_SIGMOID, -4.0F, 0.0F}, {INFR_ACT_HARD_SIGMOID, 0.0F, 0.5F}, {INFR_ACT_HARD_SIGMOID, 9.0F, 1.0F},
+        {INFR_ACT_HARD_SIGMOID, -4.0F, 0.0F},
+        {INFR_ACT_HARD_SIGMOID, 0.0F, 0.5F},
+        {INFR_ACT_HARD_SIGMOID, 9.0F, 1.0F},
+        /* `silu` is a composition, so its pins are the two ends and a value that is neither: 0 maps to 0
+         * exactly, a large positive value is almost the identity, a large negative one is almost 0, and
+         * `1.0F` is `1/(1+e^-1)`. A composition that swapped its operands would still pass the first
+         * and last of those, which is why the middle one is here.
+         *
+         * `silu` 是组合，所以钉住两端与一个既不是端的值：0 精确映到 0、大正数几乎是恒等、大负数几乎
+         * 是 0，而 `1.0F` 是 `1/(1+e^-1)`。把操作数写反的组合仍能通过第一条与最后一条，所以中间这条
+         * 在这里。 */
+        {INFR_ACT_SILU, 0.0F, 0.0F},
+        {INFR_ACT_SILU, 1.0F, 0.7310586F},
+        {INFR_ACT_SILU, -1.0F, -0.2689414F},
+        {INFR_ACT_SILU, 8.0F, 7.9973172F},
     };
     for (const Case& item : cases) {
         const infr_act_f32_fn fn = infr_activation_f32(item.act);

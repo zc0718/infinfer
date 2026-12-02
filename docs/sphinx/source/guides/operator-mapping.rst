@@ -94,6 +94,36 @@ re-derived here: the same rule is the reference implementation in the int8
 convolution tests, so an imported model and a hand-written fixture agree by
 construction rather than by hope.
 
+Two things are deliberately **not** in the vocabulary
+------------------------------------------------------
+
+Both were asked for by a model family, and both answers are decisions rather than
+backlog items, because a backlog item nobody intends to build is a promise with a
+different spelling.
+
+**Non-maximum suppression** is a selection over boxes, not a layer over a dense
+tensor: its output length depends on the data, so a ``matrix.yml`` cell would
+claim a per-element tier story that cannot exist (there is nothing to vectorise
+across a variable candidate count, and the cost is dominated by comparisons and a
+partial sort). A detection case that needs it gets a bounded L2 helper -- fixed
+candidate capacity, fixed output capacity -- and that helper is a *triggered*
+deliverable: it starts when a detection model enters the supported set. Writing
+the cell today would put "NMS" on the capability page as something that is owed
+and can never be judged the way the other cells are judged.
+
+**Mixed 16x8 quantisation** (int16 activations, int8 weights, int64 bias) is what
+two real unet decoders contain, and it is not served. The distinction matters:
+``int16`` *does* exist in the matrix -- as an element type of the ``fc``/``dot``
+kernels, where the DSP extension accumulates ``int16 x int16`` into ``int64``
+natively. What does not exist is a **layer-level** 16x8 path: ``conv2d`` and
+``transpose_conv`` take int8 activations, and a second activation width needs its
+own requantisation rules (a different accumulator width, a different saturation
+bound, per-channel scales applied at a different point) plus its own evidence,
+which is a second numeric width across every tier rather than a row in a table.
+No claim on this page depends on it, so the honest form is an exclusion that names
+the reason: those decoders are refused by name, and the reason is the lack of the
+16x8 path, not the lack of a transposed convolution.
+
 What this page does not do
 --------------------------
 

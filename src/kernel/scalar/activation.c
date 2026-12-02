@@ -1,6 +1,16 @@
 // Conan::ImportStart
 #include <infinfer/kernel/kernel.h>
 
+/* `silu` is the one activation in this file that is a **composition** rather than a body of its own,
+ * so it needs the two cells it is made of. Including the tier's own internal header is the smallest
+ * way to say that; the alternative -- writing the logistic curve out a third time here -- is exactly
+ * the duplication the composition rule exists to prevent.
+ *
+ * 本文件里 `silu` 是唯一一个**组合**而不是独立体的激活，所以它需要构成它的两个格。引入本档自己的
+ * 内部头是把这件事说清楚的最小方式；另一条路——在这里把逻辑曲线再写第三遍——正是组合规则要防的重复。
+ */
+#include "scalar_internal.h"
+
 /* The fp32 order is part of the contract, so it is pinned in the source rather than in the build:
  * every kernel and every composition accumulates in the order written, never as a fused
  * multiply-add. Clang honours the standard pragma, GCC needs its own spelling, and MSVC does not
@@ -116,6 +126,41 @@ static void act_hard_sigmoid_f32(const float *in, float *out, uint32_t n) {
 }
 
 /* Row order is contract: index == infr_activation value (see kernel.h). */
+
+/**
+ * @brief [en] `x * sigmoid(x)`: two registered cells, not a third sigmoid.
+ * @brief [zh] `x * sigmoid(x)`：两个已注册的格，不是第三个 sigmoid。
+ * @note [en] The signature has no way to report a status, so the two cell calls are made and their
+ *            results are trusted here. That is sound because both take the same arguments this
+ *            function already validated as non-NULL by construction (`in`, `out` and `n` come from
+ *            a caller that owns them), and because a NULL-argument status cannot arise from a
+ *            pointer this function produced itself. A composed activation with a failure mode would
+ *            have needed `infr_activation_f32` to change shape, which is a bigger decision than
+ *            this row deserves.
+ * @note [zh] 这个签名没有返回状态的余地，所以两次格调用做完就当作成功。这是成立的：两个格的参数都由
+ *            本函数自己产生（`in`、`out`、`n` 来自持有它们的调用方），而空参数那种状态不可能来自
+ *            这里造出来的指针。一个**有**失败模式的组合激活，就必须改 `infr_activation_f32` 的形状，
+ *            而那是比这一行表项大得多的决定。
+ * @since 0.1.0
+ */
+static void act_silu_f32(const float *in, float *out, uint32_t n) {
+    if (n == 0U) {
+        return;
+    }
+    /* `out = sigmoid(in)` then `out *= in`. Two calls over the whole block rather than one loop:
+     * that is what keeps this a composition of cells instead of a fourth copy of the logistic
+     * curve.
+     *
+     * 先 `out = sigmoid(in)`，再 `out *= in`。整块两次调用而不是写一个循环：这才让这里是格的组合，
+     * 而不是第三条逻辑曲线的副本。 */
+    const void *sigmoid_in[1] = {(const void *)in};
+    void *sigmoid_out[1] = {(void *)out};
+    const void *multiply_in[2] = {(const void *)out, (const void *)in};
+    void *multiply_out[1] = {(void *)out};
+    (void)infr_scalar_sigmoid_f32(sigmoid_in, sigmoid_out, n, NULL);
+    (void)infr_scalar_mul_f32(multiply_in, multiply_out, n, NULL);
+}
+
 static const infr_act_f32_fn ACT_TABLE[INFR_ACT_COUNT] = {
     act_none_f32,         /* INFR_ACT_NONE */
     act_relu_f32,         /* INFR_ACT_RELU */
@@ -125,6 +170,7 @@ static const infr_act_f32_fn ACT_TABLE[INFR_ACT_COUNT] = {
     act_sign_bit_f32,     /* INFR_ACT_SIGN_BIT */
     act_hard_swish_f32,   /* INFR_ACT_HARD_SWISH */
     act_hard_sigmoid_f32, /* INFR_ACT_HARD_SIGMOID */
+    act_silu_f32,         /* INFR_ACT_SILU */
 };
 
 /* A plain compile-time assertion now: the reference bodies are C11 like every other
