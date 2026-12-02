@@ -41,6 +41,17 @@ def _schema():
     return schema
 
 
+# Operators the importer serves by rewriting the graph rather than by emitting a node: `RELU`
+# becomes the producing node's activation byte. Kept apart from `BUILTINS` on purpose -- `BUILTINS`
+# maps an operator to a blob op code, and a folded operator has none: listing it there would make
+# R13's target check look for an op called `relu` that the frozen table does not have.
+#
+# 导入器靠**改写图**而不是靠产出节点来服务的算子：`RELU` 会变成产出节点的激活字节。刻意与
+# `BUILTINS` 分开——`BUILTINS` 把算子映到 blob 算子码，而折叠型算子没有码：把它列进去会让 R13
+# 的目标检查去找一个冻结表里并不存在的 `relu` 算子。
+FOLDED = {"RELU"}
+
+
 class Unsupported(Exception):
     """A model this front end cannot translate, naming the reason."""
 
@@ -83,6 +94,21 @@ BUILTINS = {
     # `STRIDED_SLICE` 不会走到二元分支——它有独立分支、会变成一串单轴 `slice` 节点——但仍列在这里，
     # 这样 `check()` 接受这个算子，算子自身的类型规则（整数常量）也会作用到它身上。
     "STRIDED_SLICE": "slice",
+    # The six whose blob operators already existed and only the TFLite parameter arm was missing.
+    # They were the seven entries R13's second door found (gaps G-240): the matrix had claimed them
+    # since the front end landed, and nothing had ever asked whether the importer could serve them.
+    # `RELU` is not here because it becomes the producing node's activation byte rather than a node
+    # of its own.
+    #
+    # 六个 blob 算子早已存在、只缺 TFLite 参数支的。它们就是 R13 第二扇门找到的那七条（gaps
+    # G-240）：矩阵从前端落地起就声称着它们，而"导入器能否服务"从来没人问过。`RELU` 不在此列，
+    # 因为它是折成产出节点的激活字节，而不是自成节点。
+    "TRANSPOSE": "transpose",
+    "CONCATENATION": "concat",
+    "SLICE": "slice",
+    "MAX_POOL_2D": "max_pool2d",
+    "MEAN": "mean_hw",
+    "RESIZE_NEAREST_NEIGHBOR": "resize",
 }
 
 # Operators that change how a tensor is spelled, never its numbers. The blob names tensors by slot
@@ -400,7 +426,7 @@ def check(model):
         for index, op in enumerate(subgraph.operators):
             name = f"op{index}"
             builtin = codes[op.opcodeIndex]
-            if builtin in BUILTINS or builtin in PASSTHROUGH:
+            if builtin in BUILTINS or builtin in PASSTHROUGH or builtin in FOLDED:
                 problems.extend(_type_problems(model, subgraph, op, name, schema, builtin))
                 continue
             reason = DEFERRED.get(builtin)
@@ -658,9 +684,197 @@ def translate(model):
                 shape_of[stage_name] = list(current_dims)
                 current = stage_name
             continue
+        if builtin == "TRANSPOSE":
+            # The blob's transpose record is `p = (rank, permutation packed three bits per axis)`.
+            # TFLite ships the permutation as a constant tensor; the packing is the same one the
+            # ONNX arm uses, which is the concrete meaning of "both front ends land in one format".
+            #
+            # blob 的转置记录是 `p = (rank, 每轴 3 位的置换打包)`。TFLite 把置换作为常量张量给出；打包
+            # 与 ONNX 那条支一样，这就是"两个前端落在同一种格式"的具体含义。
+            perm = constant_ints(model, schema, subgraph.tensors[op.inputs[1]])
+            if perm is None:
+                raise Unsupported(f"op{index}: the permutation must be a static integer tensor")
+            rank = len(out_dims)
+            if sorted(perm) != list(range(rank)) or rank > 4:
+                raise Unsupported(f"op{index}: permutation {list(perm)} is not a rank-{rank} "
+                                  "permutation, or the rank exceeds the four the record packs")
+            packed = sum((int(axis) & 0x7) << (3 * position) for position, axis in enumerate(perm))
+            nodes.append({"op": "transpose", "in": resolved(named(op.inputs[0])), "out": out_name,
+                          "p": (rank, packed, 0, 0)})
+            continue
+        if builtin == "CONCATENATION":
+            # Two inputs, because the blob's node reads `in` and `w`. A three-way concatenation is
+            # a chain of two, which the format can express with an extra runtime slot -- it is
+            # refused here by name rather than silently dropping an operand, and the refusal is
+            # what keeps this arm honest until the chaining is written.
+            #
+            # 只接两个输入，因为 blob 的节点读 `in` 与 `w`。三路拼接是两次两路的链，格式能表达（多一个
+            # 运行期槽）——这里按名拒绝而不是悄悄丢一个操作数，这条拒绝正是这个分支在链式拼接写出来
+            # 之前保持诚实的东西。
+            options = op.builtinOptions
+            rank = len(out_dims)
+            axis = int(getattr(options, "axis", 0) or 0) if options is not None else 0
+            axis = axis + rank if axis < 0 else axis
+            if len(op.inputs) != 2:
+                raise Unsupported(f"op{index}: CONCATENATION of {len(op.inputs)} tensors; the "
+                                  "blob's node has two operands and the chaining is not written")
+            if axis < 0 or axis >= rank:
+                raise Unsupported(f"op{index}: axis {axis} is outside rank {rank}")
+            nodes.append({"op": "concat", "in": resolved(named(op.inputs[0])),
+                          "w": resolved(named(op.inputs[1])), "out": out_name,
+                          "p": (axis, 0, 0, 0)})
+            continue
+        if builtin == "SLICE":
+            # `begin` + `size` rather than `begin` + `end`, and `size = -1` means "to the end".
+            # Once the end is computed this is the same per-axis decomposition STRIDED_SLICE uses,
+            # so it calls the same builder instead of growing a second one.
+            #
+            # 这里是 `begin` + `size` 而不是 `begin` + `end`，且 `size = -1` 表示"到轴末"。算出终点之后
+            # 就与 STRIDED_SLICE 的逐轴分解完全一样，所以调用同一个构造器，而不是长出第二份。
+            src = resolved(named(op.inputs[0]))
+            src_dims = shape_of[src]
+            rank = len(src_dims)
+            begin = constant_ints(model, schema, subgraph.tensors[op.inputs[1]])
+            sizes = constant_ints(model, schema, subgraph.tensors[op.inputs[2]])
+            if begin is None or sizes is None:
+                raise Unsupported(f"op{index}: SLICE needs static begin and size tensors")
+            if not len(begin) == len(sizes) or len(begin) > rank:
+                raise Unsupported(f"op{index}: {len(begin)} begin value(s) and {len(sizes)} size(s) "
+                                  f"for a rank-{rank} tensor")
+            cuts = []
+            for axis in range(len(begin)):
+                dim = int(src_dims[axis])
+                start = int(begin[axis])
+                if start < 0:
+                    start += dim
+                start = max(0, min(start, dim))
+                size = int(sizes[axis])
+                stop = dim if size == -1 else min(dim, start + size)
+                if stop <= start:
+                    raise Unsupported(f"op{index}: axis {axis} slices to nothing")
+                if start == 0 and stop == dim:
+                    continue
+                cuts.append((axis, start, stop))
+            if not cuts:
+                alias_of[out_name] = src
+                shape_of[out_name] = list(src_dims)
+                continue
+            current = src
+            current_dims = list(src_dims)
+            for position, (axis, start, stop) in enumerate(cuts):
+                stage_name = out_name if position == len(cuts) - 1 else f"{out_name}~a{axis}"
+                current_dims[axis] = stop - start
+                declare(stage_name, list(current_dims), b"")
+                nodes.append({"op": "slice", "in": current, "out": stage_name,
+                              "p": (axis, start, stop, 0)})
+                shape_of[stage_name] = list(current_dims)
+                current = stage_name
+            continue
+        if builtin == "MAX_POOL_2D":
+            # One pad value per axis in the record, while TFLite's SAME can be asymmetric: the pad
+            # total is computed here and an odd total is refused by name, because rounding it
+            # would move the window by a pixel and still produce the declared extent.
+            #
+            # 记录每条轴只有一个填充值，而 TFLite 的 SAME 可以不对称：这里算出填充总量，奇数总量按名
+            # 拒绝——把它取整会让窗口挪一个像素、却仍产出声明的尺寸。
+            options = op.builtinOptions
+            if options is None:
+                raise Unsupported(f"op{index}: MAX_POOL_2D without options")
+            src = resolved(named(op.inputs[0]))
+            src_dims = shape_of[src]
+            if len(src_dims) != 4:
+                raise Unsupported(f"op{index}: input rank {len(src_dims)}; the blob's pool reads "
+                                  "an NHWC tensor")
+            kernel_h, kernel_w = int(options.filterHeight), int(options.filterWidth)
+            stride_h, stride_w = int(options.strideH), int(options.strideW)
+            if kernel_h != kernel_w or stride_h != stride_w:
+                raise Unsupported(f"op{index}: pool {kernel_h}x{kernel_w} stride {stride_h}x"
+                                  f"{stride_w}; the blob's pool record carries one of each")
+            same = enum_name(schema.Padding, int(options.padding)) == "SAME"
+            pad = 0
+            if same:
+                total_h = max((int(src_dims[1]) - 1) // stride_h * stride_h + kernel_h - int(src_dims[1]), 0)
+                total_w = max((int(src_dims[2]) - 1) // stride_w * stride_w + kernel_w - int(src_dims[2]), 0)
+                if total_h % 2 != 0 or total_w % 2 != 0:
+                    raise Unsupported(f"op{index}: SAME needs an uneven pad ({total_h}, {total_w}) "
+                                      "and the record carries one symmetric value per axis")
+                pad = total_h // 2
+            fused = int(getattr(options, "fusedActivationFunction", 0) or 0)
+            activation = FUSED_ACTIVATIONS.get(enum_name(schema.ActivationFunctionType, fused))
+            if activation is None:
+                raise Unsupported(f"op{index}: fused activation "
+                                  f"{enum_name(schema.ActivationFunctionType, fused)} has no code")
+            nodes.append({"op": "max_pool2d", "in": src, "out": out_name,
+                          "p": (kernel_h, stride_h, pad, 0), "act": activation})
+            continue
+        if builtin == "MEAN":
+            # `mean_hw` reduces H and W and nothing else, so only `axes == [1, 2]` on an NHWC
+            # tensor is translated. Any other axes list is a different reduction and is refused by
+            # name; `keep_dims` must stay on, because the record has no field for dropping them.
+            #
+            # `mean_hw` 只归约 H 与 W，所以只翻译 NHWC 张量上 `axes == [1, 2]`。别的轴列表是另一种
+            # 归约，按名拒绝；`keep_dims` 必须保留，因为记录里没有丢掉维度的字段。
+            options = op.builtinOptions
+            axes = constant_ints(model, schema, subgraph.tensors[op.inputs[1]])
+            if axes is None:
+                raise Unsupported(f"op{index}: MEAN needs a static axes tensor")
+            if [int(axis) for axis in axes] != [1, 2]:
+                raise Unsupported(f"op{index}: MEAN over axes {[int(a) for a in axes]}; the "
+                                  "blob's `mean_hw` reduces 1 and 2 (NHWC) and nothing else")
+            if options is not None and not bool(getattr(options, "keepDims", True)):
+                raise Unsupported(f"op{index}: MEAN with keep_dims=false; the record keeps them")
+            nodes.append({"op": "mean_hw", "in": resolved(named(op.inputs[0])), "out": out_name,
+                          "p": (0, 0, 0, 0)})
+            continue
+        if builtin == "RESIZE_NEAREST_NEIGHBOR":
+            # The runtime's index rule is `src = (dst * in) / out`, which is what TFLite computes
+            # with `half_pixel_centers = false` -- the same rule the ONNX arm accepts as
+            # `coordinate_transformation_mode = asymmetric`. The other two settings pick different
+            # source pixels, so they are refused rather than translated into other numbers.
+            #
+            # 运行期的索引规则是 `src = (dst * in) / out`，也就是 TFLite 在 `half_pixel_centers =
+            # false` 时算的东西——与 ONNX 那条支接受的 `asymmetric` 是同一条规则。另外两种设置取
+            # 不同的源像素，所以按名拒绝，而不是翻译成另一组数。
+            options = op.builtinOptions
+            if options is not None:
+                if bool(getattr(options, "alignCorners", False)):
+                    raise Unsupported(f"op{index}: RESIZE_NEAREST_NEIGHBOR with align_corners")
+                if bool(getattr(options, "halfPixelCenters", False)):
+                    raise Unsupported(f"op{index}: RESIZE_NEAREST_NEIGHBOR with half_pixel_centers")
+            if len(out_dims) != 4:
+                raise Unsupported(f"op{index}: resize to rank {len(out_dims)}; only NHWC")
+            if any(int(extent) < 1 or int(extent) > 255 for extent in out_dims):
+                raise Unsupported(f"op{index}: target {list(out_dims)} is outside 1..255, the "
+                                  "eight bits per axis the record carries")
+            packed = sum((int(out_dims[axis]) & 0xFF) << (8 * axis) for axis in range(4))
+            nodes.append({"op": "resize", "in": resolved(named(op.inputs[0])), "out": out_name,
+                          "p": (0, packed, 0, 0)})
+            continue
+        if builtin == "RELU":
+            # Folded into the producing node's activation byte rather than given a node of its own,
+            # because that byte is where the blob says "activation". Two cases have no producer to
+            # fold into and are refused by name: a relu fed directly by the graph input, and a
+            # producer that already carries an activation (folding would overwrite it).
+            #
+            # 折进产出节点的激活字节，而不是自己成一个节点，因为 blob 就是用那个字节表示"激活"。
+            # 两种没有可折叠对象的情况按名拒绝：图输入直接喂的 relu，以及产出节点已经有激活（折进去
+            # 会覆盖它）。
+            src = resolved(named(op.inputs[0]))
+            producer = next((node for node in reversed(nodes) if node.get("out") == src), None)
+            if producer is None:
+                raise Unsupported(f"op{index}: RELU reads '{src}', which no node produces; folding "
+                                  "needs a producer to fold into")
+            if str(producer.get("act", "none") or "none") != "none":
+                raise Unsupported(f"op{index}: RELU reads '{src}', whose producer already carries "
+                                  f"activation {producer.get('act')}")
+            if math.prod(shape_of[src]) != math.prod(out_dims):
+                raise Unsupported(f"op{index}: RELU changes the element count")
+            producer["act"] = "relu"
+            producer["out"] = out_name
+            shape_of[out_name] = list(out_dims)
+            continue
         if builtin in ("CONV_2D", "DEPTHWISE_CONV_2D"):
             # Both land on the blob's one `conv2d` node, because the blob's convolution **is**
-            # grouped: `p[3]` is the group count, dense is `1` and depthwise is `in_channels`. The
             # difference the front end has to get right is the filter layout (see
             # `depthwise_filter`) plus the geometry.
             #
@@ -1263,6 +1477,177 @@ def selftest():
             raise Unsupported(f"a uint8 tensor was refused without naming its width: {exc}")
     else:
         raise Unsupported("a uint8 graph was accepted into a slot table that cannot state it")
+
+    # The six arms R13's second door found (gaps G-240), each with the assertion that matters: the
+    # **packed value** in the node, not "it translated". A front end that emits the right operator
+    # with the wrong packing passes the second kind of check and produces another program.
+    #
+    # R13 第二扇门找到的六条分支（gaps G-240），每条都断在最要紧的地方：节点里的**打包值**，而不是
+    # "它翻译成功了"。产出对的算子、错的打包的前端能过第二种检查，却算出另一个程序。
+
+    transpose_perm = np.array([0, 2, 1, 3], dtype="<i4")
+    transpose_model = make_model(
+        [("x", [1, 2, 3, 1], schema.TensorType.FLOAT32, None),
+         ("perm", [4], schema.TensorType.INT32, transpose_perm.tobytes()),
+         ("y", [1, 3, 2, 1], schema.TensorType.FLOAT32, None)],
+        [("TRANSPOSE", [0, 1], [2], None)])
+    if check(transpose_model):
+        raise Unsupported(f"TRANSPOSE was refused: {check(transpose_model)}")
+    transpose_node = blobfmt.nodes(translate(transpose_model))[1]
+    want_packed = (0 & 7) | (2 << 3) | (1 << 6) | (3 << 9)
+    if transpose_node[0] != blobfmt.OP["transpose"] or transpose_node[4] != (4, want_packed, 0, 0):
+        raise Unsupported(f"TRANSPOSE packed {transpose_node[4]}, expected (4, {want_packed}, 0, 0)")
+
+    concat_options = schema.ConcatenationOptionsT()
+    concat_options.axis = -1
+    concat_model = make_model(
+        [("a", [1, 2, 2, 1], schema.TensorType.FLOAT32, None),
+         ("b", [1, 2, 2, 1], schema.TensorType.FLOAT32, None),
+         ("y", [1, 2, 2, 2], schema.TensorType.FLOAT32, None)],
+        [("CONCATENATION", [0, 1], [2], concat_options)])
+    if check(concat_model):
+        raise Unsupported(f"CONCATENATION was refused: {check(concat_model)}")
+    concat_node = blobfmt.nodes(translate(concat_model))[1]
+    if concat_node[0] != blobfmt.OP["concat"] or concat_node[4][0] != 3:
+        raise Unsupported(f"CONCATENATION with axis -1 on rank 4 packed {concat_node[4]}, expected 3")
+    three_way = make_model(
+        [("a", [1, 2, 2, 1], schema.TensorType.FLOAT32, None),
+         ("b", [1, 2, 2, 1], schema.TensorType.FLOAT32, None),
+         ("c", [1, 2, 2, 1], schema.TensorType.FLOAT32, None),
+         ("y", [1, 2, 2, 3], schema.TensorType.FLOAT32, None)],
+        [("CONCATENATION", [0, 1, 2], [3], concat_options)])
+    try:
+        translate(three_way)
+    except Unsupported as exc:
+        if "two operands" not in str(exc):
+            raise Unsupported(f"a three-way concat was refused without naming the arity: {exc}")
+    else:
+        raise Unsupported("a three-way concurrency was translated by an arm that has two operands")
+
+    slice_model = make_model(
+        [("x", [1, 4, 4, 1], schema.TensorType.FLOAT32, None),
+         ("begin", [4], schema.TensorType.INT32, np.array([0, 1, 1, 0], dtype="<i4").tobytes()),
+         ("size", [4], schema.TensorType.INT32, np.array([1, 2, -1, 1], dtype="<i4").tobytes()),
+         ("y", [1, 2, 3, 1], schema.TensorType.FLOAT32, None)],
+        [("SLICE", [0, 1, 2], [3], None)])
+    if check(slice_model):
+        raise Unsupported(f"SLICE was refused: {check(slice_model)}")
+    slice_nodes = [node for node in blobfmt.nodes(translate(slice_model)) if node[0] == blobfmt.OP["slice"]]
+    if [node[4] for node in slice_nodes] != [(1, 1, 3, 0), (2, 1, 4, 0)]:
+        raise Unsupported(f"SLICE decomposed to {[node[4] for node in slice_nodes]}, expected "
+                          "[(1, 1, 3, 0), (2, 1, 4, 0)]")
+
+    pool_options = schema.Pool2DOptionsT()
+    pool_options.filterHeight = 2
+    pool_options.filterWidth = 2
+    pool_options.strideH = 2
+    pool_options.strideW = 2
+    pool_options.padding = schema.Padding.SAME
+    pool_model = make_model(
+        [("x", [1, 4, 4, 1], schema.TensorType.FLOAT32, None),
+         ("y", [1, 2, 2, 1], schema.TensorType.FLOAT32, None)],
+        [("MAX_POOL_2D", [0], [1], pool_options)])
+    if check(pool_model):
+        raise Unsupported(f"MAX_POOL_2D was refused: {check(pool_model)}")
+    pool_node = blobfmt.nodes(translate(pool_model))[1]
+    if pool_node[0] != blobfmt.OP["max_pool2d"] or pool_node[4] != (2, 2, 0, 0):
+        raise Unsupported(f"MAX_POOL_2D packed {pool_node[4]}, expected (2, 2, 0, 0)")
+    if [node[0] for node in blobfmt.nodes(translate(pool_model))] != [blobfmt.OP["input"],
+                                                                     blobfmt.OP["max_pool2d"]]:
+        raise Unsupported("MAX_POOL_2D emitted more than its own node")
+    uneven_pool = schema.Pool2DOptionsT()
+    uneven_pool.filterHeight = 3
+    uneven_pool.filterWidth = 3
+    uneven_pool.strideH = 2
+    uneven_pool.strideW = 2
+    uneven_pool.padding = schema.Padding.SAME
+    uneven_model = make_model(
+        [("x", [1, 4, 4, 1], schema.TensorType.FLOAT32, None),
+         ("y", [1, 2, 2, 1], schema.TensorType.FLOAT32, None)],
+        [("MAX_POOL_2D", [0], [1], uneven_pool)])
+    try:
+        translate(uneven_model)
+    except Unsupported as exc:
+        if "uneven" not in str(exc):
+            raise Unsupported(f"an asymmetric SAME pool was refused without saying why: {exc}")
+    else:
+        raise Unsupported("a pool needing an uneven pad was translated into one symmetric value")
+
+    mean_options = schema.ReducerOptionsT()
+    mean_options.keepDims = True
+    mean_model = make_model(
+        [("x", [1, 4, 4, 1], schema.TensorType.FLOAT32, None),
+         ("axes", [2], schema.TensorType.INT32, np.array([1, 2], dtype="<i4").tobytes()),
+         ("y", [1, 1, 1, 1], schema.TensorType.FLOAT32, None)],
+        [("MEAN", [0, 1], [2], mean_options)])
+    if check(mean_model):
+        raise Unsupported(f"MEAN over [1, 2] was refused: {check(mean_model)}")
+    if blobfmt.nodes(translate(mean_model))[1][0] != blobfmt.OP["mean_hw"]:
+        raise Unsupported("MEAN over [1, 2] did not become `mean_hw`")
+    wrong_axes = make_model(
+        [("x", [1, 4, 4, 1], schema.TensorType.FLOAT32, None),
+         ("axes", [1], schema.TensorType.INT32, np.array([1], dtype="<i4").tobytes()),
+         ("y", [1, 1, 4, 1], schema.TensorType.FLOAT32, None)],
+        [("MEAN", [0, 1], [2], mean_options)])
+    try:
+        translate(wrong_axes)
+    except Unsupported as exc:
+        if "axes" not in str(exc):
+            raise Unsupported(f"MEAN over other axes was refused without naming them: {exc}")
+    else:
+        raise Unsupported("MEAN over [1] was translated by an operator that reduces 1 and 2")
+
+    resize_options = schema.ResizeNearestNeighborOptionsT()
+    resize_options.alignCorners = False
+    resize_options.halfPixelCenters = False
+    resize_model = make_model(
+        [("x", [1, 2, 2, 1], schema.TensorType.FLOAT32, None),
+         ("size", [2], schema.TensorType.INT32, np.array([4, 4], dtype="<i4").tobytes()),
+         ("y", [1, 4, 4, 1], schema.TensorType.FLOAT32, None)],
+        [("RESIZE_NEAREST_NEIGHBOR", [0, 1], [2], resize_options)])
+    if check(resize_model):
+        raise Unsupported(f"RESIZE_NEAREST_NEIGHBOR was refused: {check(resize_model)}")
+    resize_node = blobfmt.nodes(translate(resize_model))[1]
+    want_resize = 1 | (4 << 8) | (4 << 16) | (1 << 24)
+    if resize_node[0] != blobfmt.OP["resize"] or resize_node[4] != (0, want_resize, 0, 0):
+        raise Unsupported(f"RESIZE packed {resize_node[4]}, expected (0, {want_resize}, 0, 0)")
+    half_pixel_resize = schema.ResizeNearestNeighborOptionsT()
+    half_pixel_resize.halfPixelCenters = True
+    shifted_model = make_model(
+        [("x", [1, 2, 2, 1], schema.TensorType.FLOAT32, None),
+         ("size", [2], schema.TensorType.INT32, np.array([4, 4], dtype="<i4").tobytes()),
+         ("y", [1, 4, 4, 1], schema.TensorType.FLOAT32, None)],
+        [("RESIZE_NEAREST_NEIGHBOR", [0, 1], [2], half_pixel_resize)])
+    try:
+        translate(shifted_model)
+    except Unsupported as exc:
+        if "half_pixel_centers" not in str(exc):
+            raise Unsupported(f"a half-pixel resize was refused without naming it: {exc}")
+    else:
+        raise Unsupported("a half-pixel resize was translated into the asymmetric index rule")
+
+    # `RELU` folds into its producer rather than becoming a node, so what is asserted is that the
+    # **producer** gained the activation and now writes the relu's output slot.
+    # `RELU` 折进产出节点而不是自成节点，所以断言的是**产出节点**拿到了激活、并且改写成 relu 的输出槽。
+    relu_model = make_model(
+        [("x", [1, 4], schema.TensorType.FLOAT32, None),
+         ("w", [2, 4], schema.TensorType.FLOAT32, np.zeros(8, dtype="<f4").tobytes()),
+         ("y", [1, 2], schema.TensorType.FLOAT32, None)],
+        [("FULLY_CONNECTED", [0, 1], [2], schema.FullyConnectedOptionsT()),
+         ("RELU", [2], [3], None)])
+    relu_model.subgraphs[0].tensors.append(schema.TensorT())
+    relu_model.subgraphs[0].tensors[-1].name = "z"
+    relu_model.subgraphs[0].tensors[-1].shape = [1, 2]
+    relu_model.subgraphs[0].tensors[-1].type = schema.TensorType.FLOAT32
+    relu_model.subgraphs[0].tensors[-1].buffer = 0
+    relu_model.subgraphs[0].outputs = [3]
+    if check(relu_model):
+        raise Unsupported(f"a folded RELU was refused: {check(relu_model)}")
+    folded = blobfmt.nodes(translate(relu_model))
+    if [node[0] for node in folded] != [blobfmt.OP["input"], blobfmt.OP["fc"]]:
+        raise Unsupported(f"RELU did not fold away: {[node[0] for node in folded]}")
+    if folded[1][1] != 1:
+        raise Unsupported(f"the producer's activation byte is {folded[1][1]}, expected 1")
 
     return blob
 

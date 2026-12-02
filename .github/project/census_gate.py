@@ -572,6 +572,7 @@ def tflite_tables():
 
     return {
         "translated": (set(tflite_subset.BUILTINS) | set(tflite_subset.PASSTHROUGH)
+                       | set(getattr(tflite_subset, "FOLDED", set()))
                        | set(getattr(tflite_subset, "SPECIAL", set()))),
         "deferred": dict(tflite_subset.DEFERRED),
         "node_targets": set(tflite_subset.BUILTINS.values()),
@@ -593,23 +594,14 @@ def tflite_tables():
 # 却没人再声称了同样红。每条要么是"translate: ..."并点明让它变便宜的那个既有资产，要么是
 # "not served: ..."并给出理由——而"不服务"是裁定，不是待办。
 TFLITE_CLAIM_PLAN = {
-    "CONCATENATION": "translate: the blob already has `concat`, and the ONNX side proves the shape",
-    "MAX_POOL_2D": "translate: blob `max_pool2d` exists; the TFLite parameter arm is what is missing",
-    "MEAN": "translate for `axes == [1, 2]` only, refusing other axes by name (blob `mean_hw` reduces "
-            "H,W and nothing else)",
-    "RESIZE_NEAREST_NEIGHBOR": "translate: blob `resize` exists with the same packed extents",
-    "SLICE": "translate: blob `slice` exists; TFLite carries begin/size rather than begin/end",
-    "TRANSPOSE": "translate: blob `transpose` exists with the packed permutation",
-    "RELU": "translate by folding it into the producing node's activation byte; a standalone relu "
-            "with nothing to fold into is refused by name",
     "QUANTIZE": "not served: the blob is a typed graph, so a conversion node has no dtype to convert "
                 "into; a model whose boundary is fp32 runs on the fp32 path instead",
     "DEQUANTIZE": "not served: the same reason as QUANTIZE, seen from the other direction",
     "SUM": "not served: the blob has no reduction op -- `sum` is a kernel a composed row can use, "
            "not a node the format can express",
-    "REDUCE_MAX": "not served, and the claim is wrong: kernel `max` is the elementwise maximum (blob "
-                  "`maximum`), while TFLITE's REDUCE_MAX is a reduction, so the matrix row should "
-                  "drop this claim rather than the importer learn it",
+    "REDUCE_MAX": "not served for the same reason as SUM: kernel `max` really *is* a reduction (its "
+                  "matrix note says it returns the value and not the index), but the blob has no "
+                  "reduction node, so no `.tflite` graph carrying REDUCE_MAX can be emitted today",
 }
 
 
