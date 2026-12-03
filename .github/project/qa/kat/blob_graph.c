@@ -1536,11 +1536,20 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
  * 这个旋钮是给谁的：检测器是 50 节点 / 65 槽。所以 `helloi8` 传 16 / 40，并跑 `i8_wide`——十级
  * 恒等 `fc`、11 节点 / 31 槽——于是那两张表是被**跑过的东西**索引到默认值之外的，而不是靠注释里
  * 的一个数字。 */
+/* Sized for the **detector**: 70 slots and 55 nodes. The old defaults (16/8) were sized for the
+ * fixture chains that existed when this reader was written, and a graph one slot over the cap was
+ * refused by the table rather than by anything about the graph. A chain may still narrow them with
+ * `-D`, which is how a board with a small stack declares that it cannot host a graph this wide.
+ *
+ * 按**检测器**定的尺寸：70 槽、55 节点。原先的默认值（16/8）是给这个读取器写下时存在的夹具链定的，
+ * 而多出一个槽的图会被表拒绝、不是因为图本身有任何问题。链仍可用 `-D` 收窄它们——板子装不下这么宽的
+ * 图时，这就是它说话的方式。
+ */
 #if !defined(KAT_I8_MAX_SLOTS)
-#define KAT_I8_MAX_SLOTS 16U
+#define KAT_I8_MAX_SLOTS 80U
 #endif
 #if !defined(KAT_I8_MAX_NODES)
-#define KAT_I8_MAX_NODES 8U
+#define KAT_I8_MAX_NODES 64U
 #endif
 #define KAT_I8_DTYPE_F32 1U
 #define KAT_I8_DTYPE_I8 2U
@@ -1615,6 +1624,19 @@ static int apply_i8_activation(uint32_t act, int8_t *data, uint32_t count, float
  * **规则**，不是每个臂各选一次——宿主读取器是花代价学到这一点的（G-362）：算出来的操作数住在
  * arena 里，从常量区读它会加上别人的字节。
  */
+/* Where an operand's bytes are: the caller's buffer, the blob's image, or the arena. */
+static const void *i8_slot_operand(const unsigned char *bytes, const kat_i8_slot *slot, const int8_t *input,
+                                   uint32_t input_slot, uint32_t index, unsigned char *arena,
+                                   const uint32_t *slot_at) {
+    if (index == input_slot) {
+        return (const void *)input;
+    }
+    if (slot->byte_len != 0U) {
+        return (const void *)(bytes + slot->payload);
+    }
+    return (const void *)(arena + slot_at[index]);
+}
+
 static int i8_bind_tensor(const unsigned char *bytes, const kat_i8_slot *slot, const int8_t *input,
                           uint32_t input_slot, uint32_t index, unsigned char *arena,
                           const uint32_t *slot_at, infr_tensor *tensor, infr_shape *shape) {
@@ -1888,6 +1910,117 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
             inputs[1] = &b_tensor;
             if (infr_concat_f32(inputs, &params, &out_tensor, workspace) != INFR_OK) {
                 return KAT_BLOB_ERR_OP;
+            }
+            continue;
+        }
+
+        if (node_op[node] == 6U || node_op[node] == 14U) { /* add / sub */
+            /* The two operators that fold a zero point: `add` computes `a + b - zp`, `sub`
+             * `a - b + zp`, and both are only correct when the three slots share one mapping. That is
+             * checked rather than assumed -- an operator that does no requantisation cannot serve a
+             * graph that needs one (G-339).
+             *
+             * 折零点的两个算子：`add` 算 `a + b - zp`、`sub` 算 `a - b + zp`，两者都只在三个槽共用
+             * 一份映射时才正确。这一点是**查**的而不是假定的——不做再量化的算子服务不了需要它的图
+             * （G-339）。 */
+            const uint32_t a_index = node_in_slot[node];
+            const uint32_t b_index = node_w_slot[node];
+            const uint32_t out_index = node_out_slot[node];
+            const char *name = node_op[node] == 6U ? "add" : "sub";
+            const infr_kernel_desc *body;
+            const void *operands[2];
+            void *results[1];
+            infr_quant cell = {0};
+            if (b_index == NO_SLOT_I8 || slot_count_of[a_index] != slot_count_of[out_index] ||
+                slot_count_of[b_index] != slot_count_of[out_index]) {
+                return KAT_BLOB_ERR_SHAPE;
+            }
+            if (slots[a_index].scale != slots[out_index].scale || slots[b_index].scale != slots[out_index].scale ||
+                slots[a_index].zero_point != slots[out_index].zero_point ||
+                slots[b_index].zero_point != slots[out_index].zero_point) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            if (infr_kernel_register_scalar() != INFR_OK) {
+                return KAT_BLOB_ERR_OP;
+            }
+            body = infr_kernel_find_best(name, INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR);
+            if (body == NULL) {
+                return KAT_BLOB_ERR_OP;
+            }
+            operands[0] = a_index == input_slot ? (const void *)(const void *)input : (const void *)(arena + slot_at[a_index]);
+            operands[1] = i8_slot_operand(bytes, &slots[b_index], input, input_slot, b_index, arena, slot_at);
+            results[0] = (void *)(arena + slot_at[out_index]);
+            cell.kind = INFR_QUANT_PER_TENSOR;
+            cell.scale = slots[out_index].scale;
+            cell.zero_point = slots[out_index].zero_point;
+            if (body->fn(operands, results, slot_count_of[out_index], &cell) != INFR_OK) {
+                return KAT_BLOB_ERR_OP;
+            }
+            continue;
+        }
+
+        if (node_op[node] == 7U || node_op[node] == 8U || node_op[node] == 10U || node_op[node] == 2U ||
+            node_op[node] == 11U) { /* slice / transpose / resize / max_pool2d / softmax */
+            infr_tensor x_tensor;
+            infr_tensor y_tensor;
+            infr_shape x_shape;
+            infr_shape y_shape;
+            const uint32_t x_index = node_in_slot[node];
+            const uint32_t y_index = node_out_slot[node];
+            if (i8_bind_tensor(bytes, &slots[x_index], input, input_slot, x_index, arena, slot_at, &x_tensor,
+                              &x_shape) != 0 ||
+                i8_bind_tensor(bytes, &slots[y_index], input, input_slot, y_index, arena, slot_at, &y_tensor,
+                              &y_shape) != 0) {
+                return KAT_BLOB_ERR_SHAPE;
+            }
+            if (node_op[node] == 7U) { /* slice */
+                infr_slice_params params = {0};
+                params.axis_count = 1U;
+                params.axis[0] = node_p[node][0];
+                params.start[0] = (int64_t)node_p[node][1];
+                params.end[0] = node_p[node][2] == 0xFFFFFFFFU ? INT64_MAX : (int64_t)node_p[node][2];
+                params.step[0] = node_p[node][3] == 0U ? 1 : (int64_t)node_p[node][3];
+                if (infr_slice_f32(&x_tensor, &params, &y_tensor, workspace) != INFR_OK) {
+                    return KAT_BLOB_ERR_OP;
+                }
+            } else if (node_op[node] == 8U) { /* transpose */
+                infr_transpose_params params = {0};
+                uint32_t a;
+                params.rank = node_p[node][0];
+                if (params.rank > 4U) {
+                    return KAT_BLOB_ERR_SHAPE;
+                }
+                for (a = 0U; a < params.rank; ++a) {
+                    params.perm[a] = (node_p[node][1] >> (3U * a)) & 0x7U;
+                }
+                if (infr_transpose_f32(&x_tensor, &params, &y_tensor, workspace) != INFR_OK) {
+                    return KAT_BLOB_ERR_OP;
+                }
+            } else if (node_op[node] == 10U) { /* resize */
+                infr_resize_params params = {0};
+                params.rank = x_shape.rank;
+                params.mode = INFR_RESIZE_NEAREST;
+                if (infr_resize_f32(&x_tensor, &params, &y_tensor) != INFR_OK) {
+                    return KAT_BLOB_ERR_OP;
+                }
+            } else if (node_op[node] == 2U) { /* max_pool2d */
+                infr_pool_params params = {0};
+                params.kernel_h = node_p[node][0];
+                params.kernel_w = node_p[node][0];
+                params.stride_h = node_p[node][1];
+                params.stride_w = node_p[node][1];
+                params.pad_h = node_p[node][2];
+                params.pad_w = node_p[node][2];
+                params.channels = x_shape.dims[3];
+                if (infr_max_pool2d_f32(&x_tensor, &params, &y_tensor, workspace) != INFR_OK) {
+                    return KAT_BLOB_ERR_OP;
+                }
+            } else { /* softmax */
+                infr_softmax_params params = {0};
+                params.axis = node_p[node][0];
+                if (infr_softmax_f32(&x_tensor, &params, &y_tensor, workspace) != INFR_OK) {
+                    return KAT_BLOB_ERR_OP;
+                }
             }
             continue;
         }
