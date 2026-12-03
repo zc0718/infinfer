@@ -327,7 +327,14 @@ kernels:
   copy:
     tflite: []
     onnx: []
-    dtype_quant: [[fp32, none]]
+    # int8 joined on 2026-12-03 (G-330): the layout operators are runs of this kernel, so one int8
+    # spelling here is the prerequisite for int8 `concat`/`slice`/`resize`/`transpose`. `none` and
+    # not `tensor`: a copy moves bytes and never looks at a scale.
+    #
+    # int8 于 2026-12-03 加入（G-330）：布局算子本质是若干段 `copy`，所以这里一个 int8 拼写就是
+    # int8 `concat`/`slice`/`resize`/`transpose` 的前提。用 `none` 而不是 `tensor`：拷贝只搬字节，
+    # 从不看 scale。
+    dtype_quant: [[fp32, none], [int8, none]]
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
     grad: no-grad
     grad_why: >-

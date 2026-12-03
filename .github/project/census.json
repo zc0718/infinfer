@@ -230,6 +230,9 @@
     ],
     "sub/int8/tensor/scalar": [
       "KernelParitySub/ScalarInt8AddsTheZeroPointBack"
+    ],
+    "copy/int8/none/scalar": [
+      "KernelParityCopy/ScalarInt8CopiesBytesNotWords"
     ]
   },
   "schema": 1

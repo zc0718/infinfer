@@ -68,6 +68,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - —
    * - **no test named yet**
+   * - ``copy``
+   * - int8 / none
+   * - ✅
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - **no test named yet**
    * - ``dequantize``
    * - int8 / tensor
    * - ✅

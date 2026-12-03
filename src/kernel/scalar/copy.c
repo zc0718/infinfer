@@ -55,3 +55,36 @@ infr_status infr_scalar_copy_f32(const void *const *inputs, void *const *outputs
     memcpy(outputs[0], inputs[0], (size_t)element_count * sizeof(float)); /* DevSkim: ignore DS121708 */
     return INFR_OK;
 }
+
+/**
+ * @brief [en] Copy `element_count` bytes; the fp32 body with a one-byte element width.
+ * @brief [zh] 拷 `element_count` 个字节；fp32 体换成一字节元素宽度。
+ * @note [en] Written as `(size_t)element_count` and not `element_count * sizeof(int8_t)`, so a
+ *            reader cannot mistake it for the four-byte version with a typo.
+ * @note [zh] 写成 `(size_t)element_count` 而不是 `element_count * sizeof(int8_t)`，免得读者把它看成
+ *            四字节版本打错了字。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_copy_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                const infr_quant *quant) {
+    const int8_t *source;
+    int8_t *destination;
+
+    (void)quant; /* A copy carries no quantisation: the bytes move, their meaning is the caller's. */
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (element_count == 0U) {
+        return INFR_OK;
+    }
+    /* The pointer cast is what says "one byte per element"; the length is deliberately
+     * `(size_t)element_count` and not `element_count * sizeof(int8_t)`, so a reader cannot mistake it
+     * for the four-byte version with a typo.
+     *
+     * 指针类型转换在这里就是「每元素一字节」这句话；长度刻意写 `(size_t)element_count` 而不是
+     * `element_count * sizeof(int8_t)`，免得读者把它看成四字节版本打错了字。 */
+    source = (const int8_t *)inputs[0];
+    destination = (int8_t *)outputs[0];
+    memcpy(destination, source, (size_t)element_count); /* DevSkim: ignore DS121708 */
+    return INFR_OK;
+}

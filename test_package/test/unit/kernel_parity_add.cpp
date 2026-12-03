@@ -235,3 +235,30 @@ TEST(KernelParitySub, ScalarInt8AddsTheZeroPointBack) {
     }
     EXPECT_EQ(3, got[0]) << "10 - 3 + (-4) must be 3, not 11";
 }
+
+TEST(KernelParityCopy, ScalarInt8CopiesBytesNotWords) {
+    ASSERT_EQ(INFR_OK, infr_kernel_register_scalar());
+    const infr_kernel_desc* row =
+        infr_kernel_find("copy", INFR_DTYPE_I8, INFR_QUANT_NONE, INFR_TIER_SCALAR);
+    ASSERT_NE(nullptr, row) << "copy/int8/none/scalar is not registered";
+
+    // The bug this catches is the four-byte body with a one-byte count: copying `element_count`
+    // bytes and then reading them as int8 must give the same six values back, while the fp32 body
+    // would read 24 bytes and walk off the end of the source.
+    // 这条抓的是「四字节体配一字节计数」：按字节拷再按 int8 读回来必须还是那六个数，而 fp32 体
+    // 会读 24 字节、走出源缓冲区。
+    const std::int8_t source[8] = {-128, -1, 0, 1, 99, -99, 127, 5};
+    std::int8_t got[8] = {};
+    got[6] = 42;
+    got[7] = 42;
+    const void* inputs[1] = {source};
+    void* outputs[1] = {got};
+    ASSERT_EQ(INFR_OK, row->fn(inputs, outputs, 6, nullptr));
+    for (int i = 0; i < 6; ++i) {
+        EXPECT_EQ(source[i], got[i]) << "element " << i;
+    }
+    // Nothing past the count may be touched: a body that copies by words writes all eight bytes.
+    // 计数之外一个字节都不许动：按字拷贝的体会把八个字节全写掉。
+    EXPECT_EQ(42, got[6]);
+    EXPECT_EQ(42, got[7]);
+}

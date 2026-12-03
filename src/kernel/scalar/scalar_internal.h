@@ -232,6 +232,20 @@ infr_status infr_scalar_copy_f32(const void *const *inputs, void *const *outputs
                                  const infr_quant *quant);
 
 /**
+ * @brief [en] Copy `element_count` int8 elements (bytes) from `inputs[0]` to `outputs[0]`.
+ * @brief [zh] 把 `element_count` 个 int8 元素（字节）从 `inputs[0]` 拷到 `outputs[0]`。
+ * @note [en] The layout operators (`concat`, `slice`, `resize`, `transpose`) are runs of copies, so
+ *            one int8 spelling here is what turns all four of them into int8 operators. Nothing
+ *            about quantisation enters a copy: the bytes move and their meaning is the caller's.
+ * @note [zh] 布局算子（`concat`/`slice`/`resize`/`transpose`）本质是若干段拷贝，所以这一个内核有了
+ *            int8 拼写，四个布局算子就都能变成 int8 算子。拷贝里没有量化语义：字节搬过去，含义归
+ *            调用方。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_copy_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                const infr_quant *quant);
+
+/**
  * @brief [en] Fused 3x3 depthwise convolution over a gathered window plane.
  * @brief [zh] 在已 gather 的窗口平面上做融合 3×3 深卷积。
  * @since 0.1.0
