@@ -468,3 +468,59 @@ TEST(GraphSliceF32, CostsAtMostOneCallPerOutputElement) {
 }
 
 } // namespace
+
+TEST(GraphSliceI8, TheSameWindowComesOutOfASingleByteTensor) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    /* The same channel cut as the fp32 case above, on bytes. The failure this fixture first hit was
+     * its own: it set `rank` and `dims` but not `elem_count`, and the operator compares that field
+     * against the plan's total, so it refused with INVALID_ARGUMENT before any byte moved.
+     *
+     * 与上面 fp32 用例同一个通道切法，载荷换成字节。本夹具第一次跑失败是**它自己**的错：只设了
+     * `rank` 与 `dims`，没设 `elem_count`，而算子会拿这个字段和 plan 的总数比，于是在搬任何字节
+     * 之前就以 INVALID_ARGUMENT 拒绝了。 */
+    const uint32_t in_dims[4] = {1U, 2U, 2U, 4U};
+    const uint32_t out_dims[4] = {1U, 2U, 2U, 2U};
+    std::int8_t src[16];
+    for (int i = 0; i < 16; ++i) {
+        src[i] = static_cast<std::int8_t>(i + 1);
+    }
+    infr_tensor in{};
+    in.data = src;
+    in.dtype = INFR_DTYPE_I8;
+    in.quant.kind = INFR_QUANT_NONE;
+    in.shape.rank = 4U;
+    in.shape.elem_count = 16U;
+    for (uint32_t a = 0U; a < 4U; ++a) {
+        in.shape.dims[a] = in_dims[a];
+    }
+    std::int8_t dst[8];
+    for (std::int8_t& v : dst) {
+        v = -1;
+    }
+    infr_tensor out{};
+    out.data = dst;
+    out.dtype = INFR_DTYPE_I8;
+    out.quant.kind = INFR_QUANT_NONE;
+    out.shape.rank = 4U;
+    out.shape.elem_count = 8U;
+    for (uint32_t a = 0U; a < 4U; ++a) {
+        out.shape.dims[a] = out_dims[a];
+    }
+
+    infr_slice_params params{};
+    params.axis_count = 1U;
+    params.axis[0] = 3U;
+    params.start[0] = 1;
+    params.end[0] = 3;
+    params.step[0] = 1;
+
+    alignas(8) uint8_t bytes[256] = {};
+    infr_workspace ws{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&ws, bytes, sizeof(bytes)));
+    ASSERT_EQ(INFR_OK, infr_slice_f32(&in, &params, &out, &ws));
+    for (uint32_t px = 0U; px < 4U; ++px) {
+        for (uint32_t c = 0U; c < 2U; ++c) {
+            EXPECT_EQ(src[(px * 4U) + 1U + c], dst[(px * 2U) + c]) << "pixel " << px << " channel " << c;
+        }
+    }
+}
