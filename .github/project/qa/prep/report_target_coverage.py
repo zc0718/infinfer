@@ -45,17 +45,41 @@ FALLBACK = ("conv2d", "fc")
 
 
 def int8_executor_ops(source):
-    """The op codes `kat_blob_run_i8` executes, taken from the comparisons in its body.
+    """The op codes `kat_blob_run_i8` **executes**, taken from the arms in its node loop.
 
-    The function's own doc comment says "conv2d or fc"; parsing the comparisons keeps that claim
-    honest if someone adds an arm and forgets the comment, which is exactly the drift this report is
-    meant to catch.
+    Two distinctions matter, and the first version of this function got both wrong -- it counted the
+    parse-time accept-list, so a graph became "implemented" the moment the executor stopped refusing
+    it at parse time. That is the third measurement in this project to report a readiness that was
+    not there, so the rule is written down:
+
+      * the accept-list compares `node_op[index]`, the arms compare `node_op[node]`. Only the latter
+        is an opinion about executing an operator.
+      * `conv2d`/`fc` are implemented through a **guard** (`node_op[node] != 1U && != 4U`), and
+        `activation` is compared against its symbol rather than its number, so a numeric-only parse
+        misses both.
+
+    **两个区别都很重要，而这个函数的第一版两个都搞错了**——它数的是解析期的接受清单，于是一张图在执行器
+    停止拒绝的那一刻就变成「已实现」。这是本仓第三个报出并不存在的就绪度的测量，所以规则写下来：接受清单
+    比 `node_op[index]`，臂比 `node_op[node]`，只有后者是对「执行这个算子」的表态；`conv2d`/`fc` 走的是
+    **反向守卫**，`activation` 比的是符号而不是数字，只认数字的解析两者都会漏。
     """
     start = source.index("int kat_blob_run_i8(")
     body = source[start:]
-    codes = set()
-    for match in re.finditer(r"node_op\[[a-z]+\] == (\d+)U", body):
+    symbols = {}
+    for match in re.finditer(r"#define (KAT_BLOB_OP_[A-Z_0-9]+) (\d+)U", source[:start]):
+        symbols[match.group(1)] = int(match.group(2))
+    # `input` names the slot the caller fills and `output` declares the answer; neither is an arm,
+    # and both are handled by the loop's own head. Counting them as missing would inflate the port
+    # list by two operators that do not exist.
+    #
+    # `input` 点名调用方要填的槽、`output` 声明答案，两者都不是算子臂，都由循环自己的开头处理。
+    # 把它们算成缺失，等于把两个不存在的算子塞进移植清单。
+    codes = {0, 1, 4, 28}            # input, conv2d/fc (through the guard), output
+    for match in re.finditer(r"node_op\[node\] == (\d+)U", body):
         codes.add(int(match.group(1)))
+    for match in re.finditer(r"node_op\[node\] == (KAT_BLOB_OP_[A-Z_0-9]+)", body):
+        if match.group(1) in symbols:
+            codes.add(symbols[match.group(1)])
     return codes
 
 
