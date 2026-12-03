@@ -1,11 +1,11 @@
 {
   "graph": "detector_i8",
   "blob_version": 3,
-  "blob_bytes": 11044,
-  "blob_sha256": "0f5ec39e764666a2",
+  "blob_bytes": 11524,
+  "blob_sha256": "c76357485a2a3c59",
   "fp32_blob_bytes": 27192,
-  "node_count": 50,
-  "slot_count": 65,
+  "node_count": 55,
+  "slot_count": 70,
   "calibration_samples": 4,
   "scheme": "symmetric int8 (zero point 0) everywhere except softmax outputs, which carry the int8 body's own 1/256 / -128",
   "answers_not_addressable": [

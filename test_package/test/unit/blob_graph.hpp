@@ -150,6 +150,15 @@ constexpr std::uint8_t kOpNms = 27;
  * "blob 的输出就是最后一个节点的输出"说不出 `boxes` **和** `scores`，而那是每张检测器的图都有的事。
  * 与上面每个码一样是追加：没有 `output` 节点的 blob 逐字节保留旧含义（G-304）。 */
 constexpr std::uint8_t kOpOutput = 28;
+// The fused activation as an **operator**: in = pre-activation slot, out = post-activation
+// slot, `act` names the curve. A fused activation on a producer runs in place under the
+// producer's step; this op exists so a bounded curve can write a slot sized on the range it
+// actually produces (G-365). Appended to the vocabulary like every code before it.
+//
+// 作为**算子**的融合激活：in = 激活前的槽、out = 激活后的槽、`act` 说明是哪条曲线。生产者上的融合
+// 激活在生产者自己的步长下就地运行；这个算子的存在，是让有界曲线能写一个按它真正产出范围定尺寸的
+// 槽（G-365）。与之前每个码一样追加进词表。
+constexpr std::uint8_t kOpActivation = 29;
 /* B1: the four elemental operators, appended for the same reason the blob format appended them --
  * a code is a decoder contract, so nothing above this line moves.
  *
@@ -1933,7 +1942,7 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         if (node.op != kOpConv2d && node.op != kOpFc && node.op != kOpTransposeConv &&
             node.op != kOpConcat && node.op != kOpMaxPool2d && node.op != kOpSlice &&
             node.op != kOpTranspose && node.op != kOpResize && node.op != kOpAdd && node.op != kOpSub &&
-            node.op != kOpSoftmax) {
+            node.op != kOpSoftmax && node.op != kOpActivation) {
             *err = "this reader runs conv2d/fc/transpose_conv plus the byte-moving structural "
                    "operators (concat, max_pool2d, slice); node " +
                    std::to_string(i) + " has op " + std::to_string(node.op);
@@ -2049,6 +2058,48 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
          * `slots[node->w_slot]` 与 `slots[node->b_slot]`，那是卷积的形状：`concat` 在卷积放滤波器的
          * 位置放的是第二个**操作数**、且根本没有偏置，`max_pool2d` 两个都没有。先读那些槽会索引到
          * `kNoSlot`。 */
+        if (node->op == kOpActivation) {
+            /* The curve as an operator, writing a slot of its own. Its quantisation is the **output**
+             * slot's record -- that is the whole point of the split: a bounded curve stores values in
+             * a range its producer's step does not have to cover (G-365).
+             *
+             * 作为算子的曲线，写自己的槽。它的量化是**输出**槽的记录——拆分的意义就在这里：有界曲线存
+             * 的值落在生产者的步长不必覆盖的范围里（G-365）。 */
+            const I8Slot& src = blob.slots[node->in_slot];
+            const I8Slot& dst = blob.slots[node->out_slot];
+            if (count[node->out_slot] != count[node->in_slot]) {
+                *err = "an activation node must keep its element count";
+                return false;
+            }
+            /* Two records, so the one-quant int8 body cannot serve: the input is quantised under the
+             * producer's step and the output under the curve's own. Dequantise, take the **fp32**
+             * curve (whose int8 twin is pinned to it by a half-step test), requantise to the output's
+             * record. That is the whole reason this op exists.
+             *
+             * 两份记录，所以「只有一个 quant」的 int8 本体服务不了：输入按生产者的步长量化、输出按曲线
+             * 自己的。反量化、取**fp32** 曲线（它的 int8 孪生由半步测试钉住）、再按输出记录重新量化。
+             * 这个算子存在的全部理由就在这里。 */
+            const infr_act_f32_fn curve = infr_activation_f32(static_cast<infr_activation>(node->act));
+            if (curve == nullptr) {
+                *err = "activation " + std::to_string(node->act) + " has no body";
+                return false;
+            }
+            if (!(dst.scale > 0.0F) || !(src.scale > 0.0F)) {
+                *err = "an activation node needs two positive steps";
+                return false;
+            }
+            const auto* src_data = reinterpret_cast<const std::int8_t*>(arena->data() + at[node->in_slot]);
+            auto* dst_data = reinterpret_cast<std::int8_t*>(arena->data() + at[node->out_slot]);
+            for (std::size_t k = 0; k < count[node->out_slot]; ++k) {
+                const float x = (static_cast<float>(src_data[k]) - static_cast<float>(src.zero_point)) * src.scale;
+                float y = 0.0F;
+                curve(&x, &y, 1U);
+                const float where = std::nearbyint(y / dst.scale) + static_cast<float>(dst.zero_point);
+                dst_data[k] = static_cast<std::int8_t>(std::max(-128.0F, std::min(127.0F, where)));
+            }
+            continue;
+        }
+
         if (node->op == kOpConcat) {
             const I8Slot& a_slot = blob.slots[node->in_slot];
             const I8Slot& b_slot = blob.slots[node->w_slot];

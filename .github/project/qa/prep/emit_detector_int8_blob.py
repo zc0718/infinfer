@@ -226,8 +226,14 @@ def build(out_dir: pathlib.Path, sample_count: int):
 
     def activation_scale(name):
         for index, slot in enumerate(slots):
-            if slot["name"] == name and index in final_scale:
-                return final_scale[index]
+            if slot["name"] == name:
+                if index in curved:
+                    # The consumer reads the **curved** slot, so that is the step a bias or another
+                    # constant has to agree with. 消费者读的是**曲线后**的槽，所以偏置或别的常量必须
+                    # 与那个步长一致。
+                    return curved[index]
+                if index in final_scale:
+                    return final_scale[index]
         magnitude = peak.get(name, 0.0)
         return magnitude / 127.0 if magnitude > 0.0 else 1.0
 
@@ -320,6 +326,40 @@ def build(out_dir: pathlib.Path, sample_count: int):
                     raise SystemExit(f"the {slot_act[index]} activation on {slot['name']} can leave the "
                                      "range its step covers")
             final_scale[index] = magnitude / 127.0 if magnitude > 0.0 else 1.0
+    # **Which bounded activations get a slot of their own**, decided here -- before any bias is
+    # derived -- because a bias in the accumulator domain is scaled by the *step of the slot its
+    # convolution reads*. Splitting a producer changes that step, and deriving the bias from the
+    # old one is a real error: it puts the class head's logits 0.6 away from the reference.
+    #
+    # Two conditions, both of them contracts rather than preferences:
+    #   1. the curve must not be able to leave its input's range (else a finer step clips it);
+    #   2. no shared operator (`add`/`sub`/`concat`/`max_pool2d`/`slice`/`transpose`/`resize`) may
+    #      weld the slot, because those require one mapping across the whole group (G-339).
+    #
+    # **哪些有界激活获得自己的槽**，在这里就定下来——在任何偏置被推导**之前**，因为累加器域的偏置是按
+    # 它的卷积**读的那个槽的步长**缩放的。拆开一个生产者会改变那个步长，用旧的推偏置是实打实的错：
+    # 它会把分类头的逻辑值放到离参考 0.6 远的地方。
+    #
+    # 两个条件都是契约而不是偏好：①曲线不能出得了输入的范围（否则更细的步长会削它）；②没有共享算子
+    # （`add`/`sub`/`concat`/`max_pool2d`/`slice`/`transpose`/`resize`）焊住那个槽，因为它们要求整组
+    # 共用一份映射（G-339）。
+    shared_groups = set()
+    for op, _act, refs, outs, _p in nodes:
+        if op_name(op) in ("add", "sub", "concat", "max_pool2d", "slice", "transpose", "resize"):
+            shared_groups.update(outs)
+            shared_groups.update(refs)
+
+    curved = {}   # produced slot index -> the step its activation node will use
+    for op, act, _refs, outs, _p in nodes:
+        if act == 0 or not outs:
+            continue
+        produced = outs[0]
+        name_of_act = activation_name(act)
+        pre_peak = peak_of(slots[produced]["name"])
+        bound = act_bound(name_of_act, pre_peak)
+        if bound < pre_peak and produced not in shared_groups:
+            curved[produced] = bound / 127.0
+
     # Every operator that moves bytes unchanged -- or folds one zero point -- needs its slots to
     # share a mapping (G-339). `add`/`sub` are the arithmetic case; `concat`, `max_pool2d`, `slice`,
     # `transpose` and `resize` are the byte-move case, and both are the same rule as far as the
@@ -506,7 +546,32 @@ def build(out_dir: pathlib.Path, sample_count: int):
             ". That is not a translation slip -- it is the artefact being a different model than "
             "the fp32 one, runnable and half the size. Adding the cells is the work (G-359).")
 
+    # A **bounded** activation gets its own slot, and that is the one thing this emitter changes about
+    # the graph's shape rather than its numbers.
+    #
+    # The runtime applies an activation **in place**: the node writes `requant(acc)` into its slot and
+    # the curve rewrites those bytes under the same step. For `sigmoid` that means the step has to
+    # cover the *logits* (2.09 here) while the slot ends up holding a probability -- 60 levels where
+    # 255 are available, and the attribution measured that step as the whole remaining gap (G-365:
+    # box step 96.9%, score step 80.1%, score step sized for [0, 1] 90.6%).
+    #
+    # So a node whose activation cannot leave the range of its input is split: the producer writes its
+    # own slot with `act: none`, and a new `activation` node writes a new slot sized on the bound the
+    # curve can actually produce. Unbounded curves (`silu` and its relatives) are left alone -- their
+    # output can exceed their input, so the input's step is already the right one.
+    #
+    # 有界激活获得**自己的槽**，这是本发射器唯一改动图形状而不是数值的地方。
+    #
+    # 运行时**就地**施加激活：节点把 `requant(acc)` 写进槽，曲线在同一份步长下重写那些字节。对 `sigmoid`
+    # 来说，步长必须覆盖**逻辑值**（这里是 2.09），而槽最后装的是概率——只用到 60 级而不是 255 级，
+    # 而归因测量指出这一步就是剩余差距的全部（G-365：只量化框 96.9%、只量化分数 80.1%、分数步长按
+    # [0, 1] 定尺寸 90.6%）。
+    #
+    # 所以「激活不可能离开输入范围」的节点被拆开：生产者写自己的槽、`act: none`，一个新的 `activation`
+    # 节点写一个按曲线实际能产出的界定尺寸的新槽。无界曲线（`silu` 及其同类）不动——它们的输出可以超出
+    # 输入，输入的步长本来就是对的。
     new_nodes = []
+    renames = []          # (node index after which it takes effect, old name, new name)
     for index, (op, act, refs, outs, params) in enumerate(nodes):
         name = op_name(op)
         act_as_name = "none" if act == 0 else activation_name(act)
@@ -514,12 +579,37 @@ def build(out_dir: pathlib.Path, sample_count: int):
             new_nodes.append({"op": "output", "in": None, "out": None, "w": None, "b": None,
                               "act": "none", "p": params})
             continue
+        bound = curved.get(outs[0]) if act != 0 else None
+
         entry = {"op": name, "in": slots[refs[0]]["name"] if refs else None,
                  "out": slots[outs[0]]["name"],
                  "w": slots[refs[1]]["name"] if len(refs) > 1 else None,
                  "b": slots[refs[2]]["name"] if len(refs) > 2 else None,
-                 "act": act_as_name, "p": params}
+                 "act": "none" if bound is not None else act_as_name, "p": params}
         new_nodes.append(entry)
+        if bound is None:
+            continue
+
+        original = slots[outs[0]]["name"]
+        curved_name = original + "__act"   # not `curved`: that name holds the decisions table
+        new_slots.append((curved_name, list(slots[outs[0]]["dims"][: slots[outs[0]]["rank"]]), b"",
+                          blobfmt.DTYPE_I8,
+                          {"kind": "tensor", "scale": bound, "zero_point": 0}))
+        new_nodes.append({"op": "activation", "in": original, "out": curved_name, "w": None, "b": None,
+                          "act": act_as_name, "p": (0, 0, 0, 0)})
+        renames.append((len(new_nodes) - 1, original, curved_name))
+
+    # Everything downstream of a split reads the curved slot instead. Done as a rewrite pass so a
+    # consumer that appears later cannot keep pointing at the pre-activation slot by accident.
+    #
+    # 拆分点之后的所有使用者改读曲线后的槽。作为一趟重写来做：后面出现的消费者就不可能还意外指着
+    # 激活前的槽。
+    for after, old_name, new_name in renames:
+        for position in range(after + 1, len(new_nodes)):
+            node = new_nodes[position]
+            for key in ("in", "w", "b"):
+                if node.get(key) == old_name:
+                    node[key] = new_name
 
     # v3's node record has room for **one** input, so an `output` declaration naming two answers
     # cannot be written -- and this graph's answers are `permute` (boxes) and `conv2d_15` (the

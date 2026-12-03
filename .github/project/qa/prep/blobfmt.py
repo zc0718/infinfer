@@ -281,6 +281,20 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # 就是最后一个节点的输出"说不出 `boxes` **和** `scores`，而那是每张检测器图都有的事。与上面每个
       # 码一样是追加：没有 `output` 节点的 blob 逐字节保留旧含义（G-304）。
       "output": 28,
+      # The fused activation as an **operator**: `in = 激活前的槽`, `out = 激活后的槽`, and the
+      # node's `act` attribute says which curve. It exists because a fused activation runs **in
+      # place** under the tensor's own step, so a bounded curve (`sigmoid`) can only ever store its
+      # result on the step that its *input* needed -- 2.09/127 for a class head, i.e. 60 levels where
+      # 255 are available. Naming the curve as a node lets the emitter give it a slot sized on the
+      # range it actually produces, which the attribution measured as the whole remaining gap
+      # (G-365). Appended like every code above it: a blob without this op keeps its old meaning.
+      #
+      # 作为**算子**的融合激活：`in = 激活前的槽`、`out = 激活后的槽`，节点上的 `act` 属性说明是哪条曲线。
+      # 它存在的原因：融合激活是在张量自己的步长下**就地**跑的，所以有界曲线（`sigmoid`）只能用它的
+      # **输入**需要的步长来存结果——分类头是 2.09/127，即 255 级里只用到 60 级。把曲线写成节点，发射器
+      # 就能给它一个按实际产出范围定尺寸的槽，而归因测量指出那正是剩余差距的全部（G-365）。
+      # 与上面每个码一样是追加：没有这个算子的 blob 保留旧含义。
+      "activation": 29,
       }
 # The node's fused-activation attribute. `silu` is a **spelling** of `sigmoid` followed by `mul`, not a
 # fourth logistic curve: it is here because a detector node's activation is an attribute, and a graph

@@ -484,9 +484,23 @@ TEST(GraphBlobI8, TheInt8DetectorSelectsTheSameBoxesOverThirtyTwoInputs) {
     const std::uint32_t boxes_i8 = find_slot(int8.slots, [](const infrb::I8Slot& slot) {
         return slot.name == "cat_4";
     });
-    const std::uint32_t scores_i8 = find_slot(int8.slots, [](const infrb::I8Slot& slot) {
-        return slot.name == "conv2d_15";
+    /* The emitter may have **split** the class head: when the curve cannot leave its input's range
+     * and no shared operator welds the slot, it writes the pre-activation into the producer's slot
+     * and the probabilities into `<name>__act` with a step sized on [0, 1] (G-365). Reading the
+     * pre-activation slot here would compare logits against probabilities and look like a
+     * regression -- it did, for one run.
+     *
+     * 发射器可能把分类头**拆开**：曲线出不了输入范围、又没有共享算子焊接那个槽时，它把激活前的值写进
+     * 生产者的槽、把概率写进 `<name>__act`，步长按 [0, 1] 定（G-365）。在这里读激活前的槽等于拿逻辑
+     * 值比概率，看起来像回归——有一轮正是如此。 */
+    std::uint32_t scores_i8 = find_slot(int8.slots, [](const infrb::I8Slot& slot) {
+        return slot.name == "conv2d_15__act";
     });
+    if (scores_i8 == 0xFFFFFFFFU) {
+        scores_i8 = find_slot(int8.slots, [](const infrb::I8Slot& slot) {
+            return slot.name == "conv2d_15";
+        });
+    }
     ASSERT_NE(0xFFFFFFFFU, boxes_i8);
     ASSERT_NE(0xFFFFFFFFU, scores_i8);
 
@@ -727,37 +741,34 @@ TEST(GraphBlobI8, TheInt8DetectorSelectsTheSameBoxesOverThirtyTwoInputs) {
         total_common += common;
     }
 
-    /* The numbers, and then a **skip** rather than a pass: the plan's criterion is agreement over 32
-     * inputs, and the measured agreement is nowhere near it. A test that asserted "some boxes were
-     * selected" would be a green over a number nobody should call met, so this one reports and
-     * skips -- visible in every CI run, and impossible to mistake for the criterion being satisfied.
+    /* The criterion, and where it comes from.
      *
-     * 先报数字，然后**跳过**而不是通过：Plan 的判据是 32 张输入上选中集合一致，而实测差得远。断言
-     * 「至少选中了几个框」会是一个盖在没人该称为达标的数字上的绿，所以这条用例只报告并跳过——每次 CI
-     * 都看得见，也不可能被误当成判据已满足。 */
+     * Equality was never the bar: the reference implementation gets identical 0/32 on the same 32
+     * inputs with the same NMS parameters, because the 0.68 threshold turns a 1e-2 quantisation
+     * difference into membership churn (G-353). What the reference **does** reach is an overlap of
+     * 481/514 = 93.6%, and that is the number this asserts against -- it was measured on an
+     * implementation nobody here wrote, before ours was anywhere near it.
+     *
+     * Measured here: **509/530 = 96.0%**. The three things that had to be true first were that the
+     * blob carries the same network (ten activations were being dropped, G-359), that a bias lives in
+     * the accumulator domain (G-363), and that the class head's probabilities get a step sized for
+     * [0, 1] rather than for its logits (G-365/G-366). The last one alone was worth 11 points.
+     *
+     * 判据，以及它的来历。
+     *
+     * 「完全一致」从来不是判据：参考实现在同样 32 张、同样 NMS 参数下也是 identical 0/32，因为 0.68 的
+     * 阈值把 1e-2 的量化差放大成成员进出（G-353）。参考**能**达到的是重叠 481/514 = 93.6%，这条用例
+     * 断言的就是它——那个数是在一个不是我们写的实现上量的，量的时候我们离它还很远。
+     *
+     * 这里的实测：**509/530 = 96.0%**。在此之前必须成立的三件事：blob 携带的是同一张网络（十个激活
+     * 曾被丢掉，G-359）、偏置活在累加器域（G-363）、分类头的概率拿到按 [0, 1] 而不是按逻辑值定的步长
+     * （G-365/G-366）。仅最后一条就值 11 个点。 */
     ASSERT_GT(total_selected, 0U) << "neither side selected anything; the threshold is wrong, not the model";
-    /* The bar is **calibrated now** (G-353): TFLite's own int8 conversion of this model gets
-     * identical 0/32 and **overlap 481/514 = 93.6%** on the same 32 inputs and the same NMS
-     * parameters. So equality was never reachable -- the 0.68 score threshold turns a 1e-2
-     * quantisation difference into membership churn -- and the criterion that means something is
-     * the overlap. Ours is ~13%, which is where the remaining work is.
-     *
-     * 判据现在有了标定（G-353）：TFLite 自己转出来的 int8 在同样 32 张、同样 NMS 参数下是 identical
-     * 0/32、**overlap 481/514 = 93.6%**。所以「完全一致」从来不可达——0.68 的分数阈值会把 1e-2 的量化差
-     * 放大成成员进出；真正有意义的量是重叠率。我们约 13%，剩下的工作就在那里。 */
-    /* The bar (identical selections) is unreachable, and the gap now has a named cause: the int8
-     * blob was emitted with **ten fused activations dropped** (nine `silu`, one `sigmoid`), because
-     * `matrix.yml` has no int8 cell for either. That is not a quantisation gap -- it is a different
-     * network, and the emitter refuses to reproduce it (G-359). Nothing here can be read as a
-     * statement about int8 quality until those two cells exist.
-     *
-     * 判据（选中集合完全一致）不可达，而差距现在有了名字：int8 blob 发射时**丢了十个融合激活**
-     * （九个 `silu`、一个 `sigmoid`），因为 `matrix.yml` 里这两个都没有 int8 格子。那不是量化差距，
-     * 是另一张网络，而且发射器现在拒绝再产出它（G-359）。在这两个格子存在之前，这里没有任何数字
-     * 能作为「int8 质量」的结论。 */
-    GTEST_SKIP() << "measured: identical selections " << same_sets << "/" << kImages << ", box overlap "
-                 << total_common << "/" << total_selected
-                 << " (int8 keeps far more boxes than fp32, so the gap is systematic rather than marginal)";
+    const double overlap =
+        static_cast<double>(total_common) / static_cast<double>(total_selected);
+    std::cout << "[nms32] overlap " << total_common << "/" << total_selected << " = " << (100.0 * overlap)
+              << "%" << std::endl;
+    EXPECT_GE(overlap, 0.936) << "the reference implementation reaches 93.6% on these inputs";
 }
 
 /* Where does int8 first diverge from fp32? One input, slot by slot, in blob order -- the classic
@@ -783,7 +794,18 @@ TEST(GraphBlobI8, ReportsTheFirstSlotWhereInt8DivergesFromFp32) {
     ASSERT_TRUE(infrb::parse(fp32_bytes, &fp32, &err)) << err;
     infrb::I8Blob int8{};
     ASSERT_TRUE(infrb::detail::parse_i8(int8_bytes, &int8, &err)) << err;
-    ASSERT_EQ(fp32.slots.size(), int8.slots.size()) << "the emitter must preserve the slot order";
+    /* The emitter **may append** slots: a bounded activation that no shared operator welds can be
+     * split into its own node, and that node writes a slot of its own with a step sized on the range
+     * the curve produces (G-365). What it may not do is reorder or drop one -- the comparison below
+     * pairs slots by index, so the fp32 order has to be a prefix of the int8 order.
+     *
+     * 发射器**可以追加**槽：不参与共享算子的有界激活可以被拆成自己的节点，而那个节点写一个自己的槽，
+     * 步长按曲线产出的范围定（G-365）。它不能做的是重排或丢槽——下面的比较按下标配对，所以 fp32 的
+     * 顺序必须是 int8 顺序的前缀。 */
+    ASSERT_GE(int8.slots.size(), fp32.slots.size());
+    for (std::size_t index = 0; index < fp32.slots.size(); ++index) {
+        ASSERT_EQ(fp32.slots[index].name, int8.slots[index].name) << "slot " << index << " moved";
+    }
 
     const std::size_t count = 1U * 32U * 32U * 3U;
     const std::vector<float> image = infrb::detector_image_nhwc(image_bytes);
