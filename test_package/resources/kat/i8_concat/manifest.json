@@ -1,0 +1,21 @@
+{
+  "graph": "i8_concat",
+  "blob_version": 3,
+  "blob_bytes": 280,
+  "blob_sha256": "af661e88f8ed6f49",
+  "node_count": 2,
+  "slot_count": 3,
+  "input_dims": [
+    1,
+    2,
+    2,
+    1
+  ],
+  "output_dims": [
+    1,
+    2,
+    2,
+    2
+  ],
+  "note": "int8 concat along the innermost axis; the expectation is an interleave of two byte lists, so no quantisation arithmetic can hide a placement bug"
+}

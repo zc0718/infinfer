@@ -89,6 +89,12 @@ python3 .github/project/qa/prep/tflite_subset.py || status=1
 # **导入器**——把这条界线写明，才不会有依赖悄悄变成跳过。
 python3 .github/project/qa/prep/emit_k2_i8_blob.py --selftest || status=1
 python3 .github/project/qa/prep/emit_k_i8_conv_fc.py --selftest || status=1
+# The first fixture whose graph is **structural** rather than convolutional, so the reader's
+# non-convolution branch is checked on a clean runner too. Pure standard library, same as the two
+# above.
+# 第一份图是**结构**而不是卷积的夹具，于是读取器的非卷积分支在干净 runner 上也会被检查；
+# 与上面两份一样只用标准库。
+python3 .github/project/qa/prep/emit_i8_concat_blob.py --selftest || status=1
 # This one needs the real model and the schema, so it skips with a reason on a clean runner -- the
 # same boundary as `tflite_subset` above, and the reason is printed rather than implied.
 # 这一份要真实模型与 schema，所以干净 runner 上按理由跳过——与上面的 `tflite_subset` 同一条界线，

@@ -1781,15 +1781,16 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             input_slot_index = node.out_slot;
             continue;
         }
-        if (node.op != kOpConv2d && node.op != kOpFc && node.op != kOpTransposeConv) {
-            *err = "this reader runs input -> conv2d/fc/transpose_conv nodes only; node " + std::to_string(i) +
-                   " has op " + std::to_string(node.op);
+        if (node.op != kOpConv2d && node.op != kOpFc && node.op != kOpTransposeConv &&
+            node.op != kOpConcat) {
+            *err = "this reader runs input -> conv2d/fc/transpose_conv/concat nodes only; node " +
+                   std::to_string(i) + " has op " + std::to_string(node.op);
             return false;
         }
         ops.push_back(&node);
     }
     if (ops.empty() || input_slot_index == kNoSlot) {
-        *err = "the graph needs one input node and at least one conv2d or fc node";
+        *err = "the graph needs one input node and at least one conv2d, fc or concat node";
         return false;
     }
 
@@ -1829,6 +1830,62 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
     }
 
     for (const I8Node* node : ops) {
+        /* The structural operators come **before** the weight/bias preamble, not inside it. That
+         * preamble indexes `slots[node->w_slot]` and `slots[node->b_slot]` unconditionally, which is
+         * the shape of a convolution: a `concat` has a second *operand* where a convolution has a
+         * filter and no bias at all, and a `max_pool2d` has neither. Reading those slots first would
+         * index a `kNoSlot`.
+         *
+         * 结构算子走**前导之前**的独立分支，而不是放进前导里。那段前导无条件地索引
+         * `slots[node->w_slot]` 与 `slots[node->b_slot]`，那是卷积的形状：`concat` 在卷积放滤波器的
+         * 位置放的是第二个**操作数**、且根本没有偏置，`max_pool2d` 两个都没有。先读那些槽会索引到
+         * `kNoSlot`。 */
+        if (node->op == kOpConcat) {
+            const I8Slot& a_slot = blob.slots[node->in_slot];
+            const I8Slot& b_slot = blob.slots[node->w_slot];
+            const I8Slot& y_slot = blob.slots[node->out_slot];
+            infr_shape a_shape{};
+            infr_shape b_shape{};
+            infr_shape y_shape{};
+            if (infr_shape_init(&a_shape, static_cast<std::uint8_t>(a_slot.rank), a_slot.dims) != INFR_OK ||
+                infr_shape_init(&b_shape, static_cast<std::uint8_t>(b_slot.rank), b_slot.dims) != INFR_OK ||
+                infr_shape_init(&y_shape, static_cast<std::uint8_t>(y_slot.rank), y_slot.dims) != INFR_OK) {
+                *err = "a slot declares a shape the descriptor cannot hold";
+                return false;
+            }
+            void* a_data = node->in_slot == input_slot_index ? static_cast<void*>(const_cast<std::int8_t*>(input))
+                                                             : static_cast<void*>(arena->data() + at[node->in_slot]);
+            auto* b_data = const_cast<std::int8_t*>(
+                reinterpret_cast<const std::int8_t*>(blob.bytes.data() + b_slot.payload));
+            void* y_data = arena->data() + at[node->out_slot];
+
+            infr_tensor a_tensor{};
+            infr_tensor b_tensor{};
+            infr_tensor y_tensor{};
+            if (infr_tensor_init(&a_tensor, a_data, INFR_DTYPE_I8, &a_shape) != INFR_OK ||
+                infr_tensor_init(&b_tensor, b_data, INFR_DTYPE_I8, &b_shape) != INFR_OK ||
+                infr_tensor_init(&y_tensor, y_data, INFR_DTYPE_I8, &y_shape) != INFR_OK) {
+                *err = "infr_tensor_init rejected a slot";
+                return false;
+            }
+            std::vector<float> a_scales;
+            std::vector<float> b_scales;
+            apply_quant(a_slot, blob.bytes, &a_scales, &a_tensor.quant);
+            apply_quant(b_slot, blob.bytes, &b_scales, &b_tensor.quant);
+            apply_quant(y_slot, blob.bytes, nullptr, &y_tensor.quant);
+
+            const infr_tensor* inputs[2] = {&a_tensor, &b_tensor};
+            infr_concat_params params{};
+            params.axis = node->p[0];
+            params.input_count = 2U;
+            const infr_status status = infr_concat_f32(inputs, &params, &y_tensor, workspace);
+            if (status != INFR_OK) {
+                *err = "infr_concat_f32: " + std::string(infr_status_str(status));
+                return false;
+            }
+            continue;
+        }
+
         const I8Slot& in_slot = blob.slots[node->in_slot];
         const I8Slot& w_slot = blob.slots[node->w_slot];
         const I8Slot& b_slot = blob.slots[node->b_slot];

@@ -204,3 +204,50 @@ TEST(GraphBlobI8, RefusesAnOperatorItDoesNotRun) {
     EXPECT_FALSE(infrb::run_i8(blob, input.data(), input.size(), got.data(), got.size(), &arena, &workspace, &err));
     EXPECT_NE(std::string::npos, err.find("conv2d")) << err;
 }
+
+/* The first **structural** operator through this reader (G-343). Until now `run_i8` could only walk
+ * nodes shaped like a convolution: every branch it had read a weight slot and an int32 bias, and a
+ * `concat` has a second operand where a filter would be and no bias at all -- which is why the
+ * branch sits *before* that preamble rather than inside it.
+ *
+ * The expectation is an interleave, not an append: the concatenated axis is the innermost one, so
+ * the two operands alternate byte by byte. A reader that lost the constant operand, or that only
+ * ever appends, cannot produce this pattern.
+ *
+ * 这是本读取器跑通的**第一个结构算子**（G-343）。在此之前 `run_i8` 只能走形状像卷积的节点：它
+ * 拥有的每个分支都读权重槽与 int32 偏置，而 `concat` 在滤波器那个位置放的是第二个操作数、
+ * 完全没有偏置——所以这个分支放在那段前导**之前**而不是里面。
+ *
+ * 期望值是**交错**而不是追加：被拼接的轴是最内层，两路操作数逐字节交替。丢掉常量操作数、
+ * 或只会追加的读取器给不出这个图案。
+ */
+TEST(GraphBlobI8, RunsAStructuralOperatorThroughTheSameReader) {
+    const std::string dir = std::string(RESOURCES_PATH) + "/kat/i8_concat";
+    const auto blob = read_bytes(dir + "/model.blob");
+    const auto input = read_bytes(dir + "/input.i8");
+    const auto expected = read_bytes(dir + "/expect.i8");
+    ASSERT_FALSE(blob.empty());
+    ASSERT_FALSE(input.empty());
+    ASSERT_EQ(8U, expected.size());
+
+    std::vector<std::int8_t> got(expected.size(), 0);
+    std::vector<unsigned char> arena(256U, 0);
+    alignas(8) std::uint8_t workspace_bytes[kWorkspaceBytes] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+
+    std::string err;
+    ASSERT_TRUE(infrb::run_i8(blob, reinterpret_cast<const std::int8_t*>(input.data()), input.size(),
+                              got.data(), got.size(), &arena, &workspace, &err))
+        << err;
+
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        EXPECT_EQ(static_cast<int>(static_cast<std::int8_t>(expected[i])), static_cast<int>(got[i]))
+            << "element " << i;
+    }
+    /* The two mistakes this fixture can catch, stated as bytes rather than as a paragraph: the
+     * second output byte belongs to the constant, and the pattern is not the input repeated. */
+    EXPECT_EQ(-100, static_cast<int>(got[1]));
+    EXPECT_NE(static_cast<int>(got[1]), static_cast<int>(static_cast<std::int8_t>(input[1])));
+    EXPECT_EQ(0U, infr_workspace_used(&workspace));
+}
