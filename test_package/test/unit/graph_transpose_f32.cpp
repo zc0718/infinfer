@@ -351,3 +351,47 @@ TEST(GraphTransposeF32, CostsAtMostOneCallPerOutputElementOnEveryPath) {
 }
 
 } // namespace
+
+TEST(GraphTransposeI8, TheSamePermutationOnOneByteElements) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    /* 2x3 -> 3x2 on bytes; the values are the coordinate so a misplaced run is visible as a wrong
+     * pair, exactly as in the fp32 case above. */
+    /* 2x3 -> 3x2，载荷换成字节；值就是坐标，于是写错段会以一对错数现形——与上面 fp32 用例同一个
+     * 思路。 */
+    const uint32_t in_dims[2] = {2U, 3U};
+    const uint32_t out_dims[2] = {3U, 2U};
+    std::int8_t src[6];
+    for (uint32_t r = 0U; r < 2U; ++r) {
+        for (uint32_t c = 0U; c < 3U; ++c) {
+            src[(r * 3U) + c] = static_cast<std::int8_t>((r * 10U) + c);
+        }
+    }
+    std::int8_t dst[6] = {};
+    infr_tensor in{};
+    in.data = src;
+    in.dtype = INFR_DTYPE_I8;
+    in.quant.kind = INFR_QUANT_NONE;
+    in.shape.rank = 2U;
+    in.shape.elem_count = 6U;
+    in.shape.dims[0] = in_dims[0];
+    in.shape.dims[1] = in_dims[1];
+    infr_tensor out = in;
+    out.data = dst;
+    out.shape.dims[0] = out_dims[0];
+    out.shape.dims[1] = out_dims[1];
+
+    infr_transpose_params params{};
+    params.rank = 2U;
+    params.perm[0] = 1U;
+    params.perm[1] = 0U;
+
+    alignas(8) uint8_t bytes[256] = {};
+    infr_workspace ws{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&ws, bytes, sizeof(bytes)));
+    ASSERT_EQ(INFR_OK, infr_transpose_f32(&in, &params, &out, &ws));
+    for (uint32_t r = 0U; r < 2U; ++r) {
+        for (uint32_t c = 0U; c < 3U; ++c) {
+            EXPECT_EQ(src[(r * 3U) + c], dst[(c * 2U) + r]) << "(" << r << "," << c << ")";
+        }
+    }
+}

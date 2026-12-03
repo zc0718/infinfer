@@ -157,7 +157,12 @@ infr_status infr_transpose_f32(const infr_tensor* input, const infr_transpose_pa
         output->data == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (!infr_detail::is_f32(input) || !infr_detail::is_f32(output)) {
+    /* fp32 or int8, and both ends must agree: a transpose moves a permutation of runs, so a
+     * conversion in the middle would make it a different operator.
+     *
+     * fp32 或 int8，且两端必须一致：转置搬的是若干段的置换，中间插进转换就成了另一个算子。 */
+    if ((!infr_detail::is_f32(input) || !infr_detail::is_f32(output)) &&
+        (input->dtype != INFR_DTYPE_I8 || output->dtype != INFR_DTYPE_I8)) {
         return INFR_ERR_UNSUPPORTED;
     }
 
@@ -191,13 +196,20 @@ infr_status infr_transpose_f32(const infr_tensor* input, const infr_transpose_pa
     if (status != INFR_OK) {
         return status;
     }
-    const infr_kernel_desc* copy = infr_kernel_find_best("copy", INFR_DTYPE_F32, INFR_QUANT_NONE);
+    /* Kernel chosen by the output tensor's dtype; every offset below is an element count and is
+     * scaled by one factor, so both dtypes share the same arithmetic.
+     *
+     * 内核按输出张量的 dtype 选；下面的偏移都是元素计数、统一乘一个因子，两种 dtype 因此共用同一
+     * 套算术。 */
+    const infr_dtype element_dtype = output->dtype;
+    const size_t element_bytes = element_dtype == INFR_DTYPE_I8 ? 1U : sizeof(float);
+    const infr_kernel_desc* copy = infr_kernel_find_best("copy", element_dtype, INFR_QUANT_NONE);
     if (copy == nullptr) {
         return INFR_ERR_NOT_IMPLEMENTED;
     }
 
-    const auto* src = static_cast<const float*>(input->data);
-    auto* dst = static_cast<float*>(output->data);
+    const auto* src = static_cast<const unsigned char*>(input->data);
+    auto* dst = static_cast<unsigned char*>(output->data);
     const uint32_t rank = plan.rank;
     const uint32_t last = rank - 1U;
 
@@ -236,8 +248,8 @@ infr_status infr_transpose_f32(const infr_tensor* input, const infr_transpose_pa
         ptrdiff_t offset = 0;
         size_t written = 0U;
         for (;;) {
-            const void* in1[1] = {src + offset};
-            void* out1[1] = {dst + written};
+            const void* in1[1] = {src + (static_cast<size_t>(offset) * element_bytes)};
+            void* out1[1] = {dst + (written * element_bytes)};
             status = copy->fn(in1, out1, run, nullptr);
             if (status != INFR_OK) {
                 return status;
@@ -253,17 +265,19 @@ infr_status infr_transpose_f32(const infr_tensor* input, const infr_transpose_pa
     /* Case 3: gather in output order, then one copy. This is the NHWC -> NCHW case. */
     const size_t mark = infr_workspace_mark(workspace);
     void* scratch_raw = nullptr;
-    status = infr_workspace_alloc(workspace, plan.total * sizeof(float), alignof(float), &scratch_raw);
+    status = infr_workspace_alloc(workspace, plan.total * element_bytes, alignof(float), &scratch_raw);
     if (status != INFR_OK) {
         (void)infr_workspace_release(workspace, mark);
         return status;
     }
-    auto* scratch = static_cast<float*>(scratch_raw);
+    auto* scratch = static_cast<unsigned char*>(scratch_raw);
     {
         uint32_t idx[INFR_TENSOR_MAX_RANK] = {0U, 0U, 0U, 0U};
         ptrdiff_t offset = 0;
         for (size_t p = 0U; p < plan.total; ++p) {
-            scratch[p] = src[offset];
+            for (size_t b = 0U; b < element_bytes; ++b) {
+                scratch[(p * element_bytes) + b] = src[(static_cast<size_t>(offset) * element_bytes) + b];
+            }
             (void)infr_detail::advance_odometer(idx, plan.out_dims, plan.in_delta, rank, &offset);
         }
     }
