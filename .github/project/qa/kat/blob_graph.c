@@ -111,6 +111,15 @@
  * 第一个**输出**（而非输入）为 int32 的算子。它的答案是下标，所以没有 fp32 视图可绑：两个输出槽按
  * int32 直接取。 */
 #define KAT_BLOB_OP_NMS 27U
+/* The fused activation as an operator: `in` = pre-activation slot, `out` = post-activation slot,
+ * `act` names the curve. Appended to the vocabulary (blobfmt.OP), so a blob without it keeps
+ * its old meaning. The on-target executor needs it because a **bounded** curve has to write a
+ * slot sized on what it produces, and the emitter splits such producers (G-365/G-366).
+ *
+ * 作为算子的融合激活：`in` = 激活前的槽、`out` = 激活后的槽、`act` 说明是哪条曲线。词表追加项
+ * （blobfmt.OP），没有它的 blob 保留旧含义。目标端执行器需要它，是因为**有界**曲线必须写一个按
+ * 它产出范围定尺寸的槽，而发射器会把这样的生产者拆开（G-365/G-366）。 */
+#define KAT_BLOB_OP_ACTIVATION 29U
 /* The slot flag bit the format states; mirrors `blobfmt.SLOT_FLAG_PERSISTENT`. */
 #define KAT_BLOB_SLOT_PERSISTENT 1U
 /* Bytes per slot header: id, dtype, rank, four dims, byte length, quant kind, scale, zero point and
@@ -1596,6 +1605,39 @@ static int apply_i8_activation(uint32_t act, int8_t *data, uint32_t count, float
     return body(data, data, count, &quant) == INFR_OK ? 0 : -1;
 }
 
+/* Bind an int8 tensor view over a slot: the caller's buffer, the blob's image, or the arena.
+ *
+ * Where a slot's bytes live is a **rule**, not a per-arm choice -- the host reader learned that the
+ * expensive way (G-362): an operand that is computed rather than stored lives in the arena, and
+ * reading it out of the constant region adds somebody else's bytes.
+ *
+ * 绑定一个槽上的 int8 张量视图：调用方的缓冲区、blob 映像，或 arena。一个槽的字节住在哪里是一条
+ * **规则**，不是每个臂各选一次——宿主读取器是花代价学到这一点的（G-362）：算出来的操作数住在
+ * arena 里，从常量区读它会加上别人的字节。
+ */
+static int i8_bind_tensor(const unsigned char *bytes, const kat_i8_slot *slot, const int8_t *input,
+                          uint32_t input_slot, uint32_t index, unsigned char *arena,
+                          const uint32_t *slot_at, infr_tensor *tensor, infr_shape *shape) {
+    void *data;
+    if (infr_shape_init(shape, (uint8_t)slot->rank, slot->dims) != INFR_OK) {
+        return -1;
+    }
+    if (index == input_slot) {
+        data = (void *)(uintptr_t)(const void *)input;
+    } else if (slot->byte_len != 0U) {
+        data = (void *)(uintptr_t)(const void *)(bytes + slot->payload);
+    } else {
+        data = (void *)(arena + slot_at[index]);
+    }
+    if (infr_tensor_init(tensor, data, INFR_DTYPE_I8, shape) != INFR_OK) {
+        return -1;
+    }
+    tensor->quant.kind = INFR_QUANT_PER_TENSOR;
+    tensor->quant.scale = slot->scale;
+    tensor->quant.zero_point = slot->zero_point;
+    return 0;
+}
+
 int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t *input, uint32_t input_len,
                     unsigned char *arena, uint32_t arena_len, infr_workspace *workspace, int8_t *out,
                     uint32_t out_len) {
@@ -1613,8 +1655,8 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
     uint32_t offset;
     uint32_t index;
     uint32_t input_slot = NO_SLOT_I8;
-    uint32_t conv_order[KAT_I8_MAX_NODES];
-    uint32_t conv_count = 0U;
+    uint32_t op_order[KAT_I8_MAX_NODES];
+    uint32_t op_count = 0U;
     uint32_t slot_count_of[KAT_I8_MAX_SLOTS];
     uint32_t slot_at[KAT_I8_MAX_SLOTS];
     uint8_t slot_placed[KAT_I8_MAX_SLOTS];
@@ -1712,17 +1754,29 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
     for (index = 0U; index < node_count; ++index) {
         if (node_op[index] == 0U) { /* input */
             input_slot = node_out_slot[index];
-        } else if (node_op[index] == 1U || node_op[index] == 4U) { /* conv2d or fc */
-            if (conv_count >= KAT_I8_MAX_NODES) {
+        } else if (node_op[index] == KAT_BLOB_OP_OUTPUT) {
+            /* A declaration: it produces no slot and computes nothing. */
+        } else if (node_op[index] == 1U || node_op[index] == 2U || node_op[index] == 4U ||
+                   node_op[index] == 6U || node_op[index] == 7U || node_op[index] == 8U ||
+                   node_op[index] == 9U || node_op[index] == 10U || node_op[index] == 11U ||
+                   node_op[index] == 14U || node_op[index] == KAT_BLOB_OP_ACTIVATION) {
+            /* Everything the vocabulary can run goes in **node order**, whether or not its arm is
+             * written yet: an operator that is still refused says so when it is reached, with the
+             * node index, instead of failing the whole graph at parse time and hiding how far the
+             * port has got.
+             *
+             * 词表里能跑的都按**节点顺序**记下来，不管它的臂写了没有：还没写的算子在被执行到时
+             * 自己说不行、并给出节点下标，而不是在解析期就把整张图否掉、把移植进度藏起来。 */
+            if (op_count >= KAT_I8_MAX_NODES) {
                 return KAT_BLOB_ERR_TABLE;
             }
-            conv_order[conv_count] = index;
-            conv_count += 1U;
+            op_order[op_count] = index;
+            op_count += 1U;
         } else {
             return KAT_BLOB_ERR_OP;
         }
     }
-    if (input_slot == NO_SLOT_I8 || conv_count == 0U) {
+    if (input_slot == NO_SLOT_I8 || op_count == 0U) {
         return KAT_BLOB_ERR_OP;
     }
 
@@ -1733,8 +1787,11 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
      * 每个运行期槽一块 arena 缓冲区、按节点顺序、不做存活复用：后一个节点还在读就复用掉缓冲区，
      * 是图执行器的经典缺陷；本读取器面向的图不值得为求解器担这个风险。 */
     arena_need = 0U;
-    for (index = 0U; index < conv_count; ++index) {
-        const uint32_t slot_index = node_out_slot[conv_order[index]];
+    for (index = 0U; index < op_count; ++index) {
+        const uint32_t slot_index = node_out_slot[op_order[index]];
+        if (slot_index == NO_SLOT_I8) {
+            return KAT_BLOB_ERR_OP;
+        }
         if (!slot_placed[slot_index]) {
             uint32_t total = 1U;
             uint32_t axis;
@@ -1755,13 +1812,91 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
         }
         slot_count_of[input_slot] = total;
     }
-    final_slot = node_out_slot[conv_order[conv_count - 1U]];
+    final_slot = node_out_slot[op_order[op_count - 1U]];
     if (slot_count_of[input_slot] != input_len || slot_count_of[final_slot] != out_len || arena_len < arena_need) {
         return KAT_BLOB_ERR_ARENA;
     }
 
-    for (index = 0U; index < conv_count; ++index) {
-        const uint32_t node = conv_order[index];
+    for (index = 0U; index < op_count; ++index) {
+        const uint32_t node = op_order[index];
+
+        if (node_op[node] == KAT_BLOB_OP_ACTIVATION) {
+            /* Two records: the producer's step in, the curve's own step out. An int8 body that takes
+             * one `infr_quant` cannot serve, so this dequantises, takes the **fp32** curve (whose
+             * int8 twin a half-step test pins), and requantises -- G-366.
+             *
+             * 两份记录：生产者的步长进、曲线自己的步长出。只吃一个 `infr_quant` 的 int8 本体服务不了，
+             * 所以这里反量化、取 **fp32** 曲线（它的 int8 孪生由半步测试钉住）、再重新量化——G-366。 */
+            const uint32_t act_in = node_in_slot[node];
+            const uint32_t act_out = node_out_slot[node];
+            const kat_i8_slot *src = &slots[act_in];
+            const kat_i8_slot *dst = &slots[act_out];
+            infr_act_f32_fn curve = infr_activation_f32((infr_activation)node_act[node]);
+            const int8_t *src_data;
+            int8_t *dst_data;
+            uint32_t k;
+            if (curve == NULL || slot_count_of[act_in] != slot_count_of[act_out] || !(src->scale > 0.0F) ||
+                !(dst->scale > 0.0F)) {
+                return KAT_BLOB_ERR_OP;
+            }
+            src_data = act_in == input_slot ? input : (const int8_t *)(arena + slot_at[act_in]);
+            dst_data = (int8_t *)(arena + slot_at[act_out]);
+            for (k = 0U; k < slot_count_of[act_out]; ++k) {
+                const float x = ((float)src_data[k] - (float)src->zero_point) * src->scale;
+                float y = 0.0F;
+                curve(&x, &y, 1U);
+                {
+                    const float step = y / dst->scale;
+                    float where = step >= 0.0F ? (float)((int)(step + 0.5F)) : (float)((int)(step - 0.5F));
+                    where += (float)dst->zero_point;
+                    if (where < -128.0F) {
+                        where = -128.0F;
+                    }
+                    if (where > 127.0F) {
+                        where = 127.0F;
+                    }
+                    dst_data[k] = (int8_t)where;
+                }
+            }
+            continue;
+        }
+
+        if (node_op[node] == 9U) { /* concat */
+            infr_tensor a_tensor;
+            infr_tensor b_tensor;
+            infr_tensor out_tensor;
+            infr_shape a_shape;
+            infr_shape b_shape;
+            infr_shape out_shape;
+            const infr_tensor *inputs[2];
+            infr_concat_params params;
+            const uint32_t a_index = node_in_slot[node];
+            const uint32_t b_index = node_w_slot[node];
+            const uint32_t out_index = node_out_slot[node];
+            if (b_index == NO_SLOT_I8 ||
+                i8_bind_tensor(bytes, &slots[a_index], input, input_slot, a_index, arena, slot_at,
+                               &a_tensor, &a_shape) != 0 ||
+                i8_bind_tensor(bytes, &slots[b_index], input, input_slot, b_index, arena, slot_at,
+                               &b_tensor, &b_shape) != 0 ||
+                i8_bind_tensor(bytes, &slots[out_index], input, input_slot, out_index, arena, slot_at,
+                               &out_tensor, &out_shape) != 0) {
+                return KAT_BLOB_ERR_SHAPE;
+            }
+            params.axis = node_p[node][0];
+            params.input_count = 2U;
+            inputs[0] = &a_tensor;
+            inputs[1] = &b_tensor;
+            if (infr_concat_f32(inputs, &params, &out_tensor, workspace) != INFR_OK) {
+                return KAT_BLOB_ERR_OP;
+            }
+            continue;
+        }
+
+        if (node_op[node] != 1U && node_op[node] != 4U) {
+            /* Not ported yet: say which node, rather than pretending. */
+            return KAT_BLOB_ERR_OP;
+        }
+
         const uint32_t in_index = node_in_slot[node];
         const uint32_t out_index = node_out_slot[node];
         const kat_i8_slot *in_slot = &slots[in_index];
