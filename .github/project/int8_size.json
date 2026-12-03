@@ -10,20 +10,21 @@
     "epsilon is hard-coded on purpose: a threshold that lives in prose is a threshold nobody can",
     "compute, and the last one (25%) was wrong for exactly that reason.",
     "2026-12-03 (G-340): the TFLite baseline now exists. onnx2tf's own -oiqt mode built the model and then its validator deleted it over a concat scale mismatch (that finding became G-339); going through onnx2tf's SavedModel bridge and letting **TFLite's own converter** quantise works, and that is the 23,296 B recorded here.",
-    "中文：TFLite 基线已产出。onnx2tf 自己的 -oiqt 造出模型后校验器因 concat scale 不一致把它删了（那条发现成了 G-339）；改走 onnx2tf 的 SavedModel 桥、由 **TFLite 自己的转换器**做量化就能通过，本文件的 23,296 B 就是它。"
+    "中文：TFLite 基线已产出。onnx2tf 自己的 -oiqt 造出模型后校验器因 concat scale 不一致把它删了（那条发现成了 G-339）；改走 onnx2tf 的 SavedModel 桥、由 **TFLite 自己的转换器**做量化就能通过，本文件的 23,296 B 就是它。",
+    "2026-12-03 (G-367): the estimate is gone -- `detector_i8.blob` exists and is 11,524 B (fp32 27,192 B, i.e. 42.4%). It is still **not** a publishable claim, and the reasons are now the honest ones: the blob is written by a prep script rather than by the importer, and it has run on the host only. The estimate was 21,671 B, i.e. 88% larger than what the emitter actually produces -- the old note said the estimate was optimistic; it was pessimistic by 12 points, which is what estimates do.",
+    "中文（G-367）：估算值撤掉了——`detector_i8.blob` 已存在，11,524 B（fp32 27,192 B，即 42.4%）。它仍然**不是**可发表的主张，理由换成了诚实的那些：blob 由 prep 脚本写出而不是导入器，且只在宿主上跑过。原估算是 21,671 B，比发射器真正产出的**大 88%**——旧注说估算偏乐观，实际偏保守 12 个百分点，这正是估算的本性。"
   ],
   "schema": 1,
   "epsilon": 0.05,
   "fp32_infr_bytes": 27520,
-  "int8_estimate_bytes": 21671,
+  "int8_estimate_bytes": 11524,
   "same_model_onnx_int8_bytes": 73272,
   "same_model_tflite_int8_bytes": 23296,
   "claim_made_in_public_docs": false,
   "why_no_claim": [
-    "int8_estimate_bytes is still an estimate, not an emitted blob: the eight int8 operators now exist (P4.9, G-325..G-338) but no importer run has written an int8 .infr yet, and an estimate is not evidence.",
-    "same_model_tflite_int8_bytes is now measured (23,296 B) but the claim is still not published: the two sides of the comparison are not the same kind of object yet -- an estimate of our blob against a measured TFLite file.",
-    "The only measured comparison available (onnxruntime int8, 22.9% under fp32) is below the old 25% bar, which is why that bar was retired rather than argued with.",
-    "Worth knowing already: the estimate (21,671 B) sits 6.9% under TFLite's own int8 (23,296 B), so the estimate is optimistic and the first emitted blob is the number that settles it."
+    "int8_estimate_bytes is now the **measured** blob (11,524 B); nothing is estimated here any more.",
+    "What still blocks a published claim is not a number but a kind of object: this blob is written by `.github/project/qa/prep/emit_detector_int8_blob.py`, a measurement script, while the plan's M7 asks for one the **importer** produces. A prep script is evidence that the format and the executor are right; it is not evidence that the product path works.",
+    "The run so far is host-side. M7 also asks for at least one **target** leg, which needs a KAT chain carrying this blob to QEMU-M4/M7."
   ],
   "same_model_tflite_int8_float_io_bytes": 23688,
   "tflite_baseline": {
@@ -44,5 +45,8 @@
       "argmax_flips_of_256": 1
     },
     "not_a_reference": "single-sample calibration and fixed-seed weights: the size is the measurement, the error figures are context, and no accuracy claim exists to hold them against"
-  }
+  },
+  "int8_blob_measured_bytes": 11524,
+  "int8_blob_produced_by": ".github/project/qa/prep/emit_detector_int8_blob.py",
+  "fp32_blob_measured_bytes": 27192
 }
