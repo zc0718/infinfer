@@ -204,6 +204,9 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
  *            总有一条路径会算错。
  * @since 0.1.0
  */
+/* Diagnostic: the node index the int8 runner was executing when it refused. */
+extern int kat_i8_last_node;
+
 int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t *input, uint32_t input_len,
                     unsigned char *arena, uint32_t arena_len, infr_workspace *workspace, int8_t *out, uint32_t out_len);
 

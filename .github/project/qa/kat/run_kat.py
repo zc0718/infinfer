@@ -90,7 +90,7 @@ CHAINS_NEEDING_CPP = {"k2", "k2m", "k2i8", "helloi8", "lstmreal", "transconv", "
                      # blob 执行器调的是 L2 算子，而它们以 C++ 住在 `src/runtime`；检测器的图碰到其中
                      # 十二个（conv2d、max_pool2d、resize、softmax、slice、concat、transpose、add、
                      # sub……）外加一次声明。
-                     "detector"}
+                     "detector", "detector_i8"}
 CHAIN_SOURCES = {
     "k0": [HERE / "kat_chain.c"],
     "k1": [HERE / "kat_chain_k1.c"],
@@ -135,6 +135,13 @@ CHAIN_SOURCES = {
     # 夹具 26.6 KiB，所以以 `.incbin` 段旅行；输入（3 KiB）与期望值（7 KiB）仍是 C 数组。这里新的
     # 不是尺寸，而是**答案**：两个由 `output` 声明选出的张量，而不是"因为它在最后"。
     "detector": [HERE / "kat_chain_detector.c", HERE / "blob_graph.c"],
+    # The **same graph, quantised**: same executor, same expectation (ONNX Runtime's answer)
+    # with the tolerance the int8 step allows. It exists because M7 asks for a target leg and
+    # the host overlap is not one.
+    #
+    # **同一张图、量化之后**：同一个执行器、同一个期望（ONNX Runtime 的答案），容差按 int8 步长
+    # 给。它存在是因为 M7 要求一条目标端腿，而宿主上的重叠率不是目标端。
+    "detector_i8": [HERE / "kat_chain_detector_i8.c", HERE / "blob_graph.c"],
     "k3": [HERE / "kat_chain_k3.c"],
     # The first chain whose operator is *composed*: the blob drives `infr_slice_f32`, so the target
     # also proves the run-coalescing survives a hand-built node table. Small enough to travel as C
@@ -228,6 +235,7 @@ CHAIN_FLAGS = {
     # 所以这是"那块板能不能承载这条链"的分界。钉住它的代价是图长过 64 个节点会**响亮地**失败，而不是
     # 悄悄多占 RAM——错也要错在这一侧。
     "detector": ["-DKAT_CHAIN_DETECTOR", "-DKAT_BLOB_MAX_NODES=64", "-DKAT_BLOB_MAX_SLOTS=80"],
+    "detector_i8": ["-DKAT_CHAIN_DETECTOR_I8"],
     "k3": ["-DKAT_CHAIN_K3"],
     "k4": ["-DKAT_CHAIN_K4"],
     "k5": ["-DKAT_CHAIN_K5"],
@@ -255,6 +263,7 @@ CHAIN_IDS = {
     "minimindnano": "minimind_nano",
     "nms": "nms",
     "detector": "detector",
+    "detector_i8": "detector",
     "k3": "k3_tier_parity",
     "k4": "k4_slice",
     "k5": "k5_composed",
@@ -414,7 +423,7 @@ def sources(chain, tier=None):
         extra = sorted((ROOT / f"src/kernel/{tier}").glob("*.c"))
         if not extra:
             raise SystemExit(f"run_kat: no sources under src/kernel/{tier}/")
-    elif chain in ("k2m", "lstmreal", "minimind", "minimindnano", "detector"):
+    elif chain in ("k2m", "lstmreal", "minimind", "minimindnano", "detector", "detector_i8"):
         # The blob as a linker-visible object rather than as a C array: 1.4 MB for MobileNet, and
         # 39 KB for the translated LSTM, which is past the point where spelling bytes as text buys
         # anything. Generated next to the header by the chain's own emitter, and listed here so
@@ -424,7 +433,8 @@ def sources(chain, tier=None):
         # 都已经过了"把字节拼成文本还有任何好处"的那条线。由该链自己的发射器生成在头文件旁边，并在
         # 这里登记，于是这条链的每一次构建——宿主与目标——链接的是同一份字节。
         segment = {"k2m": "k2m", "lstmreal": "lstmreal", "minimind": "minimind",
-                   "minimindnano": "minimind_nano", "detector": "detector"}[chain]
+                   "minimindnano": "minimind_nano", "detector": "detector",
+                   "detector_i8": "detector_i8"}[chain]
         extra = [GENERATED / f"kat_{segment}_blob.S"]
         if chain in ("minimind", "minimindnano"):
             # Two graphs, two segments: the prompt pass and the three decode steps -- per profile.
@@ -810,6 +820,8 @@ def emit_fixture_headers(chain):
         emit_nms_headers()
     elif chain == "detector":
         emit_detector_headers()
+    elif chain == "detector_i8":
+        emit_detector_i8_headers()
     elif chain == "k4":
         emit_k4_headers()
     elif chain == "k5":
@@ -1075,6 +1087,57 @@ def emit_detector_headers():
     # 没有任何东西可以用来置换。
     bytes_header((fixture / "expect_nhwc.f32").read_bytes(), "kat_detector_expect_bytes",
                  GENERATED / "kat_detector_expect.h")
+
+
+def emit_detector_i8_headers():
+    """The quantised detector's three arrays: blob, quantised input, and the step the answer needs.
+
+    The blob takes the `.incbin` route (11.5 KiB). The input is **already quantised** here, with the
+    step the blob records for its input slot, because the target has no float image to convert -- and
+    doing the conversion here means the same round-to-nearest rule the host test uses, stated once.
+
+    The expectation is **not** produced here: it is the fp32 chain's `kat_detector_expect_bytes`,
+    i.e. ONNX Runtime's answer to the float graph. Holding a quantised artefact to the float answer
+    with a two-step tolerance is a statement about the quantisation; holding it to our own int8 output
+    would only be a statement about two implementations agreeing.
+
+    blob 走 `.incbin`（11.5 KiB）。输入在**这里**就量化好，用的是 blob 给自己输入槽记的步长，因为目标
+    端没有浮点图可以换算——而在这里换算，意味着与宿主用例同一条就近舍入规则，且只写一次。
+
+    期望值**不**在这里产生：它是 fp32 链的 `kat_detector_expect_bytes`，即 ONNX Runtime 给浮点图的
+    答案。用两步容差把量化产物对齐浮点答案，是关于量化的一句陈述；对齐我们自己的 int8 输出，只说明两份
+    实现一致。
+    """
+    emit_detector_headers()          # the expectation this chain compares against
+    fixture = ROOT / "test_package/resources/kat/detector"
+    run([sys.executable, PREP / "emit_blob_image.py", "--segment", "--name", "kat_detector_i8_blob",
+         fixture / "detector_i8.blob", GENERATED / "kat_detector_i8_blob.h"])
+
+    sys.path.insert(0, str(PREP))
+    import blobfmt  # noqa: PLC0415 -- the prep directory is only importable after the path insert
+
+    _version, _nodes, _slots, slots = blobfmt.walk_slots((fixture / "detector_i8.blob").read_bytes())
+    by_name = {slot["name"]: slot for slot in slots}
+    in_step = by_name["image"]["quant"]["scale"]
+    in_zero = by_name["image"]["quant"]["zero_point"]
+    out_step = by_name["permute"]["quant"]["scale"]
+    out_zero = by_name["permute"]["quant"]["zero_point"]
+
+    raw = (fixture / "image_nhwc.f32").read_bytes()
+    quantised = bytearray()
+    for offset in range(0, len(raw), 4):
+        value = struct.unpack("<f", raw[offset:offset + 4])[0]
+        scaled = int(round(value / in_step)) + in_zero
+        quantised.append(max(-127, min(127, scaled)) & 0xFF)
+
+    body = ",".join(str(byte) for byte in quantised)
+    (GENERATED / "kat_detector_i8_input.h").write_text(
+        "/* Generated by run_kat.py from the detector fixture; do not edit. */\n"
+        "#pragma once\n"
+        f"#define KAT_DETECTOR_I8_OUT_SCALE {out_step:.9f}f\n"
+        f"#define KAT_DETECTOR_I8_OUT_ZERO {out_zero}\n"
+        f"static const unsigned char kat_detector_i8_input_bytes[] = {{{body}}};\n"
+        f"#define KAT_DETECTOR_I8_INPUT_LEN {len(quantised)}u\n")
 
 
 def emit_nms_headers():
@@ -1571,7 +1634,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--chain", choices=["k0", "k1", "k2", "k2m", "k2i8", "helloi8", "lstmreal",
                                        "transconv", "svdf", "kvdecode", "minimind", "minimindnano", "nms",
-                                       "detector", "k3",
+                                       "detector", "detector_i8", "k3",
                                        "k4", "k5", "k6", "k7", "k8", "both", "all"],
                     default="both")
     ap.add_argument("--cc", default=os.environ.get("CC", "cc"))
@@ -1599,7 +1662,7 @@ def main():
     # 历史别名。
     chains = {"both": ["k0", "k1"],
               "all": ["k0", "k1", "k2", "k2i8", "helloi8", "lstmreal", "transconv", "svdf", "kvdecode",
-            "minimind", "minimindnano", "nms", "detector",
+            "minimind", "minimindnano", "nms", "detector", "detector_i8",
                       "k2m", "k3", "k4", "k5", "k6", "k7", "k8"]}.get(args.chain, [args.chain])
     # Two tracks, and only one of them is the default. The vendor-board profiles
     # (`backend: renode`) need a Renode install, which the QEMU sweep must not
@@ -1642,8 +1705,16 @@ def main():
             emit_header(blob, chain)
             build_host_check(args.cc, chain, args.tier)
             continue
-            failures = run_chain(chain, boards, args.cc, use_variants=not args.no_variants,
-                                 tier_pin=args.tier)
+        # The two lines below used to sit **inside** the `skip_targets` block, after its `continue`:
+        # dead on that path and unbound everywhere else, so every `--chain` run ended in
+        # `UnboundLocalError: failures`. Found while wiring `detector_i8`; a runner that cannot run a
+        # chain is a gate that cannot fail.
+        #
+        # 下面两行原先在 `skip_targets` 块**里面**、且在它的 `continue` 之后：那条路上是死代码、其余
+        # 路上则未定义，于是每次 `--chain` 都以 `UnboundLocalError: failures` 收场。接 `detector_i8`
+        # 时发现的；一条跑不了链的运行器，就是一道不可能变红的闸。
+        failures = run_chain(chain, boards, args.cc, use_variants=not args.no_variants,
+                             tier_pin=args.tier)
         if failures:
             all_failures[chain] = failures
 

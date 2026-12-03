@@ -576,8 +576,17 @@ def build(out_dir: pathlib.Path, sample_count: int):
         name = op_name(op)
         act_as_name = "none" if act == 0 else activation_name(act)
         if not outs:
-            new_nodes.append({"op": "output", "in": None, "out": None, "w": None, "b": None,
-                              "act": "none", "p": params})
+            # **No** `output` record in a v3 blob: its node record carries one input, so a
+            # declaration naming two answers cannot be written -- and writing one with no slot at all
+            # produces a record whose output is `NO_SLOT`, which is not "declares nothing" but
+            # "declares a slot that does not exist": `blobfmt.plan_arena` indexes it and fails, which
+            # is how this was found. A reader of a v3 blob answers with the last node's output, and
+            # that rule is stated in the manifest (`answers_not_addressable`).
+            #
+            # v3 blob 里**不写** `output` 记录：它的节点记录只放得下一个输入，所以点名两个答案的声明
+            # 写不出来——而写一条完全没有槽的记录，产出的不是「什么都没声明」而是「声明了一个不存在
+            # 的槽」：`blobfmt.plan_arena` 会去索引它并失败，这正是它被发现的方式。v3 blob 的读取器
+            # 答最后一个节点的输出，这条规则写在 manifest 的 `answers_not_addressable` 里。
             continue
         bound = curved.get(outs[0]) if act != 0 else None
 

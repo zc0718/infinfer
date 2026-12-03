@@ -33,6 +33,9 @@
 #if defined(KAT_CHAIN_DETECTOR)
 #include "kat_chain_detector.h"
 #endif
+#if defined(KAT_CHAIN_DETECTOR_I8)
+#include "kat_chain_detector_i8.h"
+#endif
 #if defined(KAT_CHAIN_KVDECODE)
 #include "kat_chain_kvdecode.h"
 #endif
@@ -87,6 +90,8 @@
 #include "generated/kat_nms_image.h"
 #elif defined(KAT_CHAIN_DETECTOR)
 #include "generated/kat_detector_image.h"
+#elif defined(KAT_CHAIN_DETECTOR_I8)
+#include "generated/kat_detector_i8_input.h"
 #elif defined(KAT_CHAIN_K2)
 #include "generated/kat_k2_image.h"
 #elif defined(KAT_CHAIN_K1)
@@ -224,6 +229,20 @@ typedef kat_detector_result kat_result;
 #define kat_run kat_detector_run
 #define kat_expect_len kat_detector_expect_len
 #define kat_expect kat_detector_expect
+#elif defined(KAT_CHAIN_DETECTOR_I8)
+/* Self-comparing, and for an extra reason: the quantised graph has an `activation` op whose output
+ * step is its own, so the chain dequantises before it compares. The verdict is the same shape the
+ * fp32 detector chain reports -- counters the driver reads -- because "compared nothing" must stay
+ * unreachable here too.
+ *
+ * 自比对，而且多一条理由：量化图里有 `activation` 算子、输出步长是它自己的，所以链在比较前先反量化。
+ * 判定形状与 fp32 检测器链相同——驱动读计数——因为「什么都没比」在这里同样必须不可达。
+ */
+#define KAT_SELFCOMPARING 1
+typedef kat_detector_i8_result kat_result;
+#define kat_run kat_detector_i8_run
+#define kat_expect_len kat_detector_i8_expect_len
+#define kat_expect kat_detector_i8_expect
 #elif defined(KAT_CHAIN_KVDECODE)
 /* Self-comparing for the same reason `lstmreal` is: the softmax calls `expf`, and newlib and glibc
  * round it differently in the last place, so a driver-side memcmp would go red for a reason that is
@@ -324,6 +343,7 @@ typedef kat_k0_result kat_result;
 #if defined(KAT_CHAIN_K2) || defined(KAT_CHAIN_K2M) || defined(KAT_CHAIN_K2I8) || defined(KAT_CHAIN_HELLOI8) || \
     defined(KAT_CHAIN_LSTMREAL) || defined(KAT_CHAIN_TRANSCONV) || defined(KAT_CHAIN_SVDF) || \
     defined(KAT_CHAIN_NMS) || defined(KAT_CHAIN_KVDECODE) || defined(KAT_CHAIN_DETECTOR) || \
+    defined(KAT_CHAIN_DETECTOR_I8) || \
     defined(KAT_CHAIN_K4) || \
     defined(KAT_CHAIN_K7)
 static int kat_pin_reference_tier(void) { return infr_kernel_set_tier(KAT_TIER) == INFR_OK ? 0 : 1; }

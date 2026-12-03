@@ -1624,6 +1624,23 @@ static int apply_i8_activation(uint32_t act, int8_t *data, uint32_t count, float
  * **规则**，不是每个臂各选一次——宿主读取器是花代价学到这一点的（G-362）：算出来的操作数住在
  * arena 里，从常量区读它会加上别人的字节。
  */
+/* Element count of a slot, from its declared dims -- works for constants too, whose
+ * `slot_count_of` is never filled because they are not placed in the arena. That gap is what made
+ * the residual `sub` report a shape error: its first operand is a **constant**, so its count looked
+ * like zero against a 1,024-element output.
+ *
+ * 一个槽的元素个数，按它声明的维度算——常量也适用，因为常量不进 arena、`slot_count_of` 从不为它们填。
+ * 这个缺口正是残差 `sub` 报形状错的原因：它的第一个操作数是**常量**，于是个数看起来是零，而输出是 1,024。
+ */
+static uint32_t i8_slot_count(const kat_i8_slot *slot) {
+    uint32_t total = 1U;
+    uint32_t axis;
+    for (axis = 0U; axis < slot->rank; ++axis) {
+        total *= slot->dims[axis];
+    }
+    return total;
+}
+
 /* Where an operand's bytes are: the caller's buffer, the blob's image, or the arena. */
 static const void *i8_slot_operand(const unsigned char *bytes, const kat_i8_slot *slot, const int8_t *input,
                                    uint32_t input_slot, uint32_t index, unsigned char *arena,
@@ -1659,6 +1676,13 @@ static int i8_bind_tensor(const unsigned char *bytes, const kat_i8_slot *slot, c
     tensor->quant.zero_point = slot->zero_point;
     return 0;
 }
+
+/* Diagnostic while the quantised chain is brought up: which node refused. Set at the top of the
+ * loop, so a failure code can name it instead of only saying "an operator returned not-OK".
+ *
+ * 量化链调试期用：是哪个节点拒绝的。在循环开头赋值，失败码就能点名，而不只是说「某个算子返回了
+ * 非 OK」。 */
+int kat_i8_last_node = -1;
 
 int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t *input, uint32_t input_len,
                     unsigned char *arena, uint32_t arena_len, infr_workspace *workspace, int8_t *out,
@@ -1841,6 +1865,7 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
 
     for (index = 0U; index < op_count; ++index) {
         const uint32_t node = op_order[index];
+        kat_i8_last_node = (int)node;
 
         if (node_op[node] == KAT_BLOB_OP_ACTIVATION) {
             /* Two records: the producer's step in, the curve's own step out. An int8 body that takes
@@ -1931,8 +1956,8 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
             const void *operands[2];
             void *results[1];
             infr_quant cell = {0};
-            if (b_index == NO_SLOT_I8 || slot_count_of[a_index] != slot_count_of[out_index] ||
-                slot_count_of[b_index] != slot_count_of[out_index]) {
+            if (b_index == NO_SLOT_I8 || i8_slot_count(&slots[a_index]) != i8_slot_count(&slots[out_index]) ||
+                i8_slot_count(&slots[b_index]) != i8_slot_count(&slots[out_index])) {
                 return KAT_BLOB_ERR_SHAPE;
             }
             if (slots[a_index].scale != slots[out_index].scale || slots[b_index].scale != slots[out_index].scale ||
@@ -1947,13 +1972,13 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
             if (body == NULL) {
                 return KAT_BLOB_ERR_OP;
             }
-            operands[0] = a_index == input_slot ? (const void *)(const void *)input : (const void *)(arena + slot_at[a_index]);
+            operands[0] = i8_slot_operand(bytes, &slots[a_index], input, input_slot, a_index, arena, slot_at);
             operands[1] = i8_slot_operand(bytes, &slots[b_index], input, input_slot, b_index, arena, slot_at);
             results[0] = (void *)(arena + slot_at[out_index]);
             cell.kind = INFR_QUANT_PER_TENSOR;
             cell.scale = slots[out_index].scale;
             cell.zero_point = slots[out_index].zero_point;
-            if (body->fn(operands, results, slot_count_of[out_index], &cell) != INFR_OK) {
+            if (body->fn(operands, results, i8_slot_count(&slots[out_index]), &cell) != INFR_OK) {
                 return KAT_BLOB_ERR_OP;
             }
             continue;
@@ -1997,8 +2022,21 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
                     return KAT_BLOB_ERR_OP;
                 }
             } else if (node_op[node] == 10U) { /* resize */
+                /* `p[1]` carries the output extents **packed eight bits per axis**, the packing the
+                 * format states next to the code; leaving them at zero is a resize to nothing, which
+                 * the operator refuses -- correctly, and that is how this line was found.
+                 *
+                 * `p[1]` 按**每轴 8 位**打包输出尺寸，那是格式在码旁边写明的打包方式；把它们留成零
+                 * 就是缩放到零，算子会拒绝——拒绝是对的，这一行正是这样被发现的。 */
                 infr_resize_params params = {0};
+                uint32_t axis_index;
                 params.rank = x_shape.rank;
+                if (node_p[node][0] != 0U) {
+                    return KAT_BLOB_ERR_OP;
+                }
+                for (axis_index = 0U; axis_index < params.rank; ++axis_index) {
+                    params.out_dims[axis_index] = (int64_t)((node_p[node][1] >> (8U * axis_index)) & 0xFFU);
+                }
                 params.mode = INFR_RESIZE_NEAREST;
                 if (infr_resize_f32(&x_tensor, &params, &y_tensor) != INFR_OK) {
                     return KAT_BLOB_ERR_OP;
@@ -2034,12 +2072,19 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
         const uint32_t out_index = node_out_slot[node];
         const kat_i8_slot *in_slot = &slots[in_index];
         const kat_i8_slot *w_slot = &slots[node_w_slot[node]];
-        const kat_i8_slot *b_slot = &slots[node_b_slot[node]];
+        /* A convolution **without a bias** spells `NO_SLOT` here, and indexing the table with it
+         * read past the end -- the crash that found this. The fp32 detector's convs all carry one,
+         * so the old reader never met the case; the quantised graph's do not.
+         *
+         * 没有偏置的卷积在这里写的是 `NO_SLOT`，拿它索引表就读到了表外——正是这次崩溃发现它的地方。
+         * fp32 检测器的卷积都带偏置，所以旧读取器从没遇到过；量化图里的不带。 */
+        const uint32_t b_index_raw = node_b_slot[node];
+        const kat_i8_slot *b_slot = b_index_raw == NO_SLOT_I8 ? NULL : &slots[b_index_raw];
         const kat_i8_slot *out_slot = &slots[out_index];
         void *in_data;
         void *out_data;
 
-        if (w_slot->scale_count > 32U || b_slot->dims[0] > 32U) {
+        if (w_slot->scale_count > 32U || (b_slot != NULL && b_slot->dims[0] > 32U)) {
             return KAT_BLOB_ERR_SLOT;
         }
         if (infr_shape_init(&in_shape, (uint8_t)in_slot->rank, in_slot->dims) != INFR_OK ||
@@ -2071,8 +2116,10 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
         out_tensor.quant.scale = out_slot->scale;
         out_tensor.quant.zero_point = out_slot->zero_point;
 
-        for (axis = 0U; axis < b_slot->dims[0]; ++axis) {
-            bias_local[axis] = rd_i32(bytes + b_slot->payload + (4U * axis));
+        if (b_slot != NULL) {
+            for (axis = 0U; axis < b_slot->dims[0]; ++axis) {
+                bias_local[axis] = rd_i32(bytes + b_slot->payload + (4U * axis));
+            }
         }
         if (node_op[node] == 4U) {
             /* Fully connected: the same two cells a convolution is built from -- a raw integer dot
@@ -2104,7 +2151,7 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
                 int32_t accumulator = 0;
                 void *dot_outputs[1] = {(void *)&accumulator};
                 infr_quant cell = {0};
-                int32_t channel_bias = bias_local[oc];
+                int32_t channel_bias = b_slot == NULL ? 0 : bias_local[oc];
                 const void *requant_inputs[2];
                 void *requant_outputs[1];
                 float weight_scale = w_slot->scale;
@@ -2150,7 +2197,8 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
         params.out_channels = out_slot->dims[3];
         params.groups = node_p[node][3] != 0U ? node_p[node][3] : 1U;
 
-        status = infr_conv2d_i8(&in_tensor, &w_tensor, bias_local, &params, &out_tensor, workspace);
+        status = infr_conv2d_i8(&in_tensor, &w_tensor, b_slot == NULL ? NULL : bias_local, &params, &out_tensor,
+                               workspace);
         if (status != INFR_OK) {
             return KAT_BLOB_ERR_OP;
         }
