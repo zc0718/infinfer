@@ -36,7 +36,8 @@
     "k6",
     "k7",
     "k8",
-    "minimind"
+    "minimind",
+    "detector"
   ],
   "tier": null,
   "tier_why": "Cortex-M3 is ARMv7-M *without* the DSP extension -- that is the difference between M3 and M4, and it was measured rather than assumed: with `tier: arm_m` declared on the predecessor board the parity chain exited 12, which is the code for 'the matrix claims this tier but it registered nothing'. The M4 and M33 boards pass the same chain, so the exclusion is about the core profile, not about the platform description."

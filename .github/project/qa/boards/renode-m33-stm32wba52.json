@@ -27,6 +27,7 @@
   },
   "notes": "M33 cell. The QEMU target for this cell is mps2-an505, whose reset vector lives in a 32K SRAM window at 0x10000000 and whose vector fetch out of that region needed a workaround (see that board's note); this board boots from flash at 0x08000000, so passing here also shows the image does not depend on the an505 quirk. No tier claim: like the an505 profile, this cell carries no arm_m bodies.",
   "chains": [
-    "minimind"
+    "minimind",
+    "detector"
   ]
 }

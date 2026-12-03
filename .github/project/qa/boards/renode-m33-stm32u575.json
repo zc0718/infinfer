@@ -37,7 +37,8 @@
     "k7",
     "k8",
     "k3",
-    "minimind"
+    "minimind",
+    "detector"
   ],
   "tier": {
     "name": "arm_m",

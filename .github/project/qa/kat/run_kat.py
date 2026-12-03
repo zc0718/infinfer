@@ -201,12 +201,25 @@ CHAIN_FLAGS = {
     "nms": ["-DKAT_CHAIN_NMS", "-DKAT_BLOB_WITH_NMS"],
     # No per-operator switch: the reader compiles conv2d/max_pool2d/resize/softmax/slice/concat/
     # transpose/add/sub unconditionally, and only the large attention/lstm/cache arms are behind
-    # macros. 50 nodes and 65 slots also fit the default 256/256 table sizes.
+    # macros.
     #
     # 没有逐算子开关：读取器无条件编译 conv2d/max_pool2d/resize/softmax/slice/concat/transpose/
-    # add/sub，只有大的 attention/lstm/缓存分支在宏后面。50 个节点与 65 个槽也放得下默认的
-    # 256/256 表尺寸。
-    "detector": ["-DKAT_CHAIN_DETECTOR"],
+    # add/sub，只有大的 attention/lstm/缓存分支在宏后面。
+    #
+    # The node and slot tables are **pinned** instead of left at the 256/256 default. 50 nodes and
+    # 65 slots fit either way -- what does not fit is the 18 KB of `.bss` the defaults reserve for
+    # capacity this graph can never use: measured on the 128 KiB vendor board, the default image
+    # does not link (`region RAM overflowed by 1180 bytes`) while 64/80 links and passes. So this is
+    # the difference between that board hosting the chain and not. The cost of pinning is that a
+    # graph which grows past 64 nodes fails loudly rather than quietly taking more RAM, which is the
+    # side to err on.
+    #
+    # 节点表与槽表被**钉住**而不是留 256/256 的默认。50 个节点、65 个槽两种尺寸都装得下——装不下的
+    # 是默认尺寸为"这张图永远用不到的那部分容量"预留的 18 KB `.bss`：在 128 KiB 的厂商板上实测，
+    # 默认尺寸的镜像**链不起来**（`region RAM overflowed by 1180 bytes`），64/80 能链上并通过。
+    # 所以这是"那块板能不能承载这条链"的分界。钉住它的代价是图长过 64 个节点会**响亮地**失败，而不是
+    # 悄悄多占 RAM——错也要错在这一侧。
+    "detector": ["-DKAT_CHAIN_DETECTOR", "-DKAT_BLOB_MAX_NODES=64", "-DKAT_BLOB_MAX_SLOTS=80"],
     "k3": ["-DKAT_CHAIN_K3"],
     "k4": ["-DKAT_CHAIN_K4"],
     "k5": ["-DKAT_CHAIN_K5"],

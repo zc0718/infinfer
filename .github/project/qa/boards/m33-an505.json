@@ -25,5 +25,19 @@
       "length": "0x1000000"
     }
   },
-  "notes": "AN505 resets at 0x10000000, which is a 32K SRAM window (armsse.sram0); -kernel does not land at the reset vector, so the image must be linked there and placed with the generic loader. QEMU 8.2 also cannot deliver an exception vector out of sram0: the fetch reads 0 at both 0xC (VTOR=0) and 0x1000000C (VTOR set by the image), while ordinary loads and instruction fetch do see the table; the same table copied into ssram (0x00401000) IS readable by the exception path, so the blocker is the region, not the address. Data RAM is mps.ram at 0x80000000..0x80FFFFFF (16M), confirmed with `info mtree` on this model; the 0x00400000..0x007FFFFF windows are tz-mpc-upstream MPC wrappers over ssram-1 (2M), NOT general RAM. Measured consequence of getting this wrong: writes into 0x00400000..0x0040054f kill the run (a write-only loop over that range is fatal, the same loop over 0x00400550+ is fine), and a stack top of 0x00800000 sits outside every mapped region - pushes are dropped and pops return garbage, so a chain with a deep stack (k2: 436-byte frame plus the convolution) loses its return address, branches to 0, executes zeros up to the end of the window and dies of UNDEFINSTR (CFSR=0x00010000, HFSR=0x40000000 FORCED). Shallow chains (k0/k1) survived that for a long time, which is why the placement looked correct. _estack is now ORIGIN(RAM)+LENGTH(RAM) inside mps.ram."
+  "notes": "AN505 resets at 0x10000000, which is a 32K SRAM window (armsse.sram0); -kernel does not land at the reset vector, so the image must be linked there and placed with the generic loader. QEMU 8.2 also cannot deliver an exception vector out of sram0: the fetch reads 0 at both 0xC (VTOR=0) and 0x1000000C (VTOR set by the image), while ordinary loads and instruction fetch do see the table; the same table copied into ssram (0x00401000) IS readable by the exception path, so the blocker is the region, not the address. Data RAM is mps.ram at 0x80000000..0x80FFFFFF (16M), confirmed with `info mtree` on this model; the 0x00400000..0x007FFFFF windows are tz-mpc-upstream MPC wrappers over ssram-1 (2M), NOT general RAM. Measured consequence of getting this wrong: writes into 0x00400000..0x0040054f kill the run (a write-only loop over that range is fatal, the same loop over 0x00400550+ is fine), and a stack top of 0x00800000 sits outside every mapped region - pushes are dropped and pops return garbage, so a chain with a deep stack (k2: 436-byte frame plus the convolution) loses its return address, branches to 0, executes zeros up to the end of the window and dies of UNDEFINSTR (CFSR=0x00010000, HFSR=0x40000000 FORCED). Shallow chains (k0/k1) survived that for a long time, which is why the placement looked correct. _estack is now ORIGIN(RAM)+LENGTH(RAM) inside mps.ram.",
+  "chains": [
+    "k0",
+    "k1",
+    "k2i8",
+    "helloi8",
+    "transconv",
+    "svdf",
+    "nms",
+    "k4",
+    "k5",
+    "k6",
+    "k7"
+  ],
+  "chains_why": "measured 2026-12-03 with this profile's 32K FLASH region: k2 overflows by 1,464 bytes, k8 by 1,908, kvdecode by 260, lstmreal by 40,620 and minimindnano by 46,244 -- the blob chains that link the whole C++ runtime plus every kernel tier do not fit, and the ones listed here do. `detector` and `minimind` never reach this check: their own flash rules skip this profile first"
 }
