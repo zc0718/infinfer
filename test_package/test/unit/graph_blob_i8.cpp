@@ -639,3 +639,118 @@ TEST(GraphBlobI8, TheInt8DetectorSelectsTheSameBoxesOverThirtyTwoInputs) {
                  << total_common << "/" << total_selected
                  << " (int8 keeps far more boxes than fp32, so the gap is systematic rather than marginal)";
 }
+
+/* Where does int8 first diverge from fp32? One input, slot by slot, in blob order -- the classic
+ * "first divergence" measurement, and the only way to tell a systematic offset (every box moves)
+ * from a local one (the DFL head alone).
+ *
+ * It prints rather than asserts: this is a diagnostic, and the number it produces is the input to
+ * the next decision, not a criterion.
+ *
+ * int8 从哪个槽开始与 fp32 分道扬镳？一张输入、按 blob 顺序逐槽比较——经典的「首个分歧」测量，也是
+ * 分辨「系统性偏移」与「局部问题」的唯一办法。它只打印不断言：这是诊断，产出的数字是下一步决策的输入。
+ */
+TEST(GraphBlobI8, ReportsTheFirstSlotWhereInt8DivergesFromFp32) {
+    const std::string dir = std::string(RESOURCES_PATH) + "/kat/detector";
+    const auto fp32_bytes = read_bytes(dir + "/detector.blob");
+    const auto int8_bytes = read_bytes(dir + "/detector_i8.blob");
+    const auto image_bytes = read_bytes(dir + "/image.f32");
+    ASSERT_FALSE(fp32_bytes.empty());
+    ASSERT_FALSE(int8_bytes.empty());
+
+    infrb::Blob fp32{};
+    std::string err;
+    ASSERT_TRUE(infrb::parse(fp32_bytes, &fp32, &err)) << err;
+    infrb::I8Blob int8{};
+    ASSERT_TRUE(infrb::detail::parse_i8(int8_bytes, &int8, &err)) << err;
+    ASSERT_EQ(fp32.slots.size(), int8.slots.size()) << "the emitter must preserve the slot order";
+
+    const std::size_t count = 1U * 32U * 32U * 3U;
+    std::vector<float> image(count, 0.0F);
+    std::memcpy(image.data(), image_bytes.data(), count * sizeof(float));
+
+    std::vector<float> fp32_arena(static_cast<std::size_t>(fp32.arena_floats), 0.0F);
+    std::memcpy(infrb::detail::slot_data(fp32, fp32_arena.data(), infrb::input_slot(fp32)), image.data(),
+                count * sizeof(float));
+    alignas(8) std::uint8_t ws_a[65536] = {};
+    infr_workspace ws_fp32{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&ws_fp32, ws_a, sizeof(ws_a)));
+    ASSERT_TRUE(infrb::run(fp32, fp32_arena.data(), fp32_arena.size(), &ws_fp32, &err)) << err;
+
+    std::uint32_t input_slot = 0xFFFFFFFFU;
+    for (const infrb::I8Node& node : int8.nodes) {
+        if (node.op == infrb::kOpInput) {
+            input_slot = node.out_slot;
+        }
+    }
+    ASSERT_NE(0xFFFFFFFFU, input_slot);
+    const float input_scale = int8.slots[input_slot].scale;
+    std::vector<std::int8_t> quantised(count, 0);
+    for (std::size_t i = 0; i < count; ++i) {
+        const float value = std::nearbyint(image[i] / input_scale);
+        quantised[i] = static_cast<std::int8_t>(std::max(-127.0F, std::min(127.0F, value)));
+    }
+    std::vector<unsigned char> i8_arena(1U << 18, 0);
+    alignas(8) std::uint8_t ws_b[262144] = {};
+    infr_workspace ws_i8{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&ws_i8, ws_b, sizeof(ws_b)));
+    std::vector<std::int8_t> i8_out(1024U, 0);
+    std::vector<std::size_t> offsets;
+    ASSERT_TRUE(infrb::run_i8(int8_bytes, quantised.data(), quantised.size(), i8_out.data(), i8_out.size(),
+                              &i8_arena, &ws_i8, &err, &offsets))
+        << err;
+
+    struct row {
+        std::size_t index;
+        std::string name;
+        float magnitude;
+        float worst;
+        float relative;
+        float scale;
+    };
+    std::vector<row> rows;
+    std::size_t reported = 0U;
+    for (std::size_t index = 0; index < fp32.slots.size() && reported < 12U; ++index) {
+        const infrb::Slot& a = fp32.slots[index];
+        const infrb::I8Slot& b = int8.slots[index];
+        if (a.byte_len != 0 || b.byte_len != 0) {
+            continue; /* constants are inputs to the comparison, not its subjects */
+        }
+        std::size_t elements = 1U;
+        for (std::uint32_t axis = 0; axis < a.rank; ++axis) {
+            elements *= a.dims[axis];
+        }
+        if (elements == 0U) {
+            continue;
+        }
+        const float* left = infrb::detail::slot_data(fp32, fp32_arena.data(), static_cast<std::uint32_t>(index));
+        const std::int8_t* right =
+            reinterpret_cast<const std::int8_t*>(i8_arena.data() + offsets[index]);
+        float worst = 0.0F;
+        float magnitude = 0.0F;
+        for (std::size_t k = 0; k < elements; ++k) {
+            const float dequantised = (static_cast<float>(right[k]) - static_cast<float>(b.zero_point)) * b.scale;
+            worst = std::max(worst, std::fabs(dequantised - left[k]));
+            magnitude = std::max(magnitude, std::fabs(left[k]));
+        }
+        const float relative = magnitude > 0.0F ? (worst / magnitude) : 0.0F;
+        rows.push_back(row{index, a.name, magnitude, worst, relative, b.scale});
+        ++reported;
+    }
+    std::sort(rows.begin(), rows.end(), [](const row& lhs, const row& rhs) { return lhs.relative > rhs.relative; });
+    for (std::size_t i = 0; i < rows.size() && i < 12U; ++i) {
+        std::cout << "[divergence] slot " << rows[i].index << " " << rows[i].name << " max|fp32| "
+                  << rows[i].magnitude << " worst abs " << rows[i].worst << " relative " << rows[i].relative
+                  << " scale " << rows[i].scale << "\n";
+    }
+    /* Skipped, not passed: this reports a measurement. The numbers it printed on its first run were
+     * what found the input-calibration bug, and the same numbers now say the *activation scales* are
+     * ~4000x too small -- the fp32 blob reaches 17.06 where the int8 slot's scale only represents
+     * 0.0039, so every value saturates. That points at the name mapping between ONNX tensors and
+     * blob slots, which is the next thing to check rather than the next thing to work around.
+     *
+     * 跳过而不是通过：它报告的是一次测量。它第一次跑出的数字找出了输入标定的缺陷，而现在同一批数字
+     * 说明**激活 scale** 小了约 4000 倍——fp32 blob 在这里到 17.06，而 int8 槽的 scale 只能表示
+     * 0.0039，于是每个值都饱和。那指向 ONNX 张量名与 blob 槽名之间的映射，那是下一件要查的事。 */
+    GTEST_SKIP() << "diagnostic: see the [divergence] lines";
+}

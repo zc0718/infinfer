@@ -88,10 +88,21 @@ def calibrate(samples):
     names = [output.name for output in session.get_outputs()]
     peak = dict.fromkeys(names, 0.0)
     for sample in samples:
+        # The **graph input** is not an output, so it never appears in `names`; without this line its
+        # scale fell back to 1.0, the image quantised to +/-127 regardless of its real range, and
+        # every downstream comparison was meaningless. The measurement that found it was the
+        # per-slot divergence report, where slot 0 showed `scale 1`.
+        #
+        # **图输入**不是输出，所以它从不出现在 `names` 里；少了这一行，它的 scale 落回 1.0，图像不管
+        # 真实范围都被量化到 ±127，下游一切比较都失去意义。发现它的是逐槽分歧报告——那里 slot 0 写着
+        # `scale 1`。
         for name, value in zip(names, session.run(None, {"image": sample})):
             magnitude = float(np.max(np.abs(np.asarray(value, dtype=np.float64))))
             if magnitude > peak[name]:
                 peak[name] = magnitude
+        sample_peak = float(np.max(np.abs(sample.astype(np.float64))))
+        if sample_peak > peak.get("image", 0.0):
+            peak["image"] = sample_peak
     return peak
 
 
