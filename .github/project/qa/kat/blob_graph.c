@@ -477,6 +477,22 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
      * 布局：按活跃区间首次适配复用。槽在最后一个碰它的节点之后才回到空闲表，所以第 i 个
      * 节点的输出可以落在第 i-1 个节点最后用过的槽上。同时活跃的槽永不重叠，节点也永不会
      * 覆盖自己的输入（释放发生在节点之后）。 */
+    /* Every reference is validated before the planner touches the slot tables. The
+     * 2026-12-03 fuzz harness found this planner indexing `slots[ref]` and
+     * `last_use[ref]` with a CRC-valid but malicious ref before the later check
+     * below; the C++ reader already rejects the same graph at parse time. Keep
+     * the two readers in step.
+     *
+     * 每个引用在规划器碰槽表之前就校验。2026-12-03 的 fuzz 发现：一个 CRC 合法但
+     * 恶意的引用会让规划器在下面那条检查之前就索引 `slots[ref]` / `last_use[ref]`；
+     * C++ 读取器在解析期已经拒绝同一张图。两个读取器必须同步。 */
+    for (i = 0U; i < node_count; ++i) {
+        for (k = 0U; k < (uint32_t)nodes[i].in_count + (uint32_t)nodes[i].out_count; ++k) {
+            if (nodes[i].refs[k] >= slot_count) {
+                return KAT_BLOB_ERR_TABLE;
+            }
+        }
+    }
     for (i = 0U; i < slot_count; ++i) {
         last_use[i] = 0U;
         written[i] = 0;
