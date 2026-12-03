@@ -239,13 +239,17 @@ infr_status infr_max_pool2d_f32(const infr_tensor* input, const infr_pool_params
                          * and the window slot was sized from the same value one line above -- so this is
                          * the bounded form of `memcpy`, not the length-confused one DS121708 exists to
                          * catch. The suppression is the same one `copy.c` and `transpose_conv.cpp` carry,
-                         * for the same reason.
+                         * for the same reason -- and, as in `transpose_conv.cpp`, it has to sit on the
+                         * line that carries the call itself: DevSkim reads annotations line by line, so
+                         * a two-line call annotated on its second line is not suppressed at all.
                          *
                          * 元素拷贝：`element_bytes` 是 1 或 4，两块缓冲区都归调用方，窗口槽也在上一行
                          * 按同一个值算好——这是 `memcpy` 的**有界**形态，不是 DS121708 要抓的那些长度混淆
-                         * 的用法。压制注释与 `copy.c`、`transpose_conv.cpp` 里的是同一条，理由也相同。 */
-                        std::memcpy(window + (((static_cast<size_t>(ky) * plan.kw) + kx) * element_bytes), source,
-                                    element_bytes); /* DevSkim: ignore DS121708 */
+                         * 的用法。压制注释与 `copy.c`、`transpose_conv.cpp` 里的是同一条，理由也相同——
+                         * 并且与 `transpose_conv.cpp` 一样，它必须挂在**调用所在的那一行**上：DevSkim
+                         * 逐行读注解，写成两行的调用只在第二行标注等于没标注。 */
+                        unsigned char* slot = window + (((static_cast<size_t>(ky) * plan.kw) + kx) * element_bytes);
+                        std::memcpy(slot, source, element_bytes); /* DevSkim: ignore DS121708 */
                     }
                 }
                 const void* reduce_inputs[1] = {window};
