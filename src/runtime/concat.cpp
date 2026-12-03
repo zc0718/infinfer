@@ -116,6 +116,15 @@ infr_status build_concat_plan(const infr_tensor* const* inputs, const infr_conca
              * 混 dtype 需要每段一次转换，那是另一个算子；这里拒绝，而不是搬含义不同的字节。 */
             return INFR_ERR_UNSUPPORTED;
         }
+        if (!infr_detail::same_quant_mapping(inputs[0]->quant, in->quant)) {
+            /* Same reasoning one level down: two int8 tensors with different scales are also a
+             * conversion per run, and TFLite's own kernel refuses the graph that would be needed
+             * to make them one (`concatenation.cc: params.scale != output->params.scale`, G-339).
+             *
+             * 同一理由再往下一层：两个 scale 不同的 int8 张量同样需要每段一次转换，而 TFLite 自己
+             * 的内核也拒绝这种图（`concatenation.cc: params.scale != output->params.scale`，G-339）。 */
+            return INFR_ERR_UNSUPPORTED;
+        }
         if (in->shape.rank != rank) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
@@ -135,6 +144,14 @@ infr_status build_concat_plan(const infr_tensor* const* inputs, const infr_conca
         if (output->shape.dims[a] != want) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
+    }
+
+    if (!infr_detail::same_quant_mapping(inputs[0]->quant, output->quant)) {
+        /* The runs are copied, not converted, so the output has to agree with the inputs on what a
+         * byte means (G-339).
+         *
+         * 段是**拷贝**而不是转换，所以输出必须与输入对一个字节的含义取得一致（G-339）。 */
+        return INFR_ERR_UNSUPPORTED;
     }
 
     plan->outer = outer;

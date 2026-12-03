@@ -102,6 +102,67 @@ inline bool is_f32(const infr_tensor* tensor) {
 }
 
 /**
+ * @brief [en] Whether two quantisation records denote the same real-value mapping.
+ * @brief [zh] 两个量化记录是否表示同一个实值映射。
+ * @param a [en] First record; must not be NULL's pointee.
+ * @param a [zh] 第一个记录。
+ * @param b [en] Second record.
+ * @param b [zh] 第二个记录。
+ * @return True when the two records map bytes to real values identically.
+ * @return [zh] 两个记录把字节映射到实值的方式完全相同时为真。
+ * @note [en] This exists because of a measured external fact, not for tidiness: TFLite's own
+ *            reference kernels refuse a `CONCATENATION` (and a pool, a resize, a transpose, a
+ *            slice) whose operands carry even slightly different scales -- the converter run that
+ *            produced the int8 baseline for this repo built such a graph and its validator
+ *            stopped at `concatenation.cc: ... params.scale != output->params.scale` (G-339).
+ *            The reason is the same one this library already states for mixed dtypes: an operator
+ *            that moves bytes without arithmetic cannot change their meaning, so bytes moved
+ *            between two different mappings produce a tensor whose values are wrong by a scale
+ *            factor, and nothing downstream can tell.
+ * @note [zh] 它存在是因为一个**实测的外部事实**，而不是为了整齐：TFLite 自己的参考内核会拒绝
+ *            操作数 scale 哪怕只差一点点的 `CONCATENATION`（以及池化、缩放、转置、切片）——
+ *            本轮为本仓产出 int8 基线的那次转换就造出了这样的图，而它的校验器停在
+ *            `concatenation.cc: ... params.scale != output->params.scale`（G-339）。理由与
+ *            本库为混 dtype 已经写过的那个完全相同：不做算术、只搬字节的算子不能改变字节的
+ *            含义，否则搬完得到的是一个整体差了 scale 倍的张量，而下游无从分辨。
+ * @note [en] `PER_CHANNEL` compares the declared arrays too, because two per-channel records with
+ *            the same scalar arm can still disagree channel by channel. `requant_*` is not
+ *            compared: those fields belong to kernels that compute, and a byte move has none.
+ * @note [zh] `PER_CHANNEL` 还要比较声明的数组，因为两个逐通道记录可能标量那一支相同、逐通道却
+ *            不同。`requant_*` 不参与比较：那些字段属于会做算术的内核，而搬字节的算子没有算术。
+ * @since 0.1.0
+ */
+inline bool same_quant_mapping(const infr_quant& a, const infr_quant& b) {
+    if (a.kind != b.kind) {
+        return false;
+    }
+    if (a.kind == INFR_QUANT_NONE) {
+        return true;
+    }
+    if (a.scale != b.scale || a.zero_point != b.zero_point) {
+        return false;
+    }
+    if (a.kind == INFR_QUANT_PER_CHANNEL) {
+        if (a.channel_count != b.channel_count || a.axis != b.axis) {
+            return false;
+        }
+        for (uint32_t channel = 0U; channel < a.channel_count; ++channel) {
+            const float scale_a = a.channel_scales != nullptr ? a.channel_scales[channel] : a.scale;
+            const float scale_b = b.channel_scales != nullptr ? b.channel_scales[channel] : b.scale;
+            if (scale_a != scale_b) {
+                return false;
+            }
+            const int32_t zero_a = a.channel_zero_points != nullptr ? a.channel_zero_points[channel] : a.zero_point;
+            const int32_t zero_b = b.channel_zero_points != nullptr ? b.channel_zero_points[channel] : b.zero_point;
+            if (zero_a != zero_b) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/**
  * @brief [en] Advance a mixed-radix odometer and keep an offset in step with it.
  * @brief [zh] 推进混合进制里程计，并让偏移跟随它。
  * @param idx [en] Digits; modified in place.

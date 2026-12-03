@@ -79,6 +79,14 @@ infr_status build_plan(const infr_tensor* input, const infr_pool_params* params,
     if (!input_ok || !output_ok || input->dtype != output->dtype) {
         return INFR_ERR_UNSUPPORTED;
     }
+    if (!infr_detail::same_quant_mapping(input->quant, output->quant)) {
+        /* The window is gathered and pooled in bytes, so the output has to speak the same byte
+         * language as the input; TFLite's `MAX_POOL_2D` requires exactly this (G-339).
+         *
+         * 窗口是按字节 gather 并池化的，所以输出必须与输入说同一种字节语言；TFLite 的
+         * `MAX_POOL_2D` 正是这样要求的（G-339）。 */
+        return INFR_ERR_UNSUPPORTED;
+    }
     if (input->shape.dims[0] != 1U || output->shape.dims[0] != 1U) {
         return INFR_ERR_UNSUPPORTED;
     }

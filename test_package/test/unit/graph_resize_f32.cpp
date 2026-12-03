@@ -349,3 +349,36 @@ TEST(GraphResizeInt8, DownscaleByTwoPicksTheTopLeftByte) {
     EXPECT_EQ(8, static_cast<int>(out[2]));
     EXPECT_EQ(10, static_cast<int>(out[3]));
 }
+
+/* G-339: nearest copies bytes, so both sides must agree on the mapping. Same evidence as the other
+ * four operators -- TFLite's validator refuses the graph that would otherwise be built.
+ *
+ * G-339：最近邻复制的是字节，所以两侧对映射必须一致。证据与其余四个算子相同——否则本会被造
+ * 出来的那张图，TFLite 的校验器会拒绝。
+ */
+TEST(GraphResizeInt8, RefusesAnOutputThatSpeaksADifferentMapping) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t in_dims[1] = {2U};
+    const uint32_t out_dims[1] = {4U};
+    std::vector<int8_t> in = {-3, 7};
+    std::vector<int8_t> out(4U, 0);
+
+    infr_tensor input = make_tensor_i8(in.data(), 1U, in_dims);
+    input.quant.kind = INFR_QUANT_PER_TENSOR;
+    input.quant.scale = 0.25F;
+    input.quant.zero_point = -1;
+
+    infr_tensor output = make_tensor_i8(out.data(), 1U, out_dims);
+    output.quant = input.quant;
+    output.quant.scale = 0.5F;
+
+    const int64_t target[1] = {4};
+    const infr_resize_params params = nearest_params(1U, target);
+
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_resize_f32(&input, &params, &output));
+
+    output.quant = input.quant;
+    ASSERT_EQ(INFR_OK, infr_resize_f32(&input, &params, &output));
+    EXPECT_EQ(-3, static_cast<int>(out[0]));
+    EXPECT_EQ(7, static_cast<int>(out[3]));
+}

@@ -338,3 +338,40 @@ TEST(GraphMaxPool2d, Int8RejectsMixedDtypesAndOtherWidths) {
     EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_max_pool2d_f32(&input, &params, &i32_output, &workspace));
     EXPECT_EQ(0U, infr_workspace_used(&workspace));
 }
+
+/* G-339: TFLite's `MAX_POOL_2D` requires the input and output to share scale and zero point, and
+ * so does this operator now -- the window is gathered and pooled in bytes, so the output has to
+ * speak the same byte language.
+ *
+ * G-339：TFLite 的 `MAX_POOL_2D` 要求输入与输出共用 scale 与零点，本算子现在也一样——窗口按
+ * 字节 gather 并池化，所以输出必须说同一种字节语言。
+ */
+TEST(GraphMaxPool2d, Int8RefusesAnOutputThatSpeaksADifferentMapping) {
+    const uint32_t in_dims[4] = {1U, 2U, 2U, 1U};
+    const uint32_t out_dims[4] = {1U, 1U, 1U, 1U};
+
+    std::vector<int8_t> input_data = {-3, 0, -7, -1};
+    std::vector<int8_t> output_data(1U, -100);
+
+    infr_tensor input{};
+    infr_tensor output{};
+    bind_i8(&input, &output, &input_data, &output_data, in_dims, out_dims);
+    input.quant.kind = INFR_QUANT_PER_TENSOR;
+    input.quant.scale = 0.125F;
+    input.quant.zero_point = -3;
+    output.quant = input.quant;
+    output.quant.zero_point = 4;
+
+    const infr_pool_params params{2U, 2U, 2U, 2U, 0U, 0U, 1U};
+
+    alignas(8) uint8_t workspace_bytes[kWorkspaceBytes] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_max_pool2d_f32(&input, &params, &output, &workspace));
+
+    output.quant = input.quant;
+    ASSERT_EQ(INFR_OK, infr_max_pool2d_f32(&input, &params, &output, &workspace));
+    EXPECT_EQ(0, static_cast<int>(output_data[0]));
+    EXPECT_EQ(0U, infr_workspace_used(&workspace));
+}

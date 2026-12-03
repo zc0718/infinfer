@@ -165,6 +165,12 @@ infr_status infr_transpose_f32(const infr_tensor* input, const infr_transpose_pa
         (input->dtype != INFR_DTYPE_I8 || output->dtype != INFR_DTYPE_I8)) {
         return INFR_ERR_UNSUPPORTED;
     }
+    if (!infr_detail::same_quant_mapping(input->quant, output->quant)) {
+        /* A transpose permutes bytes, so the output must speak the same mapping (G-339).
+         *
+         * 转置只置换字节，所以输出必须用同一个映射（G-339）。 */
+        return INFR_ERR_UNSUPPORTED;
+    }
 
     transpose_plan plan{};
     infr_status status = resolve_plan(input->shape, params, &plan);

@@ -381,3 +381,59 @@ TEST(GraphConcatI8, BytesLandAtTheSameOffsetsAsFloatsWould) {
         }
     }
 }
+
+/* G-339: the external evidence is TFLite's validator refusing a `CONCATENATION` whose operands
+ * disagree in the fifth digit of their scale. Two int8 inputs with different mappings are a
+ * conversion per run, which this operator is not, so they are refused by name.
+ *
+ * G-339：外部证据是 TFLite 的校验器拒绝了一个操作数 scale 第五位就不同的 `CONCATENATION`。两个
+ * 映射不同的 int8 输入等于每段一次转换，而本算子不做转换，所以按名拒绝。
+ */
+TEST(GraphConcatI8, RefusesInputsThatSpeakDifferentMappings) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t dims[1] = {2U};
+    std::int8_t a[2] = {1, 2};
+    std::int8_t b[2] = {3, 4};
+    std::int8_t out_data[4] = {};
+
+    infr_shape shape{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&shape, 1U, dims));
+
+    infr_tensor in_a{};
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&in_a, a, INFR_DTYPE_I8, &shape));
+    in_a.quant.kind = INFR_QUANT_PER_TENSOR;
+    in_a.quant.scale = 0.125F;
+    in_a.quant.zero_point = -3;
+
+    infr_tensor in_b = in_a;
+    in_b.data = b;
+    in_b.quant.scale = 0.126F; /* a mapping the run cannot be copied into */
+
+    const uint32_t out_dims[1] = {4U};
+    infr_shape out_shape{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&out_shape, 1U, out_dims));
+    infr_tensor out{};
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&out, out_data, INFR_DTYPE_I8, &out_shape));
+    out.quant = in_a.quant;
+
+    const infr_tensor* inputs[2] = {&in_a, &in_b};
+    infr_concat_params params{};
+    params.input_count = 2U;
+    params.axis = 0U;
+
+    alignas(8) uint8_t bytes[64] = {};
+    infr_workspace ws{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&ws, bytes, sizeof(bytes)));
+
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_concat_f32(inputs, &params, &out, &ws));
+
+    /* Agreeing inputs still concatenate, and the bytes land unchanged. */
+    in_b.quant.scale = in_a.quant.scale;
+    ASSERT_EQ(INFR_OK, infr_concat_f32(inputs, &params, &out, &ws));
+    EXPECT_EQ(1, static_cast<int>(out_data[0]));
+    EXPECT_EQ(4, static_cast<int>(out_data[3]));
+
+    /* An output that speaks a third mapping is refused too: the runs are copied, not converted. */
+    out.quant.scale = 0.5F;
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_concat_f32(inputs, &params, &out, &ws));
+}

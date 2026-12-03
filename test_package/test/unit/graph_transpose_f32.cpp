@@ -395,3 +395,54 @@ TEST(GraphTransposeI8, TheSamePermutationOnOneByteElements) {
         }
     }
 }
+
+/* G-339, and the evidence came from outside this repository: the int8 TFLite conversion of the
+ * detector case built a `CONCATENATION` whose operands carried scales that differed in the fifth
+ * digit, and TFLite's own reference kernel refused to prepare it
+ * (`concatenation.cc: params.scale != output->params.scale`). A byte move cannot change what a
+ * byte means, so every operator of that kind in this tree now says so out loud instead of copying.
+ *
+ * G-339 的证据来自本仓之外：检测器案例的 int8 TFLite 转换造出了一个 `CONCATENATION`，其操作数
+ * 的 scale 在第五位有效数字上就不同，而 TFLite 自己的参考内核拒绝为它做准备。搬字节不能改变
+ * 字节的含义，所以本树里所有这类算子现在都把这句话说出来，而不是照搬。
+ */
+TEST(GraphTransposeI8, RefusesAnOutputThatSpeaksADifferentMapping) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t in_dims[2] = {2U, 3U};
+    const uint32_t out_dims[2] = {3U, 2U};
+    std::int8_t src[6] = {0, 1, 2, 3, 4, 5};
+    std::int8_t dst[6] = {};
+
+    infr_tensor in{};
+    in.data = src;
+    in.dtype = INFR_DTYPE_I8;
+    in.quant.kind = INFR_QUANT_PER_TENSOR;
+    in.quant.scale = 0.125F;
+    in.quant.zero_point = -3;
+    in.shape.rank = 2U;
+    in.shape.elem_count = 6U;
+    in.shape.dims[0] = in_dims[0];
+    in.shape.dims[1] = in_dims[1];
+
+    infr_tensor out = in;
+    out.data = dst;
+    out.shape.dims[0] = out_dims[0];
+    out.shape.dims[1] = out_dims[1];
+    out.quant.scale = 0.25F;
+
+    infr_transpose_params params{};
+    params.rank = 2U;
+    params.perm[0] = 1U;
+    params.perm[1] = 0U;
+
+    alignas(8) uint8_t bytes[256] = {};
+    infr_workspace ws{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&ws, bytes, sizeof(bytes)));
+
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_transpose_f32(&in, &params, &out, &ws));
+
+    /* The same tensor under the same mapping still works, so the refusal is about the mapping and
+     * not about per-tensor int8 in general. */
+    out.quant.scale = in.quant.scale;
+    EXPECT_EQ(INFR_OK, infr_transpose_f32(&in, &params, &out, &ws));
+}

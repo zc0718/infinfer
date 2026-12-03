@@ -524,3 +524,50 @@ TEST(GraphSliceI8, TheSameWindowComesOutOfASingleByteTensor) {
         }
     }
 }
+
+/* G-339: a slice moves bytes without touching them, so an output that speaks a different mapping
+ * is refused rather than filled with values that are wrong by a scale factor.
+ *
+ * G-339：切片只搬字节、不改字节，所以映射不同的输出会被拒绝，而不是填进一个整体差了 scale 倍
+ * 的数值。
+ */
+TEST(GraphSliceI8, RefusesAnOutputThatSpeaksADifferentMapping) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t dims[1] = {4U};
+    std::int8_t src[4] = {9, 8, 7, 6};
+    std::int8_t dst[2] = {};
+
+    infr_tensor in{};
+    in.data = src;
+    in.dtype = INFR_DTYPE_I8;
+    in.quant.kind = INFR_QUANT_PER_TENSOR;
+    in.quant.scale = 0.125F;
+    in.quant.zero_point = -3;
+    in.shape.rank = 1U;
+    in.shape.elem_count = 4U;
+    in.shape.dims[0] = dims[0];
+
+    infr_tensor out = in;
+    out.data = dst;
+    out.shape.elem_count = 2U;
+    out.shape.dims[0] = 2U;
+    out.quant.zero_point = 5;
+
+    infr_slice_params params{};
+    params.axis_count = 1U;
+    params.axis[0] = 0U;
+    params.start[0] = 1;
+    params.end[0] = 3;
+    params.step[0] = 1;
+
+    alignas(8) uint8_t bytes[64] = {};
+    infr_workspace ws{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&ws, bytes, sizeof(bytes)));
+
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_slice_f32(&in, &params, &out, &ws));
+
+    out.quant = in.quant;
+    ASSERT_EQ(INFR_OK, infr_slice_f32(&in, &params, &out, &ws));
+    EXPECT_EQ(8, static_cast<int>(dst[0]));
+    EXPECT_EQ(7, static_cast<int>(dst[1]));
+}

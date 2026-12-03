@@ -206,6 +206,12 @@ infr_status infr_resize_f32(const infr_tensor* input, const infr_resize_params* 
     if (!input_ok || !output_ok || input->dtype != output->dtype) {
         return INFR_ERR_UNSUPPORTED;
     }
+    if (!infr_detail::same_quant_mapping(input->quant, output->quant)) {
+        /* Nearest copies bytes, so both sides must agree on what a byte means (G-339).
+         *
+         * 最近邻复制的是字节，所以两侧对一个字节的含义必须一致（G-339）。 */
+        return INFR_ERR_UNSUPPORTED;
+    }
 
     resize_plan plan{};
     const infr_status status = resolve_plan(input->shape, *params, &plan);
