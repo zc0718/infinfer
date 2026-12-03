@@ -1783,7 +1783,8 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         }
         if (node.op != kOpConv2d && node.op != kOpFc && node.op != kOpTransposeConv &&
             node.op != kOpConcat && node.op != kOpMaxPool2d && node.op != kOpSlice &&
-            node.op != kOpTranspose && node.op != kOpResize) {
+            node.op != kOpTranspose && node.op != kOpResize && node.op != kOpAdd && node.op != kOpSub &&
+            node.op != kOpSoftmax) {
             *err = "this reader runs conv2d/fc/transpose_conv plus the byte-moving structural "
                    "operators (concat, max_pool2d, slice); node " +
                    std::to_string(i) + " has op " + std::to_string(node.op);
@@ -1883,6 +1884,123 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             const infr_status status = infr_concat_f32(inputs, &params, &y_tensor, workspace);
             if (status != INFR_OK) {
                 *err = "infr_concat_f32: " + std::string(infr_status_str(status));
+                return false;
+            }
+            continue;
+        }
+
+        if (node->op == kOpAdd || node->op == kOpSub) {
+            /* The two operators that fold a zero point. They are kernels, not compositions, and the
+             * record they read is the **output** slot's: `add` computes `a + b - zero_point` and
+             * `sub` `a - b + zero_point`, both of which are only correct when the three tensors
+             * share one mapping. That is stated here rather than computed, for the reason G-339
+             * gives: an operator that does no requantisation cannot serve a graph that needs one.
+             *
+             * 两个要折零点的算子。它们是内核而不是组合，而它们读的记录是**输出**槽的：`add` 算
+             * `a + b - zero_point`、`sub` 算 `a - b + zero_point`，两者都只在三个张量共用同一映射
+             * 时才正确。这一点在这里**写明白**而不是去算，理由与 G-339 相同：不做再量化的算子服务不了
+             * 需要再量化的图。 */
+            const I8Slot& a_slot = blob.slots[node->in_slot];
+            const I8Slot& b_slot = blob.slots[node->w_slot];
+            const I8Slot& y_slot = blob.slots[node->out_slot];
+            infr_shape a_shape{};
+            infr_shape b_shape{};
+            infr_shape y_shape{};
+            if (infr_shape_init(&a_shape, static_cast<std::uint8_t>(a_slot.rank), a_slot.dims) != INFR_OK ||
+                infr_shape_init(&b_shape, static_cast<std::uint8_t>(b_slot.rank), b_slot.dims) != INFR_OK ||
+                infr_shape_init(&y_shape, static_cast<std::uint8_t>(y_slot.rank), y_slot.dims) != INFR_OK) {
+                *err = "a slot declares a shape the descriptor cannot hold";
+                return false;
+            }
+            void* a_data = node->in_slot == input_slot_index ? static_cast<void*>(const_cast<std::int8_t*>(input))
+                                                             : static_cast<void*>(arena->data() + at[node->in_slot]);
+            auto* b_data = const_cast<std::int8_t*>(
+                reinterpret_cast<const std::int8_t*>(blob.bytes.data() + b_slot.payload));
+            void* y_data = arena->data() + at[node->out_slot];
+
+            infr_tensor a_tensor{};
+            infr_tensor b_tensor{};
+            infr_tensor y_tensor{};
+            if (infr_tensor_init(&a_tensor, a_data, INFR_DTYPE_I8, &a_shape) != INFR_OK ||
+                infr_tensor_init(&b_tensor, b_data, INFR_DTYPE_I8, &b_shape) != INFR_OK ||
+                infr_tensor_init(&y_tensor, y_data, INFR_DTYPE_I8, &y_shape) != INFR_OK) {
+                *err = "infr_tensor_init rejected a slot";
+                return false;
+            }
+            std::vector<float> a_scales;
+            std::vector<float> b_scales;
+            apply_quant(a_slot, blob.bytes, &a_scales, &a_tensor.quant);
+            apply_quant(b_slot, blob.bytes, &b_scales, &b_tensor.quant);
+            apply_quant(y_slot, blob.bytes, nullptr, &y_tensor.quant);
+            if (a_tensor.quant.kind != y_tensor.quant.kind || b_tensor.quant.kind != y_tensor.quant.kind ||
+                a_tensor.quant.scale != y_tensor.quant.scale || b_tensor.quant.scale != y_tensor.quant.scale ||
+                a_tensor.quant.zero_point != y_tensor.quant.zero_point ||
+                b_tensor.quant.zero_point != y_tensor.quant.zero_point) {
+                *err = "add/sub fold one zero point: the three slots must share a quantisation";
+                return false;
+            }
+            if (infr_kernel_register_scalar() != INFR_OK) {
+                *err = "the scalar tier did not register";
+                return false;
+            }
+            const char* name = node->op == kOpAdd ? "add" : "sub";
+            const infr_kernel_desc* body = infr_kernel_find_best(name, INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR);
+            if (body == nullptr) {
+                *err = std::string("no registered tier serves ") + name + "/int8";
+                return false;
+            }
+            /* The kernel ABI takes **data pointers**, not tensors: `outputs[0]` is where the bytes
+             * go. Passing `&y_tensor` here compiled, wrote four bytes over the tensor struct on the
+             * stack, and left the arena at zero -- which the fixture reported as a perfectly uniform
+             * softmax, i.e. as the wrong answer one step later rather than as a crash.
+             *
+             * 内核 ABI 收的是**数据指针**而不是张量：`outputs[0]` 就是字节要写去的地方。传
+             * `&y_tensor` 能编译、把四个字节写到了栈上的结构体上，而 arena 保持全零——夹具把它报成
+             * 一个「完全均匀的 softmax」，也就是说错误在下一步才现形，而不是当场崩掉。 */
+            const void* inputs[2] = {a_tensor.data, b_tensor.data};
+            void* outputs[1] = {y_tensor.data};
+            const infr_status status = body->fn(inputs, outputs, static_cast<std::uint32_t>(element_count(y_slot)),
+                                                &y_tensor.quant);
+            if (status != INFR_OK) {
+                *err = std::string(name) + ": " + std::string(infr_status_str(status));
+                return false;
+            }
+            continue;
+        }
+
+        if (node->op == kOpSoftmax) {
+            /* One row body per slice, and the operator itself checks that the output carries the
+             * convention that body emits (1/256, -128) -- the reader does not restate it.
+             *
+             * 每个切片一次行体调用，而输出是否携带那个体写出的约定（1/256、-128）由**算子**检查，
+             * 读取器不重述。 */
+            const I8Slot& x_slot = blob.slots[node->in_slot];
+            const I8Slot& y_slot = blob.slots[node->out_slot];
+            infr_shape x_shape{};
+            infr_shape y_shape{};
+            if (infr_shape_init(&x_shape, static_cast<std::uint8_t>(x_slot.rank), x_slot.dims) != INFR_OK ||
+                infr_shape_init(&y_shape, static_cast<std::uint8_t>(y_slot.rank), y_slot.dims) != INFR_OK) {
+                *err = "a slot declares a shape the descriptor cannot hold";
+                return false;
+            }
+            void* x_data = node->in_slot == input_slot_index ? static_cast<void*>(const_cast<std::int8_t*>(input))
+                                                             : static_cast<void*>(arena->data() + at[node->in_slot]);
+            void* y_data = arena->data() + at[node->out_slot];
+            infr_tensor x_tensor{};
+            infr_tensor y_tensor{};
+            if (infr_tensor_init(&x_tensor, x_data, INFR_DTYPE_I8, &x_shape) != INFR_OK ||
+                infr_tensor_init(&y_tensor, y_data, INFR_DTYPE_I8, &y_shape) != INFR_OK) {
+                *err = "infr_tensor_init rejected a slot";
+                return false;
+            }
+            std::vector<float> x_scales;
+            apply_quant(x_slot, blob.bytes, &x_scales, &x_tensor.quant);
+            apply_quant(y_slot, blob.bytes, nullptr, &y_tensor.quant);
+            infr_softmax_params params{};
+            params.axis = node->p[0];
+            const infr_status status = infr_softmax_f32(&x_tensor, &params, &y_tensor, workspace);
+            if (status != INFR_OK) {
+                *err = "infr_softmax_f32: " + std::string(infr_status_str(status));
                 return false;
             }
             continue;

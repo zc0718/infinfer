@@ -299,3 +299,58 @@ TEST(GraphBlobI8, RunsAChainOfStructuralOperators) {
     EXPECT_NE(7, static_cast<int>(got[0])) << "the input's maximum must not survive the chain";
     EXPECT_EQ(0U, infr_workspace_used(&workspace));
 }
+
+/* The three int8 operators that **compute**, through the same reader (G-345). The structural five
+ * never look at a scale; these cannot: `add` and `sub` fold the zero point and `softmax` runs the
+ * 256-entry fixed-point table.
+ *
+ * The expectation comes from the fixture, which recomputes it in Python from the kernel's own two
+ * recurrence constants -- the same agreement rule the kernel's parity test applies, restated in
+ * another language so a "tuned" table cannot pass both.
+ *
+ * What only a chain can check: the reader hands each operator the record from the **right** slot.
+ * `add`/`sub` must see the zero point of the values they produce; `softmax` must see the input's
+ * scale and find an output slot tagged 1/256 with zero point -128.
+ *
+ * 三个**会计算**的 int8 算子走同一个读取器（G-345）。五个结构算子从不看 scale，这三个不行：`add`/`sub`
+ * 要折零点，`softmax` 要跑那张 256 项定点表。
+ *
+ * 期望值由夹具算——它在 Python 里用与内核**同样的两个递推常数**重算，这正是内核 parity 测试用的那条
+ * 一致性规则，换一种语言再写一遍，于是被「调」过的表过不了两边。
+ */
+TEST(GraphBlobI8, RunsTheOperatorsThatCompute) {
+    const std::string dir = std::string(RESOURCES_PATH) + "/kat/i8_math";
+    const auto blob = read_bytes(dir + "/model.blob");
+    const auto input = read_bytes(dir + "/input.i8");
+    const auto expected = read_bytes(dir + "/expect.i8");
+    ASSERT_FALSE(blob.empty());
+    ASSERT_FALSE(input.empty());
+    ASSERT_EQ(4U, expected.size());
+
+    std::vector<std::int8_t> got(expected.size(), 0);
+    /* Three runtime slots (sum, diff, out), one buffer each and no reuse. */
+    std::vector<unsigned char> arena(256U, 0);
+    alignas(8) std::uint8_t workspace_bytes[kWorkspaceBytes] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+
+    std::string err;
+    ASSERT_TRUE(infrb::run_i8(blob, reinterpret_cast<const std::int8_t*>(input.data()), input.size(),
+                              got.data(), got.size(), &arena, &workspace, &err))
+        << err;
+
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        EXPECT_EQ(static_cast<int>(static_cast<std::int8_t>(expected[i])), static_cast<int>(got[i]))
+            << "element " << i;
+    }
+    /* Stated twice more as properties, because a byte-for-byte match against a fixture that could
+     * itself be wrong is not the same as a distribution: the peak owns the most mass and the four
+     * bytes add up to one (255 levels) within a rounding step. */
+    EXPECT_EQ(got[3], *std::max_element(got.begin(), got.end()));
+    int total = 0;
+    for (const std::int8_t value : got) {
+        total += static_cast<int>(value) + 128;
+    }
+    EXPECT_NEAR(255, total, 3);
+    EXPECT_EQ(0U, infr_workspace_used(&workspace));
+}

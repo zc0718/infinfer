@@ -1,0 +1,36 @@
+{
+  "graph": "i8_math",
+  "blob_version": 3,
+  "blob_bytes": 536,
+  "blob_sha256": "5c29f5ef1aa58b7c",
+  "node_count": 4,
+  "slot_count": 6,
+  "input_dims": [
+    1,
+    4
+  ],
+  "output_dims": [
+    1,
+    4
+  ],
+  "stages": [
+    "add(const, zp=-2)",
+    "sub(const, zp=-2)",
+    "softmax(scale=0.25)"
+  ],
+  "intermediates": {
+    "after_add": [
+      4,
+      3,
+      8,
+      4
+    ],
+    "after_sub": [
+      0,
+      1,
+      1,
+      5
+    ]
+  },
+  "note": "the three int8 operators that compute, through the reader; the softmax expectation is recomputed here from the kernel's own two table constants"
+}

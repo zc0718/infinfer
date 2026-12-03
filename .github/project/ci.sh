@@ -96,6 +96,7 @@ python3 .github/project/qa/prep/emit_k_i8_conv_fc.py --selftest || status=1
 # 与上面两份一样只用标准库。
 python3 .github/project/qa/prep/emit_i8_concat_blob.py --selftest || status=1
 python3 .github/project/qa/prep/emit_i8_struct_blob.py --selftest || status=1
+python3 .github/project/qa/prep/emit_i8_math_blob.py --selftest || status=1
 # This one needs the real model and the schema, so it skips with a reason on a clean runner -- the
 # same boundary as `tflite_subset` above, and the reason is printed rather than implied.
 # 这一份要真实模型与 schema，所以干净 runner 上按理由跳过——与上面的 `tflite_subset` 同一条界线，
