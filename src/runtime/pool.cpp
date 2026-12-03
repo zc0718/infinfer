@@ -227,8 +227,17 @@ infr_status infr_max_pool2d_f32(const infr_tensor* input, const infr_pool_params
                             const size_t pixel_index = (static_cast<size_t>(iy) * plan.in_w) + static_cast<size_t>(ix);
                             source = in + (((pixel_index * plan.channels) + channel) * element_bytes);
                         }
+                        /* The element copy: `element_bytes` is 1 or 4, both buffers are the caller's,
+                         * and the window slot was sized from the same value one line above -- so this is
+                         * the bounded form of `memcpy`, not the length-confused one DS121708 exists to
+                         * catch. The suppression is the same one `copy.c` and `transpose_conv.cpp` carry,
+                         * for the same reason.
+                         *
+                         * 元素拷贝：`element_bytes` 是 1 或 4，两块缓冲区都归调用方，窗口槽也在上一行
+                         * 按同一个值算好——这是 `memcpy` 的**有界**形态，不是 DS121708 要抓的那些长度混淆
+                         * 的用法。压制注释与 `copy.c`、`transpose_conv.cpp` 里的是同一条，理由也相同。 */
                         std::memcpy(window + (((static_cast<size_t>(ky) * plan.kw) + kx) * element_bytes), source,
-                                    element_bytes);
+                                    element_bytes); /* DevSkim: ignore DS121708 */
                     }
                 }
                 const void* reduce_inputs[1] = {window};
