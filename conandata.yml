@@ -12,3 +12,9 @@ requirements:
   # recipes directory the plan designates). Resolved only when the
   # `with_cmsis_nn` option is on, so a clean clone builds without it.
   - "cmsis-nn/8.0.0"
+  # ConanCenter carries this one, so an online CI can resolve it; the option still
+  # defaults off and the recipe skips the requirement while it is off (conanfile.py
+  # reads `metadata.json:optional_dependencies`, it does not read this comment).
+  # SoC CPU only: XNNPACK needs pthreads and cpuinfo, and `baremetal_white_list`
+  # deliberately does not name it.
+  - "xnnpack/cci.20241203"

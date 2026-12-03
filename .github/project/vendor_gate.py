@@ -65,8 +65,14 @@ METADATA = ROOT / "metadata.json"
 #: Optional dependencies whose backend is not in the tree yet. The value says where it lands, so a
 #: reviewer can check the claim instead of trusting that somebody knew.
 PENDING_BACKENDS = {
-    "xnnpack": "declared in metadata at S1.4, the per-op bridge lands at S3.3 "
-               "(PLAN-2026-12-02-SOC-ACCEL-AND-INFR section 4)",
+    # Empty since S1.4 (2026-12-03): `src/backend/xnnpack.c` is in the tree, so XNNPACK is covered
+    # by V1/V2 the way CMSIS-NN is, instead of hanging on a promise. The per-op bridge still lands
+    # at S3.3 -- but that is a matrix claim (`todo` cells), not a missing translation unit, and the
+    # two must not be able to hide behind the same entry.
+    #
+    # 自 S1.4（2026-12-03）起为空：`src/backend/xnnpack.c` 已经在树里，所以 XNNPACK 像 CMSIS-NN
+    # 一样由 V1/V2 覆盖，而不是挂在一句承诺上。逐算子桥仍落在 S3.3——但那是矩阵的主张（`todo`
+    # 格），不是缺一个翻译单元，两者不能靠同一条挂起项互相掩护。
 }
 
 STUB_HEADER = """/* Written by vendor_gate.py -- not part of the repository. It exists so the

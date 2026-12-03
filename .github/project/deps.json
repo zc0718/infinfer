@@ -189,6 +189,32 @@
         "expected_on": "infr_cmsis_nn_backend_present",
         "stub_header": "arm_nnfunctions.h"
       }
+    },
+    {
+      "conan": "xnnpack",
+      "metadata_key": "xnnpack",
+      "bucket": "optional",
+      "targets": [
+        "xnnpack::xnnpack"
+      ],
+      "license": "BSD-3-Clause",
+      "license_status": "verified",
+      "license_evidence": "upstream XNNPACK ships LICENSE (BSD-3-Clause); its transitive deps are pthreadpool and cpuinfo (BSD-2-Clause), fxdiv and fp16 (BSD-3-Clause) -- all permissive, none embedded in this package",
+      "redistributed": false,
+      "baremetal_ok": false,
+      "why": "the SoC half of the vendor tier: XNNPACK carries the conv/dwconv/fc micro-kernels for ARM64, x86 and RVV, which is exactly the part of the matrix this library does not intend to write by hand (ADR-007 / ADR-S1). It is resolved only when with_xnnpack is on, and it is not bare-metal: it needs pthreads and cpuinfo",
+      "used_from": {
+        "path": "src/backend/xnnpack.c",
+        "contains": "xnnpack.h"
+      },
+      "attribution": "",
+      "option": "with_xnnpack",
+      "vendor_gate": {
+        "source": "src/backend/xnnpack.c",
+        "prefix": "infr_xnnpack",
+        "expected_on": "infr_xnnpack_backend_present",
+        "stub_header": "xnnpack.h"
+      }
     }
   ]
 }
