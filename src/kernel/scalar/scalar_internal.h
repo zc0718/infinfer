@@ -153,6 +153,22 @@ infr_status infr_scalar_add_f32(const void *const *inputs, void *const *outputs,
                                 const infr_quant *quant);
 
 /**
+ * @brief [en] Scalar int8 add over a buffer of `element_count` bytes, one quantisation for all three
+ *            tensors.
+ * @brief [zh] 对 `element_count` 字节的缓冲做标量 int8 加法，三个张量共用一个量化参数。
+ * @note [en] The precondition is part of the contract: `a`, `b` and `y` must share scale **and** zero
+ *            point, which the registry row's `per_tensor` quant record carries. When they differ the
+ *            operation is not an integer add at all -- it is an add followed by a requantisation --
+ *            and that belongs to whoever knows all three records, not to this body.
+ * @note [zh] 前提是契约的一部分：`a`、`b`、`y` 必须共用 scale **与** 零点，注册行上的 `per_tensor`
+ *            量化记录携带的就是它。三者不同时，这个操作根本不是整数加法——而是加法后再量化一次
+ *            ——那属于同时知道三份记录的那一层，不属于本函数。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_add_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                               const infr_quant *quant);
+
+/**
  * @brief [en] Elementwise binary multiply over `element_count` floats.
  * @brief [zh] 对 `element_count` 个 float 做逐元素二元乘法。
  * @since 0.1.0

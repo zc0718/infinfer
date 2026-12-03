@@ -11,8 +11,18 @@
 // Conan::ImportEnd
 
 /*!
- * @brief [en] The `add` cell (census key `add/fp32/none/scalar`): elementwise binary add.
- * @brief [zh] `add` 格（census 键 `add/fp32/none/scalar`）：逐元素二元加法。
+ * @brief [en] The `add` cell in both of its spellings: `add/fp32/none/scalar` (elementwise binary
+ *            add) and `add/int8/tensor/scalar` (the same sum on quantised bytes).
+ * @brief [zh] `add` 格的两种拼写：`add/fp32/none/scalar`（逐元素二元加法）与
+ *            `add/int8/tensor/scalar`（同样的和在量化字节上）。
+ * @note [en] The int8 case is checked against a **wider integer reference**, not against a float
+ *            one: the whole claim of an integer kernel is that it computes the integer expression
+ *            exactly, so a tolerance would be testing the wrong thing. Saturation is asserted at
+ *            both ends for the same reason -- a wrapping add turns 100 + 100 into -56, which any
+ *            tolerance would accept.
+ * @note [zh] int8 那格对齐的是**更宽的整数参考**，不是浮点参考：整数内核的全部主张就是它把那个
+ *            整数表达式算准，用容差去比等于测错了对象。饱和两端同样如此断言——回绕的加法把
+ *            100 + 100 变成 -56，任何容差都会接受它。
  * @since 0.1.0
  */
 
@@ -118,4 +128,72 @@ TEST(KernelParityAddNeon, Fp32MatchesScalarBitwise) {
                 << "element " << i << " of " << length;
         }
     }
+}
+
+TEST(KernelParityAdd, ScalarInt8MatchesWiderIntegerReference) {
+    // Registration is what puts the row in the table; the first version of this test looked it up
+    // in an empty registry and failed with "not registered" while the body was fine.
+    // 注册才会把行放进表里；本测试第一版在空注册表里查，于是在函数体没问题的情况下报"未注册"。
+    ASSERT_NE(nullptr, scalar_add());
+    const infr_kernel_desc* row = infr_kernel_find("add", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR,
+                                                  INFR_TIER_SCALAR);
+    ASSERT_NE(nullptr, row) << "add/int8/tensor/scalar is not registered";
+
+    // A shared zero point, because that is the cell's precondition: -4 means every stored byte is
+    // four above the real zero.
+    // 共用的零点，因为那是这一格的前提：-4 表示每个存下来的字节都比实数零高 4。
+    infr_quant quant{};
+    quant.kind = INFR_QUANT_PER_TENSOR;
+    quant.scale = 0.125F;
+    quant.zero_point = -4;
+
+    const std::int8_t a[6] = {3, 10, -128, 127, 0, -7};
+    const std::int8_t b[6] = {5, -2, -10, 1, -4, -7};
+    std::int8_t got[6] = {};
+    std::int8_t want[6] = {};
+    for (int i = 0; i < 6; ++i) {
+        // The expression, written in `int` because that is what the widening is for.
+        // 表达式用 `int` 写，因为扩宽就是为它服务的。
+        int sum = static_cast<int>(a[i]) + static_cast<int>(b[i]) - quant.zero_point;
+        want[i] = static_cast<std::int8_t>(sum > 127 ? 127 : (sum < -128 ? -128 : sum));
+    }
+
+    const void* inputs[2] = {a, b};
+    void* outputs[1] = {got};
+    ASSERT_EQ(INFR_OK, row->fn(inputs, outputs, 6, &quant));
+    for (int i = 0; i < 6; ++i) {
+        EXPECT_EQ(want[i], got[i]) << "element " << i;
+    }
+    // Spelled out rather than left to the loop: the two elements that prove saturation are the
+    // ones a wrapping implementation gets wrong, and a reader of this test should see both numbers.
+    // 把饱和两端单独写出来而不是交给循环：回绕实现恰恰错在这两个元素上，读这个测试的人应该
+    // 直接看到这两个数。
+    EXPECT_EQ(127, got[3]) << "127 + 1 must saturate at 127, not wrap";
+    // -128 + (-10) - (-4) = -134, which has to clamp to -128. The first version of this case used
+    // b = 0 and expected saturation -- but -128 + 0 - (-4) is -124, so the *test* was wrong, not the
+    // kernel. The arithmetic is written out here so the next reader does not repeat it.
+    // -128 + (-10) - (-4) = -134，必须钳到 -128。本条用例第一版用 b = 0 并期待饱和——但
+    // -128 + 0 - (-4) = -124，**错的是用例**，不是内核。算式写在这里，免得下一位读者再算一遍。
+    EXPECT_EQ(-128, got[2]) << "-128 + (-10) - (-4) = -134 must clamp to -128";
+}
+
+TEST(KernelParityAdd, ScalarInt8RefusesToGuessItsZeroPoint) {
+    ASSERT_NE(nullptr, scalar_add());
+    const infr_kernel_desc* row = infr_kernel_find("add", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR,
+                                                  INFR_TIER_SCALAR);
+    ASSERT_NE(nullptr, row);
+    const std::int8_t a[1] = {1};
+    const std::int8_t b[1] = {2};
+    std::int8_t got[1] = {};
+    const void* inputs[2] = {a, b};
+    void* outputs[1] = {got};
+
+    // No record at all: an integer add without a zero point is a different operation, so the answer
+    // is a refusal. Assuming zero would produce a number that looks like a rounding error forever.
+    // 完全没有记录：没有零点的整数加法是另一个操作，所以答案是拒绝。假设零点为零会产出一个
+    // 看起来永远像舍入误差的数字。
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, row->fn(inputs, outputs, 1, nullptr));
+    infr_quant wrong{};
+    wrong.kind = INFR_QUANT_PER_CHANNEL;
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, row->fn(inputs, outputs, 1, &wrong));
 }

@@ -186,8 +186,31 @@ kernels:
   add:
     tflite: [ADD]
     onnx: [{op: Add}]
-    dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: na, rvv: done, vendor: done }
+    # int8 joined on 2026-12-03 (G-325). `per_tensor` and not `none`: an integer add has to carry the
+    # shared zero point, and a `none` record would let a caller ask for an integer add without ever
+    # saying what its zero is. The precondition -- a, b and y share scale **and** zero point -- is in
+    # the body's doc; the requantising case belongs to whoever knows all three records.
+    #
+    # `scalar: done` is what this batch claims. The vector tiers are `todo`, not `na`: an int8 vector
+    # add is the same three lines with a different loop, so `na` would be a lie about feasibility.
+    # `vendor` is `todo` for the same reason -- CMSIS-NN has `arm_add_q7`, we simply have not
+    # registered it.
+    #
+    # int8 于 2026-12-03 加入（G-325）。用 `per_tensor` 而不是 `none`：整数加法必须携带共用零点，
+    # 而 `none` 允许调用方要一个整数加法却从不说零点是什么。前提（a/b/y 共用 scale 与零点）写在
+    # 函数文档里；需要再量化的情形属于同时知道三份记录的那一层。
+    #
+    # `scalar: done` 是本批的主张。向量档记 `todo` 而不是 `na`：int8 向量加法就是同样三行换个循环。
+    # `vendor` 同理记 `todo`——CMSIS-NN 有 `arm_add_q7`，我们只是还没登记。
+    dtype_quant: [[fp32, none], [int8, tensor]]
+    tiers:
+      scalar: done
+      autovec: na
+      x86: { fp32/none: done, int8/tensor: todo }
+      arm_neon: { fp32/none: done, int8/tensor: todo }
+      arm_m: na
+      rvv: { fp32/none: done, int8/tensor: todo }
+      vendor: { fp32/none: done, int8/tensor: todo }
     grad: done
     grad_tests: [GradAdd/MatchesCentralDifference]
   mul:

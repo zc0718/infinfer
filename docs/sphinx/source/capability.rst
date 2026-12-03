@@ -44,6 +44,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ADD
    * - Add
    * - **no test named yet**
+   * - ``add``
+   * - int8 / tensor
+   * - ✅
+   * - —
+   * - …
+   * - …
+   * - —
+   * - …
+   * - …
+   * - ADD
+   * - Add
+   * - **no test named yet**
    * - ``copy``
    * - fp32 / none
    * - ✅

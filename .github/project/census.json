@@ -224,6 +224,9 @@
     ],
     "tanh_grad/fp32/none/scalar": [
       "GradTanh/MatchesCentralDifference"
+    ],
+    "add/int8/tensor/scalar": [
+      "KernelParityAdd/ScalarInt8MatchesWiderIntegerReference"
     ]
   },
   "schema": 1
