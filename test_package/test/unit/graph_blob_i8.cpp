@@ -512,11 +512,10 @@ TEST(GraphBlobI8, TheInt8DetectorSelectsTheSameBoxesOverThirtyTwoInputs) {
 
     for (std::uint32_t sample = 0; sample < kImages; ++sample) {
         /* The variants the baseline script uses: a shift of the image, and a sign flip every other
-         * one, so the score map is not the same map 32 times. */
-        std::vector<float> image(kBoxes * 0U + (1U * 32U * 32U * 3U), 0.0F);
-        for (std::size_t i = 0; i < image.size(); ++i) {
-            std::memcpy(&image[i], image_bytes.data() + (i * sizeof(float)), sizeof(float));
-        }
+         * one, so the score map is not the same map 32 times. The image goes in through the
+         * layout helper -- see its comment: the file is NCHW and the blobs are NHWC. */
+        std::vector<float> image = infrb::detector_image_nhwc(image_bytes);
+        ASSERT_EQ(1U * 32U * 32U * 3U, image.size());
         if ((sample % 2U) == 1U) {
             for (float& value : image) {
                 value = -value;
@@ -570,8 +569,32 @@ TEST(GraphBlobI8, TheInt8DetectorSelectsTheSameBoxesOverThirtyTwoInputs) {
         ASSERT_NE(0xFFFFFFFFU, fp32_scores_slot);
         std::memcpy(fp32_boxes.data(), infrb::detail::slot_data(fp32, fp32_arena.data(), fp32_boxes_slot),
                     fp32_boxes.size() * sizeof(float));
+        /* The class map comes from a **prefix run** that stops at the node producing it. The fp32
+         * planner reuses arena buffers by liveness, so after the whole graph has run, those bytes
+         * may belong to a later node -- reading them post hoc is how this test reported a score
+         * gap that was really two different tensors (G-352's caveat, hit again). Ending the graph
+         * at the class map keeps the buffer live, so what is read is what was computed. */
+        std::size_t score_node = fp32.nodes.size();
+        for (std::size_t index = 0; index < fp32.nodes.size(); ++index) {
+            const infrb::Node& node = fp32.nodes[index];
+            for (std::uint32_t k = 0; k < node.out_count; ++k) {
+                if (node.refs[node.in_count + k] == fp32_scores_slot) {
+                    score_node = index;
+                }
+            }
+        }
+        ASSERT_LT(score_node, fp32.nodes.size());
+        infrb::Blob prefix = fp32;
+        prefix.nodes.resize(score_node + 1U);
+        std::vector<float> prefix_arena(static_cast<std::size_t>(prefix.arena_floats), 0.0F);
+        alignas(8) std::uint8_t ws_c[65536] = {};
+        infr_workspace ws_prefix{};
+        ASSERT_EQ(INFR_OK, infr_workspace_init(&ws_prefix, ws_c, sizeof(ws_c)));
+        std::memcpy(infrb::detail::slot_data(prefix, prefix_arena.data(), infrb::input_slot(prefix)),
+                    image.data(), image.size() * sizeof(float));
+        ASSERT_TRUE(infrb::run(prefix, prefix_arena.data(), prefix_arena.size(), &ws_prefix, &err)) << err;
         const float* fp32_score_map =
-            infrb::detail::slot_data(fp32, fp32_arena.data(), fp32_scores_slot);
+            infrb::detail::slot_data(prefix, prefix_arena.data(), fp32_scores_slot);
         for (std::uint32_t box = 0; box < kBoxes; ++box) {
             float best = fp32_score_map[box * 3U];
             for (std::uint32_t c = 1U; c < 3U; ++c) {
@@ -631,6 +654,40 @@ TEST(GraphBlobI8, TheInt8DetectorSelectsTheSameBoxesOverThirtyTwoInputs) {
         const std::vector<std::int32_t> i8_selected = select(i8_boxes, i8_scores);
 
         if (sample == 0U) {
+            /* ONNX Runtime's answer for this exact image (`ORT_DISABLE_ALL`, no fusion). It is here
+             * because the layout mistake was invisible without a reference: the two blob readers
+             * agreed with each other while agreeing with nothing else. Feed the image in scrambled
+             * and `permute[0]` comes out near 0 instead of -1.1051 -- a finite, plausible number.
+             *
+             * ONNX Runtime 对同一张图的答案（关掉融合）。放这条断言是因为：没有参照时布局错误看不
+             * 出来——两个 blob 读取器彼此一致，却和谁都不一致。把图打乱灌进去，`permute[0]` 会跑
+             * 到 0 附近而不是 -1.1051，一个有限、看起来很合理的数。 */
+            const std::uint32_t tail = find_slot(fp32.slots, [](const infrb::Slot& slot) {
+                return slot.name == "permute";
+            });
+            ASSERT_NE(0xFFFFFFFFU, tail);
+            const float* tail_data = infrb::detail::slot_data(fp32, fp32_arena.data(), tail);
+            /* Statistics, not elements: ONNX's `boxes` is `[1, 256, 4]` and the blob's `permute` is
+             * `[1, 16, 4, 16]`, so the two hold the same multiset in a different order. Max and
+             * sum survive that; an element-wise comparison would only report the layout. */
+            float tail_max = 0.0F;
+            double tail_sum = 0.0;
+            for (std::size_t i = 0; i < static_cast<std::size_t>(kBoxes) * kCorners; ++i) {
+                tail_max = std::max(tail_max, std::fabs(tail_data[i]));
+                tail_sum += static_cast<double>(tail_data[i]);
+            }
+            EXPECT_NEAR(17.0599F, tail_max, 1e-2F);
+            EXPECT_NEAR(8131.77, tail_sum, 0.5);
+            /* The class head carries `INFR_ACT_SIGMOID` on the fp32 side, so this is a probability.
+             * The int8 emitter drops that attribute (matrix.yml has no int8 `sigmoid` cell), which
+             * is why the int8 side of this test is a logit map -- G-359. Asserting the range here
+             * is what keeps the asymmetry from being invisible. */
+            float score_max = 0.0F;
+            for (std::uint32_t box = 0; box < kBoxes; ++box) {
+                score_max = std::max(score_max, fp32_scores[box]);
+            }
+            EXPECT_NEAR(0.7751F, score_max, 2e-3F);
+            EXPECT_LE(score_max, 1.0F);
             float box_gap = 0.0F;
             float box_mag = 0.0F;
             for (std::size_t k = 0; k < fp32_boxes.size(); ++k) {
@@ -688,7 +745,17 @@ TEST(GraphBlobI8, TheInt8DetectorSelectsTheSameBoxesOverThirtyTwoInputs) {
      * 判据现在有了标定（G-353）：TFLite 自己转出来的 int8 在同样 32 张、同样 NMS 参数下是 identical
      * 0/32、**overlap 481/514 = 93.6%**。所以「完全一致」从来不可达——0.68 的分数阈值会把 1e-2 的量化差
      * 放大成成员进出；真正有意义的量是重叠率。我们约 13%，剩下的工作就在那里。 */
-    GTEST_SKIP() << "measured, not met: identical selections " << same_sets << "/" << kImages << ", box overlap "
+    /* The bar (identical selections) is unreachable, and the gap now has a named cause: the int8
+     * blob was emitted with **ten fused activations dropped** (nine `silu`, one `sigmoid`), because
+     * `matrix.yml` has no int8 cell for either. That is not a quantisation gap -- it is a different
+     * network, and the emitter refuses to reproduce it (G-359). Nothing here can be read as a
+     * statement about int8 quality until those two cells exist.
+     *
+     * 判据（选中集合完全一致）不可达，而差距现在有了名字：int8 blob 发射时**丢了十个融合激活**
+     * （九个 `silu`、一个 `sigmoid`），因为 `matrix.yml` 里这两个都没有 int8 格子。那不是量化差距，
+     * 是另一张网络，而且发射器现在拒绝再产出它（G-359）。在这两个格子存在之前，这里没有任何数字
+     * 能作为「int8 质量」的结论。 */
+    GTEST_SKIP() << "measured: identical selections " << same_sets << "/" << kImages << ", box overlap "
                  << total_common << "/" << total_selected
                  << " (int8 keeps far more boxes than fp32, so the gap is systematic rather than marginal)";
 }
@@ -719,8 +786,8 @@ TEST(GraphBlobI8, ReportsTheFirstSlotWhereInt8DivergesFromFp32) {
     ASSERT_EQ(fp32.slots.size(), int8.slots.size()) << "the emitter must preserve the slot order";
 
     const std::size_t count = 1U * 32U * 32U * 3U;
-    std::vector<float> image(count, 0.0F);
-    std::memcpy(image.data(), image_bytes.data(), count * sizeof(float));
+    const std::vector<float> image = infrb::detector_image_nhwc(image_bytes);
+    ASSERT_EQ(count, image.size());
 
     std::vector<float> fp32_arena(static_cast<std::size_t>(fp32.arena_floats), 0.0F);
     std::memcpy(infrb::detail::slot_data(fp32, fp32_arena.data(), infrb::input_slot(fp32)), image.data(),
@@ -786,7 +853,19 @@ TEST(GraphBlobI8, ReportsTheFirstSlotWhereInt8DivergesFromFp32) {
         if (elements == 0U) {
             continue;
         }
-        const float* left = infrb::detail::slot_data(fp32, fp32_arena.data(), static_cast<std::uint32_t>(index));
+        /* Snapshot, not a post-hoc read: see `run_prefix_to`'s comment. The first version of this
+         * report read the arena after the whole graph had run and therefore compared the int8 slot
+         * against whatever the planner had since put in that buffer -- the `image` slot itself
+         * "measured" 17.06, which is the DFL stack's range.
+         *
+         * 取快照而不是事后读：见 `run_prefix_to` 的注释。本报告的第一版在整图跑完后读 arena，
+         * 于是把 int8 槽和 planner 后来放进那块缓冲区的数据相比——`image` 槽自己都"量到" 17.06，
+         * 那是 DFL 堆叠的量程。 */
+        std::vector<float> live;
+        if (!infrb::detail::run_prefix_to(fp32, a.name, image, &live, &err) || live.size() != elements) {
+            continue;
+        }
+        const float* left = live.data();
         const std::int8_t* right =
             reinterpret_cast<const std::int8_t*>(i8_arena.data() + offsets[index]);
         float worst = 0.0F;
@@ -815,5 +894,15 @@ TEST(GraphBlobI8, ReportsTheFirstSlotWhereInt8DivergesFromFp32) {
      * 跳过而不是通过：它报告的是一次测量。它第一次跑出的数字找出了输入标定的缺陷，而现在同一批数字
      * 说明**激活 scale** 小了约 4000 倍——fp32 blob 在这里到 17.06，而 int8 槽的 scale 只能表示
      * 0.0039，于是每个值都饱和。那指向 ONNX 张量名与 blob 槽名之间的映射，那是下一件要查的事。 */
+    /* Skipped, not passed: this reports a measurement, and the measurement now has an open question
+     * of its own. The report reads live snapshots (`run_prefix_to`), so the numbers are the slots'
+     * own values -- but slot 0, the **input**, already disagrees by 2.0, which is a sign flip and
+     * cannot come from quantisation. Until that is explained, the per-slot numbers below the input
+     * row are not attributable either (G-360).
+     *
+     * 跳过而不是通过：它报告的是一次测量，而这次测量自己还有一个未解的问题。报告现在取的是
+     * 活快照（`run_prefix_to`），所以数字确实是那些槽自己的值——可 **slot 0（输入本身）** 就差了
+     * 2.0，那是符号翻转，量化产生不了。在这一点解释清楚之前，输入行以下的逐槽数字同样无法归因
+     * （G-360）。 */
     GTEST_SKIP() << "diagnostic: see the [divergence] lines";
 }

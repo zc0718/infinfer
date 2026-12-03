@@ -44,6 +44,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -244,6 +245,55 @@ inline std::vector<std::uint32_t> output_slots(const Blob& blob) {
         slots.push_back(last.refs[last.in_count + k]);
     }
     return slots;
+}
+
+// The detector fixture in the layout the **blob** wants.
+//
+// `image.f32` is stored the way the model's own front end sees it: NCHW, `[1, 3, 32, 32]`, because
+// that is `detector.onnx`'s input. Both blobs are NHWC end to end -- slot 0 is `[1, 32, 32, 3]` and
+// the first node after the `input` declaration is a `conv2d` reading it, with no transpose in
+// front -- so the file has to be transposed on the way in. Feeding it straight into the slot, which
+// is what every detector test did until this line, hands the convolution a 32x32x3 "image" whose
+// three "channels" are really spatial columns: the graph runs, the numbers are finite, and none of
+// them mean anything. Measured against ONNX Runtime: the scrambled feed puts `conv2d_15` near -0.6
+// where the real answer is +1.8.
+//
+// 夹具按模型前端看到的布局存：NCHW `[1, 3, 32, 32]`，因为那是 `detector.onnx` 的输入。两个 blob 全程
+// NHWC——槽 0 是 `[1, 32, 32, 3]`，而且 `input` 声明之后第一个节点就是读它的 `conv2d`，前面没有
+// transpose——所以进槽之前必须转置。原样灌进槽里（这一行之前每个 detector 测试都这么干）等于把
+// 一个 32x32x3 的"图"交给卷积，那三个"通道"其实是空间列：图能跑、数字有限、没有一个有意义。
+// 对着 ONNX Runtime 量过：打乱的输入把 `conv2d_15` 放到 -0.6 附近，真值是 +1.8。
+inline std::vector<float> detector_image_nhwc(const std::vector<unsigned char>& bytes) {
+    constexpr std::uint32_t kSide = 32U;
+    constexpr std::uint32_t kChannels = 3U;
+    std::vector<float> nchw(kChannels * kSide * kSide, 0.0F);
+    if (bytes.size() < nchw.size() * sizeof(float)) {
+        return {};
+    }
+    std::memcpy(nchw.data(), bytes.data(), nchw.size() * sizeof(float));
+    std::vector<float> nhwc(nchw.size(), 0.0F);
+    for (std::uint32_t c = 0; c < kChannels; ++c) {
+        for (std::uint32_t y = 0; y < kSide; ++y) {
+            for (std::uint32_t x = 0; x < kSide; ++x) {
+                nhwc[((y * kSide) + x) * kChannels + c] = nchw[(c * kSide * kSide) + (y * kSide) + x];
+            }
+        }
+    }
+    return nhwc;
+}
+
+// Quantised to int8 on the way in, in the same layout: `q = round(x / scale)`, clipped to
+// `[-127, 127]` (the symmetric range the emitter uses, so -128 is never produced).
+// 同一布局下就量化成 int8：`q = round(x / scale)`，裁到 `[-127, 127]`（发射器用的对称范围，
+// 所以永远不会产出 -128）。
+inline std::vector<std::int8_t> detector_image_nhwc_i8(const std::vector<unsigned char>& bytes, float scale) {
+    const std::vector<float> nhwc = detector_image_nhwc(bytes);
+    std::vector<std::int8_t> quantised(nhwc.size(), 0);
+    for (std::size_t i = 0; i < nhwc.size(); ++i) {
+        const float value = std::nearbyint(nhwc[i] / scale);
+        quantised[i] = static_cast<std::int8_t>(std::max(-127.0F, std::min(127.0F, value)));
+    }
+    return quantised;
 }
 
 // The caller's buffers, in the order it fills them: runtime slots that nothing computes. A slot
@@ -680,6 +730,11 @@ inline std::uint32_t output_slot(const Blob& blob) {
     return declared.empty() ? kNoSlot : declared.front();
 }
 
+// Declared here (at `infrb` scope) so the prefix helper inside `detail` can call it; the
+// definition is further down, next to the runner itself.
+inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace* workspace,
+                std::string* err);
+
 namespace detail {
 
 inline float* slot_data(Blob& blob, float* arena, std::uint32_t index) {
@@ -696,6 +751,69 @@ inline const float* slot_const(const Blob& blob, std::uint32_t index) {
         return reinterpret_cast<const float*>(blob.bytes.data() + slot.payload);
     }
     return nullptr; // runtime slots are only reachable through slot_data()
+}
+
+/* Run only as far as the node that produces `slot`, and copy it out while it is still live.
+ * Why this exists: the planner reuses arena buffers by liveness, so a slot read **after** a full run
+ * may hold a later node's answer. Measured on the detector: reading the `image` slot after the graph
+ * finished reported 17.06 -- the DFL stack's range wearing the input's name. Every slot comparison
+ * has to take its snapshot during execution, and a prefix run is the cheapest way to get one
+ * without changing `run()`.
+ *
+ * 为什么需要它：planner 按存活期复用缓冲区，所以**整图跑完之后**读一个槽，读到的可能是后面某个节点
+ * 的答案。在 detector 上实测：跑完再读 `image` 槽报出 17.06——DFL 堆叠的量程顶着输入的名字。任何
+ * 逐槽比较都必须在执行期间取快照；截断到该槽的前缀跑是拿到快照最便宜的方式，不必改 `run()`。
+ */
+inline bool run_prefix_to(const Blob& blob, const std::string& slot_name, const std::vector<float>& input,
+                          std::vector<float>* out, std::string* err) {
+    out->clear();
+    std::uint32_t target = kNoSlot;
+    for (std::uint32_t index = 0; index < blob.slots.size(); ++index) {
+        if (blob.slots[index].name == slot_name) {
+            target = index;
+            break;
+        }
+    }
+    if (target == kNoSlot) {
+        *err = "no slot named " + slot_name;
+        return false;
+    }
+    std::size_t producer = blob.nodes.size();
+    for (std::size_t index = 0; index < blob.nodes.size(); ++index) {
+        const Node& node = blob.nodes[index];
+        for (std::uint32_t k = 0; k < node.out_count; ++k) {
+            if (node.refs[node.in_count + k] == target) {
+                producer = index;
+            }
+        }
+    }
+    if (producer == blob.nodes.size()) {
+        *err = slot_name + " is not produced by any node";
+        return false;
+    }
+    Blob prefix = blob;
+    prefix.nodes.resize(producer + 1U);
+    std::vector<float> arena(static_cast<std::size_t>(prefix.arena_floats), 0.0F);
+    std::memcpy(detail::slot_data(prefix, arena.data(), input_slot(prefix)), input.data(),
+                input.size() * sizeof(float));
+    std::vector<std::uint64_t> workspace_bytes(32768U, 0U); // 256 KiB, 8-byte aligned
+    infr_workspace workspace{};
+    if (infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size() * sizeof(std::uint64_t)) !=
+        INFR_OK) {
+        *err = "workspace init failed";
+        return false;
+    }
+    if (!::infrb::run(prefix, arena.data(), arena.size(), &workspace, err)) {
+        return false;
+    }
+    const Slot& slot = prefix.slots[target];
+    std::size_t elements = 1U;
+    for (std::uint32_t axis = 0; axis < slot.rank; ++axis) {
+        elements *= slot.dims[axis];
+    }
+    const float* data = detail::slot_data(prefix, arena.data(), target);
+    out->assign(data, data + elements);
+    return true;
 }
 
 inline bool bind(Blob& blob, float* arena, std::uint32_t index, infr_tensor* tensor, std::string* err) {

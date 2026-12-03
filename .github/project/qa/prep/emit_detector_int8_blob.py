@@ -56,6 +56,38 @@ import blobfmt  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 CASE = ROOT / "test_package" / "resources" / "kat" / "detector"
 SOFTMAX_OUT_SCALE = 1.0 / 256.0
+MATRIX = ROOT / "src" / "kernel" / "matrix.yml"
+
+
+def activation_name(code):
+    """The blob's name for an activation code, or a failure if the table has none.
+
+    The code is a **file-format** number (`blobfmt.ACT`), so a number with no name means the blob
+    would carry an activation nobody can read back; failing here keeps that out of a file.
+    """
+    for name, value in blobfmt.ACT.items():
+        if value == code:
+            return name
+    raise SystemExit(f"activation code {code} has no name in blobfmt.ACT")
+
+
+def int8_kernel_cells(path=MATRIX):
+    """Kernel names that declare an `int8/tensor` cell, read from the matrix.
+
+    `matrix.yml` is the only place that says what the library can do, so the emitter asks it rather
+    than keeping a second list that can drift.
+
+    `matrix.yml` 是「库能做什么」的唯一事实源，所以发射器问它，而不是维护第二份会漂移的清单。
+    """
+    import yaml
+
+    document = yaml.safe_load(pathlib.Path(path).read_text(encoding="utf-8"))
+    cells = set()
+    for name, row in (document.get("kernels") or {}).items():
+        for dtype, quant in row.get("dtype_quant") or []:
+            if dtype == "int8" and quant == "tensor":
+                cells.add(name)
+    return cells
 SOFTMAX_OUT_ZERO_POINT = -128
 
 
@@ -363,9 +395,44 @@ def build(out_dir: pathlib.Path, sample_count: int):
 
     # Rebuild the node records in the v3 spelling (`in`/`out`/`w`/`b`), which is what the int8
     # reader parses: the detector has no node with more than two inputs, so nothing is lost.
+    #
+    # Except the **activation**, which used to be written as `none` unconditionally: the class head
+    # (`conv2d_15`) carries `INFR_ACT_SIGMOID`, so the fp32 graph returns probabilities and the
+    # int8 graph returned **logits** -- one runnable, plausible, wrong artefact. An activation is
+    # only copyable if the int8 dtype has a cell for it (`matrix.yml` is the only place that says
+    # so), and `sigmoid` has none, so this refuses instead of quietly emitting `none`.
+    #
+    # 重建 v3 节点记录（`in`/`out`/`w`/`b`），这就是 int8 读取器解析的写法。
+    # 唯一例外是**激活**——原先无条件写成 `none`：分类头（`conv2d_15`）带 `INFR_ACT_SIGMOID`，
+    # 于是 fp32 图返回概率、int8 图返回**逻辑值**：一个能跑、看起来合理、但错的产物。
+    # 激活只有当 int8 这个 dtype 有对应格子（`matrix.yml` 是唯一事实源）才能照搬；`sigmoid` 没有，
+    # 所以这里选择拒绝，而不是安静地写 `none`。
+    int8_cells = int8_kernel_cells()
+    # Collect **every** unrepresentable activation before failing: the first run of this check named
+    # only the first node, and the interesting fact is the count -- nine `silu` convs and one
+    # `sigmoid` head, i.e. the whole network, not one node.
+    #
+    # 先收齐**所有**表达不了的激活再失败：这条检查第一次运行时只报了第一个节点，而有意思的正
+    # 是数量——九个 `silu` 卷积加一个 `sigmoid` 分类头，是整张网络，不是一个节点。
+    missing = []
+    for index, (op, act, _refs, outs, _params) in enumerate(nodes):
+        if act == 0:
+            continue
+        act_as_name = activation_name(act)
+        if act_as_name not in int8_cells:
+            produced = [slots[o]["name"] for o in outs if o != 4294967295]
+            missing.append(f"{act_as_name} on node {index} ({op_name(op)} -> {', '.join(produced)})")
+    if missing:
+        raise SystemExit(
+            f"this graph has {len(missing)} activation(s) with no int8 cell in src/kernel/matrix.yml,"
+            " so they would be emitted as `none`: " + "; ".join(missing) +
+            ". That is not a translation slip -- it is the artefact being a different model than "
+            "the fp32 one, runnable and half the size. Adding the cells is the work (G-359).")
+
     new_nodes = []
-    for op, act, refs, outs, params in nodes:
+    for index, (op, act, refs, outs, params) in enumerate(nodes):
         name = op_name(op)
+        act_as_name = "none" if act == 0 else activation_name(act)
         if not outs:
             new_nodes.append({"op": "output", "in": None, "out": None, "w": None, "b": None,
                               "act": "none", "p": params})
@@ -374,8 +441,21 @@ def build(out_dir: pathlib.Path, sample_count: int):
                  "out": slots[outs[0]]["name"],
                  "w": slots[refs[1]]["name"] if len(refs) > 1 else None,
                  "b": slots[refs[2]]["name"] if len(refs) > 2 else None,
-                 "act": "none", "p": params}
+                 "act": act_as_name, "p": params}
         new_nodes.append(entry)
+
+    # v3's node record has room for **one** input, so an `output` declaration naming two answers
+    # cannot be written -- and this graph's answers are `permute` (boxes) and `conv2d_15` (the
+    # class map). A reader therefore falls back to "the last node's outputs", which is `permute`:
+    # the boxes are addressable and the class map is not. That is a property of the format, not of
+    # the model, so it goes in the manifest where the next reader will look.
+    #
+    # v3 的节点记录只放得下**一个**输入，所以点名两个答案的 `output` 声明根本写不出来——而这张图
+    # 的答案是 `permute`（框）与 `conv2d_15`（分类图）。读取器因此回落到「最后一个节点的输出」
+    # 即 `permute`：框可寻址，分类图不可。这是格式属性而不是模型的，所以写进 manifest。
+    declared = [slots[ref]["name"] for node in nodes if not node[3] for ref in node[2]]
+    reachable = [slots[node[3][0]]["name"] for node in reversed(nodes) if node[3]][:1]
+    dropped = [name for name in declared if name not in reachable]
 
     blob = blobfmt.build(new_slots, new_nodes, version=blobfmt.VERSION)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -391,6 +471,10 @@ def build(out_dir: pathlib.Path, sample_count: int):
         "calibration_samples": sample_count,
         "scheme": ("symmetric int8 (zero point 0) everywhere except softmax outputs, which carry "
                    "the int8 body's own 1/256 / -128"),
+        "answers_not_addressable": dropped,
+        "answers_note": ("v3's node record carries one input, so an `output` declaration naming "
+                          "two slots cannot be written; a reader falls back to the last node's "
+                          "outputs, which is the first name here. See G-359."),
     }, indent=2) + "\n")
     return len(payload), len(blob)
 
