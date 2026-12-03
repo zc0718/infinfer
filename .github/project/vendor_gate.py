@@ -25,31 +25,157 @@ vendor library. Claiming otherwise would be the fabrication this project's rules
 
 `--selftest` gives each rule its own fixture, and asserts on that rule's own wording, because an
 assertion satisfied by a neighbouring fixture proves nothing (gaps G-115).
+
+More than one vendor
+--------------------
+This gate used to be CMSIS-NN's: `src/backend/cmsis_nn.c`, the `infr_cmsis_nn` prefix and
+`arm_nnfunctions.h` were literals in this file. A second vendor library would then have been
+checked by rules written for the first, and the failure mode is quiet -- the gate keeps passing
+while looking at a file that is not there. So the backend is now **data**: `deps.json` says which
+package and which source file, `metadata.json` says which option and which define, and this file
+joins them. A backend named in only one of the two is a declaration the build cannot honour, which
+is V0's red.
+
+`PENDING_BACKENDS` exists because "this backend lands later" and "nobody looked at this backend"
+look identical from the outside, and only one of them may pass. A pending entry names where it
+lands; an option that is neither covered nor pending is V0's red.
+
+不止一个厂商
+------------
+这个门禁原先只属于 CMSIS-NN：`src/backend/cmsis_nn.c`、`infr_cmsis_nn` 前缀和 `arm_nnfunctions.h`
+都是本文件里的字面量。加第二个厂商库时，它就会被**为第一个写的规则**检查，而失败方式是安静的
+——门禁继续绿着，看的是一个并不存在的文件。所以后端现在是**数据**：`deps.json` 说包与源文件，
+`metadata.json` 说选项与宏，本文件做连接。只在其中一边出现的后端是构建无法兑现的声明，这就是 V0。
+
+`PENDING_BACKENDS` 存在的原因是：「这个后端起得晚」与「没人看过这个后端」从外面看完全一样，
+而只有前者可以过。挂起项要写明落到哪里；既没被覆盖、也没挂起的选项是 V0 的红。
 """
 import argparse
-import os
+import json
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "src" / "backend" / "cmsis_nn.c"
+DEPS = ROOT / ".github" / "project" / "deps.json"
+METADATA = ROOT / "metadata.json"
 
-#: Symbols the switched-on backend is expected to define. Kept as a prefix so adding a body
-#: without adding it here is caught rather than silently unchecked.
-EXPECTED_ON = "infr_cmsis_nn_backend_present"
-PREFIX = "infr_cmsis_nn"
+#: Optional dependencies whose backend is not in the tree yet. The value says where it lands, so a
+#: reviewer can check the claim instead of trusting that somebody knew.
+PENDING_BACKENDS = {
+    "xnnpack": "declared in metadata at S1.4, the per-op bridge lands at S3.3 "
+               "(PLAN-2026-12-02-SOC-ACCEL-AND-INFR section 4)",
+}
 
 STUB_HEADER = """/* Written by vendor_gate.py -- not part of the repository. It exists so the
  * switched-on branch can be compiled without the vendor package, which proves the guard in
- * src/backend/cmsis_nn.c and nothing about the vendor library itself. */
-#ifndef ARM_NNFUNCTIONS_H
-#define ARM_NNFUNCTIONS_H
+ * the backend source and nothing about the vendor library itself. */
+#ifndef {guard}
+#define {guard}
 #endif
 """
+
+
+def label(path):
+    """`src/backend/cmsis_nn.c` for a path inside the tree, else the bare name (fixtures)."""
+    path = pathlib.Path(path)
+    return str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else path.name
+
+
+def load_backends(deps_path=None, metadata_path=None):
+    """The optional dependencies that have a backend, **joined** across the two files.
+
+    Returns `(backends, problems)`. Each backend carries `name`, `option`, `define`, `source`,
+    `prefix`, `expected_on`, `stub_header` and `baremetal_ok` -- everything a rule needs, so that
+    no rule has to know which vendor it is looking at.
+
+    The paths are parameters so `--selftest` can point the same join at fixtures; a rule that can
+    only be exercised on the real tree is a rule nobody can show failing.
+
+    返回 `(backends, problems)`，各项字段够规则用而不必知道自己在看哪个厂商。路径做成参数，
+    是为了让 `--selftest` 能把同一套连接指向 fixture。
+    """
+    deps_path = pathlib.Path(deps_path or DEPS)
+    metadata_path = pathlib.Path(metadata_path or METADATA)
+    deps = json.loads(deps_path.read_text(encoding="utf-8"))
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    entries = deps.get("entries") or []
+    optional = metadata.get("optional_dependencies") or {}
+    whitelist = metadata.get("baremetal_white_list") or []
+    problems = []
+
+    backends = []
+    covered = set()
+    for entry in entries:
+        spec = entry.get("vendor_gate")
+        if spec is None:
+            continue
+        name = entry.get("conan", "?")
+        covered.add(name)
+        declaration = optional.get(name)
+        if declaration is None:
+            problems.append(
+                f"V0 {name}: deps.json declares a backend but metadata.json has no "
+                "optional_dependencies entry for it -- the define this gate compiles with would "
+                "be one the build never sets")
+            continue
+        option = declaration.get("option") or {}
+        defines = option.get("defines") or {}
+        if len(defines) != 1:
+            problems.append(
+                f"V0 {name}: its option carries {len(defines)} define(s); the gate needs exactly "
+                "one to switch a translation unit")
+            continue
+        if entry.get("option") not in (None, option.get("name")):
+            problems.append(
+                f"V0 {name}: deps.json calls the option {entry.get('option')!r} and "
+                f"metadata.json calls it {option.get('name')!r} -- one switch, two names")
+            continue
+        backends.append({
+            "name": name,
+            "option": option.get("name"),
+            "define": next(iter(defines)),
+            "source": ROOT / spec["source"],
+            "prefix": spec["prefix"],
+            "expected_on": spec["expected_on"],
+            "stub_header": spec["stub_header"],
+            "baremetal_ok": bool(entry.get("baremetal_ok")),
+        })
+
+    for name in optional:
+        if name in covered or name in PENDING_BACKENDS:
+            continue
+        problems.append(
+            f"V0 {name}: metadata.json declares an option but deps.json gives it no vendor_gate "
+            "block, and PENDING_BACKENDS does not say where its backend lands -- this gate would "
+            "never look at it")
+    for name in PENDING_BACKENDS:
+        if name in covered:
+            problems.append(
+                f"V0 {name}: PENDING_BACKENDS still says the backend is missing, but deps.json "
+                "declares one now -- the note is stale and has to go")
+
+    # V3's fact half: the bare-metal whitelist is what a bare-metal build trusts, so it may not
+    # name something we know cannot go there, nor something nothing describes.
+    #
+    # V3 的事实那一半：裸机白名单是裸机构建**信任**的东西，所以既不能写上我们已知上不去的，
+    # 也不能写上没人描述过的。
+    known = {entry.get("conan") for entry in entries}
+    known |= {entry.get("metadata_key") for entry in entries}
+    for name in whitelist:
+        if name not in known:
+            problems.append(
+                f"V3 baremetal_white_list names {name}, which deps.json does not describe -- a "
+                "whitelist entry nobody can look up is a promise with no evidence behind it")
+    for backend in backends:
+        if not backend["baremetal_ok"] and backend["name"] in whitelist:
+            problems.append(
+                f"V3 baremetal_white_list names {backend['name']} while deps.json marks it "
+                "baremetal_ok: false")
+
+    return backends, problems
 
 
 def _run(cmd, **kwargs):
@@ -86,118 +212,204 @@ def symbols(obj):
     return found, None
 
 
-def check_off(source, workdir):
+def check_off(backend, workdir):
     """V1: with no define, the object must carry none of the backend's symbols."""
     # Compiled the way the build compiles it: the backend may include public headers, and a gate
     # that only passes because a file happens to avoid them would stop mirroring the build.
     #
     # 按构建的方式编译：后端可以 include 公共头，而一个"因为文件恰好没用到公共头才通过"的门禁
     # 已经不再镜像构建了。
-    obj, error = compile_object(source, workdir, include_dirs=(ROOT / "include",))
+    obj, error = compile_object(backend["source"], workdir, include_dirs=(ROOT / "include",))
     if error:
         return [error]
     found, error = symbols(obj)
     if error:
         return [error]
-    leftover = [s for s in found if s.startswith(PREFIX)]
+    leftover = [s for s in found if s.startswith(backend["prefix"])]
     if leftover:
         return [
-            f"V1 {pathlib.Path(source).relative_to(ROOT) if pathlib.Path(source).is_relative_to(ROOT) else pathlib.Path(source).name}: "
-            f"the option is off but the object still defines {', '.join(leftover)} -- "
-            "switching a backend off has to remove it from the binary, not just stop calling it"
+            f"V1 {label(backend['source'])}: the {backend['option']} option is off but the object "
+            f"still defines {', '.join(leftover)} -- switching a backend off has to remove it "
+            "from the binary, not just stop calling it"
         ]
     return []
 
 
-def check_on(source, workdir):
-    """V2: with the define and a stub header, the backend's symbol must be defined."""
+def check_on(backend, workdir):
+    """V2: with the define and a stub header, the backend's marker symbol must be defined."""
     stub = pathlib.Path(workdir) / "stub"
     stub.mkdir(parents=True, exist_ok=True)
-    (stub / "arm_nnfunctions.h").write_text(STUB_HEADER)
-    obj, error = compile_object(source, workdir, defines=("INFR_WITH_CMSIS_NN",),
+    guard = pathlib.Path(backend["stub_header"]).stem.upper() + "_H"
+    (stub / backend["stub_header"]).write_text(STUB_HEADER.format(guard=guard))
+    obj, error = compile_object(backend["source"], workdir, defines=(backend["define"],),
                                 include_dirs=(stub, ROOT / "include"))
     if error:
         return [error]
     found, error = symbols(obj)
     if error:
         return [error]
-    if EXPECTED_ON not in found:
+    if backend["expected_on"] not in found:
         return [
-            f"V2 {pathlib.Path(source).name}: the option is on but the object does not define "
-            f"{EXPECTED_ON} -- V1 would then pass for the wrong reason, because there would be "
-            "nothing to find either way"
+            f"V2 {label(backend['source'])}: the {backend['option']} option is on but the object "
+            f"does not define {backend['expected_on']} -- V1 would then pass for the wrong "
+            "reason, because there would be nothing to find either way"
         ]
     return []
 
 
 def check_tree():
-    if not SOURCE.is_file():
-        return [
-            f"vendor: {SOURCE.relative_to(ROOT)} is missing, so the option has nothing to switch "
-            "off and this gate would pass while checking nothing"
-        ]
-    problems = []
-    with tempfile.TemporaryDirectory() as workdir:
-        off_dir = pathlib.Path(workdir) / "off"
-        on_dir = pathlib.Path(workdir) / "on"
-        off_dir.mkdir()
-        on_dir.mkdir()
-        problems.extend(check_off(SOURCE, off_dir))
-        problems.extend(check_on(SOURCE, on_dir))
-    return problems
+    """`(backends, problems)` for the real tree: every declared backend, V1 and V2 each."""
+    backends, problems = load_backends()
+    if not backends:
+        problems.append(
+            "vendor: no optional dependency declares a backend, so this gate would pass while "
+            "checking nothing")
+    for backend in backends:
+        if not backend["source"].is_file():
+            problems.append(
+                f"vendor: {label(backend['source'])} is missing, so {backend['option']} has "
+                "nothing to switch off and this gate would pass while checking nothing")
+            continue
+        with tempfile.TemporaryDirectory() as workdir:
+            off_dir = pathlib.Path(workdir) / "off"
+            on_dir = pathlib.Path(workdir) / "on"
+            off_dir.mkdir()
+            on_dir.mkdir()
+            problems.extend(check_off(backend, off_dir))
+            problems.extend(check_on(backend, on_dir))
+    return backends, problems
 
 
 def selftest():
-    """Each rule gets a fixture that makes only that rule fail."""
+    """Each rule gets a fixture that makes only that rule fail -- for **two** vendors."""
     failures = 0
+    total = 0
+
+    def expect(label, problems, prefix):
+        nonlocal failures, total
+        total += 1
+        if problems and problems[0].startswith(prefix):
+            failures += 1
+            print(f"[vendor:selftest] PASS {label} ({problems[0][:64]}...)")
+        else:
+            print(f"[vendor:selftest] FAIL {label}, got {problems}")
+
+    def expect_green(label, problems):
+        nonlocal failures, total
+        total += 1
+        if problems:
+            print(f"[vendor:selftest] FAIL {label}: {problems}")
+        else:
+            failures += 1
+            print(f"[vendor:selftest] PASS {label}")
+
     with tempfile.TemporaryDirectory() as tmp:
         tmpdir = pathlib.Path(tmp)
 
-        # V1's own failure: a source that defines the symbol unconditionally.
-        unguarded = tmpdir / "unguarded.c"
-        unguarded.write_text(f'int {EXPECTED_ON}(void) {{ return 1; }}\n')
-        work = tmpdir / "a"
-        work.mkdir()
-        problems = check_off(unguarded, work)
-        if problems and problems[0].startswith("V1"):
+        # Two shapes that share nothing but the rules. The gate used to take `arm_nnfunctions.h`
+        # and `infr_cmsis_nn` as literals, so the second vendor is what proves the generalisation
+        # -- one shape alone is exactly the gate that was there before.
+        #
+        # 两种除了规则以外毫无共处的形状。门禁原先把 `arm_nnfunctions.h` 和 `infr_cmsis_nn` 写成
+        # 字面量，所以第二个厂商才是泛化的证明——只测一种形状，那就是原来的门禁。
+        shapes = [
+            {"name": "cmsis-nn", "slug": "cmsis", "option": "with_cmsis_nn",
+             "define": "INFR_WITH_CMSIS_NN",
+             "prefix": "infr_cmsis_nn", "expected_on": "infr_cmsis_nn_backend_present",
+             "stub_header": "arm_nnfunctions.h"},
+            {"name": "xnnpack", "slug": "xnn", "option": "with_xnnpack",
+             "define": "INFR_WITH_XNNPACK",
+             "prefix": "infr_xnnpack", "expected_on": "infr_xnnpack_backend_present",
+             "stub_header": "xnnpack.h"},
+        ]
+        for shape in shapes:
+            slug = shape["slug"]
+            backend = {"name": shape["name"], "option": shape["option"],
+                       "define": shape["define"], "prefix": shape["prefix"],
+                       "expected_on": shape["expected_on"],
+                       "stub_header": shape["stub_header"], "baremetal_ok": True,
+                       "source": tmpdir / f"{slug}_unguarded.c"}
+
+            # V1's own failure: a source that defines the marker unconditionally.
+            backend["source"].write_text(
+                f'int {shape["expected_on"]}(void) {{ return 1; }}\n')
+            work = tmpdir / f"{slug}_v1"
+            work.mkdir()
+            expect(f"V1 {shape['name']}: an unguarded definition is red",
+                   check_off(backend, work), "V1")
+
+            # V2's own failure: a source that never defines it.
+            backend["source"] = tmpdir / f"{slug}_silent.c"
+            backend["source"].write_text("typedef int not_the_backend_t;\n")
+            work = tmpdir / f"{slug}_v2"
+            work.mkdir()
+            expect(f"V2 {shape['name']}: a branch that defines nothing is red",
+                   check_on(backend, work), "V2")
+
+            # And the positive: a guarded backend satisfies both, or "always red" would pass the
+            # two fixtures above. The stub include sits **inside** the guard, the way the real
+            # backend includes the vendor header.
+            #
+            # 还有反向的那一条：守卫正确的后端必须两条都过，否则「永远红」也能通过上面两个 fixture。
+            # stub 的 include 放在守卫**里面**，与真实后端的写法一致。
+            backend["source"] = tmpdir / f"{slug}_guarded.c"
+            backend["source"].write_text(
+                f'#ifdef {shape["define"]}\n'
+                f'#include <{shape["stub_header"]}>\n'
+                f'int {shape["expected_on"]}(void) {{ return 1; }}\n'
+                f'int {shape["prefix"]}_helper(void) {{ return 0; }}\n'
+                f'#endif\n')
+            work = tmpdir / f"{slug}_ok"
+            work.mkdir()
+            expect_green(f"{shape['name']}: a guarded backend satisfies V1 and V2",
+                         check_off(backend, work) + check_on(backend, work))
+
+        # V0 -- the join itself. Four ways the two files can disagree, and one consistent pair.
+        # V0——连接本身。两份文件四种对不上的方式，外加一对一致的。
+        entry = lambda **over: {"conan": "cmsis-nn", "option": "with_cmsis_nn",
+                                "baremetal_ok": True,
+                                "vendor_gate": {"source": "src/backend/cmsis_nn.c",
+                                                "prefix": "infr_cmsis_nn",
+                                                "expected_on": "infr_cmsis_nn_backend_present",
+                                                "stub_header": "arm_nnfunctions.h"}, **over}
+        option = {"option": {"name": "with_cmsis_nn", "defines": {"INFR_WITH_CMSIS_NN": "1"}}}
+
+        def joined(deps_entries, optional, whitelist):
+            deps_file = tmpdir / "deps.json"
+            meta_file = tmpdir / "metadata.json"
+            deps_file.write_text(json.dumps({"entries": deps_entries}))
+            meta_file.write_text(json.dumps({"optional_dependencies": optional,
+                                             "baremetal_white_list": whitelist}))
+            return load_backends(deps_file, meta_file)
+
+        expect("V0 a backend without an option is red",
+               joined([entry()], {}, [])[1], "V0")
+        expect("V0 an option without a backend is red",
+               joined([], {"cmsis-nn": option}, [])[1], "V0")
+        expect("V0 one switch under two names is red",
+               joined([entry(option="with_arm_nn")], {"cmsis-nn": option}, [])[1], "V0")
+        expect("V3 a bare-metal whitelist entry nobody describes is red",
+               joined([entry()], {"cmsis-nn": option}, ["cmsis-nn", "ghost"])[1], "V3")
+        expect("V3 whitelisting a package marked not bare-metal is red",
+               joined([entry(baremetal_ok=False)], {"cmsis-nn": option}, ["cmsis-nn"])[1], "V3")
+        backends, problems = joined([entry()], {"cmsis-nn": option}, ["cmsis-nn"])
+        expect_green("V0 a consistent pair joins into one backend", problems)
+        total += 1
+        if len(backends) == 1 and backends[0]["define"] == "INFR_WITH_CMSIS_NN":
             failures += 1
-            print(f"[vendor:selftest] PASS V1 an unguarded definition is red ({problems[0][:60]}...)")
+            print("[vendor:selftest] PASS V0 the joined backend carries the define from metadata")
         else:
-            print(f"[vendor:selftest] FAIL V1 an unguarded definition should be red, got {problems}")
+            print(f"[vendor:selftest] FAIL V0 the joined backend is {backends}")
 
-        # V2's own failure: a source that never defines it.
-        silent = tmpdir / "silent.c"
-        silent.write_text("typedef int not_the_backend_t;\n")
-        work = tmpdir / "b"
-        work.mkdir()
-        problems = check_on(silent, work)
-        if problems and problems[0].startswith("V2"):
-            failures += 1
-            print(f"[vendor:selftest] PASS V2 a branch that defines nothing is red ({problems[0][:60]}...)")
-        else:
-            print(f"[vendor:selftest] FAIL V2 a branch that defines nothing should be red, got {problems}")
+        # And the real tree, or every fixture above proves nothing about it.
+        # 还有真实树，否则上面每个 fixture 都不能说明它任何事。
+        real, problems = check_tree()
+        expect_green(f"the real tree satisfies every rule ({len(real)} backend(s))", problems)
 
-        # And the tree itself has to be well formed, or the two rules above prove nothing
-        # about the real source.
-        if not SOURCE.is_file():
-            print(f"[vendor:selftest] FAIL the guarded source {SOURCE.relative_to(ROOT)} is missing")
-        else:
-            with tempfile.TemporaryDirectory() as workdir:
-                off_dir = pathlib.Path(workdir) / "off"
-                on_dir = pathlib.Path(workdir) / "on"
-                off_dir.mkdir()
-                on_dir.mkdir()
-                problems = check_off(SOURCE, off_dir) + check_on(SOURCE, on_dir)
-            if problems:
-                print(f"[vendor:selftest] FAIL the real source does not satisfy V1/V2: {problems}")
-            else:
-                failures += 1
-                print("[vendor:selftest] PASS the real source satisfies V1 and V2")
-
-    if failures == 3:
-        print("[vendor:selftest] OK")
+    if failures == total:
+        print(f"[vendor:selftest] OK ({total} fixture(s))")
         return 0
-    print("[vendor:selftest] FAIL")
+    print(f"[vendor:selftest] FAIL ({total - failures} of {total} fixture(s))")
     return 1
 
 
@@ -208,13 +420,17 @@ def main():
     if args.selftest:
         return selftest()
 
-    problems = check_tree()
+    backends, problems = check_tree()
     if problems:
         for problem in problems:
             print(f"[vendor] {problem}")
         print(f"[vendor] FAIL ({len(problems)} problem(s))")
         return 1
-    print(f"[vendor] OK (2 check(s): the switch removes the backend's symbols, and the on branch defines them)")
+    covered = {backend["name"] for backend in backends}
+    pending = sorted(NAME for NAME in PENDING_BACKENDS if NAME not in covered)
+    note = f"; pending: {', '.join(pending)}" if pending else ""
+    print("[vendor] OK (" + ", ".join(sorted(covered)) +
+          ": off removes the symbols, on defines the marker" + note + ")")
     return 0
 
 
