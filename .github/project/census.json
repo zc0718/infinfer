@@ -15,9 +15,15 @@
     "add/fp32/none/x86": [
       "KernelParityX86/AddFp32MatchesScalarBitwise"
     ],
+    "add/int8/tensor/scalar": [
+      "KernelParityAdd/ScalarInt8MatchesWiderIntegerReference"
+    ],
     "copy/fp32/none/scalar": [
       "KernelParityCopy/CopiesTheRunExactly",
       "KernelParityCopy/CountsOnlyWhatItIsTold"
+    ],
+    "copy/int8/none/scalar": [
+      "KernelParityCopy/ScalarInt8CopiesBytesNotWords"
     ],
     "dequantize/int8/tensor/arm_neon": [
       "KernelParityQuantNeon/DequantizeInt8MatchesScalarBitwise"
@@ -111,6 +117,9 @@
     "max/fp32/none/x86": [
       "KernelParityX86/MaxFp32MatchesScalarBitwise"
     ],
+    "max/int8/none/scalar": [
+      "KernelParityMax/ScalarInt8KeepsTheOrdering"
+    ],
     "maximum/fp32/none/scalar": [
       "KernelParityElemental/MaximumMatchesDoubleReference",
       "KernelParityElemental/MaximumPropagatesNaN"
@@ -203,9 +212,16 @@
     "sigmoid_grad/fp32/none/scalar": [
       "GradSigmoid/MatchesCentralDifference"
     ],
+    "softmax_row/int8/tensor/scalar": [
+      "KernelParitySoftmaxRow/Int8MatchesReferenceBitwise",
+      "KernelParitySoftmaxRow/Int8PutsTheMassOnTheMaximum"
+    ],
     "sub/fp32/none/scalar": [
       "KernelParityElemental/SubMatchesDoubleReference",
       "KernelParityElemental/SubIsNotCommutative"
+    ],
+    "sub/int8/tensor/scalar": [
+      "KernelParitySub/ScalarInt8AddsTheZeroPointBack"
     ],
     "sum/fp32/none/arm_neon": [
       "KernelParitySumNeon/Fp32WithinTheFloatWindow"
@@ -224,18 +240,6 @@
     ],
     "tanh_grad/fp32/none/scalar": [
       "GradTanh/MatchesCentralDifference"
-    ],
-    "add/int8/tensor/scalar": [
-      "KernelParityAdd/ScalarInt8MatchesWiderIntegerReference"
-    ],
-    "sub/int8/tensor/scalar": [
-      "KernelParitySub/ScalarInt8AddsTheZeroPointBack"
-    ],
-    "copy/int8/none/scalar": [
-      "KernelParityCopy/ScalarInt8CopiesBytesNotWords"
-    ],
-    "max/int8/none/scalar": [
-      "KernelParityMax/ScalarInt8KeepsTheOrdering"
     ]
   },
   "schema": 1

@@ -392,6 +392,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - —
    * - **no test named yet**
+   * - ``softmax_row``
+   * - int8 / tensor
+   * - ✅
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - **no test named yet**
    * - ``sub``
    * - fp32 / none
    * - ✅
@@ -546,7 +558,7 @@ Composed operators
    * - Slice
    * - k4_slice
    * - ``softmax``
-   * - ``max``, ``shift``, ``exp``, ``sum``, ``scale``
+   * - ``max``, ``shift``, ``exp``, ``sum``, ``scale``, ``softmax_row``
    * - SOFTMAX
    * - Softmax
    * - k5_composed
@@ -564,8 +576,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 14 · ``todo`` 9 · ``no-grad`` 23
-(28 kernels + 18 composed operators).
+**Now**: ``done`` 14 · ``todo`` 9 · ``no-grad`` 24
+(29 kernels + 18 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -671,6 +683,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - kernel
    * - no-grad
    * - this is itself a reverse body: a second derivative is out of scope, and writing `todo` here would put one on a work list nobody intends to build
+   * - ``softmax_row``
+   * - kernel
+   * - no-grad
+   * - training is fp32 only, so there is no caller for an int8 reverse; writing one would be a second quantisation contract (gradient scales are chosen during trainin
    * - ``sub``
    * - kernel
    * - todo

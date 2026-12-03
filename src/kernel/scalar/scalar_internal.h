@@ -421,3 +421,22 @@ infr_status infr_scalar_mul_grad_f32(const void *const *inputs, void *const *out
  */
 infr_status infr_scalar_requant_i32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                     const infr_quant *quant);
+
+/**
+ * @brief [en] Softmax over one contiguous int8 row: `exp(x - max) / sum(exp(x - max))`, in the
+ *        TFLite output convention (scale 1/256, zero point -128).
+ * @brief [zh] 对一整段连续的 int8 行做 softmax：`exp(x - max) / sum(exp(x - max))`，采用 TFLite
+ *        的输出约定（scale 1/256，零点 -128）。
+ * @param inputs [en] `inputs[0]` is the row.
+ * @param inputs [zh] `inputs[0]` 是那一行。
+ * @param element_count [en] Row length; 0 is rejected, as for `max`.
+ * @param element_count [zh] 行长；0 被拒绝，与 `max` 一致。
+ * @param outputs [en] `outputs[0]` receives `element_count` bytes.
+ * @param outputs [zh] `outputs[0]` 接收 `element_count` 个字节。
+ * @param quant [en] The **input** tensor's per-tensor quantisation; only `scale` is read, because
+ *              subtracting the row maximum cancels the zero point.
+ * @param quant [zh] **输入**张量的逐张量量化；只读 `scale`，因为减去行最大值会抵消零点。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_softmax_row_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                       const infr_quant *quant);

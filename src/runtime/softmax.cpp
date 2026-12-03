@@ -41,6 +41,19 @@
  *
  * 除法用 `scale` 乘倒数，每个切片只算一次：一次除法而不是每元素一次，且与 `mean` 用的是同
  * 一个内核。
+ *
+ * int8 does not use that chain, and that is the fourth decision (G-328). There is no int8 `exp`
+ * primitive, and the composition above would have to grow one -- so instead this operator calls a
+ * single row body, `softmax_row`, once per slice. The shape work (gather, stride, scatter) is the
+ * same; only arithmetic moved, from five kernels to one. The body fixes the output convention at
+ * scale 1/256 and zero point -128, so this operator **checks** the output tensor's quantisation
+ * against that and refuses a model that asks for a different one, rather than writing bytes that
+ * mean something else.
+ *
+ * int8 不走那条链，这是第四个决定（G-328）。没有 int8 的 `exp` 原语，上面的组合就得长出一个——
+ * 所以这里改成每个切片调用一次行体 `softmax_row`。shape 的活（gather、步长、scatter）不变，
+ * 变的只有算术：五个内核变成一个。行体把输出约定钉在 scale 1/256、零点 -128，所以本算子会
+ * **检查**输出张量的量化是否如此，并对要求其它约定的模型拒绝执行，而不是写出含义不同的字节。
  */
 
 /**
@@ -66,7 +79,11 @@ infr_status infr_softmax_f32(const infr_tensor* input, const infr_softmax_params
         output->data == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (!infr_detail::is_f32(input) || !infr_detail::is_f32(output)) {
+    const bool int8_path = input->dtype == INFR_DTYPE_I8;
+    if (!int8_path && (!infr_detail::is_f32(input) || !infr_detail::is_f32(output))) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (input->dtype != output->dtype) {
         return INFR_ERR_UNSUPPORTED;
     }
     const uint32_t rank = input->shape.rank;
@@ -98,6 +115,64 @@ infr_status infr_softmax_f32(const infr_tensor* input, const infr_softmax_params
     const infr_status init = infr_kernel_init();
     if (init != INFR_OK) {
         return init;
+    }
+
+    if (int8_path) {
+        /* The restricted cell from G-328: one row body per slice, and the output convention is a
+         * precondition rather than a preference. `scale * 256 == 1` is tested with a whisker of
+         * slack because exporters write 1/256 as a decimal; anything further away is a different
+         * output encoding and cannot be served by this body.
+         *
+         * G-328 的受限格：每个切片一次行体调用，且输出约定是**前置条件**而不是偏好。
+         * `scale * 256 == 1` 带一点余量地检查，因为导出器把 1/256 写成小数；再远就是另一种输出
+         * 编码，这个体服务不了。 */
+        if (input->quant.kind != INFR_QUANT_PER_TENSOR || !(input->quant.scale > 0.0F)) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        if (output->quant.kind != INFR_QUANT_PER_TENSOR || output->quant.zero_point != -128) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        const float output_scale_256 = output->quant.scale * 256.0F;
+        if (!(output_scale_256 > 0.999F) || !(output_scale_256 < 1.001F)) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        const infr_kernel_desc* row = infr_kernel_find_best("softmax_row", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR);
+        if (row == nullptr) {
+            return INFR_ERR_NOT_IMPLEMENTED;
+        }
+
+        const size_t mark = infr_workspace_mark(workspace);
+        void* scratch_raw = nullptr;
+        infr_status row_status =
+            infr_workspace_alloc(workspace, 2U * static_cast<size_t>(length), alignof(float), &scratch_raw);
+        if (row_status != INFR_OK) {
+            (void)infr_workspace_release(workspace, mark);
+            return row_status;
+        }
+        auto* gathered = static_cast<int8_t*>(scratch_raw);
+        auto* normalised = gathered + length;
+        const auto* bytes_in = static_cast<const int8_t*>(input->data);
+        auto* bytes_out = static_cast<int8_t*>(output->data);
+
+        for (size_t o = 0U; o < outer; ++o) {
+            for (size_t i = 0U; i < inner; ++i) {
+                const size_t base = (o * static_cast<size_t>(length) * inner) + i;
+                for (uint32_t k = 0U; k < length; ++k) {
+                    gathered[k] = bytes_in[base + (static_cast<size_t>(k) * inner)];
+                }
+                const void* row_inputs[1] = {gathered};
+                void* row_output[1] = {normalised};
+                row_status = row->fn(row_inputs, row_output, length, &input->quant);
+                if (row_status != INFR_OK) {
+                    (void)infr_workspace_release(workspace, mark);
+                    return row_status;
+                }
+                for (uint32_t k = 0U; k < length; ++k) {
+                    bytes_out[base + (static_cast<size_t>(k) * inner)] = normalised[k];
+                }
+            }
+        }
+        return infr_workspace_release(workspace, mark);
     }
     const infr_kernel_desc* max = infr_kernel_find_best("max", INFR_DTYPE_F32, INFR_QUANT_NONE);
     const infr_kernel_desc* shift = infr_kernel_find_best("shift", INFR_DTYPE_F32, INFR_QUANT_NONE);

@@ -386,6 +386,38 @@ kernels:
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
     grad: done
     grad_tests: [GradShift/MatchesCentralDifference]
+  # The G-328 cell: int8 softmax is **row-wise** and owns its own 256-entry fixed-point `exp`
+  # table. It is a kernel rather than a composition because there is no int8 `exp` primitive to
+  # compose with, and inventing one would put an approximation contract into a primitive whose
+  # fp32 body has none. Scalar-only on purpose: a vector body would carry a second table and a
+  # second agreement check, which belongs to a measured hot loop (ADR-007).
+  #
+  # The table is defined by an integer recurrence (see `softmax_row.c`), so the acceptance test
+  # recomputes it and compares **bitwise**. A table tuned towards a vendor's numbers fails the
+  # suite; if it ever disagrees with TFLite `SoftmaxParams`, the disagreement is reported, not
+  # absorbed into the table.
+  #
+  # G-328 的那一格：int8 softmax 是**逐行**的，并且自带 256 项定点 `exp` 表。它做成内核而不是
+  # 组合，是因为没有 int8 的 `exp` 原语可组合，而现造一个等于把近似契约塞进一个 fp32 体本来
+  # 没有这种契约的原语。故意只声明 scalar 档：向量体会自带第二张表和第二份一致性检查，而那
+  # 属于量出来的热循环（ADR-007）。
+  #
+  # 表由一个整数递推定义（见 `softmax_row.c`），于是验收测试重算同一张表并**逐位**比较。向某个
+  # 厂商数字“调”过的表会让测试失败；万一它与 TFLite `SoftmaxParams` 不一致，这个不一致要被
+  # 报告出来，而不是吸收进表里。
+  softmax_row:
+    tflite: []
+    onnx: []
+    dtype_quant: [[int8, tensor]]
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    grad: no-grad
+    grad_why: >-
+      training is fp32 only, so there is no caller for an int8 reverse; writing one would be a
+      second quantisation contract (gradient scales are chosen during training, not fixed by the
+      forward's) with no consumer
+
+      训练只用 fp32，所以 int8 的反向没有调用方；写一个出来就是第二份量化契约（梯度的
+      scale 是训练时选的，不由前向固定）且无人使用
   # The third primitive, and the one layer normalisation needs to be numerically safe: `rsqrt(0)`
   # is +inf, so the operator adds epsilon first. Scalar-only for the same reason as `exp` -- the
   # body is a libm call, and a vector body would carry its own approximation contract (ADR-007).
@@ -638,7 +670,12 @@ composed:
   softmax:
     tflite: [SOFTMAX]
     onnx: [{op: Softmax}]
-    uses: [max, shift, exp, sum, scale]
+    # Six names because the operator has two shapes: the fp32 composition (max, shift, exp, sum,
+    # scale) and the single int8 row body, which replaces all five (G-328).
+    #
+    # 六个名字是因为算子有两种形态：fp32 组合（max、shift、exp、sum、scale）与单个 int8 行体，
+    # 后者取代前面全部五个（G-328）。
+    uses: [max, shift, exp, sum, scale, softmax_row]
     kat: k5_composed
     grad: done
     grad_tests: [ComposedGrad/SoftmaxIsDifferentiableAsExpSumRsqrtMulScale]

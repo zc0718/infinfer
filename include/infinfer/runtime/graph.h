@@ -775,25 +775,39 @@ typedef struct infr_softmax_params {
 } infr_softmax_params;
 
 /**
- * @brief [en] fp32 softmax over one axis: subtract the slice max, `exp`, `sum`, `scale`.
- * @brief [zh] 对一条轴做 fp32 softmax：减切片最大值、`exp`、`sum`、`scale`。
- * @param input [en] fp32 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
- * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32 张量。
+ * @brief [en] Softmax over one axis, in fp32 (max, `exp`, `sum`, `scale`) or int8 (one row body).
+ * @brief [zh] 对一条轴做 softmax，fp32 走（max、`exp`、`sum`、`scale`）组合，int8 走单个行体。
+ * @param input [en] fp32 unquantised tensor, or an int8 tensor quantised per tensor, of rank
+ *              1..`INFR_TENSOR_MAX_RANK`.
+ * @param input [zh] rank 1..`INFR_TENSOR_MAX_RANK` 的 fp32 未量化张量，或逐张量量化的 int8 张量。
  * @param params [en] The axis to normalise over.
  * @param params [zh] 被归一化的那条轴。
- * @param output [en] fp32 output with the input's shape; the data is overwritten.
- * @param output [zh] 形状与输入相同的 fp32 输出；数据会被覆盖。
- * @param workspace [en] Scratch source; must hold `dim(axis) + 2` floats.
- * @param workspace [zh] 临时空间来源；需能放下 `dim(axis) + 2` 个 float。
+ * @param output [en] Output with the input's shape and dtype; the data is overwritten. The int8
+ *               output must be quantised per tensor with `zero_point == -128` and
+ *               `scale == 1/256`, which is the convention the int8 body emits.
+ * @param output [zh] 与输入同形状、同 dtype 的输出；数据会被覆盖。int8 输出必须逐张量量化，且
+ *               `zero_point == -128`、`scale == 1/256`——这正是 int8 体写出的约定。
+ * @param workspace [en] Scratch source; `dim(axis) + 2` floats for fp32, `2 * dim(axis)` bytes
+ *                  for int8.
+ * @param workspace [zh] 临时空间来源；fp32 需 `dim(axis) + 2` 个 float，int8 需
+ *                  `2 * dim(axis)` 个字节。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, an axis out of range or a shape
- *         mismatch; INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_BUFFER_TOO_SMALL when the
- *         workspace cannot hold one slice plus two scalars; INFR_ERR_NOT_IMPLEMENTED when a
- *         required kernel is missing.
+ *         mismatch; INFR_ERR_UNSUPPORTED for a dtype outside fp32/int8, a mixed pair, or an int8
+ *         pair whose quantisation does not match the stated convention; INFR_ERR_BUFFER_TOO_SMALL
+ *         when the workspace is too small; INFR_ERR_NOT_IMPLEMENTED when a required kernel is
+ *         missing.
  * @note [en] The max is subtracted before `exp`, so logits above ~88 still produce a finite
  *            result; without it `expf` overflows and the division yields NaN. There is no shape
  *            function because the operator never changes the shape.
  * @note [zh] 先减去最大值再 `exp`，所以 logit 超过约 88 时结果仍然有限；不减的话 `expf` 溢出、
  *            除法得到 NaN。没有 shape 函数，因为本算子从不改变形状。
+ * @note [en] The int8 form is row-wise and restricted (G-328): it calls `softmax_row` once per
+ *            slice, and that body owns a 256-entry fixed-point `exp` table. The output
+ *            quantisation is checked rather than assumed, because a model asking for a different
+ *            scale would otherwise get bytes that mean something else.
+ * @note [zh] int8 形态是逐行且受限的（G-328）：每个切片调用一次 `softmax_row`，该体自带 256 项
+ *            定点 `exp` 表。输出量化是被**检查**的而不是假设的——否则要求其它 scale 的模型会拿到
+ *            含义不同的字节。
  * @since 0.1.0
  */
 infr_status infr_softmax_f32(const infr_tensor *input, const infr_softmax_params *params, infr_tensor *output,
