@@ -120,25 +120,62 @@ infr_status infr_kernel_set_tier(infr_tier tier) {
 infr_tier infr_kernel_tier(void) { return g_tier_policy; }
 
 /**
- * @brief [en] Ask the registry for the policy's row, else the scalar one.
- * @brief [zh] 向注册表要策略档的行，取不到再要 scalar 的。
+ * @brief [en] Ask the registry for the vendor row, else the policy's, else the scalar one.
+ * @brief [zh] 先要厂商行，再要策略档的行，取不到再要 scalar 的。
  * @since 0.1.0
  */
 const infr_kernel_desc *infr_kernel_find_best(const char *name, infr_dtype dtype, infr_quant_kind quant) {
     if (name == NULL) {
         return NULL;
     }
-    /* Two lookups, not a table walk: the scalar tier carries every cell, so
-     * "policy, then reference" is a complete chain and the caller never has to
-     * know which tiers this build has.
+    /* An **explicit** reference pin is the whole chain: KAT images and parity harnesses
+     * call `set_tier(INFR_TIER_SCALAR)` precisely to keep the goldens bit-exact, and a
+     * vendor body appearing underneath would change the numbers they pinned. The pin is
+     * the explicit call, not the value -- a platform whose default *is* scalar (Cortex-M3
+     * has no DSP extension, so `platform_tier()` answers SCALAR) must still reach the
+     * vendor rows, otherwise the shipping path on those parts would be the reference.
      *
-     * 两次查找而不是遍历一堆档：scalar 档承载每一格，所以「策略档、再参考档」
-     * 是一条完整的链，调用方不必知道本构建有哪些档。 */
-    if (g_tier_policy != INFR_TIER_SCALAR) {
+     * **显式**钉住参考实现就是整条链：KAT 镜像与 parity 骨架调
+     * `set_tier(INFR_TIER_SCALAR)` 正是为了让 golden 逐位不变，底下突然冒出一个厂商体会
+     * 改掉它们钉住的数。看的是「显式调用」而不是「值是 scalar」——默认档就是 scalar 的平
+     * 台（Cortex-M3 没有 DSP 扩展，`platform_tier()` 回答 SCALAR）必须照样能走到厂商行，
+     * 否则这些片子上的出货路径就是参考实现。 */
+    if (g_tier_policy == INFR_TIER_SCALAR && g_tier_explicit != 0) {
+        return infr_kernel_find(name, dtype, quant, INFR_TIER_SCALAR);
+    }
+    /* Vendor first because it is the only tier whose rows can be absent while the
+     * build is otherwise complete: `platform_tier()` never returns VENDOR, so
+     * without this step a registered vendor row is dead code on the shipping path
+     * (the same shape as G-122). The cost is one extra lookup per node, not per
+     * element.
+     *
+     * 厂商档排在最前，因为它是唯一「构建完整但行可以缺席」的档：
+     * `platform_tier()` 从不返回 VENDOR，没有这一步，登记好的厂商行在出货路径上
+     * 就是死代码（与 G-122 同形）。代价是每节点多一次查找，不是每元素。 */
+    const infr_kernel_desc *vendor = infr_kernel_find(name, dtype, quant, INFR_TIER_VENDOR);
+    if (vendor != NULL) {
+        return vendor;
+    }
+    if (g_tier_policy != INFR_TIER_VENDOR) {
         const infr_kernel_desc *preferred = infr_kernel_find(name, dtype, quant, g_tier_policy);
         if (preferred != NULL) {
             return preferred;
         }
     }
     return infr_kernel_find(name, dtype, quant, INFR_TIER_SCALAR);
+}
+
+/**
+ * @brief [en] Ask whether this build carries one cell at one tier.
+ * @brief [zh] 查询本构建在某一档上是否承载某一格。
+ * @since 0.1.0
+ */
+int infr_kernel_has(const char *name, infr_dtype dtype, infr_quant_kind quant, infr_tier tier) {
+    /* Four answers -- present, absent, NULL name, unknown name -- and the caller's
+     * next step is the same for the last three, so they are one value. Nothing is
+     * registered with a NULL body, so "a row was found" already means "callable".
+     *
+     * 四种答复——有、没有、名字为 NULL、名字未知——后三种调用方的下一步相同，
+     * 所以合成一个值。NULL 实现永不入库，所以「查到了行」本身就等于「可以调」。 */
+    return infr_kernel_find(name, dtype, quant, tier) != NULL ? 1 : 0;
 }

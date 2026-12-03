@@ -160,7 +160,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - —
    * - ✅
-   * - —
+   * - …
    * - FULLY_CONNECTED
    * - Gemm, MatMul
    * - **no test named yet**
@@ -172,7 +172,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - ✅
    * - ✅
-   * - —
+   * - …
    * - FULLY_CONNECTED
    * - Gemm, MatMul
    * - **no test named yet**

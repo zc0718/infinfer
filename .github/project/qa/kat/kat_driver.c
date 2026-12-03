@@ -309,12 +309,24 @@ typedef kat_k0_result kat_result;
  * 带向量档的构建上（x86-64、aarch64、armv7hf+neon-vfpv4、rv64gcv），策略会在第一次
  * 调算子时变成那一档。发射器与校验器必须一致，否则 golden 在一个档下发射、在另一个档
  * 下比较——每条链末尾的 memcmp 会为了与图无关的理由变红。 */
+/* Which tier this image certifies. KAT certifies the reference, and that stays the default so every
+ * existing run builds byte-for-byte what it built before. A bench image names the other face with
+ * `-DKAT_TIER=INFR_TIER_X86`: same driver, same golden, same comparison chain, and the only
+ * difference between an F0 image and an F1 image is the constant this file pins.
+ *
+ * 本镜像认证哪一档。KAT 认证参考实现，这仍然是默认值，于是既有每一轮构建出来的字节不变。基准
+ * 镜像用 `-DKAT_TIER=INFR_TIER_X86` 点名另一面：同一个驱动、同一份 golden、同一条比对链，F0 镜像
+ * 与 F1 镜像只差本文件钉住的那个常量。 */
+#ifndef KAT_TIER
+#define KAT_TIER INFR_TIER_SCALAR
+#endif
+
 #if defined(KAT_CHAIN_K2) || defined(KAT_CHAIN_K2M) || defined(KAT_CHAIN_K2I8) || defined(KAT_CHAIN_HELLOI8) || \
     defined(KAT_CHAIN_LSTMREAL) || defined(KAT_CHAIN_TRANSCONV) || defined(KAT_CHAIN_SVDF) || \
     defined(KAT_CHAIN_NMS) || defined(KAT_CHAIN_KVDECODE) || defined(KAT_CHAIN_DETECTOR) || \
     defined(KAT_CHAIN_K4) || \
     defined(KAT_CHAIN_K7)
-static int kat_pin_reference_tier(void) { return infr_kernel_set_tier(INFR_TIER_SCALAR) == INFR_OK ? 0 : 1; }
+static int kat_pin_reference_tier(void) { return infr_kernel_set_tier(KAT_TIER) == INFR_OK ? 0 : 1; }
 #else
 /* `k0`/`k1`/`k3` look their kernels up by name and never reach a composed
  * operator, so they do not link the dispatcher and there is no policy to pin.

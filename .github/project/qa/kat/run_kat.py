@@ -1249,9 +1249,9 @@ def emit_header(blob, chain):
     return header
 
 
-def build_host_check(cc, chain):
+def build_host_check(cc, chain, tier_pin=None):
     out = BUILD / f"{chain}_host_check"
-    objects = objects_for(chain, cc, cxx_for(cc), BUILD, [])
+    objects = objects_for(chain, cc, cxx_for(cc), BUILD, tier_pin_flags(tier_pin))
     link = cxx_for(cc) if chain in CHAINS_NEEDING_CPP else cc
     run([link, "-O2", *TRIM_LINK, *objects, "-lm", "-o", out])
     done = subprocess.run([str(out)], capture_output=True, text=True)
@@ -1329,11 +1329,23 @@ def chain_ceiling(board):
     return board.get("chains")
 
 
-def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None):
+def tier_pin_flags(tier):
+    """`-DKAT_TIER=...` for a bench image, and nothing at all for the reference.
+
+    The empty list is the load-bearing part: every existing run keeps building exactly what it built
+    before, so asking for a tier is purely additive. The pin lands in the checker and the target images
+    but never in the emitter, which is what makes the comparison meaningful -- the golden is produced at
+    the reference and an F1 image has to reproduce it, not re-derive its own truth.
+    """
+    return [] if not tier else [f"-DKAT_TIER=INFR_TIER_{tier.upper()}"]
+
+
+def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None, tier_pin=None):
     board = load_board(board_name)
     vid = variant["id"] if variant else "base"
     tag = f"{chain}_{board_name.replace('-', '_')}_{vid}" if variant else f"{chain}_{board_name.replace('-', '_')}"
     vflags = list(variant.get("flags", [])) if variant else []
+    vflags = [*vflags, *tier_pin_flags(tier_pin)]
     opt = variant.get("opt", "-O2") if variant else "-O2"
     cc = gcc_arm if gcc_arm is not None else gcc_rv
     # A tier build is one (board, tier) pair, so its objects go to their own directory: every tier
@@ -1396,7 +1408,7 @@ def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None):
     return elf
 
 
-def run_chain(chain, boards, cc, use_variants=True):
+def run_chain(chain, boards, cc, use_variants=True, tier_pin=None):
     print(f"[run_kat] === {chain} ({CHAIN_IDS[chain]}) ===", flush=True)
     if chain == "k2m":
         kept = [name for name in boards if name in K2M_BOARDS]
@@ -1444,7 +1456,7 @@ def run_chain(chain, boards, cc, use_variants=True):
     print(f"[run_kat] {chain} 2/4 emit image header", flush=True)
     emit_header(blob, chain)
     print(f"[run_kat] {chain} 3/4 host check", flush=True)
-    build_host_check(cc, chain)
+    build_host_check(cc, chain, tier_pin)
 
     print(f"[run_kat] {chain} 4/4 targets", flush=True)
     failures = []
@@ -1467,7 +1479,7 @@ def run_chain(chain, boards, cc, use_variants=True):
         for variant in (variants_of(board) if use_variants else [None]):
             cell = board_name if variant is None else f"{board_name}:{variant['id']}"
             try:
-                image = build_target(board_name, chain, gcc_arm, gcc_rv, variant)
+                image = build_target(board_name, chain, gcc_arm, gcc_rv, variant, tier_pin=tier_pin)
             except subprocess.CalledProcessError as exc:
                 print(f"[run_kat] BUILD FAILED {chain}/{cell} (rc={exc.returncode})",
                       file=sys.stderr)
@@ -1568,6 +1580,11 @@ def main():
     ap.add_argument("--skip-targets", action="store_true", help="host pipeline only")
     ap.add_argument("--no-variants", action="store_true",
                     help="skip the per-board compile-option variants")
+    ap.add_argument("--tier", default=None, choices=["scalar", "autovec", "x86", "arm_neon", "arm_m",
+                                                        "rvv", "vendor"],
+                    help="certify this tier instead of the reference: the checker and target images pin "
+                         "it with -DKAT_TIER, the golden is still emitted at scalar, so a pass means "
+                         "this tier reproduces the reference bit for bit")
     args = ap.parse_args()
 
     BUILD.mkdir(parents=True, exist_ok=True)
@@ -1623,9 +1640,10 @@ def main():
             print(f"[run_kat] {chain}: host pipeline only", flush=True)
             blob = build_host_emit(args.cc, chain)
             emit_header(blob, chain)
-            build_host_check(args.cc, chain)
+            build_host_check(args.cc, chain, args.tier)
             continue
-        failures = run_chain(chain, boards, args.cc, use_variants=not args.no_variants)
+            failures = run_chain(chain, boards, args.cc, use_variants=not args.no_variants,
+                                 tier_pin=args.tier)
         if failures:
             all_failures[chain] = failures
 

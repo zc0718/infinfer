@@ -42,6 +42,15 @@
       },
       "targets": ["cmsis-nn::cmsis-nn"],
       "source": "local"
+    },
+    "xnnpack": {
+      "option": {
+        "name": "with_xnnpack",
+        "default": "off",
+        "defines": {"INFR_WITH_XNNPACK": "1"}
+      },
+      "targets": ["xnnpack::xnnpack"],
+      "source": "conancenter"
     }
   },
   "component_requires": {"infinfer_cpp": ["infinfer_c"]},
