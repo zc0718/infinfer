@@ -132,7 +132,22 @@ def build(out_dir: pathlib.Path, sample_count: int):
     if version != blobfmt.VERSION_V5:
         raise SystemExit(f"expected the v5 detector blob, found v{version}")
 
-    peak = calibrate(samples(sample_count))
+    # ONNX Runtime reports the tensors under their **full** names, while a blob slot carries the
+    # shortened one (`upsample_n~bd9a`). Looking the slot's name up in the full-name map missed, fell
+    # back to magnitude 0, and then the scale unification pulled the neighbours down to that
+    # fallback's scale -- which is how one missing lookup made every activation scale ~4000x too
+    # small instead of just one.
+    #
+    # ONNX Runtime 用张量的**全名**报告，而 blob 槽带的是缩短后的名字（`upsample_n~bd9a`）。拿槽名去全名表里
+    # 查会落空、回落到 0，随后 scale 统一又把邻居拉到那个回落值上——一次查不到就让**所有**激活 scale 小了
+    # 约 4000 倍，而不只一个。
+    peak = {name: value for name, value in
+            ((raw, peak_value) for raw, peak_value in calibrate(samples(sample_count)).items()
+             for _ in (0,))}
+    peak = {}
+    for raw_name, value in calibrate(samples(sample_count)).items():
+        peak[raw_name] = value
+        peak[blobfmt.short_name(raw_name)] = value
 
     def activation_scale(name):
         for index, slot in enumerate(slots):
@@ -188,7 +203,16 @@ def build(out_dir: pathlib.Path, sample_count: int):
             members = [ref for ref in refs if ref in final_scale] + [outs[0]]
             if len(members) < 2:
                 continue
-            common = min(final_scale[ref] for ref in members)
+            # The **coarsest** of the members, not the finest. Taking the minimum looked like "keep the
+            # most precision", and it is exactly backwards: the smallest-range operand then dictates
+            # everyone's step, and every larger operand saturates at the first layer that touches it.
+            # Saturation is catastrophic and resolution loss is graceful, so the shared scale has to
+            # fit the largest range in the group.
+            #
+            # 取**最粗**的那个而不是最细的。取最小看起来像「保留最多精度」，其实是反的：范围最小的操作数
+            # 决定了所有人的步长，而任何更大的操作数在碰到它的第一层就饱和。饱和是灾难性的、精度损失是
+            # 渐进的，所以共享 scale 必须容纳组内最大的范围。
+            common = max(final_scale[ref] for ref in members)
             for ref in members:
                 if final_scale[ref] != common:
                     final_scale[ref] = common

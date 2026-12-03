@@ -709,6 +709,16 @@ TEST(GraphBlobI8, ReportsTheFirstSlotWhereInt8DivergesFromFp32) {
         float scale;
     };
     std::vector<row> rows;
+    /* A caveat that has to be written down: the fp32 reader's arena **reuses** buffers by liveness,
+     * so after the run only the last-written slots still hold their values. Comparing every slot
+     * afterwards therefore reports the same bytes under different names -- which is exactly what the
+     * first version of this diagnostic did, and why several slots all showed the same 17.0572.
+     * The trustworthy part of the report is the **tail**: the slots whose values survive.
+     *
+     * 必须写下来的一个前提：fp32 读取器的 arena 按存活期**复用**缓冲区，所以跑完之后只有最后写过的槽还留着
+     * 值。事后逐槽比较因此会把同一批字节报成不同名字——本诊断的第一版正是这样，于是好几个槽都显示同一个
+     * 17.0572。报告里可信的部分是**尾部**：那些值确实还在的槽。
+     */
     std::size_t reported = 0U;
     for (std::size_t index = 0; index < fp32.slots.size() && reported < 12U; ++index) {
         const infrb::Slot& a = fp32.slots[index];
