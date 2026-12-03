@@ -233,6 +233,9 @@
     ],
     "copy/int8/none/scalar": [
       "KernelParityCopy/ScalarInt8CopiesBytesNotWords"
+    ],
+    "max/int8/none/scalar": [
+      "KernelParityMax/ScalarInt8KeepsTheOrdering"
     ]
   },
   "schema": 1

@@ -200,6 +200,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - REDUCE_MAX
    * - ReduceMax
    * - **no test named yet**
+   * - ``max``
+   * - int8 / none
+   * - ✅
+   * - —
+   * - …
+   * - …
+   * - —
+   * - …
+   * - —
+   * - REDUCE_MAX
+   * - ReduceMax
+   * - **no test named yet**
    * - ``maximum``
    * - fp32 / none
    * - ✅

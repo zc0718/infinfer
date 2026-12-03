@@ -480,10 +480,25 @@ kernels:
   max:
     tflite: [REDUCE_MAX]
     onnx: [{op: ReduceMax}]
-    dtype_quant: [[fp32, none]]
-    # Flat on purpose: the kernel declares one pair, so a kernel-level `done` claims
-    # exactly that one pair and nothing else.
-    tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: na, rvv: done }
+        # int8 joined on 2026-12-03 (G-335): quantisation preserves order, so a max over bytes
+    # is the max over real values under a shared quantisation -- and a pooling window's
+    # "minus infinity" must therefore be INT8_MIN, not 0.
+    #
+    # int8 于 2026-12-03 加入（G-335）：量化保序，所以在共用一组量化参数时字节最大值就是
+    # 实值最大值——也正因如此，池化窗口的"负无穷"必须是 INT8_MIN 而不是 0。
+    dtype_quant: [[fp32, none], [int8, none]]
+    # Per-pair now that a second pair exists: the vector tiers have the fp32 body only, so the int8
+    # cells there are `todo` -- the same three lines with a different loop, not an `na`.
+    #
+    # 有了第二组 pair 之后改按 pair 写：向量档只有 fp32 体，所以那些 int8 格记 `todo`——同样是三行
+    # 换个循环，不是 `na`。
+    tiers:
+      scalar: done
+      autovec: na
+      x86: { fp32/none: done, int8/none: todo }
+      arm_neon: { fp32/none: done, int8/none: todo }
+      arm_m: na
+      rvv: { fp32/none: done, int8/none: todo }
     grad: no-grad
     grad_why: >-
       this reduce-max returns the value, not the index, so a subgradient has no target to

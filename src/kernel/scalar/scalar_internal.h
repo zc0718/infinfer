@@ -270,6 +270,21 @@ infr_status infr_scalar_max_f32(const void *const *inputs, void *const *outputs,
                                 const infr_quant *quant);
 
 /**
+ * @brief [en] Scalar int8 max over `element_count` bytes; writes one byte.
+ * @brief [zh] 对 `element_count` 个字节做标量 int8 最大值；写出一个字节。
+ * @note [en] Ordering is what a max needs, and quantisation preserves it: for a shared `(scale,
+ *            zero_point)` the byte comparison *is* the real-value comparison, so this body needs no
+ *            quantisation record at all. That is also why a pooling window's "minus infinity" is
+ *            `INT8_MIN` and not `0` -- `0` is a real value for an asymmetric range.
+ * @note [zh] 取最大值只需要序关系，而量化保序：共用一组 `(scale, 零点)` 时字节大小关系**就是**实值
+ *            大小关系，所以这个函数体根本不需要量化记录。也正因如此，池化窗口的"负无穷"是
+ *            `INT8_MIN` 而不是 `0`——在非对称区间里 `0` 是个真实取值。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_max_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                               const infr_quant *quant);
+
+/**
  * @brief [en] Multiply by the factor carried in `inputs[1][0]` (broadcast
  * scalar).
  * @brief [zh] 乘以 `inputs[1][0]` 承载的因子（广播标量）。

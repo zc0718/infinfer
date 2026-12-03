@@ -262,3 +262,33 @@ TEST(KernelParityCopy, ScalarInt8CopiesBytesNotWords) {
     EXPECT_EQ(42, got[6]);
     EXPECT_EQ(42, got[7]);
 }
+
+TEST(KernelParityMax, ScalarInt8KeepsTheOrdering) {
+    ASSERT_EQ(INFR_OK, infr_kernel_register_scalar());
+    const infr_kernel_desc* row = infr_kernel_find("max", INFR_DTYPE_I8, INFR_QUANT_NONE,
+                                                  INFR_TIER_SCALAR);
+    ASSERT_NE(nullptr, row) << "max/int8/none/scalar is not registered";
+
+    // The point of this cell for pooling: the byte ordering must be the real-value ordering, and a
+    // window's padding must therefore be INT8_MIN. `-128` in the data and a `0` pad would give
+    // 0 -- a real value -- instead of the -128 that is actually there.
+    // 这一格对池化的意义：字节序必须就是实值序，所以窗口填充必须是 INT8_MIN。数据里的 `-128` 配上
+    // 一个 `0` 填充会得到 0（一个真实取值），而不是真正存在的 -128。
+    const std::int8_t values[5] = {-128, 7, -3, 127, 0};
+    std::int8_t got = 0;
+    const void* inputs[1] = {values};
+    void* outputs[1] = {&got};
+    ASSERT_EQ(INFR_OK, row->fn(inputs, outputs, 5, nullptr));
+    EXPECT_EQ(127, got);
+
+    const std::int8_t negatives[3] = {-128, -100, -7};
+    got = 0;
+    /* `inputs` still pointed at the five-element buffer, so the first version of this case read
+     * {-128, 7, -3} and expected -7 -- the fixture was wrong, not the kernel. Repointed here.
+     *
+     * `inputs` 还指着那五个元素的缓冲，于是本条用例第一版读到的是 {-128, 7, -3} 却期待 -7——错的是
+     * 夹具，不是内核。这里重新指向。 */
+    const void* negative_inputs[1] = {negatives};
+    ASSERT_EQ(INFR_OK, row->fn(negative_inputs, outputs, 3, nullptr));
+    EXPECT_EQ(-7, got) << "the max of the negatives is -7, not the first element";
+}

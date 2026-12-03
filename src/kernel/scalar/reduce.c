@@ -78,3 +78,36 @@ infr_status infr_scalar_max_f32(const void *const *inputs, void *const *outputs,
     ((float *)outputs[0])[0] = best;
     return INFR_OK;
 }
+
+/**
+ * @brief [en] Scalar int8 max over `element_count` bytes; writes one byte.
+ * @brief [zh] 对 `element_count` 个字节取最大值；写出一个字节。
+ * @note [en] `>` and not `>=`, for the same reason as the fp32 body: the first occurrence of the
+ *            maximum wins, so equal maxima cannot make the result depend on scan order.
+ * @note [zh] 用 `>` 不用 `>=`，理由与 fp32 体相同：最大值的**第一次出现**获胜，于是相等的最大值
+ *            不会让结果依赖扫描顺序。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_max_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                               const infr_quant *quant) {
+    const int8_t *in;
+    int8_t best;
+    uint32_t i;
+
+    (void)quant; /* Order-preserving: the byte comparison is the real-value comparison. */
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (element_count == 0U) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    in = (const int8_t *)inputs[0];
+    best = in[0];
+    for (i = 1U; i < element_count; ++i) {
+        if (in[i] > best) {
+            best = in[i];
+        }
+    }
+    ((int8_t *)outputs[0])[0] = best;
+    return INFR_OK;
+}
