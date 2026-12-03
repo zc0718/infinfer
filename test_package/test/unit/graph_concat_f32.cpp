@@ -313,3 +313,71 @@ TEST(GraphConcatF32, CostsOneCallPerOuterPositionNotPerElement) {
 }
 
 } // namespace
+
+namespace {
+
+// The same descriptor, one byte per element. Written here rather than parameterising the fp32
+// helper, because an int8 tensor's scale/zero point *do* matter to every arithmetic operator and
+// pretending otherwise with a defaulted argument is how a test ends up not testing the record.
+// 同一个描述符，每元素一字节。在这里单独写而不是把 fp32 辅助函数参数化：对每个算术算子来说
+// int8 张量的 scale/零点**确实**有意义，用默认参数假装它不重要，正是用例最后没测到那份记录的
+// 原因。
+infr_tensor make_tensor_i8(std::int8_t* data, uint32_t n, uint32_t h, uint32_t w, uint32_t c) {
+    infr_tensor t{};
+    t.data = data;
+    t.dtype = INFR_DTYPE_I8;
+    t.quant.kind = INFR_QUANT_NONE;
+    t.shape.rank = 4U;
+    t.shape.dims[0] = n;
+    t.shape.dims[1] = h;
+    t.shape.dims[2] = w;
+    t.shape.dims[3] = c;
+    return t;
+}
+
+} // namespace
+
+TEST(GraphConcatI8, BytesLandAtTheSameOffsetsAsFloatsWould) {
+    // Same layout as the fp32 case above -- 1x2x2 spatial, 3 channels then 2 -- but the payload is
+    // bytes. Every value is distinct and outside the "looks like uninitialised memory" range, so a
+    // misplaced run or a word-sized copy shows up as a specific wrong pair of numbers.
+    // 布局与上面的 fp32 用例相同（1x2x2 空间、先 3 通道再 2 通道），但载荷是字节。每个值都不同、
+    // 且不在"像未初始化内存"的取值区间，所以写错段或按字拷贝会变成一对具体的错数。
+    std::int8_t a[2 * 2 * 3];
+    std::int8_t b[2 * 2 * 2];
+    for (uint32_t p = 0; p < 4U; ++p) {
+        for (uint32_t c = 0; c < 3U; ++c) {
+            a[(p * 3U) + c] = static_cast<std::int8_t>(10 + static_cast<int>(p * 3U + c));
+        }
+        for (uint32_t c = 0; c < 2U; ++c) {
+            b[(p * 2U) + c] = static_cast<std::int8_t>(100 - static_cast<int>(p * 2U + c));
+        }
+    }
+    infr_tensor in_a = make_tensor_i8(a, 1, 2, 2, 3);
+    infr_tensor in_b = make_tensor_i8(b, 1, 2, 2, 2);
+
+    infr_concat_params params{};
+    params.axis = 3U;
+    params.input_count = 2U;
+
+    std::int8_t out[2 * 2 * 5];
+    for (std::int8_t& v : out) {
+        v = -128;
+    }
+    infr_tensor output = make_tensor_i8(out, 1, 2, 2, 5);
+
+    alignas(8) uint8_t workspace_bytes[64] = {};
+    infr_workspace ws{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&ws, workspace_bytes, sizeof(workspace_bytes)));
+    const infr_tensor* inputs[2] = {&in_a, &in_b};
+    ASSERT_EQ(INFR_OK, infr_concat_f32(inputs, &params, &output, &ws));
+
+    for (uint32_t p = 0; p < 4U; ++p) {
+        for (uint32_t c = 0; c < 3U; ++c) {
+            EXPECT_EQ(a[(p * 3U) + c], out[(p * 5U) + c]) << "pixel " << p << " channel " << c;
+        }
+        for (uint32_t c = 0; c < 2U; ++c) {
+            EXPECT_EQ(b[(p * 2U) + c], out[(p * 5U) + 3U + c]) << "pixel " << p << " channel " << c;
+        }
+    }
+}

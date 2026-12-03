@@ -100,7 +100,20 @@ infr_status build_concat_plan(const infr_tensor* const* inputs, const infr_conca
         if (in == nullptr || in->data == nullptr) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
-        if (!infr_detail::is_f32(in)) {
+        /* Two dtypes, and both are declared in the matrix: a concat moves runs, so int8 joins as
+         * soon as `copy` has a one-byte width. Any other dtype is still refused by name rather
+         * than silently reinterpreted.
+         *
+         * 两种 dtype，且都在矩阵里声明过：拼接搬的是段，所以 `copy` 有了一字节宽度之后 int8 就
+         * 可以加入。其它 dtype 依旧按名拒绝，而不是悄悄重新解释。 */
+        if (!infr_detail::is_f32(in) && in->dtype != INFR_DTYPE_I8) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        if (in->dtype != inputs[0]->dtype) {
+            /* Mixed dtypes would need a conversion per run, which is a different operator; refuse
+             * instead of copying bytes that mean different things.
+             *
+             * 混 dtype 需要每段一次转换，那是另一个算子；这里拒绝，而不是搬含义不同的字节。 */
             return INFR_ERR_UNSUPPORTED;
         }
         if (in->shape.rank != rank) {
@@ -196,15 +209,23 @@ infr_status infr_concat_f32(const infr_tensor* const* inputs, const infr_concat_
     if (status != INFR_OK) {
         return status;
     }
-    const infr_kernel_desc* copy = infr_kernel_find_best("copy", INFR_DTYPE_F32, INFR_QUANT_NONE);
+    /* The element width comes from the output tensor, and the copy kernel is looked up for **that**
+     * dtype instead of a hard-coded `F32`. The run arithmetic below is in elements either way, and
+     * the kernel reads its count in elements; one byte per element is the kernel's business.
+     *
+     * 元素宽度取自输出张量，`copy` 按**那个** dtype 去查，而不是写死 `F32`。下面的段算术两种
+     * dtype 都按元素算，内核也按元素收计数；每元素一字节是内核自己的事。 */
+    const infr_dtype element_dtype = output->dtype;
+    const infr_kernel_desc* copy = infr_kernel_find_best("copy", element_dtype, INFR_QUANT_NONE);
     if (copy == nullptr) {
         return INFR_ERR_NOT_IMPLEMENTED;
     }
 
-    auto* dst = static_cast<float*>(output->data);
+    auto* dst = static_cast<unsigned char*>(output->data);
+    const size_t element_bytes = element_dtype == INFR_DTYPE_I8 ? 1U : sizeof(float);
     uint32_t axis_offset = 0U;
     for (uint32_t i = 0U; i < params->input_count; ++i) {
-        const auto* src = static_cast<const float*>(inputs[i]->data);
+        const auto* src = static_cast<const unsigned char*>(inputs[i]->data);
         const uint32_t width = inputs[i]->shape.dims[params->axis];
         const size_t run = static_cast<size_t>(plan.inner) * width;
         if (run > std::numeric_limits<uint32_t>::max()) {
@@ -216,8 +237,15 @@ infr_status infr_concat_f32(const infr_tensor* const* inputs, const infr_concat_
             return INFR_ERR_UNSUPPORTED;
         }
         for (uint32_t o = 0U; o < plan.outer; ++o) {
-            const void* in1[1] = {src + (static_cast<size_t>(o) * run)};
-            void* out1[1] = {dst + ((static_cast<size_t>(o) * plan.total_axis) + axis_offset) * plan.inner};
+            /* Byte offsets: `run` and the destination window are element counts, so both are
+             * multiplied by the element width. The first version of this change forgot the factor
+             * and the fp32 case silently copied a quarter of each run.
+             *
+             * 字节偏移：`run` 与目标窗口都是元素计数，所以两者都乘元素宽度。本改动的第一版漏了这
+             * 个因子，fp32 情形于是每段只拷了四分之一——而它不会报错。 */
+            const void* in1[1] = {src + ((static_cast<size_t>(o) * run) * element_bytes)};
+            void* out1[1] = {dst +
+                             (((static_cast<size_t>(o) * plan.total_axis) + axis_offset) * plan.inner) * element_bytes};
             status = copy->fn(in1, out1, static_cast<uint32_t>(run), nullptr);
             if (status != INFR_OK) {
                 return status;
