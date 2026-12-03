@@ -43,6 +43,7 @@ message because the number below is real and the run is not: 27,192 B fp32 -> **
 """
 import argparse
 import hashlib
+import math
 import json
 import pathlib
 import sys
@@ -59,6 +60,33 @@ SOFTMAX_OUT_SCALE = 1.0 / 256.0
 MATRIX = ROOT / "src" / "kernel" / "matrix.yml"
 
 
+def act_bound(name, magnitude):
+    """The largest magnitude a fused activation can produce from inputs bounded by `magnitude`.
+
+    A slot that carries an activation holds **post-activation** values, so calibrating it on the
+    pre-activation peak over-provisions the step and throws away resolution exactly where a
+    detector needs it -- the class head's step was 2.09/127 because the logits reach 2.09, while the
+    probabilities it actually stores live in [0, 1]. The bound is exact for the activations below,
+    which is why this is a function and not a fudge factor.
+
+    携带激活的槽装的是**激活后**的值，用激活前的峰值标定会把步长放得过宽，恰好在检测器需要分辨率的地方
+    丢掉分辨率：分类头的步长是 2.09/127，因为逻辑值到 2.09，而它实际存放的概率住在 [0, 1]。下面这些
+    激活的界是**精确**的，所以这是个函数而不是一个拍出来的系数。
+    """
+    if name in ("none", "relu", "relu6"):
+        return magnitude
+    if name == "sigmoid":
+        return max(1.0 / (1.0 + math.exp(-magnitude)), 1.0 - 1.0 / (1.0 + math.exp(-magnitude)))
+    if name == "silu":
+        # `x * sigmoid(x)` is unimodal-negative: its minimum is at x = -1.278 and is -0.278, and it
+        # grows without bound. On [-p, p] the extremes are therefore -min(0.278, |silu(-p)|) and
+        # silu(p).
+        negative = min(0.278, abs((-magnitude) / (1.0 + math.exp(magnitude))))
+        positive = magnitude / (1.0 + math.exp(-magnitude))
+        return max(negative, positive)
+    raise SystemExit(f"no bound is known for the activation {name!r}; refusing to guess one")
+
+
 def activation_name(code):
     """The blob's name for an activation code, or a failure if the table has none.
 
@@ -71,23 +99,21 @@ def activation_name(code):
     raise SystemExit(f"activation code {code} has no name in blobfmt.ACT")
 
 
-def int8_kernel_cells(path=MATRIX):
-    """Kernel names that declare an `int8/tensor` cell, read from the matrix.
+def int8_activations(path=MATRIX):
+    """Fused activations the library can apply to an int8 tensor, read from the matrix.
 
-    `matrix.yml` is the only place that says what the library can do, so the emitter asks it rather
-    than keeping a second list that can drift.
+    A fused activation is a node attribute, not an operator, so it has no kernel row; the matrix
+    states the int8-capable ones in its own `activation_i8` list. The emitter asks it rather than
+    keeping a second list that can drift, and a name here with no body in the library turns into a
+    failing test rather than a wrong number (`infr_activation_i8` answers at run time).
 
-    `matrix.yml` 是「库能做什么」的唯一事实源，所以发射器问它，而不是维护第二份会漂移的清单。
+    融合激活是节点属性而不是算子，所以它没有内核行；矩阵用它自己的 `activation_i8` 清单声明哪些能在
+    int8 上跑。发射器问它而不是维护会漂移的第二份清单；清单里有、库里没有的名字会变成失败的测试。
     """
     import yaml
 
     document = yaml.safe_load(pathlib.Path(path).read_text(encoding="utf-8"))
-    cells = set()
-    for name, row in (document.get("kernels") or {}).items():
-        for dtype, quant in row.get("dtype_quant") or []:
-            if dtype == "int8" and quant == "tensor":
-                cells.add(name)
-    return cells
+    return set(document.get("activation_i8") or [])
 SOFTMAX_OUT_ZERO_POINT = -128
 
 
@@ -254,6 +280,18 @@ def build(out_dir: pathlib.Path, sample_count: int):
     if uncalibrated:
         raise SystemExit("no measured peak for produced slot(s): " + ", ".join(uncalibrated))
 
+    # Which activation each produced slot carries, so its step can be calibrated on the range the
+    # slot really holds rather than on the range its producer emitted.
+    #
+    # 每个产出槽携带哪个激活，好让它的步长按它**真正存放**的范围标定，而不是按它的生产者吐出的范围。
+    slot_act = {}
+    for op, act, refs, outs, _p in nodes:
+        if act == 0 or not outs:
+            continue
+        for out in outs:
+            if out != 4294967295:
+                slot_act[out] = activation_name(act)
+
     final_scale = {}
     for index, slot in enumerate(slots):
         if slot["byte_len"] != 0:
@@ -262,6 +300,25 @@ def build(out_dir: pathlib.Path, sample_count: int):
             final_scale[index] = SOFTMAX_OUT_SCALE
         else:
             magnitude = peak_of(slot["name"])
+            if index in slot_act:
+                # The step has to cover the **pre-activation** value, not the post-activation one:
+                # the runtime writes `requant(acc)` into the slot and only then applies the
+                # activation in place, so a step narrowed to the post-activation range clips the
+                # value before the curve ever sees it. Measured: narrowing the class head to 1/127
+                # turned a one-step score error into a nine-step one, because a logit of 2.1
+                # saturates a slot that only spans +/-0.89.
+                #
+                # What the bound *is* good for is the other direction -- checking that the curve
+                # cannot produce anything the step does not cover.
+                #
+                # 步长必须覆盖**激活前**的值，而不是激活后的：运行时先把 `requant(acc)` 写进槽，再就地
+                # 施加激活，所以按激活后范围收窄的步长会在曲线看到它之前就把值削掉。实测：把分类头
+                # 收窄到 1/127，把一步的分数误差变成了九步，因为逻辑值 2.1 会让只跨 ±0.89 的槽饱和。
+                #
+                # 这个界真正的用处是反方向——确认曲线不可能产出步长覆盖不了的值。
+                if act_bound(slot_act[index], magnitude) > magnitude * 1.000001:
+                    raise SystemExit(f"the {slot_act[index]} activation on {slot['name']} can leave the "
+                                     "range its step covers")
             final_scale[index] = magnitude / 127.0 if magnitude > 0.0 else 1.0
     # Every operator that moves bytes unchanged -- or folds one zero point -- needs its slots to
     # share a mapping (G-339). `add`/`sub` are the arithmetic case; `concat`, `max_pool2d`, `slice`,
@@ -315,7 +372,18 @@ def build(out_dir: pathlib.Path, sample_count: int):
         if op_name(op) not in ("conv2d", "fc", "transpose_conv") or len(refs) < 3:
             continue
         in_index, w_index, b_index = refs[0], refs[1], refs[2]
-        if slots[b_index]["dtype"] != blobfmt.DTYPE_I32:
+        # The **fp32 blob stores a bias as f32 in real units**; a blob written by a different
+        # producer could carry it already accumulated as int32. Both are accepted, and the branch
+        # below re-derives int32 from real units either way. Requiring int32 here is how every bias
+        # in this graph silently took the generic int8-constant path instead: the runtime adds a
+        # bias in the **accumulator** domain, so an int8 bias is off by the whole step and the
+        # class head came out saturated at 127 (G-362).
+        #
+        # fp32 blob 把偏置存成**真实单位的 f32**；另一个生产者的 blob 可能已经是累加器域的 int32。
+        # 两种都接受，下面都按真实单位重算成 int32。这里要求 int32，正是这张图里每个偏置都静默走了
+        # 「普通 int8 常量」那条路的原因：运行时在**累加器**域加偏置，int8 偏置差了整整一个步长，
+        # 分类头于是饱和在 127（G-362）。
+        if slots[b_index]["dtype"] not in (blobfmt.DTYPE_F32, blobfmt.DTYPE_I32):
             continue
         in_scale = (SOFTMAX_OUT_SCALE if in_index in softmax_outputs
                     else activation_scale(slots[in_index]["name"]))
@@ -355,7 +423,14 @@ def build(out_dir: pathlib.Path, sample_count: int):
             continue
 
         raw = np.frombuffer(payload, dtype="<f4", count=count, offset=slot["payload"])
-        if slot["dtype"] == blobfmt.DTYPE_I32:
+        if slot["dtype"] == blobfmt.DTYPE_I32 and index not in bias_scale:
+            # An int32 constant that is not a bias (an index list, say) has no int8 form here.
+            # Saying so beats quantising it as if it were a float.
+            #
+            # 不是偏置的 int32 常量（比如下标表）在这里没有 int8 形式。说出来好过把它当浮点量化。
+            raise SystemExit(f"int32 constant {slot['name']} is not a bias this emitter knows how to "
+                             "carry")
+        if index in bias_scale:
             # A bias lives in the **accumulator** domain: one int32 per output channel, scaled by
             # the input's step times that channel's weight step. The int32 bias the fp32 blob
             # carries is in real units, so it has to be re-derived, not copied -- copying it is the
@@ -367,7 +442,9 @@ def build(out_dir: pathlib.Path, sample_count: int):
             channel_scale = bias_scale.get(index)
             if channel_scale is None:
                 raise SystemExit(f"bias slot {slot['name']} has no consuming convolution")
-            real = raw.astype(np.float64)
+            real = (raw.astype(np.float64) if slot["dtype"] == blobfmt.DTYPE_F32 else
+                    np.frombuffer(payload, dtype="<i4", count=count,
+                                  offset=slot["payload"]).astype(np.float64))
             rescaled = np.round(real / channel_scale).astype("<i4")
             new_slots.append((slot["name"], list(dims), rescaled.tobytes(), blobfmt.DTYPE_I32, None))
             continue
@@ -407,7 +484,7 @@ def build(out_dir: pathlib.Path, sample_count: int):
     # 于是 fp32 图返回概率、int8 图返回**逻辑值**：一个能跑、看起来合理、但错的产物。
     # 激活只有当 int8 这个 dtype 有对应格子（`matrix.yml` 是唯一事实源）才能照搬；`sigmoid` 没有，
     # 所以这里选择拒绝，而不是安静地写 `none`。
-    int8_cells = int8_kernel_cells()
+    int8_cells = int8_activations()
     # Collect **every** unrepresentable activation before failing: the first run of this check named
     # only the first node, and the interesting fact is the count -- nine `silu` convs and one
     # `sigmoid` head, i.e. the whole network, not one node.

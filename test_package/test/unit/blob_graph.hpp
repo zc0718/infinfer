@@ -1862,19 +1862,42 @@ inline void apply_quant(const I8Slot& slot, const std::vector<unsigned char>& by
 // 节点的激活，在 int8 域里。`RELU` 是 `max(q, 零点)` 而不是对 0 截断：int8 的零不是 0，是零点——
 // `max(q, 0)` 会把每个负的反量化值变成 `q = 0`，那是个很大的正数。其它激活按名字拒绝，而不是拿
 // 这个截断去近似。
-inline bool apply_i8_activation(std::uint8_t act, std::int8_t* data, std::size_t count, std::int32_t zero_point,
-                                std::string* err) {
+/* The activation a node carries, applied to what it just wrote.
+ *
+ * The **library** answers "is there an int8 body for this code" (`infr_activation_i8`); this reader
+ * keeps no answer of its own, because a second list is a second thing to be wrong. Until G-359 only
+ * `relu` was implemented here and the detector's `silu`/`sigmoid` nodes were emitted as `none`, so
+ * the file ran and computed a different network -- a refusal here is what makes that impossible
+ * rather than merely unlikely.
+ *
+ * The quantisation is the **output slot's own record**, which is the contract the int8 bodies state:
+ * in and out share one step, so the activation can run in place.
+ *
+ * 节点自带的激活，作用在它刚写出的结果上。库里回答「这个码有没有 int8 本体」（`infr_activation_i8`），
+ * 读取器不保留自己的答案——第二份清单就是第二个会错的东西。G-359 之前这里只实现了 `relu`，而检测器的
+ * `silu`/`sigmoid` 节点被发射成 `none`：文件能跑，算的是另一张网络。这里拒绝，才让那件事不可能，而
+ * 不只是不常见。
+ *
+ * 量化就是**输出槽自己的记录**，这正是 int8 本体声明的契约：进出共用一个步长，所以可以就地算。
+ */
+inline bool apply_i8_activation(std::uint8_t act, std::int8_t* data, std::size_t count, float scale,
+                                std::int32_t zero_point, std::string* err) {
     if (act == 0) {
         return true;
     }
-    if (act != INFR_ACT_RELU) {
-        *err = "int8 activation " + std::to_string(act) + " is not implemented by this reader";
+    const infr_act_i8_fn body = infr_activation_i8(static_cast<infr_activation>(act));
+    if (body == nullptr) {
+        *err = "int8 activation " + std::to_string(act) + " has no body in this build";
         return false;
     }
-    for (std::size_t i = 0; i < count; ++i) {
-        if (static_cast<std::int32_t>(data[i]) < zero_point) {
-            data[i] = static_cast<std::int8_t>(zero_point);
-        }
+    infr_quant quant{};
+    quant.kind = INFR_QUANT_PER_TENSOR;
+    quant.scale = scale;
+    quant.zero_point = zero_point;
+    const infr_status status = body(data, data, static_cast<std::uint32_t>(count), &quant);
+    if (status != INFR_OK) {
+        *err = std::string("activation: ") + infr_status_str(status);
+        return false;
     }
     return true;
 }
@@ -2039,10 +2062,30 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
                 *err = "a slot declares a shape the descriptor cannot hold";
                 return false;
             }
-            void* a_data = node->in_slot == input_slot_index ? static_cast<void*>(const_cast<std::int8_t*>(input))
-                                                             : static_cast<void*>(arena->data() + at[node->in_slot]);
-            auto* b_data = const_cast<std::int8_t*>(
-                reinterpret_cast<const std::int8_t*>(blob.bytes.data() + b_slot.payload));
+            /* Where a slot's bytes live is a **rule**, not a per-branch choice: the graph input is
+             * the caller's buffer, a constant lives in the blob's own image, everything else lives
+             * in the arena. The first version of this branch assumed the second operand was always
+             * a constant and read `blob.bytes + payload` -- for the detector's residual add, whose
+             * second operand is computed, that is somebody else's bytes, and every value came out
+             * saturated at 127. The fixtures that existed then all added two constants, so the
+             * branch looked right (G-362).
+             *
+             * 一个槽的字节住在哪里是一条**规则**，不是每个分支各选一次：图输入是调用方的缓冲区，常量住在
+             * blob 自己的映像里，其余住在 arena 里。这个分支的第一版假定第二个操作数永远是常量、直接读
+             * `blob.bytes + payload`——对检测器的残差 add 来说那是别人的字节，于是每个值都饱和在 127。
+             * 当时存在的 fixture 都是常量加常量，所以这个分支看起来是对的（G-362）。 */
+            const auto slot_bytes = [&](std::uint32_t slot) -> std::int8_t* {
+                if (slot == input_slot_index) {
+                    return const_cast<std::int8_t*>(input);
+                }
+                if (blob.slots[slot].byte_len != 0) {
+                    return reinterpret_cast<std::int8_t*>(const_cast<unsigned char*>(blob.bytes.data() +
+                                                                                        blob.slots[slot].payload));
+                }
+                return reinterpret_cast<std::int8_t*>(arena->data() + at[slot]);
+            };
+            void* a_data = slot_bytes(node->in_slot);
+            void* b_data = slot_bytes(node->w_slot);
             void* y_data = arena->data() + at[node->out_slot];
 
             infr_tensor a_tensor{};
@@ -2095,10 +2138,30 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
                 *err = "a slot declares a shape the descriptor cannot hold";
                 return false;
             }
-            void* a_data = node->in_slot == input_slot_index ? static_cast<void*>(const_cast<std::int8_t*>(input))
-                                                             : static_cast<void*>(arena->data() + at[node->in_slot]);
-            auto* b_data = const_cast<std::int8_t*>(
-                reinterpret_cast<const std::int8_t*>(blob.bytes.data() + b_slot.payload));
+            /* Where a slot's bytes live is a **rule**, not a per-branch choice: the graph input is
+             * the caller's buffer, a constant lives in the blob's own image, everything else lives
+             * in the arena. The first version of this branch assumed the second operand was always
+             * a constant and read `blob.bytes + payload` -- for the detector's residual add, whose
+             * second operand is computed, that is somebody else's bytes, and every value came out
+             * saturated at 127. The fixtures that existed then all added two constants, so the
+             * branch looked right (G-362).
+             *
+             * 一个槽的字节住在哪里是一条**规则**，不是每个分支各选一次：图输入是调用方的缓冲区，常量住在
+             * blob 自己的映像里，其余住在 arena 里。这个分支的第一版假定第二个操作数永远是常量、直接读
+             * `blob.bytes + payload`——对检测器的残差 add 来说那是别人的字节，于是每个值都饱和在 127。
+             * 当时存在的 fixture 都是常量加常量，所以这个分支看起来是对的（G-362）。 */
+            const auto slot_bytes = [&](std::uint32_t slot) -> std::int8_t* {
+                if (slot == input_slot_index) {
+                    return const_cast<std::int8_t*>(input);
+                }
+                if (blob.slots[slot].byte_len != 0) {
+                    return reinterpret_cast<std::int8_t*>(const_cast<unsigned char*>(blob.bytes.data() +
+                                                                                        blob.slots[slot].payload));
+                }
+                return reinterpret_cast<std::int8_t*>(arena->data() + at[slot]);
+            };
+            void* a_data = slot_bytes(node->in_slot);
+            void* b_data = slot_bytes(node->w_slot);
             void* y_data = arena->data() + at[node->out_slot];
 
             infr_tensor a_tensor{};
@@ -2477,7 +2540,8 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
                     return false;
                 }
             }
-            if (!apply_i8_activation(node->act, static_cast<std::int8_t*>(out_data), out_c, out_slot.zero_point, err)) {
+            if (!apply_i8_activation(node->act, static_cast<std::int8_t*>(out_data), out_c, out_slot.scale,
+                                     out_slot.zero_point, err)) {
                 return false;
             }
             continue;
@@ -2502,7 +2566,7 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             return false;
         }
         if (!apply_i8_activation(node->act, static_cast<std::int8_t*>(out_data), count[node->out_slot],
-                                 out_slot.zero_point, err)) {
+                                 out_slot.scale, out_slot.zero_point, err)) {
             return false;
         }
     }

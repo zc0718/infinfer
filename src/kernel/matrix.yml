@@ -535,6 +535,28 @@ kernels:
     grad_why: >-
       this reduce-max returns the value, not the index, so a subgradient has no target to
       route to; argmax routing needs the index-returning kernel, which is not declared here
+# Fused activations the library can apply to an **int8** tensor, by name.
+#
+# This is a separate list from `kernels` on purpose. A fused activation is a node *attribute*
+# (`conv2d` with `act = silu`), not an operator a graph names, so it never needed a kernel row --
+# `infr_activation_f32` is not in this file either. But an int8 activation cannot be applied
+# without the tensor's step and zero point, so "which ones exist" became a fact somebody has to
+# state: an int8 graph whose node carries an activation with no body is a runnable artefact that
+# computes a different network (gaps G-359, which is what the detector's int8 blob was).
+#
+# The emitter reads this list and refuses to write a blob asking for anything outside it; the
+# library answers the same question at run time through `infr_activation_i8`, and a name here with
+# no body there turns into a failing test rather than a wrong number.
+#
+# 本清单与 `kernels` 分开是有意的。融合激活是节点**属性**（`conv2d` 带 `act = silu`），不是图里点名的
+# 算子，所以它从来不需要内核行——`infr_activation_f32` 也不在本文件里。但 int8 激活离不开张量的步长
+# 与零点，于是「哪些存在」变成了必须有人声明的事实：节点带着一个没有本体的激活，产物能跑、算的却是
+# 另一张网络（gaps G-359，检测器的 int8 blob 正是如此）。
+#
+# 发射器读这份清单，清单之外的一律拒绝写；库在运行时通过 `infr_activation_i8` 回答同一个问题，
+# 清单里有、库里没有的名字会变成一个失败的测试，而不是一个错的数字。
+activation_i8: [none, relu, silu, sigmoid]
+
 composed:
   # A layout transform, not arithmetic: every input is a run of `copy` calls into a strided
   # window of the output. It is the first of the four layout operators G-136 measured as

@@ -185,3 +185,74 @@ TEST(ContractActivation, SigmoidIsTheLogisticCurveAndAgreesWithItsKernel) {
             << "an aliased call must agree bitwise at " << inputs[i];
     }
 }
+
+/* The int8 twin of the fp32 tables, and the one property that makes it checkable.
+ *
+ * An int8 activation cannot be compared to a closed form directly -- the answer is a byte. What it
+ * *can* be compared to is the fp32 body on the same dequantised input, with the difference bounded
+ * by **half a step**: quantise, apply, dequantise, and the only error left is the rounding of the
+ * result. That bound is derivable, so it is an assertion rather than an observation.
+ *
+ * 那张 fp32 表的 int8 孪生，以及让它可检验的那条性质。
+ *
+ * int8 激活不能直接与闭式解比较——答案是字节。它能比的是：同一份反量化输入上的 fp32 本体，差值被
+ * **半个步长**限制住。量化、作用、再反量化，剩下的唯一误差就是结果那次舍入。这个界可以推导，所以它是
+ * 断言而不是观察。
+ */
+TEST(ContractActivationI8, SigmoidAndSiluSitWithinHalfAStepOfTheirFp32Bodies) {
+    infr_quant quant{};
+    quant.kind = INFR_QUANT_PER_TENSOR;
+    quant.scale = 0.0165F; /* the detector's class-head step, so the bound is the real one */
+    quant.zero_point = 0;
+
+    const infr_act_i8_fn sigmoid = infr_activation_i8(INFR_ACT_SIGMOID);
+    const infr_act_i8_fn silu = infr_activation_i8(INFR_ACT_SILU);
+    ASSERT_NE(nullptr, sigmoid);
+    ASSERT_NE(nullptr, silu);
+    const infr_act_f32_fn sigmoid_ref = infr_activation_f32(INFR_ACT_SIGMOID);
+    const infr_act_f32_fn silu_ref = infr_activation_f32(INFR_ACT_SILU);
+    ASSERT_NE(nullptr, sigmoid_ref);
+    ASSERT_NE(nullptr, silu_ref);
+
+    std::int8_t input[256];
+    std::int8_t out[256];
+    float reference[1];
+    for (std::int32_t q = -128; q <= 127; ++q) {
+        const std::size_t index = static_cast<std::size_t>(q + 128);
+        input[index] = static_cast<std::int8_t>(q);
+        for (const auto& pair : {std::pair<infr_act_i8_fn, infr_act_f32_fn>{sigmoid, sigmoid_ref},
+                                 std::pair<infr_act_i8_fn, infr_act_f32_fn>{silu, silu_ref}}) {
+            out[index] = 0;
+            ASSERT_EQ(INFR_OK, pair.first(&input[index], &out[index], 1U, &quant));
+            const float value = static_cast<float>(q) * quant.scale;
+            pair.second(&value, reference, 1U);
+            const float dequantised = static_cast<float>(out[index]) * quant.scale;
+            EXPECT_LE(std::fabs(dequantised - reference[0]), (0.5F * quant.scale) + 1e-6F)
+                << "at q = " << q;
+        }
+    }
+}
+
+TEST(ContractActivationI8, ACodesWithoutABodyAreNullAndAMissingStepIsRefused) {
+    /* The list the emitter reads (`matrix.yml:activation_i8`) is only a claim; this is the library
+     * answering the same question. A code that is supported must have a body, and one that is not
+     * must be NULL rather than an approximation -- the detector's `silu`/`sigmoid` nodes were
+     * emitted as `none` precisely because nobody could ask this question (G-359).
+     *
+     * 发射器读的那份清单（`matrix.yml:activation_i8`）只是一个主张，这里才是库在回答同一个问题。
+     * 支持的码必须有本体，不支持的必须是 NULL 而不是近似——检测器的 `silu`/`sigmoid` 节点当初被发射成
+     * `none`，正是因为没人能问这个问题（G-359）。 */
+    EXPECT_NE(nullptr, infr_activation_i8(INFR_ACT_NONE));
+    EXPECT_NE(nullptr, infr_activation_i8(INFR_ACT_RELU));
+    EXPECT_NE(nullptr, infr_activation_i8(INFR_ACT_SILU));
+    EXPECT_NE(nullptr, infr_activation_i8(INFR_ACT_SIGMOID));
+    EXPECT_EQ(nullptr, infr_activation_i8(INFR_ACT_TANH));
+    EXPECT_EQ(nullptr, infr_activation_i8(INFR_ACT_HARD_SWISH));
+    EXPECT_EQ(nullptr, infr_activation_i8(INFR_ACT_COUNT));
+
+    std::int8_t one = 12;
+    std::int8_t out = 0;
+    const infr_act_i8_fn sigmoid = infr_activation_i8(INFR_ACT_SIGMOID);
+    ASSERT_NE(nullptr, sigmoid);
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, sigmoid(&one, &out, 1U, nullptr)) << "a curve without a step is not defined";
+}

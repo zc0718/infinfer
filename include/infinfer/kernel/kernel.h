@@ -425,6 +425,40 @@ typedef void (*infr_act_f32_fn)(const float *in, float *out, uint32_t n);
 infr_act_f32_fn infr_activation_f32(infr_activation act);
 
 /**
+ * @brief [en] Elementwise int8 activation over n elements, in the tensor's own quantisation.
+ * @brief [zh] 在张量自身的量化下，对 n 个元素做逐元素 int8 激活。
+ * @note [en] Why this takes a `quant` where the fp32 twin does not: a curve from float to float
+ *            needs no scale, but int8 to int8 does. `outputs[0]` receives
+ *            `clamp(round(f(dequant(in)) / scale) + zero_point)`, i.e. the **same** record in and
+ *            out, which is what makes the body safe to run in place. A body that wanted a
+ *            different output scale would need a second record, and that is an ABI change rather
+ *            than something to smuggle through `channel_scales`.
+ * @note [zh] 与 fp32 版不同、这里为什么要 `quant`：浮点到浮点的曲线不需要步长，int8 到 int8 需要。
+ *            `outputs[0]` 得到 `clamp(round(f(dequant(in)) / scale) + zero_point)`，即进出**同一份**
+ *            记录，这也让本体可以就地运行。想要不同输出步长的本体需要第二份记录，那是 ABI 改动，
+ *            不该借 `channel_scales` 塞进去。
+ * @note [en] A NULL `quant`, or a scale that is not positive, is `INFR_ERR_UNSUPPORTED` -- not a
+ *            silent pass-through, because an activation that ignores its step computes a different
+ *            function than the one the model asked for.
+ * @note [zh] `quant` 为 NULL 或步长非正是 `INFR_ERR_UNSUPPORTED`——不是静默透传，因为忽略步长的
+ *            激活算的是另一个函数。
+ * @since 0.1.0
+ */
+typedef infr_status (*infr_act_i8_fn)(const int8_t *in, int8_t *out, uint32_t n, const infr_quant *quant);
+
+/**
+ * @brief [en] Look up the int8 implementation of a fused activation, or NULL when there is none.
+ * @brief [zh] 查询某个融合激活的 int8 实现；没有时返回 NULL。
+ * @note [en] The loader and the blob emitter both need this question answered before they write a
+ *            file: an int8 graph whose node carries an activation with no int8 body is a runnable
+ *            artefact that computes a different network (gaps G-359).
+ * @note [zh] 加载器与 blob 发射器都必须**先**把这个问题问清楚：节点带了一个没有 int8 本体的激活，
+ *            那个产物能跑，但算的是另一张网络（gaps G-359）。
+ * @since 0.1.0
+ */
+infr_act_i8_fn infr_activation_i8(infr_activation act);
+
+/**
  * @brief [en] Validate and convert a raw activation code to the enum.
  * @brief [zh] 校验原始激活码并转换为枚举值。
  * @param code [en] Raw code from a model blob.

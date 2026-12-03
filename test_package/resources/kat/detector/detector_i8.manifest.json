@@ -1,11 +1,15 @@
 {
   "graph": "detector_i8",
   "blob_version": 3,
-  "blob_bytes": 10987,
-  "blob_sha256": "792f1af879b2f4ca",
+  "blob_bytes": 11044,
+  "blob_sha256": "0f5ec39e764666a2",
   "fp32_blob_bytes": 27192,
   "node_count": 50,
   "slot_count": 65,
   "calibration_samples": 4,
-  "scheme": "symmetric int8 (zero point 0) everywhere except softmax outputs, which carry the int8 body's own 1/256 / -128"
+  "scheme": "symmetric int8 (zero point 0) everywhere except softmax outputs, which carry the int8 body's own 1/256 / -128",
+  "answers_not_addressable": [
+    "conv2d_15"
+  ],
+  "answers_note": "v3's node record carries one input, so an `output` declaration naming two slots cannot be written; a reader falls back to the last node's outputs, which is the first name here. See G-359."
 }

@@ -827,6 +827,9 @@ TEST(GraphBlobI8, ReportsTheFirstSlotWhereInt8DivergesFromFp32) {
         float worst;
         float relative;
         float scale;
+        std::size_t worst_at;
+        float worst_fp32;
+        float worst_int8;
     };
     std::vector<row> rows;
     /* A caveat that has to be written down: the fp32 reader's arena **reuses** buffers by liveness,
@@ -882,11 +885,18 @@ TEST(GraphBlobI8, ReportsTheFirstSlotWhereInt8DivergesFromFp32) {
         }
         float worst = 0.0F;
         float magnitude = 0.0F;
+        std::size_t worst_at = 0U;
         for (std::size_t k = 0; k < elements; ++k) {
             const float dequantised = (static_cast<float>(right[k]) - static_cast<float>(b.zero_point)) * b.scale;
-            worst = std::max(worst, std::fabs(dequantised - left[k]));
+            const float here = std::fabs(dequantised - left[k]);
+            if (here > worst) {
+                worst = here;
+                worst_at = k;
+            }
             magnitude = std::max(magnitude, std::fabs(left[k]));
         }
+        const float worst_int8 =
+            (static_cast<float>(right[worst_at]) - static_cast<float>(b.zero_point)) * b.scale;
         const float relative = magnitude > 0.0F ? (worst / magnitude) : 0.0F;
         if (static_cast<std::size_t>(index) == input_slot) {
             /* The input is the one slot whose error is **derivable**: quantise and dequantise with
@@ -901,14 +911,16 @@ TEST(GraphBlobI8, ReportsTheFirstSlotWhereInt8DivergesFromFp32) {
             EXPECT_LE(worst, (0.5F * b.scale) + 1e-6F)
                 << "the input must round-trip within half a quantisation step";
         }
-        rows.push_back(row{index, a.name, magnitude, worst, relative, b.scale});
+        rows.push_back(row{index, a.name, magnitude, worst, relative, b.scale, worst_at, left[worst_at],
+                          worst_int8});
         ++reported;
     }
     std::sort(rows.begin(), rows.end(), [](const row& lhs, const row& rhs) { return lhs.relative > rhs.relative; });
     for (std::size_t i = 0; i < rows.size() && i < 12U; ++i) {
         std::cout << "[divergence] slot " << rows[i].index << " " << rows[i].name << " max|fp32| "
                   << rows[i].magnitude << " worst abs " << rows[i].worst << " relative " << rows[i].relative
-                  << " scale " << rows[i].scale << "\n";
+                  << " scale " << rows[i].scale << " at " << rows[i].worst_at << " fp32 " << rows[i].worst_fp32
+                  << " int8 " << rows[i].worst_int8 << "\n";
     }
     /* Skipped, not passed: this reports a measurement. The numbers it printed on its first run were
      * what found the input-calibration bug, and the same numbers now say the *activation scales* are

@@ -31,6 +31,7 @@
 // Conan::ImportEnd
 
 #include <math.h>
+#include <string.h>
 
 /*!
  * @ingroup group_scalar
@@ -188,6 +189,113 @@ static void act_sigmoid_f32(const float *in, float *out, uint32_t n) {
     }
 }
 
+/* The int8 twin of the table above, and the two bodies it actually fills.
+ *
+ * Why int8 needs its own bodies at all: the fp32 table maps float to float, so a curve needs
+ * nothing but the numbers. An int8 tensor carries a step and a zero point, so the same curve is
+ * `clamp(round(f((q - zp) * s) / s) + zp)` -- it cannot be expressed without them, and a body that
+ * ignored them would compute a different function while returning INFR_OK.
+ *
+ * What is deliberately **not** here: a body that changes the output scale. `softmax_row_i8` writes
+ * 1/256 with zero point -128 because it owns its own output convention; an activation that did the
+ * same would need a second `infr_quant` in the call, which is an ABI change. So the rule is: an
+ * int8 activation preserves the tensor's record, in and out.
+ *
+ * 上面那张表的 int8 孪生，以及它真正填上的两个本体。
+ *
+ * 为什么 int8 需要自己的本体：fp32 表把浮点映射到浮点，曲线只需要数值；而 int8 张量带着步长与零点，
+ * 同一条曲线是 `clamp(round(f((q - zp) * s) / s) + zp)`——没有这两个量就表达不出来，而忽略它们的本体
+ * 会算另一个函数、却返回 INFR_OK。
+ *
+ * 故意**没有**的东西：改变输出步长的本体。`softmax_row_i8` 写 1/256、零点 -128，是因为它自带输出约定；
+ * 激活若也如此就需要调用里出现第二份 `infr_quant`，那是 ABI 改动。所以规则是：int8 激活进出保持同一份
+ * 记录。
+ */
+static int i8_quant_usable(const infr_quant *quant) {
+    return quant != NULL && quant->kind == INFR_QUANT_PER_TENSOR && quant->scale > 0.0F ? 1 : 0;
+}
+
+/* `round(y / s) + zp`, held to the full int8 range. Written once because three bodies need it and
+ * three copies of a clamp is three places for the range to drift.
+ *
+ * `round(y / s) + zp`，裁到 int8 全域。写一次是因为三个本体都要它，而三份 clamp 就是三处会让范围漂移的地方。 */
+static int8_t i8_from_real(float value, const infr_quant *quant) {
+    const float scaled = roundf(value / quant->scale) + (float)quant->zero_point;
+    if (scaled <= -128.0F) {
+        return (int8_t)-128;
+    }
+    if (scaled >= 127.0F) {
+        return (int8_t)127;
+    }
+    return (int8_t)scaled;
+}
+
+static infr_status act_none_i8(const int8_t *in, int8_t *out, uint32_t n, const infr_quant *quant) {
+    (void)quant;
+    if (in != out) {
+        memmove(out, in, (size_t)n);
+    }
+    return INFR_OK;
+}
+
+static infr_status act_relu_i8(const int8_t *in, int8_t *out, uint32_t n, const infr_quant *quant) {
+    uint32_t i;
+    if (i8_quant_usable(quant) == 0) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    for (i = 0; i < n; ++i) {
+        out[i] = in[i] > quant->zero_point ? in[i] : (int8_t)quant->zero_point;
+    }
+    return INFR_OK;
+}
+
+static infr_status act_sigmoid_i8(const int8_t *in, int8_t *out, uint32_t n, const infr_quant *quant) {
+    uint32_t i;
+    if (i8_quant_usable(quant) == 0) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    for (i = 0; i < n; ++i) {
+        const float value = ((float)in[i] - (float)quant->zero_point) * quant->scale;
+        out[i] = i8_from_real(1.0F / (1.0F + expf(-value)), quant);
+    }
+    return INFR_OK;
+}
+
+static infr_status act_silu_i8(const int8_t *in, int8_t *out, uint32_t n, const infr_quant *quant) {
+    uint32_t i;
+    if (i8_quant_usable(quant) == 0) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    for (i = 0; i < n; ++i) {
+        const float value = ((float)in[i] - (float)quant->zero_point) * quant->scale;
+        out[i] = i8_from_real(value * (1.0F / (1.0F + expf(-value))), quant);
+    }
+    return INFR_OK;
+}
+
+/* Codes with no int8 body stay NULL. That is the fact the emitter asks about before it writes a
+ * file, and the reason this table is not filled with "close enough" approximations: a node whose
+ * activation has no body must be refused, not computed as if it had none.
+ *
+ * 没有 int8 本体的码保持 NULL。这正是发射器写文件之前要问的事实，也是这张表不拿「差不多」的近似去
+ * 填满的理由：激活没有本体的节点必须被拒绝，而不是当成没有激活来算。
+ */
+static const infr_act_i8_fn ACT_TABLE_I8[INFR_ACT_COUNT] = {
+    act_none_i8,    /* INFR_ACT_NONE */
+    act_relu_i8,    /* INFR_ACT_RELU */
+    NULL,           /* INFR_ACT_RELU_N1_TO_1 */
+    NULL,           /* INFR_ACT_RELU6 */
+    NULL,           /* INFR_ACT_TANH */
+    NULL,           /* INFR_ACT_SIGN_BIT */
+    NULL,           /* INFR_ACT_HARD_SWISH */
+    NULL,           /* INFR_ACT_HARD_SIGMOID */
+    act_silu_i8,    /* INFR_ACT_SILU */
+    act_sigmoid_i8, /* INFR_ACT_SIGMOID */
+};
+
+_Static_assert(sizeof(ACT_TABLE_I8) / sizeof(ACT_TABLE_I8[0]) == (size_t)INFR_ACT_COUNT,
+               "an activation code without an int8 row must fail the build, not the dispatch");
+
 static const infr_act_f32_fn ACT_TABLE[INFR_ACT_COUNT] = {
     act_none_f32,         /* INFR_ACT_NONE */
     act_relu_f32,         /* INFR_ACT_RELU */
@@ -215,6 +323,14 @@ _Static_assert(sizeof(ACT_TABLE) / sizeof(ACT_TABLE[0]) == (size_t)INFR_ACT_COUN
  * @brief [zh] 把融合激活码解析为对应的 fp32 标量体；未知码返回 NULL。
  * @since 0.1.0
  */
+infr_act_i8_fn infr_activation_i8(infr_activation act) {
+    unsigned index = (unsigned)act;
+    if (index >= (unsigned)INFR_ACT_COUNT) {
+        return NULL; /* Out-of-range codes have no body; the caller must handle NULL. */
+    }
+    return ACT_TABLE_I8[index];
+}
+
 infr_act_f32_fn infr_activation_f32(infr_activation act) {
     unsigned index = (unsigned)act;
     if (index >= (unsigned)INFR_ACT_COUNT) {
