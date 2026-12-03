@@ -10,13 +10,13 @@
     "epsilon is hard-coded on purpose: a threshold that lives in prose is a threshold nobody can",
     "compute, and the last one (25%) was wrong for exactly that reason.",
     "2026-12-03 (G-340): the TFLite baseline now exists. onnx2tf's own -oiqt mode built the model and then its validator deleted it over a concat scale mismatch (that finding became G-339); going through onnx2tf's SavedModel bridge and letting **TFLite's own converter** quantise works, and that is the 23,296 B recorded here.",
-    "\u4e2d\u6587\uff1aTFLite \u57fa\u7ebf\u5df2\u4ea7\u51fa\u3002onnx2tf \u81ea\u5df1\u7684 -oiqt \u9020\u51fa\u6a21\u578b\u540e\u6821\u9a8c\u5668\u56e0 concat scale \u4e0d\u4e00\u81f4\u628a\u5b83\u5220\u4e86\uff08\u90a3\u6761\u53d1\u73b0\u6210\u4e86 G-339\uff09\uff1b\u6539\u8d70 onnx2tf \u7684 SavedModel \u6865\u3001\u7531 **TFLite \u81ea\u5df1\u7684\u8f6c\u6362\u5668**\u505a\u91cf\u5316\u5c31\u80fd\u901a\u8fc7\uff0c\u672c\u6587\u4ef6\u7684 23,296 B \u5c31\u662f\u5b83\u3002",
+    "中文：TFLite 基线已产出。onnx2tf 自己的 -oiqt 造出模型后校验器因 concat scale 不一致把它删了（那条发现成了 G-339）；改走 onnx2tf 的 SavedModel 桥、由 **TFLite 自己的转换器**做量化就能通过，本文件的 23,296 B 就是它。",
     "2026-12-03 (G-367): the estimate is gone -- `detector_i8.blob` exists and is 11,524 B (fp32 27,192 B, i.e. 42.4%). It is still **not** a publishable claim, and the reasons are now the honest ones: the blob is written by a prep script rather than by the importer, and it has run on the host only. The estimate was 21,671 B, i.e. 88% larger than what the emitter actually produces -- the old note said the estimate was optimistic; it was pessimistic by 12 points, which is what estimates do.",
-    "\u4e2d\u6587\uff08G-367\uff09\uff1a\u4f30\u7b97\u503c\u64a4\u6389\u4e86\u2014\u2014`detector_i8.blob` \u5df2\u5b58\u5728\uff0c11,524 B\uff08fp32 27,192 B\uff0c\u5373 42.4%\uff09\u3002\u5b83\u4ecd\u7136**\u4e0d\u662f**\u53ef\u53d1\u8868\u7684\u4e3b\u5f20\uff0c\u7406\u7531\u6362\u6210\u4e86\u8bda\u5b9e\u7684\u90a3\u4e9b\uff1ablob \u7531 prep \u811a\u672c\u5199\u51fa\u800c\u4e0d\u662f\u5bfc\u5165\u5668\uff0c\u4e14\u53ea\u5728\u5bbf\u4e3b\u4e0a\u8dd1\u8fc7\u3002\u539f\u4f30\u7b97\u662f 21,671 B\uff0c\u6bd4\u53d1\u5c04\u5668\u771f\u6b63\u4ea7\u51fa\u7684**\u5927 88%**\u2014\u2014\u65e7\u6ce8\u8bf4\u4f30\u7b97\u504f\u4e50\u89c2\uff0c\u5b9e\u9645\u504f\u4fdd\u5b88 12 \u4e2a\u767e\u5206\u70b9\uff0c\u8fd9\u6b63\u662f\u4f30\u7b97\u7684\u672c\u6027\u3002",
-    "2026-12-03 (G-370): M7 \u2461's first leg. The importer now produces a quantised detector: detector_int8.tflite -> tflite_subset.translate() -> 15,736 B v3 blob (71 nodes, 112 slots), run on the host against TFLite's own answer with a one-step bound (294/1024 box bytes and 35/768 score bytes differ by exactly one). Recorded under `importer_blob`; the emitter's 11,524 B stays as `int8_blob_measured_bytes` because both are facts about different artifacts.",
-    "\u4e2d\u6587\uff08G-370\uff09\uff1aM7 \u2461 \u7684\u7b2c\u4e00\u6bb5\u3002\u5bfc\u5165\u5668\u73b0\u5728\u80fd\u4ea7\u51fa\u91cf\u5316\u68c0\u6d4b\u5668\uff1adetector_int8.tflite -> tflite_subset.translate() -> 15,736 B \u7684 v3 blob\uff0871 \u8282\u70b9\u3001112 \u69fd\uff09\uff0c\u5728\u5bbf\u4e3b\u4e0a\u5bf9\u7740 TFLite \u81ea\u5df1\u7684\u7b54\u6848\u8dd1\u901a\uff0c\u754c\u4e3a\u4e00\u6b65\uff081,024 \u4e2a\u6846\u5b57\u8282\u91cc 294 \u4e2a\u3001768 \u4e2a\u5206\u6570\u5b57\u8282\u91cc 35 \u4e2a\u6070\u597d\u5dee\u4e00\u6b65\uff09\u3002\u8bb0\u5728 `importer_blob` \u4e0b\uff1b\u53d1\u5c04\u5668\u7684 11,524 B \u4ecd\u7559\u5728 `int8_blob_measured_bytes`\uff0c\u56e0\u4e3a\u4e24\u8005\u662f\u4e24\u4e2a\u4e0d\u540c\u4ea7\u7269\u7684\u4e8b\u5b9e\u3002",
+    "中文（G-367）：估算值撤掉了——`detector_i8.blob` 已存在，11,524 B（fp32 27,192 B，即 42.4%）。它仍然**不是**可发表的主张，理由换成了诚实的那些：blob 由 prep 脚本写出而不是导入器，且只在宿主上跑过。原估算是 21,671 B，比发射器真正产出的**大 88%**——旧注说估算偏乐观，实际偏保守 12 个百分点，这正是估算的本性。",
+    "2026-12-03 (G-370): M7 ②'s first leg. The importer now produces a quantised detector: detector_int8.tflite -> tflite_subset.translate() -> 15,736 B v3 blob (71 nodes, 112 slots), run on the host against TFLite's own answer with a one-step bound (294/1024 box bytes and 35/768 score bytes differ by exactly one). Recorded under `importer_blob`; the emitter's 11,524 B stays as `int8_blob_measured_bytes` because both are facts about different artifacts.",
+    "中文（G-370）：M7 ② 的第一段。导入器现在能产出量化检测器：detector_int8.tflite -> tflite_subset.translate() -> 15,736 B 的 v3 blob（71 节点、112 槽），在宿主上对着 TFLite 自己的答案跑通，界为一步（1,024 个框字节里 294 个、768 个分数字节里 35 个恰好差一步）。记在 `importer_blob` 下；发射器的 11,524 B 仍留在 `int8_blob_measured_bytes`，因为两者是两个不同产物的事实。",
     "2026-12-03 (G-379): two of the three `why_no_claim` reasons had gone stale -- the importer produces the blob now (G-370) and it runs on a target (G-372). A record that keeps asserting a blocker that no longer exists is the same defect as a green cell nobody can recompute, only in the other direction. Rewritten to name the freeze as the only blocker and to keep the retired reasons, marked retired, so the history stays readable.",
-    "\u4e2d\u6587\uff08G-379\uff09\uff1a`why_no_claim` \u91cc\u6709\u4e24\u6761\u5df2\u7ecf\u8fc7\u671f\u2014\u2014\u5bfc\u5165\u5668\u73b0\u5728\u80fd\u4ea7\u51fa blob\uff08G-370\uff09\uff0c\u5b83\u4e5f\u4e0a\u4e86\u76ee\u6807\u677f\uff08G-372\uff09\u3002\u4e00\u6761\u7ee7\u7eed\u5ba3\u79f0\u300c\u5df2\u4e0d\u5b58\u5728\u7684\u963b\u585e\u300d\u7684\u8bb0\u5f55\uff0c\u4e0e\u4e00\u4e2a\u6ca1\u4eba\u80fd\u590d\u7b97\u7684\u7eff\u683c\u662f\u540c\u4e00\u79cd\u7f3a\u9677\u7684\u53e6\u4e00\u4e2a\u65b9\u5411\u3002\u6539\u5199\u4e3a\u300c\u552f\u4e00\u963b\u585e\u662f\u51bb\u7ed3\uff08G-318\uff09\u300d\uff0c\u5e76\u628a\u9000\u573a\u7406\u7531\u6807\u6210\u5df2\u9000\u573a\u4fdd\u7559\uff0c\u597d\u8ba9\u5386\u53f2\u4ecd\u7136\u8bfb\u5f97\u51fa\u6765\u3002"
+    "中文（G-379）：`why_no_claim` 里有两条已经过期——导入器现在能产出 blob（G-370），它也上了目标板（G-372）。一条继续宣称「已不存在的阻塞」的记录，与一个没人能复算的绿格是同一种缺陷的另一个方向。改写为「唯一阻塞是冻结（G-318）」，并把退场理由标成已退场保留，好让历史仍然读得出来。"
   ],
   "schema": 1,
   "epsilon": 0.05,
@@ -29,7 +29,7 @@
     "What blocks a published claim is the **freeze** (G-318): this tree makes no public size claim at all. Nothing below is a reason any more -- they are kept because each one was true once and a reader is entitled to know how it was retired.",
     "Retired 2026-12-03: 'the blob is written by a prep script, not by the importer'. The importer now produces one -- `detector_tflite_i8.blob`, 15,736 B from `detector_int8.tflite` (G-370), and it is the artifact `int8_blob_measured_bytes` describes.",
     "Retired 2026-12-03: 'the run is host-side only'. The imported blob runs on QEMU-M4 in the `detector_tflite` chain and reproduces TFLite's own int8 answer within one step (G-372).",
-    "Still open, and it is an **accuracy** item rather than a size one: the imported artifact's NMS overlap is 92.08% where the reference reaches 93.6% (G-373), so M7's \u2463 is not closed. The size criterion itself (\u2464) is computable and green."
+    "Still open, and it is an **accuracy** item rather than a size one: the imported artifact's NMS overlap is 92.08% where the reference reaches 93.6% (G-373), so M7's ④ is not closed. The size criterion itself (⑤) is computable and green."
   ],
   "same_model_tflite_int8_float_io_bytes": 23688,
   "tflite_baseline": {
@@ -67,14 +67,20 @@
     "agreement": {
       "reference": "TFLite's interpreter on the same quantised input",
       "boxes": {
-        "differing_of": "294/1024",
+        "differing_of": "295/1024",
         "worst_steps": 1
       },
       "scores": {
         "differing_of": "35/768",
         "worst_steps": 1
       },
-      "why_not_zero": "the logistic curve: TFLite approximates sigmoid in integer arithmetic, this library evaluates the fp32 curve and requantises"
+      "why_not_zero": "two causes, both one step and neither changes a selection: the logistic curve (TFLite approximates sigmoid in integer arithmetic, this library evaluates the fp32 curve and requantises) and the requantising elementwise operators; the int8 softmax is now the reference's own arithmetic byte for byte (G-381)",
+      "selections": {
+        "metric": "the fp32 graph's own NMS selection over 32 images, scored by one implementation",
+        "ours": "488/530 = 92.0755%",
+        "tflite_int8": "488/530 = 92.0755%",
+        "note": "parity, and it is recomputable: the host test prints all three numbers (G-380)"
+      }
     },
     "why_this_size_is_larger_than_the_emitter_blob": "different artifact, not a regression: this blob is a 63-operator TFLite graph with explicit LOGISTIC nodes, extra PADs and 5 four-way concat chains, while `emit_detector_int8_blob.py` builds a 50-node graph from the ONNX one with fused activations. Both are measured; neither is a claim."
   }

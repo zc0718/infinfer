@@ -239,8 +239,9 @@ TEST(GraphSoftmaxInt8, GathersStridedRowsForAnAxisThatIsNotTheLast) {
     ASSERT_EQ(INFR_OK, infr_kernel_init());
     const uint32_t dims[2] = {2U, 3U};
     /* Columns are {0, 5}, {10, 10} and {20, 15}; the operator normalises each column. The
-     * expected bytes come from the row kernel on the gathered column, which is the piece the
-     * operator is responsible for. */
+     * expected bytes come from `infr_softmax_i8` on the gathered column -- since G-373 that is the
+     * body the operator calls, so what this pins is the **gather**, which is the piece the operator
+     * itself is responsible for. */
     std::vector<int8_t> in = {0, 10, 20, 5, 10, 15};
     infr_tensor input = make_tensor_i8(in.data(), 2U, dims, INFR_QUANT_PER_TENSOR, 0.25F, 0);
     std::vector<int8_t> out(6U, -1);
@@ -253,14 +254,10 @@ TEST(GraphSoftmaxInt8, GathersStridedRowsForAnAxisThatIsNotTheLast) {
     ASSERT_EQ(INFR_OK, infr_workspace_init(&ws, bytes, sizeof(bytes)));
     ASSERT_EQ(INFR_OK, infr_softmax_f32(&input, &params, &output, &ws));
 
-    const infr_kernel_desc* row = infr_kernel_find("softmax_row", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
-    ASSERT_NE(nullptr, row);
     for (uint32_t column = 0U; column < 3U; ++column) {
         const int8_t gathered[2] = {in[column], in[3U + column]};
         int8_t want[2] = {0, 0};
-        const void* row_inputs[1] = {gathered};
-        void* row_output[1] = {want};
-        ASSERT_EQ(INFR_OK, row->fn(row_inputs, row_output, 2U, &input.quant));
+        ASSERT_EQ(INFR_OK, infr_softmax_i8(gathered, want, 1U, 2U, &input.quant, &output.quant));
         EXPECT_EQ(want[0], out[column]) << "column " << column << " row 0";
         EXPECT_EQ(want[1], out[3U + column]) << "column " << column << " row 1";
     }

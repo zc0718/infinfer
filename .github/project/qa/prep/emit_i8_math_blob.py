@@ -2,10 +2,10 @@
 
 The five structural operators move bytes and never look at a scale, which is why their fixtures could
 get away with pure byte arithmetic. These three cannot: `add`/`sub` fold the zero point, and `softmax`
-runs the library's 256-entry fixed-point `exp` table. So this fixture's expectation is computed here,
-in Python, from the **same two recurrence constants** the kernel uses -- the same agreement rule
-`kernel_parity_softmax_row.cpp` applies, restated in another language on purpose: if the table is
-ever "tuned", both implementations and this fixture change together or the tests fail.
+runs fixed-point arithmetic. So this fixture's expectation is computed here, in Python -- restated in
+another language on purpose, so a change to the C cannot silently move the fixture with it.
+`softmax`'s restatement is `tflite_softmax.py`, which validates itself against the 232 bytes TFLite's
+own interpreter produced before it is used.
 
 What the chain checks that the per-kernel tests cannot: that the reader hands each operator the
 quantisation record from the **right slot**. `add` and `sub` must see the zero point of the values
@@ -13,9 +13,9 @@ they produce, and `softmax` must see the input's scale and find an output slot t
 point -128 -- if the reader passed, say, the constant operand's record, every byte here would move.
 
 五个搬字节的结构算子从不看 scale，所以它们的夹具可以只用字节算术。这三个不行：`add`/`sub` 要折零点，
-`softmax` 要跑本库那张 256 项定点 `exp` 表。所以这里的期望值在 Python 里、用与内核**同样的两个递推
-常数**算出来——这正是 `kernel_parity_softmax_row.cpp` 用的那条一致性规则，只是刻意换一种语言再写一遍：
-一旦那张表被「调」过，两份实现与本夹具要么一起改、要么一起红。
+`softmax` 要跑定点算术。所以这里的期望值在 Python 里算——刻意换一种语言再写一遍，于是改动 C 不会顺手
+把夹具一起挪走。`softmax` 那份重述是 `tflite_softmax.py`，它在被使用之前会先对着 TFLite 自己解释器
+产出的 232 个字节自证。
 
 这条链能查、而逐内核测试查不了的是：读取器把**正确的槽**的量化记录交给每个算子。`add`/`sub` 必须看到
 它们产出的那些值的零点，`softmax` 必须看到输入的 scale、并且发现输出槽被标成 1/256、零点 -128——
@@ -30,6 +30,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import blobfmt  # noqa: E402
+import tflite_softmax  # noqa: E402
 
 WIDTH = 4
 SCALE = 0.25
@@ -38,14 +39,13 @@ INPUT = [3, -5, 10, 0]
 ADDEND = [-1, 6, -4, 2]
 SUBTRAHEND = [2, 0, 5, -3]
 
-# The softmax output convention the int8 body emits, and the two constants that define its tables.
-# Restated rather than imported: importing from the C source is not possible, and importing from a
-# shared Python module would make this fixture agree with itself.
+# The softmax output convention, and the reference transcription the expectation comes from.
+# `tflite_softmax.py` carries TFLite's fixed-point arithmetic and validates itself against the 232
+# oracle bytes in `test_package/test/unit/softmax_i8_oracle.h` before it can be used here.
+# 输出约定，以及期望值所来自的那份参考转写。`tflite_softmax.py` 带着 TFLite 的定点算术，并在被这里
+# 使用之前先用 `test_package/test/unit/softmax_i8_oracle.h` 的 232 个 oracle 字节自证。
 SOFTMAX_OUT_SCALE = 1.0 / 256.0
 SOFTMAX_OUT_ZERO_POINT = -128
-EXP_FRAC_STEP = 0xFF00
-EXP_UNIT_STEP = 0x5E2D
-ONE_Q31 = 1 << 31
 
 
 def saturate_int8(value):
@@ -67,45 +67,20 @@ def sub_reference(a, b, zero_point):
     return [saturate_int8(x - y + zero_point) for x, y in zip(a, b)]
 
 
-def fractions():
-    values = [ONE_Q31]
-    for _ in range(1, 256):
-        values.append((values[-1] * EXP_FRAC_STEP) >> 16)
-    return values
-
-
-def units():
-    values = [ONE_Q31]
-    for _ in range(1, 33):
-        values.append((values[-1] * EXP_UNIT_STEP) >> 16)
-    return values
-
-
 def softmax_reference(row, scale):
-    """`infr_scalar_softmax_row_i8`, restated: peak, fixed-point exp through the two tables, then
-    one rounded division per element into [-128, 127].
+    """`infr_softmax_i8`, restated: the reference implementation's fixed-point exponential,
+    Q19.12 accumulation and reciprocal.
+
+    It used to restate the library's 256-entry `exp` table. That table is no longer what the
+    operator executes -- `softmax_operator` reproduces TFLite's arithmetic -- so the expectation
+    follows the operator (G-373), and `tflite_softmax.selftest()` proves the restatement against
+    bytes TFLite itself produced.
+
+    `infr_softmax_i8` 的重述：参考实现的定点指数、Q19.12 累加与倒数。它过去复述的是本库那张
+    256 项 `exp` 表；那张表已经不是算子执行的算法——算子复现的是 TFLite 的算术（G-373），所以
+    期望值跟着算子走，而 `tflite_softmax.selftest()` 用 TFLite 自己产出的字节为这份重述作证。
     """
-    frac = fractions()
-    unit = units()
-    peak = max(row)
-    scale_q16 = int(scale * 65536.0 + 0.5)
-
-    def term(value):
-        difference = value - peak
-        t = (-difference) * scale_q16
-        k = t >> 16
-        if k >= 32:
-            return 0
-        return (frac[(t >> 8) & 0xFF] * unit[k]) >> 31
-
-    total = 0
-    for value in row:
-        total += term(value)
-    out = []
-    for value in row:
-        scaled = ((term(value) * 255) + (total // 2)) // total
-        out.append(scaled - 128)
-    return out
+    return tflite_softmax.softmax_row(row, scale)
 
 
 def reference():
@@ -167,7 +142,8 @@ def build(out_dir: pathlib.Path):
         "stages": ["add(const, zp=-2)", "sub(const, zp=-2)", "softmax(scale=0.25)"],
         "intermediates": {"after_add": joined, "after_sub": separated},
         "note": ("the three int8 operators that compute, through the reader; the softmax "
-                 "expectation is recomputed here from the kernel's own two table constants"),
+                 "expectation is recomputed here from the reference implementation's "
+                 "fixed-point arithmetic, itself validated against TFLite's own bytes"),
     }, indent=2) + "\n")
     return blob, payload(INPUT), expect, expected
 

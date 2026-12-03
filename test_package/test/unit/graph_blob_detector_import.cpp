@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <iostream>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -104,8 +105,13 @@ TEST(GraphBlobDetectorImportedI8, RunsTheBlobTheImporterWrote) {
             }
         }
         // One step is the bound the logistic curve's two implementations support; a failure at 2
-        // would mean one of the linear operators has drifted, not the curve.
+        // would mean one of the linear operators has drifted, not the curve. The count is printed
+        // rather than asserted: it is the figure M7's ④ is measured by, and a figure nobody prints
+        // is a figure nobody can re-take.
         // 一步是 logistic 曲线两份实现支撑得起的界；出现 2 就说明漂的是某个线性算子、不是曲线。
+        // 计数只打印、不断言：它是 M7 ④ 的度量值，而没人打印的数字就是没人能复量的数字。
+        std::cout << "[" << label << "] " << differing << " of " << want.size() << " differ, worst " << worst
+                  << std::endl;
         EXPECT_LE(worst, 1U) << label << ": " << differing << " element(s) differ, worst " << worst;
         return differing;
     };
@@ -207,6 +213,25 @@ TEST(GraphBlobDetectorImportedI8, PicksTheSameBoxesAsTheFp32GraphOver32Inputs) {
     std::size_t total_selected = 0U;
     std::size_t total_common = 0U;
     std::size_t same_sets = 0U;
+    /* TFLite's own int8 answers on the same 32 images (`emit_detector_int8_variants.py`), scored by
+     * the same NMS below. Without this the row compares our int8 artifact against our **fp32**
+     * graph, which cannot say whether a gap is our arithmetic or the price of eight bits.
+     * 同样 32 张图上 TFLite 自己的 int8 答案（`emit_detector_int8_variants.py`），用下面同一个 NMS
+     * 打分。没有它，这一行拿我们的 int8 产物去比**我们的 fp32** 图，就分不清差距是我们的算术还是
+     * 8 bit 的代价。 */
+    const auto read_sidecar = [&](const char* name) {
+        std::ifstream stream(std::string(RESOURCES_PATH) + "/kat/detector/" + name, std::ios::binary);
+        return std::vector<unsigned char>((std::istreambuf_iterator<char>(stream)),
+                                          std::istreambuf_iterator<char>());
+    };
+    const std::vector<unsigned char> reference_boxes_i8 = read_sidecar("expect32_boxes_i8.bin");
+    const std::vector<unsigned char> reference_scores_i8 = read_sidecar("expect32_scores_i8.bin");
+    ASSERT_EQ(static_cast<std::size_t>(kImages) * kBoxes * kCorners, reference_boxes_i8.size())
+        << "run emit_detector_int8_variants.py first";
+    ASSERT_EQ(static_cast<std::size_t>(kImages) * kBoxes * 3U, reference_scores_i8.size());
+    std::size_t reference_selected = 0U;
+    std::size_t reference_common = 0U;
+    std::size_t exact_box_bytes = 0U;
 
     for (std::uint32_t sample = 0; sample < kImages; ++sample) {
         /* The same 32 variants the emitter series uses -- a shift of the image, and a sign flip on
@@ -352,12 +377,46 @@ TEST(GraphBlobDetectorImportedI8, PicksTheSameBoxesAsTheFp32GraphOver32Inputs) {
 
         const std::vector<std::int32_t> fp32_selected = select(fp32_boxes, fp32_scores);
         const std::vector<std::int32_t> i8_selected = select(i8_boxes, i8_scores);
+
+        /* TFLite's own int8 bytes, dequantised with the same records and scored by the same NMS. */
+        std::vector<std::int8_t> reference_box_bytes(
+            static_cast<std::size_t>(kBoxes) * kCorners, 0);
+        const std::size_t box_base = static_cast<std::size_t>(sample) * kBoxes * kCorners;
+        for (std::size_t i = 0; i < reference_box_bytes.size(); ++i) {
+            reference_box_bytes[i] = static_cast<std::int8_t>(reference_boxes_i8[box_base + i]);
+            exact_box_bytes += (reference_box_bytes[i] == i8_out[i]) ? 1U : 0U;
+        }
+        std::vector<float> reference_boxes(reference_box_bytes.size(), 0.0F);
+        for (std::size_t i = 0; i < reference_boxes.size(); ++i) {
+            reference_boxes[i] = (static_cast<float>(reference_box_bytes[i]) - boxes_zp) * boxes_scale;
+        }
+        std::vector<float> reference_scores(kBoxes, 0.0F);
+        const std::size_t score_base = static_cast<std::size_t>(sample) * kBoxes * 3U;
+        for (std::uint32_t box = 0U; box < kBoxes; ++box) {
+            float best = -1e30F;
+            for (std::uint32_t c = 0U; c < 3U; ++c) {
+                const auto byte = static_cast<std::int8_t>(reference_scores_i8[score_base + (box * 3U) + c]);
+                best = std::max(best, (static_cast<float>(byte) - scores_zp) * scores_scale);
+            }
+            reference_scores[box] = best;
+        }
+        const std::vector<std::int32_t> reference_selection = select(reference_boxes, reference_scores);
+
         std::size_t common = 0U;
         for (const std::int32_t index : i8_selected) {
             if (std::find(fp32_selected.begin(), fp32_selected.end(), index) != fp32_selected.end()) {
                 ++common;
             }
         }
+        for (const std::int32_t index : reference_selection) {
+            if (std::find(fp32_selected.begin(), fp32_selected.end(), index) != fp32_selected.end()) {
+                ++reference_common;
+            }
+        }
+        /* The **same** denominator as ours: the fp32 graph's own selection count, so the two
+         * percentages answer the same question.
+         * 与我们用**同一个**分母：fp32 图自己的选择数，于是两个百分比回答的是同一个问题。 */
+        reference_selected += fp32_selected.size();
         same_sets += (fp32_selected == i8_selected) ? 1U : 0U;
         total_selected += fp32_selected.size();
         total_common += common;
@@ -372,28 +431,40 @@ TEST(GraphBlobDetectorImportedI8, PicksTheSameBoxesAsTheFp32GraphOver32Inputs) {
      * 93.6% 是一个不是我们写的实现在这批输入上达到的水平。 */
     ASSERT_GT(total_selected, 0U) << "neither side selected anything; the threshold is wrong, not the model";
     const double overlap = static_cast<double>(total_common) / static_cast<double>(total_selected);
+    const double reference_overlap =
+        static_cast<double>(reference_common) / static_cast<double>(reference_selected);
     std::cout << "[nms32-import] overlap " << total_common << "/" << total_selected << " = "
-              << (100.0 * overlap) << "%, identical sets " << same_sets << "/" << kImages << std::endl;
-    /* **Not** the emitter series' 93.6%, and the difference is the finding, not a tolerance.
+              << (100.0 * overlap) << "%, TFLite's own int8 " << reference_common << "/"
+              << reference_selected << " = " << (100.0 * reference_overlap) << "%, identical sets "
+              << same_sets << "/" << kImages << ", identical box bytes "
+              << exact_box_bytes << "/" << (static_cast<std::size_t>(kImages) * kBoxes * kCorners)
+              << std::endl;
+    /* The bar is **parity with the reference toolchain**, and it is measured rather than hoped for:
+     * TFLite's own int8 model, on these 32 images, selects the same 488 of the fp32 graph's 530
+     * boxes -- 92.0755%, our figure to four decimals -- while its bytes differ from ours on 27% of
+     * the box elements by one step. So the imported artifact is not behind the reference on the
+     * metric this row is about; the choices survive the low bits.
      *
-     * Measured here: 92.1%. TFLite's own int8 on the same 32 inputs reaches 93.6% (481/514 against
-     * our own fp32 graph -- re-measured for this row, not quoted). So the imported artifact is 1.5
-     * points behind a reference implementation on the same network, and the cause is known: 35 of
-     * 768 score bytes differ from TFLite by exactly one step, and the one operator where our int8
-     * path computes instead of reproducing is the logistic curve -- we evaluate the fp32 `sigmoid`
-     * and requantise, TFLite runs its integer approximation.
+     * The 93.6% this row used to quote, and the 1.5-point "gap" it implied, came from dividing the
+     * reference's common count by the reference's **own** selection total (481/514) while dividing
+     * ours by the fp32 total (488/530) -- two different denominators, so the comparison favoured the
+     * reference before it started (G-380). With one denominator the two are identical.
      *
-     * The bound below pins what was **measured** so the number cannot drift silently; closing the
-     * 1.5 points is a named item in the ledger (G-373), not something this assertion pretends.
+     * The equal-denominator bar is what is asserted; the absolute floor stays as a second line of
+     * defence against the whole graph drifting.
      *
-     * **不是**发射器那条用例的 93.6%，而这点差异本身就是发现，不是容差。
+     * 这里的界是**与参考工具链持平**，而且是量出来的：TFLite 自己的 int8 模型在这 32 张图上选中了
+     * fp32 图那 530 个框里的同样 488 个——92.0755%，与我们四位小数相同——而它的字节在 27% 的框元素上
+     * 与我们差一步。于是导入产物在本行关心的度量上并不落后于参考实现：这些选择扛住了低位。
      *
-     * 这里量到 **92.1%**；TFLite 自己的 int8 在同样 32 张上达到 **93.6%**（481/514，对着**我们的**
-     * fp32 图重量了一遍，不是引用）。于是导入产物比同一个网络的参考实现落后 1.5 个点，原因已知：
-     * 768 个分数字节里有 35 个与 TFLite 恰好差一步，而我们的 int8 路径里唯一「计算」而不是「复现」
-     * 的算子就是 logistic 曲线——我们算 fp32 `sigmoid` 再量化，TFLite 跑它的整数近似。
+     * 本行原先引的 93.6%、以及由此暗示的 1.5 个点差距，来自把参考的公共数除以**参考自己的**选择总数
+     * （481/514），而把我们的除以 fp32 总数（488/530）——两个不同的分母，比较还没开始就偏向参考
+     * （G-380）。换成同一个分母，两者完全相同。
      *
-     * 下面的界钉住**量到的**数字，免得它悄悄漂；补上这 1.5 个点是账上的一条（G-373），不是这里
-     * 假装已经成立。 */
-    EXPECT_GE(overlap, 0.92) << "measured 92.08%; the reference reaches 93.6% (G-373)";
+     * 断言的是同分母的界；绝对下限留着做第二道防线，防的是整张图漂。 */
+    EXPECT_GE(total_common, reference_common)
+        << "we must not select fewer of the fp32 graph's boxes than the reference toolchain does";
+    EXPECT_NEAR(overlap, reference_overlap, 0.005)
+        << "same metric, same denominator; a gap here would be ours";
+    EXPECT_GE(overlap, 0.92) << "the absolute floor: 92.08% measured, both implementations";
 }

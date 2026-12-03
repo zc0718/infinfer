@@ -136,11 +136,16 @@ infr_status infr_softmax_f32(const infr_tensor* input, const infr_softmax_params
         if (!(output_scale_256 > 0.999F) || !(output_scale_256 < 1.001F)) {
             return INFR_ERR_UNSUPPORTED;
         }
-        const infr_kernel_desc* row = infr_kernel_find_best("softmax_row", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR);
-        if (row == nullptr) {
-            return INFR_ERR_NOT_IMPLEMENTED;
-        }
-
+        /* The row body is the reference implementation's own arithmetic (`infr_softmax_i8`), not the
+         * library's table-driven int8 softmax. On the detection head's records the two agree on 210
+         * of 232 bytes and differ by one step on the other 22, and one step there is 294 of 1,024 box
+         * bytes downstream (G-373). The guards above already pin the convention this body assumes,
+         * so the table body is not kept as a fallback: it would be unreachable.
+         *
+         * 行体是**参考实现自己的算术**（`infr_softmax_i8`），不是库里的查表式 int8 softmax。在检测头
+         * 自己的记录上，两者在 232 个字节里一致 210 个、其余 22 个差一步；而在那里差一步，下游就是
+         * 1,024 个框字节里的 294 个（G-373）。上面的守卫已经把本本体假定的约定钉死，所以查表本体
+         * **不**留作回落——它不可达。 */
         const size_t mark = infr_workspace_mark(workspace);
         void* scratch_raw = nullptr;
         infr_status row_status =
@@ -160,9 +165,7 @@ infr_status infr_softmax_f32(const infr_tensor* input, const infr_softmax_params
                 for (uint32_t k = 0U; k < length; ++k) {
                     gathered[k] = bytes_in[base + (static_cast<size_t>(k) * inner)];
                 }
-                const void* row_inputs[1] = {gathered};
-                void* row_output[1] = {normalised};
-                row_status = row->fn(row_inputs, row_output, length, &input->quant);
+                row_status = infr_softmax_i8(gathered, normalised, 1U, length, &input->quant, &output->quant);
                 if (row_status != INFR_OK) {
                     (void)infr_workspace_release(workspace, mark);
                     return row_status;

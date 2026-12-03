@@ -558,6 +558,54 @@ infr_status infr_sub_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uin
                                 const infr_quant *a_quant, const infr_quant *b_quant, const infr_quant *y_quant);
 
 /**
+ * @brief [en] The int8 softmax computed the way the reference implementation computes it.
+ * @brief [zh] 按参考实现的方式计算的 int8 softmax。
+ * @note [en] The library already has an int8 softmax built on its own integer `exp`; on the
+ *            detection head's own records it agrees with the conversion toolchain on 210 of 232
+ *            bytes and is one step off on the other 22. One step is enough to matter here: the DFL
+ *            softmax feeds every box coordinate, and the 294 of 1,024 box bytes that part company
+ *            (G-373) are downstream of it. This entry point reproduces the reference's fixed-point
+ *            arithmetic instead -- Q19.12 accumulation, a reciprocal built by Newton-Raphson from
+ *            the row sum -- so the answers are the reference's answers, not near them.
+ * @note [zh] 库里的 int8 softmax 建在自己的整数 `exp` 上；在检测头自己的记录上，232 个字节里它
+ *            与转换工具链一致 210 个、另外 22 个差一步。这里一步就够要命：DFL 的 softmax 喂给每个
+ *            框坐标，而分道扬镳的那 294 / 1,024 个框字节（G-373）就在它下游。本入口改为复现参考
+ *            实现的定点算术——Q19.12 累加、由行和经 Newton-Raphson 求倒数——所以给出来的就是
+ *            参考实现的答案，而不是"接近"它。
+ * @note [en] The output convention is the reference's own precondition: `scale == 1/256` and
+ *            `zero_point == -128`. Any other convention is `INFR_ERR_UNSUPPORTED`, and so is a row
+ *            wide enough that the reference's own final shift falls outside `[0, 31]` -- a range the
+ *            reference merely asserts, and one a library has to name instead of aborting on. The
+ *            curve's sharpness (`beta`) is 1: this library's softmax has no `beta`, and the importer
+ *            refuses a `SoftmaxOptions.beta` other than 1 by name rather than silently ignoring it.
+ * @note [zh] 输出约定是参考实现自己的前提：`scale == 1/256`、`zero_point == -128`。别的约定一律
+ *            `INFR_ERR_UNSUPPORTED`；同样被拒绝的还有"太宽的行"——宽到参考自己的收尾移位落在
+ *            `[0, 31]` 之外，那是它只做断言的范围，而在库里必须具名拒绝而不是 abort。曲线陡度
+ *            (`beta`) 取 1：本库的 softmax 没有 `beta`，导入器对不等于 1 的 `SoftmaxOptions.beta`
+ *            按名拒绝，而不是默默忽略。
+ * @param in [en] Input bytes, `rows * depth` of them; must not be NULL.
+ * @param in [zh] 输入字节，共 `rows * depth` 个；不得为 NULL。
+ * @param out [en] Output bytes, same count; may alias `in`.
+ * @param out [zh] 输出字节，个数相同；可与 `in` 同区。
+ * @param rows [en] Number of distributions to normalise.
+ * @param rows [zh] 要归一化的分布的个数。
+ * @param depth [en] Classes per distribution; the axis length.
+ * @param depth [zh] 每个分布的类别数，即该轴的长度。
+ * @param in_quant [en] Input's per-tensor record; must not be NULL.
+ * @param in_quant [zh] 输入的逐张量记录；不得为 NULL。
+ * @param out_quant [en] Output's per-tensor record; must not be NULL.
+ * @param out_quant [zh] 输出的逐张量记录；不得为 NULL。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for a null buffer, a zero row or a zero depth;
+ *         INFR_ERR_UNSUPPORTED for an absent or per-channel record, a non-positive scale, or an
+ *         output convention this arithmetic cannot express.
+ * @return INFR_OK；缓冲为空、行数为 0 或类别数为 0 时返回 INFR_ERR_INVALID_ARGUMENT；记录缺失或
+ *         逐通道、步长非正、或输出约定这套算术表达不了时返回 INFR_ERR_UNSUPPORTED。
+ * @since 0.1.0
+ */
+infr_status infr_softmax_i8(const int8_t *in, int8_t *out, uint32_t rows, uint32_t depth, const infr_quant *in_quant,
+                            const infr_quant *out_quant);
+
+/**
  * @brief [en] Validate and convert a raw activation code to the enum.
  * @brief [zh] 校验原始激活码并转换为枚举值。
  * @param code [en] Raw code from a model blob.

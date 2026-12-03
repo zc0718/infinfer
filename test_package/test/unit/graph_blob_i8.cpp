@@ -312,22 +312,24 @@ TEST(GraphBlobI8, RunsAChainOfStructuralOperators) {
 }
 
 /* The three int8 operators that **compute**, through the same reader (G-345). The structural five
- * never look at a scale; these cannot: `add` and `sub` fold the zero point and `softmax` runs the
- * 256-entry fixed-point table.
+ * never look at a scale; these cannot: `add` and `sub` fold the zero point and `softmax` runs
+ * fixed-point arithmetic.
  *
- * The expectation comes from the fixture, which recomputes it in Python from the kernel's own two
- * recurrence constants -- the same agreement rule the kernel's parity test applies, restated in
- * another language so a "tuned" table cannot pass both.
+ * The expectation comes from the fixture, which recomputes it in Python -- restated in another
+ * language on purpose, so that a "tuned" C body cannot move the fixture with it. The softmax half
+ * of that restatement validates itself against 232 bytes TFLite's own interpreter produced before
+ * it can bless this fixture (G-373).
  *
  * What only a chain can check: the reader hands each operator the record from the **right** slot.
  * `add`/`sub` must see the zero point of the values they produce; `softmax` must see the input's
  * scale and find an output slot tagged 1/256 with zero point -128.
  *
  * 三个**会计算**的 int8 算子走同一个读取器（G-345）。五个结构算子从不看 scale，这三个不行：`add`/`sub`
- * 要折零点，`softmax` 要跑那张 256 项定点表。
+ * 要折零点，`softmax` 要跑定点算术。
  *
- * 期望值由夹具算——它在 Python 里用与内核**同样的两个递推常数**重算，这正是内核 parity 测试用的那条
- * 一致性规则，换一种语言再写一遍，于是被「调」过的表过不了两边。
+ * 期望值由夹具算——刻意换一种语言在 Python 里重写，于是被"调"过的 C 本体挪不动它。那份重述里
+ * softmax 的那一半，在被用来给本夹具背书之前，会先对着 TFLite 自己解释器产出的 232 个字节自证
+ * （G-373）。
  */
 TEST(GraphBlobI8, RunsTheOperatorsThatCompute) {
     const std::string dir = std::string(RESOURCES_PATH) + "/kat/i8_math";

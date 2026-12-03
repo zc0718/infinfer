@@ -32,5 +32,5 @@
       5
     ]
   },
-  "note": "the three int8 operators that compute, through the reader; the softmax expectation is recomputed here from the kernel's own two table constants"
+  "note": "the three int8 operators that compute, through the reader; the softmax expectation is recomputed here from the reference implementation's fixed-point arithmetic, itself validated against TFLite's own bytes"
 }
