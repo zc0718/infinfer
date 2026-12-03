@@ -251,3 +251,51 @@ TEST(GraphBlobI8, RunsAStructuralOperatorThroughTheSameReader) {
     EXPECT_NE(static_cast<int>(got[1]), static_cast<int>(static_cast<std::int8_t>(input[1])));
     EXPECT_EQ(0U, infr_workspace_used(&workspace));
 }
+
+/* Three structural operators in one graph (G-344). `i8_concat` proves one branch; this proves the
+ * chain, which is the shape the detector has and the only shape that checks the intermediate slots
+ * stay int8 from node to node.
+ *
+ * The surviving byte is the **constant** channel's maximum -- 42, not 7 -- so a concat that lost or
+ * swapped its second operand cannot pass, and the slice is what selects that channel.
+ *
+ * 三个结构算子串成一张图（G-344）。`i8_concat` 证明一个分支；这里证明**链**——那既是检测器真实的
+ * 形状，也是唯一能检查“中间槽从节点到节点都保持 int8”的形状。
+ *
+ * 活下来的字节是**常量**那一路通道的最大值——42 而不是 7——于是丢掉或对调了 concat 第二路输入的
+ * 读取器过不了；而选定这条通道的正是 slice。
+ */
+TEST(GraphBlobI8, RunsAChainOfStructuralOperators) {
+    const std::string dir = std::string(RESOURCES_PATH) + "/kat/i8_struct";
+    const auto blob = read_bytes(dir + "/model.blob");
+    const auto input = read_bytes(dir + "/input.i8");
+    const auto expected = read_bytes(dir + "/expect.i8");
+    ASSERT_FALSE(blob.empty());
+    ASSERT_FALSE(input.empty());
+    ASSERT_EQ(6U, expected.size());
+
+    std::vector<std::int8_t> got(expected.size(), 0);
+    /* Five runtime slots, one buffer each and no reuse -- the reader is deliberately naive about
+     * liveness, so the arena has to hold all of them. */
+    std::vector<unsigned char> arena(256U, 0);
+    alignas(8) std::uint8_t workspace_bytes[kWorkspaceBytes] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+
+    std::string err;
+    ASSERT_TRUE(infrb::run_i8(blob, reinterpret_cast<const std::int8_t*>(input.data()), input.size(),
+                              got.data(), got.size(), &arena, &workspace, &err))
+        << err;
+
+    /* The chain is `concat -> resize(nearest x2) -> max_pool2d(2/2) -> slice(channel 1) ->
+     * transpose(H<->W)`. Nearest x2 followed by a 2x2/2 pool recovers the joined map exactly, so
+     * the surviving bytes are the constant channel's, transposed: the input's maximum (7) must not
+     * appear, and the constant's (42) must. */
+    const std::int8_t want[6] = {-100, -7, 3, 11, 42, -9};
+    for (std::size_t i = 0; i < 6U; ++i) {
+        EXPECT_EQ(static_cast<int>(want[i]), static_cast<int>(got[i])) << "element " << i;
+    }
+    EXPECT_EQ(42, static_cast<int>(got[4])) << "the constant channel's maximum must survive";
+    EXPECT_NE(7, static_cast<int>(got[0])) << "the input's maximum must not survive the chain";
+    EXPECT_EQ(0U, infr_workspace_used(&workspace));
+}

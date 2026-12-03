@@ -1,0 +1,26 @@
+{
+  "graph": "i8_struct",
+  "blob_version": 3,
+  "blob_bytes": 666,
+  "blob_sha256": "bba0f1bcecbab96a",
+  "node_count": 6,
+  "slot_count": 7,
+  "input_dims": [
+    1,
+    2,
+    3,
+    1
+  ],
+  "output_dims": [
+    1,
+    3,
+    3,
+    1
+  ],
+  "stages": [
+    "concat(axis=3, const)",
+    "max_pool2d(2/2/0)",
+    "slice(axis=3, 1..2)"
+  ],
+  "note": "three structural operators in one graph; the pool reduces the channel that came from the constant operand, so a concat that lost or swapped its second input cannot produce the expectation"
+}

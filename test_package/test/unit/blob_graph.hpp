@@ -1782,8 +1782,10 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             continue;
         }
         if (node.op != kOpConv2d && node.op != kOpFc && node.op != kOpTransposeConv &&
-            node.op != kOpConcat) {
-            *err = "this reader runs input -> conv2d/fc/transpose_conv/concat nodes only; node " +
+            node.op != kOpConcat && node.op != kOpMaxPool2d && node.op != kOpSlice &&
+            node.op != kOpTranspose && node.op != kOpResize) {
+            *err = "this reader runs conv2d/fc/transpose_conv plus the byte-moving structural "
+                   "operators (concat, max_pool2d, slice); node " +
                    std::to_string(i) + " has op " + std::to_string(node.op);
             return false;
         }
@@ -1882,6 +1884,104 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             if (status != INFR_OK) {
                 *err = "infr_concat_f32: " + std::string(infr_status_str(status));
                 return false;
+            }
+            continue;
+        }
+
+        if (node->op == kOpMaxPool2d || node->op == kOpSlice || node->op == kOpTranspose ||
+            node->op == kOpResize) {
+            /* Both are single-input byte moves: the operators themselves are dtype-driven since
+             * G-336/G-332, so the reader's whole job is to hand them int8 tensors carrying the
+             * slots' own quantisation records. `max_pool2d` and `slice` share a branch because
+             * nothing about the binding differs -- only the parameter record does.
+             *
+             * 两者都是单输入字节搬移：算子自 G-336/G-332 起就按 dtype 分派，所以读取器要做的只是
+             * 把带槽自己的量化记录的 int8 张量交给它们。`max_pool2d` 与 `slice` 共用一支，因为
+             * 绑定部分毫无差别——不同的只有参数记录。 */
+            const I8Slot& x_slot = blob.slots[node->in_slot];
+            const I8Slot& y_slot = blob.slots[node->out_slot];
+            infr_shape x_shape{};
+            infr_shape y_shape{};
+            if (infr_shape_init(&x_shape, static_cast<std::uint8_t>(x_slot.rank), x_slot.dims) != INFR_OK ||
+                infr_shape_init(&y_shape, static_cast<std::uint8_t>(y_slot.rank), y_slot.dims) != INFR_OK) {
+                *err = "a slot declares a shape the descriptor cannot hold";
+                return false;
+            }
+            void* x_data = node->in_slot == input_slot_index ? static_cast<void*>(const_cast<std::int8_t*>(input))
+                                                             : static_cast<void*>(arena->data() + at[node->in_slot]);
+            void* y_data = arena->data() + at[node->out_slot];
+
+            infr_tensor x_tensor{};
+            infr_tensor y_tensor{};
+            if (infr_tensor_init(&x_tensor, x_data, INFR_DTYPE_I8, &x_shape) != INFR_OK ||
+                infr_tensor_init(&y_tensor, y_data, INFR_DTYPE_I8, &y_shape) != INFR_OK) {
+                *err = "infr_tensor_init rejected a slot";
+                return false;
+            }
+            std::vector<float> x_scales;
+            apply_quant(x_slot, blob.bytes, &x_scales, &x_tensor.quant);
+            apply_quant(y_slot, blob.bytes, nullptr, &y_tensor.quant);
+
+            infr_status status = INFR_OK;
+            if (node->op == kOpMaxPool2d) {
+                infr_pool_params params{};
+                params.kernel_h = node->p[0];
+                params.kernel_w = node->p[0];
+                params.stride_h = node->p[1];
+                params.stride_w = node->p[1];
+                params.pad_h = node->p[2];
+                params.pad_w = node->p[2];
+                params.channels = x_shape.dims[3];
+                status = infr_max_pool2d_f32(&x_tensor, &params, &y_tensor, workspace);
+                if (status != INFR_OK) {
+                    *err = "infr_max_pool2d_f32: " + std::string(infr_status_str(status));
+                    return false;
+                }
+            } else if (node->op == kOpSlice) {
+                infr_slice_params params{};
+                params.axis_count = 1U;
+                params.axis[0] = node->p[0];
+                params.start[0] = static_cast<std::int64_t>(node->p[1]);
+                params.end[0] = node->p[2] == kSliceToEnd ? std::numeric_limits<std::int64_t>::max()
+                                                          : static_cast<std::int64_t>(node->p[2]);
+                params.step[0] = node->p[3] == 0U ? 1 : static_cast<std::int64_t>(node->p[3]);
+                status = infr_slice_f32(&x_tensor, &params, &y_tensor, workspace);
+                if (status != INFR_OK) {
+                    *err = "infr_slice_f32: " + std::string(infr_status_str(status));
+                    return false;
+                }
+            } else if (node->op == kOpTranspose) {
+                infr_transpose_params params{};
+                params.rank = node->p[0];
+                if (params.rank > 4U) {
+                    *err = "transpose rank above four is not in the node vocabulary";
+                    return false;
+                }
+                for (std::uint32_t axis = 0U; axis < params.rank; ++axis) {
+                    params.perm[axis] = perm_of(node->p[1], axis);
+                }
+                status = infr_transpose_f32(&x_tensor, &params, &y_tensor, workspace);
+                if (status != INFR_OK) {
+                    *err = "infr_transpose_f32: " + std::string(infr_status_str(status));
+                    return false;
+                }
+            } else {
+                if (node->p[0] != 0U) {
+                    *err = "resize mode " + std::to_string(node->p[0]) +
+                           " is not in the node vocabulary (nearest only)";
+                    return false;
+                }
+                infr_resize_params params{};
+                params.rank = x_shape.rank;
+                for (std::uint32_t axis = 0U; axis < params.rank; ++axis) {
+                    params.out_dims[axis] = static_cast<std::int64_t>(dim_of(node->p[1], axis));
+                }
+                params.mode = INFR_RESIZE_NEAREST;
+                status = infr_resize_f32(&x_tensor, &params, &y_tensor);
+                if (status != INFR_OK) {
+                    *err = "infr_resize_f32: " + std::string(infr_status_str(status));
+                    return false;
+                }
             }
             continue;
         }
