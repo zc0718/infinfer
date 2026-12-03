@@ -140,22 +140,64 @@ double worst_nhwc_gap(const std::vector<float>& want, std::size_t channels, std:
     return worst;
 }
 
+/* One run of the fixture, with everything still alive: the blob owns its bytes, the arena owns the
+ * runtime slots, and the two declared outputs are indices into `blob.slots`. Two tests need this and
+ * a second copy of the setup would be a second place to forget `fill_nhwc` in.
+ *
+ * 夹具的一次运行，且一切仍活着：blob 持有自己的字节、arena 持有运行期槽、两个声明输出是
+ * `blob.slots` 的下标。两条用例都需要它，而把这段设置抄第二遍就等于多一个忘记 `fill_nhwc` 的地方。
+ */
+struct detector_run {
+    infrb::Blob blob;
+    std::vector<float> arena;
+    std::vector<std::uint32_t> outputs;
+    std::size_t workspace_left = 0U;
+};
+
+bool run_detector(detector_run* out, std::string* err) {
+    const std::vector<std::uint8_t> blob_bytes = read_bytes(fixture_dir() + "/detector.blob");
+    const std::vector<float> image = read_floats(fixture_dir() + "/image.f32");
+    if (blob_bytes.empty() || image.size() != 3U * 32U * 32U) {
+        *err = "the fixture is missing; run .github/project/qa/prep/emit_detector_case.py";
+        return false;
+    }
+    if (!infrb::parse(blob_bytes, &out->blob, err)) {
+        return false;
+    }
+    const std::vector<std::uint32_t> inputs = infrb::graph_inputs(out->blob);
+    if (inputs.size() != 1U) {
+        *err = "the detector takes exactly one caller buffer";
+        return false;
+    }
+    out->arena.assign(out->blob.arena_floats + 8U, 0.0F);
+    alignas(8) std::uint8_t workspace_bytes[8192] = {};
+    infr_workspace workspace{};
+    if (infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)) != INFR_OK) {
+        *err = "infr_workspace_init failed";
+        return false;
+    }
+    fill_nhwc(infrb::detail::slot_data(out->blob, out->arena.data(), inputs[0]), image, 3U, 32U,
+              32U);
+    if (!infrb::run(out->blob, out->arena.data(), out->arena.size(), &workspace, err)) {
+        return false;
+    }
+    out->outputs = infrb::output_slots(out->blob);
+    out->workspace_left = infr_workspace_used(&workspace);
+    return true;
+}
+
 } // namespace
 
 TEST(GraphBlobDetector, TheWholeDetectorRunsAndDeclaresBothOfItsAnswers) {
-    const std::vector<std::uint8_t> blob_bytes = read_bytes(fixture_dir() + "/detector.blob");
-    const std::vector<float> image = read_floats(fixture_dir() + "/image.f32");
     const std::vector<float> want_boxes = read_floats(fixture_dir() + "/boxes.f32");
     const std::vector<float> want_scores = read_floats(fixture_dir() + "/scores.f32");
-    ASSERT_FALSE(blob_bytes.empty()) << "the fixture is emitted by "
-                                        ".github/project/qa/prep/emit_detector_case.py";
-    ASSERT_EQ(3U * 32U * 32U, image.size()) << "one 32x32 RGB image";
     ASSERT_EQ(16U * 16U * 4U, want_boxes.size()) << "256 grid cells, corner order";
     ASSERT_EQ(3U * 16U * 16U, want_scores.size()) << "three classes on the 16x16 strided grid";
 
-    infrb::Blob blob;
+    detector_run run;
     std::string err;
-    ASSERT_TRUE(infrb::parse(blob_bytes, &blob, &err)) << err;
+    ASSERT_TRUE(run_detector(&run, &err)) << err;
+    infrb::Blob& blob = run.blob;
 
     /* The graph ends in a **declaration** and not in arithmetic: an `output` node names the slots
      * that are the answer and computes nothing. A reader that ran it as an operator, or that took
@@ -208,7 +250,7 @@ TEST(GraphBlobDetector, TheWholeDetectorRunsAndDeclaresBothOfItsAnswers) {
     const std::vector<std::uint32_t> inputs = infrb::graph_inputs(blob);
     ASSERT_EQ(1U, inputs.size());
     EXPECT_EQ("image", blob.slots[inputs[0]].name);
-    ASSERT_EQ(image.size(), infrb::detail::slot_floats(blob.slots[inputs[0]]));
+    ASSERT_EQ(3U * 32U * 32U, infrb::detail::slot_floats(blob.slots[inputs[0]]));
 
     /* The DFL head runs its expectation conv on each of the four sides, so one initializer is
      * named by four nodes. It must therefore be **one** slot: the record refers to operands by
@@ -250,13 +292,7 @@ TEST(GraphBlobDetector, TheWholeDetectorRunsAndDeclaresBothOfItsAnswers) {
     EXPECT_EQ(4U, shared_uses) << "four sides, one weight";
     EXPECT_EQ(0U, shared_name.find("head.expec")) << shared_name;
 
-    std::vector<float> arena(blob.arena_floats + 8U, 0.0F);
-    alignas(8) std::uint8_t workspace_bytes[8192] = {};
-    infr_workspace workspace{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
-    fill_nhwc(infrb::detail::slot_data(blob, arena.data(), inputs[0]), image, 3U, 32U, 32U);
-    ASSERT_TRUE(infrb::run(blob, arena.data(), arena.size(), &workspace, &err)) << err;
-    EXPECT_EQ(0U, infr_workspace_used(&workspace)) << "nothing may be left reserved";
+    EXPECT_EQ(0U, run.workspace_left) << "nothing may be left reserved";
 
     /* Both answers, element by element. The blob stores NHWC while every fixture reference is the
      * tensor as the exporter recorded it, which is NCHW -- so comparing them means reading one of
@@ -274,8 +310,8 @@ TEST(GraphBlobDetector, TheWholeDetectorRunsAndDeclaresBothOfItsAnswers) {
      *
      * 容差由下面印出的那次测量定、不是挑的：两条路径在六十多个节点上累积顺序不同，所以有意思的是
      * 这个数**停在哪里**，而不是它小于某个界。 */
-    const float* got_boxes = infrb::detail::slot_data(blob, arena.data(), declared[0]);
-    const float* got_scores = infrb::detail::slot_data(blob, arena.data(), declared[1]);
+    const float* got_boxes = infrb::detail::slot_data(blob, run.arena.data(), declared[0]);
+    const float* got_scores = infrb::detail::slot_data(blob, run.arena.data(), declared[1]);
     std::size_t first_boxes = 0U;
     std::size_t first_scores = 0U;
     double worst_boxes = worst_nhwc_gap(want_boxes, 16U, 16U, 4U, got_boxes, kTolerance, &first_boxes);
@@ -287,4 +323,151 @@ TEST(GraphBlobDetector, TheWholeDetectorRunsAndDeclaresBothOfItsAnswers) {
     RecordProperty("scores_max_abs_diff", brief(worst_scores));
     std::cout << "detector: max abs(blob - onnxruntime) = boxes " << brief(worst_boxes)
               << ", scores " << brief(worst_scores) << "\n";
+}
+
+TEST(GraphBlobDetector, TheGraphsBoxesGoThroughTheHostFrontEndToTflitesIndices) {
+    /* This is the half a detector library actually owes: the graph answers with `boxes` and per-class
+     * `scores`, the **host** takes one score per box, and NMS turns that into a list of indices.
+     * Every piece of it now has an owner -- the graph is the blob, the class max is the host's (a
+     * `ReduceMax` the format does not have and should not grow), and the selection is
+     * `infr_nms_f32` -- so this test is the seam between them, and a seam is where things go
+     * missing.
+     *
+     * 这是检测库真正欠下的那一半：图答出 `boxes` 与每类 `scores`，**宿主**取每框一个分数，NMS 把它
+     * 变成一张下标表。每一块现在都有主了——图就是那张 blob，类间最大归宿主（格式没有、也不该长出一个
+     * `ReduceMax`），选择是 `infr_nms_f32`——所以这条用例是它们之间的缝，而东西正是从缝里漏掉的。
+     *
+     * The expectation is not ours alone: `emit_detector_case.py` asks this repository's greedy
+     * `reference()` **and** TFLite's builtin `NON_MAX_SUPPRESSION_V4` kernel on these exact boxes and
+     * scores, and refuses to write the file unless they agree. So a failure here is either this
+     * library or a disagreement between two independent implementations -- and the latter would have
+     * been caught before the fixture existed.
+     *
+     * 期望不只来自我们自己：`emit_detector_case.py` 在这些**同一批**框与分数上问了本仓的贪心
+     * `reference()` **和** TFLite 的内建 `NON_MAX_SUPPRESSION_V4`，两者不一致就拒绝写文件。于是这里
+     * 失败要么是本库的问题，要么是两份独立实现的分歧——而后者在夹具存在之前就已经被挡住了。 */
+    const std::vector<std::uint8_t> raw = read_bytes(fixture_dir() + "/nms_expect.bin");
+    ASSERT_FALSE(raw.empty()) << "the fixture is emitted by "
+                                 ".github/project/qa/prep/emit_detector_case.py";
+    /* The file carries the **question** (bound and both thresholds) as well as the answer, so a test
+     * cannot run a different NMS from the one the answer was computed for and still call it a match.
+     *
+     * 文件里带着**问题**（上界与两个阈值）和答案，于是用例跑不了一个与答案不对应的 NMS 却仍称之为
+     * "对上了"。 */
+    ASSERT_GE(raw.size(), 16U);
+    std::uint32_t max_output_size = 0U;
+    float iou_threshold = 0.0F;
+    float score_threshold = 0.0F;
+    std::uint32_t want_count = 0U;
+    std::memcpy(&max_output_size, raw.data(), sizeof(max_output_size));
+    std::memcpy(&iou_threshold, raw.data() + 4, sizeof(iou_threshold));
+    std::memcpy(&score_threshold, raw.data() + 8, sizeof(score_threshold));
+    std::memcpy(&want_count, raw.data() + 12, sizeof(want_count));
+    ASSERT_EQ(16U + (max_output_size * sizeof(std::int32_t)), raw.size());
+    ASSERT_GT(max_output_size, 0U);
+    ASSERT_LE(want_count, max_output_size);
+
+    detector_run run;
+    std::string err;
+    ASSERT_TRUE(run_detector(&run, &err)) << err;
+    ASSERT_EQ(2U, run.outputs.size());
+    const infrb::Blob& blob = run.blob;
+
+    /* The two outputs are read back in the orientation the graph answers in, and that is the whole
+     * layout claim of this test: the blob stores NHWC, so its `boxes` slot (`[1,16,4,16]` here) is
+     * the NHWC image of the ONNX `(1,16,16,4)` tensor, and its `scores` slot (`[1,16,16,3]`) is the
+     * image of `(1,3,16,16)`. Undoing that permutation is what makes the numbers comparable to
+     * `boxes.f32`, and the same permutation is applied to `scores` and `boxes` so a mistake cannot
+     * cancel.
+     *
+     * 两个输出按图的回答方向读回来，而这正是本用例的布局主张：blob 存 NHWC，所以它的 `boxes` 槽
+     * （这里是 `[1,16,4,16]`）是 ONNX `(1,16,16,4)` 的 NHWC 像，`scores` 槽（`[1,16,16,3]`）是
+     * `(1,3,16,16)` 的像。把这个置换还原回去，数字才与 `boxes.f32` 可比；而 `scores` 与 `boxes`
+     * 用的是**同一个**置换，于是某个地方写错不会互相抵消。 */
+    constexpr std::size_t kGrid = 16U;
+    constexpr std::size_t kClasses = 3U;
+    constexpr std::size_t kCorners = 4U;
+    constexpr std::size_t kBoxes = kGrid * kGrid;
+    const float* boxes_nhwc = infrb::detail::slot_data(run.blob, run.arena.data(), run.outputs[0]);
+    const float* scores_nhwc = infrb::detail::slot_data(run.blob, run.arena.data(), run.outputs[1]);
+    ASSERT_EQ(kGrid, blob.slots[run.outputs[0]].dims[1]);
+    ASSERT_EQ(kCorners, blob.slots[run.outputs[0]].dims[2]);
+    ASSERT_EQ(kGrid, blob.slots[run.outputs[0]].dims[3]);
+    ASSERT_EQ(kGrid, blob.slots[run.outputs[1]].dims[1]);
+    ASSERT_EQ(kClasses, blob.slots[run.outputs[1]].dims[3]);
+
+    /* `boxes` as the front-end wants them: one row of `[y1, x1, y2, x2]` per candidate, in the
+     * graph's own order. The blob's index for corner `k` of grid cell `(y, x)` is
+     * `((y*4 + k) * 16 + x)`, because the slot's axes are (N, y, corner, x).
+     *
+     * 前端要的 `boxes`：每个候选一行 `[y1, x1, y2, x2]`，按图自己的顺序。blob 里网格格 `(y, x)`
+     * 的第 `k` 个角那条下标是 `((y*4 + k) * 16 + x)`，因为槽的轴是（N, y, 角, x）。 */
+    std::vector<float> boxes(kBoxes * kCorners);
+    for (std::size_t y = 0U; y < kGrid; ++y) {
+        for (std::size_t x = 0U; x < kGrid; ++x) {
+            for (std::size_t k = 0U; k < kCorners; ++k) {
+                boxes[(((y * kGrid) + x) * kCorners) + k] = boxes_nhwc[(((y * kCorners) + k) * kGrid) + x];
+            }
+        }
+    }
+    /* And the class max, taken here and not in the graph: `ultralytics` takes it here too, right
+     * before NMS, and a graph that did it would need a `ReduceMax` this format deliberately does not
+     * carry (G-302). The slot's axes are (N, y, x, class), so the max is over the **last** one.
+     *
+     * 还有类间最大，在这里取而不是在图里：`ultralytics` 也是在 NMS 之前那一处取，而放进图里就需要
+     * 一个本格式刻意不带的 `ReduceMax`（G-302）。槽的轴是（N, y, x, 类），所以最大值在**最后**一条
+     * 轴上取。 */
+    std::vector<float> box_scores(kBoxes, -3.4e38F);
+    for (std::size_t y = 0U; y < kGrid; ++y) {
+        for (std::size_t x = 0U; x < kGrid; ++x) {
+            const std::size_t base = ((y * kGrid) + x) * kClasses;
+            float best = scores_nhwc[base];
+            for (std::size_t c = 1U; c < kClasses; ++c) {
+                if (scores_nhwc[base + c] > best) {
+                    best = scores_nhwc[base + c];
+                }
+            }
+            box_scores[(y * kGrid) + x] = best;
+        }
+    }
+
+    const std::uint32_t box_dims[2] = {static_cast<std::uint32_t>(kBoxes), kCorners};
+    const std::uint32_t score_dims[1] = {static_cast<std::uint32_t>(kBoxes)};
+    infr_shape box_shape{};
+    infr_shape score_shape{};
+    infr_tensor box_tensor{};
+    infr_tensor score_tensor{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&box_shape, 2U, box_dims));
+    ASSERT_EQ(INFR_OK, infr_shape_init(&score_shape, 1U, score_dims));
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&box_tensor, boxes.data(), INFR_DTYPE_F32, &box_shape));
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&score_tensor, box_scores.data(), INFR_DTYPE_F32, &score_shape));
+
+    std::vector<std::int32_t> selected(max_output_size, -1);
+    std::uint32_t count = 0U;
+    infr_nms_params params{};
+    params.max_output_size = max_output_size;
+    params.iou_threshold = iou_threshold;
+    params.score_threshold = score_threshold;
+    std::vector<float> scratch(8192U, 0.0F);
+    infr_workspace nms_workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&nms_workspace, scratch.data(),
+                                           scratch.size() * sizeof(float)));
+    ASSERT_EQ(INFR_OK, infr_nms_f32(&box_tensor, &score_tensor, &params, selected.data(), &count,
+                                    &nms_workspace))
+        << "the detector's own boxes and scores must be accepted";
+    EXPECT_EQ(0U, infr_workspace_used(&nms_workspace)) << "the sort buffer must be handed back";
+
+    /* The count first, because a count alone already says whether the two implementations agree
+     * about **how many** boxes survived, which is the part a wrong threshold or a wrong IoU direction
+     * moves first.
+     *
+     * 先比计数，因为计数本身已经说明两份实现是否同意"**几个**框活下来了"——而阈值写错或 IoU 方向
+     * 写反时，动的正是这个数。 */
+    EXPECT_EQ(want_count, count) << "TFLite's kernel kept " << want_count << " of " << kBoxes;
+    const std::int32_t* expected = reinterpret_cast<const std::int32_t*>(raw.data() + 16);
+    for (std::uint32_t i = 0U; i < max_output_size; ++i) {
+        EXPECT_EQ(expected[i], selected[i]) << "index " << i << " of " << max_output_size;
+    }
+    std::cout << "detector front-end: nms kept " << count << " of " << kBoxes
+              << " (iou " << iou_threshold << ", score " << score_threshold << ")\n";
 }

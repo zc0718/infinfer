@@ -77,31 +77,46 @@ def payload(values: list) -> bytes:
     return b"".join(struct.pack("<f", value) for value in values)
 
 
-def reference() -> tuple[list, int]:
+def reference(boxes=None, scores=None, max_output_size=None, iou_threshold=None,
+              score_threshold=None) -> tuple[list, int]:
     """The greedy rule, written from its definition and not from the C++.
 
     Deliberately naive: sort candidates by score descending while keeping the lower index first on a
     tie (Python's stable `sort` on `-score` does exactly that), then keep a candidate when it does
     not overlap a kept one by **more than** the threshold.
 
+    The arguments default to this fixture's own five boxes so the original call site reads the same
+    as it did; the detector case passes 256 boxes from a graph, because the reason this function
+    exists -- an implementation written down separately from the one under test -- is worth exactly
+    as much on a real detector's output as it is on five hand-picked boxes.
+
     贪心规则，从定义写起而不是从 C++ 抄。刻意朴素：按分数降序排序、同分保留下标小的在前
     （Python 对 `-score` 的稳定排序正是如此），然后当一个候选与已选中的框重叠**超过**阈值时
     丢弃它。
+
+    参数默认取本夹具自己那五个框，于是原来的调用点读起来和以前一样；检测器案例传的是图算出来的
+    256 个框——因为"与受测实现分开写的另一份实现"这个理由，用在一个真检测器的输出上与用在五个
+    手挑的框上价值完全相同。
     """
-    candidates = [index for index, score in enumerate(SCORES) if score >= SCORE_THRESHOLD]
-    candidates.sort(key=lambda index: -SCORES[index])
+    boxes = BOXES if boxes is None else boxes
+    scores = SCORES if scores is None else scores
+    max_output_size = MAX_OUTPUT_SIZE if max_output_size is None else max_output_size
+    iou_threshold = IOU_THRESHOLD if iou_threshold is None else iou_threshold
+    score_threshold = SCORE_THRESHOLD if score_threshold is None else score_threshold
+    candidates = [index for index, score in enumerate(scores) if score >= score_threshold]
+    candidates.sort(key=lambda index: -scores[index])
     kept: list[int] = []
     for candidate in candidates:
-        if len(kept) == MAX_OUTPUT_SIZE:
+        if len(kept) == max_output_size:
             break
         suppressed = False
         for chosen in kept:
-            if iou(BOXES[candidate], BOXES[chosen]) > IOU_THRESHOLD:
+            if iou(boxes[candidate], boxes[chosen]) > iou_threshold:
                 suppressed = True
                 break
         if not suppressed:
             kept.append(candidate)
-    padded = kept + [0] * (MAX_OUTPUT_SIZE - len(kept))
+    padded = kept + [0] * (max_output_size - len(kept))
     return padded, len(kept)
 
 

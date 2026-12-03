@@ -237,10 +237,52 @@ def fuse(module: nn.Module) -> None:
             child.bn = nn.Identity()
 
 
+# The class branch is scaled up so its scores are not all within 1.7% of each other. Untouched, this
+# fixture's 256 boxes score in `[0.5445, 0.5607]` -- a spread of 0.016 -- and every decision a
+# detection front-end makes is then knife-edge: a threshold sits between two boxes that differ by
+# less than the 6e-8 this library reproduces the graph to, and so does every ordering comparison NMS
+# performs. The scale fixes the *experiment*, not the arithmetic: it makes the question "does the
+# front-end suppress the right boxes" answerable instead of a coin flip on 1e-8.
+#
+# 类分支被放大，好让它的分数不再全挤在 1.7% 之内。原样时这张夹具的 256 个框分数落在
+# `[0.5445, 0.5607]`——跨度 0.016——于是检测前端做的每个决定都是刀刃上的：阈值落在两个相差小于
+# 本库复现这张图的 6e-8 的框之间，NMS 的每次排序比较也一样。这个放大修的是**实验**而不是算术：
+# 它让"前端有没有抑制该抑制的框"变成可回答的问题，而不是一次 1e-8 上的掷硬币。
+CLS_GAIN = 30.0
+
+# The detection front-end's thresholds, and they were **measured, not borrowed**. A detector is
+# graph-then-host: the graph answers with boxes and per-class scores, the host takes one score per box
+# and NMS turns that into indices. With this fixture's 256 boxes:
+#
+#   score 0.60 / iou 0.45 (YOLO's default) -> 105 candidates, 32 kept out of a bound of 32 -- the
+#                                              kept set is the bound, which cannot distinguish
+#                                              "suppressed six" from "suppressed nothing"
+#   score 0.68 / iou 0.15                  ->  19 candidates, 13 kept, so **six** suppressions
+#
+# 0.68 also keeps the smallest adjacent-score gap at 6.6e-05, which is a thousand times the 6e-8 this
+# library reproduces the graph to; at 0.60 the gaps were 2e-06, i.e. 30x -- close enough that a tie
+# could have decided the answer instead of the rule.
+#
+# 检测前端的阈值，而且是**量出来的、不是借来的**。检测器是"图 + 宿主"：图答出框与每类分数，宿主取
+# 每框一个分数，NMS 把它变成下标。这张夹具的 256 个框上：
+#
+#   score 0.60 / iou 0.45（YOLO 默认） -> 105 个候选、上界 32 里留下 32 个——留下的就是上界，
+#                                        分不清"抑制了六个"和"什么都没抑制"
+#   score 0.68 / iou 0.15             ->  19 个候选、留下 13 个，也就是**六次**抑制
+#
+# 0.68 同时让最小相邻分数间隔保持在 6.6e-05，是本库复现这张图的 6e-8 的一千倍；而 0.60 时间隔是
+# 2e-06，也就是 30 倍——近到可能由一次同分、而不是由规则来决定答案。
+NMS_MAX_OUTPUT_SIZE = 32
+NMS_IOU_THRESHOLD = 0.15
+NMS_SCORE_THRESHOLD = 0.68
+
+
 def build() -> Detector:
     torch.manual_seed(SEED)
     model = Detector().eval()
     fuse(model)
+    with torch.no_grad():
+        model.head.cls.weight.mul_(CLS_GAIN)
     return model
 
 
@@ -274,6 +316,18 @@ def main() -> int:
     # 裸 fp32 而**不是** `torch.save` 的 pickle：本树其它夹具都是"字节 + 声明的形状"，而 pickle 距离
     # "执行代码"只差一次 `pickle.load`；`.pt` 还会让读取方为了核对一个 torch 曾经算过的数而需要 torch。
     sample.numpy().astype("<f4").tofile(OUT / "image.f32")
+    # The same image in the layout the **blob declares** (NHWC), for the target chain: a Cortex-M has
+    # no room for a permutation helper, and a real caller fills NHWC directly, so the fixture carries
+    # both spellings rather than making the target undo a layout. The host test uses `image.f32` and
+    # permutes deliberately, because there the point is to *state* the layout claim; the chain uses
+    # this one and copies. Both come from the same array, one line apart, so they cannot drift.
+    #
+    # 同一张图，但按 **blob 声明**的布局（NHWC），供目标端链使用：Cortex-M 上没有空间放一个置换助手，
+    # 而真实调用方本来就直接填 NHWC，所以夹具带着两种写法，而不是让目标端去撤销一次布局。宿主用例用
+    # `image.f32` 并**故意**做置换，因为那里的要点是把布局主张**说出来**；链用这一份、直接拷。
+    # 两者来自同一个数组、只差一行，所以不会漂移。
+    np.ascontiguousarray(np.transpose(sample.numpy(), (0, 2, 3, 1))).astype("<f4").tofile(
+        OUT / "image_nhwc.f32")
     boxes.detach().numpy().astype("<f4").tofile(OUT / "boxes.f32")
     scores.detach().numpy().astype("<f4").tofile(OUT / "scores.f32")
     # The two host-side steps the case needs next, written out here so the fixture carries them rather
@@ -337,6 +391,34 @@ def main() -> int:
         return 1
     ort_boxes.astype("<f4").tofile(OUT / "boxes.f32")
     ort_scores.astype("<f4").tofile(OUT / "scores.f32")
+    # ...and the same two tensors in **the layout the blob stores** (NHWC), concatenated in the
+    # declaration's order, for the target chain. This is the third time this fixture has been read
+    # in two layouts -- the host test permutes the reference on purpose (that is how it *states* the
+    # layout claim), and the target cannot permute anything, so it needs the bytes already in the
+    # order the executor writes. Naming the file for the layout is what keeps the two apart; the
+    # assertion below is what keeps them from drifting.
+    #
+    # ……以及同样两个张量在 **blob 所存的布局**（NHWC）下、按声明顺序拼接，供目标端链使用。这张夹具
+    # 已经是第三次出现"两种布局"——宿主用例**故意**对参考值做置换（它正是这样把布局主张**说出来**），
+    # 而目标端换不动任何东西，所以它需要字节已经是执行器写出的那个顺序。按布局给文件命名是让两者不混
+    # 的凭据，下面那条断言是让两者不漂的凭据。
+    boxes_blob_order = np.ascontiguousarray(np.transpose(ort_boxes.reshape(16, 16, 4), (1, 2, 0)))
+    scores_blob_order = np.ascontiguousarray(np.transpose(ort_scores.reshape(3, 16, 16), (1, 2, 0)))
+    # The permutation has to be reversible, or it is not a layout statement but a corruption: undoing
+    # it has to give back the ONNX-order tensor element for element. That is a cheap check and it is
+    # the only one that would catch a wrong axis order in the transpose above.
+    #
+    # 那个置换必须可逆，否则它就不是一条布局陈述而是一次破坏：撤销它必须逐元素还原出 ONNX 顺序的
+    # 张量。这条检查很便宜，而它是唯一能抓住上面那个 transpose 轴序写错的检查。
+    undo_boxes = np.transpose(boxes_blob_order, (2, 0, 1)).reshape(-1)
+    undo_scores = np.transpose(scores_blob_order, (2, 0, 1)).reshape(-1)
+    if not (np.array_equal(undo_boxes, ort_boxes.reshape(-1)) and
+            np.array_equal(undo_scores, ort_scores.reshape(-1))):
+        print("[emit_detector_case] the blob-order copies do not undo to the graph's own answer",
+              file=sys.stderr)
+        return 1
+    (OUT / "expect_nhwc.f32").write_bytes(boxes_blob_order.astype("<f4").tobytes() +
+                                          scores_blob_order.astype("<f4").tobytes())
     # The two host-side steps the case needs next, written out here so the fixture carries them
     # rather than a reader having to re-derive them: the class max and the flattened per-box score
     # NMS reads. The class max is taken over the class axis, which is the second axis of the NCHW
@@ -346,6 +428,50 @@ def main() -> int:
     # 类间最大，以及 NMS 读的那种每框一个分数。类间最大在类轴上取，也就是 NCHW 分数张量的第二条
     # 轴——`ultralytics` 也是在 NMS 之前那一处取。
     ort_scores.max(axis=1).reshape(-1).astype("<f4").tofile(OUT / "box_scores.f32")
+
+    # And the second half of the front-end, recorded so the host test can be held to it: NMS on the
+    # graph's own boxes and the class max the host just took. Two independent implementations have
+    # to meet at this answer -- this module's own greedy `reference()` and **TFLite's builtin
+    # kernel** -- and only then is the file written. A fixture that restates one implementation is
+    # a fixture that cannot fail; this one is asked the question twice, by two codebases, before it
+    # is allowed to be an expectation.
+    #
+    # 还有前端的第二半，记下来供宿主用例对齐：在**这张图自己的**框和宿主刚取的类间最大上跑 NMS。这个
+    # 答案必须由两份独立实现给出——本模块自己的贪心 `reference()` 与 **TFLite 的内建内核**——才允许
+    # 写成文件。只复述一份实现的夹具是不会失败的夹具；这一份在被允许成为期望之前，被两套代码问了两遍。
+    import emit_nms_blob as nms_reference
+    import emit_nms_tflite_oracle as nms_oracle
+    import struct as _struct
+
+    flat_boxes = [[float(value) for value in row] for row in ort_boxes.reshape(-1, 4)]
+    flat_scores = [float(value) for value in ort_scores.max(axis=1).reshape(-1)]
+    ours, our_count = nms_reference.reference(flat_boxes, flat_scores, NMS_MAX_OUTPUT_SIZE,
+                                              NMS_IOU_THRESHOLD, NMS_SCORE_THRESHOLD)
+    tflite_model = nms_oracle.build_model(flat_boxes, NMS_MAX_OUTPUT_SIZE, NMS_IOU_THRESHOLD,
+                                          NMS_SCORE_THRESHOLD)
+    theirs, their_count = nms_oracle.run_model(tflite_model, flat_boxes, flat_scores)
+    print(f"detector: nms keeps {our_count} of {len(flat_boxes)} box(es); "
+          f"tflite's kernel says {their_count}")
+    if ours != theirs or our_count != their_count:
+        print(f"[emit_detector_case] the greedy reference and TFLite's kernel disagree on this "
+              f"detector's boxes: {our_count} vs {their_count} kept",
+              file=sys.stderr)
+        return 1
+    # The fixture carries the **question**, not just the answer: max_output_size and both thresholds
+    # are in the file's header, so a host test cannot run a different NMS than the one the answer was
+    # computed for. A test that repeated these constants would be one edit away from asking a
+    # different question while still printing "match".
+    #
+    # 夹具带着**问题**而不只是答案：`max_output_size` 与两个阈值都在文件头里，于是宿主用例跑不了
+    # 一个与答案对应的不同的 NMS。把这两个常数在用例里再抄一遍，只差一次编辑就会变成"问的是另一个
+    # 问题、却照样打印 match"。
+    expectation = _struct.pack("<If fI".replace(" ", ""), NMS_MAX_OUTPUT_SIZE, NMS_IOU_THRESHOLD,
+                               NMS_SCORE_THRESHOLD, our_count)
+    expectation += b"".join(_struct.pack("<i", index) for index in ours)
+    (OUT / "nms_expect.bin").write_bytes(expectation)
+    print(f"detector: nms_expect.bin {len(expectation)} B "
+          f"(max_output_size {NMS_MAX_OUTPUT_SIZE}, iou {NMS_IOU_THRESHOLD}, "
+          f"score {NMS_SCORE_THRESHOLD}, kept {our_count})")
 
     import blobfmt
 

@@ -63,22 +63,43 @@ IMPORTED = ROOT / "test_package" / "resources" / "kat" / "nms_kat" / "nms_import
 EXPECTED_OP = "NON_MAX_SUPPRESSION_V4"
 
 
-def build_model():
+def build_model(boxes=None, max_output_size=None, iou_threshold=None, score_threshold=None):
     """A `.tflite` file whose only op is TFLite's `NON_MAX_SUPPRESSION_V4`.
 
-    The signature is fixed at the fixture's five boxes rather than `None`-shaped: NMS is the one
-    operator whose output length depends on the data, so a dynamic input would leave the converter
-    free to produce a graph whose output shape is a guess.
+    The signature is fixed at the number of boxes it is given rather than `None`-shaped: NMS is the
+    one operator whose output length depends on the data, so a dynamic input would leave the
+    converter free to produce a graph whose output shape is a guess. The defaults are this
+    fixture's five boxes; the detector case passes its own 256 and its own thresholds, because the
+    value of asking *TFLite's* kernel is not specific to five boxes.
+
+    签名固定成传进来的框数而不是 `None` 形状：NMS 是唯一"输出长度取决于数据"的算子，动态输入会让
+    转换器自由地产出一张输出形状靠猜的图。默认是本夹具的五个框；检测器案例传自己的 256 个框和
+    自己的阈值，因为"去问 TFLite 的内核"这件事的价值与五个框无关。
     """
     import tensorflow as tf
 
+    boxes = fixture.BOXES if boxes is None else boxes
+    max_output_size = (fixture.MAX_OUTPUT_SIZE if max_output_size is None
+                       else max_output_size)
+    iou_threshold = fixture.IOU_THRESHOLD if iou_threshold is None else iou_threshold
+    score_threshold = fixture.SCORE_THRESHOLD if score_threshold is None else score_threshold
+
+    # The parameters keep the names `boxes`/`scores` on purpose: they are what the concrete function's
+    # input signature is built from, so renaming them renames tensors inside the `.tflite` file and
+    # the translated blob changes for a reason that has nothing to do with the arithmetic. That is
+    # not a guess -- renaming them once made this file's `--check` report that the committed
+    # `nms_imported.blob` "differs from what the importer writes today".
+    #
+    # 参数特意保留 `boxes`/`scores` 这两个名字：concrete function 的输入签名由它们构成，改名会让
+    # `.tflite` 里的张量跟着改名，于是翻译出的 blob 变了，理由却与算术无关。这不是推测——改过一次
+    # 之后，本文件的 `--check` 就报"已提交的 `nms_imported.blob` 与今天的导入器写出的不同"。
     def suppress(boxes, scores):
         selected, valid = tf.raw_ops.NonMaxSuppressionV4(
             boxes=boxes,
             scores=scores,
-            max_output_size=fixture.MAX_OUTPUT_SIZE,
-            iou_threshold=fixture.IOU_THRESHOLD,
-            score_threshold=fixture.SCORE_THRESHOLD,
+            max_output_size=max_output_size,
+            iou_threshold=iou_threshold,
+            score_threshold=score_threshold,
             pad_to_max_output_size=True)
         # Both outputs, because the count matters as much as the indices: our blob carries the
         # answer as "a padded list **and** how many of it are real", and V4's second output is
@@ -90,8 +111,8 @@ def build_model():
         return (selected, valid)
 
     signature = [
-        tf.TensorSpec([len(fixture.BOXES), 4], tf.float32),
-        tf.TensorSpec([len(fixture.BOXES)], tf.float32),
+        tf.TensorSpec([len(boxes), 4], tf.float32),
+        tf.TensorSpec([len(boxes)], tf.float32),
     ]
     concrete = tf.function(suppress, input_signature=signature).get_concrete_function()
     converter = tf.lite.TFLiteConverter.from_concrete_functions([concrete])
@@ -107,7 +128,7 @@ def build_model():
     return converter.convert()
 
 
-def run_model(model_bytes: bytes) -> tuple[list, int]:
+def run_model(model_bytes: bytes, boxes=None, scores=None) -> tuple[list, int]:
     import numpy as np
     import tensorflow as tf
 
@@ -118,8 +139,8 @@ def run_model(model_bytes: bytes) -> tuple[list, int]:
         raise SystemExit(f"tflite oracle: model carries {ops}, expected exactly [{EXPECTED_OP}] -- a "
                          "converted model that is not the builtin proves nothing about the builtin")
 
-    boxes = np.array(fixture.BOXES, dtype=np.float32)
-    scores = np.array(fixture.SCORES, dtype=np.float32)
+    boxes = np.array(fixture.BOXES if boxes is None else boxes, dtype=np.float32)
+    scores = np.array(fixture.SCORES if scores is None else scores, dtype=np.float32)
     interpreter.set_tensor(interpreter.get_input_details()[0]["index"], boxes)
     interpreter.set_tensor(interpreter.get_input_details()[1]["index"], scores)
     interpreter.invoke()

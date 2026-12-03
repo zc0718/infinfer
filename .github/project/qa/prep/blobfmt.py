@@ -704,8 +704,22 @@ def endpoints(slot_counts, node_refs, ops):
         if op == OP["input"]:
             in_floats = slot_counts[outputs[0]]
             break
-    out_floats = slot_counts[node_refs[-1][1][0]] if node_refs else 0
-    return in_floats, out_floats
+    # The answer is whatever the graph says it is: an `output` declaration for a graph that has one,
+    # the last node's outputs otherwise -- the same two rules both executors follow, restated here
+    # because this function is the third reader. It used to index the last node's first output
+    # unconditionally, and a declaration **has no outputs**, so the first real two-output graph made
+    # it raise `IndexError` from a place that had nothing to do with the operator being added.
+    #
+    # 答案就是图自己说的：有 `output` 声明时按声明，否则按最后一个节点的输出——两份执行器遵循的同
+    # 两条规则，在这里再说一遍，因为这个函数是第三个读取器。它原本无条件取最后一个节点的第一个输
+    # 出，而声明**没有输出**，于是第一张真的双输出图让它从一处与"新增算子"毫无关系的地方抛出了
+    # `IndexError`。
+    if not node_refs:
+        return in_floats, 0
+    ins, outs = node_refs[-1]
+    if ops[-1] == OP["output"]:
+        return in_floats, sum(slot_counts[ref] for ref in ins)
+    return in_floats, slot_counts[outs[0]]
 
 
 def graph_inputs(slot_counts, node_refs, ops):

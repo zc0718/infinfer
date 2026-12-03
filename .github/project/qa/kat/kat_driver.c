@@ -30,6 +30,9 @@
 #if defined(KAT_CHAIN_NMS)
 #include "kat_chain_nms.h"
 #endif
+#if defined(KAT_CHAIN_DETECTOR)
+#include "kat_chain_detector.h"
+#endif
 #if defined(KAT_CHAIN_KVDECODE)
 #include "kat_chain_kvdecode.h"
 #endif
@@ -82,6 +85,8 @@
 #include "generated/kat_kvdecode_image.h"
 #elif defined(KAT_CHAIN_NMS)
 #include "generated/kat_nms_image.h"
+#elif defined(KAT_CHAIN_DETECTOR)
+#include "generated/kat_detector_image.h"
 #elif defined(KAT_CHAIN_K2)
 #include "generated/kat_k2_image.h"
 #elif defined(KAT_CHAIN_K1)
@@ -206,6 +211,19 @@ typedef kat_nms_result kat_result;
 #define kat_run kat_nms_run
 #define kat_expect_len kat_nms_expect_len
 #define kat_expect kat_nms_expect
+#elif defined(KAT_CHAIN_DETECTOR)
+/* Self-comparing: the graph has a `softmax` and a `sigmoid`, both of which reach `expf`, so newlib
+ * and glibc round the last place differently and a driver-side memcmp would go red for a reason
+ * that is not this library's arithmetic. The chain holds itself to the written `1e-5` rule.
+ *
+ * 自比对：图里有 `softmax` 与 `sigmoid`，两者都到 `expf`，于是 newlib 与 glibc 在最后一位上舍入
+ * 不同，驱动侧的 memcmp 会为一个不是本库算术的理由变红。链自己按书面 `1e-5` 规则判定。
+ */
+#define KAT_SELFCOMPARING 1
+typedef kat_detector_result kat_result;
+#define kat_run kat_detector_run
+#define kat_expect_len kat_detector_expect_len
+#define kat_expect kat_detector_expect
 #elif defined(KAT_CHAIN_KVDECODE)
 /* Self-comparing for the same reason `lstmreal` is: the softmax calls `expf`, and newlib and glibc
  * round it differently in the last place, so a driver-side memcmp would go red for a reason that is
@@ -293,7 +311,7 @@ typedef kat_k0_result kat_result;
  * 下比较——每条链末尾的 memcmp 会为了与图无关的理由变红。 */
 #if defined(KAT_CHAIN_K2) || defined(KAT_CHAIN_K2M) || defined(KAT_CHAIN_K2I8) || defined(KAT_CHAIN_HELLOI8) || \
     defined(KAT_CHAIN_LSTMREAL) || defined(KAT_CHAIN_TRANSCONV) || defined(KAT_CHAIN_SVDF) || \
-    defined(KAT_CHAIN_NMS) || defined(KAT_CHAIN_KVDECODE) || \
+    defined(KAT_CHAIN_NMS) || defined(KAT_CHAIN_KVDECODE) || defined(KAT_CHAIN_DETECTOR) || \
     defined(KAT_CHAIN_K4) || \
     defined(KAT_CHAIN_K7)
 static int kat_pin_reference_tier(void) { return infr_kernel_set_tier(INFR_TIER_SCALAR) == INFR_OK ? 0 : 1; }

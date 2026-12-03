@@ -82,7 +82,15 @@ KERNEL_SOURCES = [
 # linked by the C++ driver even though every source file it *writes* is C.
 CPP_SOURCES = sorted((ROOT / "src/runtime").glob("*.cpp"))
 CHAINS_NEEDING_CPP = {"k2", "k2m", "k2i8", "helloi8", "lstmreal", "transconv", "svdf", "kvdecode",
-                     "minimind", "minimindnano", "minimindnano", "k4", "k5", "k6", "k7", "k8", "nms"}
+                     "minimind", "minimindnano", "minimindnano", "k4", "k5", "k6", "k7", "k8", "nms",
+                     # The blob executor calls the L2 operators, and those live in `src/runtime`
+                     # as C++; the detector's graph reaches twelve of them (conv2d, max_pool2d,
+                     # resize, softmax, slice, concat, transpose, add, sub, ...) plus a declaration.
+                     #
+                     # blob 执行器调的是 L2 算子，而它们以 C++ 住在 `src/runtime`；检测器的图碰到其中
+                     # 十二个（conv2d、max_pool2d、resize、softmax、slice、concat、transpose、add、
+                     # sub……）外加一次声明。
+                     "detector"}
 CHAIN_SOURCES = {
     "k0": [HERE / "kat_chain.c"],
     "k1": [HERE / "kat_chain_k1.c"],
@@ -120,6 +128,13 @@ CHAIN_SOURCES = {
     # 夹具 448 B，所以像 `k2i8` 与 `k4` 一样以 C 数组旅行。这条链的不同之处不是尺寸而是答案：int32，
     # 按相等比较。
     "nms": [HERE / "kat_chain_nms.c", HERE / "blob_graph.c"],
+    # The fixture is 26.6 KiB, so it travels as an `.incbin` segment; the input (3 KiB) and the
+    # expectation (7 KiB) stay C arrays. What is new here is not the size but the **answer**: two
+    # tensors chosen by an `output` declaration rather than by being last (G-305).
+    #
+    # 夹具 26.6 KiB，所以以 `.incbin` 段旅行；输入（3 KiB）与期望值（7 KiB）仍是 C 数组。这里新的
+    # 不是尺寸，而是**答案**：两个由 `output` 声明选出的张量，而不是"因为它在最后"。
+    "detector": [HERE / "kat_chain_detector.c", HERE / "blob_graph.c"],
     "k3": [HERE / "kat_chain_k3.c"],
     # The first chain whose operator is *composed*: the blob drives `infr_slice_f32`, so the target
     # also proves the run-coalescing survives a hand-built node table. Small enough to travel as C
@@ -184,6 +199,14 @@ CHAIN_FLAGS = {
                      "-DKAT_BLOB_WITH_ATTENTION", "-DMINIMIND_PROFILE_NANO",
                      "-DKAT_BLOB_MAX_NODES=96", "-DKAT_BLOB_MAX_SLOTS=112"],
     "nms": ["-DKAT_CHAIN_NMS", "-DKAT_BLOB_WITH_NMS"],
+    # No per-operator switch: the reader compiles conv2d/max_pool2d/resize/softmax/slice/concat/
+    # transpose/add/sub unconditionally, and only the large attention/lstm/cache arms are behind
+    # macros. 50 nodes and 65 slots also fit the default 256/256 table sizes.
+    #
+    # 没有逐算子开关：读取器无条件编译 conv2d/max_pool2d/resize/softmax/slice/concat/transpose/
+    # add/sub，只有大的 attention/lstm/缓存分支在宏后面。50 个节点与 65 个槽也放得下默认的
+    # 256/256 表尺寸。
+    "detector": ["-DKAT_CHAIN_DETECTOR"],
     "k3": ["-DKAT_CHAIN_K3"],
     "k4": ["-DKAT_CHAIN_K4"],
     "k5": ["-DKAT_CHAIN_K5"],
@@ -210,6 +233,7 @@ CHAIN_IDS = {
     "minimind": "minimind",
     "minimindnano": "minimind_nano",
     "nms": "nms",
+    "detector": "detector",
     "k3": "k3_tier_parity",
     "k4": "k4_slice",
     "k5": "k5_composed",
@@ -245,6 +269,14 @@ MINIMIND_BLOBS_BYTES = 215604  # 101,356 B of prompt pass + 114,248 B of three d
 # 所以准入规则用**板子自己声明的 flash**，而不是一张名字表：声明了多大 flash 的板型就得装得下两张
 # blob 加周围的代码，没声明的则没有这个界。
 MINIMIND_MIN_FLASH_BYTES = 240 * 1024
+# The detector's blob is 26,592 B of weights plus 50 node records, and the image also carries the
+# input (3 KiB) and the expectation (7 KiB). 64 KiB of declared flash is the honest floor for
+# "blob + the code around it"; AN505 declares 32 KiB and is therefore out.
+#
+# 检测器的 blob 是 26,592 B 权重加 50 条节点记录，镜像里还带着输入（3 KiB）与期望值（7 KiB）。
+# "blob + 周围的代码"诚实的下限是 64 KiB 声明 flash；AN505 声明 32 KiB，因此出局。
+DETECTOR_BLOB_BYTES = 27192
+DETECTOR_MIN_FLASH_BYTES = 64 * 1024
 
 
 def flash_bytes(board_name):
@@ -361,7 +393,7 @@ def sources(chain, tier=None):
         extra = sorted((ROOT / f"src/kernel/{tier}").glob("*.c"))
         if not extra:
             raise SystemExit(f"run_kat: no sources under src/kernel/{tier}/")
-    elif chain in ("k2m", "lstmreal", "minimind", "minimindnano"):
+    elif chain in ("k2m", "lstmreal", "minimind", "minimindnano", "detector"):
         # The blob as a linker-visible object rather than as a C array: 1.4 MB for MobileNet, and
         # 39 KB for the translated LSTM, which is past the point where spelling bytes as text buys
         # anything. Generated next to the header by the chain's own emitter, and listed here so
@@ -371,7 +403,7 @@ def sources(chain, tier=None):
         # 都已经过了"把字节拼成文本还有任何好处"的那条线。由该链自己的发射器生成在头文件旁边，并在
         # 这里登记，于是这条链的每一次构建——宿主与目标——链接的是同一份字节。
         segment = {"k2m": "k2m", "lstmreal": "lstmreal", "minimind": "minimind",
-                   "minimindnano": "minimind_nano"}[chain]
+                   "minimindnano": "minimind_nano", "detector": "detector"}[chain]
         extra = [GENERATED / f"kat_{segment}_blob.S"]
         if chain in ("minimind", "minimindnano"):
             # Two graphs, two segments: the prompt pass and the three decode steps -- per profile.
@@ -755,6 +787,8 @@ def emit_fixture_headers(chain):
         emit_minimind_headers(chain)
     elif chain == "nms":
         emit_nms_headers()
+    elif chain == "detector":
+        emit_detector_headers()
     elif chain == "k4":
         emit_k4_headers()
     elif chain == "k5":
@@ -949,6 +983,63 @@ def emit_transconv_headers():
     raw_header(fixture / "expect.f32", "kat_transconv_expect_bytes", GENERATED / "kat_transconv_expect.h")
 
 
+def emit_detector_headers():
+    """The detector's blob as an `.incbin` segment, its input and its expectation as arrays.
+
+    The blob is 26.6 KiB, past the line where spelling bytes as text buys anything, so it takes the
+    same route as MobileNet's and the decoder's. The input is 3,072 bytes and the expectation is
+    1,792 floats (7,168 bytes) as `boxes` followed by `scores` -- the order the `output` declaration
+    gives, so the array's layout is the declaration's and not a convention invented here.
+
+    blob 26.6 KiB，已经过了"把字节拼成文本还有任何好处"那条线，所以走与 MobileNet、解码器相同的
+    路。输入是 3,072 字节，期望值是 1,792 个 float（7,168 字节），按 `boxes` 再接 `scores`——正是
+    `output` 声明给的顺序，于是这个数组的布局是声明的布局，而不是这里发明的一个约定。
+    """
+    fixture = ROOT / "test_package/resources/kat/detector"
+    for needed in ("detector.blob", "image.f32", "image_nhwc.f32", "boxes.f32", "scores.f32",
+                   "expect_nhwc.f32"):
+        if not (fixture / needed).is_file():
+            raise SystemExit(f"run_kat: {fixture / needed} is missing; run "
+                             f".github/project/qa/prep/emit_detector_case.py")
+    run([sys.executable, PREP / "emit_blob_image.py", "--segment", "--name", "kat_detector_blob",
+         fixture / "detector.blob", GENERATED / "kat_detector_blob.h"])
+
+    def bytes_header(data, name, out):
+        body = ",".join(str(byte) for byte in data)
+        pathlib.Path(out).write_text(
+            f"/* Generated by run_kat.py from the detector fixture; do not edit. */\n"
+            "#pragma once\n"
+            # Aligned, because both arrays are read as `const float *`: an unsigned-char array has
+            # an alignment of one, and a misaligned float load on Cortex-M is a fault rather than a
+            # slow read.
+            #
+            # 必须对齐，因为两个数组都按 `const float *` 读：unsigned char 数组的对齐是 1，而
+            # Cortex-M 上未对齐的 float 读取是异常而不是慢读。
+            f"static const unsigned char {name}[] __attribute__((aligned(8))) = {{{body}}};\n"
+            f"#define {name.upper()}_LEN {len(data)}u\n")
+
+    # `image_nhwc.f32` and not `image.f32`: the chain hands these bytes to the executor, and the
+    # executor's caller fills the slot in the layout the blob declares. The host test uses the NCHW
+    # file precisely so that its permutation is *written down*; the target has no room for that and
+    # a real caller never needed it.
+    #
+    # 用 `image_nhwc.f32` 而不是 `image.f32`：链把这些字节交给执行器，而执行器的调用方按 blob 声明
+    # 的布局填槽。宿主用例用 NCHW 那份，正是为了把那次置换**写下来**；目标端没有空间做这件事，而
+    # 真实调用方从来不需要它。
+    bytes_header((fixture / "image_nhwc.f32").read_bytes(), "kat_detector_input_bytes",
+                 GENERATED / "kat_detector_input.h")
+    # `expect_nhwc.f32`, not the pair of ONNX-order files: the executor writes its slots in the blob's
+    # layout, so the bytes to compare against have to be in that layout too. Comparing them against
+    # the ONNX-order pair is what the *host* test does, and it permutes on purpose -- on the target
+    # there is nothing to permute with.
+    #
+    # 用 `expect_nhwc.f32` 而不是那两份 ONNX 顺序的文件：执行器按 blob 的布局写槽，所以要对比的字节
+    # 也必须是那个布局。拿它们去比 ONNX 顺序的那一对是**宿主**用例做的事，而它是故意做置换的——目标端
+    # 没有任何东西可以用来置换。
+    bytes_header((fixture / "expect_nhwc.f32").read_bytes(), "kat_detector_expect_bytes",
+                 GENERATED / "kat_detector_expect.h")
+
+
 def emit_nms_headers():
     """The NMS fixture's two arrays: the 448 B blob and its int32 expectation.
 
@@ -1089,6 +1180,16 @@ def build_host_emit(cc, chain):
     run([link, "-O2", *TRIM_LINK, *objects, "-lm", "-o", out])
     blob = BUILD / f"{chain}_expected.bin"
     run([out, blob])
+    # No fixture cross-check for `detector`, and that is not an omission: it is a self-comparing
+    # chain, so the emitter writes a **zero-length** `KATR` by design (the expectation is not ours
+    # to bake -- the chain read `kat_detector_expect_bytes` and compared all 1,792 numbers itself).
+    # The host leg's evidence is therefore the driver's verdict above: exit 0 means every number was
+    # within `1e-5` of the fixture, and a disagreement would carry its index.
+    #
+    # `detector` 没有夹具交叉核对，这不是遗漏：它是自比对链，所以发射器按设计写出**零长度**的
+    # `KATR`（期望不归我们去烘焙——链读了 `kat_detector_expect_bytes` 并自己比完了 1,792 个数）。
+    # 于是宿主那一腿的证据就是上面那个驱动的判定：退出 0 表示每个数都在夹具的 `1e-5` 之内，而一旦
+    # 不一致，退出码会带出它的下标。
     if chain == "nms":
         # The emitter writes a `KATR` container (magic, u32 count, then the checked bytes), so the
         # comparison is against its payload -- the first check caught the container and looked like a
@@ -1268,6 +1369,27 @@ def run_chain(chain, boards, cc, use_variants=True):
         if len(kept) != len(boards):
             print(f"[run_kat] k2m: restricted to {', '.join(kept)} (see K2M_BOARDS)", flush=True)
         boards = kept
+    if chain == "detector":
+        # Measured from the fixture, not guessed: 26.6 KiB of blob (flash), 78 KiB of arena and a
+        # 7 KiB result in `.bss` (RAM). One profile in the sweep declares 32 KiB of flash, so it
+        # cannot host this image; the two unconstrained QEMU MCUs can. Stating which board cannot
+        # is the point -- the alternative is shrinking the model until every profile agrees, which
+        # answers a question nobody asked and hides the memory row this chain exists to report.
+        #
+        # 从夹具量出来的，不是猜的：26.6 KiB 的 blob（flash），78 KiB 的 arena 与 7 KiB 的结果在
+        # `.bss`（RAM）。全量里有一个板型声明 32 KiB flash，装不下这张镜像；两块没有声明的 QEMU MCU
+        # 装得下。说清哪块板装不下才是重点——另一种做法是把模型缩到所有板型都点头，那既回答了没人问
+        # 的问题，又把这条链存在就是为了交的内存行藏了起来。
+        small = [name for name in boards
+                 if flash_bytes(name) is not None and flash_bytes(name) < DETECTOR_MIN_FLASH_BYTES]
+        for name in small:
+            print(f"[run_kat] detector: skipping {name} -- it declares "
+                  f"{flash_bytes(name) // 1024} KB of flash and the blob alone is "
+                  f"{DETECTOR_BLOB_BYTES // 1024} KB", flush=True)
+        boards = [name for name in boards if name not in small]
+        if not boards:
+            print("[run_kat] detector: no board in this selection can hold the blob", flush=True)
+            return []
     if chain == "minimind":
         small = [name for name in boards
                  if flash_bytes(name) is not None and flash_bytes(name) < MINIMIND_MIN_FLASH_BYTES]
@@ -1399,7 +1521,8 @@ def run_k3(boards, cc, use_variants=True):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--chain", choices=["k0", "k1", "k2", "k2m", "k2i8", "helloi8", "lstmreal",
-                                       "transconv", "svdf", "kvdecode", "minimind", "minimindnano", "nms", "k3",
+                                       "transconv", "svdf", "kvdecode", "minimind", "minimindnano", "nms",
+                                       "detector", "k3",
                                        "k4", "k5", "k6", "k7", "k8", "both", "all"],
                     default="both")
     ap.add_argument("--cc", default=os.environ.get("CC", "cc"))
@@ -1422,7 +1545,7 @@ def main():
     # 历史别名。
     chains = {"both": ["k0", "k1"],
               "all": ["k0", "k1", "k2", "k2i8", "helloi8", "lstmreal", "transconv", "svdf", "kvdecode",
-            "minimind", "minimindnano", "nms",
+            "minimind", "minimindnano", "nms", "detector",
                       "k2m", "k3", "k4", "k5", "k6", "k7", "k8"]}.get(args.chain, [args.chain])
     # Two tracks, and only one of them is the default. The vendor-board profiles
     # (`backend: renode`) need a Renode install, which the QEMU sweep must not
