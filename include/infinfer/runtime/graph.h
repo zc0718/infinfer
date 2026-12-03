@@ -305,32 +305,35 @@ infr_status infr_max_pool2d_output_shape(const infr_pool_params *params, const i
                                          infr_shape *out_shape);
 
 /**
- * @brief [en] fp32 max pooling over an NHWC tensor.
- * @brief [zh] 在 NHWC 张量上做 fp32 最大池化。
+ * @brief [en] Max pooling over an NHWC tensor, in fp32 or int8.
+ * @brief [zh] 在 NHWC 张量上做最大池化，支持 fp32 或 int8。
  * @param input [en] Rank-4 NHWC input, `[1, in_h, in_w, channels]`.
  * @param input [zh] 4 维 NHWC 输入，`[1, in_h, in_w, channels]`。
  * @param params [en] Window geometry; `channels` must match the input.
  * @param params [zh] 窗口几何；`channels` 必须与输入一致。
- * @param output [en] Rank-4 NHWC output whose shape must already equal `infr_max_pool2d_output_shape`; the data is overwritten.
- * @param output [zh] 4 维 NHWC 输出，其形状必须已等于 `infr_max_pool2d_output_shape`；数据会被覆盖。
+ * @param output [en] Rank-4 NHWC output with the input's dtype whose shape must already equal
+ *               `infr_max_pool2d_output_shape`; the data is overwritten.
+ * @param output [zh] 与输入同 dtype 的 4 维 NHWC 输出，其形状必须已等于
+ *               `infr_max_pool2d_output_shape`；数据会被覆盖。
  * @param workspace [en] Scratch source; rewound before returning, on every path.
  * @param workspace [zh] 临时空间来源；任何返回路径上都会先回退。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a mismatched channel
  *         count, a stride of 0, or padding not smaller than the window;
- *         INFR_ERR_UNSUPPORTED for a dtype or quantisation outside the stated subset;
+ *         INFR_ERR_UNSUPPORTED for a dtype other than fp32/int8 or a mixed-dtype pair;
  *         INFR_ERR_BUFFER_TOO_SMALL when the workspace cannot hold `kernel_h*kernel_w`
- *         floats.
+ *         elements.
  * @note [en] The reduction is a call to the registered `max` kernel over a gathered
  *            window, so this operator has no comparison of its own.
  * @note [zh] 归约是对已注册 `max` kernel 的一次调用（作用在 gather 出来的窗口上），
  *            所以本算子自己没有任何比较运算。
- * @note [en] Padding contributes negative infinity, not zero: a zero pad would win the
- *            maximum on an all-negative window and silently turn max pooling into
- *            "max of the feature map and 0". Padding must also be smaller than the
+ * @note [en] Padding contributes the dtype's smallest value, not zero: a zero pad would win
+ *            the maximum on an all-negative window and silently turn max pooling into
+ *            "max of the feature map and 0". For int8 that sentinel is `INT8_MIN`, because
+ *            0 is a real value on an asymmetric range. Padding must also be smaller than the
  *            window, so no output position can be entirely padding.
- * @note [zh] 填充贡献的是负无穷而不是 0：填 0 会在全负窗口里赢下最大值，把最大池化
- *            悄悄变成"特征图与 0 取最大"。填充还必须小于窗口，这样任何输出位置都不会
- *            完全落在填充里。
+ * @note [zh] 填充贡献的是该 dtype 的最小值而不是 0：填 0 会在全负窗口里赢下最大值，把最大
+ *            池化悄悄变成"特征图与 0 取最大"。对 int8 这个哨兵是 `INT8_MIN`，因为非对称区间
+ *            上 0 是个真实取值。填充还必须小于窗口，这样任何输出位置都不会完全落在填充里。
  * @since 0.1.0
  */
 infr_status infr_max_pool2d_f32(const infr_tensor *input, const infr_pool_params *params, infr_tensor *output,
@@ -398,10 +401,12 @@ infr_status infr_concat_output_shape(const infr_tensor *const *inputs, const inf
                                      infr_shape *out_shape);
 
 /**
- * @brief [en] fp32 concatenation of `params->input_count` tensors along one axis.
- * @brief [zh] 把 `params->input_count` 个张量沿一条轴做 fp32 拼接。
- * @param inputs [en] At least `params->input_count` non-NULL fp32 tensors.
- * @param inputs [zh] 至少 `params->input_count` 个非空 fp32 张量。
+ * @brief [en] Concatenation of `params->input_count` tensors along one axis, in fp32 or int8.
+ * @brief [zh] 把 `params->input_count` 个张量沿一条轴拼接，支持 fp32 或 int8。
+ * @param inputs [en] At least `params->input_count` non-NULL tensors, all of the same dtype (fp32
+ *               unquantised, or int8 bytes copied as they are).
+ * @param inputs [zh] 至少 `params->input_count` 个非空张量，dtype 全相同（fp32 未量化，
+ *               或按字节原样搬的 int8）。
  * @param params [en] Axis and input count.
  * @param params [zh] 轴序号与输入数。
  * @param output [en] Rank-4-compatible output whose shape must already equal
@@ -411,7 +416,8 @@ infr_status infr_concat_output_shape(const infr_tensor *const *inputs, const inf
  *                  allocates nothing and never touches it.
  * @param workspace [zh] 为与同层算子保持一致而要求非空；拼接不做任何分配，也不会碰它。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments or inconsistent shapes;
- *         INFR_ERR_UNSUPPORTED for a non-fp32 input or a single run wider than `uint32_t`;
+ *         INFR_ERR_UNSUPPORTED for a dtype other than fp32/int8, inputs of different dtypes,
+ *         or a single run wider than `uint32_t`;
  *         INFR_ERR_NOT_IMPLEMENTED when the `copy` primitive is not registered.
  * @note [en] There is no arithmetic here: each input is a run of `copy` calls into a
  *            strided window of the output, one run per position of the outer axes.
@@ -467,15 +473,17 @@ infr_status infr_transpose_output_shape(const infr_shape *input_shape, const inf
                                         infr_shape *out_shape);
 
 /**
- * @brief [en] fp32 transpose: permute the axes, moving values with the `copy` kernel.
- * @brief [zh] fp32 转置：置换各轴，用 `copy` 内核搬值。
- * @param input [en] fp32 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
- * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32 张量。
+ * @brief [en] Transpose: permute the axes, moving values with the `copy` kernel, in fp32 or
+ *        int8.
+ * @brief [zh] 转置：置换各轴，用 `copy` 内核搬值，支持 fp32 或 int8。
+ * @param input [en] fp32 unquantised or int8 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
+ * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32 未量化或 int8 张量。
  * @param params [en] Permutation; `params->rank` must be 0 or equal to the input rank.
  * @param params [zh] 置换；`params->rank` 必须是 0 或等于输入的秩。
- * @param output [en] fp32 output whose shape must already equal `infr_transpose_output_shape`;
- *               the data is overwritten.
- * @param output [zh] 形状必须已等于 `infr_transpose_output_shape` 的 fp32 输出；数据会被覆盖。
+ * @param output [en] Output with the input's dtype whose shape must already equal
+ *               `infr_transpose_output_shape`; the data is overwritten.
+ * @param output [zh] 与输入同 dtype 的输出，形状必须已等于 `infr_transpose_output_shape`；
+ *               数据会被覆盖。
  * @param workspace [en] Scratch source. Needed only when no contiguous run exists in output
  *                  order (the NHWC to NCHW case), where it must hold `output->shape.count`
  *                  floats; rewound before returning, on every path.
@@ -483,7 +491,8 @@ infr_status infr_transpose_output_shape(const infr_shape *input_shape, const inf
  *                  才用到，此时需能放下 `output->shape.count` 个 float；任何返回路径上都会
  *                  先回退。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a rank or shape mismatch;
- *         INFR_ERR_UNSUPPORTED for a non-fp32 tensor or more than `UINT32_MAX` elements;
+ *         INFR_ERR_UNSUPPORTED for a dtype other than fp32/int8 or more than `UINT32_MAX`
+ *         elements;
  *         INFR_ERR_BUFFER_TOO_SMALL when the workspace cannot hold the gathered output;
  *         INFR_ERR_NOT_IMPLEMENTED when `copy` is not registered.
  * @note [en] Three paths, chosen by what can be a contiguous copy: identity is one call; a
@@ -560,22 +569,24 @@ infr_status infr_slice_output_shape(const infr_shape *input_shape, const infr_sl
                                     infr_shape *out_shape);
 
 /**
- * @brief [en] fp32 slice: cut a strided view out of a tensor, moving values with `copy`.
- * @brief [zh] fp32 切片：从张量里切出一个带步长的视图，用 `copy` 搬值。
- * @param input [en] fp32 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
- * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32 张量。
+ * @brief [en] Slice: cut a strided view out of a tensor, moving values with `copy`, in fp32 or
+ *        int8.
+ * @brief [zh] 切片：从张量里切出一个带步长的视图，用 `copy` 搬值，支持 fp32 或 int8。
+ * @param input [en] fp32 unquantised or int8 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
+ * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32 未量化或 int8 张量。
  * @param params [en] Axes, start, end and step.
  * @param params [zh] 轴、起止与步长。
- * @param output [en] fp32 output whose shape must already equal `infr_slice_output_shape`;
- *               the data is overwritten.
- * @param output [zh] 形状必须已等于 `infr_slice_output_shape` 的 fp32 输出；数据会被覆盖。
+ * @param output [en] Output with the input's dtype whose shape must already equal
+ *               `infr_slice_output_shape`; the data is overwritten.
+ * @param output [zh] 与输入同 dtype 的输出，形状必须已等于 `infr_slice_output_shape`；
+ *               数据会被覆盖。
  * @param workspace [en] Scratch source, used only when the innermost axis is strided, where it
  *                  must hold `output->shape.elem_count` floats; rewound on every path.
  * @param workspace [zh] 临时空间来源，仅在末轴带步长时使用，此时需能放下
  *                  `output->shape.elem_count` 个 float；任何路径都会回退。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, an axis out of range or
- *         repeated, or a shape mismatch; INFR_ERR_UNSUPPORTED for a non-fp32 tensor, a step
- *         below 1 (a reversal), or more than `UINT32_MAX` elements;
+ *         repeated, or a shape mismatch; INFR_ERR_UNSUPPORTED for a dtype other than
+ *         fp32/int8, a step below 1 (a reversal), or more than `UINT32_MAX` elements;
  *         INFR_ERR_BUFFER_TOO_SMALL when the workspace cannot hold the gathered output;
  *         INFR_ERR_NOT_IMPLEMENTED when `copy` is not registered.
  * @note [en] Two paths, the same rule as `transpose`: when the innermost axis has step 1 every

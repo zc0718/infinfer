@@ -200,3 +200,141 @@ TEST(GraphMaxPool2d, RejectsArgumentsOutsideTheStatedSubset) {
               infr_max_pool2d_f32(&quantized, &fixture.params, &fixture.output, &workspace));
     EXPECT_EQ(0U, infr_workspace_used(&workspace));
 }
+
+/* int8 joined the operator on 2026-12-03 (G-336). What is new is not the comparison -- the
+ * `max` kernel already compares bytes -- but the padding sentinel, and that is what these
+ * cases pin: the pad must be INT8_MIN, while a zero that is really in the data must still
+ * win. The two together separate "smallest byte" from "zero".
+ *
+ * int8 于 2026-12-03 加入。新东西不是比较本身——`max` 内核本来就在比字节——而是填充哨兵，
+ * 这正是下面几条钉住的：填充必须是 INT8_MIN，而数据里真实的 0 仍然要能赢。两者合起来才把
+ * 「最小字节」和「零」分开。 */
+
+namespace {
+
+std::vector<int8_t> reference_max_pool_i8(const std::vector<int8_t>& in, uint32_t in_h, uint32_t in_w,
+                                          uint32_t channels, uint32_t out_h, uint32_t out_w, uint32_t kh,
+                                          uint32_t kw, uint32_t stride_h, uint32_t stride_w, uint32_t pad_h,
+                                          uint32_t pad_w) {
+    std::vector<int8_t> out(static_cast<size_t>(out_h) * out_w * channels, 0);
+    for (uint32_t oy = 0; oy < out_h; ++oy) {
+        for (uint32_t ox = 0; ox < out_w; ++ox) {
+            for (uint32_t c = 0; c < channels; ++c) {
+                int8_t best = std::numeric_limits<int8_t>::min();
+                for (uint32_t ky = 0; ky < kh; ++ky) {
+                    for (uint32_t kx = 0; kx < kw; ++kx) {
+                        const int64_t iy = static_cast<int64_t>(oy) * stride_h + ky - pad_h;
+                        const int64_t ix = static_cast<int64_t>(ox) * stride_w + kx - pad_w;
+                        if (iy < 0 || ix < 0 || iy >= static_cast<int64_t>(in_h) ||
+                            ix >= static_cast<int64_t>(in_w)) {
+                            continue;
+                        }
+                        const size_t index =
+                            ((static_cast<size_t>(iy) * in_w) + static_cast<size_t>(ix)) * channels + c;
+                        best = in[index] > best ? in[index] : best;
+                    }
+                }
+                out[(static_cast<size_t>(oy) * out_w + ox) * channels + c] = best;
+            }
+        }
+    }
+    return out;
+}
+
+void bind_i8(infr_tensor* input, infr_tensor* output, std::vector<int8_t>* input_data, std::vector<int8_t>* output_data,
+             const uint32_t in_dims[4], const uint32_t out_dims[4]) {
+    infr_shape in_shape{};
+    infr_shape out_shape{};
+    EXPECT_EQ(INFR_OK, infr_shape_init(&in_shape, 4U, in_dims));
+    EXPECT_EQ(INFR_OK, infr_shape_init(&out_shape, 4U, out_dims));
+    EXPECT_EQ(INFR_OK, infr_tensor_init(input, input_data->data(), INFR_DTYPE_I8, &in_shape));
+    EXPECT_EQ(INFR_OK, infr_tensor_init(output, output_data->data(), INFR_DTYPE_I8, &out_shape));
+}
+
+}  // namespace
+
+TEST(GraphMaxPool2d, Int8PaddingUsesTheSmallestByteNotZero) {
+    /* Same shape as the fp32 case above: every value is negative, so a zero pad would win at
+     * every border position and lift the whole map to zero. */
+    const uint32_t in_dims[4] = {1U, 3U, 3U, 1U};
+    const uint32_t out_dims[4] = {1U, 3U, 3U, 1U};
+
+    std::vector<int8_t> input_data = {-9, -8, -7, -6, -5, -4, -3, -2, -1};
+    std::vector<int8_t> output_data(9U, 0);
+
+    infr_tensor input{};
+    infr_tensor output{};
+    bind_i8(&input, &output, &input_data, &output_data, in_dims, out_dims);
+    const infr_pool_params params{3U, 3U, 1U, 1U, 1U, 1U, 1U};
+
+    alignas(8) uint8_t workspace_bytes[kWorkspaceBytes] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    ASSERT_EQ(INFR_OK, infr_max_pool2d_f32(&input, &params, &output, &workspace));
+
+    const auto want = reference_max_pool_i8(input_data, 3U, 3U, 1U, 3U, 3U, 3U, 3U, 1U, 1U, 1U, 1U);
+    ASSERT_EQ(want.size(), output_data.size());
+    for (size_t i = 0; i < want.size(); ++i) {
+        EXPECT_EQ(want[i], output_data[i]) << "element " << i;
+    }
+    /* The corner sees four inputs; with a zero pad it would read 0. */
+    EXPECT_EQ(-5, static_cast<int>(output_data[0]));
+    EXPECT_EQ(0U, infr_workspace_used(&workspace));
+}
+
+TEST(GraphMaxPool2d, Int8ZeroInTheDataStillWins) {
+    /* The sentinel is INT8_MIN, so a real 0 must still beat negative neighbours. If the pad
+     * value had been written into the window unconditional, or a zero window had been used
+     * as the seed, this case would return -3. */
+    const uint32_t in_dims[4] = {1U, 2U, 2U, 1U};
+    const uint32_t out_dims[4] = {1U, 1U, 1U, 1U};
+
+    std::vector<int8_t> input_data = {-3, 0, -7, -1};
+    std::vector<int8_t> output_data(1U, -100);
+
+    infr_tensor input{};
+    infr_tensor output{};
+    bind_i8(&input, &output, &input_data, &output_data, in_dims, out_dims);
+    const infr_pool_params params{2U, 2U, 2U, 2U, 0U, 0U, 1U};
+
+    alignas(8) uint8_t workspace_bytes[kWorkspaceBytes] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    ASSERT_EQ(INFR_OK, infr_max_pool2d_f32(&input, &params, &output, &workspace));
+
+    EXPECT_EQ(0, static_cast<int>(output_data[0]));
+}
+
+TEST(GraphMaxPool2d, Int8RejectsMixedDtypesAndOtherWidths) {
+    const uint32_t in_dims[4] = {1U, 2U, 2U, 1U};
+    const uint32_t out_dims[4] = {1U, 1U, 1U, 1U};
+
+    std::vector<int8_t> input_data = {-3, 0, -7, -1};
+    std::vector<float> float_output(1U, 0.0F);
+    std::vector<int8_t> word_output(4U, 0);
+
+    infr_shape in_shape{};
+    infr_shape out_shape{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&in_shape, 4U, in_dims));
+    ASSERT_EQ(INFR_OK, infr_shape_init(&out_shape, 4U, out_dims));
+
+    infr_tensor input{};
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&input, input_data.data(), INFR_DTYPE_I8, &in_shape));
+
+    /* int8 input with an fp32 output: a conversion per element is a different operator. */
+    infr_tensor fp32_output{};
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&fp32_output, float_output.data(), INFR_DTYPE_F32, &out_shape));
+    const infr_pool_params params{2U, 2U, 2U, 2U, 0U, 0U, 1U};
+
+    alignas(8) uint8_t workspace_bytes[kWorkspaceBytes] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_max_pool2d_f32(&input, &params, &fp32_output, &workspace));
+
+    /* An int32 output is refused by dtype, not reinterpreted as four int8 lanes. */
+    infr_tensor i32_output{};
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&i32_output, word_output.data(), INFR_DTYPE_I32, &out_shape));
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_max_pool2d_f32(&input, &params, &i32_output, &workspace));
+    EXPECT_EQ(0U, infr_workspace_used(&workspace));
+}

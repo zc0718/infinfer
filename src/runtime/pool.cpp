@@ -1,5 +1,6 @@
 // Conan::ImportStart
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 #include <infinfer/runtime/graph.h>
@@ -29,7 +30,19 @@
  *  1. 填充贡献负无穷。填 0 会赢过窗口里所有负值，于是结果里混进一行 0，最大池化就
  *     悄悄变成了 max(x, 0)。
  *  2. 填充必须小于窗口，保证没有哪个输出位置完全落在填充里——否则正确答案是负无穷，
- *     而那几乎从来不是图想要的。 */
+ *     而那几乎从来不是图想要的。
+ *
+ * int8 joined on 2026-12-03 (G-335/G-336) and it changes rule 1 from "-infinity" to
+ * "the dtype's smallest value": for int8 that is INT8_MIN. Zero is a **real value**
+ * on an asymmetric range, so a zero pad would pool against a real 0 and produce a
+ * plausible-looking wrong answer -- the same failure as fp32, one dtype further in.
+ * The rest of the operator is dtype-blind: the window is gathered byte-wise and the
+ * comparison stays inside the `max` kernel.
+ *
+ * int8 于 2026-12-03 加入，它把规则 1 从「负无穷」改写成「该 dtype 的最小值」：对
+ * int8 就是 INT8_MIN。非对称区间上 0 是个**真实取值**，填 0 等于拿真正的 0 去争最大，
+ * 得到一个看起来合理的错误答案——与 fp32 同一种失败，只是又深一层。算子的其余部分
+ * 与 dtype 无关：窗口按字节 gather，比较仍然留在 `max` 内核里。 */
 
 namespace {
 
@@ -52,7 +65,18 @@ infr_status build_plan(const infr_tensor* input, const infr_pool_params* params,
     if (input->shape.rank != 4U || output->shape.rank != 4U) {
         return INFR_ERR_UNSUPPORTED;
     }
-    if (!infr_detail::is_f32(input) || !infr_detail::is_f32(output)) {
+    /* fp32 unquantised, or int8 under any monotone quantisation. The int8 arm does not
+     * inspect `quant` on purpose: a window compares values inside one channel, and both
+     * per-tensor and per-channel quantisation preserve order there, so the byte maximum
+     * is the real maximum either way. Refusing a quant record the body never reads would
+     * reject exactly the tensors this operator exists to pool.
+     *
+     * fp32 未量化，或 int8 配任意保序量化。int8 这一支**故意**不看 `quant`：窗口只在
+     * 同一个通道内比较，而逐张量与逐通道量化在那里都保序，所以两种情况下字节最大值都是
+     * 实值最大值。拒绝一个本来就没人读的量化记录，等于把这个算子本该池化的张量挡在门外。 */
+    const bool input_ok = infr_detail::is_f32(input) || input->dtype == INFR_DTYPE_I8;
+    const bool output_ok = infr_detail::is_f32(output) || output->dtype == INFR_DTYPE_I8;
+    if (!input_ok || !output_ok || input->dtype != output->dtype) {
         return INFR_ERR_UNSUPPORTED;
     }
     if (input->shape.dims[0] != 1U || output->shape.dims[0] != 1U) {
@@ -151,7 +175,14 @@ infr_status infr_max_pool2d_f32(const infr_tensor* input, const infr_pool_params
     if (status != INFR_OK) {
         return status;
     }
-    const infr_kernel_desc* reduce = infr_kernel_find_best("max", INFR_DTYPE_F32, INFR_QUANT_NONE);
+    /* One element width for the pointers, one dtype for the lookup: the `max` kernel reads
+     * its count in elements, so the gather below speaks bytes and the kernel stays as it is.
+     *
+     * 指针用一个元素宽度，查表用一个 dtype：`max` 内核按元素收计数，所以下面的 gather
+     * 只说字节，内核保持原样。 */
+    const infr_dtype element_dtype = output->dtype;
+    const size_t element_bytes = element_dtype == INFR_DTYPE_I8 ? 1U : sizeof(float);
+    const infr_kernel_desc* reduce = infr_kernel_find_best("max", element_dtype, INFR_QUANT_NONE);
     if (reduce == nullptr) {
         return INFR_ERR_NOT_IMPLEMENTED;
     }
@@ -159,39 +190,49 @@ infr_status infr_max_pool2d_f32(const infr_tensor* input, const infr_pool_params
     const size_t mark = infr_workspace_mark(workspace);
     const size_t window_len = static_cast<size_t>(plan.kh) * plan.kw;
     void* window_raw = nullptr;
-    status = infr_workspace_alloc(workspace, window_len * sizeof(float), alignof(float), &window_raw);
+    status = infr_workspace_alloc(workspace, window_len * element_bytes, alignof(float), &window_raw);
     if (status != INFR_OK) {
         (void)infr_workspace_release(workspace, mark);
         return status;
     }
 
-    auto* window = static_cast<float*>(window_raw);
-    const auto* in = static_cast<const float*>(input->data);
-    auto* out = static_cast<float*>(output->data);
-    constexpr float kPad = -std::numeric_limits<float>::infinity();
+    auto* window = static_cast<unsigned char*>(window_raw);
+    const auto* in = static_cast<const unsigned char*>(input->data);
+    auto* out = static_cast<unsigned char*>(output->data);
+    /* The pad is the dtype's minimum, held in a local so its address can be the gather's
+     * fallback source: `-inf` for fp32, `INT8_MIN` for int8 (never 0 -- see the file note).
+     *
+     * 填充值是该 dtype 的最小值，先放进局部变量，好让它的地址充当 gather 的兜底来源：
+     * fp32 用 `-inf`，int8 用 `INT8_MIN`（绝不用 0——见文件顶部的说明）。 */
+    const float pad_f32 = -std::numeric_limits<float>::infinity();
+    const int8_t pad_i8 = std::numeric_limits<int8_t>::min();
+    const auto* pad = element_dtype == INFR_DTYPE_I8 ? reinterpret_cast<const unsigned char*>(&pad_i8)
+                                                     : reinterpret_cast<const unsigned char*>(&pad_f32);
 
     for (uint32_t oy = 0U; oy < plan.out_h; ++oy) {
         const int32_t base_y = static_cast<int32_t>(oy * plan.stride_h) - static_cast<int32_t>(plan.pad_h);
         for (uint32_t ox = 0U; ox < plan.out_w; ++ox) {
             const int32_t base_x = static_cast<int32_t>(ox * plan.stride_w) - static_cast<int32_t>(plan.pad_w);
-            float* pixel = out + ((static_cast<size_t>(oy) * plan.out_w) + ox) * plan.channels;
+            unsigned char* pixel =
+                out + (((static_cast<size_t>(oy) * plan.out_w) + ox) * plan.channels * element_bytes);
 
             for (uint32_t channel = 0U; channel < plan.channels; ++channel) {
                 for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
                     const int32_t iy = base_y + static_cast<int32_t>(ky);
                     for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
                         const int32_t ix = base_x + static_cast<int32_t>(kx);
-                        float value = kPad;
+                        const unsigned char* source = pad;
                         if (iy >= 0 && ix >= 0 && iy < static_cast<int32_t>(plan.in_h) &&
                             ix < static_cast<int32_t>(plan.in_w)) {
                             const size_t pixel_index = (static_cast<size_t>(iy) * plan.in_w) + static_cast<size_t>(ix);
-                            value = in[(pixel_index * plan.channels) + channel];
+                            source = in + (((pixel_index * plan.channels) + channel) * element_bytes);
                         }
-                        window[(static_cast<size_t>(ky) * plan.kw) + kx] = value;
+                        std::memcpy(window + (((static_cast<size_t>(ky) * plan.kw) + kx) * element_bytes), source,
+                                    element_bytes);
                     }
                 }
                 const void* reduce_inputs[1] = {window};
-                void* reduce_output[1] = {&pixel[channel]};
+                void* reduce_output[1] = {pixel + (static_cast<size_t>(channel) * element_bytes)};
                 status = reduce->fn(reduce_inputs, reduce_output, static_cast<uint32_t>(window_len), nullptr);
                 if (status != INFR_OK) {
                     (void)infr_workspace_release(workspace, mark);
