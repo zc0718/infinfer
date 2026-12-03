@@ -36,6 +36,9 @@
 #if defined(KAT_CHAIN_DETECTOR_I8)
 #include "kat_chain_detector_i8.h"
 #endif
+#if defined(KAT_CHAIN_DETECTOR_TFLITE)
+#include "kat_chain_detector_tflite.h"
+#endif
 #if defined(KAT_CHAIN_KVDECODE)
 #include "kat_chain_kvdecode.h"
 #endif
@@ -90,6 +93,8 @@
 #include "generated/kat_nms_image.h"
 #elif defined(KAT_CHAIN_DETECTOR)
 #include "generated/kat_detector_image.h"
+#elif defined(KAT_CHAIN_DETECTOR_TFLITE)
+#include "generated/kat_detector_tflite_input.h"
 #elif defined(KAT_CHAIN_DETECTOR_I8)
 #include "generated/kat_detector_i8_input.h"
 #elif defined(KAT_CHAIN_K2)
@@ -243,6 +248,20 @@ typedef kat_detector_i8_result kat_result;
 #define kat_run kat_detector_i8_run
 #define kat_expect_len kat_detector_i8_expect_len
 #define kat_expect kat_detector_i8_expect
+#elif defined(KAT_CHAIN_DETECTOR_TFLITE)
+/* Self-comparing: the chain holds the target's bytes to TFLite's own int8 answer with a one-step
+ * bound, which is the bound the host measured. A driver-side memcmp would be a **stricter** claim
+ * than anything measured, and it would go red on the logistic curve -- the one place two correct
+ * implementations legitimately differ.
+ *
+ * 自比对：链把目标端的字节对齐到 TFLite 自己的 int8 答案，界是宿主量到的一步。驱动侧的 memcmp
+ * 会比任何量过的说法都严，而且会在 logistic 曲线上变红——那是两份正确实现唯一合法分歧的地方。
+ */
+#define KAT_SELFCOMPARING 1
+typedef kat_detector_tflite_result kat_result;
+#define kat_run kat_detector_tflite_run
+#define kat_expect_len kat_detector_tflite_expect_len
+#define kat_expect kat_detector_tflite_expect
 #elif defined(KAT_CHAIN_KVDECODE)
 /* Self-comparing for the same reason `lstmreal` is: the softmax calls `expf`, and newlib and glibc
  * round it differently in the last place, so a driver-side memcmp would go red for a reason that is

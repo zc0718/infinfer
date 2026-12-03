@@ -90,7 +90,7 @@ CHAINS_NEEDING_CPP = {"k2", "k2m", "k2i8", "helloi8", "lstmreal", "transconv", "
                      # blob 执行器调的是 L2 算子，而它们以 C++ 住在 `src/runtime`；检测器的图碰到其中
                      # 十二个（conv2d、max_pool2d、resize、softmax、slice、concat、transpose、add、
                      # sub……）外加一次声明。
-                     "detector", "detector_i8"}
+                     "detector", "detector_i8", "detector_tflite"}
 CHAIN_SOURCES = {
     "k0": [HERE / "kat_chain.c"],
     "k1": [HERE / "kat_chain_k1.c"],
@@ -142,6 +142,15 @@ CHAIN_SOURCES = {
     # **同一张图、量化之后**：同一个执行器、同一个期望（ONNX Runtime 的答案），容差按 int8 步长
     # 给。它存在是因为 M7 要求一条目标端腿，而宿主上的重叠率不是目标端。
     "detector_i8": [HERE / "kat_chain_detector_i8.c", HERE / "blob_graph.c"],
+    # The blob the **importer** produced from TFLite's own int8 model, held to what TFLite's
+    # interpreter answers. It sits beside `detector_i8` rather than replacing it because they carry
+    # different artifacts: that one is the measurement script's blob against ONNX Runtime's float
+    # answer, this one is the front end's blob against TFLite's int8 answer.
+    #
+    # **导入器**从 TFLite 自己的 int8 模型产出的 blob，对着 TFLite 解释器的答案校验。它与
+    # `detector_i8` 并立而不是取代它，因为两者装的是不同产物：前者是测量脚本的 blob 对 ONNX
+    # Runtime 的浮点答案，后者是前端的 blob 对 TFLite 的 int8 答案。
+    "detector_tflite": [HERE / "kat_chain_detector_tflite.c", HERE / "blob_graph.c"],
     "k3": [HERE / "kat_chain_k3.c"],
     # The first chain whose operator is *composed*: the blob drives `infr_slice_f32`, so the target
     # also proves the run-coalescing survives a hand-built node table. Small enough to travel as C
@@ -236,6 +245,14 @@ CHAIN_FLAGS = {
     # 悄悄多占 RAM——错也要错在这一侧。
     "detector": ["-DKAT_CHAIN_DETECTOR", "-DKAT_BLOB_MAX_NODES=64", "-DKAT_BLOB_MAX_SLOTS=80"],
     "detector_i8": ["-DKAT_CHAIN_DETECTOR_I8"],
+    # The imported blob is **71 nodes and 112 slots**, past the 64/80 defaults `k2i8` needs. The two
+    # tables live on the stack, and the defaults were chosen for a 32 KiB board; this chain only runs
+    # where the RAM is measured to fit, so the numbers are pinned here rather than raised globally.
+    #
+    # 导入的 blob 是 **71 节点 / 112 槽**，超过 `k2i8` 需要的 64/80 默认值。两张表在栈上，而默认
+    # 值是为 32 KiB 的片子定的；这条链只在量过得住的板上跑，所以数字钉在这里，而不是全局抬高。
+    "detector_tflite": ["-DKAT_CHAIN_DETECTOR_TFLITE", "-DKAT_I8_MAX_SLOTS=112",
+                        "-DKAT_I8_MAX_NODES=71"],
     "k3": ["-DKAT_CHAIN_K3"],
     "k4": ["-DKAT_CHAIN_K4"],
     "k5": ["-DKAT_CHAIN_K5"],
@@ -264,6 +281,7 @@ CHAIN_IDS = {
     "nms": "nms",
     "detector": "detector",
     "detector_i8": "detector",
+    "detector_tflite": "detector",
     "k3": "k3_tier_parity",
     "k4": "k4_slice",
     "k5": "k5_composed",
@@ -423,7 +441,8 @@ def sources(chain, tier=None):
         extra = sorted((ROOT / f"src/kernel/{tier}").glob("*.c"))
         if not extra:
             raise SystemExit(f"run_kat: no sources under src/kernel/{tier}/")
-    elif chain in ("k2m", "lstmreal", "minimind", "minimindnano", "detector", "detector_i8"):
+    elif chain in ("k2m", "lstmreal", "minimind", "minimindnano", "detector", "detector_i8",
+                   "detector_tflite"):
         # The blob as a linker-visible object rather than as a C array: 1.4 MB for MobileNet, and
         # 39 KB for the translated LSTM, which is past the point where spelling bytes as text buys
         # anything. Generated next to the header by the chain's own emitter, and listed here so
@@ -434,7 +453,7 @@ def sources(chain, tier=None):
         # 这里登记，于是这条链的每一次构建——宿主与目标——链接的是同一份字节。
         segment = {"k2m": "k2m", "lstmreal": "lstmreal", "minimind": "minimind",
                    "minimindnano": "minimind_nano", "detector": "detector",
-                   "detector_i8": "detector_i8"}[chain]
+                   "detector_i8": "detector_i8", "detector_tflite": "detector_tflite"}[chain]
         extra = [GENERATED / f"kat_{segment}_blob.S"]
         if chain in ("minimind", "minimindnano"):
             # Two graphs, two segments: the prompt pass and the three decode steps -- per profile.
@@ -822,6 +841,8 @@ def emit_fixture_headers(chain):
         emit_detector_headers()
     elif chain == "detector_i8":
         emit_detector_i8_headers()
+    elif chain == "detector_tflite":
+        emit_detector_tflite_headers()
     elif chain == "k4":
         emit_k4_headers()
     elif chain == "k5":
@@ -1138,6 +1159,38 @@ def emit_detector_i8_headers():
         f"#define KAT_DETECTOR_I8_OUT_ZERO {out_zero}\n"
         f"static const unsigned char kat_detector_i8_input_bytes[] = {{{body}}};\n"
         f"#define KAT_DETECTOR_I8_INPUT_LEN {len(quantised)}u\n")
+
+
+def emit_detector_tflite_headers():
+    """The **imported** detector's three arrays: its blob, its input, and TFLite's own answer.
+
+    Nothing here is derived: the blob is the committed `detector_tflite_i8.blob` (written by
+    `emit_detector_int8_import_case.py`, which calls the importer and edits nothing), the input is
+    its `image_i8.bin` (already quantised with the model's step, zero point -1), and the expectation
+    is its `expect_boxes_i8.bin` -- what TFLite's interpreter answered on that input. Deriving any
+    of them here would put a second producer between the model and the verdict.
+
+    这里什么都不推导：blob 是已提交的 `detector_tflite_i8.blob`（由
+    `emit_detector_int8_import_case.py` 写下，它只调用导入器、不改任何字节），输入是它的
+    `image_i8.bin`（已按模型的步长量化，零点 -1），期望是它的 `expect_boxes_i8.bin`——TFLite
+    解释器在那个输入上给出的答案。在这里推导其中任何一个，都等于在模型与判定之间加第二个生产者。
+    """
+    fixture = ROOT / "test_package/resources/kat/detector"
+    run([sys.executable, PREP / "emit_blob_image.py", "--segment", "--name",
+         "kat_detector_tflite_blob", fixture / "detector_tflite_i8.blob",
+         GENERATED / "kat_detector_tflite_blob.h"])
+    for source, name, target in (
+            ("image_i8.bin", "kat_detector_tflite_input_bytes", "kat_detector_tflite_input.h"),
+            ("expect_boxes_i8.bin", "kat_detector_tflite_expect_bytes",
+             "kat_detector_tflite_expect.h")):
+        data = (fixture / source).read_bytes()
+        body = ",".join(str(byte) for byte in data)
+        (GENERATED / target).write_text(
+            f"/* Generated by run_kat.py from {source}; do not edit. */\n"
+            "#pragma once\n"
+            f"static const unsigned char {name}[] = {{{body}}};\n"
+            f"#define {name.upper()}_LEN {len(data)}u\n",
+            encoding="utf-8")
 
 
 def emit_nms_headers():
@@ -1634,7 +1687,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--chain", choices=["k0", "k1", "k2", "k2m", "k2i8", "helloi8", "lstmreal",
                                        "transconv", "svdf", "kvdecode", "minimind", "minimindnano", "nms",
-                                       "detector", "detector_i8", "k3",
+                                       "detector", "detector_i8", "detector_tflite", "k3",
                                        "k4", "k5", "k6", "k7", "k8", "both", "all"],
                     default="both")
     ap.add_argument("--cc", default=os.environ.get("CC", "cc"))
@@ -1662,7 +1715,7 @@ def main():
     # 历史别名。
     chains = {"both": ["k0", "k1"],
               "all": ["k0", "k1", "k2", "k2i8", "helloi8", "lstmreal", "transconv", "svdf", "kvdecode",
-            "minimind", "minimindnano", "nms", "detector", "detector_i8",
+            "minimind", "minimindnano", "nms", "detector", "detector_i8", "detector_tflite",
                       "k2m", "k3", "k4", "k5", "k6", "k7", "k8"]}.get(args.chain, [args.chain])
     # Two tracks, and only one of them is the default. The vendor-board profiles
     # (`backend: renode`) need a Renode install, which the QEMU sweep must not

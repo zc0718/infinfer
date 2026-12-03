@@ -1803,16 +1803,26 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
         } else if (node_op[index] == KAT_BLOB_OP_OUTPUT) {
             /* A declaration: it produces no slot and computes nothing. */
         } else if (node_op[index] == 1U || node_op[index] == 2U || node_op[index] == 4U ||
-                   node_op[index] == 6U || node_op[index] == 7U || node_op[index] == 8U ||
-                   node_op[index] == 9U || node_op[index] == 10U || node_op[index] == 11U ||
-                   node_op[index] == 14U || node_op[index] == KAT_BLOB_OP_ACTIVATION) {
+                   node_op[index] == 5U || node_op[index] == 6U || node_op[index] == 7U ||
+                   node_op[index] == 8U || node_op[index] == 9U || node_op[index] == 10U ||
+                   node_op[index] == 11U || node_op[index] == 14U || node_op[index] == 18U ||
+                   node_op[index] == KAT_BLOB_OP_ACTIVATION) {
             /* Everything the vocabulary can run goes in **node order**, whether or not its arm is
              * written yet: an operator that is still refused says so when it is reached, with the
              * node index, instead of failing the whole graph at parse time and hiding how far the
              * port has got.
              *
-             * 词表里能跑的都按**节点顺序**记下来，不管它的臂写了没有：还没写的算子在被执行到时
-             * 自己说不行、并给出节点下标，而不是在解析期就把整张图否掉、把移植进度藏起来。 */
+             * This list is a second spelling of the arm dispatch, and it has already cost one
+             * debugging round: `mul` (5) and `pad` (18) had arms but were not listed here, so a
+             * graph containing them died at parse time with `KAT_BLOB_ERR_OP` and a node index of
+             * `-1` -- which reads as "the graph is malformed", not "this list is stale".
+             *
+             * 词表里能跑的都按**节点顺序**记下来，不管它的臂写了没有：还没写的算子在被执行到时自己
+             * 说不行、并给出节点下标，而不是在解析期就把整张图否掉、把移植进度藏起来。
+             *
+             * 这份清单是臂分派的第二处拼写，已经花掉过一轮调试：`mul`(5) 与 `pad`(18) 有臂却不在这
+             * 里，于是含它们的图在解析期以 `KAT_BLOB_ERR_OP` 加节点下标 `-1` 收场——读起来像"图坏了"，
+             * 而不是"这份清单过期了"。 */
             if (op_count >= KAT_I8_MAX_NODES) {
                 return KAT_BLOB_ERR_TABLE;
             }
@@ -1963,7 +1973,50 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
             if (slots[a_index].scale != slots[out_index].scale || slots[b_index].scale != slots[out_index].scale ||
                 slots[a_index].zero_point != slots[out_index].zero_point ||
                 slots[b_index].zero_point != slots[out_index].zero_point) {
-                return KAT_BLOB_ERR_SLOT;
+                /* Three **different** records: the model was quantised by a converter that gave each
+                 * operand its own step, so the one-record row cannot serve it. Same choice the host
+                 * reader makes, and the same entry points: scale each term with its own record and
+                 * clamp once.
+                 *
+                 * 三份**不同**的记录：模型是被一个给每个操作数各自步长的转换器量化的，单记录的行服务
+                 * 不了。与宿主读取器同一个选择、同一批入口：用各自的记录缩放每一项、只截断一次。 */
+                infr_quant quant_a;
+                infr_quant quant_b;
+                infr_quant quant_y;
+                infr_status requant;
+                memset(&quant_a, 0, sizeof quant_a);
+                memset(&quant_b, 0, sizeof quant_b);
+                memset(&quant_y, 0, sizeof quant_y);
+                quant_a.kind = INFR_QUANT_PER_TENSOR;
+                quant_a.scale = slots[a_index].scale;
+                quant_a.zero_point = slots[a_index].zero_point;
+                quant_b.kind = INFR_QUANT_PER_TENSOR;
+                quant_b.scale = slots[b_index].scale;
+                quant_b.zero_point = slots[b_index].zero_point;
+                quant_y.kind = INFR_QUANT_PER_TENSOR;
+                quant_y.scale = slots[out_index].scale;
+                quant_y.zero_point = slots[out_index].zero_point;
+                if (node_op[node] == 6U) {
+                    requant = infr_add_i8_requant(
+                        (const int8_t *)i8_slot_operand(bytes, &slots[a_index], input, input_slot,
+                                                        a_index, arena, slot_at),
+                        (const int8_t *)i8_slot_operand(bytes, &slots[b_index], input, input_slot,
+                                                        b_index, arena, slot_at),
+                        (int8_t *)(arena + slot_at[out_index]), i8_slot_count(&slots[out_index]),
+                        &quant_a, &quant_b, &quant_y);
+                } else {
+                    requant = infr_sub_i8_requant(
+                        (const int8_t *)i8_slot_operand(bytes, &slots[a_index], input, input_slot,
+                                                        a_index, arena, slot_at),
+                        (const int8_t *)i8_slot_operand(bytes, &slots[b_index], input, input_slot,
+                                                        b_index, arena, slot_at),
+                        (int8_t *)(arena + slot_at[out_index]), i8_slot_count(&slots[out_index]),
+                        &quant_a, &quant_b, &quant_y);
+                }
+                if (requant != INFR_OK) {
+                    return KAT_BLOB_ERR_OP;
+                }
+                continue;
             }
             if (infr_kernel_register_scalar() != INFR_OK) {
                 return KAT_BLOB_ERR_OP;
@@ -1979,6 +2032,84 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
             cell.scale = slots[out_index].scale;
             cell.zero_point = slots[out_index].zero_point;
             if (body->fn(operands, results, i8_slot_count(&slots[out_index]), &cell) != INFR_OK) {
+                return KAT_BLOB_ERR_OP;
+            }
+            continue;
+        }
+
+        if (node_op[node] == 5U) { /* mul, three records wide */
+            /* The quantised multiply, which the TFLite detector's `silu` needs: `MUL(x, sigmoid(x))`
+             * leaves two operands with their own steps and stores the product in a third. A node
+             * whose three records happen to agree is served by the same entry point -- it is the
+             * general case, and a second path for the special one would be a second rounding rule.
+             *
+             * 量化乘法，TFLite 检测器的 `silu` 需要它：`MUL(x, sigmoid(x))` 留下两个各有步长的操作数、
+             * 把乘积存进第三步。三份记录恰好相同的节点也走同一个入口——那是一般情形，为特例再开一条路
+             * 等于第二个舍入规则。 */
+            const uint32_t a_index = node_in_slot[node];
+            const uint32_t b_index = node_w_slot[node];
+            const uint32_t out_index = node_out_slot[node];
+            infr_quant quant_a;
+            infr_quant quant_b;
+            infr_quant quant_y;
+            if (b_index == NO_SLOT_I8 || i8_slot_count(&slots[a_index]) != i8_slot_count(&slots[out_index]) ||
+                i8_slot_count(&slots[b_index]) != i8_slot_count(&slots[out_index])) {
+                return KAT_BLOB_ERR_SHAPE;
+            }
+            memset(&quant_a, 0, sizeof quant_a);
+            memset(&quant_b, 0, sizeof quant_b);
+            memset(&quant_y, 0, sizeof quant_y);
+            quant_a.kind = INFR_QUANT_PER_TENSOR;
+            quant_a.scale = slots[a_index].scale;
+            quant_a.zero_point = slots[a_index].zero_point;
+            quant_b.kind = INFR_QUANT_PER_TENSOR;
+            quant_b.scale = slots[b_index].scale;
+            quant_b.zero_point = slots[b_index].zero_point;
+            quant_y.kind = INFR_QUANT_PER_TENSOR;
+            quant_y.scale = slots[out_index].scale;
+            quant_y.zero_point = slots[out_index].zero_point;
+            if (infr_mul_i8_requant((const int8_t *)i8_slot_operand(bytes, &slots[a_index], input,
+                                                                    input_slot, a_index, arena, slot_at),
+                                    (const int8_t *)i8_slot_operand(bytes, &slots[b_index], input,
+                                                                    input_slot, b_index, arena, slot_at),
+                                    (int8_t *)(arena + slot_at[out_index]),
+                                    i8_slot_count(&slots[out_index]), &quant_a, &quant_b,
+                                    &quant_y) != INFR_OK) {
+                return KAT_BLOB_ERR_OP;
+            }
+            continue;
+        }
+
+        if (node_op[node] == 18U) { /* pad */
+            /* `p[a] = before << 16 | after`. The int8 entry point writes the border in the tensor's
+             * own quantisation, which is the whole reason it exists: a zero-byte fill would put a
+             * real value one step off zero on the frame of any tensor whose zero point is not 0.
+             *
+             * `p[a] = before << 16 | after`。int8 入口把边框按张量自己的量化写下，这正是它存在的理由：
+             * 零字节填充会在任何零点不为 0 的张量边框上放一个差一步的实值。 */
+            infr_tensor x_tensor;
+            infr_tensor y_tensor;
+            infr_shape x_shape;
+            infr_shape y_shape;
+            infr_pad_params params;
+            const uint32_t x_index = node_in_slot[node];
+            const uint32_t y_index = node_out_slot[node];
+            if (i8_bind_tensor(bytes, &slots[x_index], input, input_slot, x_index, arena, slot_at, &x_tensor,
+                              &x_shape) != 0 ||
+                i8_bind_tensor(bytes, &slots[y_index], input, input_slot, y_index, arena, slot_at, &y_tensor,
+                              &y_shape) != 0) {
+                return KAT_BLOB_ERR_SHAPE;
+            }
+            if (x_shape.rank > 4U) {
+                return KAT_BLOB_ERR_SHAPE;
+            }
+            memset(&params, 0, sizeof params);
+            params.rank = x_shape.rank;
+            for (axis = 0U; axis < params.rank; ++axis) {
+                params.before[axis] = node_p[node][axis] >> 16;
+                params.after[axis] = node_p[node][axis] & 0xFFFFU;
+            }
+            if (infr_pad_i8(&x_tensor, &params, &y_tensor) != INFR_OK) {
                 return KAT_BLOB_ERR_OP;
             }
             continue;
