@@ -102,6 +102,19 @@ kernels:
       arm_neon: { fp32/none: done, int8/tensor: done, int16/tensor: done }
       arm_m: { fp32/none: na, int8/tensor: done, int16/tensor: done }
       rvv: { fp32/none: done, int8/tensor: done, int16/tensor: done }
+      # `vendor` is `todo`, not `done`, even though a body exists: `infr_backend_fc_dot_f32`
+      # (src/backend/cmsis_nn.c) is the **capability** API and has no kernel row, and a row
+      # without a measured tolerance is a claim the census cannot test -- CMSIS-NN's
+      # `arm_fully_connected_f32` reduces in its own order, so "bitwise" is not the rule that
+      # applies here and the number has to be measured on an ARM leg first. Registering the row
+      # before that would also be R3 drift: a row nobody claims.
+      #
+      # `vendor` 记 `todo` 而不是 `done`，尽管体已经存在：`infr_backend_fc_dot_f32`
+      # （src/backend/cmsis_nn.c）是**能力**接口、没有内核行；而一条没有量过容差的行，会是
+      # census 无法检验的主张——CMSIS-NN 的 `arm_fully_connected_f32` 按它自己的顺序累加，
+      # 所以这里适用的规则不是"逐位"，那个数必须先在某条 ARM 腿上量出来。反过来说，先登行也
+      # 违反 R3（没人主张的行同样是 drift）。触发条件：能跑 parity 的 ARM 构建，S2 带来。
+      vendor: { fp32/none: todo, int8/tensor: todo, int16/tensor: na }
     # No body of its own: `dX = dy W` and `dW = dy^T x` are two contractions whose
     # shapes the kernel contract does not carry, so the graph layer computes them.
     # The claim rests on a trained three-layer MLP rather than on one node.
