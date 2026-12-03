@@ -48,42 +48,44 @@ extern "C" {
  *           未知类型只要没标必需就跳过。
  * @since 0.1.0
  */
-typedef enum infr_section_type {
-    /**
+typedef enum infr_section_type { /* NOLINT(performance-enum-size): C ABI enum and the header must parse as
+                                 * C99, where a fixed narrower base type cannot be written; see the note above
+                                 * `infr_status` in kernel.h for the same reasoning and the same suppression. */
+                                 /**
      * @brief [en] Producer, source model, licence, creation time -- TLV, not JSON.
      * @brief [zh] 生产者、源模型、许可、创建时间——TLV，不是 JSON。
      */
-    INFR_SECTION_META = 1,
-    /**
+                                 INFR_SECTION_META = 1,
+                                 /**
      * @brief [en] The `INFRKAT` payload whose version is independent of the container's.
      * @brief [zh] `INFRKAT` 载荷，其版本与容器版本相互独立。
      */
-    INFR_SECTION_GRAPH = 2,
-    /**
+                                 INFR_SECTION_GRAPH = 2,
+                                 /**
      * @brief [en] Tensor payloads. In v0 they stay inside the `GRAPH` slots, so this section is
      *            empty; v1 moves compressed payloads here, with their parameters in the same
      *            section.
      * @brief [zh] 张量载荷。v0 里它们仍在 `GRAPH` 的槽内，所以本段为空；v1 才把压缩载荷挪过来，
      *            并把压缩参数放在同一段。
      */
-    INFR_SECTION_TENSORS = 3,
-    /**
+                                 INFR_SECTION_TENSORS = 3,
+                                 /**
      * @brief [en] Arena budgets and the profile id; a hint the runtime may recompute.
      * @brief [zh] arena 预算与 profile id；运行期可以重算的提示。
      * @note [en] The section is a **hint**: a runtime that recomputes the budgets is conforming.
      * @note [zh] 本段是**提示**：重算预算的运行期同样合规。
      */
-    INFR_SECTION_PLAN = 4,
-    /**
+                                 INFR_SECTION_PLAN = 4,
+                                 /**
      * @brief [en] Trainable/persistent state layout; omitted by an inference-only model.
      * @brief [zh] 可训练/持久状态布局；纯推理模型省略。
      */
-    INFR_SECTION_STATE = 5,
-    /**
+                                 INFR_SECTION_STATE = 5,
+                                 /**
      * @brief [en] SHA-256 over the canonical bytes; host-side provenance, not run on the target.
      * @brief [zh] 规范字节上的 SHA-256；宿主侧溯源，目标端不跑。
      */
-    INFR_SECTION_CHECKSUM = 6
+                                 INFR_SECTION_CHECKSUM = 6
 } infr_section_type;
 
 /**

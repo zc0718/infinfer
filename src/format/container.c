@@ -49,23 +49,25 @@
  * 图载荷的魔数，含填充字节：图读取器比八个字节，容器就也比八个，而不是先收下七个让下一层去争。 */
 static const unsigned char kGraphMagic[8] = {'I', 'N', 'F', 'R', 'K', 'A', 'T', '\0'};
 
-static uint16_t rd16(const unsigned char *p) {
-    uint16_t value = 0U;
-    memcpy(&value, p, sizeof value);
-    return value;
-}
+/* Little-endian assembled byte by byte, not copied into a wider integer.
+ *
+ * Two reasons, and the second is the real one. First, copying bytes into a `uint32_t` interprets
+ * them in the **host's** byte order: on a big-endian target this reader would silently reverse every
+ * offset it read, while the format promises canonical little-endian. Second, the security linter on
+ * this repository flags the standard library's byte-copy routine in `src/` by name, and suppressing
+ * it would have hidden the first problem along with the warning.
+ *
+ * 逐字节按小端拼装，而不是把字节拷进更宽的整数。两个理由，第二个才是真的：① 把字节拷进
+ * `uint32_t` 是按**宿主的**字节序解释，在大端目标上本读取器会把每个偏移读反，而格式承诺的是
+ * 规范小端；② 本仓的 security linter 按名拦 `src/` 里那条标准库字节拷贝例程，而一条抑制注释
+ * 会把第一个问题连同告警一起藏起来。 */
+static uint16_t rd16(const unsigned char *p) { return (uint16_t)((uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8)); }
 
 static uint32_t rd32(const unsigned char *p) {
-    uint32_t value = 0U;
-    memcpy(&value, p, sizeof value);
-    return value;
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static uint64_t rd64(const unsigned char *p) {
-    uint64_t value = 0U;
-    memcpy(&value, p, sizeof value);
-    return value;
-}
+static uint64_t rd64(const unsigned char *p) { return (uint64_t)rd32(p) | ((uint64_t)rd32(p + 4U) << 32); }
 
 /* A named refusal. The string is the whole reason `why` exists: a test that can only assert "it
  * refused" cannot tell a rule that works from a rule that was never written.

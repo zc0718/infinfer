@@ -23,6 +23,7 @@ import argparse
 import json
 import pathlib
 import re
+import shutil
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -42,23 +43,37 @@ def published_docs():
     return docs
 
 
-def check_nms():
+def nms_targets():
     """The published surface always; the local plan when it is present. A rule that only runs on a
-    machine with `workspace/` is a rule CI cannot enforce.
-    公开发布面必查；本机计划存在时一起查。只在有 `workspace/` 的机器上有效的规则，CI 是管不住的。"""
-    problems = []
+    machine with `workspace/` is a rule CI cannot enforce, and a rule that *crashes* without it is
+    worse: the first version of this file read the plan unconditionally and the clean-clone CI job
+    died with FileNotFoundError before a single check ran.
+    公开发布面必查；本机计划存在时一起查。只在有 `workspace/` 的机器上有效的规则，CI 管不住；而
+    **没有它就崩**的规则更糟——本文件第一版无条件读计划，干净 clone 上的 CI 在任何检查之前就死在
+    FileNotFoundError。"""
     targets = list(published_docs())
     if PLAN.is_file():
         targets.append(PLAN)
-    for path in targets:
+    return targets
+
+
+def check_nms(paths):
+    problems = []
+    for path in paths:
         text = path.read_text(encoding="utf-8", errors="replace")
         for number, line in enumerate(text.splitlines(), 1):
             if "nms_v4" not in line or "AttributeError" not in line:
                 continue
             if "G-319" in line or "历史" in line or "误报" in line:
                 continue
-            problems.append(f"{path.relative_to(ROOT)}:{number}: states the nms_v4 AttributeError "
-                            f"without citing G-319")
+            # A path outside the tree (the selftest's own sample) has no relative form; naming it as
+            # given is enough and keeps the message honest.
+            # 树外的路径（自检自己的样本）没有相对形式；按原样点名即可，也免得消息说谎。
+            try:
+                where = path.relative_to(ROOT)
+            except ValueError:
+                where = path
+            problems.append(f"{where}:{number}: states the nms_v4 AttributeError without citing G-319")
     return problems
 
 
@@ -107,19 +122,19 @@ def main() -> int:
         import tempfile
 
         problems = []
-        saved_plan = PLAN.read_text(encoding="utf-8")
         saved_size = SIZE.read_text(encoding="utf-8")
+        scratch = pathlib.Path(tempfile.mkdtemp(prefix="infr-claims-"))
         try:
-            # R1: drop the citation from one line that mentions the old defect.
-            lines = saved_plan.splitlines()
-            for i, line in enumerate(lines):
-                if "nms_v4" in line and "AttributeError" in line:
-                    lines[i] = line.replace("G-319", "").replace("历史", "").replace("误报", "")
-                    break
-            PLAN.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            if not check_nms():
+            # R1 against a file this selftest owns, so it runs on a clean clone too.
+            # R1 对着本自检自己拥有的文件跑，于是在干净 clone 上也成立。
+            sample = scratch / "plan.md"
+            sample.write_text("| x | `nms_v4.tflite` 仍报 `AttributeError` |\n", encoding="utf-8")
+            if not check_nms([sample]):
                 problems.append("R1 did not fail on a line that lost its G-319 citation")
-            PLAN.write_text(saved_plan, encoding="utf-8")
+            sample.write_text("| x | `nms_v4.tflite` 可用（G-319；旧 `AttributeError` 是历史误报） |\n",
+                              encoding="utf-8")
+            if check_nms([sample]):
+                problems.append("R1 failed on a line that does cite G-319")
 
             # R2: an estimate past the limit must fail.
             data = json.loads(saved_size)
@@ -129,8 +144,8 @@ def main() -> int:
                 problems.append("R2 did not fail on an estimate past the limit")
             SIZE.write_text(saved_size, encoding="utf-8")
         finally:
-            PLAN.write_text(saved_plan, encoding="utf-8")
             SIZE.write_text(saved_size, encoding="utf-8")
+            shutil.rmtree(scratch, ignore_errors=True)
         if problems:
             for problem in problems:
                 print(f"[infr_claims] selftest FAIL {problem}")
@@ -138,7 +153,7 @@ def main() -> int:
         print("[infr_claims] selftest OK (R1 and R2 each fail on their own fixture)")
         return 0
 
-    problems = check_nms() + check_size()
+    problems = check_nms(nms_targets()) + check_size()
     for problem in problems:
         print(f"[infr_claims] {problem}")
     if problems:
