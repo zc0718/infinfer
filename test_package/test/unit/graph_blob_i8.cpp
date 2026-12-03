@@ -635,6 +635,15 @@ TEST(GraphBlobI8, TheInt8DetectorSelectsTheSameBoxesOverThirtyTwoInputs) {
      * 「至少选中了几个框」会是一个盖在没人该称为达标的数字上的绿，所以这条用例只报告并跳过——每次 CI
      * 都看得见，也不可能被误当成判据已满足。 */
     ASSERT_GT(total_selected, 0U) << "neither side selected anything; the threshold is wrong, not the model";
+    /* The bar is **calibrated now** (G-353): TFLite's own int8 conversion of this model gets
+     * identical 0/32 and **overlap 481/514 = 93.6%** on the same 32 inputs and the same NMS
+     * parameters. So equality was never reachable -- the 0.68 score threshold turns a 1e-2
+     * quantisation difference into membership churn -- and the criterion that means something is
+     * the overlap. Ours is ~13%, which is where the remaining work is.
+     *
+     * 判据现在有了标定（G-353）：TFLite 自己转出来的 int8 在同样 32 张、同样 NMS 参数下是 identical
+     * 0/32、**overlap 481/514 = 93.6%**。所以「完全一致」从来不可达——0.68 的分数阈值会把 1e-2 的量化差
+     * 放大成成员进出；真正有意义的量是重叠率。我们约 13%，剩下的工作就在那里。 */
     GTEST_SKIP() << "measured, not met: identical selections " << same_sets << "/" << kImages << ", box overlap "
                  << total_common << "/" << total_selected
                  << " (int8 keeps far more boxes than fp32, so the gap is systematic rather than marginal)";
