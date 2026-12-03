@@ -1781,6 +1781,9 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             input_slot_index = node.out_slot;
             continue;
         }
+        if (node.op == kOpOutput) {
+            continue; /* a declaration computes nothing */
+        }
         if (node.op != kOpConv2d && node.op != kOpFc && node.op != kOpTransposeConv &&
             node.op != kOpConcat && node.op != kOpMaxPool2d && node.op != kOpSlice &&
             node.op != kOpTranspose && node.op != kOpResize && node.op != kOpAdd && node.op != kOpSub &&
