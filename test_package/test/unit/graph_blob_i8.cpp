@@ -866,8 +866,20 @@ TEST(GraphBlobI8, ReportsTheFirstSlotWhereInt8DivergesFromFp32) {
             continue;
         }
         const float* left = live.data();
-        const std::int8_t* right =
-            reinterpret_cast<const std::int8_t*>(i8_arena.data() + offsets[index]);
+        /* The graph input is not in the int8 arena -- the reader hands the caller's buffer straight
+         * to the first node -- so its bytes are `quantised`, and any *other* slot without an offset
+         * would be a bug rather than a special case.
+         *
+         * 图输入不在 int8 arena 里（读取器把调用方的缓冲区直接交给第一个节点），它的字节就是
+         * `quantised`；而**别的**槽如果也没有偏移，那是缺陷而不是特例。 */
+        const std::int8_t* right = nullptr;
+        if (offsets[index] == infrb::kNotInArena) {
+            EXPECT_EQ(static_cast<std::size_t>(input_slot), index)
+                << "only the graph input may live outside the arena";
+            right = quantised.data();
+        } else {
+            right = reinterpret_cast<const std::int8_t*>(i8_arena.data() + offsets[index]);
+        }
         float worst = 0.0F;
         float magnitude = 0.0F;
         for (std::size_t k = 0; k < elements; ++k) {
@@ -876,6 +888,19 @@ TEST(GraphBlobI8, ReportsTheFirstSlotWhereInt8DivergesFromFp32) {
             magnitude = std::max(magnitude, std::fabs(left[k]));
         }
         const float relative = magnitude > 0.0F ? (worst / magnitude) : 0.0F;
+        if (static_cast<std::size_t>(index) == input_slot) {
+            /* The input is the one slot whose error is **derivable**: quantise and dequantise with
+             * the same step, and `round` bounds the error by half a step. So this is an assertion
+             * rather than a row in the report -- it is what proves the offset bookkeeping is
+             * right, because before `kNotInArena` the "input" row was compared against the first
+             * convolution's bytes and disagreed by a sign (G-360).
+             *
+             * 输入是唯一一个误差**可以推导**的槽：同一步长量化再反量化，`round` 把误差限制在半个
+             * 步长内。所以这是一条断言而不是报告里的一行——它证明的就是偏移记账是对的：在
+             * `kNotInArena` 之前，「输入」那一行比的是第一个卷积的字节，差了一个符号（G-360）。 */
+            EXPECT_LE(worst, (0.5F * b.scale) + 1e-6F)
+                << "the input must round-trip within half a quantisation step";
+        }
         rows.push_back(row{index, a.name, magnitude, worst, relative, b.scale});
         ++reported;
     }
@@ -895,14 +920,13 @@ TEST(GraphBlobI8, ReportsTheFirstSlotWhereInt8DivergesFromFp32) {
      * 说明**激活 scale** 小了约 4000 倍——fp32 blob 在这里到 17.06，而 int8 槽的 scale 只能表示
      * 0.0039，于是每个值都饱和。那指向 ONNX 张量名与 blob 槽名之间的映射，那是下一件要查的事。 */
     /* Skipped, not passed: this reports a measurement, and the measurement now has an open question
-     * of its own. The report reads live snapshots (`run_prefix_to`), so the numbers are the slots'
-     * own values -- but slot 0, the **input**, already disagrees by 2.0, which is a sign flip and
-     * cannot come from quantisation. Until that is explained, the per-slot numbers below the input
-     * row are not attributable either (G-360).
+     * of its own. The offset bookkeeping is settled now (the input is not in the arena at all, and
+     * `kNotInArena` says so, with a half-step round-trip assertion guarding it -- G-360), so the
+     * rows below are attributable; what is still not a *criterion* is how large they are allowed to
+     * be, because the int8 blob has no activations at all (G-359).
      *
-     * 跳过而不是通过：它报告的是一次测量，而这次测量自己还有一个未解的问题。报告现在取的是
-     * 活快照（`run_prefix_to`），所以数字确实是那些槽自己的值——可 **slot 0（输入本身）** 就差了
-     * 2.0，那是符号翻转，量化产生不了。在这一点解释清楚之前，输入行以下的逐槽数字同样无法归因
-     * （G-360）。 */
+     * 跳过而不是通过：它报告的是一次测量。偏移记账已经settled（输入根本不在 arena 里，`kNotInArena`
+     * 明说这一点，并有半步往返断言守着——G-360），所以下面各行可以归因；仍然不能成为**判据**的是
+     * 它们允许多大，因为 int8 blob 一个激活都没有（G-359）。 */
     GTEST_SKIP() << "diagnostic: see the [divergence] lines";
 }

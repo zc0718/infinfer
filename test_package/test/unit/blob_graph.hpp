@@ -57,6 +57,10 @@
 namespace infrb {
 
 constexpr std::uint32_t kNoSlot = 0xFFFFFFFFU;
+
+// A slot that is not in the int8 reader's arena: the graph input, which the caller owns.
+// 不在 int8 读取器 arena 里的槽：图输入，它由调用方持有。
+constexpr std::size_t kNotInArena = static_cast<std::size_t>(-1);
 constexpr std::uint8_t kOpInput = 0;
 constexpr std::uint8_t kOpConv2d = 1;
 constexpr std::uint8_t kOpMaxPool2d = 2;
@@ -1926,7 +1930,17 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
     // 每个运行期槽一块 arena 缓冲区、按节点顺序、不做存活复用。故意朴素：后一个节点还在读就把缓冲区
     // 复用掉，是图执行器的经典缺陷，而这个尺寸的夹具不为此付代价。
     std::vector<std::size_t> count(blob.slots.size(), 0);
-    std::vector<std::size_t> at(blob.slots.size(), 0);
+    /* `kNotInArena` is not decoration: a node whose input **is** the graph input reads the caller's
+     * buffer directly (`a_data = input` below), so that slot never gets an arena offset. Reporting
+     * the default 0 for it claimed the input lived at the first operation's offset, and a reader
+     * comparing "slot 0" then compared the input against the first convolution's output -- a sign
+     * flip worth 2.0 in the divergence report (G-360).
+     *
+     * `kNotInArena` 不是装饰：输入就是图输入的节点直接读调用方的缓冲区（下面的 `a_data = input`），
+     * 那个槽从不获得 arena 偏移。为它报默认值 0，等于声称输入住在第一个算子的偏移上，于是
+     * 「slot 0」的对比其实拿输入比了第一个卷积的输出——分歧报告里那个 2.0 的符号翻转（G-360）。
+     */
+    std::vector<std::size_t> at(blob.slots.size(), kNotInArena);
     std::vector<bool> placed(blob.slots.size(), false);
     std::size_t arena_need = 0;
     for (const I8Node* node : ops) {
