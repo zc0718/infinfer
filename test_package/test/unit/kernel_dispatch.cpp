@@ -26,23 +26,6 @@
 
 namespace {
 
-/* The registry and the policy are process-wide, so each case saves the policy it
- * found and puts it back: an explicit choice outranks the platform default, which
- * means `init` cannot be used as a reset.
- *
- * 注册表与策略是进程级的，所以每个用例先记下进场时的策略、退出时恢复：显式选择优先于
- * 平台默认，也就意味着 `init` 不能当重置用。 */
-class KernelDispatch : public ::testing::Test {
-protected:
-    void SetUp() override {
-        EXPECT_EQ(INFR_OK, infr_kernel_init());
-        saved_ = infr_kernel_tier();
-    }
-    void TearDown() override { EXPECT_EQ(INFR_OK, infr_kernel_set_tier(saved_)); }
-
-    infr_tier saved_ = INFR_TIER_SCALAR;
-};
-
 /* What this build's default is, computed here from the same guards the tier
  * bodies use rather than asked of the library -- a check that asks the code
  * under test what to expect proves nothing.
@@ -63,10 +46,46 @@ infr_tier expected_platform_tier() {
 #endif
 }
 
-TEST_F(KernelDispatch, InitPrefersThisBuildsPlatformTier) {
+/* The registry and the policy are process-wide, so each case saves the policy it
+ * found and puts it back: an explicit choice outranks the platform default, which
+ * means `init` cannot be used as a reset.
+ *
+ * 注册表与策略是进程级的，所以每个用例先记下进场时的策略、退出时恢复：显式选择优先于
+ * 平台默认，也就意味着 `init` 不能当重置用。
+ *
+ * `init` 之外还要**显式**把策略设成平台档，因为「显式调用」本身是链上的一环（钉住参考
+ * 实现时厂商行不参与）。不这么做，本文件的结果就取决于哪个用例先跑：恢复的是**值**，而
+ * 「被显式设过」这个事实一旦成立就不再归零。
+ *
+ * Beyond `init` the platform tier is set *explicitly*, because the explicit call is itself
+ * part of the chain (a pinned reference keeps the vendor rows out). Without it this file's
+ * results depend on which case ran first: the value is restored, but "was set explicitly"
+ * is a fact that never goes back. */
+class KernelDispatch : public ::testing::Test {
+protected:
+    void SetUp() override {
+        EXPECT_EQ(INFR_OK, infr_kernel_init());
+        saved_ = infr_kernel_tier();
+        ASSERT_EQ(INFR_OK, infr_kernel_set_tier(expected_platform_tier()));
+    }
+    void TearDown() override { EXPECT_EQ(INFR_OK, infr_kernel_set_tier(saved_)); }
+
+    infr_tier saved_ = INFR_TIER_SCALAR;
+};
+
+TEST_F(KernelDispatch, InitPrefersTheVendorRowAndOtherwiseThisBuildsPlatformTier) {
     const infr_kernel_desc* row = infr_kernel_find_best("fc", INFR_DTYPE_F32, INFR_QUANT_NONE);
     ASSERT_NE(nullptr, row);
-    EXPECT_EQ(expected_platform_tier(), row->tier) << "fc/fp32 resolved to the wrong tier";
+    /* Vendor first is the shipping chain (ADR-S4): the vendor tier is the only one whose rows
+     * can be absent in an otherwise complete build, and `platform_tier()` never returns it, so
+     * without that step a registered vendor row is dead code on the shipping path.
+     *
+     * 厂商档排在最前是出货链（ADR-S4）：它是唯一「构建完整但行可以缺席」的档，而
+     * `platform_tier()` 从不返回它；没有这一步，登记好的厂商行在出货路径上就是死代码。 */
+    const infr_tier expected = infr_kernel_has("fc", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_VENDOR)
+                                   ? INFR_TIER_VENDOR
+                                   : expected_platform_tier();
+    EXPECT_EQ(expected, row->tier) << "fc/fp32 resolved to the wrong tier";
 }
 
 TEST_F(KernelDispatch, ThePolicyIsWhatPicksTheTier) {
@@ -138,8 +157,75 @@ TEST_F(KernelDispatch, ATierThisBuildNeverRegistersFallsBackPerCell) {
     for (const Cell& cell : cells) {
         const infr_kernel_desc* row = infr_kernel_find_best(cell.name, cell.dtype, cell.quant);
         ASSERT_NE(nullptr, row) << cell.name << " lost its reference row";
-        EXPECT_EQ(INFR_TIER_SCALAR, row->tier) << cell.name << " did not fall back";
+        /* The chain ends at the reference only when the vendor tier has nothing for the cell:
+         * `add`/`mul` are exactly the two cells CMSIS-NN registers, so on an ARM build the
+         * right answer for those is the vendor row, not the reference.
+         *
+         * 只有当厂商档对这一格什么都没有时，链才落到参考实现：`add`/`mul` 恰好是
+         * CMSIS-NN 登记的那两格，所以在 ARM 构建上它们的正确答案是厂商行，不是参考。 */
+        const infr_tier expected = infr_kernel_has(cell.name, cell.dtype, cell.quant, INFR_TIER_VENDOR)
+                                       ? INFR_TIER_VENDOR
+                                       : INFR_TIER_SCALAR;
+        EXPECT_EQ(expected, row->tier) << cell.name << " took the wrong step in the chain";
     }
+}
+
+/* The vendor step needs a row that exists **in this build** at the vendor tier, and CI hosts
+ * have none (CMSIS-NN is the only vendor backend and it is ARM-only). Registering one here is
+ * the honest way to reach that branch: the registry is public API, and the name is a probe no
+ * model asks for, so it cannot flatter a real cell's coverage.
+ *
+ * 厂商一步需要一行「**在本构建**的厂商档上存在」的行，而 CI 宿主没有（唯一的厂商后端是
+ * ARM 专用的 CMSIS-NN）。在这里登记一行才是能走到那个分支的诚实办法：注册表是公开
+ * API，而这个名字是没有模型会去要的探针，因此它不可能给任何真实格的覆盖率贴金。 */
+const char* const kVendorProbeCell = "dispatch_probe";
+
+infr_kernel_fn reference_body() {
+    const infr_kernel_desc* reference =
+        infr_kernel_find("fc", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_SCALAR);
+    return reference == nullptr ? nullptr : reference->fn;
+}
+
+void register_vendor_probe() {
+    ASSERT_NE(nullptr, reference_body()) << "the reference body is missing, so there is no probe";
+    const infr_kernel_desc probe = {kVendorProbeCell, INFR_DTYPE_F32, INFR_QUANT_NONE,
+                                    INFR_TIER_VENDOR, reference_body()};
+    /* Re-registration with the same body is idempotent by contract, so this is safe even if the
+     * case is re-run in the same process.
+     *
+     * 同一实现体的重复登记按契约是幂等的，所以同一进程里再跑一次也安全。 */
+    ASSERT_EQ(INFR_OK, infr_kernel_register(&probe));
+}
+
+TEST_F(KernelDispatch, TheChainStartsAtTheVendorRowWhenTheBuildCarriesTheCell) {
+    register_vendor_probe();
+    const infr_kernel_desc* row =
+        infr_kernel_find_best(kVendorProbeCell, INFR_DTYPE_F32, INFR_QUANT_NONE);
+    ASSERT_NE(nullptr, row) << "a vendor-only cell disappeared from the chain";
+    EXPECT_EQ(INFR_TIER_VENDOR, row->tier);
+}
+
+TEST_F(KernelDispatch, AReferencePinMakesAVendorOnlyCellAbsentRatherThanVendor) {
+    register_vendor_probe();
+    /* The pin has to be the *call*, not the value: a part whose default tier is scalar (Cortex-M3
+     * has no DSP extension) must still reach the vendor rows. So this case pins it explicitly and
+     * then expects the vendor-only cell to be gone -- `set_tier(SCALAR)` means "reference only".
+     *
+     * 钉的必须是**调用**而不是值：默认档就是 scalar 的片子（Cortex-M3 没有 DSP 扩展）必须
+     * 照样走到厂商行。所以这里显式钉住，然后要求那个只有厂商实现的行**消失**——
+     * `set_tier(SCALAR)` 的意思是「只要参考实现」。 */
+    ASSERT_EQ(INFR_OK, infr_kernel_set_tier(INFR_TIER_SCALAR));
+    EXPECT_EQ(nullptr, infr_kernel_find_best(kVendorProbeCell, INFR_DTYPE_F32, INFR_QUANT_NONE))
+        << "the reference pin let a vendor-only cell through, which would change KAT goldens";
+}
+
+TEST_F(KernelDispatch, HasReportsTheBinariesRowsAndTreatsABadNameAsAbsent) {
+    register_vendor_probe();
+    EXPECT_EQ(1, infr_kernel_has(kVendorProbeCell, INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_VENDOR));
+    EXPECT_EQ(0, infr_kernel_has(kVendorProbeCell, INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_SCALAR))
+        << "the probe has no reference body, so its reference cell must read as absent";
+    EXPECT_EQ(0, infr_kernel_has("nosuchkernel", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_SCALAR));
+    EXPECT_EQ(0, infr_kernel_has(nullptr, INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_SCALAR));
 }
 
 TEST_F(KernelDispatch, RefusesATierOutsideTheEnum) {

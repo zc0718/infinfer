@@ -698,15 +698,51 @@ infr_tier infr_kernel_tier(void);
  * @return [zh] 策略档的行，否则 scalar 行，再否则 NULL（NULL 实现永不入库）。
  * @note [en] This is the only place the composed operators ask the registry:
  * the tier is a property of the platform, so it is decided here instead of at
- * seven call sites. Asking for a specific tier is still `infr_kernel_find`,
- * which is what the parity tests use to compare two bodies on one target.
+ * seven call sites. The chain is **vendor, then the policy's tier, then the
+ * scalar reference**; the one exception is an explicit
+ * `infr_kernel_set_tier(INFR_TIER_SCALAR)`, which is the reference pin and
+ * therefore the whole chain. The pin is the *call*, not the value: a platform
+ * whose default tier is scalar still reaches the vendor rows. Asking for a
+ * specific tier is still `infr_kernel_find`, which is what the parity tests use
+ * to compare two bodies on one target.
  * @note [zh]
  * 组合算子只在这里向注册表提问：档位是平台的属性，所以在这一处决定，而不是散在
- *            七个调用点上。要指定某一档仍用 `infr_kernel_find`，parity
- * 测试正是用它把两个体 放在同一目标上对比。
+ *            七个调用点上。链条是**厂商档、策略档、scalar 参考实现**；唯一的例外
+ * 是**显式**调用 `infr_kernel_set_tier(INFR_TIER_SCALAR)`——那是参考钉，因此整条
+ * 链到此为止。看的是**调用**而不是值：默认档就是 scalar 的平台照样能走到厂商行。
+ * 要指定某一档仍用 `infr_kernel_find`，parity 测试正是用它把两个体放在同一目标上
+ * 对比。
  * @since 0.1.0
  */
 const infr_kernel_desc *infr_kernel_find_best(const char *name, infr_dtype dtype, infr_quant_kind quant);
+
+/**
+ * @brief [en] Ask whether this build carries one cell at one tier.
+ * @brief [zh] 查询本构建在某一档上是否承载某一格。
+ * @param name [en] Matrix kernel key.
+ * @param name [zh] 矩阵表里的内核键名。
+ * @param dtype [en] Element type.
+ * @param dtype [zh] 元素类型。
+ * @param quant [en] Quantization scheme.
+ * @param quant [zh] 量化方案。
+ * @param tier [en] Tier to ask about.
+ * @param tier [zh] 要查询的档位。
+ * @return [en] 1 when the row exists, else 0. A NULL or unknown name is 0 as
+ * well, because the caller's next step is the same for all three.
+ * @return [zh] 行存在返回 1，否则返回 0。名字为 NULL 或未知也是 0，因为三种情况
+ * 下调用方的下一步相同。
+ * @note [en] This is the read-only twin of `infr_kernel_find`: a coverage report
+ * has to say "this cell has no vendor body **in this build**" without holding a
+ * body pointer, and `matrix.yml` states intent while this states the binary's
+ * fact. Neither is allowed to be inferred from the other.
+ * @note [zh] 这是 `infr_kernel_find` 的只读孪生：覆盖率报告要说「这一格**在本
+ * 构建里**没有厂商实现」，而不需要实现体指针；`matrix.yml` 说的是意图，这里说的
+ * 是二进制的事实。两者都不许从对方推出来。
+ * @note [en] Single-threaded, like the registry itself.
+ * @note [zh] 与注册表一样，单线程调用。
+ * @since 0.1.0
+ */
+int infr_kernel_has(const char *name, infr_dtype dtype, infr_quant_kind quant, infr_tier tier);
 
 /**
  * @brief [en] Register every scalar kernel compiled into this library
