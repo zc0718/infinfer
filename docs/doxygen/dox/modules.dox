@@ -65,6 +65,18 @@
  */
 
 /*!
+ * @defgroup group_format The container format
+ *
+ * @par [en] The `.infr` container: a section table in front of the payloads, and the checks a reader
+ *      performs before handing anything out. It adds no graph semantics -- its `GRAPH` section is an
+ *      `INFRKAT` payload read by the graph reader.
+ * @par [zh] `.infr` 容器：载荷前面一张段表，以及读取器在交出任何东西之前做的检查。它不新增图
+ *      语义——`GRAPH` 段就是由图读取器去读的 `INFRKAT` 载荷。
+ *
+ * @since 0.1.0
+ */
+
+/*!
  * @defgroup group_contract Contract glue
  *
  * @par [en] The parts of the contract that are not kernel bodies: status naming, activation-code

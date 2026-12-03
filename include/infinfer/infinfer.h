@@ -1,5 +1,6 @@
 // Conan::ImportStart
 #pragma once
+#include <infinfer/format/container.h>
 #include <infinfer/kernel/kernel.h>
 #include <infinfer/runtime/activation.h>
 #include <infinfer/runtime/backend.h>

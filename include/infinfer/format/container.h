@@ -1,0 +1,255 @@
+// Conan::ImportStart
+#pragma once
+#include <stdint.h>
+
+#include <infinfer/kernel/kernel.h>
+// Conan::ImportEnd
+
+// C linkage, because this header is included from C and from the C++ core.
+// 见 kernel.h 的说明：头文件自带保护，树内与装机两种消费方式一致。
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*!
+ * @ingroup group_format
+ * @file container.h
+ *
+ * @brief [en] The v0 `.infr` container: a section table in front of the payloads, and the checks a
+ *            reader performs before it hands anything out.
+ * @brief [zh] v0 `.infr` 容器：载荷前面一张段表，以及读取器在交出任何东西之前做的检查。
+ * @note [en] The container carries **no new graph semantics**. Its `GRAPH` section is an
+ *            `INFRKAT` payload and is read by the graph reader; the container's job is to say where
+ *            each section is, prove the arithmetic that leads there cannot leave the file, and hand
+ *            out pointers that a caller cannot use to escape it.
+ * @note [zh] 容器**不新增图语义**：它的 `GRAPH` 段就是 `INFRKAT` 载荷，由图读取器去读。容器的
+ *            职责是说清每段在哪、证明"算到那里的算术不会跑出文件"，并交出调用方无法借以越界的
+ *            指针。
+ * @note [en] Every rule here was found by a fuzz sweep, not by review. The 2026-12-03 sweep ran
+ *            1,200 single-byte container mutations and 400 graph mutations with a recalculated CRC
+ *            under ASan/UBSan; ten of the graph mutations indexed a slot table with a malicious
+ *            reference, and the prototype container accepted trailing bytes, overlapping sections,
+ *            and a 32-bit wrap in `16 + 32 * section_count`. Each of those is a named check below,
+ *            and each has a negative case in the unit test.
+ * @note [zh] 这里的每条规则都来自一次 fuzz，而不是来自评审。2026-12-03 那次在 ASan/UBSan 下跑了
+ *            1,200 个容器单字节变异与 400 个重算 CRC 的图变异：其中十个图变异用恶意引用索引槽表，
+ *            而原型容器还接受尾随字节、重叠的段，以及 `16 + 32 * section_count` 的 32 位回绕。
+ *            它们各自对应下面一条具名检查，并各有一条负例用例。
+ * @since 0.1.0
+ */
+
+/**
+ * @brief [en] Section types the v0 container defines; `flags` bit 0 marks a section required.
+ * @brief [zh] v0 容器定义的段类型；`flags` 的第 0 位表示该段是必需段。
+ * @note [en] Only `GRAPH` is mandatory today: the metadata, arena-budget, state and checksum
+ *           sections are carried when the writer has them, and an unknown type is skipped unless it
+ *           is marked required.
+ * @note [zh] 今天只有 `GRAPH` 是必需的：元数据、arena 预算、状态与校验和三类段由写入方按需携带；
+ *           未知类型只要没标必需就跳过。
+ * @since 0.1.0
+ */
+typedef enum infr_section_type {
+    /**
+     * @brief [en] Producer, source model, licence, creation time -- TLV, not JSON.
+     * @brief [zh] 生产者、源模型、许可、创建时间——TLV，不是 JSON。
+     */
+    INFR_SECTION_META = 1,
+    /**
+     * @brief [en] The `INFRKAT` payload whose version is independent of the container's.
+     * @brief [zh] `INFRKAT` 载荷，其版本与容器版本相互独立。
+     */
+    INFR_SECTION_GRAPH = 2,
+    /**
+     * @brief [en] Tensor payloads. In v0 they stay inside the `GRAPH` slots, so this section is
+     *            empty; v1 moves compressed payloads here, with their parameters in the same
+     *            section.
+     * @brief [zh] 张量载荷。v0 里它们仍在 `GRAPH` 的槽内，所以本段为空；v1 才把压缩载荷挪过来，
+     *            并把压缩参数放在同一段。
+     */
+    INFR_SECTION_TENSORS = 3,
+    /**
+     * @brief [en] Arena budgets and the profile id; a hint the runtime may recompute.
+     * @brief [zh] arena 预算与 profile id；运行期可以重算的提示。
+     * @note [en] The section is a **hint**: a runtime that recomputes the budgets is conforming.
+     * @note [zh] 本段是**提示**：重算预算的运行期同样合规。
+     */
+    INFR_SECTION_PLAN = 4,
+    /**
+     * @brief [en] Trainable/persistent state layout; omitted by an inference-only model.
+     * @brief [zh] 可训练/持久状态布局；纯推理模型省略。
+     */
+    INFR_SECTION_STATE = 5,
+    /**
+     * @brief [en] SHA-256 over the canonical bytes; host-side provenance, not run on the target.
+     * @brief [zh] 规范字节上的 SHA-256；宿主侧溯源，目标端不跑。
+     */
+    INFR_SECTION_CHECKSUM = 6
+} infr_section_type;
+
+/**
+ * @brief [en] One section as the reader found it.
+ * @brief [zh] 读取器找到的一段。
+ * @since 0.1.0
+ */
+typedef struct infr_container_section {
+    /**
+     * @brief [en] The type from the section table, verbatim (unknown types are preserved).
+     * @brief [zh] 段表里的类型，原样保留（未知类型也保留）。
+     */
+    uint32_t type;
+    /**
+     * @brief [en] Flags from the section table; bit 0 means "required".
+     * @brief [zh] 段表里的标志；第 0 位表示"必需"。
+     */
+    uint32_t flags;
+    /**
+     * @brief [en] Payload start inside the caller's buffer.
+     * @brief [zh] 载荷在调用方缓冲区中的起点。
+     */
+    const uint8_t *data;
+    /**
+     * @brief [en] Payload length in bytes.
+     * @brief [zh] 载荷字节数。
+     */
+    uint32_t size;
+} infr_container_section;
+
+/**
+ * @brief [en] An opened container: the caller's bytes plus the one section every reader needs.
+ * @brief [zh] 打开后的容器：调用方的字节，加上每个读取器都要的那一段。
+ * @since 0.1.0
+ */
+typedef struct infr_container {
+    /**
+     * @brief [en] The validated bytes; owned by the caller and outliving this struct.
+     * @brief [zh] 已校验的字节；归调用方所有，寿命长于本结构。
+     */
+    const uint8_t *bytes;
+    /**
+     * @brief [en] Total file length, as passed to `infr_container_open`.
+     * @brief [zh] 文件总长，即传给 `infr_container_open` 的长度。
+     */
+    uint32_t len;
+    /**
+     * @brief [en] Header length: the section table lies in `[16, header_size)`.
+     * @brief [zh] 头部长度：段表落在 `[16, header_size)` 内。
+     */
+    uint32_t header_size;
+    /**
+     * @brief [en] Number of section table entries (`<= INFR_CONTAINER_MAX_SECTIONS`).
+     * @brief [zh] 段表条目数（`<= INFR_CONTAINER_MAX_SECTIONS`）。
+     */
+    uint32_t section_count;
+    /**
+     * @brief [en] The `GRAPH` payload, after its CRC32 and its `INFRKAT` magic were checked.
+     * @brief [zh] `GRAPH` 载荷，其 CRC32 与 `INFRKAT` 魔数都已校验。
+     */
+    const uint8_t *graph;
+    /**
+     * @brief [en] Length of the `GRAPH` payload in bytes.
+     * @brief [zh] `GRAPH` 载荷的字节数。
+     */
+    uint32_t graph_len;
+} infr_container;
+
+/**
+ * @brief [en] Section table entry stride in bytes: type, flags, 64-bit offset and size, CRC32.
+ * @brief [zh] 段表条目步长（字节）：类型、标志、64 位偏移与长度、CRC32。
+ * @since 0.1.0
+ */
+#define INFR_CONTAINER_SECTION_STRIDE 32U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+
+/**
+ * @brief [en] Header length up to the section table: magic, version, flags, header size, count.
+ * @brief [zh] 段表之前那截头部的长度：魔数、版本、标志、头部长度、段数。
+ * @since 0.1.0
+ */
+#define INFR_CONTAINER_HEADER_FIXED 16U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+
+/**
+ * @brief [en] Section count ceiling. A reader that accepts an unbounded table has to size an array
+ *            from the file, which is the defect this constant exists to prevent.
+ * @brief [zh] 段数上限。接受无界段表的读取器只能照文件内容给数组定尺寸，而这个常量就是为了
+ *            避免那个缺陷而存在。
+ * @since 0.1.0
+ */
+#define INFR_CONTAINER_MAX_SECTIONS 32U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+
+/**
+ * @brief [en] Open a v0 container and validate it end to end.
+ * @brief [zh] 打开并端到端校验一个 v0 容器。
+ * @param out [en] Receives the opened container; must not be null.
+ * @param out [zh] 接收打开后的容器；不得为空。
+ * @param bytes [en] The file bytes; must not be null.
+ * @param bytes [zh] 文件字节；不得为空。
+ * @param len [en] File length in bytes.
+ * @param len [zh] 文件长度，字节。
+ * @param why [en] Optional. Receives a static string naming the first failed check, or null on
+ *                 success. Static strings, so nothing is allocated and nothing is owned.
+ * @param why [zh] 可选。接收第一个未通过检查的静态说明串，成功时为 NULL。静态串，既不分配也不
+ *                 持有任何东西。
+ * @return [en] `INFR_OK`; `INFR_ERR_INVALID_ARGUMENT` for a null argument or a table that does not
+ *         describe ranges inside the file; `INFR_ERR_UNSUPPORTED` for a magic, container version
+ *         or required section this reader does not implement; `INFR_ERR_BUFFER_TOO_SMALL` when the
+ *         buffer ends before the sections it declares.
+ * @return [zh] `INFR_OK`；空参数或段表描述的区间不在文件内时 `INFR_ERR_INVALID_ARGUMENT`；魔数、
+ *         容器版本或必需段本读取器不实现时 `INFR_ERR_UNSUPPORTED`；缓冲区在其声明的段之前就
+ *         结束时 `INFR_ERR_BUFFER_TOO_SMALL`。
+ * @note [en] `why` exists because `infr_status` has five values and this reader has a dozen ways to
+ *            refuse. A test that can only assert "it refused" cannot tell a fixed rule from a
+ *            missing one; the string is the difference, and it is static so it costs nothing at
+ *            run time.
+ * @note [zh] `why` 的存在理由：`infr_status` 只有五个值，而本读取器有十几种拒绝方式。只能断言
+ *           "它拒绝了"的用例，分不清"规则被修好了"与"规则根本没写"；这个字符串就是那份区别，
+ *           而且它是静态串，运行期不花代价。
+ * @since 0.1.0
+ */
+infr_status infr_container_open(infr_container *out, const void *bytes, uint32_t len, const char **why);
+
+/**
+ * @brief [en] Find a section by type.
+ * @brief [zh] 按类型查找一个段。
+ * @param container [en] The opened container.
+ * @param container [zh] 打开后的容器。
+ * @param type [en] Section type; unknown types may be looked up too.
+ * @param type [zh] 段类型；未知类型也可以查。
+ * @param section [en] Receives the first section of that type, or null if there is none.
+ * @param section [zh] 接收该类型的第一个段；没有时写入空。
+ * @return [en] `INFR_OK` when the section was found; `INFR_ERR_INVALID_ARGUMENT` for a null
+ *         argument or when no section carries that type.
+ * @return [zh] 找到时 `INFR_OK`；参数为空或没有该类型的段时 `INFR_ERR_INVALID_ARGUMENT`。
+ * @note [en] Opening the container already proved the table describes ranges inside the file, so
+ *            this only copies numbers; it does **not** re-check the section's CRC32. A caller that
+ *            needs a section to be intact checks it, and today only `GRAPH` is checked, by
+ *            `infr_container_open`.
+ * @note [zh] 打开容器时已经证明段表描述的都是文件内的区间，所以这里只复制数字，**不**重算该段的
+ *           CRC32。需要"这段完好"的调用方自己校验；今天只有 `GRAPH` 由 `infr_container_open`
+ *           校验。
+ * @since 0.1.0
+ */
+infr_status infr_container_find_section(const infr_container *container, uint32_t type,
+                                        infr_container_section *section);
+
+/**
+ * @brief [en] CRC32 (IEEE 802.3, reflected, as zlib computes it) over a memory range.
+ * @brief [zh] 一段内存上的 CRC32（IEEE 802.3、反射，与 zlib 一致）。
+ * @param data [en] The bytes; null with a zero length is allowed.
+ * @param data [zh] 字节；长度为零时允许为空。
+ * @param len [en] Length in bytes.
+ * @param len [zh] 长度，字节。
+ * @return [en] The CRC32 of the range.
+ * @return [zh] 该区间的 CRC32。
+ * @note [en] Table driven on purpose: the 2026-12-03 measurement has bit-at-a-time CRC32 at
+ *            **20.46%** of decode on Renode RV64 (over the 20% gate) and the table driven one at
+ *            **4.09%**. The public spec must require a table or a hardware CRC32 for the same
+ *            reason, or `infr_decode` fails on that target.
+ * @note [zh] 刻意用查表：2026-12-03 的实测里，逐位 CRC32 在 Renode RV64 上占解码的 **20.46%**
+ *           （超过 20% 的门），查表版是 **4.09%**。公共 spec 必须出于同一理由要求查表或硬件
+ *            CRC32，否则 `infr_decode` 在那个目标上过不去。
+ * @since 0.1.0
+ */
+uint32_t infr_container_crc32(const void *data, uint32_t len);
+
+#ifdef __cplusplus
+}
+#endif

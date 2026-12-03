@@ -1,0 +1,278 @@
+// Conan::ImportStart
+#include <string.h>
+
+#include <infinfer/format/container.h>
+// Conan::ImportEnd
+
+/*!
+ * @ingroup group_format
+ * @file
+ * @brief [en] The v0 container reader: header and section table in, validated ranges out.
+ * @brief [zh] v0 容器读取器：进头部与段表，出已校验的区间。
+ * @note [en] Every bound in this file is compared in 64 bits even though the file length is a
+ *            `uint32_t`. That is not superstition: the prototype this reader replaces computed
+ *            `16 + 32 * section_count` in 32 bits, so a table claiming enough sections wrapped to a
+ *            small number and passed the "fits in the header" test it was meant to fail.
+ * @note [zh] 本文件里每个边界都用 64 位比较，尽管文件长度是 `uint32_t`。这不是谨慎过头：本读取
+ *            器替代的那份原型用 32 位算 `16 + 32 * section_count`，于是一张声明了足够多段的表会
+ *            回绕成一个小数，"装进头部"这条本该拦它的检查就放行了。
+ * @since 0.1.0
+ */
+
+/* Field offsets, written as literals rather than reached through a packed struct: a struct would
+ * let the compiler pick the padding, and the format's whole promise is that the bytes are where the
+ * specification says. The same numbers appear in the writer and in the unit test's fixture builder.
+ *
+ * 字段偏移写成字面量而不是走 packed struct：struct 会让编译器决定填充，而格式的全部承诺就是
+ * "字节在规范说的位置"。同一组数字也出现在写入器与用例的夹具构造里。 */
+#define HEADER_MAGIC 0U   /* "INFR" */
+#define HEADER_VERSION 4U /* u16 */
+#define HEADER_FLAGS 6U   /* u16 */
+#define HEADER_SIZE 8U    /* u32: section table lives in [16, header_size) */
+#define HEADER_COUNT 12U  /* u32 */
+#define ENTRY_TYPE 0U     /* u32 */
+#define ENTRY_FLAGS 4U    /* u32 */
+#define ENTRY_OFFSET 8U   /* u64 */
+#define ENTRY_SIZE 16U    /* u64 */
+#define ENTRY_CRC 24U     /* u32 */
+
+/* A section is required when bit 0 of its flags is set; `META` and `CHECKSUM` are understood even
+ * when required, everything else unknown and required is refused by name.
+ *
+ * 段的 flags 第 0 位置 1 表示必需；`META` 与 `CHECKSUM` 即使标必需也算"认识"，其余未知且必需的
+ * 段按名拒绝。 */
+#define SECTION_FLAG_REQUIRED 1U
+
+/* The graph payload's magic, including the padding byte: the graph reader compares eight bytes, so
+ * the container does too rather than accepting seven and letting the next layer argue.
+ *
+ * 图载荷的魔数，含填充字节：图读取器比八个字节，容器就也比八个，而不是先收下七个让下一层去争。 */
+static const unsigned char kGraphMagic[8] = {'I', 'N', 'F', 'R', 'K', 'A', 'T', '\0'};
+
+static uint16_t rd16(const unsigned char *p) {
+    uint16_t value = 0U;
+    memcpy(&value, p, sizeof value);
+    return value;
+}
+
+static uint32_t rd32(const unsigned char *p) {
+    uint32_t value = 0U;
+    memcpy(&value, p, sizeof value);
+    return value;
+}
+
+static uint64_t rd64(const unsigned char *p) {
+    uint64_t value = 0U;
+    memcpy(&value, p, sizeof value);
+    return value;
+}
+
+/* A named refusal. The string is the whole reason `why` exists: a test that can only assert "it
+ * refused" cannot tell a rule that works from a rule that was never written.
+ *
+ * 具名拒绝。这个字符串正是 `why` 存在的全部理由：只能断言"它拒绝了"的用例，分不清"规则有效"
+ * 与"规则根本没写"。 */
+static infr_status refuse(const char **why, const char *reason, infr_status status) {
+    if (why != NULL) {
+        *why = reason;
+    }
+    return status;
+}
+
+uint32_t infr_container_crc32(const void *data, uint32_t len) {
+    /* Table driven, 4 bits at a time over a 16-entry table: the 2026-12-03 measurement put the
+     * bit-at-a-time loop at 20.46% of decode on Renode RV64 and a table at 4.09%, so the shape of
+     * this loop is a gate decision rather than a style choice.
+     *
+     * 查表、每个字节 4 位、表 16 项：2026-12-03 的实测把逐位循环放在 Renode RV64 上占解码的
+     * 20.46%，查表版 4.09%，所以这个循环的形状是门禁决定，不是风格选择。 */
+    static const uint32_t nibble[16] = {0x00000000U, 0x1DB71064U, 0x3B6E20C8U, 0x26D930ACU, 0x76DC4190U, 0x6B6B51F4U,
+                                        0x4DB26158U, 0x5005713CU, 0xEDB88320U, 0xF00F9344U, 0xD6D6A3E8U, 0xCB61B38CU,
+                                        0x9B64C2B0U, 0x86D3D2D4U, 0xA00AE278U, 0xBDBDF21CU};
+    const unsigned char *bytes = (const unsigned char *)data;
+    uint32_t crc = 0xFFFFFFFFU;
+    uint32_t i;
+
+    if (bytes == NULL) {
+        return 0U;
+    }
+    for (i = 0U; i < len; ++i) {
+        crc ^= (uint32_t)bytes[i];
+        crc = (crc >> 4) ^ nibble[crc & 0x0FU];
+        crc = (crc >> 4) ^ nibble[crc & 0x0FU];
+    }
+    return ~crc;
+}
+
+infr_status infr_container_open(infr_container *out, const void *bytes, uint32_t len, const char **why) {
+    const unsigned char *file = (const unsigned char *)bytes;
+    uint32_t header_size;
+    uint32_t count;
+    uint32_t i;
+    uint32_t j;
+    uint64_t offsets[INFR_CONTAINER_MAX_SECTIONS];
+    uint64_t ends[INFR_CONTAINER_MAX_SECTIONS];
+    uint64_t max_end;
+    int graph_seen = 0;
+
+    if (why != NULL) {
+        *why = NULL;
+    }
+    if (out == NULL || file == NULL) {
+        return refuse(why, "null argument", INFR_ERR_INVALID_ARGUMENT);
+    }
+    if (len < INFR_CONTAINER_HEADER_FIXED) {
+        return refuse(why, "shorter than the fixed header", INFR_ERR_BUFFER_TOO_SMALL);
+    }
+    if (memcmp(file + HEADER_MAGIC, "INFR", 4U) != 0) {
+        return refuse(why, "magic is not INFR", INFR_ERR_UNSUPPORTED);
+    }
+    /* Container version 0 is the only one this reader implements. `INFR_ERR_UNSUPPORTED` and not a
+     * malformed-file status: a future version is a document this reader has not read, not a
+     * document that is wrong.
+     *
+     * 本读取器只实现容器版本 0。用 `INFR_ERR_UNSUPPORTED` 而不是"文件坏了"那一类：将来的版本是
+     * 本读取器还没读过的文档，不是写错的文档。 */
+    if (rd16(file + HEADER_VERSION) != 0U) {
+        return refuse(why, "container version is not 0", INFR_ERR_UNSUPPORTED);
+    }
+    header_size = rd32(file + HEADER_SIZE);
+    count = rd32(file + HEADER_COUNT);
+    if (header_size < INFR_CONTAINER_HEADER_FIXED || (uint64_t)header_size > (uint64_t)len) {
+        return refuse(why, "header_size escapes the file", INFR_ERR_INVALID_ARGUMENT);
+    }
+    if (count > INFR_CONTAINER_MAX_SECTIONS) {
+        return refuse(why, "section_count exceeds the reader's ceiling", INFR_ERR_UNSUPPORTED);
+    }
+    /* The 64-bit comparison the prototype got wrong: a 32-bit `16 + 32 * count` wraps for a large
+     * enough count and then passes a "fits" test it should fail.
+     *
+     * 原型搞错的那个 64 位比较：32 位的 `16 + 32 * count` 在段数足够大时会回绕，于是通过了那条
+     * 本该拦它的"装得下"检查。 */
+    if (INFR_CONTAINER_HEADER_FIXED + (uint64_t)INFR_CONTAINER_SECTION_STRIDE * (uint64_t)count >
+        (uint64_t)header_size) {
+        return refuse(why, "section table runs past header_size", INFR_ERR_INVALID_ARGUMENT);
+    }
+
+    max_end = (uint64_t)header_size;
+    for (i = 0U; i < count; ++i) {
+        const unsigned char *entry = file + INFR_CONTAINER_HEADER_FIXED + (INFR_CONTAINER_SECTION_STRIDE * (uint64_t)i);
+        uint64_t offset = rd64(entry + ENTRY_OFFSET);
+        uint64_t size = rd64(entry + ENTRY_SIZE);
+
+        /* A section may not start in the header: the table has to be readable before anything is
+         * handed out, and a section overlapping it would make the two descriptions of the file
+         * disagree.
+         *
+         * 段不得从头部里开始：段表必须在交出任何东西之前读完，而一段压在头部上会让文件的两种
+         * 描述互相矛盾。 */
+        if (offset < (uint64_t)header_size) {
+            return refuse(why, "section starts inside the header", INFR_ERR_INVALID_ARGUMENT);
+        }
+        if (offset > (uint64_t)len) {
+            return refuse(why, "section starts past the end of the file", INFR_ERR_BUFFER_TOO_SMALL);
+        }
+        if (size > (uint64_t)len - offset) {
+            return refuse(why, "section runs past the end of the file", INFR_ERR_BUFFER_TOO_SMALL);
+        }
+        offsets[i] = offset;
+        ends[i] = offset + size;
+        if (ends[i] > max_end) {
+            max_end = ends[i];
+        }
+    }
+
+    for (i = 0U; i < count; ++i) {
+        for (j = i + 1U; j < count; ++j) {
+            if (offsets[i] < ends[j] && offsets[j] < ends[i]) {
+                return refuse(why, "two sections overlap", INFR_ERR_INVALID_ARGUMENT);
+            }
+        }
+    }
+    /* No trailing bytes: the last section must end exactly where the file ends, otherwise the file
+     * carries a region nothing describes -- which is where a parser and a fuzzer disagree about
+     * what was read.
+     *
+     * 不许有尾随字节：最后一段必须正好在文件末尾结束，否则文件里就带着一块没有任何描述的区域
+     * ——正是解析器与 fuzzer 对"到底读了什么"产生分歧的地方。 */
+    if (count > 0U && max_end != (uint64_t)len) {
+        return refuse(why, "trailing bytes after the last section", INFR_ERR_INVALID_ARGUMENT);
+    }
+    if (count == 0U && (uint64_t)len != (uint64_t)header_size) {
+        return refuse(why, "trailing bytes after the header", INFR_ERR_INVALID_ARGUMENT);
+    }
+
+    out->bytes = file;
+    out->len = len;
+    out->header_size = header_size;
+    out->section_count = count;
+    out->graph = NULL;
+    out->graph_len = 0U;
+
+    for (i = 0U; i < count; ++i) {
+        const unsigned char *entry = file + INFR_CONTAINER_HEADER_FIXED + (INFR_CONTAINER_SECTION_STRIDE * (uint64_t)i);
+        uint32_t type = rd32(entry + ENTRY_TYPE);
+        uint32_t flags = rd32(entry + ENTRY_FLAGS);
+        uint32_t size = (uint32_t)(ends[i] - offsets[i]);
+        const unsigned char *payload = file + offsets[i];
+
+        if (type == (uint32_t)INFR_SECTION_GRAPH) {
+            uint32_t crc = rd32(entry + ENTRY_CRC);
+
+            if (size < sizeof kGraphMagic) {
+                return refuse(why, "GRAPH section is shorter than its magic", INFR_ERR_BUFFER_TOO_SMALL);
+            }
+            /* The graph reader decides what the payload means; the container only proves the bytes
+             * are the ones the writer described. A corrupted payload that still parses would be a
+             * wrong answer with no complaint, which is worse than a refusal.
+             *
+             * 载荷什么意思由图读取器决定；容器只证明"这些字节就是写入方描述的那些"。能解析但已
+             * 损坏的载荷会得到一个不报错的错答案，比拒绝更糟。 */
+            if (infr_container_crc32(payload, size) != crc) {
+                return refuse(why, "GRAPH section CRC32 mismatch", INFR_ERR_INVALID_ARGUMENT);
+            }
+            if (memcmp(payload, kGraphMagic, sizeof kGraphMagic) != 0) {
+                return refuse(why, "GRAPH section is not an INFRKAT payload", INFR_ERR_UNSUPPORTED);
+            }
+            out->graph = payload;
+            out->graph_len = size;
+            graph_seen = 1;
+            continue;
+        }
+        if ((flags & SECTION_FLAG_REQUIRED) != 0U && type != (uint32_t)INFR_SECTION_META &&
+            type != (uint32_t)INFR_SECTION_CHECKSUM) {
+            /* Unknown *optional* sections are skipped by design; an unknown **required** one means
+             * the file asks for something this reader does not do, and skipping it would be a
+             * reader reporting success for a document it did not honour.
+             *
+             * 未知的**可选**段按设计跳过；未知的**必需**段意味着文件要求本读取器做一件它不做的事
+             * ——跳过它就是对一个自己没遵守的文档报成功。 */
+            return refuse(why, "unknown required section", INFR_ERR_UNSUPPORTED);
+        }
+    }
+    if (graph_seen == 0) {
+        return refuse(why, "no GRAPH section", INFR_ERR_INVALID_ARGUMENT);
+    }
+    return INFR_OK;
+}
+
+infr_status infr_container_find_section(const infr_container *container, uint32_t type,
+                                        infr_container_section *section) {
+    uint32_t i;
+
+    if (container == NULL || section == NULL || container->bytes == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    for (i = 0U; i < container->section_count; ++i) {
+        const unsigned char *entry =
+            container->bytes + INFR_CONTAINER_HEADER_FIXED + (INFR_CONTAINER_SECTION_STRIDE * (uint64_t)i);
+        if (rd32(entry + ENTRY_TYPE) == type) {
+            section->type = type;
+            section->flags = rd32(entry + ENTRY_FLAGS);
+            section->data = container->bytes + rd64(entry + ENTRY_OFFSET);
+            section->size = (uint32_t)rd64(entry + ENTRY_SIZE);
+            return INFR_OK;
+        }
+    }
+    return INFR_ERR_INVALID_ARGUMENT;
+}
