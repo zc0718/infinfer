@@ -174,7 +174,15 @@ CHAIN_FLAGS = {
     "k2": ["-DKAT_CHAIN_K2"],
     "k2m": ["-DKAT_CHAIN_K2M"],
     "k2i8": ["-DKAT_CHAIN_K2I8"],
-    "helloi8": ["-DKAT_CHAIN_HELLOI8"],
+    # The int8 reader's slot and node tables are sized per build (they are on the stack, and `k2i8`
+    # has to fit a 32 KiB part). This chain is the one that runs `i8_wide` -- 11 nodes / 31 slots,
+    # past the 8 / 16 default -- so it asks for the room and the default stays what small targets
+    # can afford.
+    #
+    # int8 读取器的槽表与节点表按构建给尺寸（它们在栈上，而 `k2i8` 要装进 32 KiB 的片子）。
+    # 跑 `i8_wide` 的是这条链——11 节点 / 31 槽，超过 8 / 16 的默认值——所以由它来要这块空间，
+    # 默认值仍旧保持小目标能承受的那个。
+    "helloi8": ["-DKAT_CHAIN_HELLOI8", "-DKAT_I8_MAX_NODES=16", "-DKAT_I8_MAX_SLOTS=40"],
     # The fused arm is behind its own switch for the same reason the ONNX one is: only this chain
     # calls it, and an image that carries an operator it never runs pays flash for nothing.
     # fused 分支与 ONNX 那个同样放在自己的开关后面：只有这条链调它，带一个从不运行的算子进镜像
@@ -884,6 +892,22 @@ def emit_helloi8_headers():
 
     raw_header(fixture / "input.i8", "kat_helloi8_input_bytes", GENERATED / "kat_helloi8_input.h")
     raw_header(fixture / "expect.i8", "kat_helloi8_expect_bytes", GENERATED / "kat_helloi8_expect.h")
+
+    # The second graph in this chain is not the model: it is the reader's own ceiling, made
+    # runnable. `i8_wide` is ten identity `fc` stages (11 nodes / 31 slots) so the slot and node
+    # tables are indexed past the 8 / 16 default by something that actually executes; a ceiling
+    # no fixture reaches is a number nobody has run at. Its expectation is `max(input, 0)`, which
+    # follows from identity stages under scale 1.0 rather than from any executor.
+    #
+    # 这条链里第二张图不是模型，而是**读取器自己的上限**被做成可跑的：`i8_wide` 是十级恒等
+    # `fc`（11 节点 / 31 槽），于是槽表与节点表被真的执行过的东西索引到 8 / 16 默认值之外；
+    # 没有夹具够得着的上限就是没人跑过的数字。它的期望值是 `max(input, 0)`，由 scale 1.0 下的
+    # 恒等级推出，不来自任何执行器。
+    wide = ROOT / "test_package/resources/kat/i8_wide"
+    run([sys.executable, PREP / "emit_blob_image.py", "--name", "kat_i8wide_blob",
+         wide / "model.blob", GENERATED / "kat_i8wide_blob.h"])
+    raw_header(wide / "input.i8", "kat_i8wide_input_bytes", GENERATED / "kat_i8wide_input.h")
+    raw_header(wide / "expect.i8", "kat_i8wide_expect_bytes", GENERATED / "kat_i8wide_expect.h")
 
 
 def emit_lstmreal_headers():

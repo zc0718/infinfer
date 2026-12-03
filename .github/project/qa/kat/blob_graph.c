@@ -1502,19 +1502,37 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
  * ------------------------------------------------------------------------------------------- */
 
 #define NO_SLOT_I8 0xFFFFFFFFU
-/* Sized for a real model, not for the smallest fixture. `hello_world_int8` is three `fc` layers and
- * carries ten slots -- an input, three weights, three biases, two intermediates and an output --
- * which is more than eight. The first version of this file said 8 and the chain failed with
- * `KAT_BLOB_ERR_TABLE`; the limit is a target-side fact (these arrays live on the stack, about
- * 1.3 KB for 16 slots and 8 nodes), so it is raised with the number written down rather than
- * discovered again by the next model.
+/* The default is what the **smallest** target that runs an int8 chain can afford, and the ceiling is
+ * a build-time knob, not a fact of the reader: `k2i8` runs on a 32 KiB part, so a default sized for
+ * the detector would be a default that does not link there. A build that needs more passes it, the
+ * same way `KAT_BLOB_MAX_NODES` / `KAT_BLOB_MAX_SLOTS` work for the v3-f32 path (G-295).
  *
- * 按真实模型定尺寸，不按最小夹具。`hello_world_int8` 是三层 `fc`、带十个槽——输入、三份权重、
- * 三份偏置、两个中间结果、一个输出——超过 8。本文件初版写的就是 8，链以 `KAT_BLOB_ERR_TABLE`
- * 失败；这个上限是目标端的事实（这些数组住在栈上，16 槽 + 8 节点约 1.3 KB），所以抬高的同时把
- * 数字写下来，而不是让下一个模型再发现一次。 */
+ * The numbers behind 16 and 8: `hello_world_int8` is three `fc` layers and ten slots -- an input,
+ * three weights, three biases, two intermediates and an output -- which is more than eight, and the
+ * first version of this file said 8 and failed with `KAT_BLOB_ERR_TABLE`. The tables cost about
+ * 1.3 KB here (52 B per slot record plus 44 B per node, both on the stack).
+ *
+ * What the knob is for: the detector is 50 nodes / 65 slots. `helloi8` therefore passes 16 / 40 and
+ * runs `i8_wide` -- ten identity `fc` stages, 11 nodes / 31 slots -- so the tables are indexed past
+ * the default by something that runs, rather than the raise being a number in a comment.
+ *
+ * 默认值取**跑 int8 链的最小目标**能承受的那个，上限是构建期旋钮而不是读取器的事实：`k2i8`
+ * 跑在 32 KiB 的片上，按检测器定的默认值在那边根本链接不过。需要更多的构建自己传，与 v3-f32 路
+ * 径的 `KAT_BLOB_MAX_NODES` / `KAT_BLOB_MAX_SLOTS` 同一套做法（G-295）。
+ *
+ * 16 与 8 的来历：`hello_world_int8` 是三层 `fc`、十个槽——输入、三份权重、三份偏置、两个中间
+ * 结果、一个输出——超过 8，而本文件初版写的就是 8，以 `KAT_BLOB_ERR_TABLE` 失败。这两张表在这里
+ * 约 1.3 KB（每槽 52 B、每节点 44 B，都在栈上）。
+ *
+ * 这个旋钮是给谁的：检测器是 50 节点 / 65 槽。所以 `helloi8` 传 16 / 40，并跑 `i8_wide`——十级
+ * 恒等 `fc`、11 节点 / 31 槽——于是那两张表是被**跑过的东西**索引到默认值之外的，而不是靠注释里
+ * 的一个数字。 */
+#if !defined(KAT_I8_MAX_SLOTS)
 #define KAT_I8_MAX_SLOTS 16U
+#endif
+#if !defined(KAT_I8_MAX_NODES)
 #define KAT_I8_MAX_NODES 8U
+#endif
 #define KAT_I8_DTYPE_F32 1U
 #define KAT_I8_DTYPE_I8 2U
 #define KAT_I8_DTYPE_I32 3U

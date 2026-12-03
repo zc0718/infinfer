@@ -1,0 +1,29 @@
+{
+  "graph": "i8_wide",
+  "blob_version": 3,
+  "blob_bytes": 2600,
+  "blob_sha256": "8644aa5446251a59",
+  "node_count": 11,
+  "slot_count": 31,
+  "input_dims": [
+    1,
+    4
+  ],
+  "output_dims": [
+    1,
+    4
+  ],
+  "stages": [
+    "fc(identity)",
+    "fc(identity)",
+    "fc(identity)",
+    "fc(identity)",
+    "fc(identity)",
+    "fc(identity)",
+    "fc(identity)",
+    "fc(identity)",
+    "fc(identity)",
+    "fc(identity)"
+  ],
+  "note": "sized past KAT_I8_MAX_NODES / KAT_I8_MAX_SLOTS so the reader's tables are indexed at a width no earlier fixture reached; identity stages, so the expectation is max(input, 0)"
+}

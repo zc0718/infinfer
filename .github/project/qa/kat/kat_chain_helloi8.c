@@ -9,6 +9,9 @@
 #include "generated/kat_helloi8_blob.h"
 #include "generated/kat_helloi8_expect.h"
 #include "generated/kat_helloi8_input.h"
+#include "generated/kat_i8wide_blob.h"
+#include "generated/kat_i8wide_expect.h"
+#include "generated/kat_i8wide_input.h"
 // Conan::ImportEnd
 
 /*!
@@ -79,6 +82,43 @@ int kat_helloi8_run(kat_helloi8_result *result) {
      * 算术本身对齐的是生成器那份整数参考，而不是本代码的宿主运行。逐字节相等就是全部主张。 */
     if (memcmp(result->out, kat_helloi8_expect_bytes, KAT_HELLOI8_EXPECT_BYTES_LEN) != 0) {
         return KAT_BLOB_ERR_MISMATCH;
+    }
+
+    /* The reader's own ceiling, made runnable. `kat_blob_run_i8` keeps its slot and node tables in
+     * fixed arrays whose size is a per-build knob, and the model above is four nodes and ten slots
+     * -- nowhere near it. `i8_wide` is ten identity `fc` stages (11 nodes / 31 slots), past the
+     * 8 / 16 default this chain raises, so this call fails with `KAT_BLOB_ERR_TABLE` unless the
+     * tables really are indexed at that width. Identity under scale 1.0 makes the expectation
+     * `max(input, 0)`: a reader that lost a stage's weight slot or wrapped a slot index cannot
+     * produce `[0, 0, 3, 0]` from `[-100, 0, 3, -7]`.
+     *
+     * 读取器自己的上限，做成可跑的一步。`kat_blob_run_i8` 的槽表与节点表是按构建给尺寸的定长
+     * 数组，而上面那个模型只有四节点十槽，离上限很远。`i8_wide` 是十级恒等 `fc`（11 节点 /
+     * 31 槽），超过本链抬到的 8 / 16 默认值，所以除非那两张表真的按这个宽度被索引，这次调用就会以
+     * `KAT_BLOB_ERR_TABLE` 失败。scale 1.0 下的恒等让期望值就是 `max(input, 0)`：漏掉某级的权重
+     * 槽、或槽下标回绕的读取器，不可能从 `[-100, 0, 3, -7]` 得到 `[0, 0, 3, 0]`。 */
+    {
+        static unsigned char wide_arena[64];
+        static int8_t wide_out[KAT_I8WIDE_EXPECT_BYTES_LEN];
+        int wide_status;
+        status = infr_workspace_init(&workspace, workspace_bytes, sizeof workspace_bytes);
+        if (status != INFR_OK) {
+            return KAT_BLOB_ERR_ARENA;
+        }
+        wide_status = kat_blob_run_i8(kat_i8wide_blob, KAT_I8WIDE_BLOB_LEN,
+                                      (const int8_t *)(const void *)kat_i8wide_input_bytes,
+                                      KAT_I8WIDE_INPUT_BYTES_LEN, wide_arena,
+                                      (uint32_t)sizeof wide_arena, &workspace, wide_out,
+                                      (uint32_t)sizeof wide_out);
+        if (wide_status != KAT_BLOB_OK) {
+            return wide_status;
+        }
+        if (infr_workspace_used(&workspace) != 0U) {
+            return KAT_BLOB_ERR_ARENA;
+        }
+        if (memcmp(wide_out, kat_i8wide_expect_bytes, KAT_I8WIDE_EXPECT_BYTES_LEN) != 0) {
+            return KAT_BLOB_ERR_MISMATCH;
+        }
     }
     return KAT_BLOB_OK;
 }
