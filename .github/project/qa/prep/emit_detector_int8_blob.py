@@ -136,13 +136,31 @@ def build(out_dir: pathlib.Path, sample_count: int):
 
     # A constant's scale has to match whatever consumes it, so build the map of slot -> consumer
     # node first and give each constant its consumer's output scale.
+    # `add`/`sub` fold **one** zero point, so their three tensors have to share a mapping (G-339).
+    # The output therefore takes its input's scale rather than its own calibrated range: a sum of two
+    # same-scale tensors needs one more bit, and buying that bit with a different mapping would make
+    # the operator unable to serve the node at all.
+    #
+    # `add`/`sub` 折**一个**零点，所以它们的三个张量必须共用一份映射（G-339）。于是输出沿用输入的
+    # scale，而不是它自己的标定范围：两个同 scale 张量之和要多一位，而用「换一份映射」去换那一位，
+    # 会让算子根本无法服务这个节点。
+    forced_scale = {}
+    for op, _act, refs, outs, _p in nodes:
+        if op_name(op) in ("add", "sub") and len(refs) >= 2 and outs:
+            source = refs[0]
+            scale = (SOFTMAX_OUT_SCALE if source in softmax_outputs
+                     else activation_scale(slots[source]["name"]))
+            forced_scale[outs[0]] = scale
+
     consumer_output_scale = {}
     for op, _act, refs, outs, _p in nodes:
         if not outs:
             continue
         out_index = outs[0]
         out_name = slots[out_index]["name"]
-        scale = SOFTMAX_OUT_SCALE if out_index in softmax_outputs else activation_scale(out_name)
+        scale = forced_scale.get(
+            out_index,
+            SOFTMAX_OUT_SCALE if out_index in softmax_outputs else activation_scale(out_name))
         for ref in refs:
             if slots[ref]["byte_len"] != 0:
                 consumer_output_scale[ref] = scale
@@ -174,6 +192,8 @@ def build(out_dir: pathlib.Path, sample_count: int):
             # A runtime activation.
             if index in softmax_outputs:
                 quant = {"kind": "tensor", "scale": SOFTMAX_OUT_SCALE, "zero_point": SOFTMAX_OUT_ZERO_POINT}
+            elif index in forced_scale:
+                quant = {"kind": "tensor", "scale": forced_scale[index], "zero_point": 0}
             else:
                 quant = {"kind": "tensor", "scale": activation_scale(slot["name"]), "zero_point": 0}
             new_slots.append((slot["name"], list(dims), b"", blobfmt.DTYPE_I8, quant))

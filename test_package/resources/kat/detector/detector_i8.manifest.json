@@ -2,7 +2,7 @@
   "graph": "detector_i8",
   "blob_version": 3,
   "blob_bytes": 10995,
-  "blob_sha256": "4428b6e89dbe3da1",
+  "blob_sha256": "445ca02e569983e8",
   "fp32_blob_bytes": 27192,
   "node_count": 50,
   "slot_count": 65,

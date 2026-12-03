@@ -1834,6 +1834,42 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         *err = "arena is " + std::to_string(arena->size()) + " bytes, the plan needs " + std::to_string(arena_need);
         return false;
     }
+    /* Bounds first, and by name: a slot reference that is `kNoSlot` or past the table used to be an
+     * out-of-range `vector::operator[]` -- a segfault whose only message was "this test crashed". A
+     * graph this reader cannot run should say which node and which reference.
+     *
+     * 先查边界，而且要**点名**：越界或 `kNoSlot` 的槽引用过去就是一次越界的 `vector::operator[]`——一个
+     * 只会说「这个测试崩了」的段错误。读取器跑不了的图，应该说清是哪个节点、哪个引用。 */
+    for (std::size_t index = 0; index < ops.size(); ++index) {
+        const I8Node* node = ops[index];
+        const std::uint32_t refs[4] = {node->in_slot, node->w_slot, node->b_slot, node->out_slot};
+        for (std::uint32_t ref : refs) {
+            if (ref == kNoSlot) {
+                continue;
+            }
+            if (ref >= blob.slots.size()) {
+                *err = "node " + std::to_string(index) + " references slot " + std::to_string(ref) +
+                       ", the table has " + std::to_string(blob.slots.size());
+                return false;
+            }
+        }
+        if (node->out_slot == kNoSlot) {
+            *err = "node " + std::to_string(index) + " writes no slot";
+            return false;
+        }
+        for (std::uint32_t ref : {node->in_slot, node->w_slot}) {
+            if (ref == kNoSlot || ref == input_slot_index) {
+                continue;
+            }
+            if (blob.slots[ref].byte_len == 0 && !placed[ref]) {
+                *err = "node " + std::to_string(index) + " reads slot " + std::to_string(ref) +
+                       ", which no earlier node writes and which carries no payload";
+                return false;
+            }
+        }
+    }
+
+
 
     for (const I8Node* node : ops) {
         /* The structural operators come **before** the weight/bias preamble, not inside it. That
@@ -2109,7 +2145,10 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
 
         const I8Slot& in_slot = blob.slots[node->in_slot];
         const I8Slot& w_slot = blob.slots[node->w_slot];
-        const I8Slot& b_slot = blob.slots[node->b_slot];
+        /* `kNoSlot` is a value, not an index: binding a reference to `slots[kNoSlot]` is the
+         * out-of-range read this line used to perform on every bias-less convolution. */
+        static const I8Slot kAbsentSlot{};
+        const I8Slot& b_slot = node->b_slot == kNoSlot ? kAbsentSlot : blob.slots[node->b_slot];
         const I8Slot& out_slot = blob.slots[node->out_slot];
 
         infr_shape in_shape{};
@@ -2142,8 +2181,19 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         apply_quant(w_slot, blob.bytes, &w_scales, &w_tensor.quant);
         apply_quant(out_slot, blob.bytes, nullptr, &out_tensor.quant);
 
-        const auto* bias_bytes = reinterpret_cast<const std::int32_t*>(blob.bytes.data() + b_slot.payload);
-        std::vector<std::int32_t> bias(bias_bytes, bias_bytes + b_slot.dims[0]);
+        /* A convolution without a bias is normal, not an error: the detector's fifteen filters have
+         * none, and the fp32 path has always accepted `b_slot == kNoSlot`. This reader indexed the
+         * slot table with `kNoSlot` instead, which is an out-of-range `vector::operator[]` -- the
+         * segfault that made the int8 detector look unrunnable (G-347).
+         *
+         * 没有偏置的卷积是常态而不是错误：检测器的十五个滤波器都没有，而 fp32 路径一直接受
+         * `b_slot == kNoSlot`。本读取器却拿 `kNoSlot` 去索引槽表，那是越界的 `vector::operator[]`——
+         * 正是让 int8 检测器看起来跑不起来的那个段错误（G-347）。 */
+        std::vector<std::int32_t> bias;
+        if (node->b_slot != kNoSlot) {
+            const auto* bias_bytes = reinterpret_cast<const std::int32_t*>(blob.bytes.data() + b_slot.payload);
+            bias.assign(bias_bytes, bias_bytes + b_slot.dims[0]);
+        }
 
         // A fully-connected layer is the same two cells a convolution is built from -- `dot` to the
         // int32 accumulator, `requant` to add the bias and round once -- driven with the blob's own
@@ -2300,7 +2350,9 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         params.out_channels = out_slot.dims[3];
         params.groups = node->p[3] != 0U ? node->p[3] : 1U;
 
-        const infr_status status = infr_conv2d_i8(&in_tensor, &w_tensor, bias.data(), &params, &out_tensor, workspace);
+        const infr_status status =
+            infr_conv2d_i8(&in_tensor, &w_tensor, bias.empty() ? nullptr : bias.data(), &params, &out_tensor,
+                           workspace);
         if (status != INFR_OK) {
             *err = std::string("infr_conv2d_i8: ") + infr_status_str(status);
             return false;

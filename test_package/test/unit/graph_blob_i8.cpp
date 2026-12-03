@@ -354,3 +354,68 @@ TEST(GraphBlobI8, RunsTheOperatorsThatCompute) {
     EXPECT_NEAR(255, total, 3);
     EXPECT_EQ(0U, infr_workspace_used(&workspace));
 }
+
+/* The detector's int8 blob, and the **fact** it runs into (G-347/G-348). This is not a smoke test
+ * that expects success: it pins what the graph the emitter produces actually needs from this
+ * library, and that is a refusal with a reason.
+ *
+ * Two things were found on the way here, and both are now permanent behaviour rather than a crash:
+ * a convolution with no bias used to index `slots[kNoSlot]`, and a node whose operands disagree on
+ * their mapping is refused by name. The detector's residual adds mix scales that differ by two
+ * orders of magnitude (`conv2d_2` 1.03e-3 against `conv2d_5` 6.0e-5), so `add`/`sub` -- which fold
+ * one zero point and never requantise -- cannot serve them. TFLite's `ADD` requantises its operands
+ * internally; ours does not yet, and that is the next operator, not a bug in the emitter.
+ *
+ * 检测器 int8 blob，以及它跑到的那个**事实**（G-347/G-348）。这不是一个期待成功的冒烟测试：它钉住的是
+ * 发射器产出的图对本库**真正的要求**——一次带理由的拒绝。
+ *
+ * 路上发现的两件事现在都是永久行为而不是崩溃：没有偏置的卷积过去会索引 `slots[kNoSlot]`；操作数映射不一致
+ * 的节点会按名被拒。检测器的残差加法两侧 scale 差两个数量级（`conv2d_2` 1.03e-3 对 `conv2d_5` 6.0e-5），
+ * 而 `add`/`sub` 只折一个零点、从不做再量化，所以服务不了它们。TFLite 的 `ADD` 会在内部对操作数再量化；
+ * 我们还没有——那是下一个算子，不是发射器的缺陷。
+ */
+TEST(GraphBlobI8, TheDetectorInt8BlobStopsAtTheResidualAdd) {
+    const std::string dir = std::string(RESOURCES_PATH) + "/kat/detector";
+    const auto blob = read_bytes(dir + "/detector_i8.blob");
+    ASSERT_FALSE(blob.empty()) << "run emit_detector_int8_blob.py first";
+
+    const auto image = read_bytes(dir + "/image.f32");
+    const std::size_t input_bytes = 1U * 32U * 32U * 3U;
+    ASSERT_EQ(input_bytes * sizeof(float), image.size());
+
+    infrb::I8Blob parsed{};
+    std::string parse_err;
+    ASSERT_TRUE(infrb::detail::parse_i8(blob, &parsed, &parse_err)) << parse_err;
+    std::uint32_t input_slot = infrb::kNoSlot;
+    for (const infrb::I8Node& node : parsed.nodes) {
+        if (node.op == infrb::kOpInput) {
+            input_slot = node.out_slot;
+        }
+    }
+    ASSERT_NE(infrb::kNoSlot, input_slot);
+
+    /* Quantise the fixture image with the slot's own step; the reader is handed bytes, exactly as a
+     * target would be. */
+    const float input_scale = parsed.slots[input_slot].scale;
+    std::vector<std::int8_t> input(input_bytes, 0);
+    for (std::size_t i = 0; i < input_bytes; ++i) {
+        float value = 0.0F;
+        std::memcpy(&value, image.data() + (i * sizeof(float)), sizeof value);
+        const float quantised = std::nearbyint(value / input_scale);
+        input[i] = static_cast<std::int8_t>(std::max(-127.0F, std::min(127.0F, quantised)));
+    }
+
+    std::vector<unsigned char> arena(1U << 18, 0);
+    alignas(8) std::uint8_t workspace_bytes[262144] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    std::vector<std::int8_t> got(256U * 4U, 0);
+
+    std::string err;
+    const bool ran = infrb::run_i8(blob, input.data(), input.size(), got.data(), got.size(), &arena,
+                                   &workspace, &err);
+    /* The graph does **not** run yet, and the reason has to be the one that is actually blocking:
+     * a named refusal, not a crash and not a silent wrong answer. */
+    EXPECT_FALSE(ran);
+    EXPECT_NE(std::string::npos, err.find("share a quantisation")) << "unexpected refusal: " << err;
+}
