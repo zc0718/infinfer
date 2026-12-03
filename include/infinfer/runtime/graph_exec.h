@@ -131,6 +131,30 @@ typedef struct infr_graph_slot {
      * @brief [zh] 非零表示该槽保存参数。
      */
     uint8_t is_parameter;
+    /**
+     * @brief [en] The element type, or `0` for "written before this member existed".
+     * @brief [zh] 元素类型；`0` 表示"这个成员还没存在时写下的槽"。
+     * @note [en] `INFR_DTYPE_F32` is `1`, not `0`, so a zero-initialised slot from a caller that
+     *            predates this member cannot be read as a valid dtype by accident. It is read as
+     *            f32 instead, because every graph written then was f32 -- and that is stated here
+     *            rather than assumed at each use: **`0` is a migration, not a type**.
+     * @note [zh] `INFR_DTYPE_F32` 的值是 `1` 而不是 `0`，所以"这个成员还不存在时"零初始化的槽不会
+     *            被误读成一个合法 dtype。它被读成 f32，因为那个时候写下的每张图都是 f32——这一点写在
+     *            这里而不是在每个使用点上各自假定：**`0` 是一次迁移，不是一个类型**。
+     * @since 0.1.0
+     */
+    infr_dtype dtype;
+    /**
+     * @brief [en] The slot's quantisation record; `kind == INFR_QUANT_NONE` for a float slot.
+     * @brief [zh] 该槽的量化记录；浮点槽是 `kind == INFR_QUANT_NONE`。
+     * @note [en] Embedded rather than pointed at: a slot's record is read on every dispatch, and a
+     *            pointer would be a second thing to keep alive across `infr_graph_init`. The record
+     *            is 48 bytes, and the channel arrays it points at stay the caller's.
+     * @note [zh] 内嵌而不是指向：每次派发都要读这个记录，而指针会变成 `infr_graph_init` 之后还要
+     *            存活的第二样东西。记录本身 48 字节，它指向的逐通道数组仍归调用方。
+     * @since 0.1.0
+     */
+    infr_quant quant;
 } infr_graph_slot;
 
 /**

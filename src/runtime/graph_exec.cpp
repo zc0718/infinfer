@@ -2,6 +2,9 @@
 #include <infinfer/runtime/graph_exec.h>
 // Conan::ImportEnd
 
+#include <cstddef>
+#include <cstdint>
+
 #include "graph_internal.hpp"
 
 /*!
@@ -19,6 +22,71 @@ using infr_detail::as_floats;
 using infr_detail::find_op;
 using infr_detail::op_row;
 using infr_detail::same_name;
+
+namespace {
+
+/* A slot's effective dtype. `0` is the migration value: it is what a caller written before
+ * `infr_graph_slot` carried a dtype leaves behind, and every graph written then was f32. Reading it
+ * as f32 here is the *only* place that decision is made -- the alternative is an `|| dtype == 0U` at
+ * every use site, which is how a migration turns into a permanent ambiguity.
+ *
+ * 槽的有效 dtype。`0` 是迁移值：`infr_graph_slot` 还没有 dtype 时写下的调用方留下的就是它，而那时
+ * 每张图都是 f32。把它读成 f32 这件事**只在这里**决定——另一种做法是每个使用点都写一遍
+ * `|| dtype == 0U`，而那正是"一次迁移"变成"永久歧义"的方式。
+ */
+infr_dtype slot_dtype(const infr_graph_slot& slot) { return slot.dtype == 0 ? INFR_DTYPE_F32 : slot.dtype; }
+
+/* A float slot is unquantised whatever its record happens to say: the pair (dtype, kind) is one
+ * decision, and letting a stale `kind` on an f32 slot pick a quantised kernel is the failure this
+ * function exists to make impossible.
+ *
+ * 浮点槽一律是非量化的，不管它的记录恰好写了什么：`(dtype, kind)` 是**一个**决定，而让 f32 槽上残留的
+ * `kind` 去挑一个量化内核，正是这个函数要让它不可能发生的那种失败。
+ */
+infr_quant_kind slot_quant(const infr_graph_slot& slot) {
+    return slot_dtype(slot) == INFR_DTYPE_F32 ? INFR_QUANT_NONE : slot.quant.kind;
+}
+
+/* Look a body up for this node's dtype, trying the slot's quantisation scheme first and
+ * `INFR_QUANT_NONE` second.
+ *
+ * The fallback exists because a kernel is instantiated per *scheme it reads*, not per scheme its
+ * tensor has: `relu` on an int8 tensor is registered as `(relu, I8, NONE)` because relu never looks
+ * at a scale, while `fc` needs one and is registered as `(fc, I8, PER_TENSOR)`. Dispatching strictly
+ * on the tensor's scheme therefore refused every activation in a quantised graph -- which is what the
+ * first version of this change did. The order matters: the exact scheme wins, so an op that *does*
+ * carry a quantised body still gets it, and the fallback can only reach a body that declared it does
+ * not read one.
+ *
+ * 按节点的 dtype 查内核体：先试槽的量化方案，再试 `INFR_QUANT_NONE`。
+ *
+ * 这个回退之所以存在，是因为内核是按**它要读的方案**实例化的，而不是按它张量上的方案：int8 张量上
+ * 的 `relu` 登记为 `(relu, I8, NONE)`，因为 relu 从不看 scale；而 `fc` 需要，登记为
+ * `(fc, I8, PER_TENSOR)`。严格按张量的方案派发，于是拒绝了量化图里的每一个激活——这正是本次改动的
+ * 第一版干的事。顺序很重要：精确方案优先，所以**确实**带量化体的算子仍然拿到它，而回退只能命中那些
+ * 声明自己不读量化参数的内核。
+ */
+const infr_kernel_desc* find_body(const char* op, infr_dtype dtype, infr_quant_kind kind) {
+    const infr_kernel_desc* body = infr_kernel_find_best(op, dtype, kind);
+    if (body == nullptr && kind != INFR_QUANT_NONE) {
+        body = infr_kernel_find_best(op, dtype, INFR_QUANT_NONE);
+    }
+    return body;
+}
+
+std::size_t element_bytes(infr_dtype dtype) {
+    switch (dtype) {
+    case INFR_DTYPE_I8:
+    case INFR_DTYPE_U8:
+        return 1U;
+    case INFR_DTYPE_I16:
+        return 2U;
+    default:
+        return 4U; /* f32 and i32 */
+    }
+}
+
+} // namespace
 
 /**
  * @brief [en] Bind a graph to its tables and allocate every buffer from the
@@ -105,6 +173,32 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
             }
         }
         const uint32_t out = node.outputs[0];
+        /* One dtype per node in this version, checked rather than assumed: an int8 kernel body casts
+         * its pointers without looking, so a node that mixes an f32 input with an i8 output would
+         * produce silent garbage rather than an error. `requant` (i32 -> i8) and `dequantize`
+         * (i8 -> f32) are exactly the mixed nodes a quantised pipeline will eventually want, and
+         * they are refused here by *this* rule -- which is the honest place for that limit to be
+         * stated, instead of in a comment on the body that would misread them.
+         *
+         * 本版本每个节点一种 dtype，而且是**检查**出来的：int8 内核体直接强制转换指针、不做判断，
+         * 于是"f32 进、i8 出"的节点会产出静默的垃圾而不是一个错误。`requant`（i32 -> i8）与
+         * `dequantize`（i8 -> f32）正是量化流水线早晚要的混合节点，而它们在这里被**这条规则**拒绝
+         * ——这个限制写在这是诚实的，写在会读错它们的内核体注释里则不是。 */
+        const infr_dtype node_dtype = slot_dtype(slots[out]);
+        for (uint32_t i = 0U; i < node.input_count; ++i) {
+            if (slot_dtype(slots[node.inputs[i]]) != node_dtype) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+        }
+        if (node_dtype != INFR_DTYPE_F32 && slots[out].quant.kind == INFR_QUANT_NONE) {
+            /* An integer slot with no quantisation record has no scale, so every kernel that reads
+             * one would reject it at run time -- after the graph was declared well formed. Refusing
+             * it here keeps `infr_graph_init` the one place that says whether a graph is runnable.
+             *
+             * 没有量化记录的整数槽没有 scale，于是每个读它的内核都会在运行期拒绝——那是在图被宣布
+             * 合法之后。在这里拒绝它，才能让 `infr_graph_init` 成为"这张图能不能跑"的唯一说法。 */
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
         if (out >= slot_count) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
@@ -175,7 +269,13 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
    * 只有在整张图被确认合法之后才分配。参数进持久腿，其余按模式进对应的腿；梯度单独占缓冲，因为
    * `exp`/`sigmoid`/`tanh` 的反向体读的是 `y`——原地覆盖会毁掉它们需要的值。 */
     for (uint32_t s = 0U; s < slot_count; ++s) {
-        const size_t bytes = static_cast<size_t>(slots[s].elem_count) * sizeof(float);
+        /* Sized by the slot's own element width. Before this line every slot got four bytes per
+         * element, which for an int8 activation is a 4x over-allocation: harmless on a host and the
+         * difference between fitting and not on a 128 KiB part.
+         *
+         * 按槽自己的元素宽度定尺寸。这一行之前每个槽都按每元素四字节分配，对 int8 激活就是 4 倍
+         * 过量占用：在宿主上无害，在 128 KiB 的片子上是"装得下"与"装不下"的差别。 */
+        const size_t bytes = static_cast<size_t>(slots[s].elem_count) * element_bytes(slot_dtype(slots[s]));
         infr_status status;
         if (slots[s].is_parameter != 0U) {
             status = infr_state_alloc(state, bytes, alignof(float), &graph->data[s]);
@@ -251,8 +351,21 @@ infr_status infr_graph_forward(infr_graph* graph) {
         const infr_graph_node& node = graph->nodes[n];
         const uint32_t out = node.outputs[0];
 
+        /* One dtype per node, taken from the **output** slot: a kernel is instantiated to produce
+         * the type its result has, and the registry is keyed that way (`(name, dtype, quant)`). The
+         * input pointers are then whatever the slots hold -- which is why this function stopped
+         * casting them to `float*` at the call site.
+         *
+         * 每个节点一种 dtype，取自**输出**槽：一个内核是为它要产出的类型实例化的，注册表也正是按
+         * `(名字, dtype, quant)` 建键的。于是输入指针就是槽里那个东西本身——这也是本函数不再在调用点
+         * 把它们转成 `float*` 的原因。 */
+        const infr_graph_slot& out_slot = graph->slots[out];
+        const infr_dtype dtype = slot_dtype(out_slot);
+        const infr_quant_kind quant_kind = slot_quant(out_slot);
+        const infr_quant* quant = quant_kind == INFR_QUANT_NONE ? nullptr : &out_slot.quant;
+
         if (!same_name(node.op, "fc")) {
-            const infr_kernel_desc* body = infr_kernel_find_best(node.op, INFR_DTYPE_F32, INFR_QUANT_NONE);
+            const infr_kernel_desc* body = find_body(node.op, dtype, quant_kind);
             if (body == nullptr) {
                 return INFR_ERR_UNSUPPORTED;
             }
@@ -271,7 +384,7 @@ infr_status infr_graph_forward(infr_graph* graph) {
        */
             const uint32_t count =
                 same_name(node.op, "sum") ? graph->slots[node.inputs[0]].elem_count : graph->slots[out].elem_count;
-            const infr_status status = body->fn(inputs, outputs, count, nullptr);
+            const infr_status status = body->fn(inputs, outputs, count, quant);
             if (status != INFR_OK) {
                 return status;
             }
@@ -283,12 +396,34 @@ infr_status infr_graph_forward(infr_graph* graph) {
      *
      * `fc` 每次调用只做一个点积——那是内核的契约——所以按已知的行循环的就是图层。
      */
-        const infr_kernel_desc* body = infr_kernel_find_best("fc", INFR_DTYPE_F32, INFR_QUANT_NONE);
+        const infr_kernel_desc* body = find_body("fc", dtype, quant_kind);
         if (body == nullptr) {
             return INFR_ERR_UNSUPPORTED;
         }
         const infr_graph_slot& xs = graph->slots[node.inputs[0]];
-        const infr_graph_slot& ys = graph->slots[out];
+        const infr_graph_slot& ys = out_slot;
+        if (dtype == INFR_DTYPE_I8) {
+            /* The int8 spelling of the same loop: bytes in, bytes out, and the requantisation record
+             * from the output slot. `xs.cols` is still the count of **terms**, which is what the
+             * kernel's contract asks for.
+             *
+             * 同一个循环的 int8 写法：字节进、字节出，再量化记录取自输出槽。`xs.cols` 仍然是**项数**，
+             * 那正是内核契约要的东西。 */
+            const auto* xi = static_cast<const std::int8_t*>(graph->data[node.inputs[0]]);
+            const auto* wi = static_cast<const std::int8_t*>(graph->data[node.inputs[1]]);
+            auto* yi = static_cast<std::int8_t*>(graph->data[out]);
+            for (uint32_t r = 0U; r < ys.rows; ++r) {
+                for (uint32_t c = 0U; c < ys.cols; ++c) {
+                    const void* inputs[2] = {xi + (r * xs.cols), wi + (c * xs.cols)};
+                    void* outputs[1] = {yi + (r * ys.cols + c)};
+                    const infr_status status = body->fn(inputs, outputs, xs.cols, quant);
+                    if (status != INFR_OK) {
+                        return status;
+                    }
+                }
+            }
+            continue;
+        }
         const float* x = as_cfloats(graph->data[node.inputs[0]]);
         const float* w = as_cfloats(graph->data[node.inputs[1]]);
         float* y = as_floats(graph->data[out]);
