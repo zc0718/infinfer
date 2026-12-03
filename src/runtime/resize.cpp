@@ -180,9 +180,14 @@ infr_status infr_resize_output_shape(const infr_shape* input_shape, const infr_r
 }
 
 /**
- * @brief [en] fp32 nearest resize: the input walked in output order, one `copy`
- * per run.
- * @brief [zh] fp32 最近邻缩放：按输出顺序走输入，每一段一次 `copy`。
+ * @brief [en] Nearest resize: the input walked in output order, one `copy` per run, in fp32 or
+ *        int8.
+ * @brief [zh] 最近邻缩放：按输出顺序走输入，每一段一次 `copy`，支持 fp32 或 int8。
+ * @note [en] int8 joined on 2026-12-03 (G-337) and needed no new arithmetic: the run bookkeeping
+ *            is in elements and nearest duplication does not look at the values, so the only
+ *            dtype-dependent quantity is the pointer step between elements.
+ * @note [zh] int8 于 2026-12-03 加入（G-337），不需要任何新算术：段的记账本来就是按元素算的，
+ *            最近邻复制也不看值，所以唯一与 dtype 有关的量是元素之间的指针步长。
  * @since 0.1.0
  */
 infr_status infr_resize_f32(const infr_tensor* input, const infr_resize_params* params, infr_tensor* output) {
@@ -190,7 +195,15 @@ infr_status infr_resize_f32(const infr_tensor* input, const infr_resize_params* 
         output->data == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (!infr_detail::is_f32(input) || !infr_detail::is_f32(output)) {
+    /* As in `max_pool2d`: int8 is accepted under any quantisation, because a nearest resize
+     * never compares or combines values -- it copies them, so no quantisation property is
+     * needed and refusing a record would only reject tensors this operator can serve.
+     *
+     * 与 `max_pool2d` 相同：int8 配任意量化都接受，因为最近邻缩放从不比较或合并值——它只
+     * 复制——所以不需要量化性质，拒绝一个记录只会把本算子能服务的张量挡在门外。 */
+    const bool input_ok = infr_detail::is_f32(input) || input->dtype == INFR_DTYPE_I8;
+    const bool output_ok = infr_detail::is_f32(output) || output->dtype == INFR_DTYPE_I8;
+    if (!input_ok || !output_ok || input->dtype != output->dtype) {
         return INFR_ERR_UNSUPPORTED;
     }
 
@@ -218,13 +231,21 @@ infr_status infr_resize_f32(const infr_tensor* input, const infr_resize_params* 
     if (init != INFR_OK) {
         return init;
     }
-    const infr_kernel_desc* copy = infr_kernel_find_best("copy", INFR_DTYPE_F32, INFR_QUANT_NONE);
+    /* Element width for the pointers, dtype for the lookup. Every offset below stays in
+     * **elements** -- including `run_start` and `run_length`, which the kernel counts -- so the
+     * width is applied exactly once, at the two places a pointer is formed.
+     *
+     * 指针用元素宽度，查表用 dtype。下面所有偏移都保持**按元素**——包括 `run_start` 与
+     * `run_length`，内核也是按元素计数——所以宽度只在两处形成指针的地方各乘一次。 */
+    const infr_dtype element_dtype = output->dtype;
+    const size_t element_bytes = element_dtype == INFR_DTYPE_I8 ? 1U : sizeof(float);
+    const infr_kernel_desc* copy = infr_kernel_find_best("copy", element_dtype, INFR_QUANT_NONE);
     if (copy == nullptr) {
         return INFR_ERR_NOT_IMPLEMENTED;
     }
 
-    const auto* src = static_cast<const float*>(input->data);
-    auto* dst = static_cast<float*>(output->data);
+    const auto* src = static_cast<const unsigned char*>(input->data);
+    auto* dst = static_cast<unsigned char*>(output->data);
     const size_t total = static_cast<size_t>(output->shape.elem_count);
 
     // Coalescing happens over the flat output, not over the innermost axis. Restricting it to the
@@ -249,8 +270,8 @@ infr_status infr_resize_f32(const infr_tensor* input, const infr_resize_params* 
             ++run_length;
         } else {
             if (run_length > 0U) {
-                const void* from = src + run_source;
-                void* to = dst + static_cast<ptrdiff_t>(run_start);
+                const void* from = src + (static_cast<size_t>(run_source) * element_bytes);
+                void* to = dst + (run_start * element_bytes);
                 const infr_status copied = copy->fn(&from, &to, run_length, nullptr);
                 if (copied != INFR_OK) {
                     return copied;
@@ -283,8 +304,8 @@ infr_status infr_resize_f32(const infr_tensor* input, const infr_resize_params* 
         }
     }
     if (run_length > 0U) {
-        const void* from = src + run_source;
-        void* to = dst + static_cast<ptrdiff_t>(run_start);
+        const void* from = src + (static_cast<size_t>(run_source) * element_bytes);
+        void* to = dst + (run_start * element_bytes);
         return copy->fn(&from, &to, run_length, nullptr);
     }
     return INFR_OK;

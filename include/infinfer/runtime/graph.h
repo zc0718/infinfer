@@ -731,18 +731,21 @@ infr_status infr_resize_output_shape(const infr_shape *input_shape, const infr_r
                                      infr_shape *out_shape);
 
 /**
- * @brief [en] fp32 nearest resize: the input walked in output order, one `copy` per run.
- * @brief [zh] fp32 最近邻缩放：按输出顺序走输入，每一段一次 `copy`。
- * @param input [en] fp32 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
- * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32 张量。
+ * @brief [en] Nearest resize: the input walked in output order, one `copy` per run, in fp32 or
+ *        int8.
+ * @brief [zh] 最近邻缩放：按输出顺序走输入，每一段一次 `copy`，支持 fp32 或 int8。
+ * @param input [en] fp32 unquantised or int8 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
+ * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32 未量化或 int8 张量。
  * @param params [en] Target extents and the interpolation rule.
  * @param params [zh] 目标长度与插值规则。
- * @param output [en] fp32 output whose shape must already equal `infr_resize_output_shape`; the
- *               data is overwritten.
- * @param output [zh] 形状必须已等于 `infr_resize_output_shape` 的 fp32 输出；数据会被覆盖。
+ * @param output [en] Output with the input's dtype whose shape must already equal
+ *               `infr_resize_output_shape`; the data is overwritten.
+ * @param output [zh] 与输入同 dtype 的输出，形状必须已等于 `infr_resize_output_shape`；
+ *               数据会被覆盖。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a rank or shape mismatch, or an
- *         extent below 1; INFR_ERR_UNSUPPORTED for a non-fp32 tensor, an unimplemented mode, or
- *         more than `UINT32_MAX` outputs; INFR_ERR_NOT_IMPLEMENTED when `copy` is not registered.
+ *         extent below 1; INFR_ERR_UNSUPPORTED for a dtype other than fp32/int8, a mixed-dtype
+ *         pair, an unimplemented mode, or more than `UINT32_MAX` outputs; INFR_ERR_NOT_IMPLEMENTED
+ *         when `copy` is not registered.
  * @note [en] No workspace: the integer mapping is monotone, so the output is written straight
  *            from the input in order. An integer upscale of `s` costs one call per `s` outputs;
  *            a downscale costs one call per output, and that is stated rather than optimised
