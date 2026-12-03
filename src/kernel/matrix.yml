@@ -250,8 +250,21 @@ kernels:
   sub:
     tflite: [SUB]
     onnx: [{op: Sub}]
-    dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: todo, arm_m: na, rvv: todo, vendor: na }
+    # int8 joined on 2026-12-03 (G-327), same batch as `add`: shared `(scale, zero_point)` and
+    # saturation, but the zero point is **added** (`qa - qb + z`) because the real difference
+    # cancels the two offsets. The vector tiers stay `todo` for the same reason as `add`'s.
+    #
+    # int8 于 2026-12-03 加入（G-327），与 `add` 同批：共用 `(scale, 零点)` 并饱和，但零点要**加**
+    # （`qa - qb + z`），因为实值差把两个偏移消掉了。向量档与 `add` 同理记 `todo`。
+    dtype_quant: [[fp32, none], [int8, tensor]]
+    tiers:
+      scalar: done
+      autovec: na
+      x86: { fp32/none: todo, int8/tensor: todo }
+      arm_neon: { fp32/none: todo, int8/tensor: todo }
+      arm_m: na
+      rvv: { fp32/none: todo, int8/tensor: todo }
+      vendor: na
     grad: todo
   maximum:
     tflite: [MAXIMUM]

@@ -169,6 +169,21 @@ infr_status infr_scalar_add_i8(const void *const *inputs, void *const *outputs, 
                                const infr_quant *quant);
 
 /**
+ * @brief [en] Scalar int8 sub: `y = saturate(a - b + zero_point)`, one quantisation for all three.
+ * @brief [zh] 标量 int8 减法：`y = saturate(a - b + 零点)`，三个张量共用一个量化参数。
+ * @note [en] The sign of the zero point differs from the add body's **on purpose**: the real
+ *            difference is `(qa - z) - (qb - z) = qa - qb`, so restoring the output's offset means
+ *            adding `z` back, not subtracting it. Copying add's `- z` here is the mistake this note
+ *            exists to prevent, and the test asserts a value that distinguishes the two.
+ * @note [zh] 零点符号与加法体**刻意相反**：实值差是 `(qa - z) - (qb - z) = qa - qb`，所以把输出的
+ *            偏移加回去要 `+ z` 而不是 `- z`。照抄加法的 `- z` 正是这条注释要防的错，用例里有一个
+ *            能区分两者写法的断言。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_sub_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                               const infr_quant *quant);
+
+/**
  * @brief [en] Elementwise binary multiply over `element_count` floats.
  * @brief [zh] 对 `element_count` 个 float 做逐元素二元乘法。
  * @since 0.1.0

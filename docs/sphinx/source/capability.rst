@@ -380,6 +380,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - SUB
    * - Sub
    * - **no test named yet**
+   * - ``sub``
+   * - int8 / tensor
+   * - ✅
+   * - —
+   * - …
+   * - …
+   * - —
+   * - …
+   * - —
+   * - SUB
+   * - Sub
+   * - **no test named yet**
    * - ``sum``
    * - fp32 / none
    * - ✅

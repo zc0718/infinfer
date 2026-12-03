@@ -227,6 +227,9 @@
     ],
     "add/int8/tensor/scalar": [
       "KernelParityAdd/ScalarInt8MatchesWiderIntegerReference"
+    ],
+    "sub/int8/tensor/scalar": [
+      "KernelParitySub/ScalarInt8AddsTheZeroPointBack"
     ]
   },
   "schema": 1

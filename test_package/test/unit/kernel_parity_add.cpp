@@ -197,3 +197,41 @@ TEST(KernelParityAdd, ScalarInt8RefusesToGuessItsZeroPoint) {
     wrong.kind = INFR_QUANT_PER_CHANNEL;
     EXPECT_EQ(INFR_ERR_UNSUPPORTED, row->fn(inputs, outputs, 1, &wrong));
 }
+
+TEST(KernelParitySub, ScalarInt8AddsTheZeroPointBack) {
+    // `infr_kernel_register_scalar` returns a status, not a pointer; the add tests got away with
+    // `ASSERT_NE(nullptr, ...)` because their helper returns the row. Comparing a status to nullptr
+    // does not compile, which is the good outcome.
+    // `infr_kernel_register_scalar` 返回状态而不是指针；加法那几条用例的辅助函数返回行，所以写法
+    // 不同。把状态和 nullptr 比不会编译，这是好结果。
+    ASSERT_EQ(INFR_OK, infr_kernel_register_scalar());
+    const infr_kernel_desc* row = infr_kernel_find("sub", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR,
+                                                  INFR_TIER_SCALAR);
+    ASSERT_NE(nullptr, row) << "sub/int8/tensor/scalar is not registered";
+
+    infr_quant quant{};
+    quant.kind = INFR_QUANT_PER_TENSOR;
+    quant.scale = 0.125F;
+    quant.zero_point = -4;
+
+    // The value that tells the two spellings apart: with z = -4, `a - b + z` and `a - b - z` differ
+    // by 8, so a body that copied `add`'s sign cannot pass this even by accident.
+    // 能区分两种写法的那个值：z = -4 时 `a - b + z` 与 `a - b - z` 相差 8，句把加法符号抄过来的
+    // 实现没法靠运气通过。
+    const std::int8_t a[4] = {10, 3, -128, 127};
+    const std::int8_t b[4] = {3, 10, -10, -1};
+    std::int8_t got[4] = {};
+    std::int8_t want[4] = {};
+    for (int i = 0; i < 4; ++i) {
+        int difference = static_cast<int>(a[i]) - static_cast<int>(b[i]) + quant.zero_point;
+        want[i] = static_cast<std::int8_t>(difference > 127 ? 127
+                                                            : (difference < -128 ? -128 : difference));
+    }
+    const void* inputs[2] = {a, b};
+    void* outputs[1] = {got};
+    ASSERT_EQ(INFR_OK, row->fn(inputs, outputs, 4, &quant));
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_EQ(want[i], got[i]) << "element " << i;
+    }
+    EXPECT_EQ(3, got[0]) << "10 - 3 + (-4) must be 3, not 11";
+}

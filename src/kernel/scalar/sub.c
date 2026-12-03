@@ -41,3 +41,43 @@ infr_status infr_scalar_sub_f32(const void *const *inputs, void *const *outputs,
     }
     return INFR_OK;
 }
+
+/**
+ * @brief [en] y[i] = saturate(a[i] - b[i] + zero_point) over `element_count` int8 elements.
+ * @brief [zh] 对 `element_count` 个 int8 元素计算 y[i] = saturate(a[i] - b[i] + 零点)。
+ * @note [en] See the header for why the zero point is **added**. The rest of the contract is the
+ *            add cell's: shared `(scale, zero_point)`, saturation at both ends, refusal when the
+ *            quantisation record is absent or not per-tensor.
+ * @note [zh] 零点为什么要**加**，见头文件。其余契约与加法格相同：三者共用 `(scale, 零点)`、两端
+ *            饱和、缺记录或记录不是 per-tensor 时拒绝。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_sub_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                               const infr_quant *quant) {
+    const int8_t *a;
+    const int8_t *b;
+    int8_t *y;
+    int32_t zero_point;
+    uint32_t i;
+
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (quant == NULL || quant->kind != INFR_QUANT_PER_TENSOR) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    zero_point = quant->zero_point;
+    a = (const int8_t *)inputs[0];
+    b = (const int8_t *)inputs[1];
+    y = (int8_t *)outputs[0];
+    for (i = 0; i < element_count; ++i) {
+        int32_t difference = (int32_t)a[i] - (int32_t)b[i] + zero_point;
+        if (difference > 127) {
+            difference = 127;
+        } else if (difference < -128) {
+            difference = -128;
+        }
+        y[i] = (int8_t)difference;
+    }
+    return INFR_OK;
+}
