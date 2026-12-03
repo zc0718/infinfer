@@ -171,6 +171,13 @@
       "what": "installed headers stay C99-pedantic includable"
     },
     {
+      "id": "infr-claims",
+      "from": "project",
+      "status": "covered",
+      "by": "infr_claims_gate.py",
+      "what": "two claims that already went wrong once cannot come back: nms_v4 may not be described as an AttributeError failure without citing G-319, and no int8 size claim may appear in the published surface while the criterion's epsilon is recomputed from results/int8_size.json"
+    },
+    {
       "id": "infr-security",
       "from": "project",
       "status": "covered",

@@ -1,0 +1,28 @@
+{
+  "_comment": [
+    "The int8 size criterion, as numbers a gate can compute. The plan's original wording",
+    "('int8 .infr is at least 25% smaller than fp32') was measured on 2026-12-03 and found",
+    "unreachable: the same model quantised by onnxruntime is 22.9% smaller than its fp32 self,",
+    "so the 25% figure asked quantisation for something it does not deliver at this scale.",
+    "The freeze (G-318) therefore makes **no size claim at all**; what survives is this arithmetic,",
+    "kept so the criterion can be re-opened against a measurement instead of an adjective.",
+    "",
+    "epsilon is hard-coded on purpose: a threshold that lives in prose is a threshold nobody can",
+    "compute, and the last one (25%) was wrong for exactly that reason."
+  ],
+  "schema": 1,
+  "epsilon": 0.05,
+  "fp32_infr_bytes": 27520,
+  "int8_estimate_bytes": 21671,
+  "same_model_onnx_int8_bytes": 73272,
+  "same_model_tflite_int8_bytes": null,
+  "claim_made_in_public_docs": false,
+  "why_no_claim": [
+    "int8_estimate_bytes is an estimate, not an emitted blob: the int8 detector cannot be built",
+    "until seven int8 operators exist, and an estimate is not evidence.",
+    "same_model_tflite_int8_bytes is missing because this box has no onnx2tf/onnx-tf, so the one",
+    "baseline a TFLite consumer would compare against has never been produced.",
+    "The only measured comparison available (onnxruntime int8, 22.9% under fp32) is below the",
+    "old 25% bar, which is why that bar was retired rather than argued with."
+  ]
+}
