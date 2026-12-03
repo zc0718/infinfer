@@ -459,6 +459,105 @@ typedef infr_status (*infr_act_i8_fn)(const int8_t *in, int8_t *out, uint32_t n,
 infr_act_i8_fn infr_activation_i8(infr_activation act);
 
 /**
+ * @brief [en] The int8 elementwise multiply, with one quantisation record per operand and one
+ *            for the output.
+ * @brief [zh] int8 逐元素乘法，两个操作数与输出各一份量化记录。
+ * @note [en] Three records is why this is not a `matrix.yml` row: `infr_kernel_fn` carries one
+ *            `infr_quant`, and a quantised product needs the two operands' steps as well as the
+ *            output's. Its rounding is the library's existing requantisation tail, so it cannot
+ *            agree with convolutions on every value except the ones where it matters.
+ * @note [zh] 三份记录正是它不进 `matrix.yml` 的原因：`infr_kernel_fn` 只带一份 `infr_quant`，
+ *            而量化乘积既需要两个操作数的步长、也需要输出的步长。它的舍入用的是库已有的再量化
+ *            尾部，所以它与卷积不可能"除关键值以外处处一致"。
+ * @note [en] The `infr_kernel_register_scalar()` table cannot hold this signature, so the symbol
+ *            is exported here and callers reach it directly -- the same arrangement
+ *            `infr_activation_i8()` uses.
+ * @note [zh] `infr_kernel_register_scalar()` 的表装不下这个签名，所以符号在这里导出、调用方
+ *            直接调用——与 `infr_activation_i8()` 是同一种安排。
+ * @param a [en] First operand; must not be NULL. Aliasing `b` or `y` is supported.
+ * @param a [zh] 第一个操作数；不得为 NULL。与 `b` 或 `y` 同区是支持的。
+ * @param b [en] Second operand; must not be NULL.
+ * @param b [zh] 第二个操作数；不得为 NULL。
+ * @param y [en] Output; must not be NULL.
+ * @param y [zh] 输出；不得为 NULL。
+ * @param element_count [en] Elements in each buffer.
+ * @param element_count [zh] 每个缓冲的元素数。
+ * @param a_quant [en] First operand's record; per-tensor only.
+ * @param a_quant [zh] 第一个操作数的记录；只支持逐张量。
+ * @param b_quant [en] Second operand's record; per-tensor only.
+ * @param b_quant [zh] 第二个操作数的记录；只支持逐张量。
+ * @param y_quant [en] Output's record; per-tensor only.
+ * @param y_quant [zh] 输出的记录；只支持逐张量。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for a null buffer; INFR_ERR_UNSUPPORTED for an
+ *         absent or per-channel record, or a requantisation ratio the fixed-point pair cannot
+ *         hold.
+ * @return INFR_OK；缓冲为空时返回 INFR_ERR_INVALID_ARGUMENT；记录缺失或逐通道、或再量化比率
+ *         定点对装不下时返回 INFR_ERR_UNSUPPORTED。
+ * @since 0.1.0
+ */
+infr_status infr_mul_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uint32_t element_count,
+                                const infr_quant *a_quant, const infr_quant *b_quant, const infr_quant *y_quant);
+
+/**
+ * @brief [en] The requantising int8 add: `y = scale(a - za) + scale(b - zb) + zy`.
+ * @brief [zh] 需要再量化的 int8 加法：`y = scale(a - za) + scale(b - zb) + zy`。
+ * @note [en] Same three-record shape and same rationale as `infr_mul_i8_requant()`: the row's body
+ *            requires the three tensors to share one record, and a model quantised by someone
+ *            else's converter does not.
+ * @note [zh] 与 `infr_mul_i8_requant()` 同一种三记录形状、同一个理由：那一行的本体要求三个张量
+ *            共用一份记录，而别人的转换器量化出来的模型不共用。
+ * @param a [en] First operand; must not be NULL.
+ * @param a [zh] 第一个操作数；不得为 NULL。
+ * @param b [en] Second operand; must not be NULL.
+ * @param b [zh] 第二个操作数；不得为 NULL。
+ * @param y [en] Output; must not be NULL.
+ * @param y [zh] 输出；不得为 NULL。
+ * @param element_count [en] Elements in each buffer.
+ * @param element_count [zh] 每个缓冲的元素数。
+ * @param a_quant [en] First operand's per-tensor record.
+ * @param a_quant [zh] 第一个操作数的逐张量记录。
+ * @param b_quant [en] Second operand's per-tensor record.
+ * @param b_quant [zh] 第二个操作数的逐张量记录。
+ * @param y_quant [en] Output's per-tensor record.
+ * @param y_quant [zh] 输出的逐张量记录。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for a null buffer; INFR_ERR_UNSUPPORTED for an
+ *         absent or per-channel record, or a ratio the fixed-point pair cannot hold.
+ * @return INFR_OK；缓冲为空时返回 INFR_ERR_INVALID_ARGUMENT；记录缺失或逐通道、或比率定点对
+ *         装不下时返回 INFR_ERR_UNSUPPORTED。
+ * @since 0.1.0
+ */
+infr_status infr_add_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uint32_t element_count,
+                                const infr_quant *a_quant, const infr_quant *b_quant, const infr_quant *y_quant);
+
+/**
+ * @brief [en] The requantising int8 subtract: `y = scale(a - za) - scale(b - zb) + zy`.
+ * @brief [zh] 需要再量化的 int8 减法：`y = scale(a - za) - scale(b - zb) + zy`。
+ * @note [en] `infr_add_i8_requant()` with the second term negated, for the same measured reason.
+ * @note [zh] 第二项取负的 `infr_add_i8_requant()`，理由相同且同样是量出来的。
+ * @param a [en] First operand; must not be NULL.
+ * @param a [zh] 第一个操作数；不得为 NULL。
+ * @param b [en] Second operand; must not be NULL.
+ * @param b [zh] 第二个操作数；不得为 NULL。
+ * @param y [en] Output; must not be NULL.
+ * @param y [zh] 输出；不得为 NULL。
+ * @param element_count [en] Elements in each buffer.
+ * @param element_count [zh] 每个缓冲的元素数。
+ * @param a_quant [en] First operand's per-tensor record.
+ * @param a_quant [zh] 第一个操作数的逐张量记录。
+ * @param b_quant [en] Second operand's per-tensor record.
+ * @param b_quant [zh] 第二个操作数的逐张量记录。
+ * @param y_quant [en] Output's per-tensor record.
+ * @param y_quant [zh] 输出的逐张量记录。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for a null buffer; INFR_ERR_UNSUPPORTED for an
+ *         absent or per-channel record, or a ratio the fixed-point pair cannot hold.
+ * @return INFR_OK；缓冲为空时返回 INFR_ERR_INVALID_ARGUMENT；记录缺失或逐通道、或比率定点对
+ *         装不下时返回 INFR_ERR_UNSUPPORTED。
+ * @since 0.1.0
+ */
+infr_status infr_sub_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uint32_t element_count,
+                                const infr_quant *a_quant, const infr_quant *b_quant, const infr_quant *y_quant);
+
+/**
  * @brief [en] Validate and convert a raw activation code to the enum.
  * @brief [zh] 校验原始激活码并转换为枚举值。
  * @param code [en] Raw code from a model blob.

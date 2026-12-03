@@ -1942,7 +1942,8 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         if (node.op != kOpConv2d && node.op != kOpFc && node.op != kOpTransposeConv &&
             node.op != kOpConcat && node.op != kOpMaxPool2d && node.op != kOpSlice &&
             node.op != kOpTranspose && node.op != kOpResize && node.op != kOpAdd && node.op != kOpSub &&
-            node.op != kOpSoftmax && node.op != kOpActivation) {
+            node.op != kOpSoftmax && node.op != kOpActivation && node.op != kOpPad &&
+            node.op != kOpMul) {
             *err = "this reader runs conv2d/fc/transpose_conv plus the byte-moving structural "
                    "operators (concat, max_pool2d, slice); node " +
                    std::to_string(i) + " has op " + std::to_string(node.op);
@@ -2233,8 +2234,33 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
                 a_tensor.quant.scale != y_tensor.quant.scale || b_tensor.quant.scale != y_tensor.quant.scale ||
                 a_tensor.quant.zero_point != y_tensor.quant.zero_point ||
                 b_tensor.quant.zero_point != y_tensor.quant.zero_point) {
-                *err = "add/sub fold one zero point: the three slots must share a quantisation";
-                return false;
+                /* Three **different** records: the model was quantised by a converter that gave
+                 * each operand its own step, so the row's one-record body cannot serve it -- and
+                 * using it anyway would compute the wrong value rather than fail. The requantising
+                 * entry point scales each term with its own record and clamps once, which is what
+                 * the reference kernels do.
+                 *
+                 * 三份**不同**的记录：模型是被一个给每个操作数各自步长的转换器量化的，那一行的
+                 * 单记录本体服务不了——而硬用它只会算出错的值而不是失败。再量化入口用各自的记录缩放
+                 * 每一项、只截断一次，参考内核就是这样。 */
+                const auto* requant_a = static_cast<const std::int8_t*>(a_tensor.data);
+                const auto* requant_b = static_cast<const std::int8_t*>(b_tensor.data);
+                auto* requant_y = static_cast<std::int8_t*>(y_tensor.data);
+                const infr_status requant = node->op == kOpAdd
+                                               ? infr_add_i8_requant(requant_a, requant_b, requant_y,
+                                                                    static_cast<std::uint32_t>(element_count(y_slot)),
+                                                                    &a_tensor.quant, &b_tensor.quant,
+                                                                    &y_tensor.quant)
+                                               : infr_sub_i8_requant(requant_a, requant_b, requant_y,
+                                                                    static_cast<std::uint32_t>(element_count(y_slot)),
+                                                                    &a_tensor.quant, &b_tensor.quant,
+                                                                    &y_tensor.quant);
+                if (requant != INFR_OK) {
+                    *err = (node->op == kOpAdd ? "infr_add_i8_requant: " : "infr_sub_i8_requant: ") +
+                           std::string(infr_status_str(requant));
+                    return false;
+                }
+                continue;
             }
             if (infr_kernel_register_scalar() != INFR_OK) {
                 *err = "the scalar tier did not register";
@@ -2260,6 +2286,107 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
                                                 &y_tensor.quant);
             if (status != INFR_OK) {
                 *err = std::string(name) + ": " + std::string(infr_status_str(status));
+                return false;
+            }
+            continue;
+        }
+
+        if (node->op == kOpMul) {
+            /* The quantised multiply: **three** records, which is why the library's entry point takes
+             * them as arguments instead of through the kernel registry. The output's record decides
+             * the step the product is stored in, and `infr_mul_i8_requant` reuses the convolutions'
+             * requantisation tail, so this node rounds like every other int8 operator here.
+             *
+             * 量化乘法：**三份**记录，这正是库的入口把记录当参数收、而不走内核注册表的原因。输出的
+             * 记录决定乘积存进哪一步，而 `infr_mul_i8_requant` 复用卷积那条再量化尾部，所以这个节点的舍入与
+             * 这里每个 int8 算子相同。 */
+            const I8Slot& a_slot = blob.slots[node->in_slot];
+            const I8Slot& b_slot = blob.slots[node->w_slot];
+            const I8Slot& y_slot = blob.slots[node->out_slot];
+            if (element_count(a_slot) != element_count(b_slot) ||
+                element_count(a_slot) != element_count(y_slot)) {
+                *err = "a multiply over int8 needs three equal element counts";
+                return false;
+            }
+            const auto mul_bytes = [&](std::uint32_t slot) -> std::int8_t* {
+                if (slot == input_slot_index) {
+                    return const_cast<std::int8_t*>(input);
+                }
+                if (blob.slots[slot].byte_len != 0) {
+                    return reinterpret_cast<std::int8_t*>(const_cast<unsigned char*>(blob.bytes.data() +
+                                                                                        blob.slots[slot].payload));
+                }
+                return reinterpret_cast<std::int8_t*>(arena->data() + at[slot]);
+            };
+            infr_quant a_quant{};
+            infr_quant b_quant{};
+            infr_quant y_quant{};
+            std::vector<float> a_scales;
+            std::vector<float> b_scales;
+            apply_quant(a_slot, blob.bytes, &a_scales, &a_quant);
+            apply_quant(b_slot, blob.bytes, &b_scales, &b_quant);
+            apply_quant(y_slot, blob.bytes, nullptr, &y_quant);
+            const infr_status status = infr_mul_i8_requant(mul_bytes(node->in_slot), mul_bytes(node->w_slot),
+                                                   reinterpret_cast<std::int8_t*>(arena->data() +
+                                                                                  at[node->out_slot]),
+                                                   static_cast<std::uint32_t>(element_count(y_slot)),
+                                                   &a_quant, &b_quant, &y_quant);
+            if (status != INFR_OK) {
+                *err = "infr_mul_i8_requant: " + std::string(infr_status_str(status));
+                return false;
+            }
+            continue;
+        }
+
+        if (node->op == kOpPad) {
+            /* `p[a] = before << 16 | after`, the packing `blobfmt` states next to the code. The int8
+             * entry point exists because the border is written in the tensor's own quantisation: a
+             * zero-byte fill would put a real value one step off zero on the border of any tensor
+             * whose zero point is not 0, and the detector's first padding does exactly that.
+             *
+             * `p[a] = before << 16 | after`，就是 `blobfmt` 写在码值旁边的那种打包。int8 单独有
+             * 入口，是因为边框按张量自己的量化写下：零字节填充会在任何零点不为 0 的张量边框上放一个
+             * 差一步的实值，而检测器的第一个填充正是如此。 */
+            const I8Slot& x_slot = blob.slots[node->in_slot];
+            const I8Slot& y_slot = blob.slots[node->out_slot];
+            infr_shape x_shape{};
+            infr_shape y_shape{};
+            if (infr_shape_init(&x_shape, static_cast<std::uint8_t>(x_slot.rank), x_slot.dims) != INFR_OK ||
+                infr_shape_init(&y_shape, static_cast<std::uint8_t>(y_slot.rank), y_slot.dims) != INFR_OK) {
+                *err = "a slot declares a shape the descriptor cannot hold";
+                return false;
+            }
+            if (x_shape.rank > 4U) {
+                *err = "pad carries four packed words, so rank <= 4";
+                return false;
+            }
+            void* x_data = node->in_slot == input_slot_index
+                               ? static_cast<void*>(const_cast<std::int8_t*>(input))
+                               : (blob.slots[node->in_slot].byte_len != 0
+                                      ? static_cast<void*>(const_cast<unsigned char*>(blob.bytes.data() +
+                                                                                      blob.slots[node->in_slot].payload))
+                                      : static_cast<void*>(arena->data() + at[node->in_slot]));
+            infr_tensor x_tensor{};
+            infr_tensor y_tensor{};
+            if (infr_tensor_init(&x_tensor, x_data, INFR_DTYPE_I8, &x_shape) != INFR_OK ||
+                infr_tensor_init(&y_tensor, arena->data() + at[node->out_slot], INFR_DTYPE_I8, &y_shape) !=
+                    INFR_OK) {
+                *err = "infr_tensor_init rejected a slot";
+                return false;
+            }
+            std::vector<float> x_scales;
+            std::vector<float> y_scales;
+            apply_quant(x_slot, blob.bytes, &x_scales, &x_tensor.quant);
+            apply_quant(y_slot, blob.bytes, &y_scales, &y_tensor.quant);
+            infr_pad_params params{};
+            params.rank = x_tensor.shape.rank;
+            for (std::uint32_t axis = 0; axis < params.rank; ++axis) {
+                params.before[axis] = node->p[axis] >> 16;
+                params.after[axis] = node->p[axis] & 0xFFFFU;
+            }
+            const infr_status status = infr_pad_i8(&x_tensor, &params, &y_tensor);
+            if (status != INFR_OK) {
+                *err = "infr_pad_i8: " + std::string(infr_status_str(status));
                 return false;
             }
             continue;

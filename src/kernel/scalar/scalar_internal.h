@@ -85,6 +85,21 @@ infr_status infr_scalar_dequantize_i8(const void *const *inputs, void *const *ou
 int8_t infr_scalar_clamp_i8(int32_t value);
 
 /**
+ * @brief [en] Multiply one int32 term by a resolved ratio and round it, with **no** zero point and
+ *            **no** int8 saturation.
+ * @brief [zh] 把一个 int32 项乘上已解析比率并舍入，**不加**零点、**不**做 int8 饱和。
+ * @note [en] The half that a requantising sum needs and the requantisation tail does not expose:
+ *            `add`/`sub` scale each operand with **its own** record and clamp only the sum, which
+ *            is what the reference kernels do. Clamping each term first would saturate a sum that
+ *            is inside range on every value where one operand is not.
+ * @note [zh] 需要再量化的求和需要、而再量化尾部不暴露的那一半：`add`/`sub` 用**各自**的记录缩放
+ *            每个操作数、只对和做一次截断，参考内核就是这样。先截断每一项，会在“某一项超界、
+ *            和仍在范围内”的每个值上给出错的答案。
+ * @since 0.1.0
+ */
+int32_t infr_scalar_scale_i32(int32_t value, const infr_quant *quant);
+
+/**
  * @brief [en] Requantize an int64 accumulator to int16: shared by the scalar
  * and DSP int16 bodies.
  * @brief [zh] 把 int64 累加器再量化为 int16：scalar 与 DSP 两个 int16 体共用。

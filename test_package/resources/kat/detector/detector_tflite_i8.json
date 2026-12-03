@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "produced_by": ".github/project/qa/prep/emit_detector_int8_import_case.py",
+  "model": {
+    "path": "/tmp/infr-tflite-baseline/detector_int8.tflite",
+    "bytes": 23296,
+    "produced_by": ".github/project/qa/prep/emit_int8_tflite_baseline.py",
+    "input": {
+      "scale": 0.007835756056010723,
+      "zero_point": -1.0,
+      "shape": [
+        1,
+        32,
+        32,
+        3
+      ]
+    },
+    "outputs": {
+      "PartitionedCall:0": {
+        "shape": [
+          1,
+          256,
+          4
+        ],
+        "scale": 0.07129175961017609,
+        "zero_point": -112,
+        "bytes": 1024,
+        "artifact": "expect_boxes_i8.bin"
+      },
+      "PartitionedCall:1": {
+        "shape": [
+          1,
+          16,
+          16,
+          3
+        ],
+        "scale": 0.00390625,
+        "zero_point": -128,
+        "bytes": 768,
+        "artifact": "expect_scores_i8.bin"
+      }
+    }
+  },
+  "blob": {
+    "path": "detector_tflite_i8.blob",
+    "bytes": 15736,
+    "version": 3,
+    "nodes": 71,
+    "slots": 112,
+    "constant_bytes": 5452,
+    "runtime_bytes": 83948
+  },
+  "note": [
+    "The blob bytes are the importer's, unedited. A node, slot or scale that looks wrong in",
+    "here is wrong in `.github/project/qa/prep/tflite_subset.py`, and that is the point.",
+    "blob \u7684\u5b57\u8282\u662f\u5bfc\u5165\u5668\u7684\u3001\u672a\u7ecf\u7f16\u8f91\u3002\u8fd9\u91cc\u7684\u8282\u70b9\u3001\u69fd\u6216\u6b65\u957f\u82e5\u770b\u8d77\u6765\u4e0d\u5bf9\uff0c\u9519\u7684\u662f",
+    "`.github/project/qa/prep/tflite_subset.py`\u2014\u2014\u8fd9\u6b63\u662f\u91cd\u70b9\u3002"
+  ]
+}

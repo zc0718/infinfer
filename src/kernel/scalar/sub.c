@@ -81,3 +81,48 @@ infr_status infr_scalar_sub_i8(const void *const *inputs, void *const *outputs, 
     }
     return INFR_OK;
 }
+
+/**
+ * @brief [en] y[i] = scale(a[i] - za) - scale(b[i] - zb) + zy: the requantising int8 subtract.
+ * @brief [zh] y[i] = scale(a[i] - za) - scale(b[i] - zb) + zy：需要再量化的 int8 减法。
+ * @note [en] The same three-record shape as `infr_add_i8_requant()`, with the second term negated.
+ *            Both are here for the same measured reason: a detector's box decode subtracts two
+ *            tensors with different steps and stores the difference in a third, and the row's
+ *            one-record body cannot serve that graph without silently computing the wrong value.
+ * @note [zh] 与 `infr_add_i8_requant()` 同一种三记录形状，第二项取负。两者住在这里是同一个
+ *            量出来的理由：检测器的框解码要把两个步长不同的张量相减、差存进第三步，而那一行的
+ *            单记录本体服务不了这张图——除非它悄悄算出一个错的值。
+ * @since 0.1.0
+ */
+infr_status infr_sub_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uint32_t element_count,
+                                const infr_quant *a_quant, const infr_quant *b_quant, const infr_quant *y_quant) {
+    infr_quant scale_a;
+    infr_quant scale_b;
+    uint32_t i;
+
+    if (a == NULL || b == NULL || y == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (a_quant == NULL || b_quant == NULL || y_quant == NULL || a_quant->kind != INFR_QUANT_PER_TENSOR ||
+        b_quant->kind != INFR_QUANT_PER_TENSOR || y_quant->kind != INFR_QUANT_PER_TENSOR || !(y_quant->scale > 0.0F)) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    scale_a = *y_quant;
+    scale_a.zero_point = 0;
+    infr_quant_set_requant(&scale_a, (double)a_quant->scale / (double)y_quant->scale);
+    scale_b = scale_a;
+    infr_quant_set_requant(&scale_b, (double)b_quant->scale / (double)y_quant->scale);
+    if (scale_a.requant_multiplier_q31 == 0 && scale_a.requant_multiplier == 0.0F) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (scale_b.requant_multiplier_q31 == 0 && scale_b.requant_multiplier == 0.0F) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    for (i = 0; i < element_count; ++i) {
+        const int32_t difference = infr_scalar_scale_i32((int32_t)a[i] - a_quant->zero_point, &scale_a) -
+                                   infr_scalar_scale_i32((int32_t)b[i] - b_quant->zero_point, &scale_b) +
+                                   y_quant->zero_point;
+        y[i] = infr_scalar_clamp_i8(difference);
+    }
+    return INFR_OK;
+}

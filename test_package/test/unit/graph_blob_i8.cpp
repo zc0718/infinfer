@@ -191,9 +191,19 @@ TEST(GraphBlobI8, RefusesAnOperatorItDoesNotRun) {
     // `p[3] = groups` is the last field the executor reads from the node, so flipping the op code
     // is the cheapest way to prove the node table is actually consulted rather than a single-conv
     // shortcut being taken. Node records start at byte 24 and the second node is the conv.
+    //
+    // The sentinel used to be op 5 (`mul`), which this reader **does** run now that the quantised
+    // multiply is served -- a test that keeps it would be asking for a refusal the reader no longer
+    // owes, and it failed exactly that way. Op 12 (`layer_norm`) has no int8 arm and is refused by
+    // name, so the assertion keeps its original meaning: the operator byte is read, and an operator
+    // outside the arm list is named rather than guessed at.
+    //
+    // 哨兵原本是 op 5（`mul`），而读取器在量化乘法落地之后**真的会跑它**——继续用它等于要求一个
+    // 读取器不再欠的拒绝，失败的方式正是如此。op 12（`layer_norm`）没有 int8 分支、按名拒绝，
+    // 所以断言保住原来的含义：算子字节被读了，而分支表之外的东西会被点名，而不是被猜着跑。
     auto blob = read_bytes(fixture_dir() + "/model.blob");
     ASSERT_GE(blob.size(), 24U + 36U + 36U);
-    blob[24U + 36U] = 5U; // op 5 is `mul` in this format
+    blob[24U + 36U] = 12U; // op 12 is `layer_norm` in this format, with no int8 body
     std::vector<std::int8_t> got(27, 0);
     std::vector<std::int8_t> input(50, 0);
     std::vector<unsigned char> arena(27, 0);
@@ -201,8 +211,9 @@ TEST(GraphBlobI8, RefusesAnOperatorItDoesNotRun) {
     infr_workspace workspace{};
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
     std::string err;
-    EXPECT_FALSE(infrb::run_i8(blob, input.data(), input.size(), got.data(), got.size(), &arena, &workspace, &err));
-    EXPECT_NE(std::string::npos, err.find("conv2d")) << err;
+    EXPECT_FALSE(infrb::run_i8(blob, input.data(), input.size(), got.data(), got.size(), &arena,
+                               &workspace, &err));
+    EXPECT_NE(std::string::npos, err.find("has op 12")) << err;
 }
 
 /* The first **structural** operator through this reader (G-343). Until now `run_i8` could only walk

@@ -372,6 +372,27 @@ int8_t infr_scalar_requantize_i32(int32_t acc, const infr_quant *quant) {
 }
 
 /**
+ * @brief [en] One int32 term times a resolved ratio, rounded: no zero point, no int8 saturation.
+ * @brief [zh] 一个 int32 项乘已解析比率后舍入：不加零点、不做 int8 饱和。
+ * @note [en] `infr_scalar_requantize_i32` minus its two tails, for the sums (`add`/`sub`) that
+ *            must scale each operand separately and clamp **once**, at the end.
+ * @note [zh] `infr_scalar_requantize_i32` 去掉两条尾部的版本，给必须分别缩放下每个操作数、并且
+ *            只在最后截断**一次**的求和（`add`/`sub`）用。
+ * @since 0.1.0
+ */
+int32_t infr_scalar_scale_i32(int32_t value, const infr_quant *quant) {
+    /* The fixed-point pair only. Every caller resolves it with `infr_quant_set_requant()` and
+     * refuses when it does not resolve, so a float fallback here would be a second rounding rule
+     * that nothing runs -- and an unreachable branch in a rounding function is exactly the kind of
+     * thing that later becomes "the path the other tier uses".
+     *
+     * 只用定点对。每个调用方都用 `infr_quant_set_requant()` 解它、解不出来就拒绝，所以这里的 float
+     * 回退会是第二条没人跑的舍入规则——而舍入函数里的不可达分支，正是后来最容易变成「另一个档位
+     * 走的那条路」的东西。 */
+    return multiply_by_q31(value, quant->requant_multiplier_q31, quant->requant_shift);
+}
+
+/**
  * @brief [en] Registry-shaped bias add plus requantization: `n` int32
  * accumulators to `n` int8.
  * @brief [zh] 注册表形状的偏置相加加再量化：`n` 个 int32 累加器变成 `n` 个

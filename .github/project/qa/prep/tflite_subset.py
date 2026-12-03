@@ -143,6 +143,16 @@ BUILTINS = {
     "MAX_POOL_2D": "max_pool2d",
     "MEAN": "mean_hw",
     "RESIZE_NEAREST_NEIGHBOR": "resize",
+    # `LOGISTIC` becomes the blob's **activation operator** (code 29) rather than a fourth
+    # spelling of `sigmoid`: the model's logistic writes a tensor of its own, and a consumer
+    # (`MUL`, in the detector) reads that tensor as a value. Folding it into a producer's
+    # activation byte would only be possible where the producer's output is not also read, and
+    # in a `silu` graph both operands of the multiply are read.
+    #
+    # `LOGISTIC` 变成 blob 的**激活算子**（码 29），而不是 `sigmoid` 的第四种拼写：模型的 logistic
+    # 写出一个自己的张量，而消费者（检测器里的 `MUL`）把那个张量当值读。折进生产者的激活字节只在
+    # "生产者输出不被别处读"时可行，而 `silu` 图里乘法的两个操作数都被读。
+    "LOGISTIC": "activation",
 }
 
 # Operators that change how a tensor is spelled, never its numbers. The blob names tensors by slot
@@ -379,7 +389,24 @@ def depthwise_filter(model, tensor, payload, kind="f32"):
 # blob 里有量化形式的算子。`TRANSPOSE_CONV` 在算子有了 int8 本体之后加入；两个真实 unet 解码器从头到尾
 # 都是 int8，所以此前拦住它们的只有这一条。
 QUANTISED_OPS = {"CONV_2D", "DEPTHWISE_CONV_2D", "FULLY_CONNECTED", "RESHAPE", "SOFTMAX",
-                 "TRANSPOSE_CONV"}
+                 "TRANSPOSE_CONV",
+                 # The nine the detector's own int8 model needs, each one added only after the
+                 # library could run it: `add`/`sub` as kernels (G-325/G-327), `concat`/`slice`/
+                 # `max_pool2d`/`resize`/`softmax` as composed cells (G-331/G-332/G-336/G-337/
+                 # G-338), `pad` as the `copy` composition that now dispatches on the tensor's
+                 # dtype, `MUL` through `infr_mul_i8`, and `LOGISTIC` through the int8 activation
+                 # bodies. Nothing here is a promise: a name on this list that the readers cannot
+                 # run becomes a failing model, and this list exists so the failure happens at
+                 # translation time with the operator's name in it.
+                 #
+                 # 检测器自己的 int8 模型需要的九个，每一个都是库先能跑、才加进来的：
+                 # `add`/`sub` 是内核（G-325/G-327），`concat`/`slice`/`max_pool2d`/`resize`/
+                 # `softmax` 是 composed 格（G-331/G-332/G-336/G-337/G-338），`pad` 是现在按张量
+                 # dtype 分派的 `copy` 组合，`MUL` 走 `infr_mul_i8`，`LOGISTIC` 走 int8 激活体。
+                 # 这里没有一个名字是承诺：清单上有、读取器跑不了，会变成一个失败的模型；这份
+                 # 清单存在的意义就是让失败发生在翻译期，并且带着算子的名字。
+                 "ADD", "SUB", "MUL", "PAD", "PADV2", "SLICE", "CONCATENATION",
+                 "MAX_POOL_2D", "RESIZE_NEAREST_NEIGHBOR", "LOGISTIC"}
 
 
 def _tensor_is_constant(model, tensor):
@@ -595,6 +622,23 @@ def translate(model):
     # 哪个张量"只有一种写法。
     tensor_of = {tensor_name(tensor, i): tensor for i, tensor in enumerate(subgraph.tensors)}
 
+    def declare_stage(name, dims, source_tensor):
+        """A runtime slot the model does not name, holding `source_tensor`'s bytes.
+
+        Three arms synthesise one: a `SAME` convolution's padding, a multi-axis slice's intermediate,
+        and a transpose that needs two steps. Each holds the **source's** bytes unchanged, so the
+        slot has to carry the source's dtype and quantisation record -- the first version declared
+        them as bare fp32, which put an fp32 buffer in the middle of an int8 graph and made `pad`
+        refuse the model for two records that were never the same question.
+
+        模型不点名的运行期槽，装的是 `source_tensor` 的字节。三个分支会造一个：`SAME` 卷积的填充、
+        多轴切片的中间量、需要两步的转置。每一个都原封不动地装**源**的字节，所以槽必须带源的 dtype
+        与量化记录——第一版把它们声明成裸 fp32，于是在 int8 图中间放了一个 fp32 缓冲，`pad` 于是
+        以“两份记录不同”为名拒绝了整个模型，而那从来不是同一个问题。"""
+        tensor_of[name] = source_tensor
+        declare(name, list(dims), b"",
+                tensor_kind(source_tensor, schema) if quantised else "f32")
+
     depthwise_filters = {op.inputs[1] for op in subgraph.operators
                          if codes[op.opcodeIndex] == "DEPTHWISE_CONV_2D"}
 
@@ -705,7 +749,19 @@ def translate(model):
             if table.size != 2 * rank:
                 raise Unsupported(f"op{index}: {table.size} pad amounts for rank {rank}")
             amounts = [int(v) for v in table]
-            packed = tuple(((amounts[a] & 0xFFFF) << 16) | (amounts[rank + a] & 0xFFFF)
+            # TFLite's `paddings` is `[rank, 2]` -- row `a` is `(before_a, after_a)` -- while
+            # ONNX's is `[2, rank]`, begins then ends. Reading this one with the ONNX stride pairs
+            # axis 0's before with axis 2's before, and the first detector padding then asks for a
+            # `(2, 33, 33, 4)` output where the model declares `(1, 34, 34, 3)`. The operator
+            # refused it (`INFR_ERR_INVALID_ARGUMENT`) instead of writing a differently shaped
+            # tensor, which is how this was found.
+            #
+            # TFLite 的 `paddings` 是 `[rank, 2]`——第 `a` 行是 `(before_a, after_a)`——而 ONNX 的是
+            # `[2, rank]`、先是 begins 后是 ends。按 ONNX 的步长读这一份，会把轴 0 的 before 与轴 2 的
+            # before 配成一对，于是检测器的第一个填充要求的输出是 `(2, 33, 33, 4)`、而模型声明的是
+            # `(1, 34, 34, 3)`。算子拒绝了它（`INFR_ERR_INVALID_ARGUMENT`）而不是写出一个形状不同的
+            # 张量——这个缺陷就是这么被找到的。
+            packed = tuple(((amounts[2 * a] & 0xFFFF) << 16) | (amounts[2 * a + 1] & 0xFFFF)
                            for a in range(min(rank, 4)))
             nodes.append({"op": BUILTINS[builtin], "in": src, "out": out_name,
                           "p": packed + (0,) * (4 - len(packed))})
@@ -889,7 +945,8 @@ def translate(model):
                 last = position == len(cuts) - 1
                 stage_name = out_name if last else f"{out_name}~a{axis}"
                 current_dims[axis] = length
-                declare(stage_name, list(current_dims), b"")
+                if not last:
+                    declare_stage(stage_name, current_dims, subgraph.tensors[op.inputs[0]])
                 nodes.append({"op": "slice", "in": current, "out": stage_name,
                               "p": (axis, start, stop, 0 if step == 1 else step)})
                 shape_of[stage_name] = list(current_dims)
@@ -980,26 +1037,57 @@ def translate(model):
                                 0)})
             continue
         if builtin == "CONCATENATION":
-            # Two inputs, because the blob's node reads `in` and `w`. A three-way concatenation is
-            # a chain of two, which the format can express with an extra runtime slot -- it is
-            # refused here by name rather than silently dropping an operand, and the refusal is
-            # what keeps this arm honest until the chaining is written.
+            # The blob's node reads `in` and `w` -- two operands -- so an N-way concatenation is
+            # N-1 nodes and N-2 runtime slots. The slots are declared here, with the **output**
+            # tensor's dtype and record behind them: a concatenation moves bytes and never
+            # converts, so every intermediate speaks the output's language by construction (and
+            # the runtime refuses the graph if a model ever says otherwise, G-339).
             #
-            # 只接两个输入，因为 blob 的节点读 `in` 与 `w`。三路拼接是两次两路的链，格式能表达（多一个
-            # 运行期槽）——这里按名拒绝而不是悄悄丢一个操作数，这条拒绝正是这个分支在链式拼接写出来
-            # 之前保持诚实的东西。
+            # blob 的节点读 `in` 与 `w`——两个操作数——所以 N 路拼接是 N-1 个节点、N-2 个运行期
+            # 槽。槽在这里声明，背后的 dtype 与记录取自**输出**张量：拼接搬字节、从不转换，所以每个
+            # 中间量按构造就说输出的语言（模型若说了别的，运行期会拒绝，G-339）。
             options = op.builtinOptions
             rank = len(out_dims)
             axis = int(getattr(options, "axis", 0) or 0) if options is not None else 0
             axis = axis + rank if axis < 0 else axis
-            if len(op.inputs) != 2:
-                raise Unsupported(f"op{index}: CONCATENATION of {len(op.inputs)} tensors; the "
-                                  "blob's node has two operands and the chaining is not written")
             if axis < 0 or axis >= rank:
                 raise Unsupported(f"op{index}: axis {axis} is outside rank {rank}")
-            nodes.append({"op": "concat", "in": resolved(named(op.inputs[0])),
-                          "w": resolved(named(op.inputs[1])), "out": out_name,
-                          "p": (axis, 0, 0, 0)})
+            if len(op.inputs) < 2:
+                raise Unsupported(f"op{index}: CONCATENATION of {len(op.inputs)} tensor(s); a "
+                                  "concatenation needs at least two")
+            running = resolved(named(op.inputs[0]))
+            running_dims = list(shape_of[running])
+            if len(running_dims) != rank:
+                raise Unsupported(f"op{index}: CONCATENATION with rank {len(running_dims)} first "
+                                  f"operand and rank {rank} output")
+            for position in range(1, len(op.inputs)):
+                part = resolved(named(op.inputs[position]))
+                part_dims = shape_of[part]
+                if len(part_dims) != rank:
+                    raise Unsupported(f"op{index}: CONCATENATION with rank {len(part_dims)} "
+                                      f"operand {position} and rank {rank} output")
+                for a in range(rank):
+                    if a != axis and part_dims[a] != running_dims[a]:
+                        raise Unsupported(f"op{index}: CONCATENATION operands disagree on axis "
+                                          f"{a}: {part_dims} against {running_dims}")
+                running_dims[axis] += int(part_dims[axis])
+                if position == len(op.inputs) - 1:
+                    target = out_name
+                else:
+                    target = f"{out_name}__concat{position}"
+                    # The intermediate shares the output's tensor identity for its quantisation
+                    # only; it carries no payload, so nothing reads bytes the model does not have.
+                    # 中间量只在量化上与输出张量同身份；它没有载荷，所以不会读到模型里没有的字节。
+                    tensor_of[target] = subgraph.tensors[op.outputs[0]]
+                    declare(target, running_dims, b"",
+                            tensor_kind(subgraph.tensors[op.outputs[0]], schema) if quantised
+                            else "f32")
+                nodes.append({"op": "concat", "in": running, "w": part, "out": target,
+                              "p": (axis, 0, 0, 0)})
+                running = target
+            if running_dims != list(out_dims):
+                raise Unsupported(f"op{index}: CONCATENATION chain reaches {running_dims}, the "
+                                  f"model declares {list(out_dims)}")
             continue
         if builtin == "SLICE":
             # `begin` + `size` rather than `begin` + `end`, and `size = -1` means "to the end".
@@ -1041,7 +1129,8 @@ def translate(model):
             for position, (axis, start, stop) in enumerate(cuts):
                 stage_name = out_name if position == len(cuts) - 1 else f"{out_name}~a{axis}"
                 current_dims[axis] = stop - start
-                declare(stage_name, list(current_dims), b"")
+                if position != len(cuts) - 1:
+                    declare_stage(stage_name, current_dims, subgraph.tensors[op.inputs[0]])
                 nodes.append({"op": "slice", "in": current, "out": stage_name,
                               "p": (axis, start, stop, 0)})
                 shape_of[stage_name] = list(current_dims)
@@ -1126,6 +1215,22 @@ def translate(model):
             packed = sum((int(out_dims[axis]) & 0xFF) << (8 * axis) for axis in range(4))
             nodes.append({"op": "resize", "in": resolved(named(op.inputs[0])), "out": out_name,
                           "p": (0, packed, 0, 0)})
+            continue
+        if builtin == "LOGISTIC":
+            # The logistic as its own node: `in` is the pre-curve slot, `out` the post-curve one,
+            # and the two carry **different** quantisation records (the model's own -- this
+            # operator is where the step changes from the producer's to the curve's). The blob
+            # has carried this op since G-366 precisely so a graph like this one has somewhere to
+            # put a sigmoid whose output is *read* rather than fused away.
+            #
+            # logistic 自带节点：`in` 是曲线前的槽、`out` 是曲线后的槽，两者带**不同**的量化记录
+            # （模型自己的——这个算子正是步长从生产者的换成曲线的地方）。blob 从 G-366 起就有这个
+            # 算子，正是为了让这种图有一个地方放下"输出会被读"的 sigmoid，而不是把它融合掉。
+            src = resolved(named(op.inputs[0]))
+            if math.prod(shape_of[src]) != math.prod(out_dims):
+                raise Unsupported(f"op{index}: LOGISTIC changes the element count")
+            nodes.append({"op": "activation", "in": src, "out": out_name, "act": "sigmoid",
+                          "p": (0, 0, 0, 0)})
             continue
         if builtin == "RELU":
             # Folded into the producing node's activation byte rather than given a node of its own,
@@ -1316,8 +1421,9 @@ def translate(model):
             conv_input = src
             if top or bottom or left or right:
                 conv_input = f"{out_name}~padded"
-                declare(conv_input, [int(src_dims[0]), int(src_dims[1]) + top + bottom,
-                                     int(src_dims[2]) + left + right, int(src_dims[3])], b"")
+                declare_stage(conv_input, [int(src_dims[0]), int(src_dims[1]) + top + bottom,
+                                            int(src_dims[2]) + left + right, int(src_dims[3])],
+                              subgraph.tensors[op.inputs[0]])
                 nodes.append({"op": "pad", "in": src, "out": conv_input,
                               "p": (0, (top << 16) | bottom, (left << 16) | right, 0)})
             bias_name = None
@@ -1968,13 +2074,27 @@ def selftest():
          ("c", [1, 2, 2, 1], schema.TensorType.FLOAT32, None),
          ("y", [1, 2, 2, 3], schema.TensorType.FLOAT32, None)],
         [("CONCATENATION", [0, 1, 2], [3], concat_options)])
-    try:
-        translate(three_way)
-    except Unsupported as exc:
-        if "two operands" not in str(exc):
-            raise Unsupported(f"a three-way concat was refused without naming the arity: {exc}")
-    else:
-        raise Unsupported("a three-way concurrency was translated by an arm that has two operands")
+    # A node carries two operands, so three operands are a **chain**: two nodes, and one runtime slot
+    # between them holding the first two. This used to be a refusal and the selftest asserted the
+    # refusal; the detector's int8 graph is what made the chain necessary (its box decode is a
+    # four-way concatenation).
+    # 节点只带两个操作数，所以三个操作数是一条**链**：两个节点、中间一个运行期槽装前两个。这里
+    # 原本是拒绝、而 selftest 断言那条拒绝；检测器的 int8 图让这条链变成必须的（它的框解码是四路拼接）。
+    three_way_blob = translate(three_way)
+    concat_nodes = [node for node in blobfmt.nodes(three_way_blob) if node[0] == blobfmt.OP["concat"]]
+    if len(concat_nodes) != 2:
+        raise Unsupported(f"a three-way concat became {len(concat_nodes)} node(s); the node has two "
+                          "operands, so it has to be a chain of two")
+    if [node[4][0] for node in concat_nodes] != [3, 3]:
+        raise Unsupported(f"the chain concatenates on axes {[node[4][0] for node in concat_nodes]}, "
+                          "expected [3, 3]")
+    _version, _node_count, _slot_count, slots = blobfmt.walk_slots(three_way_blob)
+    intermediate = [slot for slot in slots if slot["byte_len"] == 0 and slot["dims"][3] == 2]
+    if len(intermediate) != 1:
+        raise Unsupported(f"the chain has {len(intermediate)} slot(s) of three-quarter width, expected "
+                          "exactly one: the half-built concatenation the first node writes")
+    if intermediate[0]["dims"] != [1, 2, 2, 2]:
+        raise Unsupported(f"the intermediate slot is {intermediate[0]['dims']}, expected [1, 2, 2, 2]")
 
     slice_model = make_model(
         [("x", [1, 4, 4, 1], schema.TensorType.FLOAT32, None),

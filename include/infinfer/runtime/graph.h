@@ -675,6 +675,35 @@ infr_status infr_pad_output_shape(const infr_tensor *input, const infr_pad_param
 infr_status infr_pad_f32(const infr_tensor *input, const infr_pad_params *params, infr_tensor *output);
 
 /**
+ * @brief [en] Copy an int8 `input` into `output` and fill the rest with the quantised zero.
+ * @brief [zh] 把 int8 `input` 拷进 `output`，其余位置填量化后的零。
+ * @param input [en] int8 input carrying a per-tensor quantisation; must not be NULL.
+ * @param input [zh] 携带逐张量量化的 int8 输入；不得为 NULL。
+ * @param params [en] Padding; must not be NULL. `value` is a **real** number and is quantised
+ *            with the input's step, so `0` becomes the zero point rather than the byte `0`.
+ * @param params [zh] 填充参数；不得为 NULL。`value` 是**实值**，用输入的步长量化，所以 `0`
+ *            得到的是零点而不是字节 `0`。
+ * @param output [en] int8 output whose shape must equal `infr_pad_output_shape` and whose
+ *            quantisation must equal the input's.
+ * @param output [zh] int8 输出，其形状必须等于 `infr_pad_output_shape`、量化必须与输入相同。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for a null or non-int8 argument, a rank mismatch,
+ *         or an output whose shape is not the padded one; INFR_ERR_UNSUPPORTED when the two
+ *         quantisation records differ; INFR_ERR_NOT_IMPLEMENTED when the `copy` kernel is missing.
+ * @return INFR_OK；参数为空/非 int8、秩不匹配、或输出形状不是填充后的形状时返回
+ *         INFR_ERR_INVALID_ARGUMENT；两份量化记录不同时返回 INFR_ERR_UNSUPPORTED；缺
+ *         `copy` 内核时返回 INFR_ERR_NOT_IMPLEMENTED。
+ * @note [en] The border is written in the tensor's own quantisation, which is the whole reason
+ *            this is a separate entry point: a `memset` of zero bytes would place a real value
+ *            one step away from zero on the border of any tensor whose zero point is not `0`,
+ *            and the first convolution would then see a frame that is not there.
+ * @note [zh] 边框按张量自己的量化写下，这正是它单独成为一个入口的全部理由：零字节的 `memset`
+ *            会在任何零点不为 `0` 的张量边框上放一个差一步的实值，第一个卷积于是看见一圈
+ *            并不存在的边框。
+ * @since 0.1.0
+ */
+infr_status infr_pad_i8(const infr_tensor *input, const infr_pad_params *params, infr_tensor *output);
+
+/**
  * @brief [en] How a resized axis chooses the input element it copies from.
  * @brief [zh] 缩放后的轴从哪个输入元素取值。
  * @since 0.1.0

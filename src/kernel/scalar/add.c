@@ -93,3 +93,54 @@ infr_status infr_scalar_add_i8(const void *const *inputs, void *const *outputs, 
     }
     return INFR_OK;
 }
+
+/**
+ * @brief [en] y[i] = scale(a[i] - za) + scale(b[i] - zb) + zy: the requantising int8 add.
+ * @brief [zh] y[i] = scale(a[i] - za) + scale(b[i] - zb) + zy：需要再量化的 int8 加法。
+ * @note [en] The shared record the row's body requires is the *common* case (a residual add whose
+ *            operands already share the output's step); a floating-point model quantised by
+ *            someone else's converter hands back the general case, where each operand has its own
+ *            step and the sum is stored in a third. Two records cannot express that, so it lives
+ *            here beside `infr_activation_i8()` and `infr_mul_i8_requant()` rather than in the
+ *            registry.
+ * @note [zh] 那一行的本体要求的共用记录是**常见**情形（残差加法，两个操作数本来就与输出同一步）；
+ *            由别人的转换器量化出来的浮点模型给的是通例——每个操作数各有一步、和存进第三步。两份记录
+ *            表达不了它，所以它和 `infr_activation_i8()`、`infr_mul_i8_requant()` 一样住在这里，
+ *            而不是注册表里。
+ * @note [en] Each term is scaled with **its own** record and only the sum is clamped, which is what
+ *            the reference kernels do; see `infr_scalar_scale_i32` for why clamping first is wrong.
+ * @note [zh] 每一项用**自己的**记录缩放、只对和截断一次，这正是参考内核的做法；为什么先截断是错的，
+ *            见 `infr_scalar_scale_i32`。
+ * @since 0.1.0
+ */
+infr_status infr_add_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uint32_t element_count,
+                                const infr_quant *a_quant, const infr_quant *b_quant, const infr_quant *y_quant) {
+    infr_quant scale_a;
+    infr_quant scale_b;
+    uint32_t i;
+
+    if (a == NULL || b == NULL || y == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (a_quant == NULL || b_quant == NULL || y_quant == NULL || a_quant->kind != INFR_QUANT_PER_TENSOR ||
+        b_quant->kind != INFR_QUANT_PER_TENSOR || y_quant->kind != INFR_QUANT_PER_TENSOR || !(y_quant->scale > 0.0F)) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    scale_a = *y_quant;
+    scale_a.zero_point = 0;
+    infr_quant_set_requant(&scale_a, (double)a_quant->scale / (double)y_quant->scale);
+    scale_b = scale_a;
+    infr_quant_set_requant(&scale_b, (double)b_quant->scale / (double)y_quant->scale);
+    if (scale_a.requant_multiplier_q31 == 0 && scale_a.requant_multiplier == 0.0F) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (scale_b.requant_multiplier_q31 == 0 && scale_b.requant_multiplier == 0.0F) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    for (i = 0; i < element_count; ++i) {
+        const int32_t sum = infr_scalar_scale_i32((int32_t)a[i] - a_quant->zero_point, &scale_a) +
+                            infr_scalar_scale_i32((int32_t)b[i] - b_quant->zero_point, &scale_b) + y_quant->zero_point;
+        y[i] = infr_scalar_clamp_i8(sum);
+    }
+    return INFR_OK;
+}

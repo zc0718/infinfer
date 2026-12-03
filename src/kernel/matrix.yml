@@ -570,6 +570,21 @@ kernels:
 # 清单里有、库里没有的名字会变成一个失败的测试，而不是一个错的数字。
 activation_i8: [none, relu, silu, sigmoid]
 
+# The three int8 entry points the registry cannot hold: a requantising `add`, `sub` or `mul` takes
+# **three** records (two operand steps and the output step), and `infr_kernel_fn` carries one. They
+# are listed here for the same reason the activation list is -- so "this exists" is a written fact
+# rather than something a reader has to infer from a header -- and they are not kernel rows because
+# a row would claim a signature the bodies do not have. The one-record rows above stay: a residual
+# add whose three tensors share a step is still served by `add`/int8, and it is the case most of
+# our own quantisation produces.
+#
+# 注册表装不下的三个 int8 入口：需要再量化的 `add`/`sub`/`mul` 要**三份**记录（两个操作数的
+# 步长与输出的步长），而 `infr_kernel_fn` 只带一份。它们列在这里的理由与激活清单相同——让
+# 「这件事存在」是写下来的事实，而不是读头文件去推的结论——它们不是内核行，因为一行会声称一个
+# 本体没有的签名。上面那些单记录的行保留：三个张量共用一步的残差加法仍由 `add`/int8 服务，
+# 而那是我们自己这套量化最常见的情形。
+elementwise_i8_requant: [add, sub, mul]
+
 composed:
   # A layout transform, not arithmetic: every input is a run of `copy` calls into a strided
   # window of the output. It is the first of the four layout operators G-136 measured as
