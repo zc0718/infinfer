@@ -124,9 +124,11 @@ def build(out_dir: pathlib.Path, sample_count: int):
     peak = calibrate(samples(sample_count))
 
     def activation_scale(name):
+        for index, slot in enumerate(slots):
+            if slot["name"] == name and index in final_scale:
+                return final_scale[index]
         magnitude = peak.get(name, 0.0)
-        scale = magnitude / 127.0 if magnitude > 0.0 else 1.0
-        return scale
+        return magnitude / 127.0 if magnitude > 0.0 else 1.0
 
     # Which slots carry a softmax output: those are the only asymmetric ones.
     softmax_outputs = set()
@@ -136,21 +138,52 @@ def build(out_dir: pathlib.Path, sample_count: int):
 
     # A constant's scale has to match whatever consumes it, so build the map of slot -> consumer
     # node first and give each constant its consumer's output scale.
-    # `add`/`sub` fold **one** zero point, so their three tensors have to share a mapping (G-339).
-    # The output therefore takes its input's scale rather than its own calibrated range: a sum of two
-    # same-scale tensors needs one more bit, and buying that bit with a different mapping would make
-    # the operator unable to serve the node at all.
+    # One scale per activation slot, decided **before** anything is quantised, because `add`/`sub`
+    # fold one zero point and therefore require their three tensors to share a mapping (G-339/G-348).
+    # Rather than teach the operator to requantise -- an ABI change -- the emitter *unifies* the two
+    # operands' scales at their finer value. That is legal because an activation slot's scale is the
+    # emitter's choice: weights do not depend on it, and every bias is re-derived from real units
+    # against the final scale below. The cost is headroom, not correctness, and it is stated rather
+    # than hidden.
     #
-    # `add`/`sub` 折**一个**零点，所以它们的三个张量必须共用一份映射（G-339）。于是输出沿用输入的
-    # scale，而不是它自己的标定范围：两个同 scale 张量之和要多一位，而用「换一份映射」去换那一位，
-    # 会让算子根本无法服务这个节点。
-    forced_scale = {}
-    for op, _act, refs, outs, _p in nodes:
-        if op_name(op) in ("add", "sub") and len(refs) >= 2 and outs:
-            source = refs[0]
-            scale = (SOFTMAX_OUT_SCALE if source in softmax_outputs
-                     else activation_scale(slots[source]["name"]))
-            forced_scale[outs[0]] = scale
+    # **每个激活槽一个 scale，在量化任何东西之前就定下来**，因为 `add`/`sub` 折一个零点、因此要求三个
+    # 张量共用一份映射（G-339/G-348）。发射器选择**统一**两个操作数的 scale（取更细的那个）而不是教会算子
+    # 做再量化——那是 ABI 改动。这样做合法，因为激活槽的 scale 是发射器的选择：权重不依赖它，而每个偏置
+    # 都在下面按最终 scale 从真实单位重算。代价是余量而不是正确性，且写出来而不是藏着。
+    final_scale = {}
+    for index, slot in enumerate(slots):
+        if slot["byte_len"] != 0:
+            continue
+        if index in softmax_outputs:
+            final_scale[index] = SOFTMAX_OUT_SCALE
+        else:
+            magnitude = peak.get(slot["name"], 0.0)
+            final_scale[index] = magnitude / 127.0 if magnitude > 0.0 else 1.0
+    # Every operator that moves bytes unchanged -- or folds one zero point -- needs its slots to
+    # share a mapping (G-339). `add`/`sub` are the arithmetic case; `concat`, `max_pool2d`, `slice`,
+    # `transpose` and `resize` are the byte-move case, and both are the same rule as far as the
+    # emitter is concerned. Running it to a fixpoint matters because unifying one node's scales can
+    # change a slot an earlier pass already settled.
+    #
+    # 每个**不改字节含义**的算子都要它的槽共用一份映射（G-339）：`add`/`sub` 是算术那一侧，`concat`、
+    # `max_pool2d`、`slice`、`transpose`、`resize` 是搬字节那一侧，而对发射器来说它们是同一条规则。
+    # 要迭代到不动点，因为统一一个节点的 scale 会改动前面已经定下的槽。
+    SHARED = ("add", "sub", "concat", "max_pool2d", "slice", "transpose", "resize")
+    for _round in range(8):
+        changed = False
+        for op, _act, refs, outs, _p in nodes:
+            if op_name(op) not in SHARED or not outs:
+                continue
+            members = [ref for ref in refs if ref in final_scale] + [outs[0]]
+            if len(members) < 2:
+                continue
+            common = min(final_scale[ref] for ref in members)
+            for ref in members:
+                if final_scale[ref] != common:
+                    final_scale[ref] = common
+                    changed = True
+        if not changed:
+            break
 
     consumer_output_scale = {}
     for op, _act, refs, outs, _p in nodes:
@@ -158,9 +191,7 @@ def build(out_dir: pathlib.Path, sample_count: int):
             continue
         out_index = outs[0]
         out_name = slots[out_index]["name"]
-        scale = forced_scale.get(
-            out_index,
-            SOFTMAX_OUT_SCALE if out_index in softmax_outputs else activation_scale(out_name))
+        scale = final_scale.get(out_index, activation_scale(out_name))
         for ref in refs:
             if slots[ref]["byte_len"] != 0:
                 consumer_output_scale[ref] = scale
@@ -184,6 +215,18 @@ def build(out_dir: pathlib.Path, sample_count: int):
         per_channel[per_channel == 0.0] = 1.0
         bias_scale[b_index] = (in_scale * per_channel).astype(np.float64)
 
+    # A convolution filter is the **second operand of a conv node**, not "any rank-4 constant": a
+    # reshaped constant (`view_2`, a `(1,1,1,4)` block fed to a subtraction) has rank 4 too, and
+    # treating it as a filter gave it per-channel scales of its own and a mapping its operator then
+    # refused.
+    #
+    # 卷积滤波器是**卷积节点的第二个操作数**，不是「任何 rank-4 常量」：一个被 reshape 的常量（`view_2`，
+    # 喂给减法的 `(1,1,1,4)` 块）也是 rank 4，把它当滤波器会让它自带逐通道 scale，而它的算子随后拒绝那个映射。
+    filter_slots = set()
+    for op, _act, refs, _outs, _p in nodes:
+        if op_name(op) in ("conv2d", "fc", "transpose_conv") and len(refs) >= 2:
+            filter_slots.add(refs[1])
+
     new_slots = []
     for index, slot in enumerate(slots):
         dims = slot["dims"][: slot["rank"]]
@@ -192,10 +235,9 @@ def build(out_dir: pathlib.Path, sample_count: int):
             # A runtime activation.
             if index in softmax_outputs:
                 quant = {"kind": "tensor", "scale": SOFTMAX_OUT_SCALE, "zero_point": SOFTMAX_OUT_ZERO_POINT}
-            elif index in forced_scale:
-                quant = {"kind": "tensor", "scale": forced_scale[index], "zero_point": 0}
             else:
-                quant = {"kind": "tensor", "scale": activation_scale(slot["name"]), "zero_point": 0}
+                quant = {"kind": "tensor", "scale": final_scale.get(index, activation_scale(slot["name"])),
+                         "zero_point": 0}
             new_slots.append((slot["name"], list(dims), b"", blobfmt.DTYPE_I8, quant))
             continue
 
@@ -219,7 +261,7 @@ def build(out_dir: pathlib.Path, sample_count: int):
 
         # A weight or other fp32 constant. Convolution filters get per-channel scales, because one
         # outlier channel would otherwise widen every other channel's step.
-        is_filter = slot["rank"] == 4 and consumer_output_scale.get(index) is not None
+        is_filter = index in filter_slots
         if is_filter:
             block = raw.reshape(dims)
             flat = block.reshape(block.shape[0], -1)

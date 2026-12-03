@@ -1768,7 +1768,8 @@ inline bool apply_i8_activation(std::uint8_t act, std::int8_t* data, std::size_t
 // 槽——权重与偏置是常量，住在 blob 自己的映像里。
 inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8_t* input, std::size_t input_len,
                    std::int8_t* out, std::size_t out_bytes, std::vector<unsigned char>* arena,
-                   infr_workspace* workspace, std::string* err) {
+                   infr_workspace* workspace, std::string* err,
+                   std::vector<std::size_t>* slot_offsets = nullptr) {
     I8Blob blob;
     if (!detail::parse_i8(blob_bytes, &blob, err)) {
         return false;
@@ -1823,6 +1824,17 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         *err = "input is " + std::to_string(input_len) + " bytes, slot declares " +
                std::to_string(count[input_slot_index]);
         return false;
+    }
+    /* The arena offsets are the only way to read a slot this function does not return. A detector
+     * answers with **two** tensors -- `boxes` and the class map -- and only the last node's slot is
+     * copied out, so the comparison against fp32 needs the layout. Exposing it beats teaching every
+     * caller to re-derive it.
+     *
+     * arena 偏移是读取本函数不返回的槽的**唯一**途径。检测器的答案有**两**个张量——`boxes` 与类分数图，
+     * 而拷出去的只有最后一个节点的槽，所以与 fp32 的对比需要这个布局。暴露它，好过让每个调用方自己
+     * 重推一遍。 */
+    if (slot_offsets != nullptr) {
+        *slot_offsets = at;
     }
     const std::size_t final_slot = ops.back()->out_slot;
     if (count[final_slot] != out_bytes) {
