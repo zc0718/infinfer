@@ -1567,20 +1567,33 @@ static int32_t rd_i32(const unsigned char *p) { return (int32_t)rd_u32(p); }
  * ——`max(q, 0)` 会把每个负的反量化值变成 `q = 0`，那是个很大的正数。其它激活按名拒绝：静默跳过
  * 一个激活，就是对自己没做的算术报成功的读取器。
  */
-static int apply_i8_activation(uint32_t act, int8_t *data, uint32_t count, int32_t zero_point) {
-    uint32_t i;
+/* The fused activation a node carries, applied in place under the tensor's own record.
+ *
+ * This used to implement `relu` and refuse everything else, which was honest but made the detector's
+ * nine `silu` convolutions unrunnable on a target. The **library** now answers the same question
+ * through `infr_activation_i8` -- one table, one place to be wrong -- so this hands the curve over
+ * instead of spelling it out a second time.
+ *
+ * 节点自带的融合激活，在张量自己的记录下就地施加。
+ *
+ * 这里原先实现 `relu`、其余一律拒绝——诚实，但让检测器的九个 `silu` 卷积在目标端跑不起来。现在**库**
+ * 通过 `infr_activation_i8` 回答同一个问题——一张表、一处会错的地方——所以这里把曲线交出去，而不是再写
+ * 一遍。
+ */
+static int apply_i8_activation(uint32_t act, int8_t *data, uint32_t count, float scale, int32_t zero_point) {
+    infr_act_i8_fn body;
+    infr_quant quant = {0};
     if (act == 0U) {
         return 0;
     }
-    if (act != (uint32_t)INFR_ACT_RELU) {
+    body = infr_activation_i8((infr_activation)act);
+    if (body == NULL) {
         return -1;
     }
-    for (i = 0U; i < count; ++i) {
-        if ((int32_t)data[i] < zero_point) {
-            data[i] = (int8_t)zero_point;
-        }
-    }
-    return 0;
+    quant.kind = INFR_QUANT_PER_TENSOR;
+    quant.scale = scale;
+    quant.zero_point = zero_point;
+    return body(data, data, count, &quant) == INFR_OK ? 0 : -1;
 }
 
 int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t *input, uint32_t input_len,
@@ -1853,7 +1866,8 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
                     return KAT_BLOB_ERR_OP;
                 }
             }
-            if (apply_i8_activation(node_act[node], (int8_t *)out_data, out_count, out_slot->zero_point) != 0) {
+            if (apply_i8_activation(node_act[node], (int8_t *)out_data, out_count, out_slot->scale,
+                                 out_slot->zero_point) != 0) {
                 return KAT_BLOB_ERR_OP;
             }
             continue;
@@ -1872,7 +1886,8 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
         if (status != INFR_OK) {
             return KAT_BLOB_ERR_OP;
         }
-        if (apply_i8_activation(node_act[node], (int8_t *)out_data, slot_count_of[out_index], out_slot->zero_point) !=
+        if (apply_i8_activation(node_act[node], (int8_t *)out_data, slot_count_of[out_index],
+                                 out_slot->scale, out_slot->zero_point) !=
             0) {
             return KAT_BLOB_ERR_OP;
         }
