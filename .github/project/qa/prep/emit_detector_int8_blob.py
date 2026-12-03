@@ -73,6 +73,15 @@ def calibrate(samples):
     import onnxruntime as ort
 
     model = onnx.load(str(CASE / "detector.onnx"))
+    # Run shape inference **before** harvesting the intermediates: an exported graph carries no
+    # `value_info` for most tensors, so a name only shows up in it once inference has typed it.
+    # Without this the six `Concat` outputs (`cat_1/3/4__concat1/2`) were absent, got no peak, and
+    # fell back to scale 1.0 -- the DFL tensors reach ~115, so they clipped to a constant (G-354).
+    #
+    # 收集中间张量**之前**先跑 shape inference：导出的图对大多数张量没有 `value_info`，名字要等推断
+    # 定型后才出现。少了这一步，六个 `Concat` 输出（`cat_1/3/4__concat1/2`）不在名单里、拿不到峰值、
+    # 回落成 scale 1.0——而这些 DFL 张量到 ~115，于是被削成常数（G-354）。
+    model = onnx.shape_inference.infer_shapes(model)
     initializers = {tensor.name for tensor in model.graph.initializer}
     declared = {output.name for output in model.graph.output}
     for value in model.graph.value_info:
@@ -84,7 +93,15 @@ def calibrate(samples):
     probe = scratch / "detector_probe.onnx"
     onnx.save(model, str(probe), save_as_external_data=False)
 
-    session = ort.InferenceSession(str(probe), providers=["CPUExecutionProvider"])
+    # Optimisations off: fusion can absorb a `Concat` into the consumer, after which the tensor is
+    # not materialised under its own name and its peak is lost. Calibration only needs a forward
+    # pass, so speed is irrelevant here.
+    #
+    # 关掉优化：融合会把 `Concat` 并进消费者，之后那个张量不再以自己的名字落地、峰值就丢了。
+    # 标定只需要一次前向，速度无关。
+    options = ort.SessionOptions()
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+    session = ort.InferenceSession(str(probe), sess_options=options, providers=["CPUExecutionProvider"])
     names = [output.name for output in session.get_outputs()]
     peak = dict.fromkeys(names, 0.0)
     for sample in samples:
@@ -176,6 +193,35 @@ def build(out_dir: pathlib.Path, sample_count: int):
     # 张量共用一份映射（G-339/G-348）。发射器选择**统一**两个操作数的 scale（取更细的那个）而不是教会算子
     # 做再量化——那是 ABI 改动。这样做合法，因为激活槽的 scale 是发射器的选择：权重不依赖它，而每个偏置
     # 都在下面按最终 scale 从真实单位重算。代价是余量而不是正确性，且写出来而不是藏着。
+    # A slot the graph **produces** must have a measured peak. Falling back to scale 1.0 is how
+    # `cat_3__concat2` -- a DFL tensor whose values reach ~115 -- got an int8 range of +/-127 and
+    # clipped to a constant, silently: the blob was readable, ran, and lied. A fallback that
+    # produces a legal file is worse than an exception, so this raises instead.
+    #
+    # 图**产出**的槽必须有实测峰值。回落成 scale 1.0 就是 `cat_3__concat2` 的来历——那是个 DFL 张量，
+    # 值到 ~115，却拿到 ±127 的 int8 范围、被削成常数，而且是静默的：blob 能读、能跑、结论是错的。
+    # 能产出合法文件的回落比抛异常更坏，所以这里直接抛。
+    def peak_of(name):
+        """The measured magnitude of the tensor behind a slot name.
+
+        The v5 translation gives a `Concat`'s pieces a `__concatN` suffix (`cat_1__concat1`) that
+        the ONNX does not carry (there the tensor is plain `cat_1`), so a straight lookup misses
+        six real tensors and they end up at scale 1.0.
+
+        v5 翻译给 `Concat` 的分片加了 `__concatN` 后缀（`cat_1__concat1`），而 ONNX 里那个张量就叫
+        `cat_1`，直接查会漏掉六个真张量、它们会落到 scale 1.0。
+        """
+        magnitude = peak.get(name, 0.0)
+        if magnitude <= 0.0:
+            magnitude = peak.get(name.split("__")[0], 0.0)
+        return magnitude
+
+    uncalibrated = [slot["name"] for index, slot in enumerate(slots)
+                    if slot["byte_len"] == 0 and index not in softmax_outputs
+                    and peak_of(slot["name"]) <= 0.0]
+    if uncalibrated:
+        raise SystemExit("no measured peak for produced slot(s): " + ", ".join(uncalibrated))
+
     final_scale = {}
     for index, slot in enumerate(slots):
         if slot["byte_len"] != 0:
@@ -183,7 +229,7 @@ def build(out_dir: pathlib.Path, sample_count: int):
         if index in softmax_outputs:
             final_scale[index] = SOFTMAX_OUT_SCALE
         else:
-            magnitude = peak.get(slot["name"], 0.0)
+            magnitude = peak_of(slot["name"])
             final_scale[index] = magnitude / 127.0 if magnitude > 0.0 else 1.0
     # Every operator that moves bytes unchanged -- or folds one zero point -- needs its slots to
     # share a mapping (G-339). `add`/`sub` are the arithmetic case; `concat`, `max_pool2d`, `slice`,

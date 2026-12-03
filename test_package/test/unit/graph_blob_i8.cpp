@@ -468,15 +468,24 @@ TEST(GraphBlobI8, TheInt8DetectorSelectsTheSameBoxesOverThirtyTwoInputs) {
      * head's last op is a `permute`, so the boxes keep the rank-4 shape the blob declares. */
     /* The **last node that writes a slot**: the blob's final record is the `output` declaration,
      * whose `out_slot` is `kNoSlot` by design. */
-    std::uint32_t boxes_i8 = 0xFFFFFFFFU;
-    for (auto it = int8.nodes.rbegin(); it != int8.nodes.rend(); ++it) {
-        if (it->out_slot != 0xFFFFFFFFU) {
-            boxes_i8 = it->out_slot;
-            break;
-        }
-    }
+    /* Both blobs end with an `output` node that **declares nothing** (`refs = ()`), so "the graph's
+     * answer" has been inferred: this test used the last node's slot for boxes and the first
+     * 16x16x3 slot for scores, which picked `permute` (1024 DFL values, i.e. 256x4 by coincidence)
+     * and `cat_3__concat2` (an intermediate concat piece) -- neither is boxes or scores. Every
+     * number this test produced before this line was a comparison of two wrong tensors.
+     *
+     * 两个 blob 结尾的 `output` 节点**什么都没声明**（`refs = ()`），于是「图的答案」一直是猜的：
+     * 本测试用「最后一个节点的槽」当 boxes、用「第一个 16x16x3 的槽」当 scores，结果拿到的是
+     * `permute`（1024 个 DFL 值，256x4 只是巧合）和 `cat_3__concat2`（中间 concat 分片）——两个都
+     * 不是 boxes/scores。这一行之前本测试产出的每个数字，都是两个错张量在比。
+     *
+     * The names below are the model's real ones: `conv2d_15` is the class head (3 anchors x 1
+     * class) and `cat_4` is the DFL sum (4 sides). 下面两个名字才是模型真实的输出头。 */
+    const std::uint32_t boxes_i8 = find_slot(int8.slots, [](const infrb::I8Slot& slot) {
+        return slot.name == "cat_4";
+    });
     const std::uint32_t scores_i8 = find_slot(int8.slots, [](const infrb::I8Slot& slot) {
-        return slot.rank == 4 && slot.dims[1] == 16U && slot.dims[2] == 16U && slot.dims[3] == 3U;
+        return slot.name == "conv2d_15";
     });
     ASSERT_NE(0xFFFFFFFFU, boxes_i8);
     ASSERT_NE(0xFFFFFFFFU, scores_i8);
@@ -547,9 +556,15 @@ TEST(GraphBlobI8, TheInt8DetectorSelectsTheSameBoxesOverThirtyTwoInputs) {
          * fp32 case applies before NMS. */
         std::vector<float> fp32_boxes(static_cast<std::size_t>(kBoxes) * kCorners, 0.0F);
         std::vector<float> fp32_scores(kBoxes, 0.0F);
-        const auto fp32_boxes_slot = infrb::output_slot(fp32);
+        /* By name, not by shape -- see the comment above the int8 selection: `output_slot(fp32)` is
+         * the `output` node's fallback, which is `permute`, i.e. the DFL stack rather than a box.
+         * 按名字取，不按形状取——理由见上面 int8 选择处：`output_slot(fp32)` 拿到的是 `output`
+         * 节点的回落值 `permute`，那是 DFL 堆叠而不是框。 */
+        const auto fp32_boxes_slot = find_slot(fp32.slots, [](const infrb::Slot& slot) {
+            return slot.name == "cat_4";
+        });
         const auto fp32_scores_slot = find_slot(fp32.slots, [](const infrb::Slot& slot) {
-            return slot.rank == 4 && slot.dims[1] == 16U && slot.dims[2] == 16U && slot.dims[3] == 3U;
+            return slot.name == "conv2d_15";
         });
         ASSERT_NE(0xFFFFFFFFU, fp32_boxes_slot);
         ASSERT_NE(0xFFFFFFFFU, fp32_scores_slot);
@@ -614,6 +629,35 @@ TEST(GraphBlobI8, TheInt8DetectorSelectsTheSameBoxesOverThirtyTwoInputs) {
 
         const std::vector<std::int32_t> fp32_selected = select(fp32_boxes, fp32_scores);
         const std::vector<std::int32_t> i8_selected = select(i8_boxes, i8_scores);
+
+        if (sample == 0U) {
+            float box_gap = 0.0F;
+            float box_mag = 0.0F;
+            for (std::size_t k = 0; k < fp32_boxes.size(); ++k) {
+                box_gap = std::max(box_gap, std::fabs(i8_boxes[k] - fp32_boxes[k]));
+                box_mag = std::max(box_mag, std::fabs(fp32_boxes[k]));
+            }
+            float score_gap = 0.0F;
+            for (std::uint32_t k = 0; k < kBoxes; ++k) {
+                score_gap = std::max(score_gap, std::fabs(i8_scores[k] - fp32_scores[k]));
+            }
+            std::size_t fp32_above = 0;
+            std::size_t i8_above = 0;
+            for (std::uint32_t k = 0; k < kBoxes; ++k) {
+                fp32_above += fp32_scores[k] >= kScore ? 1U : 0U;
+                i8_above += i8_scores[k] >= kScore ? 1U : 0U;
+            }
+            const infrb::I8Slot& sslot = int8.slots[scores_i8];
+            std::cout << "[nms32] boxes max|fp32| " << box_mag << " gap " << box_gap << " | scores gap " << score_gap
+                      << " | above threshold fp32 " << fp32_above << " int8 " << i8_above << "\n";
+            std::cout << "[nms32] scores slot " << sslot.name << " dims " << sslot.dims[0] << "x" << sslot.dims[1]
+                      << "x" << sslot.dims[2] << "x" << sslot.dims[3] << " scale " << sslot.scale << " zp "
+                      << sslot.zero_point << " offset " << offsets[scores_i8] << " bytes "
+                      << static_cast<int>(static_cast<std::int8_t>(i8_arena[offsets[scores_i8]])) << ","
+                      << static_cast<int>(static_cast<std::int8_t>(i8_arena[offsets[scores_i8] + 1])) << ","
+                      << static_cast<int>(static_cast<std::int8_t>(i8_arena[offsets[scores_i8] + 2]))
+                      << " | fp32 first " << fp32_scores[0] << "," << fp32_scores[1] << "\n";
+        }
 
         std::size_t common = 0U;
         for (const std::int32_t index : i8_selected) {
