@@ -31,28 +31,14 @@
 
 int infr_backend_conv2d_f32_present(void) { return 1; }
 
-/* Where the thread pool starts paying for itself, in multiply-accumulates.
+/* The threshold used to live here as a macro. It moved to `xnnpack_policy.c` because a decision has
+ * to be readable in the build where this unit is compiled out, and the six measured points moved to
+ * `.github/project/qa/prep/xnnpack_policy_points.json` because evidence nobody reads is evidence
+ * that rots. This file now only asks the question.
  *
- * Not a model and not a guess: an uninstrumented Release sweep of this same entry point, pool
- * against no pool, one shape family (N x N x C -> C, 3x3, unit stride):
- *
- *   MACs        no pool      pool        pool / no pool
- *   147,456     7,548 ns     76,405 ns   10.1x worse
- *   2,359,296   38,873 ns    96,915 ns    2.5x worse
- *   37,748,736  439,374 ns   271,261 ns   1.6x better
- *   115,605,504 1,261,999 ns 918,433 ns   1.4x better
- *   462,422,016 4,941,311 ns 1,001,633 ns 4.9x better
- *   471,859,200 1,729,247 ns 1,027,274 ns 1.7x better   (224 stem, 7x7 stride 2)
- *
- * The crossover sits between 2.4M and 37M, so the gate is placed at 8M: comfortably above the
- * largest measured loser and well below the smallest measured winner. Waking workers costs tens of
- * microseconds; below that point the convolution does not have tens of microseconds to give.
- *
- * 线程池从哪一点起回本（单位：乘加次数）。不是模型也不是猜测：同一入口在**无插桩** Release 上、
- * 有池对无池的实测，同一族形状（N×N×C → C，3×3，步长 1）：数字见上表的英文部分。
- * 交叉点在 2.4M 与 37M 之间，所以门限放在 8M：比最大的"输家"高得多、比最小的"赢家"低得多。
- * 唤醒工作者的代价是几十微秒；在那一点以下，卷积没有几十微秒可以拿出来。 */
-#define INFR_XNNPACK_POOL_MIN_MACS ((uint64_t)8000000)
+ * 门限原先以宏的形式住在这里。它搬到了 `xnnpack_policy.c`：决策必须在**本单元被编掉**的那种构建
+ * 里也读得到；六个实测点则搬到了 `.github/project/qa/prep/xnnpack_policy_points.json`：没人读的
+ * 证据一定会腐烂。本文件现在只负责问这一句。 */
 
 static pthreadpool_t s_pool = NULL;
 
@@ -90,7 +76,13 @@ static pthreadpool_t run_pool(void) {
         if (atexit(destroy_pool) != 0) {
             return NULL;
         }
-        s_pool = pthreadpool_create(0);
+        /* The width comes from the policy unit, not from a literal here: a provisioned blob records
+         * the width it measured at, and running the pool at a different width would mean the
+         * measured gate belongs to an arrangement this process is not using.
+         *
+         * 宽度来自策略单元而不是这里的字面量：刷写的 blob 记录了它测量时的宽度，用另一个宽度跑池
+         * 等于让"量出来的门限"属于一个本进程并没有在用的排法。 */
+        s_pool = pthreadpool_create(infr_backend_conv2d_f32_pool_threads());
     }
     return s_pool;
 }
@@ -224,7 +216,7 @@ infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
          * 只有算术养得起唤醒它的代价时才用池；见上面的实测表。 */
         const uint64_t macs = (uint64_t)args->out_h * args->out_w * args->out_c * args->kernel_h * args->kernel_w *
                               (uint64_t)(args->in_c / args->groups);
-        status = xnn_run_operator(op, macs >= INFR_XNNPACK_POOL_MIN_MACS ? run_pool() : NULL);
+        status = xnn_run_operator(op, infr_backend_conv2d_f32_use_pool(macs) != 0 ? run_pool() : NULL);
     }
     const infr_status result = status == xnn_status_success ? INFR_OK : INFR_ERR_UNSUPPORTED;
     (void)xnn_delete_operator(op);
