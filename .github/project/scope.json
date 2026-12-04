@@ -28,6 +28,13 @@
       "must_be": false,
       "why": "benchmark/platform/*.json lists the physical devices wired into CI (hardware in the loop, the self-hosted board route). This plan covers the virtualised matrix under .github/project/qa only, so the board route stays off and no :fire: commit is pushed.",
       "exit": "turn it on in the plan that owns hardware, not here."
+    },
+    {
+      "path": "metadata.json",
+      "key": "optional_dependencies.xnnpack.option.default",
+      "must_be": "off",
+      "why": "a vendor backend must never become what a plain `conan create` links. With the default on, every consumer of this package would carry XNNPACK (and its `pthreadpool`/`cpuinfo` transitive dependencies) whether or not the target can run it, which contradicts INV-5 (the main package does not depend on vendor libraries) and makes the bare-metal build fail for reasons that have nothing to do with the consumer's code. The SoC half is a profile decision: it is opened per build with `-o '&:with_xnnpack=True'`, and the two mechanisms that keep it off bare metal (`baremetal_white_list` does not name it, and `cross_build_vendor.py --with xnnpack --expect-fail` requires the cross build to fail) are asserted by other gates",
+      "exit": "never: the day a vendor backend is on by default, this project has decided that a plain build links a vendor library, and that decision belongs in a plan of its own"
     }
   ]
 }
