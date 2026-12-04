@@ -47,6 +47,30 @@ infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
         return INFR_ERR_UNSUPPORTED;
     }
 
+    /* XNNPACK refuses to build an operator before it has initialised, and initialising is
+     * time-consuming (it detects the host processor), so it happens once per process.
+     *
+     * The guard is a plain flag rather than a once-primitive on purpose: two threads racing the very
+     * first convolution can both run initialisation, which XNNPACK tolerates -- it re-detects the
+     * same hardware into the same globals. A real once-guard belongs with thread ownership (S3.6),
+     * where there is a pool to hang it on; inventing one here would be a second, unevaluated
+     * concurrency story. Measured before it existed: every call returned UNSUPPORTED with
+     * `XNNPACK is not initialized`, so the seam never ran and "367 tests green" was entirely scalar.
+     *
+     * XNNPACK 在初始化之前拒绝构建算子，而初始化很费时（要探测宿主处理器），所以每个进程只做一次。
+     * 这里用普通标志而不是 once 原语是刻意的：两个线程抢第一次卷积时可能都跑一次初始化，而 XNNPACK
+     * 能忍受——它把同一个硬件的探测结果重新写进同一批全局量。真正的 once 守卫属于线程归属（S3.6），
+     * 那里才有可挂靠的线程池；在这里另造一个等于第二个没人评估过的并发故事。没有它时的实测：每次调用
+     * 都返回 UNSUPPORTED 并报 `XNNPACK is not initialized`，于是接缝从未运行，"367 条测试全绿"
+     * 完全是标量路径的成绩。 */
+    static int s_xnn_ready = 0;
+    if (s_xnn_ready == 0) {
+        if (xnn_initialize(NULL) != xnn_status_success) {
+            return INFR_ERR_NOT_IMPLEMENTED;
+        }
+        s_xnn_ready = 1;
+    }
+
     xnn_operator_t op = NULL;
     /* No code cache and no weights cache in this first cut. A weights cache would have to be keyed on
      * the caller's filter pointer, and a caller is free to rewrite those bytes between calls -- a
@@ -72,6 +96,34 @@ infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
      *
      * workspace 传 NULL，让 XNNPACK 自己拥有算子需要的临时缓冲。这里刻意单线程：线程归属是 S3.6
      * 的事，在这里建一个线程池会变成调用方线程池旁边的第二个池。 */
+    /* Shape first, then buffers: this XNNPACK splits an operator's life into create -> reshape ->
+     * setup -> run, and a setup without a reshape is refused with `operator has not been reshaped
+     * yet`. Measured: that is exactly what happened on every call before this line existed, and the
+     * only reason the seam looked like it worked is that a refusal falls back to the scalar path.
+     *
+     * 先定形状再挂缓冲：这一版 XNNPACK 把算子的一生拆成 create -> reshape -> setup -> run，没有
+     * reshape 的 setup 会被拒（`operator has not been reshaped yet`）。实测：这行出现之前每次调用都
+     * 如此，而接缝之所以看起来"能用"，只是因为被拒绝时会落回标量路径。 */
+    size_t workspace_size = 0;
+    size_t workspace_alignment = 0;
+    size_t out_h = 0;
+    size_t out_w = 0;
+    status = xnn_reshape_convolution2d_nhwc_f32(op, 1U, (size_t)args->in_h, (size_t)args->in_w, &workspace_size,
+                                                &workspace_alignment, &out_h, &out_w, NULL);
+    if (status != xnn_status_success) {
+        (void)xnn_delete_operator(op);
+        return INFR_ERR_UNSUPPORTED;
+    }
+    /* The reshape reports the geometry it derived; a caller whose output tensor disagrees is a caller
+     * this seam must refuse rather than write past, so the refusal happens here and not in memory.
+     *
+     * reshape 会报出它推出来的几何；输出张量与它不符时，这个接缝必须拒绝而不是越界写，所以拒绝放在
+     * 这里，而不是留给内存。 */
+    if (out_h != (size_t)args->out_h || out_w != (size_t)args->out_w) {
+        (void)xnn_delete_operator(op);
+        return INFR_ERR_UNSUPPORTED;
+    }
+
     status = xnn_setup_convolution2d_nhwc_f32(op, NULL, args->input, args->output);
     if (status == xnn_status_success) {
         status = xnn_run_operator(op, NULL);
