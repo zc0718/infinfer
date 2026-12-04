@@ -22,6 +22,11 @@ in `workspace/audit/gaps.md` (G-55) rather than hidden.
      is not judged -- a scope nobody wrote code for is not a regression.
   C5 the artifact is a build product, so an absent summary is a **skip with a
      reason**, not a pass and not a failure: `conan create` is what writes it.
+  C6 the artifact also carries the **configuration** that produced it, and only
+     the default one is comparable with the floors: a build with a vendor
+     backend bypasses the scalar composition on purpose, so its rates are not a
+     regression and not a pass either -- the gate says which build it is looking
+     at and refuses to judge it.
 
 Usage:
 
@@ -39,6 +44,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SUMMARY = ROOT / "test_package" / "test" / "export" / "coverage" / "coverage_summary.json"
+
+#: C6's evidence. The summary names every instrumented file with its line count, and the vendor
+#: convolution unit compiles to a two-function stub in the default configuration and to the whole
+#: body when the backend is on. Anything above the stub is therefore a vendor build. Measured while
+#: this rule did not exist: running the vendor build last turned the gate red at 89.21% against the
+#: same 91.00 floor, and running the default build next turned it green again -- the verdict was
+#: decided by which build finished last.
+#:
+#: C6 的证据。summary 里每个被插桩的文件都带行数，而厂商卷积单元在默认配置下只有两个函数的桩、
+#: 打开后端时才是整个主体。高于桩的就是厂商构建。没有这条规则时的实测：先跑厂商构建会让门禁在
+#: 同一道 91.00 地板下红在 89.21%，紧接着跑默认构建又绿回来——判决由"哪个构建最后结束"决定。
+VENDOR_UNIT = "src/backend/xnnpack_ops.c"
+VENDOR_UNIT_STUB_LINES = 5
 METADATA = ROOT / "metadata.json"
 
 # RUNNER_OS names, so a local run and a CI run are judged on the same floor.
@@ -87,6 +105,16 @@ def judge(summary_path, metadata_path, leg):
     scopes = tuple(coverage.get("core_scopes") or ())
     floors = (coverage.get("floors") or {}).get(leg) or (coverage.get("default_floor") or {})
     data = load_json(summary_path, "coverage summary")
+
+    # C6 -- which configuration wrote this artifact.
+    vendor_lines = int(((data.get("per_file") or {}).get(VENDOR_UNIT) or {}).get("lines_found", 0))
+    if vendor_lines > VENDOR_UNIT_STUB_LINES:
+        return [], [
+            f"this summary came from a build with a vendor backend ({VENDOR_UNIT} has "
+            f"{vendor_lines} instrumented lines; its stub branch is {VENDOR_UNIT_STUB_LINES}). "
+            "The vendor path bypasses the scalar composition by design, so the floors do not apply "
+            "to it -- rerun `conan create . -s build_type=Debug` and judge that artifact instead."
+        ], []
 
     computed, warnings = rates(data, scopes)
     report = []
@@ -173,6 +201,24 @@ def selftest():
         # C3: no floors -> only "not zero" is judged.
         ("no floors, some coverage", no_floors, summary(1, 200), "Linux", 0, None),
         ("no floors, zero coverage", no_floors, summary(0, 200), "Linux", 1, "line coverage is 0"),
+        # C6: the same numbers qualify (195/200, 95/100) but the artifact carries the vendor
+        # convolution body, so it was written by a build whose scalar composition never ran.
+        # Judging it would be judging a different program.
+        (
+            "C6 a vendor build's artifact is not judged",
+            metadata,
+            summary(
+                195,
+                200,
+                files={
+                    "src/runtime/conv2d.cpp": {"lines_hit": 95, "lines_found": 100},
+                    "src/backend/xnnpack_ops.c": {"lines_hit": 29, "lines_found": 39},
+                },
+            ),
+            "Linux",
+            0,
+            None,
+        ),
         # C4: a core scope with no instrumented file is a warning, not a failure.
         (
             "core scope matched nothing",
@@ -203,6 +249,10 @@ def selftest():
             if phrase is not None and not any(phrase in problem for problem in problems):
                 failures += 1
                 print(f"[coverage:selftest] FAIL {label}: expected '{phrase}', got {problems}")
+                continue
+            if label.startswith("C6 ") and not any("came from a build with a vendor backend" in w for w in warnings):
+                failures += 1
+                print(f"[coverage:selftest] FAIL {label}: the refusal is missing, got {warnings}")
                 continue
             if label == "core scope matched nothing" and not any("matched no instrumented file" in w for w in warnings):
                 failures += 1
