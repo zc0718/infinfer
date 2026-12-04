@@ -274,28 +274,7 @@
          if cross_building(self) and self.settings.os == 'baremetal':
              _whitelist = self._baremetal_whitelist()
              _c, _cpp, _common, _infra = [{k: v for k, v in z.items() if k.lower() in _whitelist}
-@@ -304,6 +444,20 @@
-         _cpp_deps = [f"{k}@{' '.join(v)}" for k, v in {**_common, **_cpp}.items()]
-         return _c_deps, list(set(_cpp_deps).union(set(_infra_deps)))
- 
-+    def _system_libs(self):
-+        # System libraries the project's own translation units call, declared in metadata.json as
-+        # {bucket: {settings.os: [lib, ...]}}. Whether a file calls `expf` is a fact about the
-+        # project, not about the template, and on some platforms that symbol sits in a separate
-+        # library while on others the CRT already carries it -- so the platform is part of the
-+        # declaration instead of a condition in here.
-+        _table = self.meta.get("system_libs") or {}
-+        _known = {"common", "c", "cpp"}
-+        _unknown = sorted(set(_table) - _known)
-+        if _unknown:
-+            raise ConanInvalidConfiguration(
-+                f"system_libs: unknown bucket(s) {_unknown}; expected a subset of {sorted(_known)}")
-+        return _table
-+
-     def _component_requires(self):
-         # Extra edges between the generated components, declared in metadata.json as {from: [to]}.
-         _known = {f"{self.name}_c", f"{self.name}_cpp"}
-@@ -334,6 +488,36 @@
+@@ -334,6 +474,36 @@
              value = self.conf.get(key, default=None)
              if value:
                  self.info.conf.define(key, str(value))
@@ -332,21 +311,17 @@
  
  
      def build(self):
-@@ -577,6 +761,17 @@
+@@ -577,6 +747,13 @@
          self.cpp_info.components[f"{self.name}_cpp"].requires = [[_t := _.split('@')[1],
                                                                    conan_targets[_t] if _t in conan_targets
                                                                    else _t][-1] for _ in _cpp]
-+        # System libraries come from the project's declaration, filtered by the platform being
-+        # built: a name listed for Linux says nothing about Windows, where the same symbol may
-+        # already live in the CRT. Omitting them is what let a standalone consumer fail with
-+        # `undefined reference to expf` while `test_package` stayed green -- GTest's imported
-+        # target happens to link `m`.
-+        _system = {_bucket: list(_by_os.get(str(self.settings.os), []))
-+                   for _bucket, _by_os in self._system_libs().items()}
-+        self.cpp_info.components[f"{self.name}_c"].system_libs = (_system.get("common", []) +
-+                                                                  _system.get("c", []))
-+        self.cpp_info.components[f"{self.name}_cpp"].system_libs = (_system.get("common", []) +
-+                                                                    _system.get("cpp", []))
++        # Unix keeps the C math library separate from the C runtime; Windows folds it into the CRT
++        # and macOS into libSystem. This is a platform default, not a project declaration: naming
++        # `m` is a linker-convention detail, and a project should not have to write it down to be
++        # linkable. Without it the package is unlinkable by anyone who does not happen to link
++        # GTest, whose imported target carries `-lm` and hid the gap.
++        if self.settings.os in ("Linux", "FreeBSD", "SunOS"):
++            self.cpp_info.components[f"{self.name}_c"].system_libs = ["m"]
          # A component may need another component: the edge belongs to the project, not to the recipe.
          for _from, _to in self._component_requires().items():
              self.cpp_info.components[_from].requires += _to
@@ -400,35 +375,9 @@
          "floors": {
            "type": "object",
            "description": "Keyed by the runner's OS name as GitHub reports it (Linux, macOS, Windows).",
-@@ -81,6 +115,14 @@
-       }
-     },
-     "baremetal_white_list": { "type": "array", "items": { "type": "string" } },
-+    "system_libs": {
-+      "type": "object",
-+      "description": "System libraries the generated components link, as {\"<bucket>\": {\"<settings.os>\": [lib, ...]}} with buckets common/c/cpp. A platform that is not named needs none; the recipe validates the bucket names.",
-+      "additionalProperties": {
-+        "type": "object",
-+        "additionalProperties": { "type": "array", "items": { "type": "string", "minLength": 1 } }
-+      }
-+    },
-     "component_requires": {
-       "type": "object",
-       "description": "Extra edges between the generated components, as {\"<name>_c\": [\"<name>_cpp\"]}; the recipe validates the names.",
 --- a/.github/misc/Codegen-Starter.txt
 +++ b/.github/misc/Codegen-Starter.txt
-@@ -129,6 +129,10 @@
-      • Leave "component_requires" empty unless one component calls into the
-        other: {"<name>_c": ["<name>_cpp"]} means the C component uses the C++
-        one (C ABI over a C++ core). Never express this by editing conanfile.py.
-+     • Add "system_libs" only for a library the project's own sources call and
-+       the C runtime does not carry: {"c": {"Linux": ["m"]}}. The inner key is
-+       settings.os, so a Windows build of the same entry links nothing extra.
-+       Never express this by editing conanfile.py.
-      • Set "cmake_version" to "4.2.3" (or newer). 4.2 is the floor for MSVC:
-        below it CMake cannot name the Visual Studio generator Conan derives.
-      • Set "trigger_tests" to true, "saving_tests_log" to true.
-@@ -524,6 +528,30 @@
+@@ -524,6 +524,30 @@
    [ ] If pybind11 enabled: api/python_bindings.cpp binds all public APIs.
    [ ] The whole project builds: conan create . -s build_type=Debug --build=missing
  
@@ -542,7 +491,7 @@
    HETAI_RUN_KEY: ${{ format('{0}-attempt-{1}', github.run_id, github.run_attempt) }}
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -225,6 +225,48 @@
+@@ -225,6 +225,63 @@
        endforeach()
    endif()
  
@@ -586,6 +535,21 @@
 +        endforeach()
 +      endif()
 +    endforeach()
++  endif()
++
++  # Unix keeps the C math library separate from the C runtime; Windows folds it into the CRT and
++  # macOS into libSystem. A platform default, not a project declaration -- naming `m` is a linker
++  # convention, and a project should not have to write it down to be linkable. It appears once here
++  # and once in the recipe because the two reach different consumers: this line reaches the in-tree
++  # build and the `install(EXPORT)` config, `cpp_info.system_libs` reaches Conan consumers through
++  # CMakeDeps. Both are unconditional for the same platforms, so there is no value that can drift.
++  #
++  # Unix 把 C 数学库与 C 运行库分开放，Windows 折进 CRT、macOS 折进 libSystem。这是**平台默认**而不是
++  # 项目声明——`m` 是链接约定，不该要求项目为了"能链接"去记住它。这里与配方各写一次，是因为两者到达
++  # 不同消费者：这一行进树内构建与 `install(EXPORT)` 配置，配方里的 `cpp_info.system_libs` 进
++  # Conan 消费者（CMakeDeps）。两边对同一批平台都是无条件的，因此不存在会漂的取值。
++  if(UNIX AND NOT APPLE)
++      target_link_libraries(${LIB_NAME}_c PUBLIC m)
 +  endif()
 +
    target_link_libraries(${LIB_NAME} INTERFACE ${LIB_NAME}_c ${LIB_NAME}_cpp)

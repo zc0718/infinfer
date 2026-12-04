@@ -1,12 +1,12 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=c7446425…`, which answers **five**
-> rounds of upstream review. Round 5 (`c7446425…`, three addenda past `d3236ccb…`: that revision
-> derived the component edges and absorbed the two workflow hunks; this one replaces a hardcoded
-> `libm` with a metadata-driven `system_libs` hook, §3.1(e), and removes the last project-private
-> tokens from the template-facing hunks -- no library name, no product symbol, no build date; a
-> template reviewer should be able to apply every hunk to a different project unchanged)
-> **rewrites** the round-4 `CMakeLists.txt` hunk
+> **Revision.** This document describes the patch as of `md5=cb6d2ceb…`, which answers **five**
+> rounds of upstream review. Round 5 (`cb6d2ceb…`, the last of several addenda past `d3236ccb…`:
+> that revision derived the component edges and absorbed the two workflow hunks; this one settles
+> `libm` as a **platform default rather than a metadata key** after two rejected designs, §3.1(e),
+> and removes the last project-private tokens from the template-facing hunks -- no library name, no
+> product symbol, no build date; a template reviewer should be able to apply every hunk to a
+> different project unchanged) **rewrites** the round-4 `CMakeLists.txt` hunk
 > instead of adding a fork: same failure, different remedy. The interface target used to write the
 > two archives out by hand -- `_c` then `_cpp` -- which is a second copy of a fact
 > `metadata.json:component_requires` already states and `conanfile.py:package_info()` already
@@ -87,7 +87,7 @@ grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|20[0-9][0-9]-[0-9][
 
 | 位置 | 原来是 | 现在是 |
 | --- | --- | --- |
-| `conanfile.py:package_info()` | `system_libs = ["m"]` + 八行讲本项目 `exp{/}tanh` 的注释 | `metadata.json:system_libs` 数据钩子，配方里没有一个库名（§3.1(e)） |
+| `conanfile.py:package_info()` | `system_libs = ["m"]` + 八行讲本项目 `exp{/}tanh` 的注释 | **平台默认**（Unix 的 `libm` 惯例），项目一个字都不用写；为什么不做成 metadata 键见 §3.1(e) |
 | `test_package/conanfile.py` | ``conan remove "cmsis-nn/*"`` 与一个构建日期 | 占位符 ``conan remove "<the optional backend>/*"``，日期删掉 |
 | `CMakeLists.txt` | 注释里写 `libinfinfer_c.a`、`infr_backend_fc_i8`、366 个测试 | 只说"C 归档排在 C++ 归档之前""只在加载时暴露" |
 
@@ -152,28 +152,29 @@ grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|20[0-9][0-9]-[0-9][
 - **证据（实测）**：同一份 graph 里，厂商 id 随 `f32` 变化（`0f99…` → `8436…`），我们的 id
   **不变**（`c458…`）；加上这行之后变成 `edb8…` / `39b1…`，随配置分裂。
 
-#### (e) `package_info()` 里按项目声明链接系统库（第 5 轮附记，已更正一次）
+#### (e) `libm`：为什么它**不**在 `metadata.json` 里（第 5 轮，改过三版）
 
-- **改了什么**：新增 `_system_libs()`，从 `metadata.json:system_libs` 读
-  `{bucket: {settings.os: [lib, ...]}}`，校验桶名（`common`/`c`/`cpp`），再按本次
-  `settings.os` 过滤后写进两个组件的 `cpp_info.system_libs`。**配方里没有一个库名。**
-- **为什么需要这个钩子**：`src/kernel/scalar/{exp,tanh}.c` 调 `expf`/`tanhf`。它在 Unix 上是
-  独立的库、在 Windows 的 CRT 里——**“哪个平台需要额外链什么”是关于项目的事实**，模板无从
-  知道；而缺了它包就**不能被只要求 `infinfer::infinfer` 的工程链接**。
-- **上一版错在哪（已更正的第三方意见）**：第一版直接写了
-  `if self.settings.os != "Windows": ... system_libs = ["m"]`，还配了八行讲本项目
-  `exp{/}tanh` 的注释。这是**把私域事实写进模板**：换一个不用 `libm` 的项目它就成了多余声明，
-  而平台判断留在配方里，等于模板替项目猜。改成数据钩子之后，模板给的是**机制**（和
-  `optional_dependencies`、`component_requires` 同一个形状），值留在项目自己的 `metadata.json`。
-- **为什么以前没发现**：`test_package` 掩盖了它——GTest 的 imported target 顺手带了 `-lm`。
-  **库自己的测试包不是消费者**，它恰好比消费者多带一个库。另外
-  `.github/project/bare_consumer_gate.py` 也在命令行里显式写了 `-lm`：那对一个绕过任何构建系统的
-  裸 `cc` 检查是**合理**的（它无从得知 `system_libs`），但也正因如此，那个门禁结构上看不见这个缺陷。
-- **证据（实测）**：独立 Conan 消费者（只 `find_package(infinfer)` + 链 `infinfer::infinfer`）
-  报 `undefined reference to expf`/`tanhf`；把 `m` 写进消费者**单独一次** `target_link_libraries`
-  时 `-lm` 被排到归档**之前**，链接**仍然失败**（单趟链接器只在扫到需要它的归档之后解析）；
-  由包声明之后，消费者链接行为 `libinfinfer_cpp.a → libinfinfer_c.a → -lm`，构建并运行通过
-  （输出 `backend=0 graph_forward(NULL)=1`）。
+- **事实**：`libm` 不是 Conan 包（`conan search m/*` 在 conancenter 上是 0 条），也不是任何厂商库
+  的子模块；它是 **glibc 的数学库**——`/usr/lib/x86_64-linux-gnu/libm.so` 是 `libc6-dev` 装的
+  ld script，`expf`/`tanhf` 在里面（`libc.so.6` 里只有 GLIBC_2.27 之后的转接项）。macOS 折进
+  libSystem，Windows 折进 CRT——所以 `m` 只在 Unix 存在。
+- **为什么必须有人说**：实测——一个只调 `tanhf`/`expf` 的静态归档，`cc main.c -lthat_archive`
+  报 `undefined reference to tanhf`；加 `-lm` 才过。所以包不声明它，就不能被任何不恰好链了
+  GTest（其 imported target 带 `-lm`）的工程链接。
+- **三版改法，前两版都被否了**：
+  1. `if self.settings.os != "Windows": system_libs = ["m"]` + 八行讲本项目 `exp/tanh` 的注释——
+     **私域事实写进模板**。换一个不用数学库的项目就是多余声明，平台判断也留在配方里。
+  2. `metadata.json: system_libs = {"c": {"Linux": ["m"]}}`——**人不可读**。`metadata.json` 是项目
+     自己要改的文件，写 `m` 等于要求使用者知道链接器约定 + Conan 的 `settings.os` 词表；知道的人
+     觉得多此一举，不知道的人根本写不出来。
+  3. **现在**：当作**平台默认**，与 `if(WIN32)` 同一类事实，写在模板里，项目一个字都不用写。
+- **两处载体，一处事实**：`CMakeLists.txt` 的 `if(UNIX AND NOT APPLE) target_link_libraries(
+  ${LIB_NAME}_c PUBLIC m)` 覆盖**树内构建与 `install(EXPORT)` 配置**；配方的
+  `cpp_info.system_libs = ["m"]` 覆盖 **Conan 消费者（CMakeDeps 只读 cpp_info，不读导出的
+  config）**。这不是 `component_requires` 那种"会漂的第二份数据"：两边对同一批平台都是无条件
+  常量，只可能同时缺失，不可能互相矛盾。
+- **边界**：只覆盖 `libm` 这一条 Unix 惯例。项目若要 `pthread`/`dl`，目前只能在配方里加一行——
+  模板里**故意**没有发明一个"系统库声明"的 metadata 键，理由就是上面第 2 版失败的原因。
 
 ### 3.2 `test_package/conanfile.py`（3 处 hunk，4 条说明）
 

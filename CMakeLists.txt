@@ -267,6 +267,21 @@ else()  # general package
     endforeach()
   endif()
 
+  # Unix keeps the C math library separate from the C runtime; Windows folds it into the CRT and
+  # macOS into libSystem. A platform default, not a project declaration -- naming `m` is a linker
+  # convention, and a project should not have to write it down to be linkable. It appears once here
+  # and once in the recipe because the two reach different consumers: this line reaches the in-tree
+  # build and the `install(EXPORT)` config, `cpp_info.system_libs` reaches Conan consumers through
+  # CMakeDeps. Both are unconditional for the same platforms, so there is no value that can drift.
+  #
+  # Unix 把 C 数学库与 C 运行库分开放，Windows 折进 CRT、macOS 折进 libSystem。这是**平台默认**而不是
+  # 项目声明——`m` 是链接约定，不该要求项目为了"能链接"去记住它。这里与配方各写一次，是因为两者到达
+  # 不同消费者：这一行进树内构建与 `install(EXPORT)` 配置，配方里的 `cpp_info.system_libs` 进
+  # Conan 消费者（CMakeDeps）。两边对同一批平台都是无条件的，因此不存在会漂的取值。
+  if(UNIX AND NOT APPLE)
+      target_link_libraries(${LIB_NAME}_c PUBLIC m)
+  endif()
+
   target_link_libraries(${LIB_NAME} INTERFACE ${LIB_NAME}_c ${LIB_NAME}_cpp)
 
   if(WIN32)

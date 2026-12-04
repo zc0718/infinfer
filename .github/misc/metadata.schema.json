@@ -115,14 +115,6 @@
       }
     },
     "baremetal_white_list": { "type": "array", "items": { "type": "string" } },
-    "system_libs": {
-      "type": "object",
-      "description": "System libraries the generated components link, as {\"<bucket>\": {\"<settings.os>\": [lib, ...]}} with buckets common/c/cpp. A platform that is not named needs none; the recipe validates the bucket names.",
-      "additionalProperties": {
-        "type": "object",
-        "additionalProperties": { "type": "array", "items": { "type": "string", "minLength": 1 } }
-      }
-    },
     "component_requires": {
       "type": "object",
       "description": "Extra edges between the generated components, as {\"<name>_c\": [\"<name>_cpp\"]}; the recipe validates the names.",

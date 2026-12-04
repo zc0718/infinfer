@@ -444,20 +444,6 @@ class PackageRecipe(ConanFile):
         _cpp_deps = [f"{k}@{' '.join(v)}" for k, v in {**_common, **_cpp}.items()]
         return _c_deps, list(set(_cpp_deps).union(set(_infra_deps)))
 
-    def _system_libs(self):
-        # System libraries the project's own translation units call, declared in metadata.json as
-        # {bucket: {settings.os: [lib, ...]}}. Whether a file calls `expf` is a fact about the
-        # project, not about the template, and on some platforms that symbol sits in a separate
-        # library while on others the CRT already carries it -- so the platform is part of the
-        # declaration instead of a condition in here.
-        _table = self.meta.get("system_libs") or {}
-        _known = {"common", "c", "cpp"}
-        _unknown = sorted(set(_table) - _known)
-        if _unknown:
-            raise ConanInvalidConfiguration(
-                f"system_libs: unknown bucket(s) {_unknown}; expected a subset of {sorted(_known)}")
-        return _table
-
     def _component_requires(self):
         # Extra edges between the generated components, declared in metadata.json as {from: [to]}.
         _known = {f"{self.name}_c", f"{self.name}_cpp"}
@@ -761,17 +747,13 @@ class PackageRecipe(ConanFile):
         self.cpp_info.components[f"{self.name}_cpp"].requires = [[_t := _.split('@')[1],
                                                                   conan_targets[_t] if _t in conan_targets
                                                                   else _t][-1] for _ in _cpp]
-        # System libraries come from the project's declaration, filtered by the platform being
-        # built: a name listed for Linux says nothing about Windows, where the same symbol may
-        # already live in the CRT. Omitting them is what let a standalone consumer fail with
-        # `undefined reference to expf` while `test_package` stayed green -- GTest's imported
-        # target happens to link `m`.
-        _system = {_bucket: list(_by_os.get(str(self.settings.os), []))
-                   for _bucket, _by_os in self._system_libs().items()}
-        self.cpp_info.components[f"{self.name}_c"].system_libs = (_system.get("common", []) +
-                                                                  _system.get("c", []))
-        self.cpp_info.components[f"{self.name}_cpp"].system_libs = (_system.get("common", []) +
-                                                                    _system.get("cpp", []))
+        # Unix keeps the C math library separate from the C runtime; Windows folds it into the CRT
+        # and macOS into libSystem. This is a platform default, not a project declaration: naming
+        # `m` is a linker-convention detail, and a project should not have to write it down to be
+        # linkable. Without it the package is unlinkable by anyone who does not happen to link
+        # GTest, whose imported target carries `-lm` and hid the gap.
+        if self.settings.os in ("Linux", "FreeBSD", "SunOS"):
+            self.cpp_info.components[f"{self.name}_c"].system_libs = ["m"]
         # A component may need another component: the edge belongs to the project, not to the recipe.
         for _from, _to in self._component_requires().items():
             self.cpp_info.components[_from].requires += _to
