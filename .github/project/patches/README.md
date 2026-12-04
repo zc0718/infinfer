@@ -1,9 +1,12 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=0e5a6e56…`, which answers **five**
-> rounds of upstream review. Round 5 (`0e5a6e56…`, one addendum past `d3236ccb…` -- that earlier
-> revision derived the component edges and absorbed the two workflow hunks; this one adds §3.1(e),
-> `libm`) **rewrites** the round-4 `CMakeLists.txt` hunk
+> **Revision.** This document describes the patch as of `md5=c7446425…`, which answers **five**
+> rounds of upstream review. Round 5 (`c7446425…`, three addenda past `d3236ccb…`: that revision
+> derived the component edges and absorbed the two workflow hunks; this one replaces a hardcoded
+> `libm` with a metadata-driven `system_libs` hook, §3.1(e), and removes the last project-private
+> tokens from the template-facing hunks -- no library name, no product symbol, no build date; a
+> template reviewer should be able to apply every hunk to a different project unchanged)
+> **rewrites** the round-4 `CMakeLists.txt` hunk
 > instead of adding a fork: same failure, different remedy. The interface target used to write the
 > two archives out by hand -- `_c` then `_cpp` -- which is a second copy of a fact
 > `metadata.json:component_requires` already states and `conanfile.py:package_info()` already
@@ -13,10 +16,10 @@
 > declared `_cpp PUBLIC _c` by hand; round 5 walks the map with `LENGTH`/`MEMBER` and declares the
 > edges it finds, so metadata is the only place an edge is written and upstream's own interface line
 > stays byte-identical -- the hunk is purely additive (measured: 43 added lines, 0 removed). The same round absorbs the two workflow files that `tolerated` listed but the patch never described, so
-> G6 now re-derives **all eight** tolerated files instead of six. Budget 8 → 9 with the owner's
-> explicit sign-off given in review; the ninth slot is deliberately **unspent** and is the only
-> slack in the ratchet. §3.3 still records why the *earlier* fork was removed -- that reason is
-> untouched. Round 1 (`1e90f704…`): 14 findings accepted and fixed, one accepted
+> G6 now re-derives **all eight** tolerated files instead of six. Budget stays **8 of 8**: a raise
+> to 9 was made and **withdrawn the same day**, because no new fork was needed and that slack is
+> exactly what let a project-specific fact (`libm`) into a template file -- it is now a data hook,
+> §3.1(e). §3.3 still records why the *earlier* fork was removed -- that reason is untouched. Round 1 (`1e90f704…`): 14 findings accepted and fixed, one accepted
 > and made stronger. Round 2 (`c08d3d75…`): one P0 regression in our own fix (the package id pin
 > silently stopped matching), one argument of ours that was simply **wrong** (we claimed CMake
 > cannot enumerate JSON object keys; it can), plus five contract-text corrections. Round 3
@@ -53,10 +56,10 @@
 
 所以约定是：**脚手架面上的一切改动，必须能被 `patches/scaffold-forks.patch` 一个文件完整描述**，
 且每个被容忍的文件在 `scaffold.json:tolerated` 里有一条登记（`why` 说明理由，`exit` 说明
-什么条件下这条登记可以删掉）。当前预算 `tolerance_budget = 9`，已用 8 条——**预算满不是问题，
-预算悄悄变大才是**，所以它是一条门禁（G4）。第 5 轮把预算从 8 抬到 9，多出来的那一格**没有
-花掉**：本轮是改写已有的 `CMakeLists.txt` 分叉、并把两个一直没被 patch 描述过的 workflow 补进
-patch，条目数没有增长。
+什么条件下这条登记可以删掉）。当前预算 `tolerance_budget = 8`，已用 8 条——**预算满不是问题，
+预算悄悄变大才是**，所以它是一条门禁（G4）。第 5 轮曾一度把它抬到 9，同日又**退回 8**：
+本轮没有新增分叉（只改写了已有的 `CMakeLists.txt` 分叉、补齐了两条一直没被描述的 workflow），
+而多出来的那一格恰好是让“把本项目的事实写进模板文件”变得无代价的那一格——见 §3.1(e) 的更正。
 
 ## 2. 哪些文件属于"脚手架面"
 
@@ -69,6 +72,27 @@ patch，条目数没有增长。
 
 这条分界的意义：patch 里**只**出现模板文件，所以它的体积代表"我们对模板做了什么"，而不是
 "这个库有多大"。本文第 5 节列出的东西是刻意**不**在 patch 里的。
+
+### 一条自查规则：模板面上不许出现本项目的事实（第 5 轮加）
+
+判据只有一句：**把每个 hunk 原样搬到另一个项目，它是否依然成立。** 不成立就说明那条 hunk 里
+混进了私域事实。机械自查（在仓库根目录跑）：
+
+```bash
+grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|20[0-9][0-9]-[0-9][0-9]-[0-9][0-9])' \
+  .github/project/patches/scaffold-forks.patch
+```
+
+第 5 轮用它抓到三处，已逐个改掉：
+
+| 位置 | 原来是 | 现在是 |
+| --- | --- | --- |
+| `conanfile.py:package_info()` | `system_libs = ["m"]` + 八行讲本项目 `exp{/}tanh` 的注释 | `metadata.json:system_libs` 数据钩子，配方里没有一个库名（§3.1(e)） |
+| `test_package/conanfile.py` | ``conan remove "cmsis-nn/*"`` 与一个构建日期 | 占位符 ``conan remove "<the optional backend>/*"``，日期删掉 |
+| `CMakeLists.txt` | 注释里写 `libinfinfer_c.a`、`infr_backend_fc_i8`、366 个测试 | 只说"C 归档排在 C++ 归档之前""只在加载时暴露" |
+
+剩下唯一能命中的是 `.github/workflows/hetai-package-matrix.yml`——那个文件名**是模板自己的**，
+不是本项目起的名字，改不动也不该改。
 
 ## 3. 逐文件、逐事由说明
 
@@ -128,20 +152,28 @@ patch，条目数没有增长。
 - **证据（实测）**：同一份 graph 里，厂商 id 随 `f32` 变化（`0f99…` → `8436…`），我们的 id
   **不变**（`c458…`）；加上这行之后变成 `edb8…` / `39b1…`，随配置分裂。
 
-#### (e) `package_info()` 里声明 `libm`（第 5 轮附记）
+#### (e) `package_info()` 里按项目声明链接系统库（第 5 轮附记，已更正一次）
 
-- **改了什么**：非 Windows 上给 `_c` 组件加 `system_libs = ["m"]`。
-- **为什么**：`src/kernel/scalar/{exp,tanh}.c` 调 `expf`/`tanhf`，它在 Unix 上是独立的库、在
-  Windows 的 CRT 里。配方不声明它，包就**不能被只要求 `infinfer::infinfer` 的工程链接**。
+- **改了什么**：新增 `_system_libs()`，从 `metadata.json:system_libs` 读
+  `{bucket: {settings.os: [lib, ...]}}`，校验桶名（`common`/`c`/`cpp`），再按本次
+  `settings.os` 过滤后写进两个组件的 `cpp_info.system_libs`。**配方里没有一个库名。**
+- **为什么需要这个钩子**：`src/kernel/scalar/{exp,tanh}.c` 调 `expf`/`tanhf`。它在 Unix 上是
+  独立的库、在 Windows 的 CRT 里——**“哪个平台需要额外链什么”是关于项目的事实**，模板无从
+  知道；而缺了它包就**不能被只要求 `infinfer::infinfer` 的工程链接**。
+- **上一版错在哪（已更正的第三方意见）**：第一版直接写了
+  `if self.settings.os != "Windows": ... system_libs = ["m"]`，还配了八行讲本项目
+  `exp{/}tanh` 的注释。这是**把私域事实写进模板**：换一个不用 `libm` 的项目它就成了多余声明，
+  而平台判断留在配方里，等于模板替项目猜。改成数据钩子之后，模板给的是**机制**（和
+  `optional_dependencies`、`component_requires` 同一个形状），值留在项目自己的 `metadata.json`。
 - **为什么以前没发现**：`test_package` 掩盖了它——GTest 的 imported target 顺手带了 `-lm`。
-  换句话说：**库自己的测试包不是消费者**，它恰好比消费者多带了一个库。
-- **证据（实测）**：一个独立 Conan 消费者工程（只 `find_package(infinfer)` + 链
-  `infinfer::infinfer`）报 `undefined reference to \`expf\`` 与 `\`tanhf\``；把 `m` 写进消费者
-  自己的 `target_link_libraries` **单独一次调用**时，`-lm` 被排到归档**之前**，链接**仍然失败**
-  （单趟链接器只在扫描到需要它的归档之后才解析）；改为由包声明之后，消费者链接行为
-  `libinfinfer_cpp.a → libinfinfer_c.a → -lm`，构建并运行通过（输出 `backend=0 graph_forward(NULL)=1`）。
-- **边界**：纯 C 消费者必须用 C++ 驱动链接（`__gxx_personality_v0`）——这是 C++ 库的常规，
-  不由 `cpp_info` 代劳；探针因此写成 `.cpp`。
+  **库自己的测试包不是消费者**，它恰好比消费者多带一个库。另外
+  `.github/project/bare_consumer_gate.py` 也在命令行里显式写了 `-lm`：那对一个绕过任何构建系统的
+  裸 `cc` 检查是**合理**的（它无从得知 `system_libs`），但也正因如此，那个门禁结构上看不见这个缺陷。
+- **证据（实测）**：独立 Conan 消费者（只 `find_package(infinfer)` + 链 `infinfer::infinfer`）
+  报 `undefined reference to expf`/`tanhf`；把 `m` 写进消费者**单独一次** `target_link_libraries`
+  时 `-lm` 被排到归档**之前**，链接**仍然失败**（单趟链接器只在扫到需要它的归档之后解析）；
+  由包声明之后，消费者链接行为 `libinfinfer_cpp.a → libinfinfer_c.a → -lm`，构建并运行通过
+  （输出 `backend=0 graph_forward(NULL)=1`）。
 
 ### 3.2 `test_package/conanfile.py`（3 处 hunk，4 条说明）
 

@@ -226,12 +226,12 @@ else()  # general package
   endif()
 
   # Component dependency edges are read from `metadata.json:component_requires` -- the same key the
-  # recipe already honours in `package_info()`. Spelling the two archives out here was a second copy
-  # of that fact, and the copy drifted: with `_c` listed first the Python module's link line put
-  # `libinfinfer_c.a` **before** `libinfinfer_cpp.a`, so the C++ object that needed
-  # `infr_backend_fc_i8` arrived after the archive that defines it had already been scanned. A
-  # shared object tolerates undefined symbols at link time, which is why the module built and only
-  # failed on `import`, while 366 executable tests stayed green.
+  # recipe already honours in `package_info()`. Spelling the two libraries out here is a second copy
+  # of that fact, and a second copy can drift: with `_c` listed first, a link line put the C archive
+  # **before** the C++ one, so an object in the C++ archive that referenced a C symbol was pulled in
+  # after the archive defining it had already been scanned. It surfaced only at load time, because
+  # a shared object tolerates undefined symbols when it is linked and every executable test
+  # happened to reference enough C symbols first.
   #
   # Neither the component names nor the edges are restated below: `LENGTH`/`MEMBER` walk the map, so
   # adding or removing an edge is a metadata-only change. An absent key means no edges, which is the
@@ -239,10 +239,9 @@ else()  # general package
   # target dependency CMake orders the archives itself, so that order no longer carries meaning.
   #
   # 组件之间的依赖边读自 `metadata.json:component_requires`——配方在 `package_info()` 里用的就是同一个
-  # 键。在这里手写两个归档等于把同一件事说了第二遍，而这一遍漂过：`_c` 列在前面时，Python 模块的
-  # 链接行把 `libinfinfer_c.a` 排在 `libinfinfer_cpp.a` **之前**，需要 `infr_backend_fc_i8` 的 C++
-  # 目标文件在定义它的归档被扫过之后才进来。共享库链接期允许未定义符号，所以模块能构建、只在
-  # `import` 时失败，而 366 个可执行测试一直全绿。
+  # 键。在这里手写两个库等于把同一件事说了第二遍，而第二遍会漂：`_c` 列在前面时，链接行把 C 归档排在
+  # C++ 归档**之前**，于是 C++ 归档里某个引用 C 符号的目标文件，在定义它的归档被扫过之后才进来。
+  # 它只在加载时暴露，因为共享库链接期允许未定义符号，而每个可执行测试恰好都先引用到了足够的 C 符号。
   #
   # 组件名与边都不在下面复述：用 `LENGTH`/`MEMBER` 遍历那张表，增删一条边就只是改 metadata。键缺失
   # 表示没有边，即上游行为；接口列表保持上游自己的顺序——边一旦成为目标依赖，CMake 自己会排序，

@@ -129,6 +129,10 @@ generate/modify each one according to the project design above.
      • Leave "component_requires" empty unless one component calls into the
        other: {"<name>_c": ["<name>_cpp"]} means the C component uses the C++
        one (C ABI over a C++ core). Never express this by editing conanfile.py.
+     • Add "system_libs" only for a library the project's own sources call and
+       the C runtime does not carry: {"c": {"Linux": ["m"]}}. The inner key is
+       settings.os, so a Windows build of the same entry links nothing extra.
+       Never express this by editing conanfile.py.
      • Set "cmake_version" to "4.2.3" (or newer). 4.2 is the floor for MSVC:
        below it CMake cannot name the Visual Studio generator Conan derives.
      • Set "trigger_tests" to true, "saving_tests_log" to true.

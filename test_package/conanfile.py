@@ -125,14 +125,14 @@ class PackageTestConan(ConanFile):
         # An **optional** backend is owned by the tested package's switch: it is in the graph exactly
         # when `-o ...=True`, and `package_info` propagates it. Requiring it here as well, from
         # `conandata.yml`, made the *default* leg need a package it does not use -- so a machine
-        # whose cache had never seen the local recipe could not build this repository at all. Found
-        # by the first CI run that ever reached the build job (2026-11-30), reproduced locally with
-        # `conan remove "cmsis-nn/*"`.
+        # whose cache had never seen the local recipe could not build the project at all.
+        # Reproduced by removing that package from a warm cache:
+        # `conan remove "<the optional backend>/*"`.
         #
         # 可选后端归被测包的那个开关所有：`-o ...=True` 时它才在图中，并由 `package_info` 传播下来。
         # 在这里再从 `conandata.yml` 要求一遍，等于让**默认**腿依赖一个它用不到的包——于是缓存里
-        # 从没见过那份额外配方的机器根本建不起这个仓库。由 2026-11-30 第一次真正跑到 build 作业的
-        # CI 发现，本地用 `conan remove "cmsis-nn/*"` 复现。
+        # 从没见过那份额外配方的机器根本建不起这个工程。复现方式就是把它从热缓存里删掉：
+        # `conan remove "<那个可选后端>/*"`。
         # Lowercased on both sides, exactly like the recipe's `_optional_state`: a key written in
         # another case would otherwise be "the same package" to the recipe and "a different package"
         # to the test package, and the default leg would need the optional backend again -- the very

@@ -40,14 +40,14 @@
 +        # An **optional** backend is owned by the tested package's switch: it is in the graph exactly
 +        # when `-o ...=True`, and `package_info` propagates it. Requiring it here as well, from
 +        # `conandata.yml`, made the *default* leg need a package it does not use -- so a machine
-+        # whose cache had never seen the local recipe could not build this repository at all. Found
-+        # by the first CI run that ever reached the build job (2026-11-30), reproduced locally with
-+        # `conan remove "cmsis-nn/*"`.
++        # whose cache had never seen the local recipe could not build the project at all.
++        # Reproduced by removing that package from a warm cache:
++        # `conan remove "<the optional backend>/*"`.
 +        #
 +        # 可选后端归被测包的那个开关所有：`-o ...=True` 时它才在图中，并由 `package_info` 传播下来。
 +        # 在这里再从 `conandata.yml` 要求一遍，等于让**默认**腿依赖一个它用不到的包——于是缓存里
-+        # 从没见过那份额外配方的机器根本建不起这个仓库。由 2026-11-30 第一次真正跑到 build 作业的
-+        # CI 发现，本地用 `conan remove "cmsis-nn/*"` 复现。
++        # 从没见过那份额外配方的机器根本建不起这个工程。复现方式就是把它从热缓存里删掉：
++        # `conan remove "<那个可选后端>/*"`。
 +        # Lowercased on both sides, exactly like the recipe's `_optional_state`: a key written in
 +        # another case would otherwise be "the same package" to the recipe and "a different package"
 +        # to the test package, and the default leg would need the optional backend again -- the very
@@ -274,7 +274,28 @@
          if cross_building(self) and self.settings.os == 'baremetal':
              _whitelist = self._baremetal_whitelist()
              _c, _cpp, _common, _infra = [{k: v for k, v in z.items() if k.lower() in _whitelist}
-@@ -334,6 +474,36 @@
+@@ -304,6 +444,20 @@
+         _cpp_deps = [f"{k}@{' '.join(v)}" for k, v in {**_common, **_cpp}.items()]
+         return _c_deps, list(set(_cpp_deps).union(set(_infra_deps)))
+ 
++    def _system_libs(self):
++        # System libraries the project's own translation units call, declared in metadata.json as
++        # {bucket: {settings.os: [lib, ...]}}. Whether a file calls `expf` is a fact about the
++        # project, not about the template, and on some platforms that symbol sits in a separate
++        # library while on others the CRT already carries it -- so the platform is part of the
++        # declaration instead of a condition in here.
++        _table = self.meta.get("system_libs") or {}
++        _known = {"common", "c", "cpp"}
++        _unknown = sorted(set(_table) - _known)
++        if _unknown:
++            raise ConanInvalidConfiguration(
++                f"system_libs: unknown bucket(s) {_unknown}; expected a subset of {sorted(_known)}")
++        return _table
++
+     def _component_requires(self):
+         # Extra edges between the generated components, declared in metadata.json as {from: [to]}.
+         _known = {f"{self.name}_c", f"{self.name}_cpp"}
+@@ -334,6 +488,36 @@
              value = self.conf.get(key, default=None)
              if value:
                  self.info.conf.define(key, str(value))
@@ -311,19 +332,21 @@
  
  
      def build(self):
-@@ -577,6 +747,15 @@
+@@ -577,6 +761,17 @@
          self.cpp_info.components[f"{self.name}_cpp"].requires = [[_t := _.split('@')[1],
                                                                    conan_targets[_t] if _t in conan_targets
                                                                    else _t][-1] for _ in _cpp]
-+        # `src/kernel/scalar/{exp,tanh}.c` call `expf`/`tanhf`, which live in libm on every Unix
-+        # this library builds on and in the CRT on Windows. The recipe has to say so, because
-+        # `test_package` masks the omission: GTest's imported target happens to bring `-lm`, so
-+        # the gap only shows up in a project that asks for nothing but `infinfer::infinfer`
-+        # (measured: a standalone consumer failed with `undefined reference to expf`/`tanhf`;
-+        # adding `m` in its own `target_link_libraries` call put `-lm` *before* the archives and
-+        # still failed, because the linker resolves forward references in one pass).
-+        if self.settings.os != "Windows":
-+            self.cpp_info.components[f"{self.name}_c"].system_libs = ["m"]
++        # System libraries come from the project's declaration, filtered by the platform being
++        # built: a name listed for Linux says nothing about Windows, where the same symbol may
++        # already live in the CRT. Omitting them is what let a standalone consumer fail with
++        # `undefined reference to expf` while `test_package` stayed green -- GTest's imported
++        # target happens to link `m`.
++        _system = {_bucket: list(_by_os.get(str(self.settings.os), []))
++                   for _bucket, _by_os in self._system_libs().items()}
++        self.cpp_info.components[f"{self.name}_c"].system_libs = (_system.get("common", []) +
++                                                                  _system.get("c", []))
++        self.cpp_info.components[f"{self.name}_cpp"].system_libs = (_system.get("common", []) +
++                                                                    _system.get("cpp", []))
          # A component may need another component: the edge belongs to the project, not to the recipe.
          for _from, _to in self._component_requires().items():
              self.cpp_info.components[_from].requires += _to
@@ -377,9 +400,35 @@
          "floors": {
            "type": "object",
            "description": "Keyed by the runner's OS name as GitHub reports it (Linux, macOS, Windows).",
+@@ -81,6 +115,14 @@
+       }
+     },
+     "baremetal_white_list": { "type": "array", "items": { "type": "string" } },
++    "system_libs": {
++      "type": "object",
++      "description": "System libraries the generated components link, as {\"<bucket>\": {\"<settings.os>\": [lib, ...]}} with buckets common/c/cpp. A platform that is not named needs none; the recipe validates the bucket names.",
++      "additionalProperties": {
++        "type": "object",
++        "additionalProperties": { "type": "array", "items": { "type": "string", "minLength": 1 } }
++      }
++    },
+     "component_requires": {
+       "type": "object",
+       "description": "Extra edges between the generated components, as {\"<name>_c\": [\"<name>_cpp\"]}; the recipe validates the names.",
 --- a/.github/misc/Codegen-Starter.txt
 +++ b/.github/misc/Codegen-Starter.txt
-@@ -524,6 +524,30 @@
+@@ -129,6 +129,10 @@
+      • Leave "component_requires" empty unless one component calls into the
+        other: {"<name>_c": ["<name>_cpp"]} means the C component uses the C++
+        one (C ABI over a C++ core). Never express this by editing conanfile.py.
++     • Add "system_libs" only for a library the project's own sources call and
++       the C runtime does not carry: {"c": {"Linux": ["m"]}}. The inner key is
++       settings.os, so a Windows build of the same entry links nothing extra.
++       Never express this by editing conanfile.py.
+      • Set "cmake_version" to "4.2.3" (or newer). 4.2 is the floor for MSVC:
+        below it CMake cannot name the Visual Studio generator Conan derives.
+      • Set "trigger_tests" to true, "saving_tests_log" to true.
+@@ -524,6 +528,30 @@
    [ ] If pybind11 enabled: api/python_bindings.cpp binds all public APIs.
    [ ] The whole project builds: conan create . -s build_type=Debug --build=missing
  
@@ -493,17 +542,17 @@
    HETAI_RUN_KEY: ${{ format('{0}-attempt-{1}', github.run_id, github.run_attempt) }}
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -225,6 +225,49 @@
+@@ -225,6 +225,48 @@
        endforeach()
    endif()
  
 +  # Component dependency edges are read from `metadata.json:component_requires` -- the same key the
-+  # recipe already honours in `package_info()`. Spelling the two archives out here was a second copy
-+  # of that fact, and the copy drifted: with `_c` listed first the Python module's link line put
-+  # `libinfinfer_c.a` **before** `libinfinfer_cpp.a`, so the C++ object that needed
-+  # `infr_backend_fc_i8` arrived after the archive that defines it had already been scanned. A
-+  # shared object tolerates undefined symbols at link time, which is why the module built and only
-+  # failed on `import`, while 366 executable tests stayed green.
++  # recipe already honours in `package_info()`. Spelling the two libraries out here is a second copy
++  # of that fact, and a second copy can drift: with `_c` listed first, a link line put the C archive
++  # **before** the C++ one, so an object in the C++ archive that referenced a C symbol was pulled in
++  # after the archive defining it had already been scanned. It surfaced only at load time, because
++  # a shared object tolerates undefined symbols when it is linked and every executable test
++  # happened to reference enough C symbols first.
 +  #
 +  # Neither the component names nor the edges are restated below: `LENGTH`/`MEMBER` walk the map, so
 +  # adding or removing an edge is a metadata-only change. An absent key means no edges, which is the
@@ -511,10 +560,9 @@
 +  # target dependency CMake orders the archives itself, so that order no longer carries meaning.
 +  #
 +  # 组件之间的依赖边读自 `metadata.json:component_requires`——配方在 `package_info()` 里用的就是同一个
-+  # 键。在这里手写两个归档等于把同一件事说了第二遍，而这一遍漂过：`_c` 列在前面时，Python 模块的
-+  # 链接行把 `libinfinfer_c.a` 排在 `libinfinfer_cpp.a` **之前**，需要 `infr_backend_fc_i8` 的 C++
-+  # 目标文件在定义它的归档被扫过之后才进来。共享库链接期允许未定义符号，所以模块能构建、只在
-+  # `import` 时失败，而 366 个可执行测试一直全绿。
++  # 键。在这里手写两个库等于把同一件事说了第二遍，而第二遍会漂：`_c` 列在前面时，链接行把 C 归档排在
++  # C++ 归档**之前**，于是 C++ 归档里某个引用 C 符号的目标文件，在定义它的归档被扫过之后才进来。
++  # 它只在加载时暴露，因为共享库链接期允许未定义符号，而每个可执行测试恰好都先引用到了足够的 C 符号。
 +  #
 +  # 组件名与边都不在下面复述：用 `LENGTH`/`MEMBER` 遍历那张表，增删一条边就只是改 metadata。键缺失
 +  # 表示没有边，即上游行为；接口列表保持上游自己的顺序——边一旦成为目标依赖，CMake 自己会排序，

@@ -54,6 +54,7 @@
     }
   },
   "component_requires": {"infinfer_cpp": ["infinfer_c"]},
+  "system_libs": {"c": {"Linux": ["m"]}},
   "baremetal_white_list": ["etl", "cmsis-nn"],
   "doc_languages": ["en", "zh"],
   "doc_versions": ["0.1.0"],
