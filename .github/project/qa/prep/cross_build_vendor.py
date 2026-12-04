@@ -25,19 +25,27 @@ Usage:
     python3 .github/project/qa/prep/cross_build_vendor.py --with cmsis-nn [--board m4-an386]
     python3 .github/project/qa/prep/cross_build_vendor.py --with xnnpack --expect-fail
 
-Exit codes: 0 = the expectation held, 1 = it did not.
+Exit codes: 0 = the expectation held, 1 = it did not, 3 = `--available` and it cannot run here.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import subprocess
 import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
-CMSIS = ROOT / "workspace" / "referential_repos" / "CMSIS-NN"
+#: The vendor header root. `INFR_CMSIS_NN_INC` wins, because `workspace/` is gitignored and a
+#: clean checkout has no referential copy -- the same resolution `vendor_gate` V4 uses, and the
+#: same reason: one env var, two consumers, no second convention.
+#:
+#: 厂商头文件的根。`INFR_CMSIS_NN_INC` 优先，因为 `workspace/` 被 gitignore、干净 checkout 没有
+#: 参考副本——与 `vendor_gate` V4 同一套解析：一个环境变量、两个消费者、没有第二套约定。
+CMSIS = pathlib.Path(os.environ["INFR_CMSIS_NN_INC"]) if os.environ.get("INFR_CMSIS_NN_INC") \
+    else ROOT / "workspace" / "referential_repos" / "CMSIS-NN" / "Include"
 
 #: Board CPU flags come from the profile, like every other image in this repository.
 BOARDS = {"m4-an386": "cortex-m4", "m7-an500": "cortex-m7"}
@@ -45,7 +53,7 @@ BOARDS = {"m4-an386": "cortex-m4", "m7-an500": "cortex-m7"}
 #: The option each vendor family is switched by, and the include path its sources need. `xnnpack`
 #: deliberately has no include here: on a bare-metal target there is none, which is the point.
 VENDORS = {
-    "cmsis-nn": ("INFR_WITH_CMSIS_NN", [CMSIS / "Include"]),
+    "cmsis-nn": ("INFR_WITH_CMSIS_NN", [CMSIS]),
     "xnnpack": ("INFR_WITH_XNNPACK", []),
     "none": (None, []),
 }
@@ -80,13 +88,45 @@ def _cache_include(pattern: str) -> pathlib.Path | None:
     return found[0] if found else None
 
 
+def available() -> str | None:
+    """None when the cross build can run here, else the sentence saying why not.
+
+    The CI hook calls this instead of repeating the discovery: a leg that cannot run has to
+    say so in the log, and it has to say it from one place, or the two places drift and one of
+    them starts lying. Measured precedent in this hook: a check that was called
+    unconditionally went red on every fresh runner from the commit that wired it in.
+
+    CI 钩子调它而不是重复那套探测：跑不了的腿必须在日志里说清楚，而且只能从一处说，否则两处
+    会漂移、其中一处开始说假话。钩子里有实测先例：一个无条件调用的检查，从接进来的那次提交
+    起在全新 runner 上每次 push 都红。
+    """
+    try:
+        _tool(".c")
+    except SystemExit:
+        return "no arm-none-eabi toolchain in the Conan cache"
+    if not CMSIS.is_dir():
+        return (f"no CMSIS-NN headers at {CMSIS} (set INFR_CMSIS_NN_INC; workspace/ is "
+                "gitignored, so a clean checkout has none)")
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--with", dest="vendor", default="cmsis-nn", choices=sorted(VENDORS))
     ap.add_argument("--board", default="m4-an386", choices=sorted(BOARDS))
+    ap.add_argument("--available", action="store_true",
+                    help="exit 0 when the cross build can run here, 3 when it cannot (reason printed)")
     ap.add_argument("--expect-fail", action="store_true",
                     help="require the cross build to FAIL (the answer the whitelist promises)")
     args = ap.parse_args()
+
+    if args.available:
+        reason = available()
+        if reason is None:
+            print("[cross] available")
+            return 0
+        print(f"[cross] NOT available: {reason}")
+        return 3
 
     define, includes = VENDORS[args.vendor]
     sources = _sources()

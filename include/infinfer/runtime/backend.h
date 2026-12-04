@@ -169,13 +169,20 @@ typedef struct infr_backend_conv2d_i8_args {
  * @brief [en] How many bytes of scratch one int8 convolution needs,
  * quantisation tables included.
  * @brief [zh] 一次 int8 卷积需要多少字节临时缓冲（含量化表）。
- * @param in_h [en] Input height. @param in_h [zh] 输入高度。
- * @param in_w [en] Input width. @param in_w [zh] 输入宽度。
- * @param in_c [en] Input channels. @param in_c [zh] 输入通道数。
- * @param out_c [en] Output channels. @param out_c [zh] 输出通道数。
- * @param kernel_h [en] Kernel height. @param kernel_h [zh] 卷积核高度。
- * @param kernel_w [en] Kernel width. @param kernel_w [zh] 卷积核宽度。
- * @param groups [en] Group count; 1 or `in_c` today. @param groups [zh] 分组数；目前只收 1 或 `in_c`。
+ * @param in_h [en] Input height.
+ * @param in_h [zh] 输入高度。
+ * @param in_w [en] Input width.
+ * @param in_w [zh] 输入宽度。
+ * @param in_c [en] Input channels.
+ * @param in_c [zh] 输入通道数。
+ * @param out_c [en] Output channels.
+ * @param out_c [zh] 输出通道数。
+ * @param kernel_h [en] Kernel height.
+ * @param kernel_h [zh] 卷积核高度。
+ * @param kernel_w [en] Kernel width.
+ * @param kernel_w [zh] 卷积核宽度。
+ * @param groups [en] Group count; 1 or `in_c` today.
+ * @param groups [zh] 分组数；目前只收 1 或 `in_c`。
  * @return [en] Bytes the caller must hand over, or 0 when no backend is
  * compiled in or the group count is one the backend does not implement.
  * @return [zh] 调用方必须交出的字节数；没有编入后端、或分组数是本后端不实现的形态时返回 0。
@@ -257,8 +264,10 @@ typedef struct infr_backend_fc_i8_args {
 /**
  * @brief [en] How many bytes of scratch one int8 fully-connected needs.
  * @brief [zh] 一次 int8 全连接需要多少字节临时缓冲。
- * @param terms [en] Reduction length. @param terms [zh] 归约长度。
- * @param out_c [en] Output channels. @param out_c [zh] 输出通道数。
+ * @param terms [en] Reduction length; 0 yields 0.
+ * @param terms [zh] 归约长度；为 0 时返回 0。
+ * @param out_c [en] Output channels.
+ * @param out_c [zh] 输出通道数。
  * @return [en] Bytes the caller must hand over, or 0 when neither scratch nor a backend is present.
  * @return [zh] 调用方必须交出的字节数；既不需要缓冲、也没有编入后端时返回 0。
  * @since 0.1.0
@@ -268,7 +277,8 @@ uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c);
 /**
  * @brief [en] Run one int8 fully-connected row on the vendor backend.
  * @brief [zh] 在厂商后端上跑一行 int8 全连接。
- * @param args [en] Everything the call needs. @param args [zh] 这次调用需要的一切。
+ * @param args [en] Everything the call needs.
+ * @param args [zh] 这次调用需要的一切。
  * @return INFR_OK on success; INFR_ERR_INVALID_ARGUMENT for a NULL argument, a zero length, or a
  * multiplier of zero (the "portable form only" record this seam cannot use);
  * INFR_ERR_NOT_IMPLEMENTED when no backend is compiled in.

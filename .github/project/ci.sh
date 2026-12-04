@@ -111,6 +111,36 @@ python3 .github/project/docs/capability_surface.py --check || status=1
 python3 .github/project/docs/gallery_surface.py --check || status=1
 python3 .github/project/docs/performance_surface.py --check || status=1
 
+# S2.5: the arm side of the vendor switch, **build only**. Two answers are required here, and they
+# are opposite: the vendor the dependency policy allows for bare metal must compile, and the one it
+# does not allow must fail. Both are cheap (105 translation units each), which is why this is a leg
+# of this hook rather than a heavy check in `toolchains.json` -- and `ci_policy` Y5 keeps that
+# distinction honest by refusing any script listed there that this hook runs.
+#
+# What it cannot run, it says out loud and by name. The cross compiler lives in the Conan cache and
+# the vendor headers live under `workspace/`, which is gitignored: a fresh runner has neither, and a
+# leg that quietly passed there would be a leg that never ran. Measured precedent in this very
+# hook: a check called unconditionally went red on every fresh runner from the commit that wired it
+# in, which is why the guard below asks the script rather than repeating its discovery.
+#
+# S2.5：厂商开关在 arm 侧的证据，**只 build**。这里要求两条相反的答案：依赖策略允许上裸机的那
+# 个厂商必须编得过，不允许的那个必须编不过。两者都便宜（各 105 个翻译单元），所以它是本钩子的
+# 一条腿而不是 `toolchains.json` 的 heavy check——`ci_policy` 的 Y5 用"拒绝本钩子运行清单里的
+# 脚本"来守住这个区分。
+#
+# 跑不了的，它点名说出来。交叉编译器在 Conan 缓存里，厂商头文件在 `workspace/` 下（被 gitignore）：
+# 全新 runner 两样都没有，而在那儿悄悄通过的一条腿，就是一条从没跑过的腿。本钩子里有实测先例：
+# 一个无条件调用的检查从接进来那次提交起在全新 runner 上每次 push 都红——所以下面的守卫去问脚本，
+# 而不是把它的探测再写一遍。
+if python3 .github/project/qa/prep/cross_build_vendor.py --available >/dev/null 2>&1; then
+    echo "--- qa/prep/cross_build_vendor.py --with cmsis-nn"
+    python3 .github/project/qa/prep/cross_build_vendor.py --with cmsis-nn || status=1
+    echo "--- qa/prep/cross_build_vendor.py --with xnnpack --expect-fail"
+    python3 .github/project/qa/prep/cross_build_vendor.py --with xnnpack --expect-fail || status=1
+else
+    python3 .github/project/qa/prep/cross_build_vendor.py --available 2>&1 | sed 's/^\[cross\]/[ci] cross_build_vendor/'
+fi
+
 if [ "${status}" -ne 0 ]; then
     echo "::error::one or more project-owned gates failed"
 fi

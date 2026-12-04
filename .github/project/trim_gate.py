@@ -156,7 +156,17 @@ def sources():
     scalar (and x86) rows and nothing else -- which is exactly the configuration this claim is
     about.
     """
-    found = sorted((ROOT / "src" / "kernel").rglob("*.c")) + sorted((ROOT / "src" / "runtime").rglob("*.cpp"))
+    found = (sorted((ROOT / "src" / "kernel").rglob("*.c"))
+             + sorted((ROOT / "src" / "runtime").rglob("*.cpp"))
+             # The backend is part of the library: off, it compiles to stubs that the runtime
+             # calls unconditionally, so leaving it out is a link error rather than a smaller
+             # claim (measured: `undefined reference to infr_backend_fc_i8` once the graph
+             # seam called the capability).
+             #
+             # 后端是库的一部分：关掉时它编成桩，而运行时无条件调用它们，所以漏掉它不是
+             # "更小的主张"而是链接错误（实测：图层接缝调用能力之后报
+             # `undefined reference to infr_backend_fc_i8`）。
+             + sorted((ROOT / "src" / "backend").rglob("*.c")))
     return found
 
 
