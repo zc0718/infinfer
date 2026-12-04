@@ -73,6 +73,18 @@ struct op_row {
     bool reads_output;   /* true: the reverse body reads the node's output (y),
                           false its input (z) */
     uint32_t arity;      /* input slots */
+    /* A boundary operator: its input and output slots may be **different dtypes**, and the kernel
+     * it dispatches to is keyed by the *input* dtype (the registry instantiates `quantize` on f32
+     * and `dequantize` on i8). Every other operator keeps one dtype per node -- an int8 body casts
+     * its pointers without looking, so a mixed node outside this table would produce silent
+     * garbage. That is why this is a table cell and not a string comparison at the use site
+     * (ADR-010/ADR-011).
+     *
+     * 边界算子：它的输入槽与输出槽**可以不是同一个 dtype**，且它派发到的内核按**输入** dtype
+     * 建键（注册表把 `quantize` 实例化在 f32 上、`dequantize` 在 i8 上）。其余算子仍是一节点一
+     * dtype——int8 内核体直接强转指针，于是表外的混合节点会产出静默的垃圾。所以这是一个表单元
+     * 而不是使用点上的字符串比较（ADR-010/ADR-011）。 */
+    bool mixed_dtype = false;
 };
 
 inline constexpr op_row kOps[] = {
@@ -97,6 +109,14 @@ inline constexpr op_row kOps[] = {
     {"shift", nullptr, false, 2U},
     {"scale", nullptr, false, 2U},
     {"fc", nullptr, false, 2U},
+    /* The two boundary operators a mixed-precision graph is built from (ADR-011): f32 -> i8 and
+     * i8 -> f32. Their arithmetic was already in the registry; what was missing was permission to
+     * have an input and an output of different types in one node.
+     *
+     * 混合精度图由这两个边界算子搭成（ADR-011）：f32 -> i8 与 i8 -> f32。它们的算术早就在注册表里，
+     * 缺的只是"一个节点的输入与输出允许不同类型"这件事本身。 */
+    {"quantize", nullptr, false, 1U, true},
+    {"dequantize", nullptr, false, 1U, true},
 };
 
 /**

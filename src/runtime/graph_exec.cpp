@@ -174,23 +174,60 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
             }
         }
         const uint32_t out = node.outputs[0];
-        /* One dtype per node in this version, checked rather than assumed: an int8 kernel body casts
-         * its pointers without looking, so a node that mixes an f32 input with an i8 output would
-         * produce silent garbage rather than an error. `requant` (i32 -> i8) and `dequantize`
-         * (i8 -> f32) are exactly the mixed nodes a quantised pipeline will eventually want, and
-         * they are refused here by *this* rule -- which is the honest place for that limit to be
-         * stated, instead of in a comment on the body that would misread them.
+        /* One dtype per node, checked rather than assumed: an int8 kernel body casts its pointers
+         * without looking, so a node that mixes an f32 input with an i8 output would produce silent
+         * garbage rather than an error.
          *
-         * 本版本每个节点一种 dtype，而且是**检查**出来的：int8 内核体直接强制转换指针、不做判断，
-         * 于是"f32 进、i8 出"的节点会产出静默的垃圾而不是一个错误。`requant`（i32 -> i8）与
-         * `dequantize`（i8 -> f32）正是量化流水线早晚要的混合节点，而它们在这里被**这条规则**拒绝
-         * ——这个限制写在这是诚实的，写在会读错它们的内核体注释里则不是。 */
-        const infr_dtype node_dtype = slot_dtype(slots[out]);
-        for (uint32_t i = 0U; i < node.input_count; ++i) {
-            if (slot_dtype(slots[node.inputs[i]]) != node_dtype) {
+         * The two **boundary operators** are the exception, and the exception is a cell in the op
+         * table (`mixed_dtype`), not a name comparison here: `quantize` (f32 -> i8) and
+         * `dequantize` (i8 -> f32) are exactly the mixed nodes a quantised pipeline needs, and
+         * refusing them wholesale was what kept a mixed-precision graph inexpressible (ADR-011).
+         * Their dispatch is keyed by the **input** dtype, and the quantisation record comes from
+         * whichever side is integer -- both consequences are spelled out where they happen.
+         *
+         * 本版本每个节点一种 dtype，而且是**检查**出来的：int8 内核体直接强转指针、不做判断，于是
+         * "f32 进、i8 出"的节点会产出静默的垃圾而不是一个错误。
+         *
+         * **边界算子**是例外，而这个例外是算子表里的一个单元（`mixed_dtype`），不是这里的名字比较：
+         * `quantize`（f32 -> i8）与 `dequantize`（i8 -> f32）正是量化流水线要的混合节点，把它们整
+         * 体拒掉才是"混合精度图不可表达"的原因（ADR-011）。它们的派发按**输入** dtype 建键，量化
+         * 记录取自**整数的那一侧**——两条后果都写在它们发生的地方。 */
+        if (row->mixed_dtype) {
+            /* The inputs must still agree with each other: a boundary operator has one integer side
+             * and one float side, so "two inputs of different types" is a graph this rule cannot
+             * describe -- not a case to guess at.
+             * 输入之间仍要彼此一致：边界算子一侧整数、一侧浮点，"两个输入类型不同"是这条规则描述
+             * 不了的事，不是可以猜的情形。 */
+            for (uint32_t i = 1U; i < node.input_count; ++i) {
+                if (slot_dtype(slots[node.inputs[i]]) != slot_dtype(slots[node.inputs[0]])) {
+                    return INFR_ERR_UNSUPPORTED;
+                }
+            }
+            if (slot_dtype(slots[out]) == slot_dtype(slots[node.inputs[0]])) {
+                /* A boundary node that does not change the type is a mistake with no meaning: the
+                 * caller meant `copy`, and saying so here keeps the arithmetic honest instead of
+                 * silently reinterpreting bytes.
+                 * 不改变类型的边界节点是没有意义的笔误：调用方要的是 `copy`，在这里点明才能让算术
+                 * 诚实，而不是悄悄重新解释字节。 */
                 return INFR_ERR_UNSUPPORTED;
             }
+            /* A quantisation is not differentiable as a function (it is a step), and a
+             * straight-through estimator would be a training-path decision this library has not
+             * made (C3). Refusing GRAD/STEP here is the honest place to say so.
+             * 量化作为函数不可微（它是阶跃），而直通估计是属于训练路径的、本库还未做的决定（C3）。
+             * 在 GRAD/STEP 上拒绝，是诚实地把这个边界说出来。 */
+            if (retains) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+        } else {
+            const infr_dtype node_dtype = slot_dtype(slots[out]);
+            for (uint32_t i = 0U; i < node.input_count; ++i) {
+                if (slot_dtype(slots[node.inputs[i]]) != node_dtype) {
+                    return INFR_ERR_UNSUPPORTED;
+                }
+            }
         }
+        const infr_dtype node_dtype = slot_dtype(slots[out]);
         if (node_dtype != INFR_DTYPE_F32 && slots[out].quant.kind == INFR_QUANT_NONE) {
             /* An integer slot with no quantisation record has no scale, so every kernel that reads
              * one would reject it at run time -- after the graph was declared well formed. Refusing
@@ -198,6 +235,17 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
              *
              * 没有量化记录的整数槽没有 scale，于是每个读它的内核都会在运行期拒绝——那是在图被宣布
              * 合法之后。在这里拒绝它，才能让 `infr_graph_init` 成为"这张图能不能跑"的唯一说法。 */
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (row->mixed_dtype && slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32 &&
+            slots[node.inputs[0]].quant.kind == INFR_QUANT_NONE) {
+            /* `dequantize` reads an integer slot, so the record it needs is on the **input** side
+             * and the check above (which looks at the output) does not see it. A missing scale
+             * there is a graph input the caller never filled in -- refused here for the same reason
+             * as the output-side check: `infr_graph_init` is the one place that says whether a
+             * graph is runnable.
+             * `dequantize` 读的是整数槽，所以它需要的记录在**输入**那侧，上面的检查（看输出）看不到
+             * 它。那里缺 scale 意味着调用方从没填过的图输入——在这里拒掉，理由与输出侧那条相同。 */
             return INFR_ERR_INVALID_ARGUMENT;
         }
         if (out >= slot_count) {
@@ -361,9 +409,21 @@ infr_status infr_graph_forward(infr_graph* graph) {
          * `(名字, dtype, quant)` 建键的。于是输入指针就是槽里那个东西本身——这也是本函数不再在调用点
          * 把它们转成 `float*` 的原因。 */
         const infr_graph_slot& out_slot = graph->slots[out];
-        const infr_dtype dtype = slot_dtype(out_slot);
-        const infr_quant_kind quant_kind = slot_quant(out_slot);
-        const infr_quant* quant = quant_kind == INFR_QUANT_NONE ? nullptr : &out_slot.quant;
+        const op_row* row = find_op(node.op);
+        /* A boundary operator is keyed by its **input** dtype (the registry instantiates `quantize`
+         * on f32 and `dequantize` on i8), and its quantisation record lives on the **integer** side
+         * -- which is the input for `dequantize` and the output for `quantize`. Both facts come
+         * from `row->mixed_dtype`, so a new boundary operator needs no third rule here.
+         *
+         * 边界算子按**输入** dtype 建键（注册表把 `quantize` 实例化在 f32、`dequantize` 在 i8），
+         * 量化记录在**整数**那一侧——`dequantize` 是输入侧、`quantize` 是输出侧。两件事都从
+         * `row->mixed_dtype` 推出来，于是再加一个边界算子不需要第三条规则。 */
+        const bool mixed = row != nullptr && row->mixed_dtype;
+        const infr_graph_slot& quant_slot =
+            (mixed && slot_dtype(out_slot) == INFR_DTYPE_F32) ? graph->slots[node.inputs[0]] : out_slot;
+        const infr_dtype dtype = mixed ? slot_dtype(graph->slots[node.inputs[0]]) : slot_dtype(out_slot);
+        const infr_quant_kind quant_kind = slot_quant(quant_slot);
+        const infr_quant* quant = quant_kind == INFR_QUANT_NONE ? nullptr : &quant_slot.quant;
 
         if (!same_name(node.op, "fc")) {
             const infr_kernel_desc* body = find_body(node.op, dtype, quant_kind);
