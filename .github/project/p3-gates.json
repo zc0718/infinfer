@@ -27,7 +27,8 @@
     "ci-policy",
     "evidence",
     "optional-pin",
-    "bare-consumer"
+    "bare-consumer",
+    "soc-accel-matrix"
   ],
   "entries": [
     {
@@ -309,6 +310,21 @@
       "status": "covered",
       "by": "vendor_gate.py:V1",
       "what": "with the vendor option off, the object defines none of the backend's symbols; with it on, it defines them (V2), so V1 cannot pass because the branch is empty"
+    },
+    {
+      "id": "notes-leak",
+      "from": "project",
+      "status": "covered",
+      "by": "notes_leak_gate.py:L1",
+      "what": "the SoC/Renode ratios stay in the engineering notebook: the recorded vocabulary (`ratio_vs_scalar`, `ratio_vs_reference`, `soc-accel-renode`) must not appear in `claim-basis.json`, `README.md`, `docs/` or the ledger, because an emulator yardstick on a published surface reads as a promise. L3 is structural: the notebook itself is never scanned, so the rule cannot be satisfied by deleting the numbers"
+    },
+    {
+      "id": "soc-accel-matrix",
+      "from": "plan",
+      "status": "deferred",
+      "what": "the emulator A/B harnesses (`measure_pool_bits`, `provision_policy`) are heavy checks and never run in CI (ci_policy Y5); their verdicts are recorded in the notebook, not on a published surface",
+      "why": "they need the XNNPACK package, an uninstrumented build and (for one of them) a device whose thread count means something; a shared runner would answer a question about the runner",
+      "trigger": "a self-hosted runner with the XNNPACK package in its cache, or the first real board in the loop"
     }
   ]
 }
