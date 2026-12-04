@@ -128,6 +128,31 @@ infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
 
     status = xnn_setup_convolution2d_nhwc_f32(op, NULL, args->input, args->output);
     if (status == xnn_status_success) {
+        /* Single-threaded, and that is a measurement rather than a default.
+         *
+         * Passing a `pthreadpool` was tried: one pool, created once and destroyed from `atexit`,
+         * handed to `xnn_run_operator`. It satisfies the plan's "one pool, not two" rule and it is
+         * **6.9x slower** on the small shapes this library actually runs -- 67,180 ns against
+         * 9,678 ns for a 5x5x3 -> 4 convolution with a 3x3 kernel, because waking eight workers
+         * costs far more than the microsecond of arithmetic it divides. On the large shape the
+         * numbers are ambiguous, because every package this project builds carries gcov counters
+         * and a multithreaded run contends on them.
+         *
+         * So the honest state is: the mechanism is understood and reachable, the policy is not
+         * decided. Deciding it needs (a) a size gate and (b) an uninstrumented measurement, and
+         * (b) is the blocker -- `activate_code_coverage` is a metadata fact with no per-build
+         * switch. Shipping the pool now would trade a 6.9x regression for a claim nobody can check.
+         *
+         * 单线程，而且这是实测而不是默认值。
+         *
+         * 试过传一个 `pthreadpool`：一个池，创建一次、`atexit` 销毁，交给 `xnn_run_operator`。它满足
+         * 计划的"一个池，不是两个"，但在这个库真正跑的小形状上**慢 6.9 倍**——5x5x3 输入、3x3 核、
+         * 4 个输出通道是 67,180 ns 对 9,678 ns，因为唤醒八个工作者比它切分的那一微秒算术贵得多。
+         * 大形状上的数字是含糊的，因为本项目每个包都带 gcov 计数器，多线程会在它们上面抢缓存行。
+         *
+         * 所以诚实的状态是：机制已经摸清、可达，**策略没有决定**。要决定它需要 (a) 按规模分档，以及
+         * (b) 一次无插桩的测量，而 (b) 是阻塞点——`activate_code_coverage` 是 metadata 级事实，没有
+         * 单次构建的开关。现在就把池接上，等于用一个 6.9 倍的回退换一句没人能核对的声明。 */
         status = xnn_run_operator(op, NULL);
     }
     const infr_status result = status == xnn_status_success ? INFR_OK : INFR_ERR_UNSUPPORTED;
