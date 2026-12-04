@@ -153,6 +153,13 @@ def patch_covers_delta(local, upstream, tolerated):
             problems.append(error)
             continue
         if not (tree / rel).is_file():
+            problems.append(
+                f"G6 {rel}: tolerated and pointed at {patch_rel}, but that patch names no hunk for "
+                "it -- `undo_patch` only copies the files a patch lists, so a change the patch "
+                "does not mention at all used to be invisible here and a clean clone would build "
+                "something else (measured: two workflow files sat tolerated and undescribed while "
+                "G1-G7 stayed green)"
+            )
             continue
         after = (tree / rel).read_bytes()
         before = (Path(upstream) / rel).read_bytes()
@@ -432,6 +439,25 @@ def selftest():
     ))
     cases.append(("G7 a revision pin derived from the patch is green", _g7(_g7_actual()), None))
 
+    # A patch that describes a *different* file leaves the tolerated one invisible to `undo_patch`,
+    # because that helper copies exactly the files the patch names. Measured on the real tree: two
+    # workflow files were tolerated, pointed at the patch, and named by no hunk, so G6 skipped them
+    # and every rule stayed green. b.txt carries the described change so the reverse apply itself
+    # succeeds -- the fixture has to fail for the missing name, not for a broken patch.
+    def _g6_undescribed(up, lo):
+        (lo / "patches").mkdir(exist_ok=True)
+        (lo / "a.txt").write_text("alpha\nshown\n", encoding="utf-8")
+        (lo / "b.txt").write_text("beta\nshown\n", encoding="utf-8")
+        (lo / "patches/p.patch").write_text(
+            "--- a/b.txt\n+++ b/b.txt\n@@ -1,1 +1,2 @@\n beta\n+shown\n", encoding="utf-8"
+        )
+
+    cases.append((
+        "G6 a tolerated file that the patch never names is red",
+        _g6_undescribed,
+        "G6 a.txt: tolerated and pointed at patches/p.patch, but that patch names no hunk for it",
+    ))
+
     failures = 0
     for index, (name, mutate, expected) in enumerate(cases):
         up, lo, manifest = build(mutate)
@@ -455,6 +481,10 @@ def selftest():
             manifest["tolerated"] = [
                 {"path": "a.txt", "why": "fixture", "exit": "fixture", "patch": patch_rel}
             ]
+        if index == 11:  # the undescribed-file fixture also describes b.txt, and tolerates it
+            manifest["tolerated"].append(
+                {"path": "b.txt", "why": "fixture", "exit": "fixture", "patch": "patches/p.patch"}
+            )
         problems = audit(lo, up, manifest)
         joined = "\n".join(problems)
         if expected is None:

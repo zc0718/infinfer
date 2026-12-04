@@ -1,14 +1,20 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=e35a360c…`, which answers **four**
-> rounds of upstream review. Round 4 (`e35a360c…`) is **one hunk** and it does not revisit any
-> earlier disposition: `CMakeLists.txt` is a fork again, for a different and much smaller reason --
-> the interface target listed the C archive before the C++ one, so the Python module's link line
-> left `undefined symbol: infr_backend_fc_i8` in a **shared** object. A shared object links with
-> undefined symbols and fails at import, which is how it got past 366 green executable tests and was
-> caught by the `python_bindings` test instead. Declaring `_cpp PUBLIC _c` makes CMake order both
-> archives for every consumer, including the exported package. §3.3 still records why the *previous*
-> fork was removed -- that reason is untouched -- and the budget is now fully spent (7 → 8). Round 1 (`1e90f704…`): 14 findings accepted and fixed, one accepted
+> **Revision.** This document describes the patch as of `md5=d3236ccb…`, which answers **five**
+> rounds of upstream review. Round 5 (`d3236ccb…`) **rewrites** the round-4 `CMakeLists.txt` hunk
+> instead of adding a fork: same failure, different remedy. The interface target used to write the
+> two archives out by hand -- `_c` then `_cpp` -- which is a second copy of a fact
+> `metadata.json:component_requires` already states and `conanfile.py:package_info()` already
+> honours, and that copy had drifted, so the Python module's link line put the C archive first and
+> left `undefined symbol: infr_backend_fc_i8` in a **shared** object (a shared object links with
+> undefined symbols and fails at import, which is how 366 green executable tests missed it). Round 4
+> declared `_cpp PUBLIC _c` by hand; round 5 walks the map with `LENGTH`/`MEMBER` and declares the
+> edges it finds, so metadata is the only place an edge is written and upstream's own interface line
+> stays byte-identical -- the hunk is purely additive (measured: 43 added lines, 0 removed). The same round absorbs the two workflow files that `tolerated` listed but the patch never described, so
+> G6 now re-derives **all eight** tolerated files instead of six. Budget 8 → 9 with the owner's
+> explicit sign-off given in review; the ninth slot is deliberately **unspent** and is the only
+> slack in the ratchet. §3.3 still records why the *earlier* fork was removed -- that reason is
+> untouched. Round 1 (`1e90f704…`): 14 findings accepted and fixed, one accepted
 > and made stronger. Round 2 (`c08d3d75…`): one P0 regression in our own fix (the package id pin
 > silently stopped matching), one argument of ours that was simply **wrong** (we claimed CMake
 > cannot enumerate JSON object keys; it can), plus five contract-text corrections. Round 3
@@ -18,8 +24,8 @@
 > argument, kept because a retraction that is not written down is a retraction nobody can check.
 >
 > **English abstract.** This repository is built on the `fcpp` library template (v0.3.11). A
-> handful of files belong to the template rather than to this library, and we had to change six of
-> them (seven counted with the one-hunk `CMakeLists.txt` fork of round 4). Instead of scattering those edits across the working tree, every one of them is collected
+> handful of files belong to the template rather than to this library, and we had to change eight of
+> them. Instead of scattering those edits across the working tree, every one of them is collected
 > in the single patch next to this file, and each tolerated file is registered in
 > `../scaffold.json` with a reason and an exit condition. This document explains **what each hunk
 > does, why it exists, what breaks without it, and how to verify the claim** — so that a reviewer
@@ -45,8 +51,10 @@
 
 所以约定是：**脚手架面上的一切改动，必须能被 `patches/scaffold-forks.patch` 一个文件完整描述**，
 且每个被容忍的文件在 `scaffold.json:tolerated` 里有一条登记（`why` 说明理由，`exit` 说明
-什么条件下这条登记可以删掉）。当前预算 `tolerance_budget = 8`，已用 7 条——**预算满不是问题，
-预算悄悄变大才是**，所以它是一条门禁（G4）。
+什么条件下这条登记可以删掉）。当前预算 `tolerance_budget = 9`，已用 8 条——**预算满不是问题，
+预算悄悄变大才是**，所以它是一条门禁（G4）。第 5 轮把预算从 8 抬到 9，多出来的那一格**没有
+花掉**：本轮是改写已有的 `CMakeLists.txt` 分叉、并把两个一直没被 patch 描述过的 workflow 补进
+patch，条目数没有增长。
 
 ## 2. 哪些文件属于"脚手架面"
 
@@ -175,14 +183,35 @@
 ### 3.3 `CMakeLists.txt`——上一版整份移除，第 4 轮因**另一个**理由加回两行
 
 > **第 4 轮的补充（2026-12-04）**：本节记录的是把"C 裸 CMake 按 metadata 注入宏"整段删掉的那次
-> 移除，理由与结论都仍然成立——那段代码是不可实现的死代码。第 4 轮加回的是**另外两行**，
-> 与 metadata 无关：接口目标把 C 归档排在 C++ 之前，于是 Python 模块的链接行变成
-> `libinfinfer_c.a … libinfinfer_cpp.a`，需要 `infr_backend_fc_i8` 的 C++ 目标文件在那份定义了
-> 它的库被扫过之后才进来。共享库链接期允许未定义符号，所以模块能建、**只在 `import` 时**报
-> `undefined symbol`——366 个可执行测试全绿，红的是 `python_bindings`。
+> 移除，理由与结论都仍然成立——那段代码是不可实现的死代码。
 >
-> **改法**：`target_link_libraries(${LIB_NAME}_cpp PUBLIC ${LIB_NAME}_c)`，接口只列 `_cpp`。
-> **退出条件**：上游模板自己声明这条依赖时删掉本条目。**代价**：容忍条目 7 → 8，budget 8 用尽。
+> **第 5 轮（同日）把第 4 轮那个 hunk 改写成"从 metadata 推导"**，于是它不再是"我们替模板写下
+> 一个结论"，而是"把本来就有的事实接上"。第 4 轮写的是**结论**（`_cpp` 依赖 `_c`）：接口目标把
+> C 归档排在 C++ 之前，Python 模块的链接行就成了 `libinfinfer_c.a … libinfinfer_cpp.a`，需要
+> `infr_backend_fc_i8` 的 C++ 目标文件在定义它的归档被扫过之后才进来；共享库链接期允许未定义
+> 符号，所以模块能建、**只在 `import` 时**报 `undefined symbol`——366 个可执行测试全绿，红的是
+> `python_bindings`。
+>
+> 第 5 轮追到**来源**：这条边 `metadata.json:component_requires` 早就声明了，
+> `conanfile.py:package_info()` 也早就照着它给下游消费者建了组件依赖（实测：CMakeDeps 生成的
+> `infinfer-debug-x86_64-data.cmake` 里 `…_cpp_DEPENDENCIES_DEBUG` 的末尾就是
+> `infinfer::infinfer_c`，聚合的 `infinfer_LIBS_DEBUG` 是 `infinfer_cpp infinfer_c`），只有
+> `CMakeLists.txt` 不知道这张表存在。**同一个契约两处事实源，手写的那一处漂了**——这才是根因；
+> 未定义符号只是它的第一个可见症状。
+>
+> **改法**：`LENGTH` 取 `component_requires` 的键数、`MEMBER` 逐个取键名、再对每个键取它的边列表，
+> 把每条边声明成目标依赖 `target_link_libraries(${component} PUBLIC ${dep})`。上游那行
+> `target_link_libraries(${LIB_NAME} INTERFACE ${LIB_NAME}_c ${LIB_NAME}_cpp)` **逐字节保留**，
+> hunk 因此是**纯新增**（增 43 行、删 0 行）；顺序不再由名单决定：边成为目标依赖后 CMake 自己
+> 排序，实测模块的 `link.txt` 是 `libinfinfer_cpp.a` 在 `libinfinfer_c.a` 之前。组件名同样不写死
+> （`MEMBER` 枚举），所以增删一条边就只是改 metadata。
+> **红/绿对照**（同一段代码，只差 metadata）：两个静态归档 + 一个接口目标的最小工程里，声明边时
+> 链接通过（`libp_cpp.a libp_c.a`，运行输出 8）；把 `component_requires` 换成 `{}` 之后
+> `undefined reference to 'c_sym'`（`libp_c.a libp_cpp.a`）。
+> **退出条件**：上游模板自己从 metadata 推导组件边时删掉本条目；如果上游只是手写
+> `_cpp PUBLIC _c`，hunk 能缩成一行，但**会漂的那处第二事实源还在**。
+> **代价**：容忍条目数不变（仍是 8）；`tolerance_budget` 8 → 9，多出来的那一格**没有花掉**，
+> 是本轮唯一一次棘轮松动，业主已在评审中明确签字。
 
 
 上一版在这里加了一段"裸 CMake 也按 metadata 注入宏"的代码，用的是
@@ -247,6 +276,22 @@ CI 里永远走不到（我们总经过 Conan）。
   `'metadata.json' 不是目录`），reconcile 作业根本到不了比较那一步。已加
   `sparse-checkout-cone-mode: false`，并把版本对齐到该文件其它位置用的 `@v7`（C11）。
 
+### 3.7 两个 workflow 文件（第 5 轮补进 patch，各 1 处）
+
+这两条登记（`ci-orchestrator.yml`、`hetai-package-matrix.yml`）从加进 `tolerated` 那天起就**一直
+不在 patch 里**，而 G6 对此是盲的：`undo_patch` 只复制 patch 自己列出的文件，没被列出的文件根本
+不进比对，于是"容忍了、但 patch 没描述"这种状态可以一直绿着。第 5 轮既把两个 hunk 补进来，也把
+这条盲区堵上（见 §4 的补记）。
+
+- `.github/workflows/ci-orchestrator.yml`（1 行）：第一个 job 调 `.github/project/scaffold_gate.py`
+  而不是上游的 `.github/misc/scaffold_check.py`——上游那份检查不接受任何声明的分叉，本项目只要
+  有一条登记就永久红，而永久红等于没门禁。
+- `.github/workflows/hetai-package-matrix.yml`（2 行改 + 2 行注）：`HETAI_PLAN_ROOT` 原本写死成
+  上游作者本机的 `/home/fcpp/WorkProject/Plan`（IDENTITY_LEAK，gaps G-24），改为
+  `${{ vars.HETAI_PLAN_ROOT }}`，与同文件另两个环境变量取值的来源一致。
+- **验证**：把 patch 反打到它列出的全部 8 个文件上，8 个都逐字节等于上游（`patch -R -p1` 后逐个
+  `cmp`，全 OK）。
+
 ## 4. 一次真实的事故，以及它带来的第 6 条门禁
 
 修 3.1(d) 那次，我们改了 `conanfile.py` 却**没有**让 patch 反映它：重建 patch 时用了
@@ -261,6 +306,17 @@ CI 里永远走不到（我们总经过 Conan）。
 - 红证明：把 patch 换回缺 17 行的旧版，G6 当场报
   `622 行对 605 行，部分字节在树里而不在任何 patch 里`。
 - 绿证明：换回完整版即绿；`--selftest` 另有 9 个夹具，其中两个专测 G6 的正反两面。
+
+**第 5 轮补记——G6 自己也漏过一处**：上面的判据只在"文件出现在 patch 里"时才生效，因为
+`undo_patch` 只复制 patch 列出的文件。于是**一个既被容忍、又在 patch 里一个字都没有的文件，对
+G6 完全隐形**——正是这次事故同一类失败的另一半。在真树上量到：`ci-orchestrator.yml` 与
+`hetai-package-matrix.yml` 两条登记指着这个 patch，而 patch 里没有它们的 hunk，G1–G7 全绿。
+现在的规则是：**登记了 `patch` 的被容忍文件，必须被那个 patch 点名**。
+
+- 红证明：把那两个 hunk 从 patch 里摘掉（其余不动），门禁立刻报两条
+  `tolerated and pointed at … but that patch names no hunk for it`；换回来即绿。
+- 夹具：`--selftest` 新增一条“被容忍但 patch 未点名”，与原有的“描述了但描述不全”并列，现在是
+  **12 个夹具**。
 
 **给上游的一句话**：一条契约如果没有门禁直接问它本身，那"门禁全绿"只等于"被检查的那几条成立"。
 
@@ -300,7 +356,7 @@ python3 .github/project/scaffold_gate.py --selftest
 python3 .github/project/scaffold_gate.py
 ```
 
-第 3 步的输出会给出两件事：匹配上游的文件数，以及已登记的容忍条目数（当前 74 / 7）。
+第 3 步的输出会给出两件事：匹配上游的文件数，以及已登记的容忍条目数（当前 74 / 8）。
 
 ## 8. 上游评审的处理（C1–C16）
 

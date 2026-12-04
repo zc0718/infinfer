@@ -9,7 +9,7 @@
     "content path -- README, metadata.json, include/, src/, api/, benchmark/ sources, docs,",
     "test_package/test/**. See workspace/audit/gaps.md G-10/G-24 for why the template's own",
     "scaffold_check.py cannot serve this purpose.",
-    "`tolerance_budget` tracks the number of forks that actually exist: it was 3 at birth, 4 while the CMakeLists fork stood, back to 3 when that fork was reverted, and 2 now that the board-matrix entry turned out to be a deploy contract rather than a fork. Raising it is the one edit that must never be made to turn a gate green; it needs the owner's explicit sign-off, outside a feature commit."
+    "`tolerance_budget` tracks the number of forks that actually exist: it was 3 at birth, 4 while the CMakeLists fork stood, back to 3 when that fork was reverted, and 2 now that the board-matrix entry turned out to be a deploy contract rather than a fork. Raising it is the one edit that must never be made to turn a gate green; it needs the owner's explicit sign-off, outside a feature commit. Raised 8 -> 9 on 2026-12-04 with that sign-off given explicitly in review: round 5 rewrote the CMakeLists hunk (derive the component edges from metadata.json) rather than adding a fork, so the ninth slot is deliberately **unspent** and is the only slack in the ratchet -- if it is still unspent at the next pre-release gate, put it back to 8."
   ],
   "scaffold": "0.3.11",
   "checked": {
@@ -88,7 +88,7 @@
     "test_package/conanfile.py": "28ca75ff819233055d95334554904c6b1c6ea1eb0665d08ccece714aaac6bf39",
     "CMakeLists.txt": "65cbd4dddf3c0879bd39e9ea4f9f4e635a91e2d4851d5ee30eece008c18dc7b1"
   },
-  "tolerance_budget": 8,
+  "tolerance_budget": 9,
   "tolerated": [
     {
       "path": ".github/workflows/ci-orchestrator.yml",
@@ -134,8 +134,8 @@
     },
     {
       "path": "CMakeLists.txt",
-      "why": "the interface listed `_c` before `_cpp`, so the Python module's link line put the C archive ahead of the C++ one and left `undefined symbol: infr_backend_fc_i8` in a **shared** object, which links fine and fails on import (measured: 366 executable tests green, `python_bindings` red). Declaring `_cpp PUBLIC _c` makes CMake order both archives for every consumer, including the exported package",
-      "exit": "drop the entry when the upstream template declares the same dependency; until then this fork is what keeps a C++-only reference into the C archive from being dropped",
+      "why": "the template writes the interface list by hand -- `_c` then `_cpp` -- which is a second copy of a fact `metadata.json:component_requires` already states and `conanfile.py:package_info()` already honours, and the copy drifted: with `_c` first the Python module's link line put the C archive ahead of the C++ one and left `undefined symbol: infr_backend_fc_i8` in a **shared** object, which links fine and fails on import (measured: 366 executable tests green, `python_bindings` red). The fork walks the map with `LENGTH`/`MEMBER` and declares each edge as a target dependency, so metadata is the only place an edge is written; upstream's own interface line is left byte-identical and the hunk is purely additive (measured: 43 added lines, 0 removed)",
+      "exit": "drop the entry when the upstream template derives its component edges from metadata.json; if upstream instead only writes `_cpp PUBLIC _c` by hand, the hunk can shrink to one line but the second copy of the fact -- the one that drifted -- remains",
       "patch": ".github/project/patches/scaffold-forks.patch"
     }
   ],
