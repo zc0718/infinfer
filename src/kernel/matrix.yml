@@ -102,26 +102,39 @@ kernels:
       arm_neon: { fp32/none: done, int8/tensor: done, int16/tensor: done }
       arm_m: { fp32/none: na, int8/tensor: done, int16/tensor: done }
       rvv: { fp32/none: done, int8/tensor: done, int16/tensor: done }
-      # `vendor` is `todo`, not `done`, and it is no longer waiting on a measurement: the arithmetic
-      # question is closed (2026-12-04, G-388) -- `arm_fully_connected_s8` reproduces
-      # `infr_scalar_fc_i8` **bit for bit** on m4-an386 and m7-an500 for `fc/int8/tensor`. What is
-      # missing is a place to put it: the `fc` contract is one dot product with no shape, and the
-      # vendor call computes every output channel at once, so it needs `out_c` -- a kernel row
-      # cannot carry it (same conclusion as `conv2d`, G-387). The fp32 cell has an extra fact:
-      # `infr_backend_fc_dot_f32` compiles to a stub unless the CMSIS-NN build sets
-      # `ARM_NN_ENABLE_F32` (measured: 0 references to `arm_fully_connected_f32` in the object
-      # without the macro, 2 with it), and `with_cmsis_nn` does not set it -- so "a body exists" is
-      # a statement about source text, not about the shipped binary.
+      # `na`, and the decision has to be read precisely: it says **no kernel row can exist here**,
+      # not that the vendor library cannot do a fully-connected. CMSIS-NN's
+      # `arm_fully_connected_s8` computes every output channel in one call, so it has to be told
+      # `out_c`; the `fc` contract is one dot product over `element_count` values with no shape and
+      # no channel index (kernel.h pins that deliberately), so a row cannot carry the call -- the
+      # same structural reason `conv2d` has no vendor cell at all (G-387). The work therefore lives
+      # at the graph layer as a capability, which the plan tracks as task S2.3; leaving it `todo`
+      # here would describe unbuildable row work, which is the mirror image of the sin `na` exists to
+      # prevent (2026-12-04, G-389).
       #
-      # `vendor` 记 `todo` 而不是 `done`，而且它等的已经不是测量：算术问题已闭合（2026-12-04,
-      # G-388）——`arm_fully_connected_s8` 在 m4-an386 与 m7-an500 上**逐位**复现
-      # `infr_scalar_fc_i8`（`fc/int8/tensor`）。缺的是**放它的位置**：`fc` 契约是一次无形状的点积，
-      # 而厂商调用一次算完全部输出通道、需要 `out_c`——内核行装不下（与 `conv2d` 同一结论，G-387）。
-      # fp32 那一格还有一条新事实：除非 CMSIS-NN 的构建设了 `ARM_NN_ENABLE_F32`，否则
-      # `infr_backend_fc_dot_f32` 编译成桩（实测：不带宏时目标文件里引用 `arm_fully_connected_f32`
-      # **0** 处，带上后 2 处），而 `with_cmsis_nn` 并不设它——所以"体已存在"是关于源文本的陈述，
-      # 不是关于出厂二进制的。
-      vendor: { fp32/none: todo, int8/tensor: todo, int16/tensor: na }
+      # The arithmetic is already settled, so nothing is being swept under this `na`:
+      # `arm_fully_connected_s8` reproduces `infr_scalar_fc_i8` **bit for bit** on m4-an386 and
+      # m7-an500 (G-388). The fp32 cell carries one more measured fact: `infr_backend_fc_dot_f32`
+      # compiles to a stub unless the CMSIS-NN build sets `ARM_NN_ENABLE_F32` (0 references to
+      # `arm_fully_connected_f32` in the object without the macro, 2 with it), and `with_cmsis_nn`
+      # does not set it -- so "a body exists" is a statement about source text, not about the
+      # shipped binary. Reversal condition: if CMSIS-NN or XNNPACK ever ship a per-row dot entry
+      # point, this becomes `todo` again and the row is worth writing.
+      #
+      # 记 `na`，而这个决定要读准：它说的是**这里不可能有内核行**，不是"厂商库做不了全连接"。
+      # CMSIS-NN 的 `arm_fully_connected_s8` 一次算完全部输出通道，因此必须被告知 `out_c`；而 `fc`
+      # 契约是对 `element_count` 个值的一次点积、没有形状也没有通道下标（kernel.h 刻意钉死），所以
+      # 行装不下这次调用——与 `conv2d` 根本没有 vendor 格的**同一个结构原因**（G-387）。工作因此
+      # 落在图层的**能力**上，由计划的任务 S2.3 跟踪；在这里留 `todo` 描述的是不可建造的行工作，
+      # 那是 `na` 存在的意义的镜像面（2026-12-04, G-389）。
+      #
+      # 算术已经结清，所以没有东西被扫到这块 `na` 下面：`arm_fully_connected_s8` 在 m4-an386 与
+      # m7-an500 上**逐位**复现 `infr_scalar_fc_i8`（G-388）。fp32 那一格还有一条实测事实：除非
+      # CMSIS-NN 的构建设了 `ARM_NN_ENABLE_F32`，否则 `infr_backend_fc_dot_f32` 编译成桩（不带宏时
+      # 目标文件里引用 `arm_fully_connected_f32` **0** 处，带上后 2 处），而 `with_cmsis_nn` 并不设
+      # 它——所以"体已存在"是关于源文本的陈述，不是关于出厂二进制的。反转条件：若 CMSIS-NN 或
+      # XNNPACK 将来给出逐行点积的入口，这里改回 `todo` 并值得写行。
+      vendor: { fp32/none: na, int8/tensor: na, int16/tensor: na }
     # No body of its own: `dX = dy W` and `dW = dy^T x` are two contractions whose
     # shapes the kernel contract does not carry, so the graph layer computes them.
     # The claim rests on a trained three-layer MLP rather than on one node.
