@@ -245,6 +245,24 @@
       ],
       "runs_from": "preflight, or any machine with the house ARM toolchain and QEMU; one image per (operator, input set), run under `-d exec`, comparing block count and block-sequence hash. Measured 2026-11-30: eleven fp32 operators, seven sets each, every operator VARIES and every set is a distinct sequence; 6m for the sweep",
       "why_not_in_ci": "it needs the cross toolchain and QEMU, and its verdict is a property of an ABI rather than of the change under test -- a CI job would pay six minutes to re-learn a constant. `--strict` exists for the day a target with an FPU makes the answer expected-green"
+    },
+    {
+      "id": "pool-bits",
+      "command": "g++ -O2 -std=c++17 -I$XNN/include -I$PP/include -I$CPU/include -I$FP16/include -I$FXDIV/include .github/project/qa/measure/measure_pool_bits.cxx $XNN/lib/libXNNPACK.a $XNN/lib/libmicrokernels-prod.a $PP/lib/libpthreadpool.a $CPU/lib/libcpuinfo.a -lpthread -ldl -lm -o {dir}/pool-bits && {dir}/pool-bits 0",
+      "profiles": [
+        "x86-64"
+      ],
+      "runs_from": "any machine with the XNNPACK package in the Conan cache; measured green 2026-12-04 at 1, 8 and 128 workers (5 shapes, 4 arrangements each)",
+      "why_not_in_ci": "needs the XNNPACK package and a machine whose thread count means something; the project-gates job has neither, and a bitwise verdict taken on a shared runner would be a verdict about the runner"
+    },
+    {
+      "id": "policy-provision",
+      "command": "g++ -O2 -std=c++17 -Iinclude -I$XNN/include -I$PP/include -I$CPU/include .github/project/qa/measure/provision_policy.cxx <cleanlib objects> $XNN/lib/libXNNPACK.a $XNN/lib/libmicrokernels-prod.a $PP/lib/libpthreadpool.a $CPU/lib/libcpuinfo.a -lpthread -ldl -lm -o {dir}/provision_policy && {dir}/provision_policy {dir}/policy.bin",
+      "profiles": [
+        "x86-64"
+      ],
+      "runs_from": "a device being provisioned, with the XNNPACK package and an uninstrumented library build; measured 2026-12-04 on the 128-CPU host at pool widths 4/8/16/32/64/128",
+      "why_not_in_ci": "it TIMES things and its output is a persisted device policy -- two reasons CI must never run it. A shared runner would mint thresholds out of other people's load, and those bytes outlive the job"
     }
   ],
   "debt": [

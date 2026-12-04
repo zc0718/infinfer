@@ -1,0 +1,169 @@
+{
+  "schema": 2,
+  "entry": "infr_backend_conv2d_f32",
+  "active_set": "width-8",
+  "units": {
+    "macs": "multiply-accumulates",
+    "time": "nanoseconds"
+  },
+  "shape_family": "N x N x C -> C, 3x3, unit stride, groups 1 (plus one 1x1 and one depthwise row)",
+  "sets": [
+    {
+      "id": "width-8",
+      "role": "active",
+      "pool_width": 8,
+      "why": "the compiled-in pool width since INFR_POLICY_DEFAULT_WORKERS; the compiled gate is minted from this set, so the shipped pair (gate + width) is one arrangement rather than two",
+      "how_measured": ".github/project/qa/measure/provision_policy.cxx --repeat 5, pool of 8 workers, pool passed to reshape and run, median of 5 interleaved repetitions per arm inside each sweep; the recorded spread is the min..max of pool/no_pool across the 5 sweeps",
+      "gate_macs": 1331712,
+      "provenance": {
+        "date": "2026-12-04",
+        "host_arch": "x86_64",
+        "cpu_model": "INTEL(R) XEON(R) GOLD 6548Y+ (2 sockets x 32 cores x 2 threads = 128 online CPUs)",
+        "logical_cpus": 128,
+        "pool_width": 8,
+        "build": "Release",
+        "instrumentation": "off",
+        "why_uninstrumented": "gcov counters are shared cache lines; with threads on they measure the counters, not the convolution (G-411)",
+        "noise_band": 0.05,
+        "recorded_in": "G-422",
+        "repeat": 5
+      },
+      "points": [
+        {
+          "macs": 20736,
+          "no_pool_ns": 2642,
+          "pool_ns": 7011,
+          "ratio_min": 2.16,
+          "ratio_max": 2.8,
+          "note": "2.16..2.80x worse over 5 sweeps"
+        },
+        {
+          "macs": 186624,
+          "no_pool_ns": 8527,
+          "pool_ns": 9005,
+          "ratio_min": 1.06,
+          "ratio_max": 1.19,
+          "note": "1.06..1.19x worse over 5 sweeps; every sweep above the band"
+        },
+        {
+          "macs": 331776,
+          "no_pool_ns": 8515,
+          "pool_ns": 10155,
+          "ratio_min": 1.13,
+          "ratio_max": 1.23,
+          "note": "1.13..1.23x worse over 5 sweeps, largest firm loser"
+        },
+        {
+          "macs": 2663424,
+          "no_pool_ns": 55956,
+          "pool_ns": 17923,
+          "ratio_min": 0.31,
+          "ratio_max": 0.33,
+          "note": "0.31..0.33x better over 5 sweeps, smallest firm winner"
+        },
+        {
+          "macs": 5018112,
+          "no_pool_ns": 252580,
+          "pool_ns": 67788,
+          "ratio_min": 0.26,
+          "ratio_max": 0.27,
+          "note": "0.26..0.27x better, depthwise"
+        },
+        {
+          "macs": 17305600,
+          "no_pool_ns": 203773,
+          "pool_ns": 58518,
+          "ratio_min": 0.28,
+          "ratio_max": 0.3,
+          "note": "0.28..0.30x better, 1x1"
+        },
+        {
+          "macs": 19501056,
+          "no_pool_ns": 202794,
+          "pool_ns": 44465,
+          "ratio_min": 0.22,
+          "ratio_max": 0.23,
+          "note": "0.22..0.23x better"
+        },
+        {
+          "macs": 40144896,
+          "no_pool_ns": 421829,
+          "pool_ns": 73780,
+          "ratio_min": 0.17,
+          "ratio_max": 0.18,
+          "note": "0.17..0.18x better"
+        }
+      ],
+      "repeat": 5
+    },
+    {
+      "id": "width-128",
+      "role": "historical",
+      "pool_width": 128,
+      "why": "what pthreadpool_create(0) asked for on this host until INFR_POLICY_DEFAULT_WORKERS existed; kept because S3.6's gate came from this set and because it is the evidence that a pool wider than the work can feed is a loss, not a wide pool",
+      "how_measured": "the S3.6 sweep (G-413), pool of 128 workers, median of repeated runs per arm; a single sweep, so min == max and no point can be called unstable",
+      "gate_macs": 8000000,
+      "gate_is_not_the_rule": "8M was chosen as a point inside the bracket before the halve-the-winner rule existed; it is recorded here as history, not as a rule the generator enforces",
+      "provenance": {
+        "date": "2026-12-04",
+        "host_arch": "x86_64",
+        "logical_cpus": 128,
+        "pool_width": 128,
+        "build": "Release",
+        "instrumentation": "off",
+        "recorded_in": "G-413"
+      },
+      "points": [
+        {
+          "macs": 147456,
+          "no_pool_ns": 7548,
+          "pool_ns": 76405,
+          "note": "smallest measured",
+          "ratio_min": 10.1225,
+          "ratio_max": 10.1225
+        },
+        {
+          "macs": 2359296,
+          "no_pool_ns": 38873,
+          "pool_ns": 96915,
+          "note": "largest measured loser",
+          "ratio_min": 2.4931,
+          "ratio_max": 2.4931
+        },
+        {
+          "macs": 37748736,
+          "no_pool_ns": 439374,
+          "pool_ns": 271261,
+          "note": "smallest measured winner",
+          "ratio_min": 0.6174,
+          "ratio_max": 0.6174
+        },
+        {
+          "macs": 115605504,
+          "no_pool_ns": 1261999,
+          "pool_ns": 918433,
+          "note": "",
+          "ratio_min": 0.7278,
+          "ratio_max": 0.7278
+        },
+        {
+          "macs": 462422016,
+          "no_pool_ns": 4941311,
+          "pool_ns": 1001633,
+          "note": "",
+          "ratio_min": 0.2027,
+          "ratio_max": 0.2027
+        },
+        {
+          "macs": 471859200,
+          "no_pool_ns": 1729247,
+          "pool_ns": 1027274,
+          "note": "224 stem, 7x7 stride 2",
+          "ratio_min": 0.5941,
+          "ratio_max": 0.5941
+        }
+      ],
+      "repeat": 1
+    }
+  ]
+}
