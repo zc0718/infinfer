@@ -102,18 +102,25 @@ kernels:
       arm_neon: { fp32/none: done, int8/tensor: done, int16/tensor: done }
       arm_m: { fp32/none: na, int8/tensor: done, int16/tensor: done }
       rvv: { fp32/none: done, int8/tensor: done, int16/tensor: done }
-      # `vendor` is `todo`, not `done`, even though a body exists: `infr_backend_fc_dot_f32`
-      # (src/backend/cmsis_nn.c) is the **capability** API and has no kernel row, and a row
-      # without a measured tolerance is a claim the census cannot test -- CMSIS-NN's
-      # `arm_fully_connected_f32` reduces in its own order, so "bitwise" is not the rule that
-      # applies here and the number has to be measured on an ARM leg first. Registering the row
-      # before that would also be R3 drift: a row nobody claims.
+      # `vendor` is `todo`, not `done`, and it is no longer waiting on a measurement: the arithmetic
+      # question is closed (2026-12-04, G-388) -- `arm_fully_connected_s8` reproduces
+      # `infr_scalar_fc_i8` **bit for bit** on m4-an386 and m7-an500 for `fc/int8/tensor`. What is
+      # missing is a place to put it: the `fc` contract is one dot product with no shape, and the
+      # vendor call computes every output channel at once, so it needs `out_c` -- a kernel row
+      # cannot carry it (same conclusion as `conv2d`, G-387). The fp32 cell has an extra fact:
+      # `infr_backend_fc_dot_f32` compiles to a stub unless the CMSIS-NN build sets
+      # `ARM_NN_ENABLE_F32` (measured: 0 references to `arm_fully_connected_f32` in the object
+      # without the macro, 2 with it), and `with_cmsis_nn` does not set it -- so "a body exists" is
+      # a statement about source text, not about the shipped binary.
       #
-      # `vendor` 记 `todo` 而不是 `done`，尽管体已经存在：`infr_backend_fc_dot_f32`
-      # （src/backend/cmsis_nn.c）是**能力**接口、没有内核行；而一条没有量过容差的行，会是
-      # census 无法检验的主张——CMSIS-NN 的 `arm_fully_connected_f32` 按它自己的顺序累加，
-      # 所以这里适用的规则不是"逐位"，那个数必须先在某条 ARM 腿上量出来。反过来说，先登行也
-      # 违反 R3（没人主张的行同样是 drift）。触发条件：能跑 parity 的 ARM 构建，S2 带来。
+      # `vendor` 记 `todo` 而不是 `done`，而且它等的已经不是测量：算术问题已闭合（2026-12-04,
+      # G-388）——`arm_fully_connected_s8` 在 m4-an386 与 m7-an500 上**逐位**复现
+      # `infr_scalar_fc_i8`（`fc/int8/tensor`）。缺的是**放它的位置**：`fc` 契约是一次无形状的点积，
+      # 而厂商调用一次算完全部输出通道、需要 `out_c`——内核行装不下（与 `conv2d` 同一结论，G-387）。
+      # fp32 那一格还有一条新事实：除非 CMSIS-NN 的构建设了 `ARM_NN_ENABLE_F32`，否则
+      # `infr_backend_fc_dot_f32` 编译成桩（实测：不带宏时目标文件里引用 `arm_fully_connected_f32`
+      # **0** 处，带上后 2 处），而 `with_cmsis_nn` 并不设它——所以"体已存在"是关于源文本的陈述，
+      # 不是关于出厂二进制的。
       vendor: { fp32/none: todo, int8/tensor: todo, int16/tensor: na }
     # No body of its own: `dX = dy W` and `dW = dy^T x` are two contractions whose
     # shapes the kernel contract does not carry, so the graph layer computes them.
