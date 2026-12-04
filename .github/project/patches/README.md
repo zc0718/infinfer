@@ -1,7 +1,9 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=d3236ccb…`, which answers **five**
-> rounds of upstream review. Round 5 (`d3236ccb…`) **rewrites** the round-4 `CMakeLists.txt` hunk
+> **Revision.** This document describes the patch as of `md5=0e5a6e56…`, which answers **five**
+> rounds of upstream review. Round 5 (`0e5a6e56…`, one addendum past `d3236ccb…` -- that earlier
+> revision derived the component edges and absorbed the two workflow hunks; this one adds §3.1(e),
+> `libm`) **rewrites** the round-4 `CMakeLists.txt` hunk
 > instead of adding a fork: same failure, different remedy. The interface target used to write the
 > two archives out by hand -- `_c` then `_cpp` -- which is a second copy of a fact
 > `metadata.json:component_requires` already states and `conanfile.py:package_info()` already
@@ -125,6 +127,21 @@ patch，条目数没有增长。
 - **不改会怎样**：打开厂商开关后拿回旧二进制，适配器静默地继续回答"未实现"，没有任何错误。
 - **证据（实测）**：同一份 graph 里，厂商 id 随 `f32` 变化（`0f99…` → `8436…`），我们的 id
   **不变**（`c458…`）；加上这行之后变成 `edb8…` / `39b1…`，随配置分裂。
+
+#### (e) `package_info()` 里声明 `libm`（第 5 轮附记）
+
+- **改了什么**：非 Windows 上给 `_c` 组件加 `system_libs = ["m"]`。
+- **为什么**：`src/kernel/scalar/{exp,tanh}.c` 调 `expf`/`tanhf`，它在 Unix 上是独立的库、在
+  Windows 的 CRT 里。配方不声明它，包就**不能被只要求 `infinfer::infinfer` 的工程链接**。
+- **为什么以前没发现**：`test_package` 掩盖了它——GTest 的 imported target 顺手带了 `-lm`。
+  换句话说：**库自己的测试包不是消费者**，它恰好比消费者多带了一个库。
+- **证据（实测）**：一个独立 Conan 消费者工程（只 `find_package(infinfer)` + 链
+  `infinfer::infinfer`）报 `undefined reference to \`expf\`` 与 `\`tanhf\``；把 `m` 写进消费者
+  自己的 `target_link_libraries` **单独一次调用**时，`-lm` 被排到归档**之前**，链接**仍然失败**
+  （单趟链接器只在扫描到需要它的归档之后才解析）；改为由包声明之后，消费者链接行为
+  `libinfinfer_cpp.a → libinfinfer_c.a → -lm`，构建并运行通过（输出 `backend=0 graph_forward(NULL)=1`）。
+- **边界**：纯 C 消费者必须用 C++ 驱动链接（`__gxx_personality_v0`）——这是 C++ 库的常规，
+  不由 `cpp_info` 代劳；探针因此写成 `.cpp`。
 
 ### 3.2 `test_package/conanfile.py`（3 处 hunk，4 条说明）
 

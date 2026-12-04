@@ -311,6 +311,22 @@
  
  
      def build(self):
+@@ -577,6 +747,15 @@
+         self.cpp_info.components[f"{self.name}_cpp"].requires = [[_t := _.split('@')[1],
+                                                                   conan_targets[_t] if _t in conan_targets
+                                                                   else _t][-1] for _ in _cpp]
++        # `src/kernel/scalar/{exp,tanh}.c` call `expf`/`tanhf`, which live in libm on every Unix
++        # this library builds on and in the CRT on Windows. The recipe has to say so, because
++        # `test_package` masks the omission: GTest's imported target happens to bring `-lm`, so
++        # the gap only shows up in a project that asks for nothing but `infinfer::infinfer`
++        # (measured: a standalone consumer failed with `undefined reference to expf`/`tanhf`;
++        # adding `m` in its own `target_link_libraries` call put `-lm` *before* the archives and
++        # still failed, because the linker resolves forward references in one pass).
++        if self.settings.os != "Windows":
++            self.cpp_info.components[f"{self.name}_c"].system_libs = ["m"]
+         # A component may need another component: the edge belongs to the project, not to the recipe.
+         for _from, _to in self._component_requires().items():
+             self.cpp_info.components[_from].requires += _to
 --- a/.github/misc/metadata.schema.json
 +++ b/.github/misc/metadata.schema.json
 @@ -7,6 +7,35 @@
