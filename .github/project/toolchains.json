@@ -8,6 +8,10 @@
     "T1 只扫**代码面**（.py/.sh/.json/.yml/.c/.h/.cpp）：规矩是「我们的脚本不许调用第三方编译器」，而文档/笔记**可以**提这些名字——本文件和 gaps.md 就在讨论禁令本身。",
     "T4 每块板型必须指名一个已申报的 house 包，且它的 triplet 必须是该包真正提供的目标；板型本身就是一个声称（m33 那次为一个错的 profile 花了一天），所以它必须与工具链表一致，而不是自己发明一个编译器。",
     "T5 CI 跑不动的重活仍然是**一等公民**：命令、所需 profile、在哪跑、为什么不在 CI 跑。只活在某个人的 shell 历史里的重活，和没人跑的门禁是同一种病。",
+    "T8 我方表面上每一个 `<triplet>-gcc` 都必须是某个 house 包提供的。T1 是名字黑名单，黑名单盖不住家族：2026-12-04 实测三个不同拼法的 RISC-V 编译器、以及从外来安装里解析出的 house 名字，全都通过了 T1。",
+    "T9 `tool_sources` 必须与 `house` 一致：每条 toolchain 条目指名一个 house 包，它列的每个二进制都必须是那个包提供的。这张表曾经没有任何读者，并且已经漂过一次（P0.6 记的就是它把二进制名写错）。",
+    "T10 版本是数据：每个 house 包声明 `version_probe`，每块板型重复同一个值，我方表面上不许把 house 包写成别的版本（`rv-toolchain/14.3.rel1` 的编译器报 14.2.0，探针就写 14.2；兼容 train 是计划决定，不是随手敲的字符串）。",
+    "T11 声明的探针必须对**环境 override** 也生效。2026-12-04 实测：`ARM_EABI_BIN` 指向任何二进制都被直接接受、根本不探，于是声明探针 99.9 被一个报 11.3.1 的编译器接受——版本钉离变成假话只差一个环境变量。静态扫描看不见环境变量，所以这条规则**运行**解析器，且两个方向都断言：错版本必须拒、对版本必须收。",
     "T7 准入按**开源生态位**判定，不按厂商名气：能构建本工程的编译器必须写在 open_scope 里，并且带 licence 与 obtained_by（怎么装到手上）；「闭源 + 商业许可」的工具写在 rejected 里，带 licence 与 cost（采用它要付出什么）。把「我们不支持 X」从情绪变成一条**要删就得先看见**的决定。",
     "T7 的理由是一次测量：本项目定位是 no vendor lock-in，而在此之前树里既没有支持 Keil/IAR/armclang，也没有**拒绝**它们——「GCC-only 是事实但不是规则」，于是下一个人加一份 MDK 工程不会撞到任何东西。判据取开源生态位：Zephyr / ncnn / CMSIS-NN 这些参考实现提供的工具链入口全是 GNU triplet 与 CMake toolchain 文件（见 workspace/referential_repos/ncnn/toolchains/），而 CMSIS-NN 自己的 README 写明 IAR 「is not tested and may have compilation or performance issues」。"
   ],
@@ -18,6 +22,7 @@
         "aarch64-none-linux-gnu",
         "arm-none-linux-gnueabihf"
       ],
+      "version_probe": "11.3",
       "resolved_by": "declared version probe against the Conan cache (.github/project/qa/kat/run_kat.py: find_tool)",
       "why": "the four Cortex-M boards, the two ARM Linux userspace boards and every ARM variant are built by it"
     },
@@ -25,10 +30,21 @@
       "targets": [
         "riscv-none-elf"
       ],
-      "resolved_by": "same probe mechanism; xpack reports GCC 14.2.0",
-      "why": "PLAN 3.3 pins the RV mainline to 14.3.rel1 (ratified RVV 1.0 headers need GCC >= 13)"
+      "version_probe": "14.2",
+      "resolved_by": "same probe mechanism; xpack reports GCC 14.2.0 -- the label says 14.3.rel1 and the compiler says 14.2.0, and PLAN 3.3 says to trust the measurement, so the probe is 14.2",
+      "why": "PLAN 3.3 pins the RV mainline to 14.3.rel1 (ratified RVV 1.0 headers need GCC >= 13); 12.3.rel1 is a compat spot-check only and 11.3 is not used, so neither may appear as a house package -- T10 refuses a house name with any other version"
     }
   },
+  "fixture_binaries": [
+    {
+      "binary": "no-such-gcc",
+      "why": "isa_gate.py's negative fixture: the gate proves it refuses a compiler that does not exist, so the name has to be one nobody installs"
+    },
+    {
+      "binary": "unknown-elf-gcc",
+      "why": "the second half of a banned name that sources.py assembles from fragments (\"riscv64-\" + it), which is this repository's own way of writing a forbidden literal inside its discussion of the ban"
+    }
+  ],
   "third_party": [
     "aarch64-linux-gnu-gcc",
     "arm-linux-gnueabihf-gcc",

@@ -123,6 +123,36 @@ def count_packed(path, compiler, flags, workdir, objdump="objdump", pattern=PACK
     return len(pattern.findall(dis.stdout)), None
 
 
+def house_probe(binary):
+    """The version probe `toolchains.json` declares for a house binary, or None.
+
+    The tier evidence is a statement about a train, so the compiler that produced it has to be
+    the one the table names. Before this, the resolver accepted whatever `shutil.which` found
+    first and whatever sat first in the Conan cache -- and the cache holds two `riscv-none-elf`
+    trains (14.2.0 and 12.3.0), so which one answered was decided by directory sort order.
+
+    档位证据是对某个 train 的陈述，所以产出它的编译器必须是表里点名的那个。在此之前，解析器
+    接受 `shutil.which` 先找到的东西、以及 Conan 缓存里排序最靠前的东西——而缓存里有两套
+    `riscv-none-elf` train（14.2.0 与 12.3.0），于是谁被选中由目录名排序决定。
+    """
+    try:
+        data = json.loads((pathlib.Path(__file__).resolve().parent / "toolchains.json")
+                          .read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    for entry in (data.get("house") or {}).values():
+        for target in entry.get("targets", []):
+            if binary == f"{target}-gcc":
+                probe = entry.get("version_probe")
+                return probe if isinstance(probe, str) and probe.strip() else None
+    return None
+
+
+def reports_train(compiler, probe):
+    first = (_run([compiler, "--version"]).stdout.splitlines() or [""])[0]
+    return probe in first
+
+
 def resolve_tool(spec):
     """Find a compiler named by the data file.
 
@@ -138,12 +168,26 @@ def resolve_tool(spec):
         return (found, "objdump", "PATH") if found else (None, None, "PATH (cc not found)")
     binary = spec.split("house:", 1)[1] if spec.startswith("house:") else spec
     env_key = "INFR_ISA_" + re.sub(r"[^A-Z0-9]+", "_", binary.upper()) + "_CC"
+    probe = house_probe(binary)
     if os.environ.get(env_key):
         cc = os.environ[env_key]
+        if probe and not reports_train(cc, probe):
+            # An override is a deliberate act, so a wrong train is an error rather than a skip:
+            # the gate would otherwise measure a body with the compiler the table does not name
+            # and record it as that tier's evidence.
+            #
+            # override 是故意的动作，所以错的 train 是错误而不是跳过：否则门禁会用表里没点名的
+            # 编译器量一个体，并把它记成那一档的证据。
+            raise SystemExit(
+                f"[isa] ${env_key}={cc} does not report {probe!r}; the house package's probe is "
+                f"{probe!r} (toolchains.json), and a different train is not the toolchain this "
+                f"evidence names")
         return cc, cc.replace("-gcc", "-objdump"), f"${env_key}"
     on_path = shutil.which(binary)
-    if on_path:
+    if on_path and not (probe and not reports_train(on_path, probe)):
         return on_path, on_path.replace("-gcc", "-objdump"), "PATH"
+    if on_path:
+        print(f"[isa] ignoring {on_path}: it does not report {probe!r} (toolchains.json)")
     # The register is the declared answer; the cache glob below is the fallback for a toolchain
     # a host has but this file has not been told about yet. Asking the register first is what
     # turns "it worked on my machine" into "package-sources.json says where it comes from".
@@ -158,6 +202,8 @@ def resolve_tool(spec):
     cache = pathlib.Path.home() / ".conan2/p"
     for pattern in (f"b/*/p/bin/{binary}", f"*/p/bin/{binary}"):
         for hit in sorted(cache.glob(pattern)):
+            if probe and not reports_train(hit, probe):
+                continue
             return str(hit), str(hit).replace("-gcc", "-objdump"), "~/.conan2 cache (undeclared)"
     return None, None, f"PATH, ${{{env_key}}}, package-sources.json, ~/.conan2 cache"
 

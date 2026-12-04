@@ -25,6 +25,23 @@ it is a gate and not a paragraph.
      command, the profiles it needs, where it runs, and why not in CI. A heavy
      check that only exists in someone's shell history is the same disease as a
      gate nobody runs.
+  T7 admission is decided by open-ecosystem position: every package that may
+     build us states licence and how it is obtained, every rejection states what
+     adopting it would cost, and each rejection names the literals T1 enforces.
+  T8 every `<triplet>-gcc` we name is one a house package provides. T1 is a
+     deny-list and a deny-list cannot cover a family: three differently named
+     RISC-V compilers and the house name from a foreign install all passed it
+     (measured 2026-12-04).
+  T9 `tool_sources` agrees with `house`: every toolchain entry names a house
+     package and every binary it lists is one that package provides. The table
+     used to be read by nothing, and it had already drifted once (P0.6).
+  T10 the version is data: each house package declares `version_probe`, each
+     board repeats it exactly, and no file on our surface names a house package
+     at a different version.
+  T11 the declared probe runs for an environment **override** too. Measured
+     2026-12-04: `ARM_EABI_BIN` pointed at any binary was accepted without a
+     probe, so the version pin was one env var away from being fiction. Static
+     scans cannot see environment variables, so this rule runs the resolver.
 
 `--selftest` proves each rule fails on its own fixture.
 
@@ -45,9 +62,12 @@ G-46 的由来是同一棵树被两套编译器构建：KAT 矩阵全部从 Cona
 `--selftest` 用各自的 fixture 证明每条规则都会红。
 """
 import argparse
+import importlib.util
 import json
+import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -259,6 +279,231 @@ def rule_build_shape(root):
     return problems
 
 
+#: Any `<triplet>-gcc` (with an optional `-<version>` suffix) on the surface we own. T8's point
+#: is that this is a *family*: the three names that slipped past a deny-list on 2026-12-04 all
+#: match it and none of them were listed anywhere.
+BINARY_RE = re.compile(r"\b([a-z0-9][a-z0-9_]*(?:-[a-z0-9_.]+){1,4}-gcc(?:-[0-9][0-9.]*)?)\b")
+
+
+def house_binaries(manifest):
+    """The binaries the declared house packages provide: `<target>-gcc` for every target."""
+    return {f"{target}-gcc"
+            for entry in (manifest.get("house") or {}).values()
+            for target in entry.get("targets", [])}
+
+
+def rule_binary_names(root, manifest):
+    """T8: every cross compiler we name must be one a house package provides.
+
+    T1 is a deny-list of names, and a deny-list cannot cover a family. Measured 2026-12-04 against
+    the manifest as it stood: `riscv-none-embed-gcc`, `riscv32-unknown-elf-gcc` and
+    `riscv64-elf-gcc` all passed T1, and so did the **house name resolved from a foreign
+    install** -- because a name is not a toolchain. The allow-list closes the family without
+    enumerating its members, and it is derived from `house[*].targets` rather than written down
+    a second time.
+
+    T1 是名字黑名单，而黑名单盖不住一个**家族**。2026-12-04 对着当时的 manifest 实测：
+    `riscv-none-embed-gcc`、`riscv32-unknown-elf-gcc`、`riscv64-elf-gcc` 全部通过 T1，
+    **house 名字从外来的安装里解析出来**也通过——因为名字不是工具链。白名单不用枚举成员就能
+    封住整个家族，而且它从 `house[*].targets` 派生，不是第二份手写清单。
+    """
+    allowed = house_binaries(manifest)
+    fixtures = {entry.get("binary") for entry in manifest.get("fixture_binaries", [])
+                if isinstance(entry, dict)}
+    problems = []
+    for path in iter_surface_files(root, manifest):
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError as exc:
+            problems.append(f"T8 {path}: cannot read ({exc})")
+            continue
+        for token in sorted(set(BINARY_RE.findall(text))):
+            if token in allowed or token in fixtures:
+                continue
+            problems.append(
+                f"T8 {path}: names the cross compiler '{token}', which no house package "
+                f"provides (house: {', '.join(sorted(allowed))}); resolve it from a house "
+                f"package or declare it in fixture_binaries with a reason")
+    return problems
+
+
+def rule_tool_sources(root, manifest):
+    """T9: `tool_sources` must agree with `house`, because nothing used to read it.
+
+    P0.6 recorded the defect this rule exists for: `tool_sources[rv-toolchain].provides` said the
+    binary was one name while the package actually ships another, and no rule noticed -- the
+    declaration was documentation, and documentation with nothing reading it drifts. Every
+    toolchain entry must name a house package, and every binary it lists must be one that package
+    provides; a house package with no entry is an orphan nobody can obtain.
+
+    P0.6 记下过这条规则要防的缺陷：`tool_sources[rv-toolchain].provides` 写的二进制名与实际包
+    提供的不一致，而没有任何规则发现——那份声明是文档，没有读者的文档会漂。每条 toolchain 条目
+    必须指名一个 house 包，它列的每个二进制都必须是那个包提供的；没有条目的 house 包是
+    谁也不知道怎么获取的孤儿。
+    """
+    house = manifest.get("house") or {}
+    by_name = {package.split("/")[0]: package for package in house}
+    problems = []
+    named = set()
+    for index, entry in enumerate(manifest.get("tool_sources") or []):
+        if not isinstance(entry, dict):
+            problems.append(f"T9 tool_sources[{index}]: expected an object")
+            continue
+        for field in ("name", "kind", "obtain", "used_by", "if_absent"):
+            value = entry.get(field)
+            # `used_by` is a list in this file and a sentence would do as well: what the rule
+            # requires is that the answer exists, not what shape it is written in.
+            # `used_by` 在本文件里是列表，写成一句话也行：规则要求的是“这个答案存在”，不是它的形状。
+            filled = (bool(value) if isinstance(value, list)
+                      else isinstance(value, str) and bool(value.strip()))
+            if not filled:
+                problems.append(f"T9 tool_sources[{index}] ({entry.get('name', '?')}): "
+                                f"missing or empty '{field}'")
+        name = entry.get("name")
+        if entry.get("kind") != "toolchain":
+            continue
+        named.add(name)
+        if name not in by_name:
+            problems.append(f"T9 tool_sources[{index}]: '{name}' is not a house package")
+            continue
+        targets = set(house[by_name[name]].get("targets", []))
+        for binary in entry.get("provides") or []:
+            triplet = binary[:-len("-gcc")] if binary.endswith("-gcc") else binary
+            if triplet not in targets:
+                problems.append(
+                    f"T9 tool_sources[{index}] ({name}): claims to provide '{binary}', but "
+                    f"{by_name[name]} provides {sorted(t + '-gcc' for t in targets)}")
+    for package in house:
+        if package.split("/")[0] not in named:
+            problems.append(f"T9 house[{package}]: no tool_sources entry says how it is obtained")
+    return problems
+
+
+def rule_versions(root, manifest):
+    """T10: the version is data, and no other version may be named.
+
+    The version lived only in a label and in prose. `rv-toolchain/14.3.rel1` ships a compiler that
+    reports 14.2.0, and that disagreement was recorded in `resolved_by` -- where nothing read it.
+    Two things have to hold: every house package declares the probe that identifies it, every board
+    repeats that exact probe, and no file on the surface we own may name a house package at a
+    *different* version (the compat train is a plan decision, not a string somebody types).
+
+    版本只活在标签和散文里。`rv-toolchain/14.3.rel1` 发的编译器报 14.2.0，而这处不一致只记在
+    `resolved_by` 里——没人读它。三件事必须成立：每个 house 包声明识别自己的探针；每块板型重复
+    那个确切的值；我方表面上不许有任何文件把 house 包写成**别的版本**（兼容 train 是计划决定，
+    不是谁随手敲的字符串）。
+    """
+    problems = []
+    house = manifest.get("house") or {}
+    for package, entry in house.items():
+        probe = str(entry.get("version_probe") or "").strip()
+        if not probe:
+            problems.append(f"T10 house[{package}]: no version_probe -- a package whose version "
+                            f"lives only in its label is how a 14.3.rel1 label reported 14.2.0 "
+                            f"with nothing red")
+    boards_dir = Path(root) / (manifest.get("boards_dir") or "")
+    if manifest.get("boards_dir") and boards_dir.is_dir():
+        for path in sorted(boards_dir.glob("*.json")):
+            try:
+                board = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue  # T4 reports unreadable boards
+            toolchain = board.get("toolchain") or {}
+            package = toolchain.get("package")
+            if package not in house:
+                continue  # T4 reports it
+            want = house[package].get("version_probe")
+            got = toolchain.get("version_probe")
+            if got != want:
+                problems.append(
+                    f"T10 {path.name}: toolchain.version_probe is {got!r} but house[{package}] "
+                    f"declares {want!r}; the board would accept a compiler the package does not name")
+    versions = {package.split("/")[0]: package.split("/", 1)[1] for package in house}
+    for path in iter_surface_files(root, manifest):
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for name, declared in versions.items():
+            for other in sorted(set(re.findall(re.escape(name) + r"/([0-9][0-9A-Za-z.\-]*)", text))):
+                if other != declared:
+                    problems.append(
+                        f"T10 {path}: names {name}/{other}, but the declared house package is "
+                        f"{name}/{declared}; a different train is a plan change, not a literal")
+    return problems
+
+
+def rule_resolver_probes(root):
+    """T11: the declared probe must run for an override, not only for a cache hit.
+
+    Measured 2026-12-04: with the env override set, `find_tool` returned the binary without
+    probing it, so a declared probe of "99.9" was accepted from a compiler that reports 11.3.1.
+    The whole point of the probe is that "this number came from the pinned train" cannot be
+    falsified by an environment variable -- and a static text scan can never see an env var, so
+    the rule has to *run* the resolver.
+
+    The fixture has both directions on purpose: a compiler that reports the wrong version must be
+    refused **and** one that reports the right version must be accepted. A rule that only asserts
+    the refusal would pass on a resolver that refuses everything.
+
+    2026-12-04 实测：设上环境 override 后 `find_tool` 直接返回二进制、根本不探，于是声明探针
+    "99.9" 被一个报 11.3.1 的编译器接受了。“这个数来自钉住的 train”不能被一个环境变量推翻——
+    而静态文本扫描永远看不见环境变量，所以这条规则必须**运行**解析器。夹具两个方向都有：报错
+    版本必须被拒，**且**报对版本必须被接受——只断言拒绝的规则，会在一个“什么都拒”的解析器上
+    通过。
+    """
+    module_path = Path(root) / ".github/project/qa/kat/run_kat.py"
+    if not module_path.is_file():
+        return []  # a fixture that does not carry the resolver has nothing to check
+    if os.name != "posix":
+        print("[toolchain_gate] T11 SKIP: the fixture compilers are shell scripts (POSIX only)")
+        return []
+    spec = importlib.util.spec_from_file_location("toolchain_gate_resolver", module_path)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:  # noqa: BLE001 -- an unloadable resolver is a problem, not a skip
+        return [f"T11 {module_path}: cannot import the resolver ({exc})"]
+    if not hasattr(module, "find_tool"):
+        return [f"T11 {module_path}: has no find_tool to check"]
+
+    def fake_compiler(directory, reported):
+        directory.mkdir(parents=True, exist_ok=True)
+        binary = directory / "arm-none-eabi-gcc"
+        binary.write_text(f"#!/bin/sh\necho 'arm-none-eabi-gcc (fixture) {reported}'\n",
+                          encoding="utf-8")
+        binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
+        return directory
+
+    problems = []
+    env_name = "INFR_TOOLCHAIN_GATE_PROBE"
+    previous = os.environ.get(env_name)
+    with tempfile.TemporaryDirectory(prefix="toolchain-probe-") as tmp:
+        wrong = fake_compiler(Path(tmp) / "wrong", "9.9.9")
+        right = fake_compiler(Path(tmp) / "right", "11.3.1")
+        try:
+            os.environ[env_name] = str(wrong)
+            try:
+                module.find_tool(env_name, "arm-*", "arm-none-eabi-gcc", "11.3")
+                problems.append(
+                    "T11 the resolver accepted an override that reports 9.9.9 for a declared "
+                    "probe of 11.3: the version pin can be bypassed with an environment variable")
+            except SystemExit:
+                pass
+            os.environ[env_name] = str(right)
+            try:
+                module.find_tool(env_name, "arm-*", "arm-none-eabi-gcc", "11.3")
+            except SystemExit as exc:
+                problems.append(
+                    f"T11 the resolver refused an override that reports the declared version: {exc}")
+        finally:
+            if previous is None:
+                os.environ.pop(env_name, None)
+            else:
+                os.environ[env_name] = previous
+    return problems
+
+
 def rule_engineering_scope(root, manifest):
     """T7: admission is decided by open-ecosystem position, and the decision is data.
 
@@ -337,7 +582,11 @@ def check(root):
             + rule_boards_agree(root, manifest)
             + rule_heavy_checks(root, manifest)
             + rule_build_shape(root)
-            + rule_engineering_scope(root, manifest))
+            + rule_engineering_scope(root, manifest)
+            + rule_binary_names(root, manifest)
+            + rule_tool_sources(root, manifest)
+            + rule_versions(root, manifest)
+            + rule_resolver_probes(root))
 
 
 def _fixture(root, manifest, surface_file, surface_text, debt_file=None,
@@ -360,11 +609,18 @@ def _fixture(root, manifest, surface_file, surface_text, debt_file=None,
 
 def selftest():
     good_board = ('{"toolchain": {"package": "arm-toolchain/11.3.rel1", '
-                  '"triplet": "arm-none-eabi"}}')
+                  '"triplet": "arm-none-eabi", "version_probe": "11.3"}}')
     base_manifest = {
-        "house": {"arm-toolchain/11.3.rel1": {"targets": ["arm-none-eabi"]}},
+        "house": {"arm-toolchain/11.3.rel1": {"targets": ["arm-none-eabi"],
+                                              "version_probe": "11.3"}},
         # Built from fragments so this file never contains the literal it bans.
         "third_party": ["aarch64-linux-" + "gnu-gcc", "closed-cc"],
+        "fixture_binaries": [{"binary": "no-such-gcc", "why": "a fixture"}],
+        "tool_sources": [{
+            "name": "arm-toolchain", "kind": "toolchain", "obtain": "conan cache",
+            "provides": ["arm-none-eabi-gcc"], "used_by": ["the fixtures"],
+            "if_absent": "the checks skip with this reason",
+        }],
         "owned_surface": ["workspace"],
         "skip_dirs": [],
         "text_suffixes": [".py"],
@@ -457,6 +713,49 @@ def selftest():
             "profiles": ["armv8"], "runs_from": "",
             "why_not_in_ci": "no conan in CI",
         }]}))
+    # --- T8-T11: the family holes measured on 2026-12-04 -------------------------------
+    cases.append(case(
+        "T8 a differently named RISC-V compiler is red", "T8 ",
+        surface='CC = "riscv-none-embed-gcc"\n'))
+    cases.append(case(
+        "T8 a house binary is allowed", None,
+        surface='CC = "arm-none-eabi-gcc"\n'))
+    cases.append(case(
+        "T8 a declared fixture binary is allowed", None,
+        surface='CC = "no-such-gcc"\n'))
+    cases.append(case(
+        "T9 tool_sources claiming a binary the package does not provide is red", "T9 ",
+        manifest={**base_manifest, "tool_sources": [{
+            "name": "arm-toolchain", "kind": "toolchain", "obtain": "conan cache",
+            "provides": ["riscv-none-elf-gcc"], "used_by": ["x"], "if_absent": "y",
+        }]}))
+    cases.append(case(
+        "T9 a house package nobody can obtain is red", "T9 ",
+        manifest={**base_manifest, "tool_sources": []}))
+    cases.append(case(
+        "T10 a house package with no version probe is red", "T10 ",
+        manifest={**base_manifest, "house": {"arm-toolchain/11.3.rel1": {
+            "targets": ["arm-none-eabi"]}}}))
+    cases.append(case(
+        "T10 a board that does not repeat the package's probe is red", "T10 ",
+        board='{"toolchain": {"package": "arm-toolchain/11.3.rel1", '
+              '"triplet": "arm-none-eabi", "version_probe": "12.3"}}'))
+    cases.append(case(
+        "T10 naming a house package at another version is red", "T10 ",
+        surface='PKG = "arm-toolchain/12.3.rel1"\n'))
+    cases.append(case(
+        "T11 a resolver that trusts an override without probing is red", "T11 ",
+        extra={"metadata.json": "{}",
+               ".github/project/qa/kat/run_kat.py":
+                   "import os\n"
+                   "import pathlib\n\n\n"
+                   "def find_tool(env_name, pattern, binary, probe):\n"
+                   "    override = os.environ.get(env_name)\n"
+                   "    if override:\n"
+                   "        candidate = pathlib.Path(override) / binary\n"
+                   "        if candidate.is_file():\n"
+                   "            return candidate\n"
+                   "    raise SystemExit('no toolchain')\n"}))
 
     failures = 0
     for name, expected, manifest, surface, debt, board, extra in cases:

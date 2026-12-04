@@ -399,9 +399,26 @@ def find_tool(env_name, pattern, binary, probe):
     override = os.environ.get(env_name)
     if override:
         candidate = pathlib.Path(override) / binary
-        if candidate.is_file():
+        if not candidate.is_file():
+            raise SystemExit(f"run_kat: {env_name}={override} has no {binary}")
+        # The override names a **location**, not a licence to skip the probe. It used to return
+        # here unchecked, and the hole was measured (2026-12-04): with `ARM_EABI_BIN` set, a
+        # declared probe of "99.9" was accepted while the compiler reported 11.3.1 -- so "this
+        # evidence came from the pinned train" was one environment variable away from being
+        # false. A compiler with the right name from the wrong train is not the toolchain the
+        # evidence names.
+        #
+        # override 给的是**位置**，不是跳过探针的许可。这里原本直接返回、不验版本，而漏洞是实测
+        # 出来的（2026-12-04）：设上 `ARM_EABI_BIN` 后，声明探针 "99.9" 竟然被接受，而编译器报的
+        # 是 11.3.1——于是“这份证据来自钉住的 train”离变成假话只差一个环境变量。名字正确但 train
+        # 错误的编译器，不是证据点名的那个工具链。
+        first = (subprocess.run([str(candidate), "--version"], capture_output=True, text=True,
+                                check=False).stdout.splitlines() or [""])[0].strip()
+        if probe in first:
             return candidate
-        raise SystemExit(f"run_kat: {env_name}={override} has no {binary}")
+        raise SystemExit(
+            f"run_kat: {env_name}={override} provides {binary}, but it reports {first!r} and "
+            f"this board declares {probe!r}; refusing to measure with a different train")
     hits = sorted(glob.glob(str(pathlib.Path.home() / ".conan2/p/b" / pattern / "p/bin" / binary)))
     if not hits:
         raise SystemExit(
