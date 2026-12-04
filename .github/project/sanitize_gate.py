@@ -49,7 +49,7 @@ DRIVER = Path(__file__).resolve().with_name("sanitize") / "smoke.c"
 # own demo units (`src/cpptest.cpp`, `src/etl.cpp`) pull Eigen and ETL from the conan
 # cache, which a CI runner does not have, and neither carries inference code. A file
 # list would go stale the day someone adds a kernel; a root list does not.
-SOURCE_ROOTS = ("src/kernel", "src/runtime", "src/abi", "src/backend")
+SOURCE_ROOTS = ("src/kernel", "src/runtime", "src/abi", "src/backend", "src/format")
 
 SAN_FLAGS = ["-g", "-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 C_FLAGS = ["-std=c11", "-I", str(ROOT / "include")]
