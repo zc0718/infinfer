@@ -182,6 +182,21 @@ def selftest(root: pathlib.Path) -> int:
         return 0
     import tflite_subset as subset
 
+    # `subset._schema()` imports the generated TFLite schema, which needs `flatbuffers` from
+    # outside the repository. Its siblings ask `skip_reason()` first and so do we: without the
+    # guard this selftest raised `ModuleNotFoundError` and took the whole `ci.sh` run with it
+    # (measured 2026-12-04 on a python3 without flatbuffers) -- a check that cannot run has to
+    # say so, which is INV-6.
+    #
+    # `subset._schema()` 要导入生成的 TFLite schema，而它依赖仓库外的 `flatbuffers`。兄弟文件都
+    # 先问 `skip_reason()`，这里也一样：没有这道守卫时本自检抛 `ModuleNotFoundError`，并把整次
+    # `ci.sh` 拖红（2026-12-04 在一个没装 flatbuffers 的 python3 上实测）——跑不了的检查必须说出来，
+    # 这是 INV-6。
+    reason = subset.skip_reason()
+    if reason is not None:
+        print(f"[emit_lstm_real_blob] selftest SKIPPED: {reason}")
+        return 0
+
     schema = subset._schema()
     model = schema.ModelT.InitFromObj(
         schema.Model.GetRootAsModel(bytearray(model_path.read_bytes()), 0))
