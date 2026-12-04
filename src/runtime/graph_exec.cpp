@@ -508,6 +508,15 @@ infr_status infr_graph_forward(infr_graph* graph) {
                     vendor_ran = infr_backend_fc_i8(&args) == INFR_OK;
                 }
                 if (vendor_ran) {
+                    /* Same borrow-and-return rule as the failure path two lines down: the scratch is
+                     * dead once the call returned, and a `continue` that skipped the release leaked one
+                     * row's window per node (found by the same int8 chain run as the convolution leak,
+                     * 2026-12-04).
+                     *
+                     * 与下面两行失败路径同一条“借了必还”规则：调用一返回 scratch 就死了，而跳过释放
+                     * 的 `continue` 每节点漏掉一行的窗口（与卷积那处泄漏由同一次 int8 链运行发现，
+                     * 2026-12-04）。 */
+                    (void)infr_workspace_release(graph->workspace, vendor_mark);
                     continue;
                 }
                 (void)infr_workspace_release(graph->workspace, vendor_mark);

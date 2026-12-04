@@ -603,6 +603,20 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                 args.scratch = scratch;
                 args.scratch_bytes = scratch_bytes;
                 if (infr_backend_conv2d_i8(&args) == INFR_OK) {
+                    /* Hand the scratch back **before** returning. The failure path below has always
+                     * done it; the success path did not, and the difference is invisible to every
+                     * measurement that runs one convolution and exits. Measured 2026-12-04: the
+                     * `k2i8` chain on `renode-m4-stm32f407` built with CMSIS-NN on exhausted its arena
+                     * after a few nodes and returned `KAT_BLOB_ERR_ARENA` (-46). The float vendor path
+                     * has no such allocation (the backend owns its buffers), which is why only the int8
+                     * face showed it.
+                     *
+                     * 成功路径也必须把 scratch 还回去。下面的失败路径一直是还的，成功路径没有——
+                     * 而“跑一次卷积就退出”的任何量具都看不见这个差别。2026-12-04 实测：`k2i8` 在
+                     * `renode-m4-stm32f407` 上带 CMSIS-NN 构建，跑过几个节点后 arena 耗尽，返回
+                     * `KAT_BLOB_ERR_ARENA`（-46）。float 厂商路径没有这块分配（后端自己拥有缓冲），
+                     * 所以只有 int8 面暴露了它。 */
+                    (void)infr_workspace_release(workspace, vendor_mark);
                     return INFR_OK;
                 }
             }
