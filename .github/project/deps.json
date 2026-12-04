@@ -220,7 +220,8 @@
         "expected_on": "infr_xnnpack_backend_present",
         "stub_header": "xnnpack.h",
         "sources": [
-          "src/backend/xnnpack.c"
+          "src/backend/xnnpack.c",
+          "src/backend/xnnpack_ops.c"
         ]
       },
       "transitive_licences": [

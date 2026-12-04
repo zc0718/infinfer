@@ -293,6 +293,88 @@ uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c);
  */
 infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args);
 
+/**
+ * @brief [en] One float convolution, described the way a shape-driven library needs it.
+ * @brief [zh] 一次 float 卷积，按带形状的库需要的方式描述。
+ * @note [en] Same reason as the int8 struct: this is the boundary where the shape-free kernel
+ * contract stops applying, so every field is explicit. There is no scratch and no size query here
+ * on purpose -- a float backend that wants packing buffers owns them itself, and a caller that must
+ * first ask "how many bytes" would have to know which vendor answered. The seam is try-then-fall-
+ * back: `INFR_ERR_NOT_IMPLEMENTED` is the normal answer in a build without a backend, and the
+ * composed layer keeps its scalar path.
+ * @note [zh] 与 int8 那个结构体同一个理由：这是无形状内核契约失效的边界，所以每个字段都显式给出。
+ * 这里**刻意没有**临时缓冲、也没有尺寸查询——需要打包缓冲的浮点后端自己拥有它们，而"先问多少字节"
+ * 会逼调用方知道是哪个厂商在回答。接缝是"先试再落回"：没有后端的构建里 `INFR_ERR_NOT_IMPLEMENTED`
+ * 就是正常答案，组合层保留自己的标量路径。
+ * @since 0.1.0
+ */
+typedef struct infr_backend_conv2d_f32_args {
+    /**
+   * @brief [en] Input activations, NHWC, `in_h * in_w * in_c` floats.
+   * @brief [zh] 输入激活，NHWC，`in_h * in_w * in_c` 个 float。
+   */
+    const float *input;
+    /**
+   * @brief [en] Filter weights, OHWI, `out_c * kernel_h * kernel_w * in_c / groups` floats.
+   * @brief [zh] 滤波权重，OHWI，`out_c * kernel_h * kernel_w * in_c / groups` 个 float。
+   */
+    const float *filter;
+    /**
+   * @brief [en] Per-output-channel bias, `out_c` entries; NULL means zero.
+   * @brief [zh] 每输出通道的偏置，`out_c` 项；NULL 表示全零。
+   */
+    const float *bias;
+    /**
+   * @brief [en] Output activations, NHWC, `out_h * out_w * out_c` floats.
+   * @brief [zh] 输出激活，NHWC，`out_h * out_w * out_c` 个 float。
+   */
+    float *output;
+    /** @brief [en] Input height. @brief [zh] 输入高度。 */
+    uint32_t in_h;
+    /** @brief [en] Input width. @brief [zh] 输入宽度。 */
+    uint32_t in_w;
+    /** @brief [en] Input channels. @brief [zh] 输入通道数。 */
+    uint32_t in_c;
+    /** @brief [en] Output height. @brief [zh] 输出高度。 */
+    uint32_t out_h;
+    /** @brief [en] Output width. @brief [zh] 输出宽度。 */
+    uint32_t out_w;
+    /** @brief [en] Output channels. @brief [zh] 输出通道数。 */
+    uint32_t out_c;
+    /** @brief [en] Kernel height. @brief [zh] 卷积核高度。 */
+    uint32_t kernel_h;
+    /** @brief [en] Kernel width. @brief [zh] 卷积核宽度。 */
+    uint32_t kernel_w;
+    /** @brief [en] Row stride. @brief [zh] 行方向步长。 */
+    uint32_t stride_h;
+    /** @brief [en] Column stride. @brief [zh] 列方向步长。 */
+    uint32_t stride_w;
+    /** @brief [en] Padding on every side of the rows. @brief [zh] 行方向四边共用的填充量。 */
+    uint32_t pad_h;
+    /** @brief [en] Padding on every side of the columns. @brief [zh] 列方向四边共用的填充量。 */
+    uint32_t pad_w;
+    /** @brief [en] 1 for a dense convolution, `in_c` for a depthwise one. @brief [zh] 稠密卷积为 1，深卷积为 `in_c`。 */
+    uint32_t groups;
+} infr_backend_conv2d_f32_args;
+
+/**
+ * @brief [en] Run one float convolution on the vendor backend, or say there is none.
+ * @brief [zh] 在厂商后端上跑一次 float 卷积，或者说清楚没有后端。
+ * @param args [en] Everything the call needs.
+ * @param args [zh] 这次调用需要的一切。
+ * @return INFR_OK on success; INFR_ERR_INVALID_ARGUMENT for a NULL argument or a zero dimension;
+ * INFR_ERR_NOT_IMPLEMENTED when no backend is compiled in; INFR_ERR_UNSUPPORTED for a geometry the
+ * backend declines, so the caller falls back instead of approximating.
+ * @note [en] Depthwise goes through the same entry: `groups == in_c` is a depthwise convolution,
+ * and a vendor that models groups natively needs no special case. The reference filter layout is
+ * OHWI in both forms, which is what the vendor wants too -- unlike the int8 depthwise path, no
+ * relayout happens here.
+ * @note [zh] 深卷积走同一个入口：`groups == in_c` 就是深卷积，原生支持分组的厂商不需要特例。
+ * 两种形式的参考权重布局都是 OHWI，也正是厂商要的布局——与 int8 的深卷积路径不同，这里不做重排。
+ * @since 0.1.0
+ */
+infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args);
+
 #ifdef __cplusplus
 }
 #endif

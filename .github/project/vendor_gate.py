@@ -264,16 +264,33 @@ def check_off(backend, workdir):
 #: 能编译"不是空桩能支持的说法。环境变量优先，于是包放在别处的机器也能跑这项检查。
 VENDOR_INCLUDE = {
     "cmsis-nn": ("INFR_CMSIS_NN_INC", ROOT / "workspace" / "referential_repos" / "CMSIS-NN" / "Include"),
+    # XNNPACK has no in-tree copy: its headers only exist inside the Conan package, whose path is
+    # machine-specific. Environment only, and when it is unset V4 prints the skip sentence above
+    # rather than passing silently -- the builds that carry the package compile this unit for real.
+    #
+    # XNNPACK 没有树内副本：它的头只在 Conan 包里，而那个路径因机器而异。只认环境变量；没设时 V4
+    # 打印上面那句跳过说明，而不是静默通过——真正带包的构建会实编这个单元。
+    "xnnpack": ("INFR_XNNPACK_INC", None),
 }
 
 
 def vendor_include(backend):
-    """The real include directory for a backend's capabilities, or None."""
+    """The real include directories for a backend's capabilities, or None.
+
+    A vendor's public header may include its peers' headers -- `xnnpack.h` opens `pthreadpool.h` --
+    so the variable may hold a path-separated list. One directory is the ordinary case and needs no
+    notation.
+
+    厂商的公开头可能 include 它同伴的头——`xnnpack.h` 一开头就 include `pthreadpool.h`——所以
+    变量可以是用路径分隔符连起来的多个目录。单个目录是常规情况，不需要额外写法。
+    """
     env_name, fallback = VENDOR_INCLUDE.get(backend["name"], (None, None))
-    if env_name and os.environ.get(env_name):
-        return pathlib.Path(os.environ[env_name])
+    raw = os.environ.get(env_name or "", "")
+    dirs = [pathlib.Path(_p) for _p in raw.split(os.pathsep) if _p.strip()]
+    if dirs:
+        return dirs
     if fallback is not None and pathlib.Path(fallback).is_dir():
-        return pathlib.Path(fallback)
+        return [pathlib.Path(fallback)]
     return None
 
 
@@ -308,7 +325,7 @@ def check_ops_on(backend, workdir):
         if pathlib.Path(source).name == marker_source:
             continue
         _, error = compile_object(source, workdir, defines=(backend["define"],),
-                                  include_dirs=(include_dir, ROOT / "include"))
+                                  include_dirs=tuple(include_dir) + (ROOT / "include",))
         if error:
             problems.append(
                 f"V4 {label(source)}: does not compile against the real vendor headers in "
