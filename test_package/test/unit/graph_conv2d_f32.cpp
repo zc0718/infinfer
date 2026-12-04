@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <infinfer/infinfer.h>
+#include <infinfer/runtime/backend.h>
 
 #include "parity_harness.hpp"
 // Conan::ImportEnd
@@ -295,12 +296,22 @@ TEST(GraphConv2d, SmallWorkspaceIsReportedAndLeavesTheCursorAlone) {
     bind(&fixture, &input_data, &filter_data, &output_data, in_dims, filter_dims, out_dims);
     fixture.params = infr_conv2d_params{3U, 3U, 1U, 1U, 0U, 0U, 4U, 2U, 1U};
 
-    /* 3*3*4 + 2 = 38 floats are needed; 16 bytes cannot hold them. */
+    /* 3*3*4 + 2 = 38 floats are needed; 16 bytes cannot hold them. A build with a float convolution
+     * backend needs no caller workspace at all, so "too small" stops being an error there -- and the
+     * cursor still must not move on either path.
+     *
+     * 需要 3*3*4 + 2 = 38 个 float；16 字节装不下。带 float 卷积后端的构建根本不需要调用方的工作区，
+     * 于是那里"太小"不再是错误——但两条路径都不得移动游标。 */
     alignas(8) uint8_t workspace_bytes[16] = {};
     infr_workspace workspace{};
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
-    EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL, infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params,
-                                                         &fixture.output, &workspace));
+    const infr_status status = infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params,
+                                               &fixture.output, &workspace);
+    if (infr_backend_conv2d_f32_present() == 0) {
+        EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL, status);
+    } else {
+        EXPECT_EQ(INFR_OK, status) << "the vendor path owns its own buffers";
+    }
     EXPECT_EQ(0U, infr_workspace_used(&workspace));
 }
 

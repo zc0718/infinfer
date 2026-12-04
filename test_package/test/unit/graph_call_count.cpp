@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <infinfer/infinfer.h>
+#include <infinfer/runtime/backend.h>
 // Conan::ImportEnd
 
 /*!
@@ -184,10 +185,22 @@ TEST_F(CallCount, ADepthwisePixelCostsOneCallNotOnePerChannel) {
     /* One call per output pixel, and the fused cell also covers the bias-free path's copy
      * (there is no `add` here because the bias is NULL).
      *
-     * 一个输出像素一次调用；无偏置路径里没有 `add`（bias 为 NULL）。 */
-    EXPECT_EQ(pixels, g_dwconv_calls) << "depthwise must batch a pixel, not a channel";
-    EXPECT_EQ(0U, g_fc_calls) << "the fused cell should have replaced every per-channel dot";
-    EXPECT_GE(outputs, g_dwconv_calls) << "sanity: fewer calls than outputs is the whole point";
+     * A build with a float convolution backend makes **no** kernel calls at all: the vendor owns the
+     * whole convolution, which is the point of the seam. Asserting the scalar counts there would be
+     * asserting the build configuration, not the code.
+     *
+     * 一个输出像素一次调用；无偏置路径里没有 `add`（bias 为 NULL）。
+     *
+     * 带 float 卷积后端的构建**一次内核都不调**：整个卷积归厂商，这正是接缝的意义。在那种构建里
+     * 断言标量的调用次数，断言的是构建配置而不是代码。 */
+    if (infr_backend_conv2d_f32_present() == 0) {
+        EXPECT_EQ(pixels, g_dwconv_calls) << "depthwise must batch a pixel, not a channel";
+        EXPECT_EQ(0U, g_fc_calls) << "the fused cell should have replaced every per-channel dot";
+        EXPECT_GE(outputs, g_dwconv_calls) << "sanity: fewer calls than outputs is the whole point";
+    } else {
+        EXPECT_EQ(0U, g_dwconv_calls) << "a vendor convolution calls no kernel";
+        EXPECT_EQ(0U, g_fc_calls) << "and not the per-channel dot either";
+    }
 }
 
 TEST_F(CallCount, ADensePixelStillCostsOneCallPerChannel) {
@@ -202,7 +215,11 @@ TEST_F(CallCount, ADensePixelStillCostsOneCallPerChannel) {
      *
      * 稠密还没批处理，所以正好是每个输出元素一次——这是**记录**而不是要求的。等批处理版
      * 稠密落地，这个数必须下降，而这个用例变红就是别人知道它落地的途径。 */
-    EXPECT_EQ(pixels * 8U, g_fc_calls) << "dense is one dot per output element today";
+    if (infr_backend_conv2d_f32_present() == 0) {
+        EXPECT_EQ(pixels * 8U, g_fc_calls) << "dense is one dot per output element today";
+    } else {
+        EXPECT_EQ(0U, g_fc_calls) << "a vendor convolution calls no kernel at all";
+    }
 }
 
 } // namespace

@@ -258,6 +258,46 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
         return status;
     }
 
+    /* The float vendor backend gets the whole convolution first, when this build carries one. The
+     * contract is the one the int8 seam already states: a refusal falls through to the composition
+     * below, so every configuration computes correct numbers and the vendor path is an optimisation,
+     * never a requirement. The difference is that there is no size query here -- a float backend owns
+     * its own packing buffers -- so the seam is "try, then fall back" rather than "ask, then build".
+     *
+     * Asymmetric padding is refused for the same reason as in the int8 path: the vendor takes one
+     * padding value per axis, and handing it the common value would silently crop one side.
+     *
+     * float 厂商后端先拿整个卷积，前提是这次构建带着它。契约与 int8 接缝相同：拒绝就落到下面的
+     * 组合，于是每种配置都算对，厂商路径是优化、永远不是必需。差别是这里没有尺寸查询——浮点后端
+     * 自己拥有打包缓冲——所以接缝是"先试再落回"，而不是"先问再构造"。
+     *
+     * 非对称填充与 int8 路径同因拒绝：厂商每个轴只收一个填充值，交给它公共值会让一侧静默被裁。 */
+    const bool pad_is_square = (params->pad_bottom == 0U || params->pad_bottom == params->pad_h) &&
+                               (params->pad_right == 0U || params->pad_right == params->pad_w);
+    if (pad_is_square) {
+        infr_backend_conv2d_f32_args vendor_args{};
+        vendor_args.input = static_cast<const float*>(input->data);
+        vendor_args.filter = static_cast<const float*>(filter->data);
+        vendor_args.bias = bias;
+        vendor_args.output = static_cast<float*>(output->data);
+        vendor_args.in_h = input->shape.dims[1];
+        vendor_args.in_w = input->shape.dims[2];
+        vendor_args.in_c = input->shape.dims[3];
+        vendor_args.out_h = output->shape.dims[1];
+        vendor_args.out_w = output->shape.dims[2];
+        vendor_args.out_c = output->shape.dims[3];
+        vendor_args.kernel_h = params->kernel_h;
+        vendor_args.kernel_w = params->kernel_w;
+        vendor_args.stride_h = params->stride_h;
+        vendor_args.stride_w = params->stride_w;
+        vendor_args.pad_h = params->pad_h;
+        vendor_args.pad_w = params->pad_w;
+        vendor_args.groups = params->groups;
+        if (infr_backend_conv2d_f32(&vendor_args) == INFR_OK) {
+            return INFR_OK;
+        }
+    }
+
     /* The composition is the point: both halves come from the registry, so the
    * tier that wins for `fc`/`add` is the tier this operator runs at. Which tier
    * that is is the platform's decision, taken once in `infr_kernel_find_best`.

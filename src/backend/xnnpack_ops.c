@@ -27,6 +27,8 @@
 
 #if defined(INFR_WITH_XNNPACK)
 
+int infr_backend_conv2d_f32_present(void) { return 1; }
+
 infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
     if (args == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -142,6 +144,8 @@ infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
  *
  * 没有包时能力报"未实现"而不是消失：组合层无条件调用它，缺符号是链接错误，不是回落。这个符号不带
  * `infr_xnnpack` 前缀，所以 V1 那句"选项关掉、前缀不见了"仍然有意义。 */
+int infr_backend_conv2d_f32_present(void) { return 0; }
+
 infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
     (void)args;
     return INFR_ERR_NOT_IMPLEMENTED;

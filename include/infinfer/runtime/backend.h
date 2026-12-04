@@ -375,6 +375,23 @@ typedef struct infr_backend_conv2d_f32_args {
  */
 infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args);
 
+/**
+ * @brief [en] 1 when this build carries a float convolution backend, 0 otherwise.
+ * @brief [zh] 本次构建带有 float 卷积后端时返回 1，否则 0。
+ * @return [en] 1 or 0; it answers for the convolution capability only, not for the whole vendor
+ * tier.
+ * @return [zh] 1 或 0；它只回答卷积这条能力，不代表整个厂商档。
+ * @note [en] `infr_backend_present()` answers for one vendor library, so a build can carry a float
+ * convolution backend and still report "no backend" there. Callers that pin **which internal path**
+ * runs -- the dispatch counters do -- need this narrower question, otherwise their expectations are
+ * a statement about the build configuration rather than about the code.
+ * @note [zh] `infr_backend_present()` 回答的是某一家厂商库，因此一次构建完全可以带着 float 卷积后端、
+ * 在那里仍然报"没有后端"。那些钉住"内部哪条路径在跑"的调用方（派发计数器就是）需要这个更窄的问题，
+ * 否则它们的断言陈述的是构建配置，而不是代码。
+ * @since 0.1.0
+ */
+int infr_backend_conv2d_f32_present(void);
+
 #ifdef __cplusplus
 }
 #endif
