@@ -1,7 +1,14 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=9e54c3a1…`, which answers **three**
-> rounds of upstream review. Round 1 (`1e90f704…`): 14 findings accepted and fixed, one accepted
+> **Revision.** This document describes the patch as of `md5=e35a360c…`, which answers **four**
+> rounds of upstream review. Round 4 (`e35a360c…`) is **one hunk** and it does not revisit any
+> earlier disposition: `CMakeLists.txt` is a fork again, for a different and much smaller reason --
+> the interface target listed the C archive before the C++ one, so the Python module's link line
+> left `undefined symbol: infr_backend_fc_i8` in a **shared** object. A shared object links with
+> undefined symbols and fails at import, which is how it got past 366 green executable tests and was
+> caught by the `python_bindings` test instead. Declaring `_cpp PUBLIC _c` makes CMake order both
+> archives for every consumer, including the exported package. §3.3 still records why the *previous*
+> fork was removed -- that reason is untouched -- and the budget is now fully spent (7 → 8). Round 1 (`1e90f704…`): 14 findings accepted and fixed, one accepted
 > and made stronger. Round 2 (`c08d3d75…`): one P0 regression in our own fix (the package id pin
 > silently stopped matching), one argument of ours that was simply **wrong** (we claimed CMake
 > cannot enumerate JSON object keys; it can), plus five contract-text corrections. Round 3
@@ -12,7 +19,7 @@
 >
 > **English abstract.** This repository is built on the `fcpp` library template (v0.3.11). A
 > handful of files belong to the template rather than to this library, and we had to change six of
-> them. Instead of scattering those edits across the working tree, every one of them is collected
+> them (seven counted with the one-hunk `CMakeLists.txt` fork of round 4). Instead of scattering those edits across the working tree, every one of them is collected
 > in the single patch next to this file, and each tolerated file is registered in
 > `../scaffold.json` with a reason and an exit condition. This document explains **what each hunk
 > does, why it exists, what breaks without it, and how to verify the claim** — so that a reviewer
@@ -165,7 +172,18 @@
   配方加了第二个 `configure()`，把原来那个整个遮住了，于是 C 组件的兼容处理和组件图校验都没跑
   （见 8.3 的附注）。
 
-### 3.3 `CMakeLists.txt`——**已从 patch 中移除**
+### 3.3 `CMakeLists.txt`——上一版整份移除，第 4 轮因**另一个**理由加回两行
+
+> **第 4 轮的补充（2026-12-04）**：本节记录的是把"C 裸 CMake 按 metadata 注入宏"整段删掉的那次
+> 移除，理由与结论都仍然成立——那段代码是不可实现的死代码。第 4 轮加回的是**另外两行**，
+> 与 metadata 无关：接口目标把 C 归档排在 C++ 之前，于是 Python 模块的链接行变成
+> `libinfinfer_c.a … libinfinfer_cpp.a`，需要 `infr_backend_fc_i8` 的 C++ 目标文件在那份定义了
+> 它的库被扫过之后才进来。共享库链接期允许未定义符号，所以模块能建、**只在 `import` 时**报
+> `undefined symbol`——366 个可执行测试全绿，红的是 `python_bindings`。
+>
+> **改法**：`target_link_libraries(${LIB_NAME}_cpp PUBLIC ${LIB_NAME}_c)`，接口只列 `_cpp`。
+> **退出条件**：上游模板自己声明这条依赖时删掉本条目。**代价**：容忍条目 7 → 8，budget 8 用尽。
+
 
 上一版在这里加了一段"裸 CMake 也按 metadata 注入宏"的代码，用的是
 `string(JSON … KEYS …)`。**CMake 没有 `KEYS` 这个模式**；更糟的是那段代码用了
@@ -316,6 +334,10 @@ python3 .github/project/scaffold_gate.py
 
 **本轮改动量**：文件 6 → 5（`CMakeLists.txt` 整份退出）；容忍条目 8 → 7；`tolerance_budget`
 保持 8 不涨。
+
+**第 4 轮改动量（2026-12-04）**：文件 5 → 6；容忍条目 7 → 8；`tolerance_budget` 仍是 8（**用尽**，
+这是最后一次可以在不抬头预算的前提下新增条目的机会）。新增的是一个 hunk、两行代码，见 §3.3 的
+第 4 轮补充。
 
 ### 8.2 一处**我们自己说错了**的论证（已撤回，且不构成阻塞）
 

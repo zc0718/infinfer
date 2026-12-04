@@ -54,6 +54,69 @@ TEST(BackendFcDot, AnswersInBothConfigurations) {
     }
 }
 
+TEST(BackendFcDot, TheInt8CapabilitiesAlsoAnswerInBothConfigurations) {
+  /* The int8 capabilities are asked the same question the float one is, and the answer has to be
+   * usable without an `#ifdef`: a caller decides whether to build the arguments from the size the
+   * query returns, and a configuration that has no backend must say "zero bytes" rather than
+   * handing back a number the caller would then allocate against.
+   *
+   * The refusal statuses are pinned too. `INFR_ERR_NOT_IMPLEMENTED` for the calls and `0` for the
+   * queries is what makes the runtime's fall-through reachable -- the convolution and the graph's
+   * fully-connected both read that answer and drop to the scalar composition, which is the only
+   * reason a build without a vendor still computes correct numbers.
+   *
+   * int8 能力被问的是同一个问题，而且答案必须能不问 `#ifdef` 就用：调用方靠查询返回的字节数决定
+   * 是否构造实参，而没有后端的配置必须说"零字节"，而不是抛回一个调用方会拿去分配的数。
+   *
+   * 拒绝状态也钉住：调用返回 `INFR_ERR_NOT_IMPLEMENTED`、查询返回 `0`，正是运行时回落路径可达的
+   * 原因——卷积与图的全连接都读这个答案再落到标量组合，这也是没有厂商库的构建仍算对数字的唯一
+   * 理由。 */
+  const uint32_t conv_scratch = infr_backend_conv2d_i8_scratch_bytes(8U, 8U, 4U, 4U, 3U, 3U, 1U);
+  const uint32_t dw_scratch = infr_backend_conv2d_i8_scratch_bytes(8U, 8U, 4U, 4U, 3U, 3U, 4U);
+  const uint32_t fc_scratch = infr_backend_fc_i8_scratch_bytes(64U, 8U);
+  if (infr_backend_present() == 0) {
+    EXPECT_EQ(0U, conv_scratch) << "no backend must ask for no scratch";
+    EXPECT_EQ(0U, dw_scratch) << "the depthwise form answers the same way";
+    EXPECT_EQ(0U, fc_scratch) << "and so does the fully-connected query";
+  }
+
+  /* A zero group count is neither dense nor depthwise, and a zero length is not a layer. Both are
+   * refused by returning zero, which is the signal the callers already handle. */
+  EXPECT_EQ(0U, infr_backend_conv2d_i8_scratch_bytes(8U, 8U, 4U, 4U, 3U, 3U, 0U));
+  EXPECT_EQ(0U, infr_backend_fc_i8_scratch_bytes(0U, 8U));
+
+  /* The calls themselves. Without a backend they answer `NOT_IMPLEMENTED` for **every** argument,
+   * including a null one -- that is the shipped behaviour of the stub branch and it matches the
+   * float sibling above, so it is asserted rather than "fixed": a stub that validated its arguments
+   * would be claiming to know what a valid call looks like in a configuration where it has nothing
+   * to call. The null-argument check exists on the other side of the `#if`, where it belongs.
+   *
+   * 调用本身。没有后端时它对**任何**实参都回 `NOT_IMPLEMENTED`、包括空指针——那是桩分支已出货的
+   * 行为，且与上面的浮点兄弟一致，所以这里是断言而不是"修掉"：一个会校验实参的桩，等于在一个它
+   * 无物可调的配置里声称自己知道什么样的调用是合法的。空指针检查在 `#if` 的另一侧，那才是它该在
+   * 的地方。 */
+  if (infr_backend_present() == 0) {
+    EXPECT_EQ(INFR_ERR_NOT_IMPLEMENTED, infr_backend_conv2d_i8(nullptr));
+    EXPECT_EQ(INFR_ERR_NOT_IMPLEMENTED, infr_backend_fc_i8(nullptr));
+  }
+
+  if (infr_backend_present() == 0) {
+    std::vector<std::int8_t> in(64U, 1);
+    std::vector<std::int8_t> filter(8U * 64U, 1);
+    std::vector<std::int8_t> out(8U, 0);
+    infr_backend_fc_i8_args args{};
+    args.input = in.data();
+    args.filter = filter.data();
+    args.output = out.data();
+    args.terms = 64U;
+    args.out_c = 8U;
+    args.multiplier_q31 = 1;
+    args.shift = -1;
+    EXPECT_EQ(INFR_ERR_NOT_IMPLEMENTED, infr_backend_fc_i8(&args))
+        << "an absent backend must say so rather than compute";
+  }
+}
+
 TEST(BackendFcDot, MatchesTheScalarReferenceWhenPresent) {
     if (infr_backend_present() == 0) {
         GTEST_SKIP() << "no vendor backend compiled in";

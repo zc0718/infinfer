@@ -513,6 +513,17 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
      * 深卷积走同一个接缝：运行时本来就是把它写成分组卷积，而滤波重排由后端负责（G-390）。
      * `out_c != in_c` 暂未接入，因为那是通道倍数，目前一个也没量过。 */
     const bool groups_ok = params->groups == 1U || (params->groups == in_c && output->shape.dims[3] == in_c);
+    /* LCOV_EXCL_START -- a build without a vendor library cannot enter this block: the size query
+     * returns 0 and the caller falls through, which is the behaviour that keeps every configuration
+     * correct. The lines inside are therefore not *reachable* here, and counting them as uncovered
+     * would be measuring the build configuration rather than the code -- this block is measured for
+     * real by `prep/measure_cmsis_{conv,dwconv}_i8.py --bridge` on m4-an386 and m7-an500, where the
+     * backend is present and the numbers are compared against the scalar reference element by element.
+     *
+     * LCOV_EXCL_START——没有厂商库的构建进不了这个块：定尺寸查询返回 0，调用方落回，而正是这个
+     * 行为让每种配置下的数字都对。所以里面这些行在这里是**不可达**的，把它们算成未覆盖等于在量
+     * 构建配置而不是代码——这块由 `prep/measure_cmsis_{conv,dwconv}_i8.py --bridge` 在
+     * m4-an386 与 m7-an500 上真量，那里后端在场、结果与标量参考逐元素比对。 */
     if (groups_ok && pad_is_square) {
         const uint32_t in_h = input->shape.dims[1];
         const uint32_t in_w = input->shape.dims[2];
@@ -558,6 +569,7 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
             (void)infr_workspace_release(workspace, vendor_mark);
         }
     }
+    /* LCOV_EXCL_STOP */
 
     status = infr_kernel_init();
     if (status != INFR_OK) {

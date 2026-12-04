@@ -131,6 +131,12 @@
       "why": "the reconciler required both legs to instrument the same translation units. A project with per-architecture tiers builds src/kernel/x86 on Linux and src/kernel/arm_neon on macOS, so the sets differ by construction and the job failed on a correct tree (measured: 12 files each side). The patch reads coverage.platform_scopes from metadata.json and subtracts the declared prefixes, so every other difference still fails.",
       "exit": "drop this entry and its patch hunk when upstream subtracts declared platform scopes itself; then put tolerance_budget back to 7",
       "patch": ".github/project/patches/scaffold-forks.patch"
+    },
+    {
+      "path": "CMakeLists.txt",
+      "why": "the interface listed `_c` before `_cpp`, so the Python module's link line put the C archive ahead of the C++ one and left `undefined symbol: infr_backend_fc_i8` in a **shared** object, which links fine and fails on import (measured: 366 executable tests green, `python_bindings` red). Declaring `_cpp PUBLIC _c` makes CMake order both archives for every consumer, including the exported package",
+      "exit": "drop the entry when the upstream template declares the same dependency; until then this fork is what keeps a C++-only reference into the C archive from being dropped",
+      "patch": ".github/project/patches/scaffold-forks.patch"
     }
   ],
   "owned_dirs": [

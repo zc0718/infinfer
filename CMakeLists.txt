@@ -225,7 +225,31 @@ else()  # general package
       endforeach()
   endif()
 
-  target_link_libraries(${LIB_NAME} INTERFACE ${LIB_NAME}_c ${LIB_NAME}_cpp)
+  # The C++ half calls into the C half (`graph_exec.cpp` and `conv2d.cpp` both call the backend
+  # capability API), so the dependency is declared rather than left to the order of the two names in
+  # the interface list. Measured: with `_c` listed first, the Python module's link line put
+  # `libinfinfer_c.a` **before** `libinfinfer_cpp.a`, so the C++ object that needed
+  # `infr_backend_fc_i8` was pulled in after the archive that defines it had already been scanned,
+  # and the module imported with `undefined symbol: infr_backend_fc_i8`. A shared library tolerates
+  # undefined symbols at link time, which is why the module built and only failed on import while
+  # every executable test stayed green -- their own objects happen to reference enough C symbols
+  # first.
+  #
+  # With the dependency declared, CMake orders `_cpp` before `_c` for every consumer, including the
+  # exported package, and a future object added to the C archive that only C++ code references
+  # cannot be dropped the same way.
+  #
+  # C++ 半边会调 C 半边（`graph_exec.cpp` 与 `conv2d.cpp` 都调后端能力接口），所以这条依赖要声明
+  # 出来，而不是靠接口列表里两个名字的先后。实测：`_c` 列在前面时，Python 模块的链接行把
+  # `libinfinfer_c.a` 排在 `libinfinfer_cpp.a` **之前**，于是需要 `infr_backend_fc_i8` 的 C++ 目标
+  # 文件在那份定义了它的静态库被扫过之后才进来，模块导入时报
+  # `undefined symbol: infr_backend_fc_i8`。共享库在链接期允许未定义符号，所以模块能构建、只在导入
+  # 时失败，而所有可执行测试全绿——它们自己的目标文件恰好先引用到了足够的 C 符号。
+  #
+  # 依赖声明之后，CMake 为每个消费者（包括导出的包）把 `_cpp` 排在 `_c` 之前；将来往 C 静态库里
+  # 加一个只被 C++ 引用的目标文件，也不会再被同样地丢掉。
+  target_link_libraries(${LIB_NAME}_cpp PUBLIC ${LIB_NAME}_c)
+  target_link_libraries(${LIB_NAME} INTERFACE ${LIB_NAME}_cpp)
 
   if(WIN32)
       set(LIB_CXX_PREFIX "")
