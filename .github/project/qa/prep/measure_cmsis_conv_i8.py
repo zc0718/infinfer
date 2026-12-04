@@ -40,6 +40,14 @@ CMSIS_SOURCES = [
     CMSIS / "Source" / "ConvolutionFunctions" / "arm_nn_mat_mult_kernel_s8_s16.c",
     CMSIS / "Source" / "ConvolutionFunctions" / "arm_nn_mat_mult_kernel_row_offset_s8_s16.c",
     CMSIS / "Source" / "NNSupportFunctions" / "arm_s8_to_s16_unordered_with_offset.c",
+    # The backend is one translation unit and carries both branches, so a dense fixture still
+    # references the depthwise bodies. Linking only what this fixture calls lets a missing symbol
+    # hide until someone builds the other kind of call.
+    #
+    # 后端是一个翻译单元、两个分支都在里面，所以稠密夹具仍会引用深卷积体。只链本夹具调到的东西，
+    # 会让缺失的符号藏到有人真的构建另一类调用时才露头。
+    CMSIS / "Source" / "ConvolutionFunctions" / "arm_depthwise_conv_s8.c",
+    CMSIS / "Source" / "ConvolutionFunctions" / "arm_depthwise_conv_3x3_s8.c",
 ]
 
 REFERENCE_SOURCES = [

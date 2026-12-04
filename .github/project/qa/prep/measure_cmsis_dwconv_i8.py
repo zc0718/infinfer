@@ -37,14 +37,22 @@ ROOT = pathlib.Path(__file__).resolve().parents[4]
 CMSIS = ROOT / "workspace" / "referential_repos" / "CMSIS-NN"
 HARNESS = pathlib.Path(__file__).resolve().with_suffix(".c")
 
-#: The two depthwise implementations, and nothing else: neither touches `ctx->buf`, and neither
-#: references a symbol outside its own file (`nm -u` is empty for both).
+#: The two depthwise implementations, plus -- for `--bridge` only -- what the backend's **dense**
+#: branch needs. The backend is one translation unit: switching it on compiles both branches, so a
+#: depthwise fixture still references `arm_convolve_s8`. Linking only the parts a fixture uses would
+#: let a missing symbol hide until someone builds a dense call.
 #:
-#: 两个深度卷积实现，别无其它：两者都不碰 `ctx->buf`，也都不引用自己文件之外的符号（两者的
-#: `nm -u` 都是空的）。
+#: 两个深度卷积实现，外加（仅 `--bridge`）后端**稠密**分支所需的东西。后端是一个翻译单元：打开它就
+#: 两个分支都编进来，所以深卷积夹具仍会引用 `arm_convolve_s8`。只链夹具用到的那部分，会让缺失的符号
+#: 藏到有人真的构建稠密调用时才露头。
 CMSIS_SOURCES = [
     CMSIS / "Source" / "ConvolutionFunctions" / "arm_depthwise_conv_s8.c",
     CMSIS / "Source" / "ConvolutionFunctions" / "arm_depthwise_conv_3x3_s8.c",
+    CMSIS / "Source" / "ConvolutionFunctions" / "arm_convolve_s8.c",
+    CMSIS / "Source" / "ConvolutionFunctions" / "arm_convolve_get_buffer_sizes_s8.c",
+    CMSIS / "Source" / "ConvolutionFunctions" / "arm_nn_mat_mult_kernel_s8_s16.c",
+    CMSIS / "Source" / "ConvolutionFunctions" / "arm_nn_mat_mult_kernel_row_offset_s8_s16.c",
+    CMSIS / "Source" / "NNSupportFunctions" / "arm_s8_to_s16_unordered_with_offset.c",
 ]
 
 #: The runtime path the reference goes through, exactly as the convolution probe links it.
@@ -84,10 +92,14 @@ def main() -> int:
     ap.add_argument("--board", default="m4-an386", choices=sorted(BOARDS))
     ap.add_argument("--selftest", action="store_true",
                     help="bias the CMSIS-NN output zero point and require the image to see a difference")
+    ap.add_argument("--bridge", action="store_true",
+                    help="compile the backend in, so the reference side is the bridge and the shim proves it engaged")
     ap.add_argument("--keep", action="store_true", help="keep the ELF and print its path")
     args = ap.parse_args()
 
     harness_flags = [f"-DMEASURE_WRONG_ZERO_POINT={1}"] if args.selftest else []
+    if args.bridge:
+        harness_flags.append("-DMEASURE_BRIDGE=1")
 
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp)
@@ -106,6 +118,12 @@ def main() -> int:
             "-I", str(ROOT / "src" / "kernel" / "vendor"),
             "-I", str(CMSIS / "Include"),
         ]
+        if args.bridge:
+            # The option a real build would switch on. Without it the backend unit compiles to stubs
+            # and the shim below would count zero calls by construction.
+            #
+            # 真实构建会打开的那个开关。不传它，后端单元编成桩，下面的统计必然为 0。
+            common.append("-DINFR_WITH_CMSIS_NN=1")
         objects: list[str] = []
         for src in _sources():
             # The object name keeps the directory: six tiers each ship a `register.c`, and a name
@@ -128,6 +146,7 @@ def main() -> int:
             str(_tool()),
             "-mcpu=" + BOARDS[args.board], "-mthumb", "-O2",
             "-nostartfiles", "--specs=nosys.specs", "-Wl,--gc-sections",
+            *(["-Wl,--wrap=arm_depthwise_conv_s8", "-Wl,--wrap=arm_depthwise_conv_3x3_s8"] if args.bridge else []),
             "-T", str(ld),
             *objects,
             "-lm", "-o", str(elf),
@@ -154,6 +173,10 @@ def main() -> int:
         match = re.search(r"qemu exit (\d+)", done.stdout + done.stderr)
         if match:
             code = int(match.group(1))
+        if code == 240:
+            print("[measure-dwconv-i8:bridge] FAIL the backend never called the vendor, so the two "
+                  "buffers agreeing says nothing about the bridge", file=sys.stderr)
+            return 1
         if args.selftest:
             if code == 0:
                 print("[measure-dwconv-i8:selftest] FAIL a biased zero point still compared equal, so the "

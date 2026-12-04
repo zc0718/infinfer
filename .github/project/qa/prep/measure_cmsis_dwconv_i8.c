@@ -38,6 +38,49 @@
 
 #include <arm_nnfunctions.h>
 
+/* `--bridge` compiles the same image with the CMSIS-NN backend switched on, so the "reference" side
+ * becomes "whatever `infr_conv2d_i8` decided to do". That weakens the comparison in one specific
+ * way: if the backend refused and the scalar composition ran instead, the image would still print
+ * "identical" and prove nothing about the bridge. So the link wraps both depthwise bodies and counts
+ * who called them; in `--bridge` mode a zero bridge count is a hard failure (exit 240).
+ *
+ * `--bridge` 用同一张镜像但把 CMSIS-NN 后端打开，于是"参考"一侧变成"`infr_conv2d_i8` 自己决定
+ * 做什么"。这会让比对在一个具体的地方变弱：如果后端拒绝了、跑的是标量组合，镜像仍会打印"相同"，
+ * 而对桥本身什么也没证明。所以链接期把两个深卷积体都包一层并统计调用者；`--bridge` 下桥计数为 0
+ * 是硬失败（退出码 240）。 */
+#if defined(MEASURE_BRIDGE) && MEASURE_BRIDGE
+static volatile int g_in_harness_call;
+static volatile unsigned g_bridge_calls;
+
+#define MEASURE_DW_SIG(name)                                                                                           \
+    arm_cmsis_nn_status name(const cmsis_nn_context *ctx, const cmsis_nn_dw_conv_params *dw_conv_params,               \
+                             const cmsis_nn_per_channel_quant_params *quant_params, const cmsis_nn_dims *input_dims,   \
+                             const int8_t *input_data, const cmsis_nn_dims *filter_dims, const int8_t *filter_data,    \
+                             const cmsis_nn_dims *bias_dims, const int32_t *bias_data, const cmsis_nn_dims *output_dims,\
+                             int8_t *output_data)
+
+MEASURE_DW_SIG(__real_arm_depthwise_conv_s8);
+MEASURE_DW_SIG(__real_arm_depthwise_conv_3x3_s8);
+MEASURE_DW_SIG(__wrap_arm_depthwise_conv_s8);
+MEASURE_DW_SIG(__wrap_arm_depthwise_conv_3x3_s8);
+
+MEASURE_DW_SIG(__wrap_arm_depthwise_conv_s8) {
+    if (g_in_harness_call == 0) {
+        ++g_bridge_calls;
+    }
+    return __real_arm_depthwise_conv_s8(ctx, dw_conv_params, quant_params, input_dims, input_data, filter_dims,
+                                        filter_data, bias_dims, bias_data, output_dims, output_data);
+}
+
+MEASURE_DW_SIG(__wrap_arm_depthwise_conv_3x3_s8) {
+    if (g_in_harness_call == 0) {
+        ++g_bridge_calls;
+    }
+    return __real_arm_depthwise_conv_3x3_s8(ctx, dw_conv_params, quant_params, input_dims, input_data, filter_dims,
+                                            filter_data, bias_dims, bias_data, output_dims, output_data);
+}
+#endif
+
 /* 1x8x8x4 depthwise, stride 1, `ch_mult` 1: four channels, each convolved with its own filter. Small
  * enough that the QEMU window is a formality, large enough that every output pixel touches padding
  * on at least one side under both kernels.
@@ -247,11 +290,17 @@ static int32_t run_cmsis(uint32_t k, const int8_t *filter, int8_t *out) {
     ctx.buf = NULL; /* neither body reads it; see the header comment */
     ctx.size = 0;
 
+#if defined(MEASURE_BRIDGE) && MEASURE_BRIDGE
+    g_in_harness_call = 1;
+#endif
     const arm_cmsis_nn_status status =
         k == 3U ? arm_depthwise_conv_3x3_s8(&ctx, &dw, &quant, &input_dims, g_input, &filter_dims, filter, &bias_dims,
                                             g_bias, &output_dims, out)
                 : arm_depthwise_conv_s8(&ctx, &dw, &quant, &input_dims, g_input, &filter_dims, filter, &bias_dims,
                                         g_bias, &output_dims, out);
+#if defined(MEASURE_BRIDGE) && MEASURE_BRIDGE
+    g_in_harness_call = 0;
+#endif
     return status == ARM_CMSIS_NN_SUCCESS ? 0 : -2;
 }
 
@@ -283,6 +332,15 @@ void reset_handler(void) {
      *
      * 状态码是正的枚举值，直接相加，而不是取负塞进低字节（已经因为取负撞过一次回绕值）。 */
     const infr_status ref_a = run_reference(3U, g_filter_ref_a, g_out_ref_a);
+#if defined(MEASURE_BRIDGE) && MEASURE_BRIDGE
+    /* The backend is the only thing that must have called the vendor here; if it did not, "the two
+     * buffers agree" is a statement about the scalar path and says nothing about the bridge.
+     *
+     * 这里必须只有后端去调厂商函数；它没调的话，"两块缓冲一致"讲的只是标量路径，与桥无关。 */
+    if (g_bridge_calls == 0U) {
+        semihost_exit(240u);
+    }
+#endif
     if (ref_a != INFR_OK) {
         semihost_exit(200u + (unsigned)ref_a);
     }

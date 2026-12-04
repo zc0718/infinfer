@@ -134,6 +134,9 @@ typedef struct infr_backend_conv2d_i8_args {
     /** @brief [en] Zero padding on each horizontal side. @brief [zh]
    * 左右各加的零填充。 */
     uint32_t pad_w;
+    /** @brief [en] Group count: 1 for a dense convolution, `in_c` for a depthwise one. @brief [zh]
+   * 分组数：1 是稠密卷积，`in_c` 是深卷积。 */
+    uint32_t groups;
     /** @brief [en] Input (activation) quantisation scale. @brief [zh]
    * 输入（激活）量化尺度。 */
     float input_scale;
@@ -172,9 +175,10 @@ typedef struct infr_backend_conv2d_i8_args {
  * @param out_c [en] Output channels. @param out_c [zh] 输出通道数。
  * @param kernel_h [en] Kernel height. @param kernel_h [zh] 卷积核高度。
  * @param kernel_w [en] Kernel width. @param kernel_w [zh] 卷积核宽度。
+ * @param groups [en] Group count; 1 or `in_c` today. @param groups [zh] 分组数；目前只收 1 或 `in_c`。
  * @return [en] Bytes the caller must hand over, or 0 when no backend is
- * compiled in.
- * @return [zh] 调用方必须交出的字节数；没有编入后端时返回 0。
+ * compiled in or the group count is one the backend does not implement.
+ * @return [zh] 调用方必须交出的字节数；没有编入后端、或分组数是本后端不实现的形态时返回 0。
  * @note [en] The per-channel multiplier and shift tables live in the same
  * buffer, so the caller allocates once and the backend never allocates at all
  * -- the reason this is a size query rather than a `malloc` behind the caller's
@@ -185,7 +189,7 @@ typedef struct infr_backend_conv2d_i8_args {
  * @since 0.1.0
  */
 uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint32_t in_c, uint32_t out_c,
-                                              uint32_t kernel_h, uint32_t kernel_w);
+                                              uint32_t kernel_h, uint32_t kernel_w, uint32_t groups);
 
 /**
  * @brief [en] Run one whole int8 convolution on the vendor backend.
@@ -193,15 +197,16 @@ uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint
  * @param args [en] Everything the call needs; see the struct for the units.
  * @param args [zh] 这次调用需要的一切；单位见结构体。
  * @return INFR_OK on success; INFR_ERR_INVALID_ARGUMENT for a NULL argument, a
- * group count other than one, or asymmetric padding; INFR_ERR_NOT_IMPLEMENTED
- * when no backend is compiled in or the scratch buffer is too small.
- * @note [en] Groups other than one are refused rather than approximated:
- * depthwise is a different vendor function with a different layout, and quietly
- * treating a depthwise call as a dense one would produce numbers that look
- * plausible and are wrong.
- * @note [zh] 分组数不为 1 时拒绝而不是近似：depthwise
- * 是另一个厂商函数、另一种布局，把 depthwise
- *            当稠密卷积跑会产出"看起来合理但错的"数字。
+ * group count the backend does not implement, or a scratch buffer that is too small;
+ * INFR_ERR_NOT_IMPLEMENTED when no backend is compiled in.
+ * @note [en] A depthwise convolution is served by the same entry point rather than by a second
+ * one, because the runtime already spells it as a convolution with `groups == in_c`: asking the
+ * caller to decide which vendor function to call would move a backend detail into every call site,
+ * and the two vendor bodies disagree about filter layout (`[out_c][kh][kw][1]` against
+ * `[1][kh][kw][C]`), which is exactly the kind of thing a seam should own.
+ * @note [zh] 深卷积用同一个入口而不是第二个入口，因为运行时本来就是把它写成 `groups == in_c`
+ * 的卷积：让调用方决定该调哪个厂商函数，等于把后端细节推到每个调用点；而两个厂商体对滤波
+ * 布局的要求相反（`[out_c][kh][kw][1]` 对 `[1][kh][kw][C]`），这正是接缝该负责的事。
  * @since 0.1.0
  */
 infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args);

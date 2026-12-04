@@ -493,34 +493,34 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
    * ns/element versus 1.42 ns/element, measured). A vendor library replaces the
    * loop outright.
    *
-   * Everything that cannot be expressed in `cmsis_nn_conv_params` is refused
-   * here rather than approximated: a group count other than one (depthwise is a
-   * different vendor function with a different layout) and asymmetric padding
-   * (the common value would silently crop one side). A refusal falls through to
-   * the reference composition, which is why the numbers stay correct in every
+   * Everything that cannot be expressed in the vendor's parameters is refused
+   * here rather than approximated: a group count that is neither one nor
+   * `in_c`, a depthwise call with `out_c != in_c`, and asymmetric padding (the
+   * common value would silently crop one side). A refusal falls through to the
+   * reference composition, which is why the numbers stay correct in every
    * configuration -- the vendor path is an optimisation, never a requirement.
    *
-   * 厂商后端先拿到整次卷积（如果本构建带一个）。
-   *
-   * 它去掉的是**组合**、不是算术：下面的循环对每个输出像素是一串调用（而在交付模型的
-   * depthwise 层上，逐像素调用本身已经是主要成本——实测 3.47 ns/元素 对 1.42
-   * ns/元素）。 厂商库直接把这个循环整个替掉。
-   *
-   * 凡 `cmsis_nn_conv_params` 表达不了的，这里一律拒绝而不是近似：分组数不为
-   * 1（depthwise 是另一个
-   * 厂商函数、另一种布局）、非对称填充（拿公共值会让一侧静默被裁）。拒绝就落到参考组合——这就是
-   * 为什么每种配置下数字都是对的：厂商路径是优化，永远不是必需。 */
+   * 凡是厂商参数表达不了的，这里一律拒绝而不是近似：分组数既不是 1 也不是 `in_c`、
+   * 深卷积但 `out_c != in_c`、非对称填充（拿公共值会让一侧静默被裁）。拒绝就落到参考组合——
+   * 这就是为什么每种配置下数字都是对的：厂商路径是优化，永远不是必需。 */
     const bool pad_is_square = (params->pad_bottom == 0U || params->pad_bottom == params->pad_h) &&
                                (params->pad_right == 0U || params->pad_right == params->pad_w);
-    if (params->groups == 1U && pad_is_square) {
+    const uint32_t in_c = input->shape.dims[3];
+    /* Depthwise goes through the same seam: the runtime already spells it as a grouped convolution,
+     * and the backend owns the filter re-layout the vendor body needs (G-390). `out_c != in_c` is
+     * left out because that is a channel multiplier, and nothing has measured one yet.
+     *
+     * 深卷积走同一个接缝：运行时本来就是把它写成分组卷积，而滤波重排由后端负责（G-390）。
+     * `out_c != in_c` 暂未接入，因为那是通道倍数，目前一个也没量过。 */
+    const bool groups_ok = params->groups == 1U || (params->groups == in_c && output->shape.dims[3] == in_c);
+    if (groups_ok && pad_is_square) {
         const uint32_t in_h = input->shape.dims[1];
         const uint32_t in_w = input->shape.dims[2];
-        const uint32_t in_c = input->shape.dims[3];
         const uint32_t out_h = output->shape.dims[1];
         const uint32_t out_w = output->shape.dims[2];
         const uint32_t out_c = output->shape.dims[3];
-        const uint32_t scratch_bytes =
-            infr_backend_conv2d_i8_scratch_bytes(in_h, in_w, in_c, out_c, params->kernel_h, params->kernel_w);
+        const uint32_t scratch_bytes = infr_backend_conv2d_i8_scratch_bytes(in_h, in_w, in_c, out_c, params->kernel_h,
+                                                                            params->kernel_w, params->groups);
         if (scratch_bytes != 0U && bias != nullptr) {
             const size_t vendor_mark = infr_workspace_mark(workspace);
             void* scratch = nullptr;
@@ -542,6 +542,7 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                 args.stride_w = params->stride_w;
                 args.pad_h = params->pad_h;
                 args.pad_w = params->pad_w;
+                args.groups = params->groups;
                 args.input_scale = input->quant.scale;
                 args.input_zero_point = input->quant.zero_point;
                 args.output_scale = output->quant.scale;
