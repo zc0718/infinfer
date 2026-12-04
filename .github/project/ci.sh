@@ -141,6 +141,30 @@ else
     python3 .github/project/qa/prep/cross_build_vendor.py --available 2>&1 | sed 's/^\[cross\]/[ci] cross_build_vendor/'
 fi
 
+# S3.7a：门限是"证据 → 决策"的一个点。这条腿**不是**计时：它读记录下来的六个点、重算区间，并在
+# 源码与证据不一致时报红。把它留在 CI 里而不是留在某人的记忆里，是因为"注释说这个数是从测量来的"
+# 是唯一一种不会失败的证据——数字可以漂走，而注释看起来仍然成立。
+#
+# S3.7a: the gate is one point derived from evidence. This leg is **not** a timing check -- it reads
+# the six recorded points, recomputes the bracket, and fails when the source disagrees. It lives in CI
+# rather than in someone's memory because "the comment says we measured this" is the one kind of
+# evidence that cannot fail: the number drifts and the comment still reads true.
+echo "--- qa/prep/measure_xnnpack_policy.py --check"
+python3 .github/project/qa/prep/measure_xnnpack_policy.py --check || status=1
+
+# 2026-12-04：两个 session 同时写同一份计划，其中一个"读旧内容→整文件写回"，把另一个几分钟前加的几节丢掉了，
+# 而**没有任何东西报错**。§0.10 写了"禁止整文件重写"，但没有东西能判断它有没有被遵守。这条腿只盯**锚点**
+# （标题、粗体小节首行、工作分解表的行、台账 `| G-NNN |`），丢一个就红；干净 clone 上没有 `workspace/`，
+# 它自己会点名 SKIP——在那儿悄悄通过的检查等于撒谎。
+#
+# 2026-12-04: two sessions wrote the same plan, one read stale content and wrote the whole file back,
+# and several sections the other had just added vanished -- with nothing failing. §0.10 said "no
+# whole-file rewrites" and nothing could tell whether it had been followed. This leg watches only the
+# **anchors** (headings, bold-lead sections, work-breakdown rows, ledger ids) and fails when one is
+# gone; on a clean clone there is no `workspace/`, so it names the SKIP instead of passing quietly.
+echo "--- qa/prep/plan_guard.py --check"
+python3 .github/project/qa/prep/plan_guard.py --check || status=1
+
 if [ "${status}" -ne 0 ]; then
     echo "::error::one or more project-owned gates failed"
 fi
