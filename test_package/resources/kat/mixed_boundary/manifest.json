@@ -1,0 +1,11 @@
+{
+  "graph": "mixed_boundary",
+  "blob_version": 3,
+  "blob_bytes": 316,
+  "blob_sha256": "3d242b08bb4d232b",
+  "node_count": 3,
+  "slot_count": 3,
+  "scale": 0.25,
+  "zero_point": -3,
+  "note": "i8 -> f32 -> i8 through one boundary pair; the expectation is the input bytes, because the round trip is the identity within half a step"
+}

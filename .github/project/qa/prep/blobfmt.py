@@ -295,6 +295,17 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # 就能给它一个按实际产出范围定尺寸的槽，而归因测量指出那正是剩余差距的全部（G-365）。
       # 与上面每个码一样是追加：没有这个算子的 blob 保留旧含义。
       "activation": 29,
+      # The two boundary operators (ADR-011): the only nodes whose input and output dtypes
+      # differ, so the only place a mixed-precision graph changes type. Appended like every
+      # code above them. The **host** reader has arms for both; the C reader on a target does
+      # not yet, and refuses a blob that carries them by name (`KAT_BLOB_ERR_OP`) rather than
+      # running it wrongly -- the honest state until the second arm lands.
+      #
+      # 两个边界算子（ADR-011）：唯一「输入与输出 dtype 不同」的节点，也就是混合精度图唯一
+      # 换类型的地方。与上面每个码一样是追加。**宿主**读取器两条臂都有；目标上的 C 读取器还
+      # 没有，它会按名拒绝带这两个码的 blob（`KAT_BLOB_ERR_OP`），而不是跑错——这是第二条臂
+      # 落地之前的诚实状态。
+      "quantize": 30, "dequantize": 31,
       }
 # The node's fused-activation attribute. `silu` is a **spelling** of `sigmoid` followed by `mul`, not a
 # fourth logistic curve: it is here because a detector node's activation is an attribute, and a graph

@@ -168,6 +168,13 @@ constexpr std::uint8_t kOpMaximum = 15;
 constexpr std::uint8_t kOpMinimum = 16;
 constexpr std::uint8_t kOpDiv = 17;
 constexpr std::uint8_t kOpPad = 18;
+/* The two boundary operators (ADR-011): the only nodes whose input and output dtypes differ.
+ * Appended for the same reason every code above them was: a code is a decoder contract.
+ *
+ * 两个边界算子（ADR-011）：唯一「输入与输出 dtype 不同」的节点。与上面每个码一样是追加——
+ * 码是解码器的契约。 */
+constexpr std::uint8_t kOpQuantize = 30;
+constexpr std::uint8_t kOpDequantize = 31;
 
 inline std::uint32_t perm_of(std::uint32_t packed, std::uint32_t axis) { return (packed >> (3U * axis)) & 0x7U; }
 
@@ -1830,6 +1837,11 @@ inline bool parse_i8(std::vector<unsigned char> bytes, I8Blob* out, std::string*
 
 } // namespace detail
 
+/* Bytes per element. The int8 runner never needed this while every slot was one byte wide; a
+ * boundary operator is the first four-byte slot to appear in an int8 graph.
+ * 每元素字节数。int8 读取器在所有槽都是一字节时不需要它；边界算子是 int8 图里第一个四字节槽。 */
+inline std::size_t slot_width(std::uint32_t dtype) { return dtype == kDtypeF32 || dtype == 3U ? 4U : 1U; }
+
 inline std::size_t element_count(const I8Slot& slot) {
     std::size_t total = 1;
     for (std::uint32_t axis = 0; axis < slot.rank; ++axis) {
@@ -1943,7 +1955,7 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             node.op != kOpConcat && node.op != kOpMaxPool2d && node.op != kOpSlice &&
             node.op != kOpTranspose && node.op != kOpResize && node.op != kOpAdd && node.op != kOpSub &&
             node.op != kOpSoftmax && node.op != kOpActivation && node.op != kOpPad &&
-            node.op != kOpMul) {
+            node.op != kOpMul && node.op != kOpQuantize && node.op != kOpDequantize) {
             *err = "this reader runs conv2d/fc/transpose_conv plus the byte-moving structural "
                    "operators (concat, max_pool2d, slice); node " +
                    std::to_string(i) + " has op " + std::to_string(node.op);
@@ -1981,7 +1993,13 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             count[node->out_slot] = element_count(blob.slots[node->out_slot]);
             at[node->out_slot] = arena_need;
             placed[node->out_slot] = true;
-            arena_need += count[node->out_slot];
+            /* Byte offsets, not element offsets: this reader never had a float slot before, so
+             * one element was one byte and the two were the same number. A boundary operator
+             * introduces the first four-byte slot in an int8 graph, and planning in elements
+             * would hand it a quarter of the room it needs.
+             * 字节偏移而不是元素偏移：本读取器此前没有浮点槽，一元素就是一字节，两个数相等。
+             * 边界算子让 int8 图里第一次出现四字节槽，按元素规划只会给它四分之一的房间。 */
+            arena_need += count[node->out_slot] * slot_width(blob.slots[node->out_slot].dtype);
         }
     }
     count[input_slot_index] = element_count(blob.slots[input_slot_index]);
@@ -2333,6 +2351,72 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
                                                    &a_quant, &b_quant, &y_quant);
             if (status != INFR_OK) {
                 *err = "infr_mul_i8_requant: " + std::string(infr_status_str(status));
+                return false;
+            }
+            continue;
+        }
+
+        if (node->op == kOpQuantize || node->op == kOpDequantize) {
+            /* The two boundary nodes: the only place this reader may read a slot and write one of
+             * a different width. The f32 side is the arena offset scaled by the slot's own width;
+             * the quantisation record is the **integer** side's, which is the output for
+             * `quantize` and the input for `dequantize` (ADR-011) -- taking the output's record
+             * unconditionally, as the executor used to, would hand `dequantize` a null scale.
+             *
+             * 两个边界节点：本读取器唯一可以读一种宽度、写另一种宽度的地方。f32 侧是 arena 偏移按
+             * 槽自己的宽度算出的地址；量化记录取**整数**那侧的，`quantize` 是输出、`dequantize`
+             * 是输入（ADR-011）——像执行器原先那样无条件取输出槽的记录，会让 `dequantize` 拿到
+             * 空 scale。 */
+            const I8Slot& x_slot = blob.slots[node->in_slot];
+            const I8Slot& y_slot = blob.slots[node->out_slot];
+            const std::size_t n = element_count(y_slot);
+            if (element_count(x_slot) != n) {
+                *err = "a boundary node's two slots must hold the same number of elements";
+                return false;
+            }
+            const I8Slot& record = node->op == kOpQuantize ? y_slot : x_slot;
+            if (record.quant_kind == 0U) {
+                *err = "slot " + record.name + " carries no quantisation record, so a boundary node "
+                       "has no scale to work with";
+                return false;
+            }
+            infr_quant quant{};
+            quant.kind = INFR_QUANT_PER_TENSOR;
+            quant.scale = record.scale;
+            quant.zero_point = record.zero_point;
+            /* A slot's bytes live in one of three places, and this is the **rule**, not a choice
+             * each arm makes: the graph input is the caller's buffer, a constant lives in the
+             * blob's own image, everything else in the arena. Reading the input from the arena
+             * instead is how the add arm once produced a row of 127 (G-362); the first version of
+             * this arm made the same mistake and returned zeros for every element.
+             * 一个槽的字节住在三处之一，这是**规则**而不是每个臂各选一次：图输入是调用方的缓冲区、
+             * 常量住在 blob 自己的映像里、其余在 arena。把输入当 arena 读，正是 add 臂曾经产出一整行
+             * 127 的原因（G-362）；本臂第一版犯的也是这个错，于是每个元素都返回 0。 */
+            const auto slot_pointer = [&](std::uint32_t slot) -> unsigned char* {
+                if (slot == input_slot_index) {
+                    return reinterpret_cast<unsigned char*>(const_cast<std::int8_t*>(input));
+                }
+                if (blob.slots[slot].byte_len != 0) {
+                    return const_cast<unsigned char*>(blob.bytes.data() + blob.slots[slot].payload);
+                }
+                return arena->data() + at[slot];
+            };
+            auto* y_bytes = slot_pointer(node->out_slot);
+            const auto* x_bytes = slot_pointer(node->in_slot);
+            infr_status status = INFR_OK;
+            if (node->op == kOpQuantize) {
+                status = infr_quantize_i8(reinterpret_cast<const float*>(x_bytes),
+                                          reinterpret_cast<std::int8_t*>(y_bytes),
+                                          static_cast<std::uint32_t>(n), &quant);
+            } else {
+                status = infr_dequantize_i8(reinterpret_cast<const std::int8_t*>(x_bytes),
+                                            reinterpret_cast<float*>(y_bytes),
+                                            static_cast<std::uint32_t>(n), &quant);
+            }
+            if (status != INFR_OK) {
+                *err = std::string("boundary node ") +
+                       (node->op == kOpQuantize ? "quantize: " : "dequantize: ") +
+                       infr_status_str(status);
                 return false;
             }
             continue;
