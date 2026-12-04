@@ -48,6 +48,9 @@ CMSIS_SOURCES = [
     # 会让缺失的符号藏到有人真的构建另一类调用时才露头。
     CMSIS / "Source" / "ConvolutionFunctions" / "arm_depthwise_conv_s8.c",
     CMSIS / "Source" / "ConvolutionFunctions" / "arm_depthwise_conv_3x3_s8.c",
+    CMSIS / "Source" / "FullyConnectedFunctions" / "arm_fully_connected_s8.c",
+    CMSIS / "Source" / "FullyConnectedFunctions" / "arm_fully_connected_get_buffer_sizes_s8.c",
+    CMSIS / "Source" / "NNSupportFunctions" / "arm_nn_vec_mat_mult_t_s8.c",
 ]
 
 REFERENCE_SOURCES = [

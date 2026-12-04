@@ -53,6 +53,9 @@ CMSIS_SOURCES = [
     CMSIS / "Source" / "ConvolutionFunctions" / "arm_nn_mat_mult_kernel_s8_s16.c",
     CMSIS / "Source" / "ConvolutionFunctions" / "arm_nn_mat_mult_kernel_row_offset_s8_s16.c",
     CMSIS / "Source" / "NNSupportFunctions" / "arm_s8_to_s16_unordered_with_offset.c",
+    CMSIS / "Source" / "FullyConnectedFunctions" / "arm_fully_connected_s8.c",
+    CMSIS / "Source" / "FullyConnectedFunctions" / "arm_fully_connected_get_buffer_sizes_s8.c",
+    CMSIS / "Source" / "NNSupportFunctions" / "arm_nn_vec_mat_mult_t_s8.c",
 ]
 
 #: The runtime path the reference goes through, exactly as the convolution probe links it.
