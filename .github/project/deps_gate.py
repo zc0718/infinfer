@@ -216,6 +216,21 @@ def check(root, data_path=None):
             )
         if not str(entry.get("license_evidence", "")).strip():
             problems.append(f"deps: '{name}' has no license_evidence -- an SPDX id alone is a guess")
+        # D3b -- the licences an entry's own dependencies carry. Without this half, adding a licence
+        # to `allowed_licences` for a transitive dependency is a declaration nothing reads, which is
+        # exactly the "declared but not measured" shape this repository keeps catching (measured:
+        # `BSD-2-Clause` was allowed for pthreadpool/cpuinfo but no rule consulted it).
+        #
+        # D3b——一个条目自己的依赖带的许可。没有这半边，为某个传递依赖往 `allowed_licences` 里加
+        # 一条就是没人读的声明，正是本仓反复在抓的"声明了但没量"（实测：为 pthreadpool/cpuinfo
+        # 放行 `BSD-2-Clause` 之后，没有任何规则会去读它）。
+        for transitive in entry.get("transitive_licences") or ():
+            if transitive not in allowed:
+                problems.append(
+                    f"deps: '{name}' carries transitive licence '{transitive}', which is not in "
+                    f"allowed_licences {sorted(allowed)} -- a dependency of a dependency ships the "
+                    "same obligations as a direct one"
+                )
         if entry.get("license_status") == "unverified" and entry.get("redistributed"):
             problems.append(
                 f"deps: '{name}' is redistributed with an unverified licence -- that combination is "
@@ -382,6 +397,21 @@ def selftest():
         (root / "conandata.yml").write_text(
             "requirements:\n  - \"zlib/1.3.1\"\n", encoding="utf-8"
         )
+
+        problems = run([entry(transitive_licences=["BSD-2-Clause"])])
+        if any("transitive licence 'BSD-2-Clause'" in p for p in problems):
+            print("[deps:selftest] PASS D3b a transitive licence outside the allowance is red")
+        else:
+            failures += 1
+            print(f"[deps:selftest] FAIL D3b expected the transitive-licence report, got {problems}")
+
+        problems = run([entry(transitive_licences=["BSD-2-Clause"])],
+                       allowed=("Zlib", "Apache-2.0", "BSD-2-Clause"))
+        if not problems:
+            print("[deps:selftest] PASS D3b a transitive licence inside the allowance is green")
+        else:
+            failures += 1
+            print(f"[deps:selftest] FAIL D3b expected a clean run, got {problems}")
 
         problems = run([entry(conan="dlib")])
         if any("outlived the dependency" in p for p in problems):
