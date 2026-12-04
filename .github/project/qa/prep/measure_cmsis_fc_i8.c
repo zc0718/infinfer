@@ -30,10 +30,47 @@
 #include <string.h>
 
 #include <infinfer/kernel/kernel.h>
+#include <infinfer/runtime/backend.h>
 
 #include <arm_nnfunctions.h>
 
 #include "scalar_internal.h"
+
+/* `--bridge` adds a third buffer: the graph layer's capability (`infr_backend_fc_i8`) computes the
+ * whole row in one call, so this compares its argument mapping against the reference. The link wraps
+ * `arm_fully_connected_s8` and counts who called it; a call made while the harness's own direct
+ * invocation is in flight is the harness, anything else came from the capability. In `--bridge` mode
+ * a zero count is a hard failure (exit 240), because "the two buffers agree" would otherwise be a
+ * statement about a capability that was never reached.
+ *
+ * `--bridge` 加第三块缓冲：图层的**能力**（`infr_backend_fc_i8`）一次算完整行，所以这块比对的
+ * 是它的实参映射是否等同于参考。链接期把 `arm_fully_connected_s8` 包一层并统计调用者；量具自己
+ * 直调期间的调用记在量具名下，其余都来自能力。`--bridge` 下计数为 0 是硬失败（退出 240），否则
+ * "两块缓冲一致"讲的是一个根本没被碰到的能力。 */
+#if defined(MEASURE_BRIDGE) && MEASURE_BRIDGE
+static volatile int g_in_harness_call;
+static volatile unsigned g_bridge_calls;
+
+arm_cmsis_nn_status __real_arm_fully_connected_s8(
+    const cmsis_nn_context *ctx, const cmsis_nn_fc_params *fc_params,
+    const cmsis_nn_per_tensor_quant_params *quant_params, const cmsis_nn_dims *input_dims,
+    const int8_t *input_data, const cmsis_nn_dims *filter_dims, const int8_t *filter_data,
+    const cmsis_nn_dims *bias_dims, const int32_t *bias_data, const cmsis_nn_dims *output_dims,
+    int8_t *output_data);
+
+arm_cmsis_nn_status __wrap_arm_fully_connected_s8(
+    const cmsis_nn_context *ctx, const cmsis_nn_fc_params *fc_params,
+    const cmsis_nn_per_tensor_quant_params *quant_params, const cmsis_nn_dims *input_dims,
+    const int8_t *input_data, const cmsis_nn_dims *filter_dims, const int8_t *filter_data,
+    const cmsis_nn_dims *bias_dims, const int32_t *bias_data, const cmsis_nn_dims *output_dims,
+    int8_t *output_data) {
+    if (g_in_harness_call == 0) {
+        ++g_bridge_calls;
+    }
+    return __real_arm_fully_connected_s8(ctx, fc_params, quant_params, input_dims, input_data, filter_dims,
+                                         filter_data, bias_dims, bias_data, output_dims, output_data);
+}
+#endif
 
 /* 64 inputs, 8 output channels. The reduction is long enough that an ordering difference in the
  * accumulator would show, and the channel count is above one so "wrote every channel" is a claim
@@ -51,6 +88,7 @@ static int8_t g_x[K];
 static int8_t g_w[OUT * K];
 static int8_t g_out_ref[OUT];
 static int8_t g_out_cmsis[OUT];
+static int8_t g_out_bridge[OUT];
 static int8_t g_scratch[2048];
 
 /* Deterministic and not flat: a constant input would hide an indexing mistake behind symmetry.
@@ -211,7 +249,9 @@ static int32_t run_cmsis(void) {
     ctx.buf = g_scratch;
     ctx.size = (int32_t)sizeof(g_scratch);
 
-    /* No bias on either side: `fc` is "dot then requantise", and a composed fully-connected adds
+#if defined(MEASURE_BRIDGE) && MEASURE_BRIDGE
+    g_in_harness_call = 1;
+#endif    /* No bias on either side: `fc` is "dot then requantise", and a composed fully-connected adds
      * its bias in a separate `add`. Passing NULL with `bias_dims` sized to `out_c` is the
      * documented "no bias" form.
      *
@@ -220,7 +260,45 @@ static int32_t run_cmsis(void) {
     const arm_cmsis_nn_status status =
         arm_fully_connected_s8(&ctx, &params, &quant_params, &input_dims, g_x, &filter_dims, g_w, &bias_dims, NULL,
                                &output_dims, g_out_cmsis);
+#if defined(MEASURE_BRIDGE) && MEASURE_BRIDGE
+    g_in_harness_call = 0;
+#endif
     return status == ARM_CMSIS_NN_SUCCESS ? 0 : -3;
+}
+
+/* The capability path: one call for the whole row, with the q31 pair taken from the **same** record
+ * the reference was given. Returns 1 when no backend is compiled in, which is a legitimate outcome
+ * rather than a failure -- the plain build has no capability to exercise.
+ *
+ * 能力路径：一次调用算完整行，定点对取自**同一个**记录（参考也是从它取的）。没有编入后端时返回
+ * 1，那是合法结果而不是失败——plain 构建本来就没有能力可跑。 */
+static int32_t run_bridge(void) {
+    infr_quant quant;
+    if (make_quant(&quant) != INFR_OK) {
+        return -1;
+    }
+    const uint32_t need = infr_backend_fc_i8_scratch_bytes(K, OUT);
+    if (need > sizeof(g_scratch)) {
+        return -2;
+    }
+    infr_backend_fc_i8_args args;
+    memset(&args, 0, sizeof(args));
+    args.input = g_x;
+    args.filter = g_w;
+    args.bias = NULL;
+    args.output = g_out_bridge;
+    args.terms = K;
+    args.out_c = OUT;
+    args.multiplier_q31 = quant.requant_multiplier_q31;
+    args.shift = quant.requant_shift;
+    args.output_zero_point = quant.zero_point;
+    args.scratch = need == 0U ? NULL : g_scratch;
+    args.scratch_bytes = need;
+    const infr_status status = infr_backend_fc_i8(&args);
+    if (status == INFR_ERR_NOT_IMPLEMENTED) {
+        return 1;
+    }
+    return status == INFR_OK ? 0 : -3;
 }
 
 /* The vector table the repository's linker script emits names this handler for every architectural
@@ -261,6 +339,19 @@ void reset_handler(void) {
     if (cmsis_status != 0) {
         semihost_exit(210u + (unsigned)(-cmsis_status));
     }
+    const int32_t bridge_status = run_bridge();
+    if (bridge_status < 0) {
+        semihost_exit(220u + (unsigned)(-bridge_status));
+    }
+#if defined(MEASURE_BRIDGE) && MEASURE_BRIDGE
+    /* The capability is the only thing that must have called the vendor here; if it did not, "the two
+     * buffers agree" is a statement about the direct call and says nothing about the capability.
+     *
+     * 这里必须只有能力去调厂商函数；它没调的话，"两块缓冲一致"讲的是直调，与能力无关。 */
+    if (g_bridge_calls == 0U) {
+        semihost_exit(240u);
+    }
+#endif
 
     unsigned mismatched = 0U;
     unsigned worst = 0U;
@@ -272,6 +363,19 @@ void reset_handler(void) {
             ++mismatched;
             if (diff > worst) {
                 worst = diff;
+            }
+        }
+    }
+    if (bridge_status == 0) {
+        for (unsigned i = 0; i < OUT; ++i) {
+            const int a = (int)g_out_ref[i];
+            const int b = (int)g_out_bridge[i];
+            const unsigned diff = (unsigned)(a > b ? a - b : b - a);
+            if (diff != 0U) {
+                ++mismatched;
+                if (diff > worst) {
+                    worst = diff;
+                }
             }
         }
     }

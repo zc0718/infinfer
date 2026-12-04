@@ -304,6 +304,71 @@ infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args) {
     return status == ARM_CMSIS_NN_SUCCESS ? INFR_OK : INFR_ERR_UNSUPPORTED;
 }
 
+/* One row of the int8 fully-connected, and the reason it is a capability rather than an `fc` row: the
+ * call needs `terms` and `out_c`, and the kernel contract carries neither (G-389).
+ *
+ * int8 全连接的一行，以及它为什么是**能力**而不是 `fc` 行：这次调用需要 `terms` 与 `out_c`，而
+ * 内核契约两者都不带（G-389）。 */
+uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c) {
+    if (terms == 0U || out_c == 0U) {
+        return 0U;
+    }
+    /* `filter_dims->n` is the reduction depth for this entry point, not the output count -- the same
+     * field means the opposite thing next door in `arm_convolve_s8`, which is how the first build of
+     * the parity probe produced a full-scale difference (G-388).
+     *
+     * 这个入口里 `filter_dims->n` 是**归约深度**而不是输出个数——同一个字段在隔壁 `arm_convolve_s8`
+     * 里意思相反，对拍量具第一次构建就是这么拿到满量程差异的（G-388）。 */
+    const cmsis_nn_dims filter_dims = {(int32_t)terms, 1, 1, (int32_t)out_c};
+    const int32_t need = arm_fully_connected_s8_get_buffer_size(&filter_dims);
+    return need > 0 ? (uint32_t)need : 0U;
+}
+
+infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args) {
+    if (args == NULL || args->input == NULL || args->filter == NULL || args->output == NULL || args->terms == 0U ||
+        args->out_c == 0U) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* A zero multiplier is the "portable form only" record the kernel contract allows callers to
+     * leave behind; this seam works in the fixed-point pair and cannot honour it.
+     *
+     * 乘子为 0 是内核契约允许调用方留下的"只有可移植形式"记录；本接缝在定点对上工作，无法兑现它。 */
+    if (args->multiplier_q31 == 0) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const uint32_t need = infr_backend_fc_i8_scratch_bytes(args->terms, args->out_c);
+    if (need != 0U && (args->scratch == NULL || args->scratch_bytes < need)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+
+    cmsis_nn_fc_params params;
+    memset(&params, 0, sizeof(params));
+    /* Zero: the reference does not centre its input and this seam does not either (G-388). */
+    params.input_offset = 0;
+    params.filter_offset = 0;
+    params.output_offset = args->output_zero_point;
+    params.activation.min = -128;
+    params.activation.max = 127;
+
+    cmsis_nn_per_tensor_quant_params quant_params;
+    quant_params.multiplier = args->multiplier_q31;
+    quant_params.shift = args->shift;
+
+    const cmsis_nn_dims input_dims = {1, 1, 1, (int32_t)args->terms};
+    const cmsis_nn_dims filter_dims = {(int32_t)args->terms, 1, 1, (int32_t)args->out_c};
+    const cmsis_nn_dims bias_dims = {1, 1, 1, (int32_t)args->out_c};
+    const cmsis_nn_dims output_dims = {1, 1, 1, (int32_t)args->out_c};
+
+    cmsis_nn_context context;
+    context.buf = args->scratch;
+    context.size = (int32_t)args->scratch_bytes;
+
+    const arm_cmsis_nn_status status = arm_fully_connected_s8(
+        &context, &params, &quant_params, &input_dims, (const int8_t *)args->input, &filter_dims,
+        (const int8_t *)args->filter, &bias_dims, args->bias, &output_dims, (int8_t *)args->output);
+    return status == ARM_CMSIS_NN_SUCCESS ? INFR_OK : INFR_ERR_UNSUPPORTED;
+}
+
 #else
 
 /* No symbols, by design. A typedef is the smallest legal way to keep the unit
@@ -337,6 +402,17 @@ uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint
 }
 
 infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args) {
+    (void)args;
+    return INFR_ERR_NOT_IMPLEMENTED;
+}
+
+uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c) {
+    (void)terms;
+    (void)out_c;
+    return 0U;
+}
+
+infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args) {
     (void)args;
     return INFR_ERR_NOT_IMPLEMENTED;
 }

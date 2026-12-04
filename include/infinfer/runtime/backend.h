@@ -211,6 +211,78 @@ uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint
  */
 infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args);
 
+/**
+ * @brief [en] The arguments of one int8 fully-connected layer.
+ * @brief [zh] 一次 int8 全连接的实参。
+ * @note [en] One call covers a whole row: `out_c` outputs from `terms` inputs. That is precisely why
+ * this cannot be an `fc` kernel row -- the kernel contract is one dot product and carries neither
+ * `terms` nor `out_c` (G-389). The filter is `[out_c][terms]` row-major, which is the same layout the
+ * reference keeps, so unlike the depthwise case nothing has to be restated.
+ * @note [zh] 一次调用覆盖一整行：`terms` 个输入得到 `out_c` 个输出。这正是它做不成 `fc` 内核行的
+ * 原因——内核契约是一次点积，既不带 `terms` 也不带 `out_c`（G-389）。滤波是 `[out_c][terms]`
+ * 行主序，与参考保持一致，所以与深卷积不同，这里没有需要重述的东西。
+ * @note [en] The requantisation arrives as the resolved q31 pair rather than as scales: the graph has
+ * already turned the ratio into that pair once, and a second derivation here would be a second
+ * opinion about rounding.
+ * @note [zh] 再量化以**已解析的 q31 对**传入，而不是尺度：图层已经把那比值算成这对数一次，这里再推
+ * 一次就是对舍入的第二个意见。
+ * @since 0.1.0
+ */
+typedef struct infr_backend_fc_i8_args {
+    /** @brief [en] One row of `terms` inputs. @brief [zh] 一行 `terms` 个输入。 */
+    const int8_t *input;
+    /** @brief [en] `[out_c][terms]`, row-major. @brief [zh] `[out_c][terms]`，行主序。 */
+    const int8_t *filter;
+    /** @brief [en] Optional bias, `out_c` values. @brief [zh] 可选偏置，`out_c` 个值。 */
+    const int32_t *bias;
+    /** @brief [en] `out_c` outputs. @brief [zh] `out_c` 个输出。 */
+    int8_t *output;
+    /** @brief [en] Reduction length. @brief [zh] 归约长度。 */
+    uint32_t terms;
+    /** @brief [en] Output channels. @brief [zh] 输出通道数。 */
+    uint32_t out_c;
+    /** @brief [en] Q0.31 multiplier of the requantisation. @brief [zh] 再量化的 Q0.31 乘子。 */
+    int32_t multiplier_q31;
+    /** @brief [en] Its shift. @brief [zh] 对应的移位量。 */
+    int32_t shift;
+    /** @brief [en] Output zero point. @brief [zh] 输出零点。 */
+    int32_t output_zero_point;
+    /** @brief [en] Scratch from `infr_backend_fc_i8_scratch_bytes`, or NULL when that returned 0.
+     * @brief [zh] 来自 `infr_backend_fc_i8_scratch_bytes` 的临时缓冲；它返回 0 时为 NULL。 */
+    void *scratch;
+    /** @brief [en] How many bytes `scratch` has. @brief [zh] `scratch` 有多少字节。 */
+    uint32_t scratch_bytes;
+} infr_backend_fc_i8_args;
+
+/**
+ * @brief [en] How many bytes of scratch one int8 fully-connected needs.
+ * @brief [zh] 一次 int8 全连接需要多少字节临时缓冲。
+ * @param terms [en] Reduction length. @param terms [zh] 归约长度。
+ * @param out_c [en] Output channels. @param out_c [zh] 输出通道数。
+ * @return [en] Bytes the caller must hand over, or 0 when neither scratch nor a backend is present.
+ * @return [zh] 调用方必须交出的字节数；既不需要缓冲、也没有编入后端时返回 0。
+ * @since 0.1.0
+ */
+uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c);
+
+/**
+ * @brief [en] Run one int8 fully-connected row on the vendor backend.
+ * @brief [zh] 在厂商后端上跑一行 int8 全连接。
+ * @param args [en] Everything the call needs. @param args [zh] 这次调用需要的一切。
+ * @return INFR_OK on success; INFR_ERR_INVALID_ARGUMENT for a NULL argument, a zero length, or a
+ * multiplier of zero (the "portable form only" record this seam cannot use);
+ * INFR_ERR_NOT_IMPLEMENTED when no backend is compiled in.
+ * @note [en] The input is **not** centred here. `infr_scalar_fc_i8` accumulates `x * w` with no
+ * zero-point correction -- centring is the graph layer's job -- while the vendor call applies its
+ * own `input_offset` internally, so this seam passes zero. Measured: handing the zero point over
+ * made every channel differ by full scale (G-388).
+ * @note [zh] 这里的输入**不做定心**。`infr_scalar_fc_i8` 累加 `x * w` 时不做零点修正——定心是图层的
+ * 活——而厂商调用在内部应用自己的 `input_offset`，所以本接缝传 0。实测：把零点交出去会让每个通道
+ * 差满量程（G-388）。
+ * @since 0.1.0
+ */
+infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args);
+
 #ifdef __cplusplus
 }
 #endif

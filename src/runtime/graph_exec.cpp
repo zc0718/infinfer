@@ -1,4 +1,5 @@
 // Conan::ImportStart
+#include <infinfer/runtime/backend.h>
 #include <infinfer/runtime/graph_exec.h>
 // Conan::ImportEnd
 
@@ -412,6 +413,45 @@ infr_status infr_graph_forward(infr_graph* graph) {
             const auto* xi = static_cast<const std::int8_t*>(graph->data[node.inputs[0]]);
             const auto* wi = static_cast<const std::int8_t*>(graph->data[node.inputs[1]]);
             auto* yi = static_cast<std::int8_t*>(graph->data[out]);
+            /* The vendor capability computes the whole row in one call, which is the only reason it is
+             * worth reaching for: this loop is `rows * cols` dot products and the call overhead is most
+             * of what a small fully-connected spends (the same finding that put "call per pixel" ahead
+             * of "call per element" in conv2d). A refusal -- no backend, a zero multiplier, a scratch
+             * that does not fit -- falls through to the loop below, so the numbers stay correct in every
+             * configuration.
+             *
+             * 厂商能力一次算完整行，这也是它值得用的唯一理由：下面是 `rows * cols` 次点积，而小全连接
+             * 的开销大头就是调用本身（与 conv2d 里"逐像素调用"胜过"逐元素调用"是同一个发现）。拒绝时
+             * ——没后端、乘子为 0、缓冲不够——落到下面的循环，所以每种配置下数字都对。 */
+            bool vendor_ran = quant != nullptr && quant->requant_multiplier_q31 != 0;
+            if (vendor_ran) {
+                const uint32_t need = infr_backend_fc_i8_scratch_bytes(xs.cols, ys.cols);
+                const size_t vendor_mark = infr_workspace_mark(graph->workspace);
+                void* scratch = nullptr;
+                if (need != 0U) {
+                    vendor_ran =
+                        infr_workspace_alloc(graph->workspace, need, alignof(std::int32_t), &scratch) == INFR_OK;
+                }
+                for (uint32_t r = 0U; vendor_ran && r < ys.rows; ++r) {
+                    infr_backend_fc_i8_args args{};
+                    args.input = xi + (r * xs.cols);
+                    args.filter = wi;
+                    args.bias = nullptr;
+                    args.output = yi + (r * ys.cols);
+                    args.terms = xs.cols;
+                    args.out_c = ys.cols;
+                    args.multiplier_q31 = quant->requant_multiplier_q31;
+                    args.shift = quant->requant_shift;
+                    args.output_zero_point = quant->zero_point;
+                    args.scratch = scratch;
+                    args.scratch_bytes = need;
+                    vendor_ran = infr_backend_fc_i8(&args) == INFR_OK;
+                }
+                if (vendor_ran) {
+                    continue;
+                }
+                (void)infr_workspace_release(graph->workspace, vendor_mark);
+            }
             for (uint32_t r = 0U; r < ys.rows; ++r) {
                 for (uint32_t c = 0U; c < ys.cols; ++c) {
                     const void* inputs[2] = {xi + (r * xs.cols), wi + (c * xs.cols)};

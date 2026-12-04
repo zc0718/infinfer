@@ -44,6 +44,20 @@ CMSIS_SOURCES = [
     CMSIS / "Source" / "FullyConnectedFunctions" / "arm_fully_connected_s8.c",
     CMSIS / "Source" / "FullyConnectedFunctions" / "arm_fully_connected_get_buffer_sizes_s8.c",
     CMSIS / "Source" / "NNSupportFunctions" / "arm_nn_vec_mat_mult_t_s8.c",
+    # The backend is one translation unit carrying three branches. `--bridge` compiles it in, so the
+    # convolution and depthwise bodies have to be here even though this fixture never calls them.
+    # Linking only what the fixture calls is what let a missing symbol hide until someone built the
+    # other kind of call.
+    #
+    # 后端是一个翻译单元、带着三个分支。`--bridge` 会把它编进来，所以即使本夹具从不调卷积与深卷积体，
+    # 它们也得在。只链夹具调到的东西，正是让缺失符号藏到有人构建另一类调用时才露头的做法。
+    CMSIS / "Source" / "ConvolutionFunctions" / "arm_convolve_s8.c",
+    CMSIS / "Source" / "ConvolutionFunctions" / "arm_convolve_get_buffer_sizes_s8.c",
+    CMSIS / "Source" / "ConvolutionFunctions" / "arm_nn_mat_mult_kernel_s8_s16.c",
+    CMSIS / "Source" / "ConvolutionFunctions" / "arm_nn_mat_mult_kernel_row_offset_s8_s16.c",
+    CMSIS / "Source" / "ConvolutionFunctions" / "arm_depthwise_conv_s8.c",
+    CMSIS / "Source" / "ConvolutionFunctions" / "arm_depthwise_conv_3x3_s8.c",
+    CMSIS / "Source" / "NNSupportFunctions" / "arm_s8_to_s16_unordered_with_offset.c",
 ]
 
 #: `infr_scalar_fc_i8` lives here, and it needs the quantisation helper it shares with every other
@@ -51,6 +65,13 @@ CMSIS_SOURCES = [
 REFERENCE_SOURCES = [
     ROOT / "src" / "kernel" / "scalar" / "fc.c",
     ROOT / "src" / "kernel" / "scalar" / "quant.c",
+    # The capability lives here, and the same unit is the only definition of its symbols in every
+    # configuration -- off it compiles to stubs, which is what lets the plain build exercise the
+    # "no backend" path instead of failing to link.
+    #
+    # 能力就在这里，而且这个单元在每种配置下都是它那些符号的唯一定义——关掉时它编成桩，这正是 plain
+    # 构建能跑"无后端"路径而不是链不上的原因。
+    ROOT / "src" / "backend" / "cmsis_nn.c",
 ]
 
 #: Board CPU flags come from the profile, like every other image in this repository.
@@ -78,10 +99,14 @@ def main() -> int:
     ap.add_argument("--board", default="m4-an386", choices=sorted(BOARDS))
     ap.add_argument("--selftest", action="store_true",
                     help="bias the CMSIS-NN output zero point and require the image to see a difference")
+    ap.add_argument("--bridge", action="store_true",
+                    help="compile the backend in, add the capability path, and require the shim to prove it engaged")
     ap.add_argument("--keep", action="store_true", help="keep the ELF and print its path")
     args = ap.parse_args()
 
     harness_flags = [f"-DMEASURE_WRONG_ZERO_POINT={1}"] if args.selftest else []
+    if args.bridge:
+        harness_flags.append("-DMEASURE_BRIDGE=1")
 
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp)
@@ -99,6 +124,12 @@ def main() -> int:
             "-I", str(ROOT / "src" / "kernel" / "scalar"),
             "-I", str(CMSIS / "Include"),
         ]
+        if args.bridge:
+            # The option a real build would switch on. Without it the backend unit compiles to stubs
+            # and the shim would count zero calls by construction.
+            #
+            # 真实构建会打开的那个开关。不传它，后端单元编成桩，下面的统计必然为 0。
+            common.append("-DINFR_WITH_CMSIS_NN=1")
         objects: list[str] = []
         for src in _sources():
             # The object name keeps the directory: several tiers ship a `register.c`, and a name
@@ -121,6 +152,7 @@ def main() -> int:
             str(_tool()),
             "-mcpu=" + BOARDS[args.board], "-mthumb", "-O2",
             "-nostartfiles", "--specs=nosys.specs", "-Wl,--gc-sections",
+            *(["-Wl,--wrap=arm_fully_connected_s8"] if args.bridge else []),
             "-T", str(ld),
             *objects,
             "-lm", "-o", str(elf),
@@ -149,6 +181,10 @@ def main() -> int:
         match = re.search(r"qemu exit (\d+)", done.stdout + done.stderr)
         if match:
             code = int(match.group(1))
+        if code == 240:
+            print("[measure-fc-i8:bridge] FAIL the capability never called the vendor, so the two "
+                  "buffers agreeing says nothing about the bridge", file=sys.stderr)
+            return 1
         if args.selftest:
             if code == 0:
                 print("[measure-fc-i8:selftest] FAIL a biased zero point still compared equal, so the "
