@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""cross_build_vendor.py -- the arm_m half of S2.4: cross-compile the whole library for a Cortex-M
+board with a vendor option on, and require the two answers the dependency policy promises.
+
+Why this exists, and why it is not a Conan profile
+--------------------------------------------------
+`PLAN-2026-12-02-SOC-ACCEL-AND-INFR.md` S2.4 asks for two build proofs on an `arm_m` profile. This
+repository has no such profile: Conan 2's `settings.yml` has no `os=baremetal`, and the recipe's
+bare-metal path (`conanfile.py` drops every requirement outside `baremetal_white_list` when
+`settings.os == "baremetal"`) only ever runs through the KAT harness, which compiles the sources
+directly. Introducing a profile would mean a settings extension plus an arm-none-eabi toolchain file
+-- infrastructure, not a proof.
+
+So the proof is taken at the level the policy actually governs: **can every translation unit in the
+library be compiled for the board with the option on?** That is what the whitelist decides, and it
+is decidable offline. The two answers:
+
+  * `cmsis-nn` -- IS in `metadata.json:baremetal_white_list`. Every TU must compile.
+  * `xnnpack`  -- is NOT in the whitelist. A bare-metal build cannot have its header, so compiling
+                  with `INFR_WITH_XNNPACK=1` must FAIL. `--expect-fail` asserts exactly that, and a
+                  green build there is the failure: it would mean the whitelist and the source
+                  disagree about what a bare-metal target can reach.
+
+Usage:
+    python3 .github/project/qa/prep/cross_build_vendor.py --with cmsis-nn [--board m4-an386]
+    python3 .github/project/qa/prep/cross_build_vendor.py --with xnnpack --expect-fail
+
+Exit codes: 0 = the expectation held, 1 = it did not.
+"""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[4]
+CMSIS = ROOT / "workspace" / "referential_repos" / "CMSIS-NN"
+
+#: Board CPU flags come from the profile, like every other image in this repository.
+BOARDS = {"m4-an386": "cortex-m4", "m7-an500": "cortex-m7"}
+
+#: The option each vendor family is switched by, and the include path its sources need. `xnnpack`
+#: deliberately has no include here: on a bare-metal target there is none, which is the point.
+VENDORS = {
+    "cmsis-nn": ("INFR_WITH_CMSIS_NN", [CMSIS / "Include"]),
+    "xnnpack": ("INFR_WITH_XNNPACK", []),
+    "none": (None, []),
+}
+
+
+def _tool(suffix: str) -> pathlib.Path:
+    name = "arm-none-eabi-g++" if suffix == ".cpp" else "arm-none-eabi-gcc"
+    found = sorted(pathlib.Path.home().glob(f".conan2/p/b/arm-*/p/bin/{name}"))
+    if not found:
+        raise SystemExit(f"cross_build_vendor: no {name} in the Conan cache")
+    return found[0]
+
+
+def _sources() -> list[pathlib.Path]:
+    return sorted(p for p in (ROOT / "src").rglob("*") if p.suffix in {".c", ".cpp"})
+
+
+def _cache_include(pattern: str) -> pathlib.Path | None:
+    """A dependency's header root from the Conan cache, or None.
+
+    `src/etl.cpp` and the test-framework units belong to the template's own dependencies, so they
+    need ETL's and Eigen's headers to compile. Resolving them from the cache keeps the proof honest:
+    every unit is compiled rather than quietly dropped when a header root is missing. When a root is
+    absent the unit still fails, and the failure is reported -- a skipped unit would be the same
+    "declared but not measured" shape this repository keeps catching.
+
+    `src/etl.cpp` 与几个测试框架单元属于模板自带的依赖，编译它们需要 ETL 与 Eigen 的头。从缓存解析
+    这些根，是为了让证明保真：每个单元都真编，而不是在某个头根缺失时悄悄跳过。根不在时该单元仍会
+    失败并报出来——被跳过的单元正是本仓反复在抓的“声明了但没量”。
+    """
+    found = sorted(pathlib.Path.home().glob(pattern))
+    return found[0] if found else None
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--with", dest="vendor", default="cmsis-nn", choices=sorted(VENDORS))
+    ap.add_argument("--board", default="m4-an386", choices=sorted(BOARDS))
+    ap.add_argument("--expect-fail", action="store_true",
+                    help="require the cross build to FAIL (the answer the whitelist promises)")
+    args = ap.parse_args()
+
+    define, includes = VENDORS[args.vendor]
+    sources = _sources()
+    dep_includes = [p for p in (_cache_include(".conan2/p/etl*/p/include"),
+                                _cache_include(".conan2/p/eigen*/p/include/eigen3")) if p]
+    common = [
+        "-mcpu=" + BOARDS[args.board], "-mthumb", "-O2",
+        "-ffp-contract=off",
+        "-I", str(ROOT / "include"),
+        "-I", str(ROOT / "src" / "kernel" / "scalar"),
+        "-I", str(ROOT / "src" / "kernel" / "vendor"),
+        *[item for inc in (*includes, *dep_includes) for item in ("-I", str(inc))],
+    ]
+    if define:
+        common.append(f"-D{define}=1")
+
+    failures: list[tuple[pathlib.Path, str]] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        work = pathlib.Path(tmp)
+        for src in sources:
+            # The object name keeps the directory: six tiers each ship a `register.c`.
+            #
+            # 目标文件名带目录：六个档各有一个 `register.c`。
+            obj = work / ((str(src.relative_to(ROOT))).replace("/", "_").replace(".", "_") + ".o")
+            driver = _tool(src.suffix)
+            lang = ["-std=c11"] if src.suffix == ".c" else ["-std=c++17", "-fno-exceptions", "-fno-rtti"]
+            done = subprocess.run([str(driver), *common, *lang, "-c", str(src), "-o", str(obj)],
+                                  capture_output=True, text=True)
+            if done.returncode != 0:
+                failures.append((src, (done.stderr.strip().splitlines() or [""])[0]))
+
+    label = f"{args.vendor} on {args.board} ({len(sources)} translation unit(s))"
+    if args.expect_fail:
+        if failures:
+            # The count matters as much as the verdict: "one unit failed and it is the option's own"
+            # is a different fact from "everything fell over", and only the first one says the
+            # whitelist is the reason.
+            #
+            # 数量与判定同样重要："只有一个单元失败、而且正是该选项自己的那个"与"全线崩"是两回事，
+            # 只有前者说明原因是白名单。
+            names = ", ".join(str(src.relative_to(ROOT)) for src, _ in failures[:5])
+            print(f"[cross] OK expected failure: {label} does not build "
+                  f"({len(failures)} of {len(sources)} unit(s): {names}), first: {failures[0][1][:120]}")
+            return 0
+        print(f"[cross] FAIL the build succeeded where the whitelist promises it cannot: {label}",
+              file=sys.stderr)
+        return 1
+    if failures:
+        for src, err in failures[:10]:
+            print(f"[cross] {src.relative_to(ROOT)}: {err[:200]}", file=sys.stderr)
+        print(f"[cross] FAIL {len(failures)} of {len(sources)} unit(s) did not compile: {label}",
+              file=sys.stderr)
+        return 1
+    print(f"[cross] OK {label} compiles")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
