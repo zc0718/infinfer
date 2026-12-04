@@ -454,7 +454,19 @@ class PackageRecipe(ConanFile):
                 "a header-only package has no component libraries")
         _normalized = {}
         for _from, _to in _edges.items():
-            _targets = _to if isinstance(_to, list) else [_to]
+            # A list, never a bare string: the schema says array, and a scalar used to be tolerated
+            # here only because nothing else read the key. CMakeLists.txt now derives these edges
+            # too, and two readers of one key must not disagree about its shape -- so the shape is
+            # enforced once, here, where the error can name the offender.
+            #
+            # 必须是列表，不能是裸字符串：schema 写的就是数组；以前容忍标量，只是因为没别的东西读这个
+            # 键。现在 CMakeLists.txt 也推导这些边，一个键的两个读者不能对它的形状有分歧——所以形状
+            # 只在这里判一次，错误还能点出是谁写错了。
+            if not isinstance(_to, list):
+                raise ConanInvalidConfiguration(
+                    f"component_requires: '{_from}' must be a list of component names, not "
+                    f"{type(_to).__name__}; write ['{self.name}_c'] instead of '{_to}'")
+            _targets = _to
             if _from not in _known or not _targets or any(_t not in _known or _t == _from for _t in _targets):
                 raise ConanInvalidConfiguration(
                     f"component_requires: invalid edge '{_from}' -> {_to}; known components are {sorted(_known)}")

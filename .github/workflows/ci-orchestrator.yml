@@ -34,7 +34,18 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Compare scaffold files with the pinned release
-        run: python3 .github/project/scaffold_gate.py
+        # A project that ships its own gate gets it; a stock tree keeps the template's check. The
+        # fallback is what makes this step safe in both trees -- pointing it unconditionally at a
+        # project-owned file would break every consumer of the template.
+        #
+        # 自带门禁的项目用自己的；素树继续用模板的检查。正是这个回退让本步骤在两种树里都成立——
+        # 无条件指向项目自有文件会让模板的每一个使用者都坏掉。
+        run: |
+          if [ -f .github/project/scaffold_gate.py ]; then
+            python3 .github/project/scaffold_gate.py
+          else
+            python3 .github/misc/scaffold_check.py
+          fi
 
   # Step 1: Call the metadata controller to analyze metadata.json
   controller:

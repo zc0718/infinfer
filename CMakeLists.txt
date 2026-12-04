@@ -246,22 +246,35 @@ else()  # general package
   # 组件名与边都不在下面复述：用 `LENGTH`/`MEMBER` 遍历那张表，增删一条边就只是改 metadata。键缺失
   # 表示没有边，即上游行为；接口列表保持上游自己的顺序——边一旦成为目标依赖，CMake 自己会排序，
   # 那个顺序不再携带含义。
-  string(JSON INFR_COMPONENT_COUNT ERROR_VARIABLE INFR_COMPONENT_ERROR
+  string(JSON HET_EDGE_COMPONENT_COUNT ERROR_VARIABLE HET_EDGE_COMPONENT_ERROR
           LENGTH "${METADATA_JSON}" component_requires)
-  if(NOT INFR_COMPONENT_COUNT MATCHES "^[0-9]+$")
+  if(NOT HET_EDGE_COMPONENT_COUNT MATCHES "^[0-9]+$")
     # no component edges declared: nothing to derive. 未声明组件边：无可推导。
-    set(INFR_COMPONENT_COUNT 0)
+    set(HET_EDGE_COMPONENT_COUNT 0)
   endif()
-  if(INFR_COMPONENT_COUNT GREATER 0)
-    math(EXPR INFR_COMPONENT_LAST "${INFR_COMPONENT_COUNT} - 1")
-    foreach(INFR_COMPONENT_INDEX RANGE 0 ${INFR_COMPONENT_LAST})
-      string(JSON INFR_COMPONENT MEMBER "${METADATA_JSON}" component_requires ${INFR_COMPONENT_INDEX})
-      string(JSON INFR_EDGE_COUNT LENGTH "${METADATA_JSON}" component_requires "${INFR_COMPONENT}")
-      if(INFR_EDGE_COUNT GREATER 0)
-        math(EXPR INFR_EDGE_LAST "${INFR_EDGE_COUNT} - 1")
-        foreach(INFR_EDGE_INDEX RANGE 0 ${INFR_EDGE_LAST})
-          string(JSON INFR_EDGE_DEP GET "${METADATA_JSON}" component_requires "${INFR_COMPONENT}" ${INFR_EDGE_INDEX})
-          target_link_libraries(${INFR_COMPONENT} PUBLIC ${INFR_EDGE_DEP})
+  if(HET_EDGE_COMPONENT_COUNT GREATER 0)
+    math(EXPR HET_EDGE_COMPONENT_LAST "${HET_EDGE_COMPONENT_COUNT} - 1")
+    foreach(HET_EDGE_COMPONENT_INDEX RANGE 0 ${HET_EDGE_COMPONENT_LAST})
+      string(JSON HET_EDGE_COMPONENT MEMBER "${METADATA_JSON}" component_requires ${HET_EDGE_COMPONENT_INDEX})
+      # The value must be an array. The recipe refuses anything else while configuring, so a Conan
+      # build never reaches this line with a scalar; the guard is for a bare-CMake tree that never
+      # went through the recipe, and it skips rather than aborting -- a derived link edge is not
+      # worth failing a whole configuration over.
+      #
+      # 值必须是数组。配方在 configure 阶段就会拒绝别的写法，所以走 Conan 的构建到不了这行；
+      # 这个守卫是给"没经过配方"的裸 CMake 树的，它选择跳过而不是中止——一条推导出来的链接边，
+      # 不值得让整个配置失败。
+      string(JSON HET_EDGE_TYPE ERROR_VARIABLE HET_EDGE_TYPE_ERROR TYPE
+              "${METADATA_JSON}" component_requires "${HET_EDGE_COMPONENT}")
+      if(NOT HET_EDGE_TYPE STREQUAL "ARRAY")
+        continue()
+      endif()
+      string(JSON HET_EDGE_COUNT LENGTH "${METADATA_JSON}" component_requires "${HET_EDGE_COMPONENT}")
+      if(HET_EDGE_COUNT GREATER 0)
+        math(EXPR HET_EDGE_LAST "${HET_EDGE_COUNT} - 1")
+        foreach(HET_EDGE_INDEX RANGE 0 ${HET_EDGE_LAST})
+          string(JSON HET_EDGE_DEP GET "${METADATA_JSON}" component_requires "${HET_EDGE_COMPONENT}" ${HET_EDGE_INDEX})
+          target_link_libraries(${HET_EDGE_COMPONENT} PUBLIC ${HET_EDGE_DEP})
         endforeach()
       endif()
     endforeach()
@@ -277,7 +290,9 @@ else()  # general package
   # Unix 把 C 数学库与 C 运行库分开放，Windows 折进 CRT、macOS 折进 libSystem。这是**平台默认**而不是
   # 项目声明——`m` 是链接约定，不该要求项目为了"能链接"去记住它。这里与配方各写一次，是因为两者到达
   # 不同消费者：这一行进树内构建与 `install(EXPORT)` 配置，配方里的 `cpp_info.system_libs` 进
-  # Conan 消费者（CMakeDeps）。两边对同一批平台都是无条件的，因此不存在会漂的取值。
+  # Conan 消费者（CMakeDeps）。两边在模板支持矩阵（Linux/macOS/Windows/baremetal）上一致；
+  # Android 这类边缘平台两处策略不同（CMake 会加、配方不加）但都可用，因为 bionic 把数学函数放在
+  # libc 里。
   if(UNIX AND NOT APPLE)
       target_link_libraries(${LIB_NAME}_c PUBLIC m)
   endif()

@@ -1,32 +1,18 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=cb6d2ceb…`, which answers **five**
-> rounds of upstream review. Round 5 (`cb6d2ceb…`, the last of several addenda past `d3236ccb…`:
-> that revision derived the component edges and absorbed the two workflow hunks; this one settles
-> `libm` as a **platform default rather than a metadata key** after two rejected designs, §3.1(e),
-> and removes the last project-private tokens from the template-facing hunks -- no library name, no
-> product symbol, no build date; a template reviewer should be able to apply every hunk to a
-> different project unchanged) **rewrites** the round-4 `CMakeLists.txt` hunk
-> instead of adding a fork: same failure, different remedy. The interface target used to write the
-> two archives out by hand -- `_c` then `_cpp` -- which is a second copy of a fact
-> `metadata.json:component_requires` already states and `conanfile.py:package_info()` already
-> honours, and that copy had drifted, so the Python module's link line put the C archive first and
-> left `undefined symbol: infr_backend_fc_i8` in a **shared** object (a shared object links with
-> undefined symbols and fails at import, which is how 366 green executable tests missed it). Round 4
-> declared `_cpp PUBLIC _c` by hand; round 5 walks the map with `LENGTH`/`MEMBER` and declares the
-> edges it finds, so metadata is the only place an edge is written and upstream's own interface line
-> stays byte-identical -- the hunk is purely additive (measured: 43 added lines, 0 removed). The same round absorbs the two workflow files that `tolerated` listed but the patch never described, so
-> G6 now re-derives **all eight** tolerated files instead of six. Budget stays **8 of 8**: a raise
-> to 9 was made and **withdrawn the same day**, because no new fork was needed and that slack is
-> exactly what let a project-specific fact (`libm`) into a template file -- it is now a data hook,
-> §3.1(e). §3.3 still records why the *earlier* fork was removed -- that reason is untouched. Round 1 (`1e90f704…`): 14 findings accepted and fixed, one accepted
-> and made stronger. Round 2 (`c08d3d75…`): one P0 regression in our own fix (the package id pin
-> silently stopped matching), one argument of ours that was simply **wrong** (we claimed CMake
-> cannot enumerate JSON object keys; it can), plus five contract-text corrections. Round 3
-> (`7ac9690a…`): N1–N7 confirmed closed, three residuals fixed (a case-sensitive bypass in the
-> mutual-exclusion check, one stale module comment, two contradicting statements about who
-> enforces the rule). Sections 8.1, 8.4 and 8.5 are the disposition tables; 8.2 is the withdrawn
-> argument, kept because a retraction that is not written down is a retraction nobody can check.
+> **Revision.** This document describes the patch as of `md5=07aaa0a4…`, which answers **six**
+> rounds of upstream review. Round 5 settled `libm` as a platform default and derived the component
+> edges from `metadata.json`; **round 6** (`07aaa0a4…`) is a correctness pass over that work and it
+> changed four things: the orchestrator step now **falls back** to the template's own check when a
+> project ships no gate (N14 -- the previous hunk pointed unconditionally at a project-owned file,
+> which would have turned every upstream consumer's CI red); the edge derivation asks `TYPE` before
+> `LENGTH`, so a scalar value is skipped instead of aborting configure, and the recipe now refuses a
+> scalar outright so one key has one shape (N16); the CMake variables lost this project's `INFR_`
+> prefix for the template's `HET_` (N17); and the platform claim about `libm` was **too strong** and
+> is corrected (N18) together with a self-contradicting budget paragraph (N19). N15 stays a
+> documentation obligation, not a code change: the workflow now reads a repository variable, which
+> upstream must define. Round 5 had also withdrawn the `tolerance_budget` raise -- the budget is
+> **8 of 8**. Round 4 rewrote the `CMakeLists.txt` hunk; rounds 1-3 are in §8.1/§8.4/§8.5.
 >
 > **English abstract.** This repository is built on the `fcpp` library template (v0.3.11). A
 > handful of files belong to the template rather than to this library, and we had to change eight of
@@ -79,7 +65,7 @@
 混进了私域事实。机械自查（在仓库根目录跑）：
 
 ```bash
-grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|20[0-9][0-9]-[0-9][0-9]-[0-9][0-9])' \
+grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|INFR_|\.github/project/|20[0-9][0-9]-[0-9][0-9]-[0-9][0-9])' \
   .github/project/patches/scaffold-forks.patch
 ```
 
@@ -172,7 +158,11 @@ grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|20[0-9][0-9]-[0-9][
   ${LIB_NAME}_c PUBLIC m)` 覆盖**树内构建与 `install(EXPORT)` 配置**；配方的
   `cpp_info.system_libs = ["m"]` 覆盖 **Conan 消费者（CMakeDeps 只读 cpp_info，不读导出的
   config）**。这不是 `component_requires` 那种"会漂的第二份数据"：两边对同一批平台都是无条件
-  常量，只可能同时缺失，不可能互相矛盾。
+  常量，只可能同时缺失，不可能互相矛盾。（第 6 轮更正：这句话原来写得过强。两处覆盖的平台集并不
+  完全相同——CMake 是 `UNIX AND NOT APPLE`，配方是 `Linux/FreeBSD/SunOS`。在模板支持矩阵
+  （Linux/macOS/Windows/baremetal）上两者一致；Android 这类边缘平台上 CMake 会加、配方不加，但
+  bionic 把数学函数放在 libc、`-lm` 也被接受，**实际无害**。安不安全靠的是“不支持矩阵之外的
+  平台”，而不是“两边逐平台相等”。）
 - **边界**：只覆盖 `libm` 这一条 Unix 惯例。项目若要 `pthread`/`dl`，目前只能在配方里加一行——
   模板里**故意**没有发明一个"系统库声明"的 metadata 键，理由就是上面第 2 版失败的原因。
 
@@ -260,8 +250,9 @@ grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|20[0-9][0-9]-[0-9][
 > `undefined reference to 'c_sym'`（`libp_c.a libp_cpp.a`）。
 > **退出条件**：上游模板自己从 metadata 推导组件边时删掉本条目；如果上游只是手写
 > `_cpp PUBLIC _c`，hunk 能缩成一行，但**会漂的那处第二事实源还在**。
-> **代价**：容忍条目数不变（仍是 8）；`tolerance_budget` 8 → 9，多出来的那一格**没有花掉**，
-> 是本轮唯一一次棘轮松动，业主已在评审中明确签字。
+> **代价**：容忍条目数不变（仍是 8）；`tolerance_budget` 保持 **8（用尽）**——第 5 轮曾把它抬到
+> 9，同日又退回：本轮没有新增分叉，而多出来的一格恰好是让"把本项目事实写进模板"变得无代价的
+> 那一格，见 §3.1(e)。
 
 
 上一版在这里加了一段"裸 CMake 也按 metadata 注入宏"的代码，用的是
@@ -388,6 +379,34 @@ G6 完全隐形**——正是这次事故同一类失败的另一半。在真树
 4. **`package_id` 折叠可选依赖**（3.1(d)）：只影响带可选二进制依赖的项目，但踩到时的症状
    （"开关打开了却还是旧行为"）极难诊断。
 5. **蓝图两节**（3.5）：纯文档，零风险。
+6. **`component_requires` 从 metadata 推导**（3.3 第 5 轮）：无键时零行为，修的是"同一契约两处
+   事实源"，而模板自己的 schema 已经声明了这个键、配方也已经消费它，只有 CMake 不知道。
+7. **`libm` 平台默认**（3.1(e)、3.3）：两个载体各自到达一类消费者，项目一个字不用写。
+8. **`[ -f .github/project/scaffold_gate.py ]` 回退**（3.7）：它把一个项目接入点变成通用写法——
+   自带门禁的项目用自己的，素树继续用模板的。第 6 轮 N14 就是因为缺这个回退：无条件指向项目自有
+   文件会让模板的每个使用者都坏掉。
+
+**不建议上游采纳**：`hetai-package-matrix.yml` 的变量化只对**定义了 `HETAI_PLAN_ROOT` 仓库变量**
+的仓库成立；采纳时必须同时写入仓库变量并写进文档，否则是从"能用但泄漏个人路径"变成"不能用"。
+**纯 fork 记录、不属于模板**：其它 `tolerated` 条目里属于本项目自己的策略选择。
+
+### 8.6 第 6 轮复审（N14–N19，2026-12-04）
+
+| # | 级别 | 处置 |
+|---|---|---|
+| N14 | P0 | **接受，改为通用写法。** 上一版把 `scaffold-check` 无条件指向 `.github/project/scaffold_gate.py`，而这个路径不在 patch 里——上游应用后第一个作业就找不到文件，controller 及之后全部 `needs: scaffold-check`，整条 CI 停摆。现在写成 `if [ -f .github/project/scaffold_gate.py ]; then …gate…; else …scaffold_check.py…; fi`：自带门禁的项目用自己的，素树行为与上游逐字节等价。复审指出的"这条 hunk 过不了搬运测试"因此不再成立 |
+| N15 | P2 | **接受为文档义务，不是代码改动。** 变量化去掉了作者本机路径（正确），但 `HETAI_PLAN_ROOT` 被当作**路径前缀**用；变量为空时路径变成 `/templates/...`，`:fire:` 路线必红。已写进 §6"不建议上游单独采纳"：采纳必须同时定义仓库变量并记录 |
+| N16 | P2 | **接受，两侧都改，但只在一处判形状。** CMake 侧先 `TYPE` 判 `ARRAY` 再 `LENGTH`（裸 CMake 树选择跳过而不是中止）；配方侧 `_component_requires()` 对非列表直接 `ConanInvalidConfiguration`，因为 schema 写的就是数组，而"schema 无效但配方容忍"的写法在 CMake 开始读这个键之后会**在 configure 阶段炸**。一个契约一处实现：配方判形状，CMake 只防御 |
+| N17 | P3 | **接受。** `INFR_*` 是本项目前缀（与 `INFR_WITH_CMSIS_NN` 同源），模板自己的前缀是 `HET_`（见 `HET_CMAKE_MIN`）。全部改成 `HET_EDGE_*`，并把 `INFR_` 与 `.github/project/` 加入 §2 的自查 grep |
+| N18 | P3 | **接受，原话过强已更正。** 两处载体覆盖的平台集并不相同（`UNIX AND NOT APPLE` vs `Linux/FreeBSD/SunOS`）。在模板支持矩阵上一致；Android 上 CMake 会加、配方不加，但 bionic 把数学函数放在 libc、`-lm` 也被接受，实际无害 |
+| N19 | P3 | **接受，口径已统一。** 三处都写成"预算 8，用尽；第 5 轮曾抬到 9，同日退回" |
+
+复审同时指出 §6 的采纳顺序没列本轮的 CMake/libm 与两个 workflow —— 已补第 6、7、8 项，并新增一段"不建议上游单独采纳"与"纯 fork 记录"的区分。
+
+**未采纳的建议（并说明理由）**：`libm` 在 header-only 项目上"顺手用 `not is_header` 收窄"。`package_info()`
+里两个组件本来就只在非 header-only 时才有意义，而 `system_libs` 挂在组件上；给 header-only 项目多一条
+`-lm` 是无害的多余，收窄则需要引入一个只在 header-only 时才有意义的条件——**用一处条件换一处无害冗余，
+不划算**。若上游认为值得，再改。
 
 ## 7. 评审者三步验证
 
