@@ -465,7 +465,7 @@ class PackageRecipe(ConanFile):
             if not isinstance(_to, list):
                 raise ConanInvalidConfiguration(
                     f"component_requires: '{_from}' must be a list of component names, not "
-                    f"{type(_to).__name__}; write ['{self.name}_c'] instead of '{_to}'")
+                    f"{type(_to).__name__}; write ['{_to}'] instead of '{_to}'")
             _targets = _to
             if _from not in _known or not _targets or any(_t not in _known or _t == _from for _t in _targets):
                 raise ConanInvalidConfiguration(

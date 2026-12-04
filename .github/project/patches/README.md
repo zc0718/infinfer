@@ -1,8 +1,8 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=07aaa0a4…`, which answers **six**
+> **Revision.** This document describes the patch as of `md5=46f94928…`, which answers **six**
 > rounds of upstream review. Round 5 settled `libm` as a platform default and derived the component
-> edges from `metadata.json`; **round 6** (`07aaa0a4…`) is a correctness pass over that work and it
+> edges from `metadata.json`; **round 6** (`07aaa0a4…`, then `46f94928…` after round 7) is a correctness pass over that work and it
 > changed four things: the orchestrator step now **falls back** to the template's own check when a
 > project ships no gate (N14 -- the previous hunk pointed unconditionally at a project-owned file,
 > which would have turned every upstream consumer's CI red); the edge derivation asks `TYPE` before
@@ -66,8 +66,14 @@
 
 ```bash
 grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|INFR_|\.github/project/|20[0-9][0-9]-[0-9][0-9]-[0-9][0-9])' \
-  .github/project/patches/scaffold-forks.patch
+  .github/project/patches/scaffold-forks.patch \
+  | grep -vE '\.github/project/scaffold_gate\.py'
 ```
+
+第二条 `grep -v` 是**唯一允许的例外**，由一个第 7 轮复审发现：把 `.github/project/` 加进模式之后，
+`ci-orchestrator.yml` 里那个回退探针 `[ -f .github/project/scaffold_gate.py ]` 会被自己命中。那两行
+**不是私域事实而是通用接入点**（任何项目都可以自带门禁），所以按名字过滤掉；过滤表**只能增加
+这两行的名字**——如果哪一天需要再过滤别的东西，那就是一条新的私域泄漏，不是例外。
 
 第 5 轮用它抓到三处，已逐个改掉：
 
@@ -78,7 +84,8 @@ grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|INFR_|\.github/proj
 | `CMakeLists.txt` | 注释里写 `libinfinfer_c.a`、`infr_backend_fc_i8`、366 个测试 | 只说"C 归档排在 C++ 归档之前""只在加载时暴露" |
 
 剩下唯一能命中的是 `.github/workflows/hetai-package-matrix.yml`——那个文件名**是模板自己的**，
-不是本项目起的名字，改不动也不该改。
+不是本项目起的名字，改不动也不该改。（第 7 轮补充：模式里的 `.github/project/` 会命中
+`ci-orchestrator.yml` 的回退探针，上面那条 `grep -v` 就是为此而加。）
 
 ## 3. 逐文件、逐事由说明
 
@@ -390,24 +397,6 @@ G6 完全隐形**——正是这次事故同一类失败的另一半。在真树
 的仓库成立；采纳时必须同时写入仓库变量并写进文档，否则是从"能用但泄漏个人路径"变成"不能用"。
 **纯 fork 记录、不属于模板**：其它 `tolerated` 条目里属于本项目自己的策略选择。
 
-### 8.6 第 6 轮复审（N14–N19，2026-12-04）
-
-| # | 级别 | 处置 |
-|---|---|---|
-| N14 | P0 | **接受，改为通用写法。** 上一版把 `scaffold-check` 无条件指向 `.github/project/scaffold_gate.py`，而这个路径不在 patch 里——上游应用后第一个作业就找不到文件，controller 及之后全部 `needs: scaffold-check`，整条 CI 停摆。现在写成 `if [ -f .github/project/scaffold_gate.py ]; then …gate…; else …scaffold_check.py…; fi`：自带门禁的项目用自己的，素树行为与上游逐字节等价。复审指出的"这条 hunk 过不了搬运测试"因此不再成立 |
-| N15 | P2 | **接受为文档义务，不是代码改动。** 变量化去掉了作者本机路径（正确），但 `HETAI_PLAN_ROOT` 被当作**路径前缀**用；变量为空时路径变成 `/templates/...`，`:fire:` 路线必红。已写进 §6"不建议上游单独采纳"：采纳必须同时定义仓库变量并记录 |
-| N16 | P2 | **接受，两侧都改，但只在一处判形状。** CMake 侧先 `TYPE` 判 `ARRAY` 再 `LENGTH`（裸 CMake 树选择跳过而不是中止）；配方侧 `_component_requires()` 对非列表直接 `ConanInvalidConfiguration`，因为 schema 写的就是数组，而"schema 无效但配方容忍"的写法在 CMake 开始读这个键之后会**在 configure 阶段炸**。一个契约一处实现：配方判形状，CMake 只防御 |
-| N17 | P3 | **接受。** `INFR_*` 是本项目前缀（与 `INFR_WITH_CMSIS_NN` 同源），模板自己的前缀是 `HET_`（见 `HET_CMAKE_MIN`）。全部改成 `HET_EDGE_*`，并把 `INFR_` 与 `.github/project/` 加入 §2 的自查 grep |
-| N18 | P3 | **接受，原话过强已更正。** 两处载体覆盖的平台集并不相同（`UNIX AND NOT APPLE` vs `Linux/FreeBSD/SunOS`）。在模板支持矩阵上一致；Android 上 CMake 会加、配方不加，但 bionic 把数学函数放在 libc、`-lm` 也被接受，实际无害 |
-| N19 | P3 | **接受，口径已统一。** 三处都写成"预算 8，用尽；第 5 轮曾抬到 9，同日退回" |
-
-复审同时指出 §6 的采纳顺序没列本轮的 CMake/libm 与两个 workflow —— 已补第 6、7、8 项，并新增一段"不建议上游单独采纳"与"纯 fork 记录"的区分。
-
-**未采纳的建议（并说明理由）**：`libm` 在 header-only 项目上"顺手用 `not is_header` 收窄"。`package_info()`
-里两个组件本来就只在非 header-only 时才有意义，而 `system_libs` 挂在组件上；给 header-only 项目多一条
-`-lm` 是无害的多余，收窄则需要引入一个只在 header-only 时才有意义的条件——**用一处条件换一处无害冗余，
-不划算**。若上游认为值得，再改。
-
 ## 7. 评审者三步验证
 
 ```bash
@@ -526,3 +515,31 @@ CMake 3.19 起就有）。**结论保留、理由改掉**：我们仍然选择�
 | N9 README 对互斥规则的执行者有两种说法 | 成立 | 3.4(a)、§8.1 C5、§8.3 统一为"配方拒绝（随 patch 走）+ D9 是第二把锁" |
 
 **至此上游没有剩余阻塞项。**
+
+### 8.6 第 6 轮复审（N14–N19，2026-12-04）
+
+| # | 级别 | 处置 |
+|---|---|---|
+| N14 | P0 | **接受，改为通用写法。** 上一版把 `scaffold-check` 无条件指向 `.github/project/scaffold_gate.py`，而这个路径不在 patch 里——上游应用后第一个作业就找不到文件，controller 及之后全部 `needs: scaffold-check`，整条 CI 停摆。现在写成 `if [ -f .github/project/scaffold_gate.py ]; then …gate…; else …scaffold_check.py…; fi`：自带门禁的项目用自己的，素树行为与上游逐字节等价。复审指出的"这条 hunk 过不了搬运测试"因此不再成立 |
+| N15 | P2 | **接受为文档义务，不是代码改动。** 变量化去掉了作者本机路径（正确），但 `HETAI_PLAN_ROOT` 被当作**路径前缀**用；变量为空时路径变成 `/templates/...`，`:fire:` 路线必红。已写进 §6"不建议上游单独采纳"：采纳必须同时定义仓库变量并记录 |
+| N16 | P2 | **接受，两侧都改，但只在一处判形状。** CMake 侧先 `TYPE` 判 `ARRAY` 再 `LENGTH`（裸 CMake 树选择跳过而不是中止）；配方侧 `_component_requires()` 对非列表直接 `ConanInvalidConfiguration`，因为 schema 写的就是数组，而"schema 无效但配方容忍"的写法在 CMake 开始读这个键之后会**在 configure 阶段炸**。一个契约一处实现：配方判形状，CMake 只防御 |
+| N17 | P3 | **接受。** `INFR_*` 是本项目前缀（与 `INFR_WITH_CMSIS_NN` 同源），模板自己的前缀是 `HET_`（见 `HET_CMAKE_MIN`）。全部改成 `HET_EDGE_*`，并把 `INFR_` 与 `.github/project/` 加入 §2 的自查 grep |
+| N18 | P3 | **接受，原话过强已更正。** 两处载体覆盖的平台集并不相同（`UNIX AND NOT APPLE` vs `Linux/FreeBSD/SunOS`）。在模板支持矩阵上一致；Android 上 CMake 会加、配方不加，但 bionic 把数学函数放在 libc、`-lm` 也被接受，实际无害 |
+| N19 | P3 | **接受，口径已统一。** 三处都写成"预算 8，用尽；第 5 轮曾抬到 9，同日退回" |
+
+复审同时指出 §6 的采纳顺序没列本轮的 CMake/libm 与两个 workflow —— 已补第 6、7、8 项，并新增一段"不建议上游单独采纳"与"纯 fork 记录"的区分。
+
+**未采纳的建议（并说明理由）**：`libm` 在 header-only 项目上"顺手用 `not is_header` 收窄"。`package_info()`
+里两个组件本来就只在非 header-only 时才有意义，而 `system_libs` 挂在组件上；给 header-only 项目多一条
+`-lm` 是无害的多余，收窄则需要引入一个只在 header-only 时才有意义的条件——**用一处条件换一处无害冗余，
+不划算**。若上游认为值得，再改。
+
+### 8.7 第 7 轮复审（N20–N22，2026-12-04）
+
+| # | 级别 | 处置 |
+|---|---|---|
+| N20 | P3 | **接受。** `### 8.6` 原来插在 `## 6` 与 `## 7` 之间，已移到文件末尾、位于 §8.5 之后 |
+| N21 | P3 | **接受，改成机械过滤 + 单条例外。** 把 `.github/project/` 加进自查模式之后，`ci-orchestrator.yml` 的回退探针会被自己命中——规则打自己。现在命令尾部加 `| grep -vE '\.github/project/scaffold_gate\.py'`，并写明这是**唯一允许的例外**：那两行是通用接入点（任何项目都可以自带门禁），不是私域事实；过滤表只允许增加这两个文件名，需要过滤别的就是新的泄漏 |
+| N22 | P3 | **接受。** 裸 CMake 遇到非数组值原来**静默跳过**，正是这套改动要消灭的"声明了却没生效"。现在 `message(WARNING "component_requires.<comp> is a <type>, not an array; the edge is ignored …")` 再 `continue()`。同一轮把配方错误消息里的建议值从写死的 `['{self.name}_c']` 改成引用原值 `['{_to}']`——写 `_cpp` 边的用户不会被误导到 `_c` |
+
+复查后的自查 grep 只剩 `+++ b/.github/workflows/hetai-package-matrix.yml` 一行，即模板自己的文件名。

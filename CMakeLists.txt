@@ -258,15 +258,20 @@ else()  # general package
       string(JSON HET_EDGE_COMPONENT MEMBER "${METADATA_JSON}" component_requires ${HET_EDGE_COMPONENT_INDEX})
       # The value must be an array. The recipe refuses anything else while configuring, so a Conan
       # build never reaches this line with a scalar; the guard is for a bare-CMake tree that never
-      # went through the recipe, and it skips rather than aborting -- a derived link edge is not
-      # worth failing a whole configuration over.
+      # went through the recipe, and it warns and skips rather than aborting -- a derived link edge
+      # is not worth failing a whole configuration over, but a declaration that silently does
+      # nothing is the failure class this whole derivation exists to remove.
       #
       # 值必须是数组。配方在 configure 阶段就会拒绝别的写法，所以走 Conan 的构建到不了这行；
-      # 这个守卫是给"没经过配方"的裸 CMake 树的，它选择跳过而不是中止——一条推导出来的链接边，
-      # 不值得让整个配置失败。
+      # 这个守卫是给"没经过配方"的裸 CMake 树的，它**警告后跳过**而不是中止——一条推导出来的链接边
+      # 不值得让整个配置失败，但一个"声明了却静默无效"的写法，正是这套推导要消灭的失败类别。
       string(JSON HET_EDGE_TYPE ERROR_VARIABLE HET_EDGE_TYPE_ERROR TYPE
               "${METADATA_JSON}" component_requires "${HET_EDGE_COMPONENT}")
       if(NOT HET_EDGE_TYPE STREQUAL "ARRAY")
+        message(WARNING
+                "component_requires.${HET_EDGE_COMPONENT} is a ${HET_EDGE_TYPE}, not an array; "
+                "the edge is ignored. This tree never went through conanfile.py, which rejects the "
+                "same shape -- the warning exists so a declaration that does nothing is not silent.")
         continue()
       endif()
       string(JSON HET_EDGE_COUNT LENGTH "${METADATA_JSON}" component_requires "${HET_EDGE_COMPONENT}")
