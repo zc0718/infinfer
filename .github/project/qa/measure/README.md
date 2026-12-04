@@ -14,11 +14,13 @@ Conan cache and (for two of them) the XNNPACK package, so they are declared in
 | `measure_tier_ab.cxx` | scalar vs this build's vector tier, per convolution layer | nothing but the library |
 | `measure_xnnpack_ab.cxx` | fp32 conv: this library vs XNNPACK, one thread | `xnnpack/cci.20241203`, `pthreadpool`, `cpuinfo` |
 | `measure_xnnpack_i8.cxx` | int8 conv: this library vs XNNPACK qs8/qc8w | same |
+| `measure_pool_bits.cxx` | does the pool change the output **bits**? one operator, four arrangements, byte comparison | the XNNPACK package only — it links nothing of ours |
+| `provision_policy.cxx` | measures the pool crossover **on this device** and mints the policy blob (S3.7b) | the XNNPACK package + clean library objects (it calls `infr_backend_policy_mint`) |
 | `op_census.py` | which ONNX operators real exported models need, checked against `matrix.yml` | `torch`, `torchvision`, `onnx`, `pyyaml` |
 
 ## Running them
 
-The two C++ harnesses link against a **clean, uninstrumented** build of the
+The two A/B harnesses link against a **clean, uninstrumented** build of the
 library, because the Conan `conan create` archive carries gcov counters and those
 distort the timings. Build the objects yourself and pass them on the command line:
 
@@ -33,12 +35,44 @@ done
 ```
 
 Then link one harness against those objects (plus XNNPACK for the two comparisons):
-
-```sh
-g++ -O2 -std=c++17 -Iinclude -I$XNN/include -I$PP/include -I$CPU/include \
+```shg++ -O2 -std=c++17 -Iinclude -I$XNN/include -I$PP/include -I$CPU/include \
     .github/project/qa/measure/measure_xnnpack_ab.cxx $(ls /tmp/cleanlib/*.o | grep -vE 'src_(ctest|doctest|cpptest|etl)') \
     $XNN/lib/libXNNPACK.a $XNN/lib/libmicrokernels-prod.a $PP/lib/libpthreadpool.a \
     $(find $CPU -name 'libcpuinfo*.a' | head -1) -lm -lpthread -o /tmp/measure_xnn
+```
+
+`measure_pool_bits.cxx` is the exception: it links **nothing of ours** — the question is what
+XNNPACK does with and without a `threadpool` argument, so our objects could only blur it. It also
+takes the worker count as its first argument (`0` = one per online CPU), because "the pool" at 1
+worker and at 128 workers are two different arrangements, and a verdict has to say which one it
+came from:
+
+```sh
+g++ -O2 -std=c++17 -I$XNN/include -I$PP/include -I$CPU/include -I$FP16/include -I$FXDIV/include \
+    .github/project/qa/measure/measure_pool_bits.cxx \
+    $XNN/lib/libXNNPACK.a $XNN/lib/libmicrokernels-prod.a $PP/lib/libpthreadpool.a \
+    $(find $CPU -name 'libcpuinfo*.a' | head -1) -lm -lpthread -ldl -o /tmp/pool-bits
+for n in 1 8 128; do /tmp/pool-bits $n; done
+```
+
+`provision_policy.cxx` is the producer half of the device-adaptive policy: it times the pool against
+no pool here, applies the noise band (5%), and asks the library to mint the 40-byte blob from the
+bracket -- the library owns the rule, this tool owns the clock. It refuses to mint when the sweep has
+no loser or no winner, or when the bracket is tighter than the rule allows, and in that case the
+device keeps the compiled-in policy. `--repeat` matters: a point counts for a side only when
+**every** sweep agrees (its whole min..max ratio outside the 5% band), so a point that straddles
+1.0 is excluded from the bracket instead of being decided by a coin flip that would then be
+written into a file outliving the run. Run it on the device, in the state the device will be used in
+(same CPU quota, same governor, quiet):
+
+```sh
+g++ -O2 -std=c++17 -Iinclude -I$XNN/include -I$PP/include -I$CPU/include \
+    .github/project/qa/measure/provision_policy.cxx $(ls /tmp/cleanlib/*.o | grep -vE 'src_(ctest|doctest|cpptest|etl)') \
+    $XNN/lib/libXNNPACK.a $XNN/lib/libmicrokernels-prod.a $PP/lib/libpthreadpool.a \
+    $(find $CPU -name 'libcpuinfo*.a' | head -1) -lm -lpthread -ldl -o /tmp/provision_policy
+/tmp/provision_policy /tmp/policy.bin 8      # 8 = the pool width to measure at
+/tmp/provision_policy /tmp/policy.bin 8 --repeat 5 --json /tmp/policy-agg.json   # the form a real
+                                              # provision should use: five sweeps, spread recorded
 ```
 
 `INFR_MB_REPS=1` reduces the repetition count, which the emulator comparisons need
