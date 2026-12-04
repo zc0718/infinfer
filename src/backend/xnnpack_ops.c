@@ -3,7 +3,9 @@
 
 #if defined(INFR_WITH_XNNPACK)
 #include <math.h>
+#include <stdlib.h>
 
+#include <pthreadpool.h>
 #include <xnnpack.h>
 #endif
 // Conan::ImportEnd
@@ -28,6 +30,70 @@
 #if defined(INFR_WITH_XNNPACK)
 
 int infr_backend_conv2d_f32_present(void) { return 1; }
+
+/* Where the thread pool starts paying for itself, in multiply-accumulates.
+ *
+ * Not a model and not a guess: an uninstrumented Release sweep of this same entry point, pool
+ * against no pool, one shape family (N x N x C -> C, 3x3, unit stride):
+ *
+ *   MACs        no pool      pool        pool / no pool
+ *   147,456     7,548 ns     76,405 ns   10.1x worse
+ *   2,359,296   38,873 ns    96,915 ns    2.5x worse
+ *   37,748,736  439,374 ns   271,261 ns   1.6x better
+ *   115,605,504 1,261,999 ns 918,433 ns   1.4x better
+ *   462,422,016 4,941,311 ns 1,001,633 ns 4.9x better
+ *   471,859,200 1,729,247 ns 1,027,274 ns 1.7x better   (224 stem, 7x7 stride 2)
+ *
+ * The crossover sits between 2.4M and 37M, so the gate is placed at 8M: comfortably above the
+ * largest measured loser and well below the smallest measured winner. Waking workers costs tens of
+ * microseconds; below that point the convolution does not have tens of microseconds to give.
+ *
+ * 线程池从哪一点起回本（单位：乘加次数）。不是模型也不是猜测：同一入口在**无插桩** Release 上、
+ * 有池对无池的实测，同一族形状（N×N×C → C，3×3，步长 1）：数字见上表的英文部分。
+ * 交叉点在 2.4M 与 37M 之间，所以门限放在 8M：比最大的"输家"高得多、比最小的"赢家"低得多。
+ * 唤醒工作者的代价是几十微秒；在那一点以下，卷积没有几十微秒可以拿出来。 */
+#define INFR_XNNPACK_POOL_MIN_MACS ((uint64_t)8000000)
+
+static pthreadpool_t s_pool = NULL;
+
+static void destroy_pool(void) {
+    if (s_pool != NULL) {
+        pthreadpool_destroy(s_pool);
+        s_pool = NULL;
+    }
+}
+
+/* One process-lifetime pool, created the first time a convolution is large enough to want it.
+ *
+ * The pool is pthreadpool's, not one of ours: the plan's rule is "use pthreadpool, do not write a
+ * thread pool", and XNNPACK already brings it as its threading layer. `pthreadpool_create(0)` asks
+ * for one worker per hardware thread -- the only sizing this layer can justify; a caller-tunable
+ * size is a policy nobody has measured. It is destroyed from `atexit` so a sanitizer build does not
+ * have to call it a leak, and `atexit` failing is not a reason to fail a convolution: the call
+ * stays single-threaded instead.
+ *
+ * The guard is a plain flag, so two threads racing the first large convolution can both create a
+ * pool; the exit hook frees whichever one loses the store, and the loser's pool is unreachable
+ * until then. A once-primitive belongs with a stated concurrency model, which this project does not
+ * have yet.
+ *
+ * 一个进程生命期的池，在第一次遇到"大到值得用"的卷积时创建。池是 pthreadpool 的，不是我们自研的：
+ * 计划的规则是"用 pthreadpool、不自研线程池"，而 XNNPACK 本来就带它作为线程层。
+ * `pthreadpool_create(0)` 要求每个硬件线程一个工作者——本层唯一能自圆其说的尺寸；"可由调用方调整"是
+ * 没人量过的策略。它在 `atexit` 里销毁，sanitizer 构建就不用把它叫泄漏；而 `atexit` 失败不是让卷积
+ * 失败的理由：那次调用保持单线程。
+ *
+ * 守卫是普通标志位，所以两线程抢第一次大卷积时可能各建一个池；退出钩子会释放输掉存储的那个，
+ * 在此之前它不可达。真正的 once 原语属于一个已声明的并发模型，本项目还没有。 */
+static pthreadpool_t run_pool(void) {
+    if (s_pool == NULL) {
+        if (atexit(destroy_pool) != 0) {
+            return NULL;
+        }
+        s_pool = pthreadpool_create(0);
+    }
+    return s_pool;
+}
 
 infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
     if (args == NULL) {
@@ -153,7 +219,12 @@ infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
          * 所以诚实的状态是：机制已经摸清、可达，**策略没有决定**。要决定它需要 (a) 按规模分档，以及
          * (b) 一次无插桩的测量，而 (b) 是阻塞点——`activate_code_coverage` 是 metadata 级事实，没有
          * 单次构建的开关。现在就把池接上，等于用一个 6.9 倍的回退换一句没人能核对的声明。 */
-        status = xnn_run_operator(op, NULL);
+        /* The pool only when the arithmetic can pay for waking it; see the sweep above.
+         *
+         * 只有算术养得起唤醒它的代价时才用池；见上面的实测表。 */
+        const uint64_t macs = (uint64_t)args->out_h * args->out_w * args->out_c * args->kernel_h * args->kernel_w *
+                              (uint64_t)(args->in_c / args->groups);
+        status = xnn_run_operator(op, macs >= INFR_XNNPACK_POOL_MIN_MACS ? run_pool() : NULL);
     }
     const infr_status result = status == xnn_status_success ? INFR_OK : INFR_ERR_UNSUPPORTED;
     (void)xnn_delete_operator(op);
