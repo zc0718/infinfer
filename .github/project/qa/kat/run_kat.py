@@ -433,7 +433,18 @@ def load_board(name):
     return json.loads((BOARDS / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def sources(chain, tier=None):
+def sources(chain, tier=None, extra_sources=()):
+    """Every translation unit one chain image needs, in link order.
+
+    `extra_sources` is how a *face* build adds a library the tree does not carry: S5.1
+    compiles the same chain twice, once without a vendor library and once with its
+    translation units appended. Keeping the list a parameter instead of a module global means
+    two faces can be built in one process without one inheriting the other's sources.
+
+    `extra_sources` 是**面**构建追加仓外库的方式：S5.1 把同一条链编两遍，一遍不带厂商库、
+    一遍把它的翻译单元接在末尾。做成参数而不是模块级全局，两个面才能在同一个进程里构建而
+    不互相继承对方的源清单。
+    """
     extra = []
     if chain in TIER_CHAINS:
         # Every `.c` of the tier, `register.c` included: the chain looks the rows up by name, so a
@@ -484,7 +495,21 @@ def sources(chain, tier=None):
             *sorted((ROOT / "src/kernel/arm_m").glob("*.c")),
             *sorted((ROOT / "src/kernel/rvv").glob("*.c")),
         ]
-    return [*CHAIN_SOURCES[chain], HERE / "kat_driver.c", *KERNEL_SOURCES, *extra]
+    # `src/backend` is where every `infr_backend_*` definition lives, and the runtime calls one of
+    # them unconditionally on the int8 path. It was missing from this list from the day the int8
+    # capabilities moved into their own unit: `k2i8` then failed to link with
+    # "undefined reference to `infr_backend_conv2d_i8_scratch_bytes`", and nothing noticed because
+    # KAT is local-only -- the third time that trap fired (G-94, then the vendor tier, now this).
+    # With the library switched off the units are stubs, which is exactly the F0 face.
+    #
+    # `src/backend` 是每个 `infr_backend_*` 定义所在处，而 int8 路径上运行时无条件调用其中之一。
+    # 自从 int8 能力搬进独立单元，这份清单里就没有它：`k2i8` 随即报
+    # "undefined reference to `infr_backend_conv2d_i8_scratch_bytes`" 链不起来，而没人发现，
+    # 因为 KAT 只在本地跑——这个坑第三次咬人（G-94、厂商档、现在这次）。库关掉时这些单元是桩，
+    # 那正是 F0 面。
+    backend = sorted((ROOT / "src/backend").glob("*.c"))
+    return [*CHAIN_SOURCES[chain], HERE / "kat_driver.c", *KERNEL_SOURCES, *backend, *extra,
+            *extra_sources]
 
 
 def cxx_for(cc):
@@ -497,7 +522,7 @@ def cxx_for(cc):
     return pathlib.Path("c++")
 
 
-def objects_for(chain, cc, cxx, out_dir, extra_flags, opt="-O2", tier=None):
+def objects_for(chain, cc, cxx, out_dir, extra_flags, opt="-O2", tier=None, extra_sources=()):
     """Compile every source of a chain, each with the compiler its language needs.
 
     Compiling C as C++ is not a shortcut: `uint32_t` is `unsigned long` on the ARM
@@ -507,7 +532,7 @@ def objects_for(chain, cc, cxx, out_dir, extra_flags, opt="-O2", tier=None):
     """
     out_dir.mkdir(parents=True, exist_ok=True)  # every caller gets its own directory now
     objects = []
-    for src in sources(chain, tier):
+    for src in sources(chain, tier, extra_sources):
         obj = out_dir / f"{chain}_{pathlib.Path(src).parent.name}_{pathlib.Path(src).stem}.o"
         run([cc, opt, "-std=c11", *CHAIN_FLAGS[chain], *extra_flags, *FP_FLAGS, *TRIM_FLAGS,
              *INCLUDES, "-c", src, "-o", obj])
@@ -1456,7 +1481,8 @@ def tier_pin_flags(tier):
     return [] if not tier else [f"-DKAT_TIER=INFR_TIER_{tier.upper()}"]
 
 
-def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None, tier_pin=None):
+def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None, tier_pin=None,
+                 extra_sources=()):
     board = load_board(board_name)
     vid = variant["id"] if variant else "base"
     tag = f"{chain}_{board_name.replace('-', '_')}_{vid}" if variant else f"{chain}_{board_name.replace('-', '_')}"
@@ -1484,7 +1510,8 @@ def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None, ti
         # 目标端 glibc，而这一步没铺）。进程退出码就是判定，与宿主一致。
         elf = BUILD / f"{tag}.elf"
         emit_fixture_headers(chain)
-        objects = objects_for(chain, gcc_arm, cxx_for(gcc_arm), out_dir, vflags, opt, tier=tier)
+        objects = objects_for(chain, gcc_arm, cxx_for(gcc_arm), out_dir, vflags, opt, tier=tier,
+                              extra_sources=extra_sources)
         link = cxx_for(gcc_arm) if chain in CHAINS_NEEDING_CPP else gcc_arm
         run([link, "-static", opt, *vflags, *TRIM_LINK, *objects, "-lm", "-o", elf])
         check_artifact(cc, elf, variant.get("asserts") if variant else None, objects)
@@ -1494,7 +1521,8 @@ def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None, ti
         elf = BUILD / f"{tag}.elf"
         emit_fixture_headers(chain)
         target_flags = [f"-mcpu={board['cpu']}", "-mthumb", *vflags]
-        objects = objects_for(chain, gcc_arm, cxx_for(gcc_arm), out_dir, target_flags, opt, tier=tier)
+        objects = objects_for(chain, gcc_arm, cxx_for(gcc_arm), out_dir, target_flags, opt, tier=tier,
+                              extra_sources=extra_sources)
         link = cxx_for(gcc_arm) if chain in CHAINS_NEEDING_CPP else gcc_arm
         run([link, *target_flags, opt, "-nostartfiles", "--specs=nosys.specs",
              *TRIM_LINK, "-T", ld, *objects, "-lm", "-o", elf])
@@ -1516,7 +1544,8 @@ def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None, ti
     rv_spec = load_board(board_name).get("tier", {}) if tier else {}
     rv_flags = [f"-march={rv_spec.get('march', board['march'])}",
                 f"-mabi={rv_spec.get('mabi', board['mabi'])}", "-mcmodel=medany", *vflags]
-    objects = objects_for(chain, gcc_rv, cxx_for(gcc_rv), out_dir, rv_flags, opt, tier=tier)
+    objects = objects_for(chain, gcc_rv, cxx_for(gcc_rv), out_dir, rv_flags, opt, tier=tier,
+                          extra_sources=extra_sources)
     link = cxx_for(gcc_rv) if chain in CHAINS_NEEDING_CPP else gcc_rv
     run([link, *rv_flags, opt, "-nostartfiles", "-T", HERE / "kat_rv.ld",
          *TRIM_LINK, "-Wl,-e,_start", *objects, "-lm", "-o", elf])

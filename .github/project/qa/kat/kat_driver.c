@@ -615,11 +615,78 @@ static void kat_enable_vector_state(void) {
 }
 #endif
 
+#if defined(KAT_TIME) && defined(__arm__)
+/* The bracket a face-level measurement is built around (S5.1).
+ *
+ * Why SysTick and not `DWT->CYCCNT`: on the M4 model this repository runs, DWT is not
+ * modelled -- `DWT_CTRL` reads back 0 and `CYCCNT` never moves (measured 2026-12-04,
+ * Renode 1.17.1, stm32f4_discovery). SysTick does move, and it moves with the work: a
+ * loop of 4,096 iterations advanced it by 17,701 ticks, the same loop at 32,768 by
+ * 141,565 -- exactly 8x (measured). The emulator's own instruction counter moved
+ * 49,233 -> 393,297 over the same two images, also exactly 8x.
+ *
+ * The counter is 24 bits and a chain run is longer than 2^24 ticks, so the reload
+ * interrupt counts the wraps. Every exception vector points at `kat_fault_handler`
+ * (see smoke.ld); under `KAT_TIME` that handler answers a SysTick entry by counting it
+ * and returning, which is the only change a timing image makes to the verdict path.
+ *
+ * The values below are read out of the image's RAM by the harness: they are `volatile`
+ * and externally linked so the symbol survives `--gc-sections` and `nm` can find it.
+ *
+ * 为什么用 SysTick 而不是 `DWT->CYCCNT`：本仓跑的 M4 模型没有实现 DWT——`DWT_CTRL`
+ * 读回 0，`CYCCNT` 从不变化（2026-12-04 实测，Renode 1.17.1，stm32f4_discovery）。
+ * SysTick 会动，而且随工作量动：4,096 次迭代的循环推进 17,701 tick，同一循环 32,768
+ * 次是 141,565——正好 8 倍；模拟器自己的指令计数器在同一对镜像上是 49,233 →
+ * 393,297，也正好 8 倍（均实测）。
+ *
+ * 计数器只有 24 位，而一条链的运行超过 2^24 tick，所以由重装中断来数圈数。所有异常
+ * 向量都指向 `kat_fault_handler`（见 smoke.ld）；`KAT_TIME` 下它对 SysTick 入口的回应
+ * 是记一笔并返回，这是计时镜像对判定路径做的唯一改动。
+ *
+ * 下面这些值由量具从镜像的 RAM 里读出：它们 `volatile` 且外部链接，好让符号在
+ * `--gc-sections` 下存活、`nm` 找得到。 */
+volatile unsigned kat_time_start;
+volatile unsigned kat_time_end;
+volatile unsigned kat_time_wraps;
+volatile unsigned kat_time_state; /* 0 = never opened, 1 = open, 2 = closed */
+
+#define KAT_SYST_CSR (*(volatile unsigned *)0xE000E010u)
+#define KAT_SYST_RVR (*(volatile unsigned *)0xE000E014u)
+#define KAT_SYST_CVR (*(volatile unsigned *)0xE000E018u)
+#define KAT_ICSR (*(volatile unsigned *)0xE000ED04u)
+#define KAT_SYST_EXCEPTION 15u
+
+static void kat_time_open(void) {
+    kat_time_wraps = 0u;
+    kat_time_start = 0u;
+    kat_time_end = 0u;
+    KAT_SYST_RVR = 0x00FFFFFFu;
+    KAT_SYST_CVR = 0u;
+    KAT_SYST_CSR = 7u; /* ENABLE | TICKINT | CLKSOURCE = cpu */
+    /* The first read is taken *after* enabling: a write of 0 to CVR only asks for a
+     * reload, and the value it reads back before the reload is not the top of the
+     * period. Taking it here makes the elapsed count the difference of two readings
+     * of the same register, which is the only form that cannot be off by one period.
+     *
+     * 第一次读数在使能**之后**取：向 CVR 写 0 只是请求重装，重装之前读回的值不是
+     * 周期的顶部。在这里取值，让经过时间成为同一个寄存器两次读数之差——这是唯一
+     * 不会差一整圈的写法。 */
+    kat_time_start = KAT_SYST_CVR & 0x00FFFFFFu;
+    kat_time_state = 1u;
+}
+
+static void kat_time_close(void) {
+    kat_time_end = KAT_SYST_CVR & 0x00FFFFFFu;
+    KAT_SYST_CSR = 0u; /* stop before anything else can read the bracket */
+    kat_time_state = 2u;
+}
+#endif
+
 /* External linkage, not `static`: the RISC-V start stub below calls it by name.
  * 外部链接而非 `static`：下面的 RISC-V 启动桩按名字调用它。 */
 int kat_check(void) {
     kat_result r;
-#if !defined(KAT_SELFCOMPARING)
+#if !defined(KAT_SELFCOMPARING) && !defined(KAT_NO_VERIFY)
     unsigned char expect[KAT_EXPECT_LEN];
 #endif
 #if defined(__riscv) && defined(__riscv_vector)
@@ -641,7 +708,19 @@ int kat_check(void) {
     if (kat_pin_reference_tier() != 0) {
         return KAT_EXIT_CHAIN;
     }
+#if defined(KAT_TIME) && defined(__arm__)
+    /* The bracket covers the chain and nothing else: the tier pin and the comparison are
+     * identical between the two faces, so charging them to either side would only dilute
+     * the ratio toward 1 -- and a diluted ratio cannot manufacture a win.
+     *
+     * 计价区间只包住链本身：档位钉与比对在两面之间完全相同，把它们算到任何一边只会把比值
+     * 稀释向 1——而被稀释的比值造不出胜负。 */
+    kat_time_open();
+#endif
     int status = kat_run(&r);
+#if defined(KAT_TIME) && defined(__arm__)
+    kat_time_close();
+#endif
 
     if (status != INFR_OK) {
 #if defined(KAT_STATUS_CODE)
@@ -705,6 +784,25 @@ int kat_check(void) {
          * 两个行都拒绝因而"一致"。两个计数都必须非零。 */
         return KAT_EXIT_TIER_MISSING;
     }
+    return 0;
+#elif defined(KAT_NO_VERIFY)
+    /* A measurement image: its verdict is the number the bracket left in RAM, and the
+     * comparison is deliberately not run.
+     *
+     * This is not a relaxation of "nothing compared is not a pass": the image that
+     * certifies this chain is the *same chain built without this switch*, and it still
+     * compares. A measurement image exists only because the F1 face's arithmetic is
+     * expected to differ in the last bits (2026-12-03: `--tier x86` agrees on structural
+     * cells and disagrees on arithmetic ones, exit 11), and a run that stopped at the
+     * first disagreement would time a truncated chain.
+     *
+     * 测量镜像：它的判定是区间留在 RAM 里的那个数，比对故意不跑。
+     *
+     * 这不是对「什么都没比不是通过」的放松：为本链背书的是**不带这个开关的同一条链**，
+     * 它照旧比对。测量镜像存在的唯一理由是 F1 面的算术预计会在末位不同（2026-12-03：
+     * `--tier x86` 在结构格上一致、算术格上不一致，exit 11），而在第一次不一致处停下的
+     * 运行计时的是一条被截断的链。 */
+    (void)r;
     return 0;
 #else
     kat_expect(&r, expect);
@@ -816,6 +914,22 @@ void kat_fault_dump_from(unsigned frame_base) {
  * CPU 会把 .text 后面的字节当 HardFault 向量、直接双异常，看起来像“qemu 挂了”
  * 而不是“这个镜像异常了”。用独立退出码把它与期望不符区分开。 */
 void kat_fault_handler(void) {
+#if defined(KAT_TIME)
+    /* Every vector points here, SysTick's included, so a reload interrupt arrives as a
+     * "fault". A timing image wants it counted, not fatal -- and it must return *before*
+     * the frame reading below, which would otherwise treat the stacked interrupt frame as
+     * the fault it is looking for.
+     *
+     * `ICSR.VECTACTIVE` is the exception number being serviced; 15 is SysTick.
+     *
+     * 所有向量都指向这里，SysTick 也在其中，所以一次重装中断是以"异常"的面目到达的。
+     * 计时镜像要的是记一笔而不是致命——而且必须在下面读帧之前返回，否则会把压好的中断
+     * 帧当成它要找的那个故障。`ICSR.VECTACTIVE` 是正在服务的异常号，15 是 SysTick。 */
+    if ((KAT_ICSR & 0x1FFu) == KAT_SYST_EXCEPTION && kat_time_state == 1u) {
+        ++kat_time_wraps;
+        return;
+    }
+#endif
     /* The M-profile exception frame sits at MSP on entry:
      * [0..3] R0-R3, [4] R12, [5] LR, [6] PC (the faulting instruction), [7] xPSR.
      *
