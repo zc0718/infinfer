@@ -22,6 +22,7 @@ packages, and a package would drag the build profile into the measurement.
 """
 import argparse
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -61,11 +62,21 @@ def _tool() -> pathlib.Path:
     return found[0]
 
 
-def _sources() -> list[pathlib.Path]:
+def _sources(bridge: bool) -> list[pathlib.Path]:
     # Every tier's registry, because `infr_kernel_init` names all six register functions, and the
     # guarded bodies compile to nothing on a target that does not carry them.
+    #
+    # The backend unit is always in the list: it is the only definition of
+    # `infr_backend_conv2d_i8`, and the runtime calls it in every configuration. `--bridge` changes
+    # what is *inside* it, not whether it exists -- dropping it here is what the first build of this
+    # probe did, and the link failed on the missing symbol.
+    #
+    # 后端单元**总是**在列表里：它是 `infr_backend_conv2d_i8` 的唯一定义，而运行时在每种配置下都
+    # 会调它。`--bridge` 改的是它**内部**是什么，不是它存在与否——本量具第一次构建就是把它去掉了，
+    # 链接报的就是这个符号未定义。
     tier = sorted((ROOT / "src" / "kernel").glob("*/*.c"))
-    return [HARNESS, *REFERENCE_SOURCES, *tier, *CMSIS_SOURCES]
+    backend = [ROOT / "src" / "backend" / "cmsis_nn.c"]
+    return [HARNESS, *REFERENCE_SOURCES, *backend, *tier, *CMSIS_SOURCES]
 
 
 def main() -> int:
@@ -73,10 +84,14 @@ def main() -> int:
     ap.add_argument("--board", default="m4-an386", choices=sorted(BOARDS))
     ap.add_argument("--selftest", action="store_true",
                     help="bias the CMSIS-NN output zero point and require the image to see a difference")
+    ap.add_argument("--bridge", action="store_true",
+                    help="compile the backend in, so the reference side is the bridge and the shim proves it engaged")
     ap.add_argument("--keep", action="store_true", help="keep the ELF and print its path")
     args = ap.parse_args()
 
     harness_flags = [f"-DMEASURE_WRONG_ZERO_POINT={1}"] if args.selftest else []
+    if args.bridge:
+        harness_flags.append("-DMEASURE_BRIDGE=1")
 
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp)
@@ -97,6 +112,12 @@ def main() -> int:
             "-I", str(ROOT / "src" / "kernel" / "vendor"),
             "-I", str(CMSIS / "Include"),
         ]
+        if args.bridge:
+            # The option a real build would switch on. Without this the backend file compiles to
+            # stubs and the count below would be zero by construction.
+            #
+            # 真实构建会打开的那个开关。不传它，后端文件编成桩，下面的计数必然为 0。
+            common.append("-DINFR_WITH_CMSIS_NN=1")
         # Each language keeps its own compiler. Compiling the `.c` files with `g++` would mangle
         # `reset_handler`, and the linker script looks it up by its C name -- measured: "undefined
         # symbol `reset_handler' referenced in expression".
@@ -104,7 +125,7 @@ def main() -> int:
         # 每种语言用自己的编译器。用 `g++` 编 `.c` 会把 `reset_handler` 名字改编，而链接脚本按 C
         # 名字找它——实测报 "undefined symbol `reset_handler' referenced in expression"。
         objects: list[str] = []
-        for src in _sources():
+        for src in _sources(args.bridge):
             # The object name has to keep the directory: six tiers each ship a `register.c`, and a
             # name built from the basename alone lets them overwrite each other in the temp dir --
             # measured as "undefined reference to `infr_kernel_register_arm_m'" while the file was
@@ -128,6 +149,7 @@ def main() -> int:
             str(_tool()),
             "-mcpu=" + BOARDS[args.board], "-mthumb", "-O2",
             "-nostartfiles", "--specs=nosys.specs", "-Wl,--gc-sections",
+            *(["-Wl,--wrap=arm_convolve_s8"] if args.bridge else []),
             "-T", str(ld),
             *objects,
             "-lm", "-o", str(elf),
@@ -145,6 +167,19 @@ def main() -> int:
             print(done.stderr.strip()[-800:], file=sys.stderr)
 
         code = done.returncode
+        # The KAT runner reports a guest failure of its own as exit 1 and puts the guest's code in
+        # its output, so the shim's verdict has to be read from there rather than from the runner's
+        # own status.
+        #
+        # KAT 运行器把它自己的"镜像失败"报成退出 1，把镜像的码放在输出里，所以包的判定要从输出里
+        # 读，而不是看运行器自己的状态。
+        match = re.search(r"qemu exit (\d+)", done.stdout + done.stderr)
+        if match:
+            code = int(match.group(1))
+        if code == 240:
+            print("[measure-conv-i8:bridge] FAIL the backend never called the vendor, so the two "
+                  "buffers agreeing says nothing about the bridge", file=sys.stderr)
+            return 1
         if args.selftest:
             # The fixture's own rule has to be what fails it: a wrong zero point must read as "they
             # differ", not as "the image could not start".

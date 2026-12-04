@@ -1,4 +1,5 @@
 // Conan::ImportStart
+#include <infinfer/runtime/backend.h>
 #include <infinfer/runtime/graph.h>
 
 #include "shape_internal.hpp"
@@ -12,22 +13,24 @@
  * @since 0.1.0
  */
 
-/* Why this file looks like three operators bolted together: it is three operators
- * bolted together, deliberately. The arithmetic is not written here at all -- it is
- * a call to the registered `fc` for the dot product and a call to the registered
- * `add` for the bias. What is written here is only the part that needs shape: which
- * input elements belong to which output pixel, and how much scratch that takes.
+/* Why this file looks like three operators bolted together: it is three
+ * operators bolted together, deliberately. The arithmetic is not written here
+ * at all -- it is a call to the registered `fc` for the dot product and a call
+ * to the registered `add` for the bias. What is written here is only the part
+ * that needs shape: which input elements belong to which output pixel, and how
+ * much scratch that takes.
  *
  * 本文件看起来像三个算子拼在一起，因为它就是故意的三段拼装：算术一行都不在这里
- * ——点积是对已注册 `fc` 的调用，偏置是对已注册 `add` 的调用。这里写的只有真正需要
- * shape 的那部分：哪些输入元素属于哪个输出像素，以及为此要借多少临时空间。 */
+ * ——点积是对已注册 `fc` 的调用，偏置是对已注册 `add`
+ * 的调用。这里写的只有真正需要 shape
+ * 的那部分：哪些输入元素属于哪个输出像素，以及为此要借多少临时空间。 */
 
 namespace {
 
-/* Everything derived from the tensors and the params, computed once and then only
- * read. Keeping it in one struct is what makes the validation impossible to skip:
- * the loop cannot run without a plan, and a plan cannot exist unless every check
- * passed. */
+/* Everything derived from the tensors and the params, computed once and then
+ * only read. Keeping it in one struct is what makes the validation impossible
+ * to skip: the loop cannot run without a plan, and a plan cannot exist unless
+ * every check passed. */
 struct conv_plan {
     uint32_t in_h;
     uint32_t in_w;
@@ -53,7 +56,8 @@ struct conv_plan {
 infr_status build_plan(const infr_tensor* input, const infr_tensor* filter, const infr_conv2d_params* params,
                        const infr_tensor* output, conv_plan* plan) {
     if (input->shape.rank != 4U || filter->shape.rank != 4U || output->shape.rank != 4U) {
-        return INFR_ERR_UNSUPPORTED; /* batch-first 3-D and NCHW are out of the subset */
+        return INFR_ERR_UNSUPPORTED; /* batch-first 3-D and NCHW are out of the
+                                    subset */
     }
     if (input->shape.dims[0] != 1U || output->shape.dims[0] != 1U) {
         return INFR_ERR_UNSUPPORTED; /* batch 1 only */
@@ -69,14 +73,16 @@ infr_status build_plan(const infr_tensor* input, const infr_tensor* filter, cons
     plan->stride_w = params->stride_w;
     plan->pad_h = params->pad_h;
     plan->pad_w = params->pad_w;
-    /* A zero on the far side means "mirror the near side", which is what every existing caller
-     * passes and what keeps this change backward compatible. The field exists because TF's SAME
-     * padding pads one row more at the bottom when an even kernel meets an odd input, and that
-     * extra output row cannot be produced from a single `pad_h`.
-     *
-     * 远端为 0 表示"与近端相同"，这正是所有既有调用者的行为，也是这次改动向后兼容的原因。字段
-     * 的存在理由就是 TF 的 SAME 填充：偶数核配奇数输入时下侧多补一行，而单值 `pad_h` 产不出那
-     * 多出来的一行输出。 */
+    /* A zero on the far side means "mirror the near side", which is what every
+   * existing caller passes and what keeps this change backward compatible. The
+   * field exists because TF's SAME padding pads one row more at the bottom when
+   * an even kernel meets an odd input, and that extra output row cannot be
+   * produced from a single `pad_h`.
+   *
+   * 远端为 0
+   * 表示"与近端相同"，这正是所有既有调用者的行为，也是这次改动向后兼容的原因。字段
+   * 的存在理由就是 TF 的 SAME 填充：偶数核配奇数输入时下侧多补一行，而单值
+   * `pad_h` 产不出那 多出来的一行输出。 */
     plan->pad_bottom = params->pad_bottom != 0U ? params->pad_bottom : params->pad_h;
     plan->pad_right = params->pad_right != 0U ? params->pad_right : params->pad_w;
     plan->groups = params->groups;
@@ -89,15 +95,16 @@ infr_status build_plan(const infr_tensor* input, const infr_tensor* filter, cons
         return INFR_ERR_INVALID_ARGUMENT;
     }
     /* The subset the matrix declares: dense (1) and depthwise (in_channels). A
-     * general grouped convolution is expressible but not promised, so it is refused
-     * rather than half-supported. */
+   * general grouped convolution is expressible but not promised, so it is
+   * refused rather than half-supported. */
     if (plan->groups != 1U && plan->groups != plan->in_c) {
         return INFR_ERR_UNSUPPORTED;
     }
     plan->in_per_group = plan->in_c / plan->groups;
     plan->out_per_group = plan->out_c / plan->groups;
 
-    /* The filter must agree with the params on every axis it can disagree about. */
+    /* The filter must agree with the params on every axis it can disagree about.
+   */
     if (filter->shape.dims[0] != plan->out_c || filter->shape.dims[1] != plan->kh ||
         filter->shape.dims[2] != plan->kw || filter->shape.dims[3] != plan->in_per_group) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -115,8 +122,9 @@ infr_status build_plan(const infr_tensor* input, const infr_tensor* filter, cons
     if (status != INFR_OK) {
         return status;
     }
-    /* The caller's output descriptor has to match what the geometry says. A mismatch
-     * is a graph bug, and writing anyway would silently shift the whole feature map. */
+    /* The caller's output descriptor has to match what the geometry says. A
+   * mismatch is a graph bug, and writing anyway would silently shift the whole
+   * feature map. */
     if (output->shape.dims[1] != derived_h || output->shape.dims[2] != derived_w) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
@@ -126,9 +134,9 @@ infr_status build_plan(const infr_tensor* input, const infr_tensor* filter, cons
     return INFR_OK;
 }
 
-/* Read one input element, or 0.0 when the coordinate falls in the padding: the pad
- * is zeros, so "outside" and "zero" are the same contribution and the dot product
- * never needs to know which it saw. */
+/* Read one input element, or 0.0 when the coordinate falls in the padding: the
+ * pad is zeros, so "outside" and "zero" are the same contribution and the dot
+ * product never needs to know which it saw. */
 float gather_one(const float* in, const conv_plan& plan, uint32_t channel, int32_t iy, int32_t ix) {
     if (iy < 0 || ix < 0 || iy >= static_cast<int32_t>(plan.in_h) || ix >= static_cast<int32_t>(plan.in_w)) {
         return 0.0F;
@@ -138,26 +146,31 @@ float gather_one(const float* in, const conv_plan& plan, uint32_t channel, int32
     return in[(pixel * plan.in_c) + channel];
 }
 
-/* The int8 equivalent, and the reason padding is worth a comment here: in a quantised
- * tensor the value that means "zero" is the zero point, not the byte 0. The operator
- * only admits a zero point of 0 (see the header), so the two coincide and this returns
- * 0; if asymmetric inputs are ever admitted, this is the line that has to change.
+/* The int8 equivalent, and the reason padding is worth a comment here: in a
+ * quantised tensor the value that means "zero" is the zero point, not the byte
+ * 0. The operator only admits a zero point of 0 (see the header), so the two
+ * coincide and this returns 0; if asymmetric inputs are ever admitted, this is
+ * the line that has to change.
  *
- * int8 的对应物，也是填充在这里值得写一条注释的原因：在量化张量里表示“零”的是零点，
- * 而不是字节 0。本算子只接受零点为 0（见头文件），两者因而重合、这里返回 0；将来若
- * 接纳非对称输入，就是这一行要改。 */
+ * int8
+ * 的对应物，也是填充在这里值得写一条注释的原因：在量化张量里表示“零”的是零点，
+ * 而不是字节 0。本算子只接受零点为 0（见头文件），两者因而重合、这里返回
+ * 0；将来若 接纳非对称输入，就是这一行要改。 */
 int8_t gather_one_i8(const int8_t* in, const conv_plan& plan, uint32_t channel, int32_t iy, int32_t ix) {
     if (iy < 0 || ix < 0 || iy >= static_cast<int32_t>(plan.in_h) || ix >= static_cast<int32_t>(plan.in_w)) {
-        /* The padding value is the **quantised zero**, not the raw 0. With a symmetric input they
-         * are the same byte, which is why raw 0 was right until asymmetric inputs were supported;
-         * with a zero point of -128 they differ, and filling raw 0 makes every edge pixel wrong by
-         * `zero_point * (weights that read outside the image)`. The first version of this change
-         * kept the raw 0 and corrected afterwards -- the independent reference caught it, because
-         * that correction also applied to positions the definition never reads.
-         *
-         * 填充值是**量化零**，不是原始的 0。对称输入时两者是同一个字节，所以"填 0"一直是对的；
-         * 零点为 128 的偏移时它们不同，填原始 0 会让每个边缘像素都差 `零点 * (读到界外的权重)`
-         * ——这个改动的第一版保留了原始 0、打算事后校正，独立的参考实现当场抓住了它。 */
+        /* The padding value is the **quantised zero**, not the raw 0. With a
+     * symmetric input they are the same byte, which is why raw 0 was right
+     * until asymmetric inputs were supported; with a zero point of -128 they
+     * differ, and filling raw 0 makes every edge pixel wrong by `zero_point *
+     * (weights that read outside the image)`. The first version of this change
+     * kept the raw 0 and corrected afterwards -- the independent reference
+     * caught it, because that correction also applied to positions the
+     * definition never reads.
+     *
+     * 填充值是**量化零**，不是原始的 0。对称输入时两者是同一个字节，所以"填
+     * 0"一直是对的； 零点为 128 的偏移时它们不同，填原始 0 会让每个边缘像素都差
+     * `零点 * (读到界外的权重)` ——这个改动的第一版保留了原始
+     * 0、打算事后校正，独立的参考实现当场抓住了它。 */
         return static_cast<int8_t>(plan.input_zero_point);
     }
     const uint32_t row = static_cast<uint32_t>(iy) * plan.in_w;
@@ -165,13 +178,14 @@ int8_t gather_one_i8(const int8_t* in, const conv_plan& plan, uint32_t channel, 
     return in[(static_cast<size_t>(pixel) * plan.in_c) + channel];
 }
 
-/* Per-output-channel requantization multiplier, `(input.scale * weight.scale) / output.scale`.
- * A per-tensor filter is the degenerate case and is read through the same helper, so the
- * inner loop never learns which scheme was declared.
+/* Per-output-channel requantization multiplier, `(input.scale * weight.scale) /
+ * output.scale`. A per-tensor filter is the degenerate case and is read through
+ * the same helper, so the inner loop never learns which scheme was declared.
  *
- * The ratio is computed in `double` from the three fp32 scales -- the expression and the
- * precision the reference uses -- and `infr_quant_set_requant` then fills the exact fixed-point
- * pair *and* the portable float from that one number, so no caller can see two encodings that
+ * The ratio is computed in `double` from the three fp32 scales -- the
+ * expression and the precision the reference uses -- and
+ * `infr_quant_set_requant` then fills the exact fixed-point pair *and* the
+ * portable float from that one number, so no caller can see two encodings that
  * disagree about which one to read. */
 bool channel_multiplier(const infr_tensor& filter, const infr_tensor& input, const infr_tensor& output,
                         uint32_t channel, infr_quant* quant) {
@@ -230,9 +244,10 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
         return INFR_ERR_INVALID_ARGUMENT;
     }
 
-    /* The dtype gate is checked before the geometry on purpose: the documented contract says an
-     * unsupported dtype answers UNSUPPORTED, and a caller whose tensor is the wrong type should not
-     * first be told its filter shape is wrong. That order is a promise the f32 tests already pin. */
+    /* The dtype gate is checked before the geometry on purpose: the documented
+   * contract says an unsupported dtype answers UNSUPPORTED, and a caller whose
+   * tensor is the wrong type should not first be told its filter shape is
+   * wrong. That order is a promise the f32 tests already pin. */
     if (!infr_detail::is_f32(input) || !infr_detail::is_f32(filter) || !infr_detail::is_f32(output)) {
         return INFR_ERR_UNSUPPORTED;
     }
@@ -243,9 +258,10 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
         return status;
     }
 
-    /* The composition is the point: both halves come from the registry, so the tier
-     * that wins for `fc`/`add` is the tier this operator runs at. Which tier that is
-     * is the platform's decision, taken once in `infr_kernel_find_best`. */
+    /* The composition is the point: both halves come from the registry, so the
+   * tier that wins for `fc`/`add` is the tier this operator runs at. Which tier
+   * that is is the platform's decision, taken once in `infr_kernel_find_best`.
+   */
     status = infr_kernel_init();
     if (status != INFR_OK) {
         return status;
@@ -262,23 +278,24 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
         }
     }
     /* A depthwise 3x3 window can be batched: one call for a whole output pixel
-     * instead of one call per output channel. Optional on purpose -- if the cell is
-     * absent this operator keeps working through `fc`.
-     *
-     * 深卷积 3×3 窗口可以批处理：一个输出像素一次调用，而不是每个输出通道一次。刻意
-     * 做成可选——该格缺席时本算子仍走 `fc` 正常工作。 */
+   * instead of one call per output channel. Optional on purpose -- if the cell
+   * is absent this operator keeps working through `fc`.
+   *
+   * 深卷积 3×3
+   * 窗口可以批处理：一个输出像素一次调用，而不是每个输出通道一次。刻意
+   * 做成可选——该格缺席时本算子仍走 `fc` 正常工作。 */
     const infr_kernel_desc* dwconv = infr_kernel_find_best("dwconv3x3", INFR_DTYPE_F32, INFR_QUANT_NONE);
 
-    /* Borrow scratch and hand it back on every path: `EVAL` must not grow with the
-     * number of nodes executed. */
+    /* Borrow scratch and hand it back on every path: `EVAL` must not grow with
+   * the number of nodes executed. */
     const size_t mark = infr_workspace_mark(workspace);
     void* window_raw = nullptr;
     void* acc_raw = nullptr;
     /* The fused path gathers one window per output channel, so it needs
-     * `out_channels * 9` floats where the per-channel path needs a single window.
-     *
-     * 融合路径要 gather 每个输出通道一个窗口，所以需要 `out_channels * 9` 个 float，
-     * 而逐通道路径只要一个窗口。 */
+   * `out_channels * 9` floats where the per-channel path needs a single window.
+   *
+   * 融合路径要 gather 每个输出通道一个窗口，所以需要 `out_channels * 9` 个
+   * float， 而逐通道路径只要一个窗口。 */
     const bool fused3x3 = (plan.kh == 3U) && (plan.kw == 3U) && (plan.in_per_group == 1U) && (dwconv != nullptr);
     const size_t window_floats = fused3x3 ? (static_cast<size_t>(plan.out_c) * 9U) : plan.window_len;
     status = infr_workspace_alloc(workspace, window_floats * sizeof(float), alignof(float), &window_raw);
@@ -304,31 +321,35 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
 
             if (fused3x3) {
                 /* Depthwise: every channel owns its own window, so gather them all and
-                 * let one call do the whole pixel (gaps G-129).
-                 *
-                 * 深卷积：每个通道各有自己的窗口，所以全部 gather 好，一次调用算完整个
-                 * 像素（gaps G-129）。 */
+         * let one call do the whole pixel (gaps G-129).
+         *
+         * 深卷积：每个通道各有自己的窗口，所以全部 gather 好，一次调用算完整个
+         * 像素（gaps G-129）。 */
                 /* One window per **output** channel, not per group: with a single input
-                 * channel per group a dense convolution (`groups == 1`) and a depthwise
-                 * one (`groups == out_c`) differ only in which input channel each output
-                 * channel reads, and this loop covers both. Iterating groups instead
-                 * filled one window and left the rest reading past it -- measured as
-                 * "odd output elements are zero" in GraphConv2d.
-                 *
-                 * 每个**输出**通道一个窗口，而不是每个分组：在「每分组一个输入通道」的前提下，
-                 * 普通卷积（`groups == 1`）与深卷积（`groups == out_c`）的差别只在每个输出
-                 * 通道读哪个输入通道，这个循环两种都覆盖。若按分组迭代，就只填了一个窗口、
-                 * 其余读到窗口之外——实测表现是 GraphConv2d 里「奇数输出元素为 0」。 */
+         * channel per group a dense convolution (`groups == 1`) and a depthwise
+         * one (`groups == out_c`) differ only in which input channel each
+         * output channel reads, and this loop covers both. Iterating groups
+         * instead filled one window and left the rest reading past it --
+         * measured as "odd output elements are zero" in GraphConv2d.
+         *
+         * 每个**输出**通道一个窗口，而不是每个分组：在「每分组一个输入通道」的前提下，
+         * 普通卷积（`groups == 1`）与深卷积（`groups ==
+         * out_c`）的差别只在每个输出
+         * 通道读哪个输入通道，这个循环两种都覆盖。若按分组迭代，就只填了一个窗口、
+         * 其余读到窗口之外——实测表现是 GraphConv2d 里「奇数输出元素为 0」。 */
                 /* Two gather paths, same result. Interior pixels cannot touch the
-                 * border, so they skip the per-tap bounds test entirely: measured, the
-                 * checked gather was ~4.5 ms of this layer's 4.9 ms once the calls were
-                 * batched (gaps G-132). Only the frame pixels keep the checked path, and
-                 * there are O(in_h + in_w) of those per channel-plane, not O(in_h*in_w).
-                 *
-                 * 两条 gather 路径，结果相同。内部像素碰不到边界，于是完全跳过逐抽头的边界
-                 * 判断：实测在调用被批处理之后，带检查的 gather 占了这一层 4.9 ms 里的约
-                 * 4.5 ms（gaps G-132）。只有边框像素走带检查的路径，而每个通道平面上这类
-                 * 像素是 O(in_h + in_w) 个，不是 O(in_h*in_w)。 */
+         * border, so they skip the per-tap bounds test entirely: measured, the
+         * checked gather was ~4.5 ms of this layer's 4.9 ms once the calls were
+         * batched (gaps G-132). Only the frame pixels keep the checked path,
+         * and there are O(in_h + in_w) of those per channel-plane, not
+         * O(in_h*in_w).
+         *
+         * 两条 gather
+         * 路径，结果相同。内部像素碰不到边界，于是完全跳过逐抽头的边界
+         * 判断：实测在调用被批处理之后，带检查的 gather 占了这一层 4.9 ms
+         * 里的约 4.5 ms（gaps
+         * G-132）。只有边框像素走带检查的路径，而每个通道平面上这类 像素是
+         * O(in_h + in_w) 个，不是 O(in_h*in_w)。 */
                 const bool interior = (base_y >= 0) && (base_x >= 0) &&
                                       (base_y + 3 <= static_cast<int32_t>(plan.in_h)) &&
                                       (base_x + 3 <= static_cast<int32_t>(plan.in_w));
@@ -370,7 +391,7 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
             }
             for (uint32_t group = 0U; !fused3x3 && group < plan.groups; ++group) {
                 /* Gather this group's window once, then feed every output channel of
-                 * the group from it: the gather is the only shape-dependent work. */
+         * the group from it: the gather is the only shape-dependent work. */
                 const uint32_t channel_base = group * plan.in_per_group;
                 for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
                     for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
@@ -388,8 +409,8 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
                     const float* row = weights + (static_cast<size_t>(oc) * plan.window_len);
                     const void* dot_inputs[2] = {window, row};
                     /* Index the accumulator by the GLOBAL output channel, not by the
-                     * position inside the group: with `out_per_group == 1` (depthwise)
-                     * a per-group index would make every group overwrite slot 0. */
+           * position inside the group: with `out_per_group == 1` (depthwise)
+           * a per-group index would make every group overwrite slot 0. */
                     void* dot_output[1] = {&accum[oc]};
                     status = dot->fn(dot_inputs, dot_output, plan.window_len, nullptr);
                     if (status != INFR_OK) {
@@ -419,17 +440,19 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
     return infr_workspace_release(workspace, mark);
 }
 
-/* The quantised counterpart of the operator above. The structure is the same on purpose --
- * gather, dot product per output channel, offset -- and only two things differ: the gather
- * reads bytes and the last step is a requantization rather than a float add.
+/* The quantised counterpart of the operator above. The structure is the same on
+ * purpose -- gather, dot product per output channel, offset -- and only two
+ * things differ: the gather reads bytes and the last step is a requantization
+ * rather than a float add.
  *
  * 上方算子的量化版本。结构刻意保持一致——gather、逐输出通道点积、加偏移——只有两处不同：
  * gather 读的是字节，最后一步是再量化而不是浮点加法。 */
 
 /**
- * @brief [en] int8 convolution (dense or depthwise) over an NHWC tensor, with an int32 bias and one
- *            requantization.
- * @brief [zh] 在 NHWC 张量上做 int8 卷积（普通或逐通道），偏置为 int32，全程只再量化一次。
+ * @brief [en] int8 convolution (dense or depthwise) over an NHWC tensor, with
+ * an int32 bias and one requantization.
+ * @brief [zh] 在 NHWC 张量上做 int8 卷积（普通或逐通道），偏置为
+ * int32，全程只再量化一次。
  * @since 0.1.0
  */
 infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, const int32_t* bias,
@@ -439,10 +462,11 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
         return INFR_ERR_INVALID_ARGUMENT;
     }
 
-    /* The subset this operator promises, checked before the geometry for the same reason the f32
-     * operator checks its dtype first: an unsupported dtype answers UNSUPPORTED. Asymmetric input
-     * is refused rather than approximated -- the padding value would be wrong, and a wrong padding
-     * value is invisible in the output. */
+    /* The subset this operator promises, checked before the geometry for the same
+   * reason the f32 operator checks its dtype first: an unsupported dtype
+   * answers UNSUPPORTED. Asymmetric input is refused rather than approximated
+   * -- the padding value would be wrong, and a wrong padding value is invisible
+   * in the output. */
     const bool input_ok =
         input->dtype == INFR_DTYPE_I8 && input->quant.kind == INFR_QUANT_PER_TENSOR && input->quant.scale > 0.0F;
     const bool filter_ok = filter->dtype == INFR_DTYPE_I8 &&
@@ -458,6 +482,80 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
     infr_status status = build_plan(input, filter, params, output, &plan);
     if (status != INFR_OK) {
         return status;
+    }
+
+    /* The vendor backend gets the whole convolution first, when this build
+   * carries one.
+   *
+   * What it removes is the composition, not the arithmetic: the loop below
+   * becomes one call per output pixel (and, for a depthwise layer in the
+   * shipped model, one call per *pixel* is already most of the time -- 3.47
+   * ns/element versus 1.42 ns/element, measured). A vendor library replaces the
+   * loop outright.
+   *
+   * Everything that cannot be expressed in `cmsis_nn_conv_params` is refused
+   * here rather than approximated: a group count other than one (depthwise is a
+   * different vendor function with a different layout) and asymmetric padding
+   * (the common value would silently crop one side). A refusal falls through to
+   * the reference composition, which is why the numbers stay correct in every
+   * configuration -- the vendor path is an optimisation, never a requirement.
+   *
+   * 厂商后端先拿到整次卷积（如果本构建带一个）。
+   *
+   * 它去掉的是**组合**、不是算术：下面的循环对每个输出像素是一串调用（而在交付模型的
+   * depthwise 层上，逐像素调用本身已经是主要成本——实测 3.47 ns/元素 对 1.42
+   * ns/元素）。 厂商库直接把这个循环整个替掉。
+   *
+   * 凡 `cmsis_nn_conv_params` 表达不了的，这里一律拒绝而不是近似：分组数不为
+   * 1（depthwise 是另一个
+   * 厂商函数、另一种布局）、非对称填充（拿公共值会让一侧静默被裁）。拒绝就落到参考组合——这就是
+   * 为什么每种配置下数字都是对的：厂商路径是优化，永远不是必需。 */
+    const bool pad_is_square = (params->pad_bottom == 0U || params->pad_bottom == params->pad_h) &&
+                               (params->pad_right == 0U || params->pad_right == params->pad_w);
+    if (params->groups == 1U && pad_is_square) {
+        const uint32_t in_h = input->shape.dims[1];
+        const uint32_t in_w = input->shape.dims[2];
+        const uint32_t in_c = input->shape.dims[3];
+        const uint32_t out_h = output->shape.dims[1];
+        const uint32_t out_w = output->shape.dims[2];
+        const uint32_t out_c = output->shape.dims[3];
+        const uint32_t scratch_bytes =
+            infr_backend_conv2d_i8_scratch_bytes(in_h, in_w, in_c, out_c, params->kernel_h, params->kernel_w);
+        if (scratch_bytes != 0U && bias != nullptr) {
+            const size_t vendor_mark = infr_workspace_mark(workspace);
+            void* scratch = nullptr;
+            if (infr_workspace_alloc(workspace, scratch_bytes, alignof(int32_t), &scratch) == INFR_OK) {
+                infr_backend_conv2d_i8_args args{};
+                args.input = input->data;
+                args.filter = filter->data;
+                args.bias = bias;
+                args.output = output->data;
+                args.in_h = in_h;
+                args.in_w = in_w;
+                args.in_c = in_c;
+                args.out_h = out_h;
+                args.out_w = out_w;
+                args.out_c = out_c;
+                args.kernel_h = params->kernel_h;
+                args.kernel_w = params->kernel_w;
+                args.stride_h = params->stride_h;
+                args.stride_w = params->stride_w;
+                args.pad_h = params->pad_h;
+                args.pad_w = params->pad_w;
+                args.input_scale = input->quant.scale;
+                args.input_zero_point = input->quant.zero_point;
+                args.output_scale = output->quant.scale;
+                args.output_zero_point = output->quant.zero_point;
+                args.filter_scales = filter->quant.channel_scales;
+                args.filter_tensor_scale = filter->quant.scale;
+                args.scratch = scratch;
+                args.scratch_bytes = scratch_bytes;
+                if (infr_backend_conv2d_i8(&args) == INFR_OK) {
+                    return INFR_OK;
+                }
+            }
+            (void)infr_workspace_release(workspace, vendor_mark);
+        }
     }
 
     status = infr_kernel_init();
@@ -476,15 +574,16 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
     status = infr_workspace_alloc(workspace, static_cast<size_t>(plan.window_len) * sizeof(int8_t), alignof(int8_t),
                                   &window_raw);
     if (status == INFR_OK) {
-        /* One buffer for the whole pixel's accumulators, because the requantisation can then be one
-         * call over `out_c` elements instead of one call per channel. Measured on a depthwise layer
-         * of the shipped model (9,216 pixels x 64 channels): 3.47 ns per element when the call is
-         * per element, 1.42 ns when it is per pixel -- the call is most of the cost, not the
-         * arithmetic.
-         *
-         * 一整像素的累加器用一块缓冲区，这样再量化可以是一次 `out_c` 元素的调用，而不是每通道一次。
-         * 在交付模型的一个 depthwise 层上实测（9,216 像素 × 64 通道）：逐元素调用 3.47 ns/元素，
-         * 逐像素调用 1.42 ns/元素——成本主要是调用，不是算术。 */
+        /* One buffer for the whole pixel's accumulators, because the requantisation
+     * can then be one call over `out_c` elements instead of one call per
+     * channel. Measured on a depthwise layer of the shipped model (9,216 pixels
+     * x 64 channels): 3.47 ns per element when the call is per element, 1.42 ns
+     * when it is per pixel -- the call is most of the cost, not the arithmetic.
+     *
+     * 一整像素的累加器用一块缓冲区，这样再量化可以是一次 `out_c`
+     * 元素的调用，而不是每通道一次。 在交付模型的一个 depthwise 层上实测（9,216
+     * 像素 × 64 通道）：逐元素调用 3.47 ns/元素， 逐像素调用 1.42
+     * ns/元素——成本主要是调用，不是算术。 */
         status = infr_workspace_alloc(workspace, static_cast<size_t>(plan.out_c) * sizeof(int32_t), alignof(int32_t),
                                       &accum_raw);
     }
@@ -505,12 +604,14 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
     auto* out = static_cast<int8_t*>(output->data);
     auto* zero_fix = static_cast<int32_t*>(zero_fix_raw);
     if (zero_fix != nullptr) {
-        /* `-zero_point * sum of that output channel's weights`. The sum runs over the whole window
-         * rather than over the pixels that exist, because a padded position now contributes the
-         * zero point and has to be corrected with everything else.
-         *
-         * `-零点 * 该输出通道的权重之和`。求和覆盖整个窗口而不是只覆盖真实像素：填充位置现在贡献
-         * 的就是零点，它必须与其余位置一起被校正。 */
+        /* `-zero_point * sum of that output channel's weights`. The sum runs over
+     * the whole window rather than over the pixels that exist, because a padded
+     * position now contributes the zero point and has to be corrected with
+     * everything else.
+     *
+     * `-零点 *
+     * 该输出通道的权重之和`。求和覆盖整个窗口而不是只覆盖真实像素：填充位置现在贡献
+     * 的就是零点，它必须与其余位置一起被校正。 */
         for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
             const int8_t* row = weights + (static_cast<size_t>(oc) * plan.window_len);
             int32_t total = 0;
@@ -556,26 +657,30 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
             }
 
             if (zero_fix != nullptr) {
-                /* Applied to the pixel that was just accumulated, not before it: the dot kernel
-                 * **writes** `accum`, so a correction placed earlier corrects the previous pixel's
-                 * numbers and then gets overwritten -- which is exactly how the first version of
-                 * this change failed its own test.
-                 *
-                 * 作用在**刚刚算完**的那个像素上：点积内核是**写入** `accum`，放在更早的位置会校正
-                 * 上一个像素的数、随后被覆盖——这个改法的第一版正是这样没过自己的测试。 */
+                /* Applied to the pixel that was just accumulated, not before it: the
+         * dot kernel
+         * **writes** `accum`, so a correction placed earlier corrects the
+         * previous pixel's numbers and then gets overwritten -- which is
+         * exactly how the first version of this change failed its own test.
+         *
+         * 作用在**刚刚算完**的那个像素上：点积内核是**写入**
+         * `accum`，放在更早的位置会校正
+         * 上一个像素的数、随后被覆盖——这个改法的第一版正是这样没过自己的测试。
+         */
                 for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
                     accum[oc] += zero_fix[oc];
                 }
             }
 
-            /* The requantisation, once per pixel when the multiplier is the same for every channel
-             * and once per channel otherwise. Both paths are the same kernel with the same rounding;
-             * only the number of calls changes, so a graph with a per-tensor filter gets the batching
-             * and a per-channel one keeps the slicing rule quant.c states.
-             *
-             * 再量化：乘子对所有通道相同时每像素一次，否则每通道一次。两条路走同一个内核、同一条
-             * 舍入；变的只是调用次数——所以逐张量滤波器拿到批处理，逐通道的仍遵守 quant.c 写的切片
-             * 规则。 */
+            /* The requantisation, once per pixel when the multiplier is the same for
+       * every channel and once per channel otherwise. Both paths are the same
+       * kernel with the same rounding; only the number of calls changes, so a
+       * graph with a per-tensor filter gets the batching and a per-channel one
+       * keeps the slicing rule quant.c states.
+       *
+       * 再量化：乘子对所有通道相同时每像素一次，否则每通道一次。两条路走同一个内核、同一条
+       * 舍入；变的只是调用次数——所以逐张量滤波器拿到批处理，逐通道的仍遵守
+       * quant.c 写的切片 规则。 */
             if (filter->quant.kind == INFR_QUANT_PER_TENSOR) {
                 infr_quant quant{};
                 quant.kind = INFR_QUANT_PER_TENSOR;

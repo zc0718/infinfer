@@ -27,6 +27,60 @@
 
 #include <arm_nnfunctions.h>
 
+/* `--bridge` compiles the same image with the CMSIS-NN backend switched on, so the reference side
+ * becomes "whatever `infr_conv2d_i8` decided to do". That would make the comparison weaker in one
+ * specific way: if the backend refused and the scalar composition ran instead, the image would
+ * still print "identical" and prove nothing about the bridge -- the declared-versus-measured trap
+ * this repository keeps falling into.
+ *
+ * So the link wraps `arm_convolve_s8` and counts who called it. A call made while the harness's own
+ * direct invocation is in flight is the harness; anything else came from the backend. In `--bridge`
+ * mode a zero bridge count is a hard failure (exit 240), not a pass.
+ *
+ * `--bridge` 用同一张镜像但把 CMSIS-NN 后端打开，于是参考一侧变成"`infr_conv2d_i8` 自己决定做什么"。
+ * 这会让比对在一个具体的地方变弱：如果后端拒绝了、跑的是标量组合，镜像仍会打印"相同"，而对桥
+ * 本身什么也没证明——本仓库反复踩的"声明 ≠ 实测"。
+ *
+ * 所以链接期把 `arm_convolve_s8` 包一层并统计调用者。量具自己直调期间收到的调用记在量具名下，其余
+ * 都来自后端。`--bridge` 下桥计数为 0 是硬失败（退出码 240），不是通过。 */
+#if defined(MEASURE_BRIDGE) && MEASURE_BRIDGE
+static volatile int g_in_harness_call;
+static volatile unsigned g_bridge_calls;
+static volatile unsigned g_harness_calls;
+
+arm_cmsis_nn_status __wrap_arm_convolve_s8(const cmsis_nn_context *ctx, const cmsis_nn_conv_params *conv_params,
+                                           const cmsis_nn_per_channel_quant_params *quant_params,
+                                           const cmsis_nn_dims *input_dims, const int8_t *input_data,
+                                           const cmsis_nn_dims *filter_dims, const int8_t *filter_data,
+                                           const cmsis_nn_dims *bias_dims, const int32_t *bias_data,
+                                           const cmsis_nn_dims *upscale_dims, const cmsis_nn_dims *output_dims,
+                                           int8_t *output_data);
+
+arm_cmsis_nn_status __real_arm_convolve_s8(const cmsis_nn_context *ctx, const cmsis_nn_conv_params *conv_params,
+                                           const cmsis_nn_per_channel_quant_params *quant_params,
+                                           const cmsis_nn_dims *input_dims, const int8_t *input_data,
+                                           const cmsis_nn_dims *filter_dims, const int8_t *filter_data,
+                                           const cmsis_nn_dims *bias_dims, const int32_t *bias_data,
+                                           const cmsis_nn_dims *upscale_dims, const cmsis_nn_dims *output_dims,
+                                           int8_t *output_data);
+
+arm_cmsis_nn_status __wrap_arm_convolve_s8(const cmsis_nn_context *ctx, const cmsis_nn_conv_params *conv_params,
+                                           const cmsis_nn_per_channel_quant_params *quant_params,
+                                           const cmsis_nn_dims *input_dims, const int8_t *input_data,
+                                           const cmsis_nn_dims *filter_dims, const int8_t *filter_data,
+                                           const cmsis_nn_dims *bias_dims, const int32_t *bias_data,
+                                           const cmsis_nn_dims *upscale_dims, const cmsis_nn_dims *output_dims,
+                                           int8_t *output_data) {
+    if (g_in_harness_call != 0) {
+        ++g_harness_calls;
+    } else {
+        ++g_bridge_calls;
+    }
+    return __real_arm_convolve_s8(ctx, conv_params, quant_params, input_dims, input_data, filter_dims, filter_data,
+                                  bias_dims, bias_data, upscale_dims, output_dims, output_data);
+}
+#endif
+
 /* 1x8x8x4 -> 1x8x8x4, 3x3, stride 1, pad 1, one group. Small enough that the QEMU window is a
  * formality, large enough that every output pixel touches padding on at least one side.
  *
@@ -212,12 +266,18 @@ static int32_t run_cmsis(void) {
     ctx.buf = g_scratch;
     ctx.size = (int32_t)sizeof(g_scratch);
 
+#if defined(MEASURE_BRIDGE) && MEASURE_BRIDGE
+    g_in_harness_call = 1;
+#endif
     /* `upscale_dims` is the 8.0 addition: NULL means "do not upscale", which is what a plain
      * convolution wants (`arm_convolve_s8.c` only reads it when the pointer is non-null).
      *
      * `upscale_dims` 是 8.0 新增的：NULL 表示"不放大"，普通卷积正是如此（实现只在指针非空时读它）。 */
     const arm_cmsis_nn_status status = arm_convolve_s8(&ctx, &conv, &quant, &input_dims, g_input, &filter_dims,
                                                        g_filter, &bias_dims, g_bias, NULL, &output_dims, g_out_cmsis);
+#if defined(MEASURE_BRIDGE) && MEASURE_BRIDGE
+    g_in_harness_call = 0;
+#endif
     return status == ARM_CMSIS_NN_SUCCESS ? 0 : -5;
 }
 
@@ -251,6 +311,15 @@ void reset_handler(void) {
     fill_fixture();
 
     const int32_t ref_status = run_reference();
+#if defined(MEASURE_BRIDGE) && MEASURE_BRIDGE
+    /* The backend is the only thing that must have called the vendor here; if it did not, "the two
+     * buffers agree" is a statement about the scalar path and says nothing about the bridge.
+     *
+     * 这里必须只有后端去调厂商函数；它没调的话，"两块缓冲一致"讲的只是标量路径，与桥无关。 */
+    if (g_bridge_calls == 0U) {
+        semihost_exit(240u);
+    }
+#endif
     if (ref_status != 0) {
         /* The status is a positive enum value, so it is added directly -- negating it packed a
          * wrap-around value into the low byte and the runner read 198 instead of "reference
