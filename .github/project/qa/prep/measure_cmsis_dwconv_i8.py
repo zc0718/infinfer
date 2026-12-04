@@ -66,7 +66,8 @@ REFERENCE_SOURCES = [
     ROOT / "src" / "runtime" / "tensor.cpp",
     ROOT / "src" / "kernel" / "contract.c",  # the registry
     ROOT / "src" / "kernel" / "dispatch.c",  # `infr_kernel_init` / `find_best`, which conv2d.cpp calls
-    ROOT / "src" / "backend" / "cmsis_nn.c",  # the backend unit is the only definition of its symbols
+    ROOT / "src" / "backend" / "cmsis_nn.c",      # the marker unit
+    ROOT / "src" / "backend" / "cmsis_nn_ops.c",  # the int8 capabilities, a separate unit since S2.4
 ]
 
 #: Board CPU flags come from the profile, like every other image in this repository.

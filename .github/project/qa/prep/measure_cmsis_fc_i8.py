@@ -72,6 +72,7 @@ REFERENCE_SOURCES = [
     # 能力就在这里，而且这个单元在每种配置下都是它那些符号的唯一定义——关掉时它编成桩，这正是 plain
     # 构建能跑"无后端"路径而不是链不上的原因。
     ROOT / "src" / "backend" / "cmsis_nn.c",
+    ROOT / "src" / "backend" / "cmsis_nn_ops.c",
 ]
 
 #: Board CPU flags come from the profile, like every other image in this repository.

@@ -187,7 +187,11 @@
         "source": "src/backend/cmsis_nn.c",
         "prefix": "infr_cmsis_nn",
         "expected_on": "infr_cmsis_nn_backend_present",
-        "stub_header": "arm_nnfunctions.h"
+        "stub_header": "arm_nnfunctions.h",
+        "sources": [
+          "src/backend/cmsis_nn.c",
+          "src/backend/cmsis_nn_ops.c"
+        ]
       }
     },
     {
@@ -213,7 +217,10 @@
         "source": "src/backend/xnnpack.c",
         "prefix": "infr_xnnpack",
         "expected_on": "infr_xnnpack_backend_present",
-        "stub_header": "xnnpack.h"
+        "stub_header": "xnnpack.h",
+        "sources": [
+          "src/backend/xnnpack.c"
+        ]
       }
     }
   ]

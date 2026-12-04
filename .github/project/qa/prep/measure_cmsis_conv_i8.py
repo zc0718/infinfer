@@ -60,6 +60,8 @@ REFERENCE_SOURCES = [
     ROOT / "src" / "runtime" / "tensor.cpp",
     ROOT / "src" / "kernel" / "contract.c",  # the registry
     ROOT / "src" / "kernel" / "dispatch.c",  # `infr_kernel_init` / `find_best`, which conv2d.cpp calls
+    ROOT / "src" / "backend" / "cmsis_nn.c",      # the marker unit
+    ROOT / "src" / "backend" / "cmsis_nn_ops.c",  # the int8 capabilities, a separate unit since S2.4
 ]
 
 #: Board CPU flags come from the profile, like every other image in this repository.
@@ -86,8 +88,13 @@ def _sources(bridge: bool) -> list[pathlib.Path]:
     # 会调它。`--bridge` 改的是它**内部**是什么，不是它存在与否——本量具第一次构建就是把它去掉了，
     # 链接报的就是这个符号未定义。
     tier = sorted((ROOT / "src" / "kernel").glob("*/*.c"))
-    backend = [ROOT / "src" / "backend" / "cmsis_nn.c"]
-    return [HARNESS, *REFERENCE_SOURCES, *backend, *tier, *CMSIS_SOURCES]
+    # The backend units are already in `REFERENCE_SOURCES`; listing them here again built the same
+    # object twice and the link said "multiple definition of `infr_backend_present'" -- measured,
+    # when the int8 capabilities moved to their own unit and this list was edited in two places.
+    #
+    # 后端单元已经在 `REFERENCE_SOURCES` 里；在这里再列一遍会让同一个目标文件被构建两次，链接报
+    # "infr_backend_present 多重定义"——实测，就在 int8 能力搬到独立单元、这份清单被两处同时改动时。
+    return [HARNESS, *REFERENCE_SOURCES, *tier, *CMSIS_SOURCES]
 
 
 def main() -> int:

@@ -58,6 +58,7 @@ RUNTIME_SOURCES = [
     ROOT / "src" / "kernel" / "contract.c",
     ROOT / "src" / "kernel" / "dispatch.c",
     ROOT / "src" / "backend" / "cmsis_nn.c",
+    ROOT / "src" / "backend" / "cmsis_nn_ops.c",
 ]
 
 #: The backend unit carries three vendor families, so `--bridge` needs all of them even though this

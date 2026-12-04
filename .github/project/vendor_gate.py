@@ -52,6 +52,7 @@ lands; an option that is neither covered nor pending is V0's red.
 """
 import argparse
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -144,6 +145,12 @@ def load_backends(deps_path=None, metadata_path=None):
             "option": option.get("name"),
             "define": next(iter(defines)),
             "source": ROOT / spec["source"],
+            # Every translation unit the option switches on. The int8 capabilities live in
+            # their own unit, and a gate that only knew the marker would stop seeing them.
+            #
+            # 选项打开后会编进来的每一个翻译单元。int8 能力住在自己的单元里，只看标记的门禁
+            # 会看不到它们。
+            "sources": [ROOT / s for s in spec.get("sources", [spec["source"]])],
             "prefix": spec["prefix"],
             "expected_on": spec["expected_on"],
             "stub_header": spec["stub_header"],
@@ -225,20 +232,89 @@ def check_off(backend, workdir):
     #
     # 按构建的方式编译：后端可以 include 公共头，而一个"因为文件恰好没用到公共头才通过"的门禁
     # 已经不再镜像构建了。
-    obj, error = compile_object(backend["source"], workdir, include_dirs=(ROOT / "include",))
-    if error:
-        return [error]
-    found, error = symbols(obj)
-    if error:
-        return [error]
-    leftover = [s for s in found if s.startswith(backend["prefix"])]
-    if leftover:
-        return [
-            f"V1 {label(backend['source'])}: the {backend['option']} option is off but the object "
-            f"still defines {', '.join(leftover)} -- switching a backend off has to remove it "
-            "from the binary, not just stop calling it"
-        ]
+    # Every declared source is compiled, not just the marker unit: the int8 capabilities live in
+    # their own unit, and a gate that only looked at the marker would stop noticing if switching the
+    # option off stopped removing them.
+    #
+    # 每个声明的源文件都要编，不只标记单元：int8 能力住在自己的单元里，只看标记的门禁会看不到
+    # "关掉选项之后它们没收走"。
+    for source in backend.get("sources", [backend["source"]]):
+        obj, error = compile_object(source, workdir, include_dirs=(ROOT / "include",))
+        if error:
+            return [error]
+        found, error = symbols(obj)
+        if error:
+            return [error]
+        leftover = [s for s in found if s.startswith(backend["prefix"])]
+        if leftover:
+            return [
+                f"V1 {label(source)}: the {backend['option']} option is off but the object "
+                f"still defines {', '.join(leftover)} -- switching a backend off has to remove it "
+                "from the binary, not just stop calling it"
+            ]
     return []
+
+
+#: Where a real vendor header lives, per backend, when the machine has one. V4 needs the real
+#: declarations: the capability bodies call vendor functions, so "the switched-on branch compiles" is
+#: not a statement an empty stub can support. The environment variable wins, so a machine whose
+#: package lives elsewhere can still run the check.
+#:
+#: 每块后端在机器上确实有头文件时它在哪里。V4 需要真声明：能力体会调厂商函数，所以"打开后的分支
+#: 能编译"不是空桩能支持的说法。环境变量优先，于是包放在别处的机器也能跑这项检查。
+VENDOR_INCLUDE = {
+    "cmsis-nn": ("INFR_CMSIS_NN_INC", ROOT / "workspace" / "referential_repos" / "CMSIS-NN" / "Include"),
+}
+
+
+def vendor_include(backend):
+    """The real include directory for a backend's capabilities, or None."""
+    env_name, fallback = VENDOR_INCLUDE.get(backend["name"], (None, None))
+    if env_name and os.environ.get(env_name):
+        return pathlib.Path(os.environ[env_name])
+    if fallback is not None and pathlib.Path(fallback).is_dir():
+        return pathlib.Path(fallback)
+    return None
+
+
+def check_ops_on(backend, workdir):
+    """V4: the capability unit compiles against the **real** vendor declarations.
+
+    Returns `(problems, skipped)`. `skipped` is a sentence to print, never a silent pass: a skipped V4
+    is covered elsewhere, because the builds that actually carry the package compile this unit for
+    real (S2.5) and a signature drift breaks them immediately.
+
+    V4：能力单元对着**真实的**厂商声明编译。返回 `(problems, skipped)`；`skipped` 是一句要打印出来
+    的话，绝不是静默通过——被跳过的 V4 另有覆盖：真正带包的构建会实编这个单元（S2.5），签名漂移会
+    当场把它弄红。
+    """
+    sources = backend.get("sources", [backend["source"]])
+    # Nothing beyond the marker unit means nothing for V4 to compile; that is not a skip, it is
+    # simply not applicable.
+    #
+    # 只有标记单元就意味着 V4 没有东西可编；那不是跳过，而是不适用。
+    if len(sources) <= 1:
+        return [], None
+    marker_source = pathlib.Path(backend["source"]).name
+    include_dir = vendor_include(backend)
+    if include_dir is None:
+        env_name = VENDOR_INCLUDE.get(backend["name"], (None, None))[0] or "its include path"
+        return [], (
+            f"V4 {backend['name']}: no vendor header on this machine (set {env_name}), so the "
+            "capability unit was not compiled against real declarations"
+        )
+    problems = []
+    for source in sources:
+        if pathlib.Path(source).name == marker_source:
+            continue
+        _, error = compile_object(source, workdir, defines=(backend["define"],),
+                                  include_dirs=(include_dir, ROOT / "include"))
+        if error:
+            problems.append(
+                f"V4 {label(source)}: does not compile against the real vendor headers in "
+                f"{include_dir} -- {error}"
+            )
+    return problems, None
 
 
 def check_on(backend, workdir):
@@ -266,6 +342,7 @@ def check_on(backend, workdir):
 def check_tree():
     """`(backends, problems)` for the real tree: every declared backend, V1 and V2 each."""
     backends, problems = load_backends()
+    skips = []
     if not backends:
         problems.append(
             "vendor: no optional dependency declares a backend, so this gate would pass while "
@@ -283,7 +360,11 @@ def check_tree():
             on_dir.mkdir()
             problems.extend(check_off(backend, off_dir))
             problems.extend(check_on(backend, on_dir))
-    return backends, problems
+            ops_problems, skipped = check_ops_on(backend, on_dir)
+            problems.extend(ops_problems)
+            if skipped:
+                skips.append(skipped)
+    return backends, problems, skips
 
 
 def selftest():
@@ -409,7 +490,7 @@ def selftest():
 
         # And the real tree, or every fixture above proves nothing about it.
         # 还有真实树，否则上面每个 fixture 都不能说明它任何事。
-        real, problems = check_tree()
+        real, problems, _skips = check_tree()
         expect_green(f"the real tree satisfies every rule ({len(real)} backend(s))", problems)
 
     if failures == total:
@@ -426,7 +507,9 @@ def main():
     if args.selftest:
         return selftest()
 
-    backends, problems = check_tree()
+    backends, problems, skips = check_tree()
+    for skipped in skips:
+        print(f"[vendor] {skipped}")
     if problems:
         for problem in problems:
             print(f"[vendor] {problem}")
