@@ -173,11 +173,22 @@ def cases(root):
             for case in data.get("cases", [])]
 
 
-def option_defines(root):
-    """The macros `metadata.json` says the option sets when it is switched on."""
+def option_defines(root, key=None):
+    """The macros `metadata.json` says the option sets when it is switched on.
+
+    With `key`, only that dependency's: a guard has to be tested against the option of the face it
+    belongs to. The union of every optional dependency made an `INFR_WITH_XNNPACK` face look
+    governed by CMSIS-NN's switches, which is the same class of mistake as matching capabilities by
+    name (see the module docstring).
+    给 `key` 时只取那一项的：守卫必须对着它所属那个面的选项比。“所有 optional dependency 的并集”
+    会让 XNNPACK 面看起来受 CMSIS-NN 的开关支配，与按名字匹配能力是同一类错误。
+    """
     meta = json.loads(_read(root, "metadata.json"))
+    deps = meta.get("optional_dependencies") or {}
+    if key is not None:
+        deps = {key: deps.get(key, {})}
     defines = set()
-    for dep in (meta.get("optional_dependencies") or {}).values():
+    for dep in deps.values():
         defines |= set(((dep or {}).get("option") or {}).get("defines") or {})
     return defines
 
@@ -209,31 +220,70 @@ def dtype_of(text):
     return "unknown"
 
 
-def render(root):
+#: The two faces the note answers for. Cortex-M F1 is CMSIS-NN; SoC F1 is XNNPACK. They are
+#: separate tables because they are separate builds: an option that is on in one is off in the
+#: other, and the guard test has to be made against the defines of *that* option, not against the
+#: union of every optional dependency (which is what the first version compared).
+#: 两张表回答两个面：Cortex-M 的 F1 是 CMSIS-NN，SoC 的 F1 是 XNNPACK。分开是因为它们是两个构建：
+#: 一个面开着的选项在另一个面是关的，而守卫必须对着**那个**选项的 defines 比，不是对着所有 optional
+#: dependency 的并集（第一版比的就是并集）。
+CM_FACE = {
+    "vendor": "cmsis-nn", "option": "cmsis-nn",
+    "title": "# 厂商覆盖率 · Cortex-M F1 = CMSIS-NN（生成件，不要手改）",
+    "capabilities": CAPABILITY, "f32": F32_CAPABILITY,
+}
+#: The SoC face carries the float convolution as well, because `xnnpack_ops.c` implements both —
+#: which is exactly why the fp32 models stop reading 0/10 on this face.
+#: SoC 面还带 fp32 卷积，因为 `xnnpack_ops.c` 两个都实现了——这正是 fp32 模型在这个面上不再是 0/10
+#: 的原因。
+SOC_FACE = {
+    "vendor": "xnnpack", "option": "xnnpack",
+    "title": "# 厂商覆盖率 · SoC F1 = XNNPACK（生成件，不要手改）",
+    "capabilities": {
+        "conv2d": ("infr_backend_conv2d_f32", "conv2d.cpp", "fp32"),
+        "dwconv2d": ("infr_backend_conv2d_f32", "conv2d.cpp (grouped)", "fp32"),
+    },
+    "f32": {},
+    "i8": {
+        "conv2d": ("infr_backend_conv2d_i8", "conv2d.cpp", "int8"),
+        "dwconv2d": ("infr_backend_conv2d_i8", "conv2d.cpp (grouped, G-390)", "int8"),
+        "fc": ("infr_backend_fc_i8", "graph_exec.cpp", "int8"),
+    },
+}
+
+
+def render_face(root, spec):
     root = pathlib.Path(root)
     vendor_rows = matrix_vendor(root)
     declared = declared_capabilities(root)
-    defined = defined_capabilities(root, FACE)
+    defined = defined_capabilities(root, spec["vendor"])
     row_guard = vendor_row_guard(root)
-    shipped = option_defines(root)
+    shipped = option_defines(root, spec.get("option"))
     row_live = row_guard is not None and row_guard <= shipped
+    # Bands are consulted in order and a cell exists once per dtype: `fc` is an int8 capability on
+    # this face and an fp32 one on the other, so merging the bands into one dict would silently
+    # keep only the last spelling of a shared name. That is how `detector_i8` lost a covered cell
+    # the first time this was written.
+    # band 按顺序查，一个格在每个 dtype 下各有一条：`fc` 在这个面是 int8 能力、在另一个面是 fp32，
+    # 合并成一个 dict 会静默地只留下同名的那一条——第一次写这里时 `detector_i8` 就是这样少了一格。
+    bands = [spec["capabilities"], spec.get("i8", {}), spec.get("f32", {})]
     problems = []
 
-    for cell, (entry, where, _dtype) in {**CAPABILITY, **F32_CAPABILITY}.items():
+    for cell, (entry, where, _dtype) in {entry: item for entry in bands for entry, item in entry.items()}.items():
         if entry not in declared:
             problems.append(f"coverage: '{entry}' (for cell '{cell}', called from {where}) is not "
                             f"declared in {BACKEND_H}")
         elif entry not in defined:
             problems.append(f"coverage: '{entry}' (for cell '{cell}') is declared but no unit of "
-                            f"the {FACE} backend defines it under a vendor guard")
+                            f"the {spec['vendor']} backend defines it under a vendor guard")
 
     lines = [
-        "# 厂商覆盖率（生成件，不要手改）",
+        spec["title"],
         "",
         "> 由 `.github/project/qa/soc-accel/coverage_note_gate.py` 从 `src/kernel/matrix.yml` /",
         "> `include/infinfer/runtime/backend.h` / `src/backend/*.c` / `cases.json` 生成；",
         "> `--check` 逐字节比对（`ci.sh` 每轮跑），手写的第二份清单过不了。",
-        "> 面：**Cortex-M F1 = CMSIS-NN**；SoC 面（XNNPACK）的格子由 `xnnpack_ops.c` 提供，本表不记。",
+        f"> 面：**{spec['vendor']}**（本表的 `C` 只对这个面成立；另一个面是同一份脚本的另一张表）。",
         "",
         "`C = 被厂商接管的格数 / 模型热点格数`，按 case 计算。`capability` 指 `backend.h` 的能力",
         "接缝，`row` 指 kernel row，`reference` 指回到仓内参考实现。**两条读数规则**：",
@@ -242,7 +292,7 @@ def render(root):
         "",
         ("**厂商 kernel row 在出厂构建里是关的**："
          f"`{ROW_REGISTER}` 的表受 `{'` + `'.join(sorted(row_guard))}` 保护，"
-         f"而 `with_cmsis_nn` 只设 `{'` + `'.join(sorted(shipped))}`——行只在某些构建里存在，"
+         f"而 `{spec.get('option')}` 只设 `{'` + `'.join(sorted(shipped))}`——行只在某些构建里存在，"
          "表里把它们记成 `row(..., not live)` 且不计入 `C`。"
          if row_guard and not row_live else
          "**厂商 kernel row 在出厂构建里是开的**（守卫的宏全在 option 的 defines 里）。"),
@@ -256,20 +306,27 @@ def render(root):
         covered = 0
         for cell in hot:
             verdict = None
-            for band in (CAPABILITY, F32_CAPABILITY):
-                spec = band.get(cell)
-                if not spec:
-                    continue
-                entry, _where, cap_dtype = spec
-                if cap_dtype != dtype:
-                    continue
+            # The dtype filter is part of the **lookup**, not of the test: a cell that has an fp32
+            # capability must keep looking for its int8 one instead of falling through to the
+            # matrix. Measured on the SoC face: `detector_i8`'s conv2d read `reference` because the
+            # fp32 band answered first and the mismatch was treated as "no capability".
+            # dtype 过滤属于**查找**而不是判定：一个格有 fp32 能力时，必须继续去找它的 int8 那条，
+            # 而不是掉到矩阵里。SoC 面上实测到：`detector_i8` 的 conv2d 读成 `reference`，就是因为
+            # fp32 那条先答了、而 dtype 不符被当成了“没有能力”。
+            spec_entry = None
+            for band in bands:
+                candidate = band.get(cell)
+                if candidate is not None and candidate[2] == dtype:
+                    spec_entry = candidate
+                    break
+            if spec_entry is not None:
+                entry, _where, _cap_dtype = spec_entry
                 guard = defined.get(entry, frozenset())
                 live = bool(guard) and guard <= shipped
                 verdict = (f"{cell}=capability" if live
                            else f"{cell}=reference(capability {entry}, guard off)")
                 if live:
                     covered += 1
-                break
             if verdict is not None:
                 cells.append(verdict)
                 continue
@@ -297,19 +354,23 @@ def render(root):
 
     lines += [
         "",
-        "## 每一格为什么是它（Cortex-M F1）",
+        f"## 每一格为什么是它（{spec['vendor']}）",
         "",
         "| 模型格 | 机制 | 依据 |",
         "|---|---|---|",
     ]
-    for cell, (entry, where, cap_dtype) in sorted({**CAPABILITY, **F32_CAPABILITY}.items()):
+    listed = {}
+    for band in bands:
+        for cell, spec_entry in band.items():
+            listed.setdefault((cell, spec_entry[2]), spec_entry)
+    for (cell, cap_dtype), (entry, where, _d) in sorted(listed.items()):
         guard = defined.get(entry, frozenset())
         live = bool(guard) and guard <= shipped
         state = "live" if live else "**off**（守卫的宏不在 option 的 defines 里）"
         lines.append(f"| {cell} ({cap_dtype}) | capability `{entry}` | `{where}`，守卫 "
                      f"`{' + '.join(sorted(guard))}`：{state} |")
     for cell in sorted(vendor_rows):
-        if cell in CAPABILITY or cell in F32_CAPABILITY:
+        if any(cell in band for band in bands):
             continue
         status = vendor_rows[cell]
         flat = ("/".join(f"{k}:{v}" for k, v in sorted(status.items()))
@@ -323,6 +384,24 @@ def render(root):
         "",
     ]
     return "\n".join(lines), problems
+
+
+def render(root):
+    """Both faces, one note. A tree without the SoC units gets a line saying so instead of a
+    second table -- the selftest fixtures are such trees, and a face that does not exist is not a
+    failure.
+    两个面、一份表。没有 SoC 单元的树得到一句说明而不是第二张表——自检的夹具就是这种树，
+    不存在的面不算失败。"""
+    root = pathlib.Path(root)
+    text, problems = render_face(root, CM_FACE)
+    if all((root / source).is_file() for source in BACKEND_SOURCES[SOC_FACE["vendor"]]):
+        soc_text, soc_problems = render_face(root, SOC_FACE)
+        text = text + "\n" + soc_text
+        problems = problems + soc_problems
+    else:
+        text = text + ("\n> SoC 面（XNNPACK）没有表：这棵树没有 "
+                       f"`{'`、`'.join(BACKEND_SOURCES[SOC_FACE['vendor']])}`。\n")
+    return text, problems
 
 
 def check(root, note):
@@ -475,7 +554,8 @@ def main() -> int:
               "run --write)", file=sys.stderr)
         return 1
     print(f"[coverage] OK ({len(cases(ROOT))} case(s), "
-          f"{len({**CAPABILITY, **F32_CAPABILITY})} capability cell(s), face {FACE})")
+          f"{len({**CAPABILITY, **F32_CAPABILITY})} Cortex-M cell(s), "
+          f"{len({**SOC_FACE['capabilities'], **SOC_FACE['i8']})} SoC cell(s))")
     return 0
 
 
