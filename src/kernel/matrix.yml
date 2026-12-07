@@ -722,6 +722,17 @@ composed:
     uses: [copy]
     kat: GraphPad/MatchesAnIndependentReference
     dtype_quant: [[fp32, none], [int8, tensor]]
+    # No host test drives pad at one byte: `infr_pad_i8` exists (src/runtime/pad.cpp:198),
+    # the arm is there, and nothing exercises it -- so the census has no judge to name for
+    # this pair. Writing `census_na` instead of a passing test name is the whole point of
+    # gaps G-454: a name here would be the defect census_gate R8 was written to prevent,
+    # one layer up. Remove this entry when a test drives it; R15 will demand the cell.
+    # 没有任何宿主用例驱动单字节的 pad：`infr_pad_i8` 是有的（src/runtime/pad.cpp:198），
+    # 臂在、没人跑过——所以普查里没有判据可指。写 `census_na` 而不是填一个"通过"的用例名，
+    # 正是 G-454 的要点：填名字就是 R8 当初要防的那个缺陷，只是高了一层。有了用例就删掉这条，
+    # R15 会要求补格。
+    census_na:
+      int8/tensor: "no test drives pad at one byte; the body exists and is unexercised"
     grad: no-grad
     grad_why: >-
       padding has no weight behind it and its gradient is the inverse crop, which is `slice` --

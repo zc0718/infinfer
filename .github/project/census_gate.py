@@ -69,6 +69,17 @@ anything -- which is why PLAN P1.2 makes the two files mutually accountable:
      so leaving the cell empty reads as "no decision" while the operator surface
      is half the library.
 
+  R15 a composed operator's declared pairs are cells too, and they must name their judge
+     (gaps G-454, PLAN P4.11 ①). Until this rule existed, "which test judges `attention`"
+     had no machine-checkable answer: `dtype_quant` on a composed row was a declaration
+     with nothing on the other end, so the sentence "eighteen operators declare the dtypes
+     they serve" was true and unbacked in the same breath. The judge may be a GTest id or
+     `chain:<id>`, and the chain has to exist in `run_kat.py`'s table -- a composed cell is
+     proven by a host test or by a target chain, and either way the name is checked. A pair
+     whose judge genuinely does not exist yet goes in the row's `census_na` **with a
+     reason**, which makes it pending rather than green: `pad` at one byte is the live
+     example -- the body is there, no test drives it.
+
 **What this gate cannot know yet.** It checks that the named test is *written*, not that it is
 *green* or that it really compares the tier against the reference -- that is what running the
 suite (and the parity harness, PLAN P1.1) is for. The gap is stated here so nobody mistakes a
@@ -802,7 +813,15 @@ def check_census(census, cells, status_by_key, tests):
         return problems + ["census: cells must be a mapping"], pending
 
     declared = {cell_key(name, dtype, quant, tier) for name, rows in cells.items() for dtype, quant, tier in rows}
-    for key in sorted(declared - set(entries)):
+    # `composed/...` keys are R15's business, not R5's: a composed operator has no tier and
+    # no matrix cell, so holding them to the kernel cell set would report every one of them
+    # as a stray. They are split out here rather than filtered later so the two rules cannot
+    # both claim the same key.
+    # `composed/...` 是 R15 的事、不是 R5 的：组合算子没有 tier、也没有矩阵格，拿内核格集合
+    # 去卡会把每一条都报成野键。这里分出去，而不是事后过滤，两条规则就不会抢同一个键。
+    kernel_entries = {key: names for key, names in entries.items() if not key.startswith("composed/")}
+    composed_entries = {key: names for key, names in entries.items() if key.startswith("composed/")}
+    for key in sorted(declared - set(kernel_entries)):
         status = status_by_key.get(key)
         if status == "done":
             problems.append(f"census: cell '{key}' is declared in matrix.yml but missing from census.json")
@@ -812,10 +831,16 @@ def check_census(census, cells, status_by_key, tests):
             pass
         else:
             pending.append(key)
-    for key in sorted(set(entries) - declared):
+    for key in sorted(set(kernel_entries) - declared):
         problems.append(f"census: key '{key}' is not declared in matrix.yml")
 
-    for key, names in sorted(entries.items()):
+    for key, names in sorted(composed_entries.items()):
+        # R15 checks the composed half; here only the entry shape, so the two rules share one
+        # format without either of them going unread.
+        if not isinstance(names, list) or not names:
+            problems.append(f"census: composed cell '{key}' is declared but has no judge")
+
+    for key, names in sorted(kernel_entries.items()):
         if not isinstance(names, list):
             problems.append(f"census: cell '{key}' entry must be a list of test names")
             continue
@@ -831,6 +856,124 @@ def check_census(census, cells, status_by_key, tests):
                     f"census: cell '{key}' names test '{name}', which does not exist in "
                     f"test_package/test/ -- the cell may be implemented, but the index points at "
                     f"nothing, so 'which test proves this cell' has no answer"
+                )
+    return problems, pending
+
+
+CHAIN_SOURCE = ROOT / ".github" / "project" / "qa" / "kat" / "run_kat.py"
+
+
+def collect_chains():
+    """The chain ids a composed census entry may name as its judge.
+
+    Read from the runner's own table rather than a second list here: a chain id that the
+    runner does not build cannot judge anything, and the point of R15 is that the name on
+    the census side resolves to something real on the other side.
+
+    从运行器自己的表里读，而不是在这里再写一份：运行器不会构建的链判不了任何东西，而
+    R15 的要点正是普查侧那个名字在另一侧能解析到真东西。
+    """
+    try:
+        text = CHAIN_SOURCE.read_text(encoding="utf-8")
+    except OSError:
+        return set()
+    block = re.search(r"^CHAIN_SOURCES = \{(.*?)^\}", text, re.S | re.M)
+    if block is None:
+        return set()
+    return set(re.findall(r'^    "([a-z0-9_]+)": \[', block.group(1), re.M))
+
+
+def composed_cell_key(name, dtype, quant):
+    """The census key for a composed cell. No tier: a composed operator has no body of its
+    own, so the tier axis of a kernel cell has no meaning for it -- the judge is a host test
+    or a target chain, not one tier's implementation.
+
+    composed 格没有 tier：组合算子没有自己的体，内核格的那个轴对它没有意义。"""
+    return f"composed/{name}/{dtype}/{quant}"
+
+
+def check_composed_census(composed, census, tests, chains):
+    """R15: every declared composed pair names a judge, and every named judge is real."""
+    problems = []
+    pending = []
+    if not isinstance(composed, dict):
+        return problems, pending
+    entries = census.get("cells", {}) if isinstance(census, dict) else {}
+    if not isinstance(entries, dict):
+        return problems, pending
+
+    declared = {}
+    for name, entry in sorted(composed.items()):
+        if not isinstance(entry, dict):
+            continue
+        pairs = entry.get("dtype_quant")
+        if not isinstance(pairs, list) or not pairs:
+            problems.append(
+                f"matrix: composed '{name}' declares no dtype_quant, so which dtypes it serves "
+                f"is unanswerable (ADR-009)"
+            )
+            continue
+        waived = entry.get("census_na") or {}
+        if not isinstance(waived, dict):
+            problems.append(f"matrix: composed '{name}' census_na must map dtype/quant to a reason")
+            waived = {}
+        seen_pairs = set()
+        for pair in pairs:
+            if not (isinstance(pair, list) and len(pair) == 2):
+                problems.append(f"matrix: composed '{name}' dtype_quant entries must be [dtype, quant]")
+                continue
+            dtype, quant = pair
+            token = f"{dtype}/{quant}"
+            seen_pairs.add(token)
+            key = composed_cell_key(name, dtype, quant)
+            declared[key] = token
+            if token in waived:
+                reason = waived[token]
+                if not isinstance(reason, str) or not reason.strip():
+                    problems.append(
+                        f"matrix: composed '{name}' census_na for '{token}' needs a written reason; "
+                        f"without one it is indistinguishable from an omission"
+                    )
+                else:
+                    pending.append(f"{key} ({reason})")
+                continue
+            if key not in entries:
+                problems.append(
+                    f"census: composed cell '{key}' is declared in matrix.yml but missing from "
+                    f"census.json -- 'which test judges this cell' has no answer"
+                )
+        for token in sorted(set(waived) - seen_pairs):
+            problems.append(
+                f"matrix: composed '{name}' census_na names '{token}', which is not a declared pair"
+            )
+
+    for key in sorted(k for k in entries if k.startswith("composed/")):
+        if key not in declared:
+            problems.append(
+                f"census: key '{key}' is not a declared (dtype, quant) pair of any composed row"
+            )
+
+    for key in sorted(declared):
+        names = entries.get(key)
+        if names is None:
+            continue
+        if not isinstance(names, list) or not names:
+            problems.append(f"census: composed cell '{key}' is declared but has no judge")
+            continue
+        for name in names:
+            if not isinstance(name, str) or not name.strip():
+                problems.append(f"census: composed cell '{key}' has an empty judge entry")
+                continue
+            if name.startswith("chain:"):
+                chain = name[len("chain:") :]
+                if chain not in chains:
+                    problems.append(
+                        f"census: composed cell '{key}' names '{name}', which run_kat.py does not build"
+                    )
+            elif name not in tests:
+                problems.append(
+                    f"census: composed cell '{key}' names test '{name}', which does not exist in "
+                    f"test_package/test/"
                 )
     return problems, pending
 
@@ -863,7 +1006,13 @@ def run_check(matrix_path, census_path, tests=None):
         return [f"census: cannot read {census_path}: {exc}"], []
     except ValueError as exc:
         return [f"census: {census_path} is not valid JSON: {exc}"], []
-    return check_census(census, cells, status_by_key, tests)
+    problems, pending = check_census(census, cells, status_by_key, tests)
+    if problems:
+        return problems, pending
+    composed_problems, composed_pending = check_composed_census(
+        data.get("composed"), census, tests, collect_chains()
+    )
+    return problems + composed_problems, pending + composed_pending
 
 
 def emit_census(matrix_path):
@@ -919,6 +1068,13 @@ def selftest():
         },
     }
     good_census = {"schema": 1, "cells": {"relu/fp32/none/scalar": ["kernel_parity/relu_scalar_fp32"]}}
+    # The same census plus the composed cell every `mutate_composed` row now declares, so a
+    # fixture that is supposed to be green is green for the rule it tests and not because the
+    # composed half was never looked at.
+    # 同一份普查加上 `mutate_composed` 现在都会声明的那一格，这样"应当绿"的夹具是因为它要测的
+    # 那条规则绿，而不是因为组合那半没被看过。
+    composed_census = json.loads(json.dumps(good_census))
+    composed_census["cells"]["composed/softmax/fp32/none"] = ["kernel_parity/relu_scalar_fp32"]
 
     # R8 needs a test-id set. The fixture uses its own, so the rules can be exercised without
     # depending on which tests happen to exist in the tree today -- but it is passed explicitly
@@ -942,6 +1098,13 @@ def selftest():
         It uses `relu` as its only kernel dependency so the fixture has no opinion about which
         operators the real tree happens to compose today -- the rule under test is about the
         `grad` cell, not about `uses`.
+
+        `dtype_quant` is part of the base row because R15 made it a requirement: a composed
+        row that declares no dtypes cannot be asked "which test judges this pair", and every
+        fixture here should fail for the rule it is about rather than for that one.
+
+        `dtype_quant` 在基础行里，因为 R15 让它成了必需项：不声明 dtype 的组合行没法回答
+        "这一对由哪条用例判"，而这些夹具应当为各自要测的规则失败，不是为这一条。
         """
         data = json.loads(json.dumps(good_matrix))
         row = {
@@ -949,6 +1112,7 @@ def selftest():
             "onnx": [{"op": "Softmax"}],
             "uses": ["relu"],
             "kat": "k2",
+            "dtype_quant": [["fp32", "none"]],
         }
         row.update(changes)
         data["composed"] = {"softmax": row}
@@ -1246,7 +1410,7 @@ def selftest():
         (
             "R14 a decided composed row is green",
             mutate_composed(grad="todo"),
-            good_census,
+            composed_census,
             None,
         ),
         (
@@ -1461,10 +1625,97 @@ def selftest():
         failures += 1
         print(f"[census:selftest] FAIL R13d expected the stale-plan report, got {problems}")
 
+    # R15 lives in its own function because its fixtures are shaped differently (a composed
+    # map plus a census, no tiers), but it has to run here or it would be a rule with a
+    # fixture nobody executes.
+    # R15 单独一个函数，因为它的夹具形状不同；但它必须在这里被调用，否则就是一条没人执行的规则。
+    if selftest_composed(fixture_tests) != 0:
+        failures += 1
+
     if failures:
         print(f"[census:selftest] FAIL ({failures} fixture(s))", file=sys.stderr)
         return 1
     print("[census:selftest] OK")
+    return 0
+
+
+def selftest_composed(fixture_tests):
+    """R15's fixtures: four ways a composed cell can fail to name a real judge.
+
+    Each one is a shape the real tree had or could grow: a pair with no cell at all, a cell
+    naming a chain the runner does not build, a cell naming a test that does not exist, and
+    a declared absence with no reason (which is an omission wearing a decision's clothes).
+
+    R15 的四条夹具：组合格没能指向真判据的四种形状。每一种都是真树上有过、或者会长出来的：
+    声明了却没有格、格指向运行器不构建的链、格指向不存在的用例、以及没有理由的"声明缺席"
+    （那是穿了决定外衣的遗漏）。
+    """
+    failures = 0
+    chains = {"k2", "minimind"}
+
+    def composed_row(**changes):
+        row = {"tflite": ["SOFTMAX"], "onnx": [{"op": "Softmax"}], "uses": ["relu"],
+               "kat": "k2", "dtype_quant": [["fp32", "none"]], "grad": "todo"}
+        row.update(changes)
+        return {"softmax": row}
+
+    def check(composed, cells):
+        return check_composed_census(composed, {"schema": 1, "cells": cells}, fixture_tests, chains)
+
+    problems, pending = check(composed_row(), {"composed/softmax/fp32/none": ["kernel_parity/fc_scalar_fp32"]})
+    if problems:
+        failures += 1
+        print(f"[census:selftest] FAIL R15 a composed cell that names a real test: {problems}")
+    else:
+        print("[census:selftest] PASS R15 a composed cell that names a real test")
+
+    problems, _ = check(composed_row(), {})
+    if any("composed/softmax/fp32/none" in p and "has no answer" in p for p in problems):
+        print("[census:selftest] PASS R15 a declared pair with no judge")
+    else:
+        failures += 1
+        print(f"[census:selftest] FAIL R15 expected the unanswered-cell report, got {problems}")
+
+    problems, _ = check(composed_row(), {"composed/softmax/fp32/none": ["chain:no_such_chain"]})
+    if any("does not build" in p for p in problems):
+        print("[census:selftest] PASS R15 a cell naming a chain the runner does not build")
+    else:
+        failures += 1
+        print(f"[census:selftest] FAIL R15 expected the unknown-chain report, got {problems}")
+
+    problems, pending = check(composed_row(census_na={"fp32/none": ""}), {})
+    if any("needs a written reason" in p for p in problems):
+        print("[census:selftest] PASS R15 a declared absence with no reason")
+    elif pending:
+        failures += 1
+        print(f"[census:selftest] FAIL R15 an empty reason must not become pending: {pending}")
+    else:
+        failures += 1
+        print(f"[census:selftest] FAIL R15 expected the missing-reason report, got {problems}")
+
+    problems, pending = check(
+        composed_row(census_na={"fp32/none": "no test drives it yet"}), {}
+    )
+    if problems:
+        failures += 1
+        print(f"[census:selftest] FAIL R15 a declared absence with a reason: {problems}")
+    elif len(pending) != 1:
+        failures += 1
+        print(f"[census:selftest] FAIL R15 a declared absence should be pending once, got {pending}")
+    else:
+        print("[census:selftest] PASS R15 a declared absence with a reason is pending, not green")
+
+    problems, _ = check(composed_row(dtype_quant=[]), {})
+    if any("declares no dtype_quant" in p for p in problems):
+        print("[census:selftest] PASS R15 a composed row that declares no dtypes")
+    else:
+        failures += 1
+        print(f"[census:selftest] FAIL R15 expected the missing-dtype_quant report, got {problems}")
+
+    if failures:
+        print(f"[census:selftest] FAIL ({failures} composed fixture(s))", file=sys.stderr)
+        return 1
+    print(f"[census:selftest] OK (R15: {6} composed fixture(s))")
     return 0
 
 

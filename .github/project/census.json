@@ -18,6 +18,84 @@
     "add/int8/tensor/scalar": [
       "KernelParityAdd/ScalarInt8MatchesWiderIntegerReference"
     ],
+    "composed/attention/fp32/none": [
+      "GraphBlobMinimind/OneBlobDecodesTheWholeDecoderToTheModelsOwnLogits"
+    ],
+    "composed/attention_cache/fp32/none": [
+      "GraphBlobMinimind/DecodeStepsOverACacheEqualThePassTheyPrefix"
+    ],
+    "composed/concat/fp32/none": [
+      "GraphConcatF32/ChannelsLandOnTheirOwnStride"
+    ],
+    "composed/concat/int8/none": [
+      "GraphConcatI8/BytesLandAtTheSameOffsetsAsFloatsWould"
+    ],
+    "composed/conv2d/fp32/none": [
+      "GraphConv2d/DenseMatchesDoubleReference"
+    ],
+    "composed/conv2d/int8/tensor": [
+      "GraphConv2dI8/PerChannelScalesAndZeroPointAreBothApplied"
+    ],
+    "composed/dwconv2d/fp32/none": [
+      "GraphConv2d/DepthwiseUsesOneFilterRowPerChannel"
+    ],
+    "composed/dwconv2d/int8/tensor": [
+      "GraphConv2dI8/DepthwiseWithPaddingMatchesIntegerReference"
+    ],
+    "composed/embedding/fp32/none": [
+      "GraphBlobMinimind/OneBlobDecodesTheWholeDecoderToTheModelsOwnLogits"
+    ],
+    "composed/layer_norm/fp32/none": [
+      "GraphLayerNormF32/NormalisesTheLastAxisWithoutAffine"
+    ],
+    "composed/lstm/fp32/none": [
+      "GraphLstmF32/OneStepMatchesTheReference"
+    ],
+    "composed/max_pool2d/fp32/none": [
+      "GraphMaxPool2d/MatchesReferenceWithoutPadding"
+    ],
+    "composed/max_pool2d/int8/none": [
+      "GraphMaxPool2d/Int8PaddingUsesTheSmallestByteNotZero"
+    ],
+    "composed/mean/fp32/none": [
+      "GraphMeanHw/MatchesDoubleReference"
+    ],
+    "composed/nms/fp32/none": [
+      "BlobNms/TheGraphDecidesWhichBoxesSurviveAndSaysHowManyItPicked"
+    ],
+    "composed/pad/fp32/none": [
+      "GraphPad/MatchesAnIndependentReference"
+    ],
+    "composed/resize/fp32/none": [
+      "GraphResizeF32/UpscaleByTwoRepeatsEachSourcePixel"
+    ],
+    "composed/resize/int8/none": [
+      "GraphResizeInt8/UpscaleByTwoRepeatsEachSourceByte"
+    ],
+    "composed/rms_norm/fp32/none": [
+      "GraphBlobMinimind/EveryBlockIntermediateNamesWhereTheBlobPathDisagrees"
+    ],
+    "composed/rope/fp32/none": [
+      "GraphBlobMinimind/OneBlobDecodesTheWholeDecoderToTheModelsOwnLogits"
+    ],
+    "composed/slice/fp32/none": [
+      "GraphSliceF32/ChannelCutKeepsThePixelOrder"
+    ],
+    "composed/slice/int8/none": [
+      "GraphSliceI8/TheSameWindowComesOutOfASingleByteTensor"
+    ],
+    "composed/softmax/fp32/none": [
+      "GraphSoftmaxF32/NormalisesTheLastAxis"
+    ],
+    "composed/softmax/int8/tensor": [
+      "GraphSoftmaxInt8/NormalisesContiguousRowsAndPutsTheMassOnTheMaximum"
+    ],
+    "composed/transpose/fp32/none": [
+      "GraphTransposeF32/SwappingTheTwoInnerAxesIsExact"
+    ],
+    "composed/transpose/int8/none": [
+      "GraphTransposeI8/TheSamePermutationOnOneByteElements"
+    ],
     "copy/fp32/none/scalar": [
       "KernelParityCopy/CopiesTheRunExactly",
       "KernelParityCopy/CountsOnlyWhatItIsTold"
