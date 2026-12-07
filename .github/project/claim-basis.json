@@ -351,14 +351,14 @@
   },
   {
    "id": "int8-weights-fp32-activations",
-   "claim": "a decoder whose seven in-block matrices are stored as per-channel int8 and dequantised by a boundary node before each `fc` produces the same logits on the host and on every QEMU target as the model that produced the quantised bytes, and its static image is 13,468 B against the fp32 fixture's 18,860 B",
+   "claim": "a decoder whose seven in-block matrices are stored as per-channel int8 and dequantised by a boundary node before each `fc` produces the same logits on the host and on every QEMU target and on the Renode STM32F407 model as the model that produced the quantised bytes, and its static image is 13,468 B against the fp32 fixture's 18,860 B",
    "gate": "kat-chains",
    "local_only": true,
    "commit": "3c0c3d1",
    "host": "zc Linux, QEMU 8.2.2",
    "date": "2026-12-07",
    "chains": {
-    "minimind_q8": "PASS on the host and all fourteen target cells (eight boards and six compile-option variants), m4-an386 included: 32 nodes, one `dequantize` per quantised matrix, logits compared within 1e-5 of a reference the emitter computed from the very bytes in the blob"
+    "minimind_q8": "PASS on the host and all fourteen target cells (eight boards and six compile-option variants), m4-an386 included: 32 nodes, one `dequantize` per quantised matrix, logits compared within 1e-5 of a reference the emitter computed from the very bytes in the blob; the same chain also passes on `renode-m4-stm32f407` (semihosting exit 0), which is the level-3 leg"
    },
    "not_claimed": "int8 arithmetic or precision. The dot products are fp32 -- what is int8 is the storage, dequantised a row at a time -- and the fixture is the 1-layer nano model, so nothing here says anything about a task. The accuracy question was measured once on trained weights (per-channel 499/512 argmax agreement on 512 positions, workspace/audit/a1-int8-llm-ruling.md) and that measurement is explicitly not a public claim",
    "reproduce": "python3 .github/project/qa/kat/run_kat.py --chain minimindq8",

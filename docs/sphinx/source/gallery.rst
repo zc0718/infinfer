@@ -276,7 +276,7 @@ _micro-speech-real-model
 _int8-weights-fp32-activations
 ------------------------------
 
-**Claim.** a decoder whose seven in-block matrices are stored as per-channel int8 and dequantised by a boundary node before each `fc` produces the same logits on the host and on every QEMU target as the model that produced the quantised bytes, and its static image is 13,468 B against the fp32 fixture's 18,860 B
+**Claim.** a decoder whose seven in-block matrices are stored as per-channel int8 and dequantised by a boundary node before each `fc` produces the same logits on the host and on every QEMU target and on the Renode STM32F407 model as the model that produced the quantised bytes, and its static image is 13,468 B against the fp32 fixture's 18,860 B
 
 .. list-table::
    :widths: 18 82
@@ -287,7 +287,7 @@ _int8-weights-fp32-activations
    * - evidence
      - commit ``3c0c3d1``, recorded 2026-12-07 on zc Linux, QEMU 8.2.2
    * - minimind_q8
-     - PASS on the host and all fourteen target cells (eight boards and six compile-option variants), m4-an386 included: 32 nodes, one `dequantize` per quantised matrix, logits compared within 1e-5 of a reference the emitter computed from the very bytes in the blob
+     - PASS on the host and all fourteen target cells (eight boards and six compile-option variants), m4-an386 included: 32 nodes, one `dequantize` per quantised matrix, logits compared within 1e-5 of a reference the emitter computed from the very bytes in the blob; the same chain also passes on `renode-m4-stm32f407` (semihosting exit 0), which is the level-3 leg
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
    * - not claimed
