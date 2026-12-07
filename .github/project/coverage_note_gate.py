@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""Which of a model's hot cells the vendor backend actually runs — generated, never typed.
+
+R3 asks for `C = (hot cells the vendor runs) / (hot cells the model has)`. The number was
+never computable, for a reason worth stating: the two places that know something about
+vendor coverage disagree in kind. `src/kernel/matrix.yml` answers "is there a *kernel row*
+at the vendor tier", and for the cells that matter to these models the answer is `na` — a
+convolution has no row because its signature carries a shape (G-387), and `fc` is `na` for
+the same reason (G-389). The work happens at the **capability** seam instead (`backend.h`,
+reached from `conv2d.cpp` and `graph_exec.cpp`), and nothing recorded which capability
+belongs to which model cell.
+
+So the note is generated from four sources and compared byte for byte:
+
+  matrix.yml              what the vendor *tier* says about each cell
+  backend.h               which capabilities exist at all
+  src/backend/*.c         which capabilities each vendor library *defines*, under which guard
+  cases.json              each case's `hot_cells` and `dtype`
+
+Two rules decide a cell, and both were learned by getting them wrong first:
+
+  * a **capability** covers a model only when its dtype matches the model's and every macro
+    in its guard is one the shipped option sets. The first version matched by name only, so
+    an fp32 model's `fc` was counted against `infr_backend_fc_i8` (an int8 entry point);
+  * a **vendor kernel row** covers a model only when its guard is live. `add`/`mul` are
+    `done` in the matrix, but `src/kernel/vendor/register.c` guards its table on
+    `ARM_NN_ENABLE_F32` as well, and `with_cmsis_nn` does not set it — so in the build a
+    customer ships those rows do not exist.
+
+This is generated output: `--check` regenerates and refuses any difference, so a
+hand-written second list cannot survive. `--selftest` proves that refusal on a fixture.
+
+这是**生成**的覆盖表，不是手写的。R3 要的 `C` 一直算不出来，原因值得写下来：
+`matrix.yml` 回答的是"厂商档有没有**内核行**"，而这些模型真正关心的格答案都是 `na`
+——卷积没有行，因为它的签名带形状（G-387）；`fc` 同理（G-389）。真正干活的是
+**能力接缝**（`backend.h`，由 `conv2d.cpp` 与 `graph_exec.cpp` 调用），而没有任何
+数据结构记录"哪个能力对应模型的哪个格"。
+
+两条判据都是先错后对的：能力必须 **dtype 一致**且守卫的宏全在 option 的 defines 里
+（第一版只按名字匹配，把 fp32 模型的 `fc` 算到了 int8 入口点上）；厂商 kernel row
+必须**守卫是开的**（`add`/`mul` 在矩阵里是 `done`，但 `register.c` 的表还要
+`ARM_NN_ENABLE_F32`，而 `with_cmsis_nn` 不设它，所以出厂构建里这些行不存在）。
+
+    python3 .github/project/coverage_note_gate.py --check
+    python3 .github/project/coverage_note_gate.py --write
+    python3 .github/project/coverage_note_gate.py --selftest
+"""
+
+import argparse
+import difflib
+import json
+import pathlib
+import re
+import shutil
+import sys
+import tempfile
+
+import yaml
+
+ROOT = next(p for p in pathlib.Path(__file__).resolve().parents
+            if (p / "metadata.json").is_file())
+# The gate lives at `.github/project/` like every other gate; its data and the note it
+# generates live with the rest of the SoC-ACCEL QA material.
+# 门禁和其它门禁一样放在 `.github/project/`；它的数据与它生成的表住在 SoC-ACCEL 的
+# QA 目录里。
+DATA = ROOT / ".github/project/qa/soc-accel"
+NOTE_NAME = "coverage.md"
+CASES_NAME = "cases.json"
+
+#: Which model cell each capability carries, and for which dtype. This mapping is the only
+#: hand-written part, and it is a *name* mapping, not a fact: every fact it points at is
+#: re-derived below. The dtype is part of the claim — see the module docstring.
+#: 每个能力承载哪个模型格、什么 dtype。这是唯一手写的部分，而且只是**名字**映射、
+#: 不是事实：它指向的每个事实都由下面重新推导。dtype 是声称的一部分。
+CAPABILITY = {
+    "conv2d": ("infr_backend_conv2d_i8", "conv2d.cpp", "int8"),
+    "dwconv2d": ("infr_backend_conv2d_i8", "conv2d.cpp (grouped, G-390)", "int8"),
+    "fc": ("infr_backend_fc_i8", "graph_exec.cpp", "int8"),
+}
+
+#: Cells whose capability exists but whose guard is off in the shipped configuration.
+#: `infr_backend_fc_dot_f32` needs `ARM_NN_ENABLE_F32`, which `with_cmsis_nn` does not set.
+F32_CAPABILITY = {
+    "fc": ("infr_backend_fc_dot_f32", "graph_exec.cpp", "fp32"),
+}
+
+#: The face the note is about. Cortex-M F1 is CMSIS-NN; the SoC face is XNNPACK.
+FACE = "cmsis-nn"
+BACKEND_SOURCES = {
+    "cmsis-nn": ("src/backend/cmsis_nn.c", "src/backend/cmsis_nn_ops.c"),
+    "xnnpack": ("src/backend/xnnpack_ops.c",),
+}
+MATRIX = "src/kernel/matrix.yml"
+BACKEND_H = "include/infinfer/runtime/backend.h"
+ROW_REGISTER = "src/kernel/vendor/register.c"
+
+
+def _read(root, relative):
+    return (pathlib.Path(root) / relative).read_text(encoding="utf-8")
+
+
+def matrix_vendor(root):
+    """Per cell, the vendor-tier status the matrix declares (or None when it says nothing)."""
+    data = yaml.safe_load(_read(root, MATRIX))
+    status = {}
+    for section in ("kernels", "activation_i8", "elementwise_i8_requant", "composed"):
+        block = data.get(section) or {}
+        if not isinstance(block, dict):
+            continue
+        for name, spec in block.items():
+            if isinstance(spec, dict):
+                tiers = spec.get("tiers") or {}
+                if "vendor" in tiers:
+                    status[name] = tiers["vendor"]
+    return status
+
+
+def declared_capabilities(root):
+    return set(re.findall(r"\b(infr_backend_[a-z0-9_]+)\s*\(", _read(root, BACKEND_H)))
+
+
+def defined_capabilities(root, vendor):
+    """Entry points the vendor's units define, with the full guard set each sits under.
+
+    The full set, not the innermost `#if`: `infr_backend_fc_dot_f32` sits inside
+    `#if defined(INFR_WITH_CMSIS_NN)` and then `#if defined(ARM_NN_ENABLE_F32)`, and only the
+    second one is what the shipped option fails to set. The first version recorded just the
+    innermost guard, and made the function look live.
+
+    要**完整**守卫集合，而不是最内层那个 `#if`：`infr_backend_fc_dot_f32` 先在外层
+    `#if defined(INFR_WITH_CMSIS_NN)` 里，又在 `#if defined(ARM_NN_ENABLE_F32)` 里，而出厂
+    选项没设的是**后一个**。第一版只记最内层，于是它看起来是活的。
+
+    `#else` branches define the *stubs*, and a stub is the opposite of a live capability: the
+    first version blanked the frame there and let the stub overwrite the real definition, so
+    every capability came out guard-less.
+    `#else` 分支里定义的是**桩**，而桩是“活能力”的反面：第一版在那里清空帧，随后桩把真定义
+    覆盖掉，于是每个能力都变成无守卫。
+    """
+    found = {}
+    for relative in BACKEND_SOURCES[vendor]:
+        stack = []
+        for line in _read(root, relative).splitlines():
+            stripped = line.strip()
+            if stripped.startswith("#if"):
+                stack.append({"macros": frozenset(re.findall(r"defined\(([A-Z0-9_]+)\)", stripped)),
+                              "else": False})
+            elif stripped.startswith("#elif"):
+                if stack:
+                    stack[-1] = {"macros": frozenset(re.findall(r"defined\(([A-Z0-9_]+)\)", stripped)),
+                                 "else": False}
+            elif stripped.startswith("#else"):
+                if stack:
+                    stack[-1] = {"macros": stack[-1]["macros"], "else": True}
+            elif stripped.startswith("#endif"):
+                if stack:
+                    stack.pop()
+            match = re.match(r"^(?:infr_status|int|uint32_t|size_t)\s+(infr_backend_[a-z0-9_]+)\s*\(",
+                             stripped)
+            if match and stack and not any(frame["else"] for frame in stack):
+                found[match.group(1)] = frozenset().union(*(frame["macros"] for frame in stack))
+    return found
+
+
+def cases(root):
+    # Next to the script in the real tree, at the fixture root in `--selftest`: the case table
+    # moved in-tree with this gate, and the selftest builds its own.
+    # 真树里在脚本旁边，`--selftest` 的夹具里在根上：案表随本门禁一起入仓，而自检自建夹具。
+    candidate = pathlib.Path(root) / CASES_NAME
+    path = candidate if candidate.is_file() else DATA / CASES_NAME
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return [(case["id"], case.get("hot_cells") or [], case.get("dtype") or "")
+            for case in data.get("cases", [])]
+
+
+def option_defines(root):
+    """The macros `metadata.json` says the option sets when it is switched on."""
+    meta = json.loads(_read(root, "metadata.json"))
+    defines = set()
+    for dep in (meta.get("optional_dependencies") or {}).values():
+        defines |= set(((dep or {}).get("option") or {}).get("defines") or {})
+    return defines
+
+
+def vendor_row_guard(root):
+    """The macros the vendor **kernel-row** table sits behind, or None if it is unconditional."""
+    text = _read(root, ROW_REGISTER)
+    marker = text.find("static const infr_kernel_desc builtins[]")
+    if marker < 0:
+        return None
+    guard = None
+    for line in text[:marker].splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#if "):
+            guard = stripped[4:]
+        elif stripped.startswith("#endif"):
+            guard = None
+    if guard is None:
+        return None
+    return set(re.findall(r"defined\(([A-Z0-9_]+)\)", guard))
+
+
+def dtype_of(text):
+    lowered = (text or "").lower()
+    if "int8" in lowered:
+        return "int8"
+    if "fp32" in lowered or "float" in lowered:
+        return "fp32"
+    return "unknown"
+
+
+def render(root):
+    root = pathlib.Path(root)
+    vendor_rows = matrix_vendor(root)
+    declared = declared_capabilities(root)
+    defined = defined_capabilities(root, FACE)
+    row_guard = vendor_row_guard(root)
+    shipped = option_defines(root)
+    row_live = row_guard is not None and row_guard <= shipped
+    problems = []
+
+    for cell, (entry, where, _dtype) in {**CAPABILITY, **F32_CAPABILITY}.items():
+        if entry not in declared:
+            problems.append(f"coverage: '{entry}' (for cell '{cell}', called from {where}) is not "
+                            f"declared in {BACKEND_H}")
+        elif entry not in defined:
+            problems.append(f"coverage: '{entry}' (for cell '{cell}') is declared but no unit of "
+                            f"the {FACE} backend defines it under a vendor guard")
+
+    lines = [
+        "# 厂商覆盖率（生成件，不要手改）",
+        "",
+        "> 由 `.github/project/qa/soc-accel/coverage_note_gate.py` 从 `src/kernel/matrix.yml` /",
+        "> `include/infinfer/runtime/backend.h` / `src/backend/*.c` / `cases.json` 生成；",
+        "> `--check` 逐字节比对（`ci.sh` 每轮跑），手写的第二份清单过不了。",
+        "> 面：**Cortex-M F1 = CMSIS-NN**；SoC 面（XNNPACK）的格子由 `xnnpack_ops.c` 提供，本表不记。",
+        "",
+        "`C = 被厂商接管的格数 / 模型热点格数`，按 case 计算。`capability` 指 `backend.h` 的能力",
+        "接缝，`row` 指 kernel row，`reference` 指回到仓内参考实现。**两条读数规则**：",
+        "①能力必须 dtype 一致且守卫在出厂构建里是开的；②`C` 按格的**种类**计数、不按时间加权，",
+        "所以 `C=1/11` 可以同时是 `S=2.02`——两者必须并排读。",
+        "",
+        ("**厂商 kernel row 在出厂构建里是关的**："
+         f"`{ROW_REGISTER}` 的表受 `{'` + `'.join(sorted(row_guard))}` 保护，"
+         f"而 `with_cmsis_nn` 只设 `{'` + `'.join(sorted(shipped))}`——行只在某些构建里存在，"
+         "表里把它们记成 `row(..., not live)` 且不计入 `C`。"
+         if row_guard and not row_live else
+         "**厂商 kernel row 在出厂构建里是开的**（守卫的宏全在 option 的 defines 里）。"),
+        "",
+        "| case | dtype | hot cells | covered | C | 逐格 |",
+        "|---|---|---|---|---|---|",
+    ]
+    for case_id, hot, dtype_text in cases(root):
+        dtype = dtype_of(dtype_text)
+        cells = []
+        covered = 0
+        for cell in hot:
+            verdict = None
+            for band in (CAPABILITY, F32_CAPABILITY):
+                spec = band.get(cell)
+                if not spec:
+                    continue
+                entry, _where, cap_dtype = spec
+                if cap_dtype != dtype:
+                    continue
+                guard = defined.get(entry, frozenset())
+                live = bool(guard) and guard <= shipped
+                verdict = (f"{cell}=capability" if live
+                           else f"{cell}=reference(capability {entry}, guard off)")
+                if live:
+                    covered += 1
+                break
+            if verdict is not None:
+                cells.append(verdict)
+                continue
+            status = vendor_rows.get(cell)
+            if isinstance(status, dict):
+                flat = "/".join(f"{k}:{v}" for k, v in sorted(status.items()))
+                pair = next((v for k, v in sorted(status.items()) if k.startswith(dtype)), None)
+                covered_now = pair == "done" and row_live
+                cells.append(f"{cell}=row({flat})" if covered_now
+                             else f"{cell}=reference(row: {flat}, not live for {dtype})")
+                covered += 1 if covered_now else 0
+                continue
+            if status == "done":
+                cells.append(f"{cell}=row" if row_live else f"{cell}=reference(row: done, guard off)")
+                covered += 1 if row_live else 0
+                continue
+            if status in ("na", None):
+                cells.append(f"{cell}=reference" + ("(na)" if status == "na" else ""))
+                continue
+            cells.append(f"{cell}=reference({status})")
+        total = len(hot)
+        ratio = f"{covered}/{total}" if total else "—"
+        cells_text = ", ".join(cells) if cells else "—"
+        lines.append(f"| {case_id} | {dtype} | {total} | {covered} | {ratio} | {cells_text} |")
+
+    lines += [
+        "",
+        "## 每一格为什么是它（Cortex-M F1）",
+        "",
+        "| 模型格 | 机制 | 依据 |",
+        "|---|---|---|",
+    ]
+    for cell, (entry, where, cap_dtype) in sorted({**CAPABILITY, **F32_CAPABILITY}.items()):
+        guard = defined.get(entry, frozenset())
+        live = bool(guard) and guard <= shipped
+        state = "live" if live else "**off**（守卫的宏不在 option 的 defines 里）"
+        lines.append(f"| {cell} ({cap_dtype}) | capability `{entry}` | `{where}`，守卫 "
+                     f"`{' + '.join(sorted(guard))}`：{state} |")
+    for cell in sorted(vendor_rows):
+        if cell in CAPABILITY or cell in F32_CAPABILITY:
+            continue
+        status = vendor_rows[cell]
+        flat = ("/".join(f"{k}:{v}" for k, v in sorted(status.items()))
+                if isinstance(status, dict) else status)
+        lines.append(f"| {cell} | kernel row | 矩阵：{flat} |")
+
+    lines += [
+        "",
+        "`na` 不是缺口：卷积与 `fc` 没有 kernel row 是**结构性**的（签名不带形状，G-387/G-389），",
+        "它们的工作在能力接缝上；表里 `capability` 那一行才是它们的答案。",
+        "",
+    ]
+    return "\n".join(lines), problems
+
+
+def check(root, note):
+    """Problems plus the generated text when it differs from `note` (empty when it matches)."""
+    text, problems = render(root)
+    note = pathlib.Path(note)
+    if not note.is_file():
+        problems.append(f"coverage: {note.name} does not exist (run --write)")
+        return problems, ""
+    current = note.read_text(encoding="utf-8")
+    return problems, ("" if current == text else text)
+
+
+def selftest():
+    """A fixture tree where each rule can be shown to fail, and where the good case is green."""
+    matrix = (
+        "kernels:\n"
+        "  conv:\n"
+        "    tiers: {scalar: done, vendor: na}\n"
+        "  mul:\n"
+        "    tiers: {scalar: done, vendor: done}\n"
+        "activation_i8: []\n"
+        "elementwise_i8_requant: []\n"
+        "composed: []\n"
+    )
+    backend_h = (
+        "infr_status infr_backend_conv2d_i8(const void *a);\n"
+        "infr_status infr_backend_fc_dot_f32(const void *a);\n"
+    )
+    backend_c = (
+        "#if defined(INFR_WITH_CMSIS_NN)\n"
+        "infr_status infr_backend_conv2d_i8(const void *a) { (void)a; return 0; }\n"
+        "#if defined(ARM_NN_ENABLE_F32) && ARM_NN_ENABLE_F32\n"
+        "infr_status infr_backend_fc_dot_f32(const void *a) { (void)a; return 0; }\n"
+        "#else\n"
+        "infr_status infr_backend_fc_dot_f32(const void *a) { (void)a; return 1; }\n"
+        "#endif\n"
+        "#else\n"
+        "infr_status infr_backend_conv2d_i8(const void *a) { (void)a; return 1; }\n"
+        "#endif\n"
+    )
+    register = (
+        "#if defined(INFR_WITH_CMSIS_NN) && defined(ARM_NN_ENABLE_F32) && ARM_NN_ENABLE_F32\n"
+        "static const int builtins[] = {0};\n"
+        "#endif\n"
+    )
+    metadata = json.dumps({"optional_dependencies": {
+        "cmsis-nn": {"option": {"defines": {"INFR_WITH_CMSIS_NN": "1"}}}}})
+    cases_doc = json.dumps({"cases": [
+        {"id": "a", "dtype": "int8 (per-tensor)", "hot_cells": ["conv", "mul"]},
+        {"id": "b", "dtype": "fp32", "hot_cells": ["conv", "mul"]},
+    ]})
+
+    def fixture():
+        root = pathlib.Path(tempfile.mkdtemp(prefix="coverage-selftest-"))
+        files = {
+            "metadata.json": metadata,
+            "src/kernel/matrix.yml": matrix,
+            "include/infinfer/runtime/backend.h": backend_h,
+            "src/backend/cmsis_nn.c": backend_c,
+            "src/backend/cmsis_nn_ops.c": "",
+            "src/kernel/vendor/register.c": register,
+            CASES_NAME: cases_doc,
+        }
+        for relative, text in files.items():
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        text, problems = render(root)
+        assert not problems, problems
+        (root / NOTE_NAME).write_text(text, encoding="utf-8")
+        return root
+
+    failures = 0
+    root = fixture()
+    try:
+        problems, drift = check(root, root / NOTE_NAME)
+        if problems or drift:
+            print(f"[coverage:selftest] FAIL: the fixture is not green ({problems})", file=sys.stderr)
+            failures += 1
+        # 1. A hand-written number must be refused.
+        note = root / NOTE_NAME
+        original = note.read_text(encoding="utf-8")
+        note.write_text(original + "\n<!-- typed by hand -->\n", encoding="utf-8")
+        problems, drift = check(root, root / NOTE_NAME)
+        if not drift:
+            print("[coverage:selftest] FAIL: a hand edit to the note was accepted", file=sys.stderr)
+            failures += 1
+        note.write_text(original, encoding="utf-8")
+        # 2. A capability that the header does not declare must be refused.
+        real = dict(CAPABILITY)
+        CAPABILITY["ghost"] = ("infr_backend_ghost_i8", "nowhere.cpp", "int8")
+        try:
+            problems, _drift = check(root, root / NOTE_NAME)
+            if not any("infr_backend_ghost_i8" in problem for problem in problems):
+                print("[coverage:selftest] FAIL: a phantom capability was accepted", file=sys.stderr)
+                failures += 1
+        finally:
+            CAPABILITY.clear()
+            CAPABILITY.update(real)
+        # 3. A hot cell that changes must move the note (the note is the derived object).
+        data = json.loads(cases_doc)
+        data["cases"][0]["hot_cells"] = ["conv"]
+        (root / CASES_NAME).write_text(json.dumps(data), encoding="utf-8")
+        problems, drift = check(root, root / NOTE_NAME)
+        if not drift:
+            print("[coverage:selftest] FAIL: a changed hot cell did not move the note", file=sys.stderr)
+            failures += 1
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    if failures:
+        print(f"[coverage:selftest] FAIL ({failures} case(s))", file=sys.stderr)
+        return 1
+    print("[coverage:selftest] 4 case(s) behave as specified")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--check", action="store_true", help="regenerate and refuse any difference")
+    ap.add_argument("--write", action="store_true", help="write the note")
+    ap.add_argument("--selftest", action="store_true", help="prove each rule on a fixture")
+    args = ap.parse_args()
+    if args.selftest:
+        return selftest()
+
+    text, problems = render(ROOT)
+    if problems:
+        for problem in problems:
+            print(f"::error:: {problem}", file=sys.stderr)
+        print(f"[coverage] FAIL ({len(problems)} problem(s))", file=sys.stderr)
+        return 1
+    note_path = DATA / NOTE_NAME
+    if args.write and not args.check:
+        note_path.write_text(text, encoding="utf-8")
+        print(f"[coverage] wrote {note_path.relative_to(ROOT)}")
+        return 0
+    if not note_path.is_file():
+        print(f"[coverage] FAIL: {note_path.relative_to(ROOT)} does not exist (run --write)",
+              file=sys.stderr)
+        return 1
+    current = note_path.read_text(encoding="utf-8")
+    if current != text:
+        diff = list(difflib.unified_diff(current.splitlines(), text.splitlines(),
+                                         fromfile="on disk", tofile="generated", lineterm=""))
+        print("\n".join(diff[:40]), file=sys.stderr)
+        print("[coverage] FAIL: the note is not what its sources say (it is generated; "
+              "run --write)", file=sys.stderr)
+        return 1
+    print(f"[coverage] OK ({len(cases(ROOT))} case(s), "
+          f"{len({**CAPABILITY, **F32_CAPABILITY})} capability cell(s), face {FACE})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

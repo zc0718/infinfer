@@ -279,6 +279,15 @@
       ],
       "runs_from": "a device being provisioned, with the XNNPACK package and an uninstrumented library build; measured 2026-12-04 on the 128-CPU host at pool widths 4/8/16/32/64/128",
       "why_not_in_ci": "it TIMES things and its output is a persisted device policy -- two reasons CI must never run it. A shared runner would mint thresholds out of other people's load, and those bytes outlive the job"
+    },
+    {
+      "id": "renode-ab",
+      "command": "python3 .github/project/qa/soc-accel/measure_renode_ab.py --case <case> --repeat 5 --control F1@O0",
+      "profiles": [
+        "renode-m4-stm32f407"
+      ],
+      "runs_from": "the host that has a Renode portable install (~/.cache/renode) and a CMSIS-NN checkout under workspace/referential_repos",
+      "why_not_in_ci": "needs Renode (not installed on the gates job) and the CMSIS-NN sources, which live in the gitignored workspace/ tree; the numbers it produces are engineering evidence, not claims, and never enter claim-basis.json"
     }
   ],
   "debt": [

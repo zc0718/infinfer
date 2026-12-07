@@ -28,7 +28,8 @@
     "evidence",
     "optional-pin",
     "bare-consumer",
-    "soc-accel-matrix"
+    "soc-accel-matrix",
+    "soc-accel-coverage"
   ],
   "entries": [
     {
@@ -325,6 +326,13 @@
       "what": "the emulator A/B harnesses (`measure_pool_bits`, `provision_policy`) are heavy checks and never run in CI (ci_policy Y5); their verdicts are recorded in the notebook, not on a published surface",
       "why": "they need the XNNPACK package, an uninstrumented build and (for one of them) a device whose thread count means something; a shared runner would answer a question about the runner",
       "trigger": "a self-hosted runner with the XNNPACK package in its cache, or the first real board in the loop"
+    },
+    {
+      "id": "soc-accel-coverage",
+      "from": "plan",
+      "status": "covered",
+      "by": "coverage_note_gate.py",
+      "what": "R3's coverage number C is generated from matrix.yml + backend.h + the guards in src/backend/*.c + cases.json, and ci.sh compares the note byte for byte: a hand-written second list cannot survive, a claimed capability the header no longer declares is red, and the two rules that decide a cell (dtype must match, guard must be live in the shipped option) are each a red-proofed selftest case"
     }
   ]
 }

@@ -1,0 +1,242 @@
+{
+  "schema": 1,
+  "plan": "PLAN-2026-12-02-SOC-ACCEL-AND-INFR §5 S5.2",
+  "why": [
+    "A case is only useful if the fixture exists, so every entry names a path in this repository and the size that path reports today.",
+    "The mix is deliberate: `detector` is the model that matters for the SoC question (a real YOLO-shaped graph, 50 nodes), the small ones exist so a slow body shows up as a ratio instead of as noise, and `minimind` / `kvdecode` cover the transformer shapes the plan's thread work assumes.",
+    "The `hot_cells` field is what R3 (coverage) counts against: a cell missing from it is a cell whose absence nobody can explain.",
+    "`board` and `instrument` are per case, not per file: a case that names neither cannot be measured, and a case that names a board it has never run on is a plan pretending to be a result. `board_why` says which of the two this is."
+  ],
+  "cases": [
+    {
+      "id": "detector",
+      "fixture": "test_package/resources/kat/detector/detector.blob",
+      "source": "test_package/resources/kat/detector/detector.onnx",
+      "size_bytes": 27192,
+      "format": "INFRKAT v5, 50 nodes / 65 slots",
+      "dtype": "fp32",
+      "shapes": "1x320x320x3 input; two declared outputs (boxes, scores) via op 28 `output`",
+      "hot_cells": [
+        "conv2d",
+        "dwconv2d",
+        "fc",
+        "max_pool2d",
+        "concat",
+        "resize",
+        "softmax",
+        "slice",
+        "nms",
+        "sigmoid"
+      ],
+      "status": "runs on host, Renode Cortex-M4, Renode RV64 and qemu-riscv64 (INFR spike)",
+      "why": "the SoC question in one model: dense conv + depthwise + a neck of concat/resize + a DFL head",
+      "board": [
+        "renode-m4-stm32f407",
+        "renode-rv64-virt-v",
+        "qemu-riscv64"
+      ],
+      "instrument": [
+        "DWT->CYCCNT",
+        "rdcycle",
+        "clock_gettime(CLOCK_MONOTONIC)"
+      ],
+      "board_why": "measured: the INFR spike ran the same 27,520 B .infr on all three (2026-12-03)"
+    },
+    {
+      "id": "detector_i8",
+      "fixture": "test_package/resources/kat/detector/detector_i8.blob",
+      "manifest": "test_package/resources/kat/detector/detector_i8.manifest.json",
+      "format": "INFRKAT v5 int8",
+      "dtype": "int8 (per-tensor)",
+      "hot_cells": [
+        "conv2d",
+        "dwconv2d",
+        "fc",
+        "max_pool2d",
+        "concat",
+        "resize",
+        "softmax",
+        "slice",
+        "sigmoid"
+      ],
+      "status": "measured on renode-m4-stm32f407: F0->F1 ticks 1.167 (notebook 5)",
+      "why": "the only model whose int8 form is a same-model comparison against an ONNX quantised baseline (G-315: 22.9%)",
+      "board": [
+        "renode-m4-stm32f407"
+      ],
+      "instrument": [
+        "SysTick",
+        "GetCurrentInstructionsCount"
+      ],
+      "board_why": "measured 2026-12-04; F1 also reproduces the golden bit for bit"
+    },
+    {
+      "id": "k2_conv_micro",
+      "fixture": "test_package/resources/kat/k2_conv_micro",
+      "format": "INFRKAT v5",
+      "dtype": "fp32",
+      "hot_cells": [
+        "conv2d",
+        "relu"
+      ],
+      "status": "KAT chain k2m, four cases, also used by the INFR container spike",
+      "why": "a conv small enough to fit every board including the 128 KB part, so a tier ratio is measurable where the detector is not",
+      "board": [
+        "m4-an386"
+      ],
+      "instrument": [
+        "DWT->CYCCNT"
+      ],
+      "board_why": "measured: run_kat.py --chain all --boards m4-an386 -> 22/22 PASS (2026-12-04)"
+    },
+    {
+      "id": "hello_i8",
+      "fixture": "test_package/resources/kat/hello_i8",
+      "source": "TFLite hello_world_int8 (workspace/referential_repos/tflite-micro, gitignored)",
+      "size_bytes": 1188,
+      "format": "INFRKAT v5 int8",
+      "dtype": "int8 (per-tensor)",
+      "hot_cells": [
+        "fc",
+        "relu"
+      ],
+      "status": "host + 8 QEMU targets, and the `.infr` container form is 1,528 B",
+      "why": "the smallest case; it is also the worst case for container overhead, which is why §0.8 forbids quoting its percentages for anything larger",
+      "board": [
+        "m4-an386"
+      ],
+      "instrument": [
+        "DWT->CYCCNT"
+      ],
+      "board_why": "measured: host + 8 QEMU Cortex-M targets byte-for-byte (INFR spike, 2026-12-03)"
+    },
+    {
+      "id": "minimind",
+      "fixture": "test_package/resources/kat/minimind_blob",
+      "format": "INFRKAT v5, 47 nodes / 76 slots",
+      "dtype": "fp32",
+      "arena_floats": 2688,
+      "hot_cells": [
+        "fc",
+        "rope",
+        "attention",
+        "rms_norm",
+        "silu",
+        "softmax"
+      ],
+      "status": "host selftest (101,356 B blob)",
+      "why": "the transformer shapes; also the case that would expose a thread-pool that only helps convolutions",
+      "board": [
+        "host-x86_64"
+      ],
+      "instrument": [
+        "clock_gettime(CLOCK_MONOTONIC)"
+      ],
+      "board_why": "host only: the blob is 101,356 B and no board profile in this tree has room for it plus its arena"
+    },
+    {
+      "id": "kvdecode",
+      "fixture": "test_package/resources/kat/kvdecode",
+      "format": "INFRKAT v5, 8 nodes",
+      "dtype": "fp32",
+      "hot_cells": [
+        "attention_cache",
+        "rope"
+      ],
+      "status": "host selftest (2,076 B)",
+      "why": "decode-shaped work, where the per-call cost dominates and the bridge overhead (R4) is the whole story",
+      "board": [
+        "host-x86_64"
+      ],
+      "instrument": [
+        "clock_gettime(CLOCK_MONOTONIC)"
+      ],
+      "board_why": "host only: the chain is 2,076 B but its purpose is per-call cost, which an emulator cannot answer"
+    },
+    {
+      "id": "k2_i8_conv",
+      "fixture": "test_package/resources/kat/k2_i8_conv",
+      "format": "INFRKAT v3 (int8)",
+      "dtype": "int8 (per-channel)",
+      "hot_cells": [
+        "conv2d"
+      ],
+      "status": "measured on renode-m4-stm32f407: F0->F1 ticks 1.772 (notebook 4)",
+      "why": "the per-channel int8 conv shape CMSIS-NN's wrapper actually takes",
+      "board": [
+        "renode-m4-stm32f407"
+      ],
+      "instrument": [
+        "SysTick",
+        "GetCurrentInstructionsCount"
+      ],
+      "board_why": "measured 2026-12-04; F1 also reproduces the golden bit for bit"
+    },
+    {
+      "id": "detector_tflite",
+      "fixture": "test_package/resources/kat/detector/detector_tflite_i8.blob",
+      "manifest": "test_package/resources/kat/detector/detector_tflite_i8.json",
+      "format": "INFRKAT v5 int8, 15 conv + 11 concat + 10 activation",
+      "dtype": "int8 (per-tensor)",
+      "shapes": "1x32x32x3 in; two outputs (boxes 1x256x4, scores 1x16x16x3)",
+      "hot_cells": [
+        "conv2d",
+        "concat",
+        "activation",
+        "mul",
+        "slice",
+        "pad",
+        "softmax",
+        "add",
+        "max_pool2d",
+        "sub",
+        "resize"
+      ],
+      "status": "measured on renode-m4-stm32f407: F0->F1 ticks 2.017 (notebook 6)",
+      "why": "the int8 detector nobody in this repository wrote: the TFLite graph is imported, not authored here",
+      "board": [
+        "renode-m4-stm32f407"
+      ],
+      "instrument": [
+        "SysTick",
+        "GetCurrentInstructionsCount"
+      ],
+      "board_why": "measured 2026-12-07; both faces also reproduce the golden bit for bit without --no-verify"
+    },
+    {
+      "id": "minimindnano",
+      "fixture": "test_package/resources/kat/minimind_blob_nano/model.blob",
+      "manifest": "test_package/resources/kat/minimind_blob_nano/manifest.json",
+      "format": "INFRKAT v5 fp32, 8 fc + 5 rms_norm + 4 transpose + 2 rope + 2 add + 2 mul + 1 attention",
+      "dtype": "fp32",
+      "hot_cells": [
+        "fc",
+        "rms_norm",
+        "rope",
+        "add",
+        "mul",
+        "attention"
+      ],
+      "status": "measured on renode-m4-stm32f407 2026-12-07, and the harness REFUSED it: F0 and F1 executed the same 3,482,490 instructions, so the vendor path never engaged. That is the expected result for an fp32 model on the Cortex-M F1 face (no fp32 convolution, and the fc row's ARM_NN_ENABLE_F32 guard is off)",
+      "why": "the tiny transformer the plan names; it is also the control that proves a face which does nothing is reported as nothing instead of as a ratio of 1.0",
+      "board": [
+        "renode-m4-stm32f407"
+      ],
+      "instrument": [
+        "SysTick",
+        "GetCurrentInstructionsCount"
+      ],
+      "board_why": "the positive control (-O0, x1.822 slower) shows the instrument was alive; the refusal is about the face, not about the ruler"
+    }
+  ],
+  "not_cases": [
+    {
+      "id": "mobileNetV3-Small",
+      "why_not": "no ONNX/TFLite file in this repository and no converter for it today; S5.2 asks for it, so it is a task with a trigger (import once `onnx_subset.py` accepts the operators it uses), not a case"
+    },
+    {
+      "id": "tiny transformer",
+      "why_not": "`minimind` already covers the shapes; a second transformer would duplicate the same hot cells without adding a shape"
+    }
+  ]
+}
