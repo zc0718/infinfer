@@ -207,11 +207,90 @@ def render() -> str:
         add(f"   * - {token}")
         add(f"   * - {detail}")
     add("")
+
+    # Capabilities come last and are **checked**, not narrated: every kernel cell a row names must be
+    # declared in the matrix and judged by a named test in the census, and every composed operator it
+    # names must exist above. A row that names a cell nobody built is exactly the kind of claim this
+    # page exists to make impossible, so the generator refuses instead of printing it.
+    #
+    # 能力排在最后，而且是**被校验**的，不是被叙述的：一行点名的每个内核格都必须在矩阵里声明、并且
+    # 在普查里有具名测试，点名的每个组合算子都必须存在于上表。点名一个没人造过的格子，正是这一页
+    # 存在就是为了让它不可能的声称——所以生成器是拒绝，而不是把它印出来。
+    capabilities = matrix.get("capabilities") or {}
+    if capabilities:
+        add("Capabilities (derived)")
+        add("----------------------")
+        add("")
+        add("Legend: a row here is a **question a reader asks**, not a cell this library builds. Each")
+        add("one names the cells it stands on and the KAT that judges it end to end; the generator")
+        add("refuses a row whose cells are undeclared or unjudged, so a capability cannot be claimed")
+        add("ahead of the code under it.")
+        add("")
+        add(".. list-table::")
+        add("   :header-rows: 1")
+        add("")
+        add("   * - capability")
+        add("   * - what it means")
+        add("   * - kernel cells it stands on")
+        add("   * - composed operators it uses")
+        add("   * - judged end to end by")
+        add("")
+        for name, entry in sorted(capabilities.items()):
+            what = " ".join(str(entry.get("what") or "").split())
+            cells_named = []
+            for item in entry.get("requires") or []:
+                kernel, dtype, quant = (list(item) + [None, None, None])[:3]
+                cells_named.append(f"``{kernel}`` {dtype}/{quant}")
+            uses = ", ".join(f"``{u}``" for u in (entry.get("composed") or [])) or "—"
+            add(f"   * - ``{name}``")
+            add(f"   * - {what}")
+            add(f"   * - {'; '.join(cells_named) or '—'}")
+            add(f"   * - {uses}")
+            add(f"   * - ``{entry.get('kat')}`` on the host and on the emulated targets")
+        add("")
     return "\n".join(lines)
+
+
+def problems() -> list:
+    """Every capability row that names something that is not there, or not judged.
+
+    每一个点名了"不存在"或"没被判过"的东西的能力行。"""
+    matrix, cells = load_support()
+    kernels = matrix.get("kernels") or {}
+    composed = matrix.get("composed") or {}
+    report = []
+    for name, entry in sorted((matrix.get("capabilities") or {}).items()):
+        if not entry.get("kat"):
+            report.append(f"capability '{name}' names no KAT, so nothing judges it end to end")
+        for item in entry.get("requires") or []:
+            triple = list(item) + [None, None, None]
+            kernel, dtype, quant = triple[0], triple[1], triple[2]
+            row = kernels.get(kernel)
+            if row is None:
+                report.append(f"capability '{name}' requires kernel '{kernel}', which is not in the matrix")
+                continue
+            if [dtype, quant] not in [list(pair) for pair in (row.get("dtype_quant") or [])]:
+                report.append(f"capability '{name}' requires '{kernel}' at {dtype}/{quant}, "
+                              "which the kernel does not declare")
+                continue
+            if not cells.get(f"{kernel}/{dtype}/{quant}/scalar"):
+                report.append(f"capability '{name}' requires '{kernel}' at {dtype}/{quant}, "
+                              "which no test judges")
+        for operator in entry.get("composed") or []:
+            if operator not in composed:
+                report.append(f"capability '{name}' uses composed operator '{operator}', "
+                              "which is not in the matrix")
+    return report
 
 
 def main() -> int:
     check_only = "--check" in sys.argv[1:]
+    broken = problems()
+    if broken:
+        for line in broken:
+            print(f"[capability] FAIL {line}")
+        print("[capability] a capability may only name cells that exist and are judged by a test")
+        return 1
     text = render()
     current = TARGET.read_text(encoding="utf-8") if TARGET.is_file() else None
     if current == text:

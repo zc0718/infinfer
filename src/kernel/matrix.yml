@@ -1002,3 +1002,34 @@ composed:
       derivative of "which box was kept". A detector trains through a matching rule that assigns
       ground truth to anchors, which is a loss-side decision rather than a derivative of this
       operator
+
+# Capabilities are the question a **reader** asks ("can it run this kind of model?"); a cell is what
+# this library builds. A row here names the cells it stands on, and the generator refuses a row whose
+# cells are not judged by a named test -- so a capability cannot be claimed ahead of the code under
+# it, and it cannot be forgotten when that code lands either. The two lists are checked separately:
+# `requires` names kernel cells (they must exist in `dtype_quant` and have a `scalar` test),
+# `composed` names composed operators (they must exist in the table above).
+#
+# 能力是**读文档的人**会问的问题（"这类模型能不能跑？"），而格子是本库造出来的东西。这里的每一行
+# 点名它站立的格子，生成器拒绝任何"格子没有被具名测试判过"的行——于是能力不可能先于它底下的代码
+# 被声称，也不会在那份代码落地之后被忘掉。两张名单分别校验：`requires` 点内核格（必须存在于
+# `dtype_quant`，且 `scalar` 档有测试），`composed` 点组合算子（必须存在于上表）。
+capabilities:
+  int8-weight-decoder:
+    # P4.10 / M8. The shape is deliberately the narrowest one that still answers the customer's
+    # question: the weights are int8 at rest, every dot product is fp32, and the type change happens
+    # at a boundary node. Saying "int8 inference" here would be a different capability, and it is
+    # not one this library has.
+    #
+    # P4.10 / M8。这个形状刻意是最窄的那个，窄到仍然回答得了客户的问题：权重静态是 int8、每个点积仍是
+    # fp32、换类型发生在一个边界节点上。在这里写"int8 推理"是另一种能力，而本库没有那种能力。
+    what: >-
+      a decoder whose in-block matrices are stored as per-channel int8 and dequantised into fp32
+      before each projection, with every activation in fp32
+    requires:
+      - [dequantize, int8, tensor]
+      - [fc, fp32, none]
+      - [mul, fp32, none]
+      - [add, fp32, none]
+    composed: [embedding, rms_norm, rope, attention, transpose]
+    kat: minimind_q8

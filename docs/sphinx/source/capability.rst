@@ -775,3 +775,26 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - composed
    * - no-grad
    * - a pure index remap with no weight behind it: nothing to adapt, and the reverse pass has no node for it
+
+Capabilities (derived)
+----------------------
+
+Legend: a row here is a **question a reader asks**, not a cell this library builds. Each
+one names the cells it stands on and the KAT that judges it end to end; the generator
+refuses a row whose cells are undeclared or unjudged, so a capability cannot be claimed
+ahead of the code under it.
+
+.. list-table::
+   :header-rows: 1
+
+   * - capability
+   * - what it means
+   * - kernel cells it stands on
+   * - composed operators it uses
+   * - judged end to end by
+
+   * - ``int8-weight-decoder``
+   * - a decoder whose in-block matrices are stored as per-channel int8 and dequantised into fp32 before each projection, with every activation in fp32
+   * - ``dequantize`` int8/tensor; ``fc`` fp32/none; ``mul`` fp32/none; ``add`` fp32/none
+   * - ``embedding``, ``rms_norm``, ``rope``, ``attention``, ``transpose``
+   * - ``minimind_q8`` on the host and on the emulated targets
