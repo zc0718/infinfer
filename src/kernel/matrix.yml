@@ -210,6 +210,16 @@ kernels:
   dequantize:
     tflite: [DEQUANTIZE]
     onnx: [{op: DequantizeLinear}]
+    # One pair, and the absence of `int8/channel` is a decision rather than an omission: a
+    # per-channel record is resolved by the **graph layer** into one per-tensor call per slice, the
+    # same rule `conv2d` states for a per-channel filter, because no kernel signature carries an
+    # axis. P4.10's decoder relies on exactly that (int8 weights at rest, fp32 activations, one
+    # scale per output row), so a second pair here would claim a body that cannot exist.
+    #
+    # 只有一对，而 `int8/channel` 的缺席是一个决定而不是遗漏：逐通道记录由**图层**解析成每片一次
+    # 逐张量调用，这正是 `conv2d` 对逐通道滤波器写明的规则，因为内核签名里不带轴。P4.10 的解码器
+    # 依赖的正是这一点（静态 int8 权重、fp32 激活、每输出行一个 scale），所以在这里加第二对，等于
+    # 声称一个不可能存在的体。
     dtype_quant: [[int8, tensor]]
     tiers: { scalar: done, autovec: na, arm_neon: done, arm_m: na, rvv: done }
     grad: no-grad

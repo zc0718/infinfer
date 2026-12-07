@@ -1,0 +1,30 @@
+{
+  "graph": "minimind_q8",
+  "blob_version": 5,
+  "blob_bytes": 13468,
+  "nodes": 32,
+  "slots": 50,
+  "positions": 3,
+  "hidden": 16,
+  "layers": 1,
+  "heads": 2,
+  "kv_heads": 1,
+  "head_dim": 8,
+  "intermediate": 32,
+  "vocab": 32,
+  "quantised": [
+    "model.layers.0.self_attn.q_proj.weight",
+    "model.layers.0.self_attn.k_proj.weight",
+    "model.layers.0.self_attn.v_proj.weight",
+    "model.layers.0.self_attn.o_proj.weight",
+    "model.layers.0.mlp.gate_proj.weight",
+    "model.layers.0.mlp.up_proj.weight",
+    "model.layers.0.mlp.down_proj.weight"
+  ],
+  "not_quantised": [
+    "model.embed_tokens.weight",
+    "lm_head.weight"
+  ],
+  "model_minimind_sha256_16": "333fd29bf3b25009",
+  "note": "the same decoder as minimind_blob_nano with the seven in-block matrices stored as per-channel int8; each one is dequantised by a boundary node before the `fc` that reads it, so activations stay fp32 and the expectation is what the model produces from the quantised weights"
+}

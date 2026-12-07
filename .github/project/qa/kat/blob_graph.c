@@ -120,6 +120,21 @@
  * （blobfmt.OP），没有它的 blob 保留旧含义。目标端执行器需要它，是因为**有界**曲线必须写一个按
  * 它产出范围定尺寸的槽，而发射器会把这样的生产者拆开（G-365/G-366）。 */
 #define KAT_BLOB_OP_ACTIVATION 29U
+/* The boundary operator pair ADR-011 added, of which only `dequantize` is runnable here: its output
+ * is fp32, and this executor's arena is planned in floats. `quantize` writes an int8 runtime slot,
+ * which would need the byte-planned arena the int8 reader has; it stays absent by name rather than
+ * silently mis-sized.
+ *
+ * ADR-011 加的边界算子对，这里只有 `dequantize` 可跑：它的输出是 fp32，而本执行器的 arena 按
+ * float 规划。`quantize` 写的是 int8 运行期槽，那需要一个按字节规划的 arena（int8 读取器有）；
+ * 它按名字缺席，而不是静默地算错尺寸。 */
+#define KAT_BLOB_OP_DEQUANTIZE 31U
+/* The arm is compiled in only when a chain asks for it, the same rule the LSTM arm follows and for
+ * the same reason: the MobileNet image already sits against a 32 KiB window, and a reader that
+ * cannot run a node has to say so (`KAT_BLOB_ERR_OP`) rather than carry the code anyway.
+ *
+ * 这个分支只在链要求时才编进来，与 LSTM 分支同一条规则、同一个理由：MobileNet 的镜像已经顶在
+ * 32 KiB 的窗口上，而跑不了某个节点的读取器应当照实说（`KAT_BLOB_ERR_OP`），而不是照样带着代码。 */
 /* The slot flag bit the format states; mirrors `blobfmt.SLOT_FLAG_PERSISTENT`. */
 #define KAT_BLOB_SLOT_PERSISTENT 1U
 /* Bytes per slot header: id, dtype, rank, four dims, byte length, quant kind, scale, zero point and
@@ -134,6 +149,7 @@
  * fp32 执行器能寻址的两种槽类型。数字是格式的，不是某个枚举的：`blobfmt.DTYPE_F32` 与
  * `blobfmt.DTYPE_I32`。 */
 #define KAT_BLOB_DTYPE_F32 1U
+#define KAT_BLOB_DTYPE_I8 2U
 #define KAT_BLOB_DTYPE_I32 3U
 /* The LSTM arm is compiled in only when the chain asks for it. Not a size guess: with the arm
  * present the k2 MobileNet image overflows AN505's 32 KiB sram0 window by 524 bytes, and 32 KiB is
@@ -207,6 +223,18 @@ typedef struct kat_blob_slot {
     uint32_t byte_len;
     uint32_t offset;
     uint32_t arena;
+    /* The v3+ quantisation record. Kept on the slot because the boundary operator reads it: the
+     * kind decides whether the table is walked, and a record dropped here would make per-channel
+     * unrepresentable rather than merely unhandled.
+     *
+     * v3+ 的量化记录。存在槽上是因为边界算子读它：种类决定是否走那张表，而在这里丢掉记录只会
+     * 让逐通道变得无法表达，而不是"尚未处理"。 */
+    uint32_t dtype;
+    uint8_t quant_kind;
+    float scale;
+    int32_t zero_point;
+    uint32_t scales_at;
+    uint32_t scale_count;
 } kat_blob_slot;
 
 /* One node, whatever version it was read from: the executor only ever sees the variadic form. A
@@ -227,6 +255,20 @@ typedef struct kat_blob_node {
 static uint32_t rd_u32(const unsigned char *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
+
+/* The two typed readers the **slot record** needs, and the reason they live up here rather than
+ * next to the int8 executor that also uses them: a per-channel boundary slot carries its scales as
+ * floats in the record, so the fp32 reader parses them too.
+ *
+ * 槽记录需要的两个带类型读取器。它们放在这里而不是挨着同样用它们的 int8 执行器，是因为逐通道
+ * 边界槽把 scale 以 float 放在记录里，于是 fp32 读取器也要解析它们。 */
+static float rd_f32(const unsigned char *p) {
+    float value = 0.0F;
+    memcpy(&value, p, sizeof value);
+    return value;
+}
+
+static int32_t rd_i32(const unsigned char *p) { return (int32_t)rd_u32(p); }
 
 static uint32_t slot_floats(const kat_blob_slot *slot) {
     uint32_t count = 1U;
@@ -265,6 +307,10 @@ static int bind_slot(const unsigned char *bytes, const kat_blob_slot *slot, floa
 
 static const float *constant_of(const unsigned char *bytes, const kat_blob_slot *slot) {
     return (const float *)(const void *)(bytes + slot->offset);
+}
+
+static const int8_t *codes_of(const unsigned char *bytes, const kat_blob_slot *slot) {
+    return (const int8_t *)(const void *)(bytes + slot->offset);
 }
 
 /* A slot's numbers, wherever they live: constants in the blob's flash image, runtime slots in
@@ -446,6 +492,26 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
          *
          * v2 的头没有标志字节；v3 及以后把它放在量化种类之后。 */
         slots[i].flags = version == KAT_BLOB_VERSION_V2 ? 0U : (uint32_t)p[45];
+        slots[i].dtype = rd_u32(p + 16);
+        slots[i].quant_kind = 0U;
+        slots[i].scale = 0.0F;
+        slots[i].zero_point = 0;
+        slots[i].scales_at = 0U;
+        slots[i].scale_count = 0U;
+        /* The record is read for every version **except v2**, whose header has no room for it. The
+         * stride is 60 for v3, v4 and v5 alike -- that constant names the layout, not the version --
+         * so keying this on the stride silently skipped v5 and left every quantised slot with no
+         * kind, which the dequantise arm then refused as a bad slot.
+         *
+         * 除 v2 之外的每个版本都要读这条记录，而 v2 的头里没有它的位置。60 这个步长对 v3、v4、v5
+         * 都一样——那个常量说的是布局不是版本——所以按步长判断会静默跳过 v5、让每个量化槽都没有
+         * 种类，反量化分支随后把它当成坏槽拒绝掉。 */
+        if (version != KAT_BLOB_VERSION_V2) {
+            slots[i].quant_kind = p[44];
+            slots[i].scale = rd_f32(p + 48);
+            slots[i].zero_point = rd_i32(p + 52);
+            slots[i].scale_count = rd_u32(p + 56);
+        }
         /* Two four-byte types are readable here: fp32, and int32 for the **index list** an
          * embedding consumes. Every size computation below is in four-byte units either way, and
          * the operand that must be an index list is checked at its node rather than here -- a
@@ -454,13 +520,22 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
          * 这里可读两种四字节类型：fp32，以及嵌入消费的 **int32 下标表**。下面每个尺寸计算都是四
          * 字节为单位，而"这个操作数必须是下标表"在它的节点上检查而不是这里——一个直接拒绝该槽的
          * 读取器根本跑不了解码器。 */
-        if ((rd_u32(p + 16) != KAT_BLOB_DTYPE_F32 && rd_u32(p + 16) != KAT_BLOB_DTYPE_I32) || slots[i].rank > 4U ||
-            (slot_stride == KAT_BLOB_SLOT_V3 && (uint32_t)p[44] != 0U)) {
+        if ((slots[i].dtype != KAT_BLOB_DTYPE_F32 && slots[i].dtype != KAT_BLOB_DTYPE_I32 &&
+             slots[i].dtype != KAT_BLOB_DTYPE_I8) ||
+            slots[i].rank > 4U) {
+            return KAT_BLOB_ERR_SLOT;
+        }
+        /* An int8 slot is only ever a **constant image** here, for the reason the dequantise arm
+         * states: this arena is planned in floats.
+         *
+         * 这里的 int8 槽只能是**常量映像**，理由由反量化分支写明：本 arena 按 float 规划。 */
+        if (slots[i].dtype == KAT_BLOB_DTYPE_I8 && slots[i].byte_len == 0U) {
             return KAT_BLOB_ERR_SLOT;
         }
         offset += slot_stride;
         if (slots[i].byte_len != 0U) {
-            if (slots[i].byte_len != slot_floats(&slots[i]) * (uint32_t)sizeof(float)) {
+            const uint32_t width = slots[i].dtype == KAT_BLOB_DTYPE_I8 ? 1U : (uint32_t)sizeof(float);
+            if (slots[i].byte_len != slot_floats(&slots[i]) * width) {
                 return KAT_BLOB_ERR_SLOT;
             }
             if (offset + slots[i].byte_len > byte_len) {
@@ -472,6 +547,19 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
         } else {
             slots[i].offset = 0U;
             slots[i].arena = 0U; /* assigned by the layout pass below */
+        }
+        /* The per-channel table travels **after** the payload in the same record, so it is stepped
+         * over here rather than looked for elsewhere; the trailing-byte check below would
+         * otherwise reject every per-channel slot.
+         *
+         * 逐通道表在同一个记录的载荷**之后**，所以在这里跨过去而不是去别处找；否则下面的尾随
+         * 字节检查会拒绝每一个逐通道槽。 */
+        if (slots[i].scale_count != 0U) {
+            if (offset + (slots[i].scale_count * 4U) > byte_len) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            slots[i].scales_at = offset;
+            offset += slots[i].scale_count * 4U;
         }
     }
     if (offset != byte_len) {
@@ -777,6 +865,71 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                 return KAT_BLOB_ERR_SLOT;
             }
             status = infr_mean_hw_f32(&in_t, &out_t, workspace);
+#if defined(KAT_BLOB_WITH_DEQUANTIZE)
+        } else if (node->op == KAT_BLOB_OP_DEQUANTIZE) {
+            /* int8 constant in, fp32 out: the one arm that reads a slot whose payload is not four
+             * bytes wide, and the only way this executor can hold a decoder's weights as int8 at
+             * rest while computing in fp32 (P4.10 A2).
+             *
+             * The per-channel table is walked here rather than by a kernel, for the reason
+             * `conv2d` states: no kernel signature carries an axis, so resolving one slice's
+             * parameters is the graph layer's job. Reading the whole matrix with one scale still
+             * produces plausible logits, which is why the fixture's expectation was computed from
+             * the very bytes in the blob.
+             *
+             * int8 常量进、fp32 出：唯一读非四字节载荷的分支，也是本执行器能把解码器权重以 int8
+             * 静态存放、却用 fp32 计算的唯一路径（P4.10 A2）。
+             *
+             * 逐通道表在这里被走过而不是由内核走，理由 `conv2d` 已写明：内核签名不带轴，所以解析
+             * 某一片的参数是图层的职责。整张矩阵用一个 scale 去读仍然产出看起来合理的 logits，
+             * 这正是夹具的期望值从 blob 里那些字节算出来的原因。 */
+            const kat_blob_slot *x_slot = &slots[in_idx];
+            const uint32_t n = slot_floats(out_slot);
+            const int8_t *codes;
+            float *floats;
+            if (x_slot->dtype != KAT_BLOB_DTYPE_I8 || x_slot->byte_len == 0U ||
+                x_slot->quant_kind == 0U || slot_floats(x_slot) != n) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            codes = codes_of(bytes, x_slot);
+            floats = arena + out_slot->arena;
+            status = INFR_OK;
+            if (x_slot->quant_kind == 2U) {
+                const uint32_t channels = x_slot->rank == 0U ? 0U : x_slot->dims[0];
+                uint32_t channel;
+                if (channels == 0U || x_slot->scale_count != channels || (n % channels) != 0U) {
+                    return KAT_BLOB_ERR_SLOT;
+                }
+                for (channel = 0U; channel < channels && status == INFR_OK; ++channel) {
+                    infr_quant one;
+                    one.kind = INFR_QUANT_PER_TENSOR;
+                    one.scale = rd_f32(bytes + x_slot->scales_at + (4U * channel));
+                    one.zero_point = x_slot->zero_point;
+                    one.requant_multiplier = 0.0F;
+                    one.requant_multiplier_q31 = 0;
+                    one.requant_shift = 0;
+                    one.channel_scales = 0;
+                    one.channel_zero_points = 0;
+                    one.channel_count = 1U;
+                    one.axis = 0U;
+                    status = infr_dequantize_i8(codes + (channel * (n / channels)),
+                                                floats + (channel * (n / channels)), n / channels, &one);
+                }
+            } else {
+                infr_quant one;
+                one.kind = INFR_QUANT_PER_TENSOR;
+                one.scale = x_slot->scale;
+                one.zero_point = x_slot->zero_point;
+                one.requant_multiplier = 0.0F;
+                one.requant_multiplier_q31 = 0;
+                one.requant_shift = 0;
+                one.channel_scales = 0;
+                one.channel_zero_points = 0;
+                one.channel_count = 1U;
+                one.axis = 0U;
+                status = infr_dequantize_i8(codes, floats, n, &one);
+            }
+#endif
         } else if (node->op == KAT_BLOB_OP_FC) {
             const kat_blob_slot *w_slot = &slots[w_idx];
             const infr_kernel_desc *fc;
@@ -812,7 +965,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             if (fc == 0) {
                 return INFR_ERR_NOT_IMPLEMENTED;
             }
-            w_data = constant_of(bytes, w_slot);
+            w_data = floats_of(bytes, w_slot, arena);
             b_data = b_idx == KAT_BLOB_NO_SLOT ? 0 : constant_of(bytes, &slots[b_idx]);
             status = INFR_OK;
             for (row = 0U; row < rows && status == INFR_OK; ++row) {
@@ -1567,14 +1720,6 @@ typedef struct kat_i8_slot {
     uint32_t scales_at;
     uint32_t scale_count;
 } kat_i8_slot;
-
-static float rd_f32(const unsigned char *p) {
-    float value = 0.0F;
-    memcpy(&value, p, sizeof value);
-    return value;
-}
-
-static int32_t rd_i32(const unsigned char *p) { return (int32_t)rd_u32(p); }
 
 /* The node's activation, applied in the int8 domain. `RELU` is `max(q, zero_point)` and not a
  * clamp at 0: zero is not the int8 zero, the zero point is -- `max(q, 0)` would turn every negative

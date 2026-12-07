@@ -688,6 +688,16 @@ def layout(data: bytes):
     # int8 槽仍然必须去问 `layout_bytes`，因为那里的元素宽度确实是另一个单位。
     for entry in slots:
         if entry["dtype"] not in (DTYPE_F32, DTYPE_I32):
+            # An int8 **constant** is flash only: it never takes an arena lane, so the float count
+            # does not depend on its width. A runtime int8 slot is the case this refusal is for --
+            # an fp32 arena cannot be planned in elements for one of those -- and the mixed-width
+            # question has to go to `layout_bytes`.
+            #
+            # int8 **常量**只占 flash：它从不占 arena 通道，所以 float 计数与它的宽度无关。这条拒绝
+            # 针对的是运行期 int8 槽——fp32 的 arena 没法把那种东西按元素数规划——而混宽度的账要
+            # 去问 `layout_bytes`。
+            if entry["dtype"] == DTYPE_I8 and entry["byte_len"]:
+                continue
             raise SystemExit(f"blobfmt: slot {entry['name']} is {entry['dtype']}, neither fp32 nor "
                              "int32; a blob with mismatched element widths has to be sized in bytes")
     slot_counts = [None if entry["byte_len"] else entry["count"] for entry in slots]

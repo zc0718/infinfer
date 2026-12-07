@@ -180,6 +180,7 @@ inline std::uint32_t perm_of(std::uint32_t packed, std::uint32_t axis) { return 
 
 inline std::uint32_t dim_of(std::uint32_t packed, std::uint32_t axis) { return (packed >> (8U * axis)) & 0xFFU; }
 constexpr std::uint32_t kDtypeF32 = 1;
+constexpr std::uint32_t kDtypeI8 = 2;
 constexpr std::uint32_t kDtypeI32 = 3;
 
 struct Slot {
@@ -193,6 +194,20 @@ struct Slot {
     std::uint32_t byte_len = 0;
     std::size_t payload = 0; // byte offset into Blob::bytes
     std::size_t arena = 0;   // float offset into the caller's arena
+    /* The v3+ quantisation record, kept because a **boundary** operator has to read it: the
+     * dequantising arm needs the kind, the per-tensor pair and the offset of the per-channel
+     * table. This reader ignored the record while every slot it ran was fp32; the first int8
+     * constant in a graph makes it reachable, and dropping the fields would make the per-channel
+     * case unrepresentable rather than merely unhandled.
+     *
+     * v3+ 的量化记录，留着是因为**边界**算子必须读它：反量化那一支需要种类、逐张量那一对，
+     * 以及逐通道表的偏移。本读取器在每个槽都是 fp32 时可以无视这条记录；图里第一次出现 int8
+     * 常量就让它变可达，而把字段丢掉只会让逐通道那一格变得无法表达，而不是"尚未处理"。 */
+    std::uint32_t quant_kind = 0;
+    float scale = 0.0F;
+    std::int32_t zero_point = 0;
+    std::size_t scales_at = 0; // byte offset into Blob::bytes, zero when absent
+    std::uint32_t scale_count = 0;
 };
 
 // v4's node record, widened by v5, and the shape every version is translated into: `in_count`
@@ -389,6 +404,16 @@ inline std::size_t slot_floats(const Slot& slot) {
     return count;
 }
 
+/* Bytes per element of a slot's payload. The fp32 executor's arena is planned in **floats**, so
+ * this is only needed where a slot's bytes are read directly -- the constant image and the two
+ * sides of a boundary operator, whose whole job is to change the width.
+ *
+ * 槽载荷的每元素字节数。fp32 执行器的 arena 是按 **float** 规划的，所以只有直接读槽字节的地方
+ * 才需要它——常量映像，以及边界算子两侧，而边界算子的全部工作就是改变宽度。 */
+inline std::size_t slot_bytes_per_element(const Slot& slot) {
+    return slot.dtype == kDtypeI8 ? 1U : sizeof(float);
+}
+
 inline bool same_dims(const Slot& slot, const infr_shape& shape) {
     if (slot.rank != shape.rank) {
         return false;
@@ -539,6 +564,18 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
          * 标志字节在量化种类之后；v4 与 v5 携带它、v2 没有，而 v2 记录的 `quant_kind` 为零，所以
          * 只有存在量化记录时才读那个字节。 */
         slot.flags = variadic ? static_cast<std::uint32_t>(p[45]) : 0U;
+        /* The rest of the v3+ record: kind, the per-tensor pair, and how many per-channel scales
+         * follow the payload. Kept on the slot so a boundary operator can read it -- see the note
+         * on `Slot`.
+         *
+         * v3+ 记录的其余部分：种类、逐张量那一对，以及载荷之后跟着多少个逐通道 scale。存在槽上
+         * 供边界算子读——见 `Slot` 上的注释。 */
+        if (variadic) {
+            slot.quant_kind = static_cast<std::uint32_t>(p[44]);
+            std::memcpy(&slot.scale, p + 48, sizeof(slot.scale));
+            std::memcpy(&slot.zero_point, p + 52, sizeof(slot.zero_point));
+            slot.scale_count = detail::read_u32(p + 56);
+        }
         offset += slot_stride;
         /* F32 for every numeric operand, plus I32 for the **index** channel of an embedding: both are
          * four bytes wide, so every size computation below stays the same, and `bind()` still refuses
@@ -546,20 +583,30 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
          *
          * 每个数值操作数都是 F32，另加嵌入的**索引**通道可以用 I32：两者都是四字节，所以下面所有尺寸
          * 计算不变；而 `bind()` 仍拒绝把 int32 槽当张量绑——这次放宽只到达那个不是张量的操作数。 */
-        if (slot.dtype != kDtypeF32 && slot.dtype != kDtypeI32) {
-            *err = "slot " + slot.name + " dtype " + std::to_string(slot.dtype) + " is neither F32 nor I32";
+        if (slot.dtype != kDtypeF32 && slot.dtype != kDtypeI32 && slot.dtype != kDtypeI8) {
+            *err = "slot " + slot.name + " dtype " + std::to_string(slot.dtype) +
+                   " is none of F32, I8 or I32";
+            return false;
+        }
+        /* An int8 slot is only ever a **constant image** here. This executor plans its arena in
+         * floats, so an int8 buffer it has to produce would need the byte-planned arena the int8
+         * runner already has; refusing it by name is honest, and the q8 decoder needs the other
+         * half only (int8 weights at rest, fp32 activations).
+         *
+         * 这里的 int8 槽只能是**常量映像**。本执行器按 float 规划 arena，所以需要它产出的 int8
+         * 缓冲区得有 int8 运行器那种按字节规划的 arena；按名字拒绝是诚实的，而 q8 解码器只需
+         * 要另一半（静态 int8 权重、fp32 激活）。 */
+        if (slot.dtype == kDtypeI8 && slot.byte_len == 0) {
+            *err = "slot " + slot.name +
+                   " is a runtime int8 buffer; this reader's arena is planned in floats";
             return false;
         }
         if (slot.rank > 4) {
             *err = "slot " + slot.name + " rank " + std::to_string(slot.rank) + " exceeds 4";
             return false;
         }
-        if (slot.byte_len % sizeof(float) != 0) {
-            *err = "slot " + slot.name + " byte_len is not a multiple of 4";
-            return false;
-        }
         if (slot.byte_len != 0 &&
-            slot.byte_len != detail::slot_floats(slot) * static_cast<std::size_t>(sizeof(float))) {
+            slot.byte_len != detail::slot_floats(slot) * detail::slot_bytes_per_element(slot)) {
             *err = "slot " + slot.name + " byte_len disagrees with its declared dims";
             return false;
         }
@@ -569,6 +616,23 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
         }
         slot.payload = offset;
         offset += slot.byte_len;
+        /* The per-channel table sits **after** the payload, in the same record, so a quantised
+         * tensor and its parameters cannot be separated by an editing mistake (the reason the
+         * writer puts it there). Stepping over it is not optional: the trailing-bytes check at
+         * the end of this function would otherwise reject every per-channel slot.
+         *
+         * 逐通道表放在载荷**之后**、同一个记录里，于是量化张量与其参数不可能被一次误编辑分开
+         * （写出器把它放那儿的理由）。跳过它不是可选项：否则本函数末尾的"尾随字节"检查会拒绝
+         * 每一个逐通道槽。 */
+        if (slot.scale_count != 0U) {
+            const std::size_t table = static_cast<std::size_t>(slot.scale_count) * sizeof(float);
+            if (bytes.size() < offset + table) {
+                *err = "slot " + slot.name + " scale table runs past the end of the blob";
+                return false;
+            }
+            slot.scales_at = offset;
+            offset += table;
+        }
     }
     if (offset != bytes.size()) {
         *err = "trailing bytes after the declared slots";
@@ -839,11 +903,14 @@ inline bool run_prefix_to(const Blob& blob, const std::string& slot_name, const 
 inline bool bind(Blob& blob, float* arena, std::uint32_t index, infr_tensor* tensor, std::string* err) {
     const Slot& slot = blob.slots[index];
     if (slot.dtype != kDtypeF32) {
-        /* An int32 slot is an index list, not a tensor; binding it as fp32 would be the lie this
-         * check exists to prevent.
+        /* An int32 slot is an index list and an int8 slot is a constant image; neither is an fp32
+         * tensor, and binding either as one is the lie this check exists to prevent.
          *
-         * int32 槽是下标表而不是张量；把它当 fp32 绑，正是这道检查要防的谎。 */
-        *err = "slot " + slot.name + " is int32 and can only be used as embedding indices";
+         * int32 槽是下标表、int8 槽是常量映像；两者都不是 fp32 张量，把它们当张量绑正是这道
+         * 检查要防的谎。 */
+        *err = "slot " + slot.name + " is " +
+               (slot.dtype == kDtypeI32 ? "int32 and can only be used as embedding indices"
+                                        : "int8 and can only be read by a boundary operator");
         return false;
     }
     infr_shape shape{};
@@ -975,7 +1042,67 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
         const Slot& out_slot = blob.slots[out_of(node)];
         infr_status status = INFR_OK;
 
-        if (node.op == kOpConv2d) {
+        if (node.op == kOpDequantize) {
+            /* The only arm that reads a slot whose payload is not fp32, and the only one whose
+             * whole job is a change of width. `quantize` is deliberately absent: its output is an
+             * int8 **runtime** slot, and this executor's arena is planned in floats (the refusal
+             * `parse()` states). The q8 decoder needs the other direction only.
+             *
+             * 唯一一个读非 fp32 槽载荷的分支，也是唯一一个全部工作就是改变宽度的分支。
+             * `quantize` 刻意缺席：它的输出是 int8 **运行期**槽，而本执行器的 arena 按 float
+             * 规划（`parse()` 里写明的拒绝）。q8 解码器只需要另一个方向。 */
+            const Slot& x_slot = blob.slots[in_of(node)];
+            if (x_slot.dtype != kDtypeI8 || x_slot.byte_len == 0U) {
+                *err = where + ": dequantize reads an int8 constant, and slot " + x_slot.name + " is "
+                       "neither";
+                return false;
+            }
+            if (x_slot.quant_kind == 0U) {
+                *err = where + ": slot " + x_slot.name + " carries no quantisation record";
+                return false;
+            }
+            const std::size_t n = detail::slot_floats(out_slot);
+            if (detail::slot_floats(x_slot) != n) {
+                *err = where + ": a boundary node's two slots must hold the same number of elements";
+                return false;
+            }
+            const auto* codes =
+                reinterpret_cast<const std::int8_t*>(blob.bytes.data() + x_slot.payload);
+            auto* floats = static_cast<float*>(out_t.data);
+            infr_quant one{};
+            one.kind = INFR_QUANT_PER_TENSOR;
+            one.scale = x_slot.scale;
+            one.zero_point = x_slot.zero_point;
+            /* Per-channel: one slice per outermost-axis entry, with that entry's scale resolved
+             * here. Reading the table with one scale for the whole matrix is the wrong-but-
+             * plausible failure this whole fixture exists to catch, so the table is walked rather
+             * than sampled.
+             *
+             * 逐通道：最外层轴每个条目一片，该条目的 scale 在这里解析。整张矩阵用一个 scale 去
+             * 读表，正是这份夹具存在的全部理由要抓的那种"错了但像对的"失败，所以这张表是被走过
+             * 的，而不是被取样。
+             */
+            if (x_slot.quant_kind == 2U) {
+                const std::uint32_t channels = x_slot.rank == 0U ? 0U : x_slot.dims[0];
+                if (channels == 0U || x_slot.scale_count != channels || (n % channels) != 0U) {
+                    *err = where + ": slot " + x_slot.name + " declares " +
+                           std::to_string(x_slot.scale_count) + " scale(s) for " +
+                           std::to_string(channels) + " channel(s)";
+                    return false;
+                }
+                const std::size_t slice = n / channels;
+                for (std::uint32_t channel = 0U; channel < channels && status == INFR_OK; ++channel) {
+                    infr_quant slice_quant = one;
+                    std::memcpy(&slice_quant.scale,
+                                blob.bytes.data() + x_slot.scales_at + (sizeof(float) * channel),
+                                sizeof(slice_quant.scale));
+                    status = infr_dequantize_i8(codes + (channel * slice), floats + (channel * slice),
+                                                static_cast<std::uint32_t>(slice), &slice_quant);
+                }
+            } else {
+                status = infr_dequantize_i8(codes, floats, static_cast<std::uint32_t>(n), &one);
+            }
+        } else if (node.op == kOpConv2d) {
             infr_tensor in_t{};
             infr_tensor w_t{};
             if (!detail::bind(blob, arena, in_of(node), &in_t, err) ||
@@ -1080,8 +1207,19 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             }
             float* out_data = detail::slot_data(blob, arena, out_of(node));
             const float* in_data = detail::slot_data(blob, arena, in_of(node));
-            const float* w_data = detail::slot_const(blob, w_of(node));
-            const float* b_data = b_of(node) == kNoSlot ? nullptr : detail::slot_const(blob, b_of(node));
+            /* `slot_data`, not `slot_const`: a weight the graph **dequantises** is a runtime slot,
+             * and `slot_const` answers `nullptr` for one of those -- which reaches the kernel as a
+             * missing operand and comes back `INFR_ERR_INVALID_ARGUMENT`, looking like a bad
+             * shape rather than a bad pointer. The q8 fixture is the first graph whose weights are
+             * not all in the constant image.
+             *
+             * 用 `slot_data` 而不是 `slot_const`：被图**反量化**出来的权重是运行期槽，而
+             * `slot_const` 对这种槽回答 `nullptr`——它以"缺少操作数"的形式送到内核，返回
+             * `INFR_ERR_INVALID_ARGUMENT`，看起来像形状不对而不是指针不对。q8 夹具是第一张权重
+             * 不全在常量映像里的图。 */
+            const float* w_data = detail::slot_data(blob, arena, w_of(node));
+            const float* b_data =
+                b_of(node) == kNoSlot ? nullptr : detail::slot_data(blob, arena, b_of(node));
             for (std::size_t row = 0U; row < rows; ++row) {
                 const float* row_in = in_data + (row * w_slot.dims[1]);
                 float* row_out = out_data + (row * w_slot.dims[0]);
@@ -2380,10 +2518,20 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
                        "has no scale to work with";
                 return false;
             }
+            /* `apply_quant` rather than a hand-filled per-tensor record: a stored matrix may be
+             * quantised **per output row**, and that table is the whole reason the `dequantize`
+             * node exists in the q8 fixture. A record built here by copying only `scale` would read
+             * every row with the first row's step, which still produces plausible logits -- the
+             * wrong-but-plausible failure this file keeps paying for.
+             *
+             * 用 `apply_quant` 而不是手填一个逐张量记录：存下来的矩阵可能按**输出行**量化，而那张
+             * 表正是 q8 夹具里 `dequantize` 节点存在的全部理由。在这里只拷 `scale` 拼出的记录会
+             * 让每一行都按第一行的步长读——那仍然产出"看起来合理的 logits"，也就是本文件一再付出
+             * 代价的那种"错了但像对的"。
+             */
+            std::vector<float> boundary_scales;
             infr_quant quant{};
-            quant.kind = INFR_QUANT_PER_TENSOR;
-            quant.scale = record.scale;
-            quant.zero_point = record.zero_point;
+            apply_quant(record, blob.bytes, &boundary_scales, &quant);
             /* A slot's bytes live in one of three places, and this is the **rule**, not a choice
              * each arm makes: the graph input is the caller's buffer, a constant lives in the
              * blob's own image, everything else in the arena. Reading the input from the arena
@@ -2404,7 +2552,47 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             auto* y_bytes = slot_pointer(node->out_slot);
             const auto* x_bytes = slot_pointer(node->in_slot);
             infr_status status = INFR_OK;
-            if (node->op == kOpQuantize) {
+            /* Per-channel means **one slice per outermost-axis entry**, and resolving the slice's
+             * parameters is the graph layer's job -- the rule `apply_quant` exists for and the one
+             * `conv2d` states. Kept in one place here so the two branches below stay the two lines
+             * they are.
+             *
+             * 逐通道表示**最外层轴每个条目一片**，而把每片的参数解析出来是图层的职责——正是
+             * `apply_quant` 存在的那条规则，也是 `conv2d` 写明的那条。放在这里一处，下面两个分支
+             * 才仍然是各自那两行。
+             */
+            const auto run_slice = [&](std::uint32_t offset_index, std::uint32_t slice,
+                                       const infr_quant* one) -> infr_status {
+                const auto* slice_in = x_bytes + (offset_index * slice * slot_width(x_slot.dtype));
+                auto* slice_out = y_bytes + (offset_index * slice * slot_width(y_slot.dtype));
+                if (node->op == kOpQuantize) {
+                    return infr_quantize_i8(reinterpret_cast<const float*>(slice_in),
+                                            reinterpret_cast<std::int8_t*>(slice_out), slice, one);
+                }
+                return infr_dequantize_i8(reinterpret_cast<const std::int8_t*>(slice_in),
+                                          reinterpret_cast<float*>(slice_out), slice, one);
+            };
+            if (quant.kind == INFR_QUANT_PER_CHANNEL) {
+                const std::uint32_t channels = record.rank == 0U ? 0U : record.dims[0];
+                if (channels == 0U || (n % channels) != 0U) {
+                    *err = "a per-channel boundary node needs a channel count that divides its "
+                           "element count";
+                    return false;
+                }
+                const std::uint32_t slice = static_cast<std::uint32_t>(n) / channels;
+                for (std::uint32_t channel = 0U; channel < channels && status == INFR_OK; ++channel) {
+                    infr_quant one = quant;
+                    one.kind = INFR_QUANT_PER_TENSOR;
+                    one.scale = quant.channel_scales[channel];
+                    if (quant.channel_zero_points != nullptr) {
+                        one.zero_point = quant.channel_zero_points[channel];
+                    }
+                    one.channel_scales = nullptr;
+                    one.channel_zero_points = nullptr;
+                    one.channel_count = 1U;
+                    status = run_slice(channel, slice, &one);
+                }
+            } else if (node->op == kOpQuantize) {
                 status = infr_quantize_i8(reinterpret_cast<const float*>(x_bytes),
                                           reinterpret_cast<std::int8_t*>(y_bytes),
                                           static_cast<std::uint32_t>(n), &quant);

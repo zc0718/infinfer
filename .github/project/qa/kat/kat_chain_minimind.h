@@ -39,7 +39,16 @@
  *
  * 两个 profile、一条链：`tiny` 是六词两层模型，`nano` 是同一个模型缩到 32 KB 板装得下（计划的降级
  * 规则——板子装不下就缩模型，不加机制）。只有尺寸不同，链说的每一句话都还是同一句话。 */
-#if defined(MINIMIND_PROFILE_NANO)
+/* The third profile is not a size: it is the same nano graph with its seven in-block matrices
+ * stored as **per-channel int8** and dequantised by a boundary node (P4.10 A2). It runs the prompt
+ * pass only -- the decode path would answer the same question twice with the same two blobs.
+ *
+ * 第三个 profile 不是尺寸：它就是同一张 nano 图，块内 7 个矩阵以 **per-channel int8** 存放、
+ * 由边界节点反量化（P4.10 A2）。它只跑整段——解码路径会用同样两份 blob 把同一个问题答两遍。 */
+#if defined(MINIMIND_PROFILE_Q8)
+#define MINIMIND_PROMPT_OUT 96U
+#define MINIMIND_DECODE_OUT 0U
+#elif defined(MINIMIND_PROFILE_NANO)
 /**
  * @brief [en] Two graphs' leaves, back to back: the prompt pass's `[3, 32]` logits, then the three
  *            decode steps' `[3, 32]` logits.

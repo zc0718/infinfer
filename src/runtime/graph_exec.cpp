@@ -426,7 +426,18 @@ infr_status infr_graph_forward(infr_graph* graph) {
         const infr_quant* quant = quant_kind == INFR_QUANT_NONE ? nullptr : &quant_slot.quant;
 
         if (!same_name(node.op, "fc")) {
-            const infr_kernel_desc* body = find_body(node.op, dtype, quant_kind);
+            /* A per-channel record on a boundary node is resolved into one per-tensor call per
+             * slice, so the body is looked up as per-tensor -- the same reason `conv2d` asks the
+             * registry for the per-tensor kernel while it walks a per-channel filter. Looking it up
+             * by the declared kind would answer UNSUPPORTED for a combination that is not missing
+             * but *not instantiated*, which reads like a missing body instead of a layer rule.
+             *
+             * 边界节点上的逐通道记录会被解析成每片一次逐张量调用，所以体是按逐张量查的——与
+             * `conv2d` 走逐通道滤波器时向注册表要逐张量内核同一个理由。按声明的种类去查，会对一个
+             * 并非缺失、只是**没有实例化**的组合回答 UNSUPPORTED，读起来像缺体而不是图层规则。 */
+            const infr_quant_kind body_kind =
+                (mixed && quant_kind == INFR_QUANT_PER_CHANNEL) ? INFR_QUANT_PER_TENSOR : quant_kind;
+            const infr_kernel_desc* body = find_body(node.op, dtype, body_kind);
             if (body == nullptr) {
                 return INFR_ERR_UNSUPPORTED;
             }
@@ -445,6 +456,55 @@ infr_status infr_graph_forward(infr_graph* graph) {
        */
             const uint32_t count =
                 same_name(node.op, "sum") ? graph->slots[node.inputs[0]].elem_count : graph->slots[out].elem_count;
+            /* A per-channel record on a **boundary** node means one slice per outermost-axis
+             * entry, and the graph layer is what resolves each slice's parameters -- the same rule
+             * `conv2d` states for a per-channel filter, and the reason no kernel signature carries
+             * an axis. It is confined to the boundary operators on purpose: for every other op the
+             * record is the *output* slot's and describes the result, so looping over it here would
+             * silently redefine what an existing graph means.
+             *
+             * 边界节点上的逐通道记录表示**最外层轴**每个条目一片，而把每片的参数解析出来的是图层
+             * ——与 `conv2d` 对逐通道滤波器写下的同一条规则，也正是内核签名里不带轴的原因。它被
+             * 刻意限制在边界算子上：其它算子的记录来自**输出**槽、描述的是结果，在这里循环等于
+             * 悄悄重新定义既有图的含义。
+             */
+            if (mixed && quant != nullptr && quant->kind == INFR_QUANT_PER_CHANNEL) {
+                const uint32_t channels = quant->channel_count;
+                const uint32_t in_dtype = static_cast<uint32_t>(slot_dtype(graph->slots[node.inputs[0]]));
+                const uint32_t out_dtype = static_cast<uint32_t>(slot_dtype(out_slot));
+                const auto width_of = [](uint32_t kind) -> std::size_t {
+                    return (kind == static_cast<uint32_t>(INFR_DTYPE_F32) ||
+                            kind == static_cast<uint32_t>(INFR_DTYPE_I32))
+                               ? sizeof(float)
+                               : 1U;
+                };
+                if (channels == 0U || quant->channel_scales == nullptr || (count % channels) != 0U) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+                const uint32_t slice = count / channels;
+                const auto* source = static_cast<const unsigned char*>(inputs[0]);
+                auto* destination = static_cast<unsigned char*>(outputs[0]);
+                for (uint32_t channel = 0U; channel < channels; ++channel) {
+                    infr_quant one = *quant;
+                    one.kind = INFR_QUANT_PER_TENSOR;
+                    one.scale = quant->channel_scales[channel];
+                    if (quant->channel_zero_points != nullptr) {
+                        one.zero_point = quant->channel_zero_points[channel];
+                    }
+                    one.channel_scales = nullptr;
+                    one.channel_zero_points = nullptr;
+                    one.channel_count = 1U;
+                    const void* slice_in[2] = {
+                        source + (static_cast<std::size_t>(channel) * slice * width_of(in_dtype)), nullptr};
+                    void* slice_out[1] = {destination +
+                                          (static_cast<std::size_t>(channel) * slice * width_of(out_dtype))};
+                    const infr_status status = body->fn(slice_in, slice_out, slice, &one);
+                    if (status != INFR_OK) {
+                        return status;
+                    }
+                }
+                continue;
+            }
             const infr_status status = body->fn(inputs, outputs, count, quant);
             if (status != INFR_OK) {
                 return status;

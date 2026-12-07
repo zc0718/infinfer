@@ -82,7 +82,7 @@ KERNEL_SOURCES = [
 # linked by the C++ driver even though every source file it *writes* is C.
 CPP_SOURCES = sorted((ROOT / "src/runtime").glob("*.cpp"))
 CHAINS_NEEDING_CPP = {"k2", "k2m", "k2i8", "helloi8", "lstmreal", "transconv", "svdf", "kvdecode",
-                     "minimind", "minimindnano", "minimindnano", "k4", "k5", "k6", "k7", "k8", "nms",
+                     "minimind", "minimindnano", "minimindq8", "k4", "k5", "k6", "k7", "k8", "nms",
                      # The blob executor calls the L2 operators, and those live in `src/runtime`
                      # as C++; the detector's graph reaches twelve of them (conv2d, max_pool2d,
                      # resize, softmax, slice, concat, transpose, add, sub, ...) plus a declaration.
@@ -122,6 +122,12 @@ CHAIN_SOURCES = {
     # 同样两份源码，缩到 32 KB 板装得下的尺寸。用两个链 id 而不是给一个链加开关，因为链 id 正是板型
     # `chains` 名单里写的那个名字——而那份名单就是"这块板量过"的记录。
     "minimindnano": [HERE / "kat_chain_minimind.c", HERE / "blob_graph.c"],
+    # The same graph again, with its seven in-block matrices stored as per-channel int8: the one
+    # chain whose weights are not fp32 in flash (P4.10 A2).
+    #
+    # 同一张图，块内 7 个矩阵以 per-channel int8 存放：唯一一条权重在 flash 里不是 fp32 的链
+    # （P4.10 A2）。
+    "minimindq8": [HERE / "kat_chain_minimind.c", HERE / "blob_graph.c"],
     # The fixture is 448 B, so it travels as C arrays like `k2i8` and `k4`. What makes this chain
     # different is not its size but its answer: int32, compared by equality.
     #
@@ -222,6 +228,10 @@ CHAIN_FLAGS = {
     "minimindnano": ["-DKAT_CHAIN_MINIMIND", "-DKAT_CHAIN_MINIMINDNANO", "-DKAT_BLOB_WITH_MINIMIND",
                      "-DKAT_BLOB_WITH_ATTENTION", "-DMINIMIND_PROFILE_NANO",
                      "-DKAT_BLOB_MAX_NODES=96", "-DKAT_BLOB_MAX_SLOTS=112"],
+    "minimindq8": ["-DKAT_CHAIN_MINIMIND", "-DKAT_CHAIN_MINIMINDQ8", "-DKAT_BLOB_WITH_MINIMIND",
+                   "-DKAT_BLOB_WITH_ATTENTION", "-DKAT_BLOB_WITH_DEQUANTIZE",
+                   "-DMINIMIND_PROFILE_Q8", "-DKAT_BLOB_MAX_NODES=96",
+                   "-DKAT_BLOB_MAX_SLOTS=112"],
     "nms": ["-DKAT_CHAIN_NMS", "-DKAT_BLOB_WITH_NMS"],
     # No per-operator switch: the reader compiles conv2d/max_pool2d/resize/softmax/slice/concat/
     # transpose/add/sub unconditionally, and only the large attention/lstm/cache arms are behind
@@ -278,6 +288,7 @@ CHAIN_IDS = {
     "kvdecode": "kvdecode",
     "minimind": "minimind",
     "minimindnano": "minimind_nano",
+    "minimindq8": "minimind_q8",
     "nms": "nms",
     "detector": "detector",
     "detector_i8": "detector",
@@ -474,8 +485,8 @@ def sources(chain, tier=None, extra_sources=()):
         extra = sorted((ROOT / f"src/kernel/{tier}").glob("*.c"))
         if not extra:
             raise SystemExit(f"run_kat: no sources under src/kernel/{tier}/")
-    elif chain in ("k2m", "lstmreal", "minimind", "minimindnano", "detector", "detector_i8",
-                   "detector_tflite"):
+    elif chain in ("k2m", "lstmreal", "minimind", "minimindnano", "minimindq8", "detector",
+                   "detector_i8", "detector_tflite"):
         # The blob as a linker-visible object rather than as a C array: 1.4 MB for MobileNet, and
         # 39 KB for the translated LSTM, which is past the point where spelling bytes as text buys
         # anything. Generated next to the header by the chain's own emitter, and listed here so
@@ -485,8 +496,9 @@ def sources(chain, tier=None, extra_sources=()):
         # 都已经过了"把字节拼成文本还有任何好处"的那条线。由该链自己的发射器生成在头文件旁边，并在
         # 这里登记，于是这条链的每一次构建——宿主与目标——链接的是同一份字节。
         segment = {"k2m": "k2m", "lstmreal": "lstmreal", "minimind": "minimind",
-                   "minimindnano": "minimind_nano", "detector": "detector",
-                   "detector_i8": "detector_i8", "detector_tflite": "detector_tflite"}[chain]
+                   "minimindnano": "minimind_nano", "minimindq8": "minimind_q8",
+                   "detector": "detector", "detector_i8": "detector_i8",
+                   "detector_tflite": "detector_tflite"}[chain]
         extra = [GENERATED / f"kat_{segment}_blob.S"]
         if chain in ("minimind", "minimindnano"):
             # Two graphs, two segments: the prompt pass and the three decode steps -- per profile.
@@ -880,7 +892,7 @@ def emit_fixture_headers(chain):
         emit_svdf_headers()
     elif chain == "kvdecode":
         emit_kvdecode_headers()
-    elif chain in ("minimind", "minimindnano"):
+    elif chain in ("minimind", "minimindnano", "minimindq8"):
         emit_minimind_headers(chain)
     elif chain == "nms":
         emit_nms_headers()
@@ -1041,6 +1053,26 @@ def emit_minimind_headers(chain):
 
     没有输入需要发射：整个解码器都是常量、词也是，所以链不给任何缓冲区，被走到的是执行器的"零输入"路径。
     """
+    if chain == "minimindq8":
+        # The per-channel int8 variant: **one** shape (the prompt pass), because what this chain
+        # answers is "the same graph with quantised weights walks to the same numbers on the
+        # target", and the decode path would answer a second question with the same two blobs.
+        #
+        # 逐通道 int8 变体：**一种**形状（整段），因为这条链回答的是"同一张图、量化后的权重，
+        # 在目标端走到同一批数上"，解码路径会用同样两份 blob 去回答另一个问题。
+        prefix = "kat_minimind_q8"
+        fixture = ROOT / "test_package/resources" / "kat" / "minimind_q8"
+        run([sys.executable, PREP / "emit_blob_image.py", "--segment", "--name", prefix + "_blob",
+             fixture / "model.blob", GENERATED / (prefix + "_blob.h")])
+        data = pathlib.Path(fixture / "expect.f32").read_bytes()
+        body = ",".join(str(byte) for byte in data)
+        pathlib.Path(GENERATED / (prefix + "_expect.h")).write_text(
+            f"/* Generated by run_kat.py from {fixture.name}/expect.f32; do not edit. */\n"
+            "#pragma once\n"
+            f"static const unsigned char {prefix}_expect_bytes[] = {{{body}}};\n"
+            f"#define {prefix.upper()}_EXPECT_LEN {len(data)}u\n")
+        return
+
     profile = "nano" if chain == "minimindnano" else "tiny"
     suffix = "" if profile == "tiny" else "_" + profile
     fixture = ROOT / "test_package/resources" / "kat" / ("minimind_blob" + suffix)
@@ -1796,7 +1828,8 @@ def run_k3(boards, cc, use_variants=True):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--chain", choices=["k0", "k1", "k2", "k2m", "k2i8", "helloi8", "lstmreal",
-                                       "transconv", "svdf", "kvdecode", "minimind", "minimindnano", "nms",
+                                       "transconv", "svdf", "kvdecode", "minimind", "minimindnano",
+                                       "minimindq8", "nms",
                                        "detector", "detector_i8", "detector_tflite", "k3",
                                        "k4", "k5", "k6", "k7", "k8", "both", "all"],
                     default="both")
@@ -1825,7 +1858,8 @@ def main():
     # 历史别名。
     chains = {"both": ["k0", "k1"],
               "all": ["k0", "k1", "k2", "k2i8", "helloi8", "lstmreal", "transconv", "svdf", "kvdecode",
-            "minimind", "minimindnano", "nms", "detector", "detector_i8", "detector_tflite",
+            "minimind", "minimindnano", "minimindq8", "nms", "detector", "detector_i8",
+            "detector_tflite",
                       "k2m", "k3", "k4", "k5", "k6", "k7", "k8"]}.get(args.chain, [args.chain])
     # Two tracks, and only one of them is the default. The vendor-board profiles
     # (`backend: renode`) need a Renode install, which the QEMU sweep must not

@@ -185,4 +185,81 @@ TEST_F(GraphBoundary, RefusesAnIntegerSideWithoutAQuantisationRecord) {
                               nullptr, nullptr));
 }
 
+TEST_F(GraphBoundary, DequantisesOneSlicePerChannelWithThatSlicesOwnScale) {
+    /* A **per-channel** record on a boundary operator, which is the shape a decoder needs when its
+     * weights are quantised per output row: one scale per outermost-axis entry, resolved by the
+     * graph layer rather than by the kernel (no kernel signature carries an axis). The arithmetic
+     * under test is only the slicing -- `(code - zero) * scale` is the body's, tested elsewhere.
+     *
+     * 边界算子上的**逐通道**记录，正是解码器权重按输出行量化时需要的形状：最外层轴每个条目一个
+     * scale，由图层解析而不是由内核（内核签名里不带轴）。这里被测的算术只有切片本身——
+     * `(码 - 零点) * scale` 属于内核体，在别处已测。 */
+    constexpr uint32_t kRows = 2;
+    constexpr uint32_t kCols = 2;
+    const float row_scales[kRows] = {0.5F, 2.0F};
+    infr_graph_slot slabs[2] = {make_i8_slot(kRows * kCols, 0), make_f32_slot(kRows * kCols)};
+    slabs[0].quant.kind = INFR_QUANT_PER_CHANNEL;
+    slabs[0].quant.channel_scales = row_scales;
+    slabs[0].quant.channel_count = kRows;
+    slabs[0].quant.axis = 0U;
+    /* The per-tensor field stays filled on purpose: it is what a reader that ignored the table
+     * would use, and a body reading it instead would produce two rows at the same step.
+     *
+     * 逐张量那一格刻意仍填着：那正是"无视那张表"的读取器会用的值，而真去读它的体会让两行共用
+     * 同一个步长。 */
+    slabs[0].quant.scale = 7.0F;
+    const uint32_t in0[1] = {0};
+    const uint32_t out1[1] = {1};
+    const infr_graph_node one_node[1] = {
+        {.op = "dequantize", .inputs = in0, .input_count = 1, .outputs = out1, .output_count = 1},
+    };
+
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    infr_graph graph{};
+    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, slabs, 2U, one_node, 1U, &workspace,
+                                       nullptr, nullptr));
+    auto* codes = static_cast<int8_t*>(infr_graph_slot_data(&graph, 0U));
+    ASSERT_NE(nullptr, codes);
+    const int8_t bytes[kRows * kCols] = {1, 2, 3, 4};
+    std::memcpy(codes, bytes, sizeof(bytes));
+
+    const infr_status ran = infr_graph_forward(&graph);
+    ASSERT_EQ(INFR_OK, ran) << infr_status_str(ran);
+
+    const float* y = static_cast<const float*>(infr_graph_slot_data(&graph, 1U));
+    ASSERT_NE(nullptr, y);
+    /* 1*0.5, 2*0.5 then 3*2, 4*2 -- and **not** 1*7, which is what the per-tensor field would give.
+     * 1*0.5、2*0.5，然后 3*2、4*2——**不是** 1*7，那才是读逐张量那一格会得到的数。 */
+    EXPECT_NEAR(0.5F, y[0], 1e-6F);
+    EXPECT_NEAR(1.0F, y[1], 1e-6F);
+    EXPECT_NEAR(6.0F, y[2], 1e-6F);
+    EXPECT_NEAR(8.0F, y[3], 1e-6F);
+}
+
+TEST_F(GraphBoundary, RefusesAPerChannelRecordThatDoesNotDivideTheTensor) {
+    /* Three scales over four elements is a table whose stride nobody can agree on: refusing it is
+     * the alternative to silently reading row 1 with row 0's step, which produces numbers and no
+     * error.
+     *
+     * 四个元素配三个 scale，是一张谁的步长都对不上的表：拒绝它，是"悄悄用第 0 行的步长读第 1
+     * 行"的替代——后者会产出数字且不报错。 */
+    const float row_scales[3] = {0.5F, 1.0F, 2.0F};
+    infr_graph_slot slabs[2] = {make_i8_slot(kN, 0), make_f32_slot(kN)};
+    slabs[0].quant.kind = INFR_QUANT_PER_CHANNEL;
+    slabs[0].quant.channel_scales = row_scales;
+    slabs[0].quant.channel_count = 3U;
+    const uint32_t in0[1] = {0};
+    const uint32_t out1[1] = {1};
+    const infr_graph_node one_node[1] = {
+        {.op = "dequantize", .inputs = in0, .input_count = 1, .outputs = out1, .output_count = 1},
+    };
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    infr_graph graph{};
+    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, slabs, 2U, one_node, 1U, &workspace,
+                                       nullptr, nullptr));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_graph_forward(&graph));
+}
+
 } // namespace

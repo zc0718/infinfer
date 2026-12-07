@@ -13,7 +13,16 @@
  * 一条链、两个 profile：同一份源码对着板子装得下的那份夹具编译。`MINIMIND_PROFILE_NANO` 是**尺寸**，
  * 不是另一句话——32 KB 的板子用这条一模一样的代码路径跑 nano 夹具，于是"最紧的板子也走完了整条通路"
  * 是事实而不是意图。 */
-#if defined(MINIMIND_PROFILE_NANO)
+#if defined(MINIMIND_PROFILE_Q8)
+#include "generated/kat_minimind_q8_blob.h"
+#include "generated/kat_minimind_q8_expect.h"
+#define kat_minimind_blob kat_minimind_q8_blob
+#define KAT_MINIMIND_BLOB kat_minimind_q8_blob
+#define KAT_MINIMIND_BLOB_LEN KAT_MINIMIND_Q8_BLOB_LEN
+#define KAT_MINIMIND_BLOB_ARENA KAT_MINIMIND_Q8_BLOB_ARENA
+#define KAT_MINIMIND_BLOB_OUT_FLOATS KAT_MINIMIND_Q8_BLOB_OUT_FLOATS
+#define kat_minimind_expect_bytes kat_minimind_q8_expect_bytes
+#elif defined(MINIMIND_PROFILE_NANO)
 #include "generated/kat_minimind_nano_blob.h"
 #include "generated/kat_minimind_nano_decode_blob.h"
 #include "generated/kat_minimind_nano_decode_expect.h"
@@ -79,8 +88,18 @@
  *
  * 这张图的 arena 计划是 2,688 个 float，而且是**推出来的**而不是抄来的：C 执行器自己排活跃区间，驱动
  * 断言两边一致。计划之上留的余量是为了让变大后的图以"拒绝"而不是"越界"失败。 */
+/* The q8 profile's plan is larger than the fp32 nano one, and the reason is worth naming: a
+ * dequantised weight is a **live fp32 buffer**, so the seven matrices that used to sit in flash
+ * unchanged now occupy arena while their `fc` runs. That is the price of the memory-at-rest win,
+ * and the emitter's derived number is the floor the assertion below defends.
+ *
+ * q8 profile 的计划比 fp32 nano 大，理由值得点明：反量化出来的权重是一块**活的 fp32 缓冲区**，
+ * 于是原先安静躺在 flash 里的 7 个矩阵，现在在它们的 `fc` 运行时占着 arena。这就是"静态变小"
+ * 的代价，而下面那条断言守的就是发射器推出来的那个下限。 */
 #if defined(MINIMIND_PROFILE_NANO)
 #define MINIMIND_ARENA_FLOATS 640U
+#elif defined(MINIMIND_PROFILE_Q8)
+#define MINIMIND_ARENA_FLOATS 2448U
 #else
 #define MINIMIND_ARENA_FLOATS 2816U
 #endif
@@ -115,9 +134,11 @@
 typedef char minimind_arena_covers_the_plan[(MINIMIND_ARENA_FLOATS >= KAT_MINIMIND_BLOB_ARENA) ? 1 : -1];
 typedef char minimind_leaf_is_the_expectation[
     (KAT_MINIMIND_BLOB_OUT_FLOATS == MINIMIND_PROMPT_FLOATS) ? 1 : -1];
+#if !defined(MINIMIND_PROFILE_Q8)
 typedef char minimind_decode_leaf_is_the_expectation[
     (KAT_MINIMIND_DECODE_BLOB_OUT_FLOATS == MINIMIND_DECODE_FLOATS) ? 1 : -1];
 typedef char minimind_arena_covers_the_decode_plan[(MINIMIND_ARENA_FLOATS >= KAT_MINIMIND_DECODE_BLOB_ARENA) ? 1 : -1];
+#endif
 
 int kat_minimind_run(kat_minimind_result *result) {
     /* **One** arena, reused: the prompt pass and the decode steps run one after the other, exactly as
@@ -162,6 +183,7 @@ int kat_minimind_run(kat_minimind_result *result) {
         return KAT_BLOB_ERR_SHAPE;
     }
     memcpy(result->out, view.outs[0], MINIMIND_PROMPT_FLOATS * sizeof(float));
+#if !defined(MINIMIND_PROFILE_Q8)
     /* The second shape, in the same call: three decode steps over a persistent cache, each rotating
      * from its own row of the tables. Its leaf is the prompt pass's first three rows -- the same
      * statement `kvdecode` makes about one attention op, made here about two whole blocks.
@@ -180,6 +202,7 @@ int kat_minimind_run(kat_minimind_result *result) {
         return KAT_BLOB_ERR_SHAPE;
     }
     memcpy(result->out + MINIMIND_PROMPT_FLOATS, decode_view.outs[0], MINIMIND_DECODE_FLOATS * sizeof(float));
+#endif
     result->compared = (unsigned)(sizeof result->out / sizeof(float));
     result->elements = result->compared;
     result->mismatched = ~0u;
@@ -195,8 +218,12 @@ int kat_minimind_run(kat_minimind_result *result) {
             expected = (const float *)(const void *)kat_minimind_expect_bytes;
             difference_index = i;
         } else {
+#if defined(MINIMIND_PROFILE_Q8)
+            return KAT_BLOB_ERR_SHAPE;
+#else
             expected = ((const float *)(const void *)kat_minimind_decode_expect_bytes);
             difference_index = i - MINIMIND_PROMPT_FLOATS;
+#endif
         }
         float difference = result->out[i] - expected[difference_index];
         if (difference < 0.0F) {
