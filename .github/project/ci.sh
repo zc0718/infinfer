@@ -107,6 +107,7 @@ python3 .github/project/qa/prep/emit_transconv_blob.py --selftest || status=1
 python3 .github/project/qa/prep/emit_svdf_blob.py --selftest || status=1
 python3 .github/project/qa/prep/emit_kvdecode_blob.py --selftest || status=1
 python3 .github/project/qa/prep/emit_minimind_blob.py --selftest || status=1
+python3 .github/project/docs/capability_surface.py --selftest || status=1
 python3 .github/project/docs/capability_surface.py --check || status=1
 python3 .github/project/docs/gallery_surface.py --check || status=1
 python3 .github/project/docs/performance_surface.py --check || status=1

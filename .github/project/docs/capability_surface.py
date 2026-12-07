@@ -251,11 +251,12 @@ def render() -> str:
     return "\n".join(lines)
 
 
-def problems() -> list:
+def problems(matrix=None, cells=None) -> list:
     """Every capability row that names something that is not there, or not judged.
 
     每一个点名了"不存在"或"没被判过"的东西的能力行。"""
-    matrix, cells = load_support()
+    if matrix is None or cells is None:
+        matrix, cells = load_support()
     kernels = matrix.get("kernels") or {}
     composed = matrix.get("composed") or {}
     report = []
@@ -283,7 +284,62 @@ def problems() -> list:
     return report
 
 
+def selftest() -> int:
+    """Prove the three refusals fire, and that a good row does not.
+
+    证明三条拒绝都打得响，而一行好的不会被打。
+
+    The fixture is deliberately tiny and in memory: a capability row is checked against the cells a
+    matrix declares and the tests the census names, so both halves of each rule need a matrix that
+    is wrong in exactly one way. A selftest that used the real matrix would only prove that today's
+    tree happens to be consistent.
+
+    夹具刻意小且在内存里：一行能力是对着"矩阵声明了哪些格"与"普查点名了哪些测试"校验的，所以每条
+    规则的两半都需要一张只在**一处**错的矩阵。用真矩阵做自检只能证明今天的树恰好自洽。"""
+    matrix = {
+        "kernels": {
+            "fc": {"dtype_quant": [["fp32", "none"]]},
+            "dequantize": {"dtype_quant": [["int8", "tensor"]]},
+        },
+        "composed": {"rms_norm": {}},
+        "capabilities": {
+            "good": {"what": "x", "requires": [["fc", "fp32", "none"]], "composed": ["rms_norm"],
+                     "kat": "some_chain"},
+        },
+    }
+    cells = {"fc/fp32/none/scalar": ["SomeTest/IsNamed"]}
+    failures = []
+
+    if problems(matrix, cells):
+        failures.append("a capability whose cell exists and is judged was refused")
+
+    undeclared = json.loads(json.dumps(matrix))
+    undeclared["capabilities"]["good"]["requires"] = [["fc", "int8", "channel"]]
+    if not any("does not declare" in p for p in problems(undeclared, cells)):
+        failures.append("a pair the kernel does not declare was accepted")
+
+    unjudged = json.loads(json.dumps(matrix))
+    unjudged["capabilities"]["good"]["requires"] = [["dequantize", "int8", "tensor"]]
+    if not any("no test judges" in p for p in problems(unjudged, cells)):
+        failures.append("a cell that no test judges was accepted")
+
+    ghost = json.loads(json.dumps(matrix))
+    ghost["capabilities"]["good"]["composed"] = ["reshape"]
+    if not any("not in the matrix" in p for p in problems(ghost, cells)):
+        failures.append("a composed operator that does not exist was accepted")
+
+    for line in failures:
+        print(f"[capability:selftest] FAIL {line}")
+    if failures:
+        return 1
+    print("[capability:selftest] OK (a judged row passes; an undeclared pair, an unjudged cell and a "
+          "ghost operator are each refused)")
+    return 0
+
+
 def main() -> int:
+    if "--selftest" in sys.argv[1:]:
+        return selftest()
     check_only = "--check" in sys.argv[1:]
     broken = problems()
     if broken:
