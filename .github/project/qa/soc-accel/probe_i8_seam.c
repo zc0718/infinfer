@@ -34,7 +34,9 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
+#include <infinfer/kernel/kernel.h>
 #include <infinfer/runtime/backend.h>
 
 #define IN_H 5U
@@ -160,6 +162,87 @@ int main(void) {
         }
     }
 
+    /* The int8 fully-connected seam, on the same terms: does it exist in this build, and does it
+     * agree with the contract written out here?
+     *
+     * The seam carries the **resolved** Q0.31 pair rather than scales (the graph turned the ratio
+     * into that pair once), so the reference reconstructs the ratio it denotes and rounds
+     * half-away-from-zero -- the definition the library states, written again so the comparison is
+     * not the library against itself.
+     *
+     * int8 全连接接缝，按同样的标准：它在这次构建里存在吗？与这里写出来的契约一致吗？
+     *
+     * 接缝带的是**已解析**的 Q0.31 对而不是尺度（图层已经把比率算成这对数一次），所以参考还原它
+     * 表示的比率并按半远离零舍入——库写明的定义，在这里再写一遍，免得变成库跟自己比。 */
+    const uint32_t fc_terms = 24U;
+    const uint32_t fc_out_c = 5U;
+    int8_t fc_input[24];
+    int8_t fc_filter[5 * 24];
+    int8_t fc_got[5];
+    int8_t fc_want[5];
+    for (uint32_t i = 0U; i < fc_terms; ++i) {
+        fc_input[i] = (int8_t)((int)((i * 29U) % 199U) - 99);
+    }
+    for (uint32_t i = 0U; i < fc_out_c * fc_terms; ++i) {
+        fc_filter[i] = (int8_t)((int)((i * 41U) % 181U) - 90);
+    }
+    infr_quant fc_quant;
+    memset(&fc_quant, 0, sizeof(fc_quant));
+    infr_quant_set_requant(&fc_quant, 0.00037);
+    const double fc_ratio =
+        ((double)fc_quant.requant_multiplier_q31 / 2147483648.0) * ldexp(1.0, (int)fc_quant.requant_shift);
+    for (uint32_t oc = 0U; oc < fc_out_c; ++oc) {
+        double acc = 0.0;
+        for (uint32_t t = 0U; t < fc_terms; ++t) {
+            acc += (double)fc_input[t] * (double)fc_filter[(oc * fc_terms) + t];
+        }
+        double q = acc * fc_ratio;
+        q = q >= 0.0 ? floor(q + 0.5) : ceil(q - 0.5);
+        q += (double)kOutputZeroPoint;
+        if (q < -128.0) {
+            q = -128.0;
+        }
+        if (q > 127.0) {
+            q = 127.0;
+        }
+        fc_want[oc] = (int8_t)q;
+    }
+    const uint32_t fc_scratch_bytes = infr_backend_fc_i8_scratch_bytes(fc_terms, fc_out_c);
+    unsigned fc_mismatch = 0U;
+    int fc_worst = -1;
+    int fc_status = -1;
+    if (fc_scratch_bytes != 0U && fc_scratch_bytes <= sizeof(int32_t) * 64U) {
+        static int32_t fc_scratch[64];
+        infr_backend_fc_i8_args fc_args = {0};
+        fc_args.input = fc_input;
+        fc_args.filter = fc_filter;
+        fc_args.bias = NULL;
+        fc_args.output = fc_got;
+        fc_args.terms = fc_terms;
+        fc_args.out_c = fc_out_c;
+        fc_args.multiplier_q31 = fc_quant.requant_multiplier_q31;
+        fc_args.shift = fc_quant.requant_shift;
+        fc_args.output_zero_point = kOutputZeroPoint;
+        fc_args.scratch = fc_scratch;
+        fc_args.scratch_bytes = (uint32_t)sizeof(fc_scratch);
+        fc_status = (int)infr_backend_fc_i8(&fc_args);
+        if (fc_status == 0) {
+            fc_worst = 0;
+            for (uint32_t i = 0U; i < fc_out_c; ++i) {
+                int delta = (int)fc_got[i] - (int)fc_want[i];
+                if (delta < 0) {
+                    delta = -delta;
+                }
+                if (delta != 0) {
+                    fc_mismatch++;
+                }
+                if (delta > fc_worst) {
+                    fc_worst = delta;
+                }
+            }
+        }
+    }
+
     /* The runner forwards a guest's stdout only when the run fails, so a passing run's numbers
      * travel through a file -- the same reason the chain driver writes one.
      *
@@ -174,11 +257,17 @@ int main(void) {
          * `infr_backend_present` 以 `cmsis_marker` 的名字打印，因为它今天就是这个：唯一定义在
          * `cmsis_nn.c`，所以在 XNNPACK 构建里它答 0，哪怕下面的 int8 接缝就是厂商体。量具的门
          * 卡在 `seam` 上，不在它上面。 */
-        (void)fprintf(report, "cmsis_marker=%d seam=%u status=%d mismatch=%u worst=%d\n",
-                      infr_backend_present(), (unsigned)scratch_bytes, status, mismatch, worst);
+        (void)fprintf(report,
+                      "cmsis_marker=%d seam=%u status=%d mismatch=%u worst=%d fc_seam=%u "
+                      "fc_status=%d fc_mismatch=%u fc_worst=%d\n",
+                      infr_backend_present(), (unsigned)scratch_bytes, status, mismatch, worst,
+                      (unsigned)fc_scratch_bytes, fc_status, fc_mismatch, fc_worst);
         (void)fclose(report);
     }
-    (void)printf("[probe-i8] cmsis_marker=%d seam=%u status=%d mismatch=%u worst=%d\n",
-                 infr_backend_present(), (unsigned)scratch_bytes, status, mismatch, worst);
+    (void)printf(
+        "[probe-i8] cmsis_marker=%d seam=%u status=%d mismatch=%u worst=%d fc_seam=%u fc_status=%d "
+        "fc_mismatch=%u fc_worst=%d\n",
+        infr_backend_present(), (unsigned)scratch_bytes, status, mismatch, worst, (unsigned)fc_scratch_bytes,
+        fc_status, fc_mismatch, fc_worst);
     return 0;
 }

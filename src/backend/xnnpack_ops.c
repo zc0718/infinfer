@@ -368,6 +368,106 @@ infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args) {
     return result;
 }
 
+uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c) {
+    if (terms == 0U || out_c == 0U) {
+        return 0U;
+    }
+    /* The per-channel scale array, for the same reason the convolution sizes its own: the QC8W
+     * fully-connected takes one scale per output channel, and the seam carries a single resolved
+     * ratio. It has to stay non-zero, because zero is how this seam says "no backend".
+     *
+     * 逐通道尺度数组，理由与卷积那边相同：QC8W 全连接每个输出通道要一个尺度，而接缝只带一个
+     * 已解析的比率。它必须非零，因为零是这个接缝说"没有后端"的方式。 */
+    return out_c * (uint32_t)sizeof(float);
+}
+
+infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args) {
+    if (args == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const uint32_t need = infr_backend_fc_i8_scratch_bytes(args->terms, args->out_c);
+    if (need == 0U || args->input == NULL || args->filter == NULL || args->output == NULL || args->scratch == NULL ||
+        args->scratch_bytes < need) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* A zero multiplier is the seam's "the graph did not resolve this record" case, and the caller
+     * uses it to stay on the reference loop; inheriting it here would divide by zero.
+     *
+     * 乘子为零是接缝里"图层没解出这条记录"的情况，调用方靠它留在参考循环上；在这里继承它等于
+     * 除以零。 */
+    if (args->multiplier_q31 == 0) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (args->output_zero_point < -128 || args->output_zero_point > 127) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+
+    /* The seam hands over the resolved Q0.31 pair, not scales, because the graph has already turned
+     * the ratio into that pair once and a second derivation would be a second opinion about
+     * rounding. XNNPACK's QC8W form only takes float scales, so the pair is turned back into the
+     * ratio it denotes -- `multiplier / 2^31 * 2^shift` -- and the input and output scales are both
+     * 1, which makes XNNPACK's `input_scale * kernel_scale / output_scale` that same ratio.
+     *
+     * The reconstruction is exact in double and rounded once to float by the assignment below; the
+     * relative error that costs (2^-24) is what the measurement on `helloi8` bounds: see the record
+     * in gaps G-440.
+     *
+     * 接缝交过来的是已解析的 Q0.31 对而不是尺度，因为图层已经把那个比率算成这对数一次，再推一次
+     * 就是对舍入的第二个意见。XNNPACK 的 QC8W 形态只收浮点尺度，所以把这对数还原成它表示的比率
+     * ——`multiplier / 2^31 * 2^shift`——并把输入、输出尺度都设成 1，于是 XNNPACK 的
+     * `input_scale * kernel_scale / output_scale` 就是这个比率。
+     *
+     * 还原在 double 里是精确的，下面那次赋值只舍入一次到 float；它带来的相对误差（2^-24）由
+     * `helloi8` 上的实测兜住：见 gaps G-440 的记录。 */
+    const double ratio = ((double)args->multiplier_q31 / 2147483648.0) * ldexp(1.0, (int)args->shift);
+    if (!(ratio > 0.0)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    float *scales = (float *)args->scratch;
+    for (uint32_t c = 0U; c < args->out_c; ++c) {
+        scales[c] = (float)ratio;
+    }
+
+    const infr_status ready = ensure_xnn_ready();
+    if (ready != INFR_OK) {
+        return ready;
+    }
+
+    /* The filter is `[out_c][terms]` row-major, which is the layout the QC8W fully-connected reads
+     * (`[output_channels][input_channels]`), so unlike the depthwise convolution nothing is
+     * restated. The input arrives already centred by the graph layer and this seam passes zero as
+     * its zero point, exactly as the CMSIS-NN body does (G-388).
+     *
+     * 滤波是 `[out_c][terms]` 行主序，正是 QC8W 全连接读的布局（`[output_channels][input_channels]`），
+     * 所以与深卷积不同，这里没有需要重述的东西。输入由图层定心后进来，本接缝的零点传 0，与
+     * CMSIS-NN 主体一致（G-388）。 */
+    xnn_operator_t op = NULL;
+    enum xnn_status status = xnn_create_fully_connected_nc_qs8_qc8w(
+        (size_t)args->terms, (size_t)args->out_c, (size_t)args->terms, (size_t)args->out_c,
+        /* input zero point */ 0, /* input scale */ 1.0F, scales, args->filter, args->bias,
+        (int8_t)args->output_zero_point, /* output scale */ 1.0F,
+        /* the activation is applied by the runtime */ (int8_t)-128, (int8_t)127, /* flags */ 0U,
+        /* code cache */ NULL, /* weights cache */ NULL, &op);
+    if (status != xnn_status_success) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    /* This one reshapes without reporting a workspace: the fully-connected signature has no
+     * workspace outputs, unlike the convolution's.
+     *
+     * 这一条的 reshape 不报 workspace：与卷积不同，全连接的签名里没有这两个输出。 */
+    status = xnn_reshape_fully_connected_nc_qs8_qc8w(op, 1U, NULL);
+    if (status == xnn_status_success) {
+        status = xnn_setup_fully_connected_nc_qs8_qc8w(op, args->input, args->output);
+    }
+    if (status == xnn_status_success) {
+        const uint64_t macs = (uint64_t)args->terms * args->out_c;
+        status = xnn_run_operator(op, infr_backend_conv2d_f32_use_pool(macs) != 0 ? run_pool() : NULL);
+    }
+    const infr_status result = status == xnn_status_success ? INFR_OK : INFR_ERR_UNSUPPORTED;
+    (void)xnn_delete_operator(op);
+    return result;
+}
+
 #else
 
 /* Without the package the capability reports "not implemented" instead of vanishing: the composed

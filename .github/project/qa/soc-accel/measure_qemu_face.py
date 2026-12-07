@@ -269,6 +269,29 @@ def verdict_i8(f0, f1, probe0, probe1):
         print(f"[qemu-face] REFUSED: the vendor body disagrees with the independent reference "
               f"(mismatch={probe1['mismatch']} worst={probe1['worst']})", file=sys.stderr)
         ok = False
+    # The same two questions for the int8 fully-connected seam, which is what the graph layer calls
+    # for `fc` nodes (G-440). A probe that only asked about the convolution would let a build where
+    # the `fc` half is still a stub pass as "vendor face".
+    # int8 全连接接缝问同样两个问题——它才是图层为 `fc` 节点调的那个（G-440）。只问卷积的探针会让
+    # “`fc` 半边还是桩”的构建冒充“厂商面”。
+    if "fc_seam" in (probe0 or {}):
+        if int(probe0["fc_seam"]) != 0:
+            print(f"[qemu-face] REFUSED: the F0 probe must see the fc stub (fc_seam=0), saw "
+                  f"{probe0}", file=sys.stderr)
+            ok = False
+    if "fc_seam" in (probe1 or {}):
+        if int(probe1["fc_seam"]) <= 0 or int(probe1["fc_status"]) != 0:
+            print(f"[qemu-face] REFUSED: the F1 probe must see the fc vendor body (fc_seam>0, "
+                  f"fc_status=0), saw {probe1}", file=sys.stderr)
+            ok = False
+        elif int(probe1["fc_mismatch"]) != 0 or int(probe1["fc_worst"]) != 0:
+            print(f"[qemu-face] REFUSED: the fc vendor body disagrees with the independent "
+                  f"reference (fc_mismatch={probe1['fc_mismatch']} "
+                  f"fc_worst={probe1['fc_worst']})", file=sys.stderr)
+            ok = False
+    else:
+        print("[qemu-face] WARNING: the probe did not answer for the fc seam (stale image?)",
+              file=sys.stderr)
     return ok
 
 def main():
