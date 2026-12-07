@@ -279,6 +279,16 @@ infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args) {
  * calls them unconditionally and a missing symbol is a link error, not a fallback.
  *
  * 没有包时能力报"未实现"而不是消失：运行时无条件调用它们，缺符号是链接错误，不是回落。 */
+
+/* The int8 convolution seam has one owner, and when XNNPACK is compiled in it is XNNPACK's:
+ * `xnnpack_ops.c` defines exactly these two symbols for the SoC side, so defining them here as
+ * well would be a duplicate at link time. The float fully-connected seam below stays here
+ * unconditionally because XNNPACK never defines it.
+ *
+ * int8 卷积接缝只有一个主人，而编进 XNNPACK 时主人是 XNNPACK：`xnnpack_ops.c` 为 SoC 一侧定义的
+ * 正是这两个符号，这里再定义一遍就是链接期的重复。下面的 float 全连接接缝不在此列，因为 XNNPACK
+ * 从不定义它。 */
+#if !defined(INFR_WITH_XNNPACK)
 uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint32_t in_c, uint32_t out_c,
                                               uint32_t kernel_h, uint32_t kernel_w, uint32_t groups) {
     (void)in_h;
@@ -295,6 +305,7 @@ infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args) {
     (void)args;
     return INFR_ERR_NOT_IMPLEMENTED;
 }
+#endif
 
 uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c) {
     (void)terms;

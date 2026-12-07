@@ -79,11 +79,22 @@ int kat_k2i8_run(kat_k2i8_result *result) {
      * rule is written down, so a tolerance here would hide exactly the disagreement the fixture
      * exists to expose.
      *
+     * Unless a caller asked for the comparison to be **reported** rather than judged
+     * (`-DKAT_REPORT_BYTES`). That mode exists to measure how far a vendor face sits from this
+     * reference, and a chain that refuses to return leaves it nothing to measure: the driver owns
+     * the verdict there, with the tolerance written into the build command.
+     *
      * 还有算术本身：对齐的是生成器那份整数参考，而不是本代码的一次宿主运行。逐字节相等就是全部
-     * 主张：两侧都是整数、舍入规则是写下来的，所以在这里留容差恰好会盖住夹具存在的意义。 */
+     * 主张：两侧都是整数、舍入规则是写下来的，所以在这里留容差恰好会盖住夹具存在的意义。
+     *
+     * 除非调用方要求把比对**报出来**而不是当作判定（`-DKAT_REPORT_BYTES`）。那个模式存在的目的
+     * 就是量厂商面离这份参考有多远，而一条拒绝返回的链让它无从量起：那种构建里判定归驱动，容差
+     * 写在构建命令里。 */
+#if !(defined(KAT_REPORT_BYTES) && KAT_REPORT_BYTES)
     if (memcmp(result->out, kat_k2i8_expect_bytes, KAT_K2I8_EXPECT_BYTES_LEN) != 0) {
         return KAT_BLOB_ERR_MISMATCH;
     }
+#endif
     return KAT_BLOB_OK;
 }
 

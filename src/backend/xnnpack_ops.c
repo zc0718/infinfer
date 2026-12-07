@@ -27,6 +27,18 @@
  * @since 0.1.0
  */
 
+/* Two vendor libraries can be compiled in only one at a time, because the int8 convolution seam
+ * (`infr_backend_conv2d_i8`) has exactly one owner and neither backend can serve the other's half:
+ * CMSIS-NN's int8 bodies are Cortex-M only, XNNPACK's are not available on bare metal. A build
+ * that asks for both would silently pick one, so it is refused here with a sentence instead.
+ *
+ * 两个厂商库只能同时编进来一个：int8 卷积接缝（`infr_backend_conv2d_i8`）只有一个主人，而两个
+ * 后端谁也补不了对方那一半——CMSIS-NN 的 int8 主体只在 Cortex-M 上，XNNPACK 在裸机上不可用。
+ * 同时要求两者的构建会静默地挑一个，所以这里用一句话拒绝它。 */
+#if defined(INFR_WITH_CMSIS_NN) && defined(INFR_WITH_XNNPACK)
+#error "with_cmsis_nn and with_xnnpack are mutually exclusive: the int8 convolution seam has one owner"
+#endif
+
 #if defined(INFR_WITH_XNNPACK)
 
 int infr_backend_conv2d_f32_present(void) { return 1; }
@@ -87,6 +99,38 @@ static pthreadpool_t run_pool(void) {
     return s_pool;
 }
 
+/* XNNPACK refuses to build an operator before it has initialised, and initialising is
+ * time-consuming (it detects the host processor), so it happens once per process. Shared by the
+ * float and the int8 entry points: two copies of this flag would be two initialisations and two
+ * comments that can drift apart.
+ *
+ * The guard is a plain flag rather than a once-primitive on purpose: two threads racing the very
+ * first convolution can both run initialisation, which XNNPACK tolerates -- it re-detects the
+ * same hardware into the same globals. A real once-guard belongs with thread ownership (S3.6),
+ * where there is a pool to hang it on; inventing one here would be a second, unevaluated
+ * concurrency story. Measured before it existed: every call returned UNSUPPORTED with
+ * `XNNPACK is not initialized`, so the seam never ran and "367 tests green" was entirely scalar.
+ *
+ * XNNPACK 在初始化之前拒绝构建算子，而初始化很费时（要探测宿主处理器），所以每个进程只做一次。
+ * float 与 int8 两个入口共用它：两份标志就是两次初始化，以及两段会各自漂移的注释。
+ *
+ * 这里用普通标志而不是 once 原语是刻意的：两个线程抢第一次卷积时可能都跑一次初始化，而 XNNPACK
+ * 能忍受——它把同一个硬件的探测结果重新写进同一批全局量。真正的 once 守卫属于线程归属（S3.6），
+ * 那里才有可挂靠的线程池；在这里另造一个等于第二个没人评估过的并发故事。没有它时的实测：每次调用
+ * 都返回 UNSUPPORTED 并报 `XNNPACK is not initialized`，于是接缝从未运行，"367 条测试全绿"
+ * 完全是标量路径的成绩。 */
+static infr_status ensure_xnn_ready(void) {
+    static int s_xnn_ready = 0;
+    if (s_xnn_ready != 0) {
+        return INFR_OK;
+    }
+    if (xnn_initialize(NULL) != xnn_status_success) {
+        return INFR_ERR_NOT_IMPLEMENTED;
+    }
+    s_xnn_ready = 1;
+    return INFR_OK;
+}
+
 infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
     if (args == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -107,28 +151,9 @@ infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
         return INFR_ERR_UNSUPPORTED;
     }
 
-    /* XNNPACK refuses to build an operator before it has initialised, and initialising is
-     * time-consuming (it detects the host processor), so it happens once per process.
-     *
-     * The guard is a plain flag rather than a once-primitive on purpose: two threads racing the very
-     * first convolution can both run initialisation, which XNNPACK tolerates -- it re-detects the
-     * same hardware into the same globals. A real once-guard belongs with thread ownership (S3.6),
-     * where there is a pool to hang it on; inventing one here would be a second, unevaluated
-     * concurrency story. Measured before it existed: every call returned UNSUPPORTED with
-     * `XNNPACK is not initialized`, so the seam never ran and "367 tests green" was entirely scalar.
-     *
-     * XNNPACK 在初始化之前拒绝构建算子，而初始化很费时（要探测宿主处理器），所以每个进程只做一次。
-     * 这里用普通标志而不是 once 原语是刻意的：两个线程抢第一次卷积时可能都跑一次初始化，而 XNNPACK
-     * 能忍受——它把同一个硬件的探测结果重新写进同一批全局量。真正的 once 守卫属于线程归属（S3.6），
-     * 那里才有可挂靠的线程池；在这里另造一个等于第二个没人评估过的并发故事。没有它时的实测：每次调用
-     * 都返回 UNSUPPORTED 并报 `XNNPACK is not initialized`，于是接缝从未运行，"367 条测试全绿"
-     * 完全是标量路径的成绩。 */
-    static int s_xnn_ready = 0;
-    if (s_xnn_ready == 0) {
-        if (xnn_initialize(NULL) != xnn_status_success) {
-            return INFR_ERR_NOT_IMPLEMENTED;
-        }
-        s_xnn_ready = 1;
+    const infr_status ready = ensure_xnn_ready();
+    if (ready != INFR_OK) {
+        return ready;
     }
 
     xnn_operator_t op = NULL;
@@ -223,6 +248,126 @@ infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
     return result;
 }
 
+uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint32_t in_c, uint32_t out_c,
+                                              uint32_t kernel_h, uint32_t kernel_w, uint32_t groups) {
+    if (in_h == 0U || in_w == 0U || in_c == 0U || out_c == 0U || kernel_h == 0U || kernel_w == 0U) {
+        return 0U;
+    }
+    const bool depthwise = groups == in_c && out_c == in_c;
+    if (groups != 1U && !depthwise) {
+        return 0U;
+    }
+    /* The only thing this backend stages in caller memory is the per-channel scale array XNNPACK's
+     * QC8W operator wants: the runtime hands `filter_scales` over only when the filter carries a
+     * per-channel form, and the per-tensor scale is broadcast into the same shape otherwise. The
+     * query sizes it unconditionally because it runs before the filter's quantisation mode is
+     * looked at, and it must stay non-zero: zero is the seam's word for "no backend", and the
+     * caller uses it to fall back.
+     *
+     * 这个后端唯一在调用方内存里摆放的东西，是 XNNPACK 的 QC8W 算子要的逐通道尺度数组：滤波器
+     * 带逐通道量化时运行时直接把 `filter_scales` 交过来，否则把 per-tensor 尺度广播成同样的形状。
+     * 查询无条件按下这个尺寸回答，因为它在看滤波器的量化形态之前就发生了；而且它必须非零——零是
+     * 接缝里"没有后端"的说法，调用方靠它落回。 */
+    return out_c * (uint32_t)sizeof(float);
+}
+
+infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args) {
+    if (args == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const uint32_t need = infr_backend_conv2d_i8_scratch_bytes(args->in_h, args->in_w, args->in_c, args->out_c,
+                                                               args->kernel_h, args->kernel_w, args->groups);
+    if (need == 0U || args->scratch == NULL || args->scratch_bytes < need || args->input == NULL ||
+        args->filter == NULL || args->output == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* The zero points cross the seam as int32 because that is the quantisation contract's width;
+     * XNNPACK's qs8 form takes a byte, so a value outside the byte range is refused rather than
+     * truncated into a different quantisation.
+     *
+     * 零点以 int32 穿过接缝，因为那是量化契约的宽度；XNNPACK 的 qs8 形态取一个字节，所以超出字节
+     * 范围的值被拒绝，而不是截断成另一种量化。 */
+    if (args->input_zero_point < -128 || args->input_zero_point > 127 || args->output_zero_point < -128 ||
+        args->output_zero_point > 127) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (!(args->input_scale > 0.0F) || !(args->output_scale > 0.0F)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+
+    float *scales = (float *)args->scratch;
+    for (uint32_t c = 0U; c < args->out_c; ++c) {
+        const float weight_scale = args->filter_scales != NULL ? args->filter_scales[c] : args->filter_tensor_scale;
+        if (!(weight_scale > 0.0F)) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        scales[c] = weight_scale;
+    }
+
+    const infr_status ready = ensure_xnn_ready();
+    if (ready != INFR_OK) {
+        return ready;
+    }
+
+    /* Filter layout, measured rather than assumed: the QC8 operator reads
+     * `[G][KH][KW][(C_out / G) * (C_in / G)]`, which for a dense layer is the OHWI this runtime
+     * holds and for a depthwise one is `[out_c][kh][kw][1]` -- the same bytes. So nothing is
+     * re-laid out here, and that is a difference from the CMSIS-NN body rather than an oversight:
+     * that one wants `[kh][kw][C]` for depthwise and copies the filter through the caller's
+     * scratch (G-390). The same probe measured the two other conventions this body relies on: the
+     * int32 bias is expected in accumulator units, and the requantisation agrees with
+     * round-half-away-from-zero bit for bit on asymmetric zero points (dense 3x3 and 1x1,
+     * depthwise 3x3 and 5x5; mismatched bytes 0 of 216/75/108/196, max |delta| 0).
+     *
+     * 滤波布局是**量出来的**而不是假定：QC8 算子读 `[G][KH][KW][(C_out/G)*(C_in/G)]`，稠密时正是
+     * 本仓持有的 OHWI，深卷积时是 `[out_c][kh][kw][1]`——同一批字节。所以这里不做任何重排，而这是与
+     * CMSIS-NN 主体的**差别**而非疏漏：那个的深卷积要 `[kh][kw][C]`，会把滤波穿过调用方缓冲重排
+     * （G-390）。同一次探测还量了这个主体依赖的另外两条约定：int32 偏置按累加器单位收，再量化在
+     * 非对称零点上与"半远离零舍入"逐位一致（稠密 3x3/1x1、深卷积 3x3/5x5；错字节 0/216、0/75、
+     * 0/108、0/196，最大 |差| 0）。 */
+    xnn_operator_t op = NULL;
+    enum xnn_status status = xnn_create_convolution2d_nhwc_qs8_qc8w(
+        args->pad_h, args->pad_w, args->pad_h, args->pad_w, args->kernel_h, args->kernel_w, args->stride_h,
+        args->stride_w, /* dilation */ 1U, 1U, args->groups, (size_t)(args->in_c / args->groups),
+        (size_t)(args->out_c / args->groups), (size_t)args->in_c, (size_t)args->out_c, (int8_t)args->input_zero_point,
+        args->input_scale, scales, (const int8_t *)args->filter, args->bias, (int8_t)args->output_zero_point,
+        args->output_scale, /* the activation is applied by the runtime */
+        (int8_t)-128, (int8_t)127, /* flags */ 0U, /* code cache */ NULL, /* weights cache */ NULL, &op);
+    if (status != xnn_status_success) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+
+    /* Same create -> reshape -> setup -> run order as the float body, for the same measured reason:
+     * a setup without a reshape is refused. The workspace stays XNNPACK's own.
+     *
+     * 与 float 主体同样的 create -> reshape -> setup -> run 顺序，理由同样是量出来的：没有 reshape
+     * 的 setup 会被拒。临时缓冲仍由 XNNPACK 自己拥有。 */
+    size_t workspace_size = 0;
+    size_t workspace_alignment = 0;
+    size_t out_h = 0;
+    size_t out_w = 0;
+    status = xnn_reshape_convolution2d_nhwc_qs8_qc8w(op, 1U, (size_t)args->in_h, (size_t)args->in_w, &workspace_size,
+                                                     &workspace_alignment, &out_h, &out_w, NULL);
+    if (status != xnn_status_success) {
+        (void)xnn_delete_operator(op);
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (out_h != (size_t)args->out_h || out_w != (size_t)args->out_w) {
+        (void)xnn_delete_operator(op);
+        return INFR_ERR_UNSUPPORTED;
+    }
+
+    status = xnn_setup_convolution2d_nhwc_qs8_qc8w(op, NULL, (const int8_t *)args->input, (int8_t *)args->output);
+    if (status == xnn_status_success) {
+        const uint64_t macs = (uint64_t)args->out_h * args->out_w * args->out_c * args->kernel_h * args->kernel_w *
+                              (uint64_t)(args->in_c / args->groups);
+        status = xnn_run_operator(op, infr_backend_conv2d_f32_use_pool(macs) != 0 ? run_pool() : NULL);
+    }
+    const infr_status result = status == xnn_status_success ? INFR_OK : INFR_ERR_UNSUPPORTED;
+    (void)xnn_delete_operator(op);
+    return result;
+}
+
 #else
 
 /* Without the package the capability reports "not implemented" instead of vanishing: the composed
@@ -238,5 +383,15 @@ infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
     (void)args;
     return INFR_ERR_NOT_IMPLEMENTED;
 }
+
+/* No int8 stubs here on purpose. The int8 seam is answered by `cmsis_nn_ops.c` whenever CMSIS-NN
+ * is not compiled in -- its real body when it is, its stubs otherwise -- and by this file only when
+ * XNNPACK is the backend. Two stub definitions would be a duplicate symbol in the default build,
+ * which is what the first version of this file did; the seam has one owner in every one of the
+ * three configurations, and it is written down in exactly one place per configuration.
+ *
+ * 这里故意没有 int8 桩。只要没有编进 CMSIS-NN，int8 接缝就由 `cmsis_nn_ops.c` 回答——它是真体时
+ * 用真体，否则用桩——只有在 XNNPACK 当后端时本文件才回答。两份桩会在默认构建里变成重复符号，
+ * 本文件的第一版正是如此；三种配置下接缝都恰好有一个主人，且每种配置下只写在一处。 */
 
 #endif

@@ -137,6 +137,23 @@
 #define KAT_REPORT_TOL 4e-06
 #endif
 
+#if defined(KAT_REPORT_BYTES) && KAT_REPORT_BYTES && !defined(KAT_REPORT_TOL_I8)
+/* One LSB, which is the criterion this project already uses for an int8 kernel against the
+ * double-precision reference (main plan, Step 2 of the quantisation work). Measured before the
+ * number was chosen, on the chain that exercises it: `k2i8` on `rv64-linux` comes out 1 byte of
+ * 27 apart, by 1 LSB, between the XNNPACK face and the generator's reference (2026-12-07). The
+ * two agree on the rounding rule but not on its implementation -- the reference uses the Q31
+ * multiplier/shift pair, XNNPACK its own -- so a tie lands on either side of the boundary. A
+ * face that needs a wider window has to say so at the build.
+ *
+ * 一个 LSB，这正是本项目对 int8 内核相对 double 参考已经在用的判据（主计划量化工作第 ② 步）。
+ * 数字定下来之前先量过，就在用它那条链上：`rv64-linux` 的 `k2i8`，XNNPACK 面与生成器参考
+ * 相差 1 字节（共 27 字节）、差 1 LSB（2026-12-07）。两边在舍入规则上一致、在实现上不一致
+ * ——参考用 Q31 乘子/移位对，XNNPACK 用自己的——所以平局会落在边界两侧。需要更宽窗口的面
+ * 在构建时自己写。 */
+#define KAT_REPORT_TOL_I8 1
+#endif
+
 #define KAT_EXIT_CHAIN 10  /* A cell returned non-OK. */
 #define KAT_EXIT_EXPECT 11 /* The produced bytes differ from the baked ones. */
 #define KAT_EXIT_FAULT 13  /* The target took a CPU exception (see kat_fault_handler). */
@@ -794,6 +811,52 @@ int kat_check(void) {
         return KAT_EXIT_TIER_MISSING;
     }
     return 0;
+#elif defined(KAT_REPORT_BYTES) && KAT_REPORT_BYTES && !KAT_FREESTANDING
+    /* Userspace only: report how many output bytes differ and by how much, instead of the byte
+     * verdict. The int8 face needs its own mode because the fp32 one reads the expectation as
+     * floats -- a byte-level disagreement reinterpreted as fp32 words is not a smaller number, it
+     * is a meaningless one.
+     *
+     * 仅用户态：报出有多少输出字节不同、差多少，而不是只给一个字节判定。int8 面要自己的模式，
+     * 因为 fp32 那个模式把期望读成 float——把字节级分歧重解释成 fp32 字不是更小的数，而是没有
+     * 意义的数。 */
+    kat_expect(&r, expect);
+    {
+        const signed char *got = (const signed char *)(const void *)expect;
+        const signed char *want = (const signed char *)(const void *)kat_expect_bytes;
+        const size_t count = (size_t)KAT_EXPECT_LEN;
+        unsigned mismatch = 0u;
+        int worst = 0;
+        size_t worst_at = 0u;
+        size_t i;
+        for (i = 0u; i < count; ++i) {
+            int delta = (int)got[i] - (int)want[i];
+            if (delta < 0) {
+                delta = -delta;
+            }
+            if (delta != 0) {
+                mismatch++;
+            }
+            if (delta > worst) {
+                worst = delta;
+                worst_at = i;
+            }
+        }
+        /* Same channel as the fp32 mode: the runner forwards a guest's stdout only when the run
+         * fails, so the number a passing run produced has to travel through a file.
+         *
+         * 与 fp32 模式同一个通道：运行器只在失败时转发 guest 的 stdout，所以通过的那次运行量到的
+         * 数字必须走文件。 */
+        FILE *report = fopen("kat_report.txt", "w");
+        if (report != NULL) {
+            (void)fprintf(report, "count=%u mismatch=%u worst=%d at=%u tol=%d\n", (unsigned)count, mismatch,
+                          worst, (unsigned)worst_at, (int)(KAT_REPORT_TOL_I8));
+            (void)fclose(report);
+        }
+        (void)printf("[kat] KAT_REPORT_BYTES count=%u mismatch=%u worst=%d at=%u tol=%d\n", (unsigned)count,
+                     mismatch, worst, (unsigned)worst_at, (int)(KAT_REPORT_TOL_I8));
+        return worst <= (int)(KAT_REPORT_TOL_I8) ? 0 : KAT_EXIT_EXPECT;
+    }
 #elif defined(KAT_REPORT_DIFF) && KAT_REPORT_DIFF && !KAT_FREESTANDING
     /* Userspace only: print the worst **relative** deviation from the golden instead of a byte
      * verdict. S5.5 needs this because the SoC face's F1 (a vendor library) is not bit-identical
