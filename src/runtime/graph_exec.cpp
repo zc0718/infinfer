@@ -128,6 +128,13 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
     for (uint32_t s = 0U; s < INFR_GRAPH_MAX_SLOTS; ++s) {
         graph->data[s] = nullptr;
         graph->grad[s] = nullptr;
+        /* Trainable by default: a caller that never calls `infr_graph_set_trainable` keeps the
+         * behaviour this library had before the mask existed, so adding it could not change the
+         * meaning of an existing graph.
+         *
+         * 默认全可训：从不调用 `infr_graph_set_trainable` 的调用方保持掩码存在之前的行为，
+         * 于是加这张掩码不可能改变任何既存图的含义。 */
+        graph->trainable[s] = 1U;
     }
 
     /* Every slot is checked once, before anything is allocated: a graph that

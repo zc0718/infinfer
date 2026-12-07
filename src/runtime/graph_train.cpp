@@ -38,6 +38,47 @@ using infr_detail::op_row;
 using infr_detail::same_name;
 
 /**
+ * @brief [en] The gradient buffer a write may target, or null when the slot is
+ * frozen.
+ * @brief [zh] 一次写入可以落在哪块梯度缓冲上；槽被冻结时返回空。
+ * @param graph [en] The graph whose mask decides; must not be null.
+ * @param graph [zh] 由它的掩码来决定的图；不得为空。
+ * @param slot [en] Slot id the write would land on.
+ * @param slot [zh] 写入会落到的槽 id。
+ * @return [en] The slot's gradient buffer, or null when `trainable[slot]` is
+ * zero.
+ * @return [zh] 该槽的梯度缓冲；`trainable[slot]` 为零时为空。
+ * @note [en] Every gradient *partial* in the reverse pass lands through this.
+ * One door rather than a guard per site: "no partial was formed for this slot"
+ * is only checkable if no site can accumulate behind the checker's back. The
+ * zeroing pass at the top of `infr_graph_backward` deliberately does **not** go
+ * through this door -- it writes zeros everywhere, so a frozen slot reads back
+ * 0 instead of the previous step's value.
+ * @note [zh]
+ * 反向里每一处梯度**偏导**都落在这道门上，包括通往永远不会被冻结的槽的那些。
+ *            **一道门**而不是逐处加守卫："这个槽没有形成偏导"只有在没有任何一处能绕过检查去累加
+ *            时才可被检查。`infr_graph_backward`
+ * 开头的零清那一趟**故意**不走这道门——它到处写零， 于是冻结槽读回来是
+ * 0，而不是上一步留下的值。
+ * @since 0.1.0
+ */
+float* writable(const infr_graph* graph, uint32_t slot) {
+    /* Only a **parameter** can be frozen. The mask answers "may this run learn
+   * this?", and an activation is never learned -- it is how the gradient
+   * travels. Reading the mask for activations too made a fully frozen graph
+   * stop propagating anything, which is the one thing freezing a backbone must
+   * not do: the layers above it keep learning *through* it.
+   *
+   * 只有**参数**能被冻结。掩码回答的是"这一次允许学它吗"，而激活从来不是被学的东西——它是
+   * 梯度经过的路。对激活也读掩码，会让"全部冻结"的图连传播都停下，而那正是冻结主干唯一不能
+   * 做的事：它上面的层仍要通过它学习。 */
+    if (graph->slots[slot].is_parameter != 0U && graph->trainable[slot] == 0U) {
+        return nullptr;
+    }
+    return as_floats(graph->grad[slot]);
+}
+
+/**
  * @brief [en] Register the reverse rows once, on the first reverse pass.
  * @brief [zh] 在第一次反向趟时把反向行登记一次。
  * @return [en] The first registration error, or `INFR_OK`.
@@ -124,7 +165,10 @@ infr_status infr_graph_backward(infr_graph* graph) {
      * 需要内核契约不携带的形状，所以由本文件计算。其余算子要么有已注册的反向体，
      * 要么（add/shift）偏导恒为 1。 */
         if (same_name(node.op, "sum")) {
-            float* g = as_floats(graph->grad[node.inputs[0]]);
+            float* g = writable(graph, node.inputs[0]);
+            if (g == nullptr) {
+                continue;
+            }
             const float seed = dy[0];
             for (uint32_t i = 0U; i < graph->slots[node.inputs[0]].elem_count; ++i) {
                 g[i] += seed;
@@ -138,8 +182,8 @@ infr_status infr_graph_backward(infr_graph* graph) {
             const infr_graph_slot& ws = graph->slots[in_w];
             const float* x = as_cfloats(graph->data[in_x]);
             const float* w = as_cfloats(graph->data[in_w]);
-            float* gx = as_floats(graph->grad[in_x]);
-            float* gw = as_floats(graph->grad[in_w]);
+            float* gx = writable(graph, in_x);
+            float* gw = writable(graph, in_w);
             /* dX = dY * W   (contract over N) and   dW = dY^T * X   (contract over
        * M). The same summation order as the forward, element by element: a
        * reverse that reassociated would be a second definition of the same dot
@@ -148,22 +192,34 @@ infr_status infr_graph_backward(infr_graph* graph) {
        * dX = dY * W（对 N 收缩）、dW = dY^T * X（对 M
        * 收缩）。求和顺序与前向一致、逐个元素：
        * 重新结合过的反向等于给同一个点积写了第二份定义。 */
-            for (uint32_t r = 0U; r < xs.rows; ++r) {
-                for (uint32_t k = 0U; k < xs.cols; ++k) {
-                    float acc = 0.0F;
-                    for (uint32_t c = 0U; c < ws.rows; ++c) {
-                        acc += dy[r * ys.cols + c] * w[c * ws.cols + k];
+            if (gx != nullptr) {
+                for (uint32_t r = 0U; r < xs.rows; ++r) {
+                    for (uint32_t k = 0U; k < xs.cols; ++k) {
+                        float acc = 0.0F;
+                        for (uint32_t c = 0U; c < ws.rows; ++c) {
+                            acc += dy[r * ys.cols + c] * w[c * ws.cols + k];
+                        }
+                        gx[r * xs.cols + k] += acc;
                     }
-                    gx[r * xs.cols + k] += acc;
                 }
             }
-            for (uint32_t c = 0U; c < ws.rows; ++c) {
-                for (uint32_t k = 0U; k < ws.cols; ++k) {
-                    float acc = 0.0F;
-                    for (uint32_t r = 0U; r < xs.rows; ++r) {
-                        acc += dy[r * ys.cols + c] * x[r * xs.cols + k];
+            /* A frozen weight still propagates dX -- that is what freezing a backbone
+       * *means*: the layers above it keep learning through it. Only the
+       * weight's own update is suppressed, and suppressed by not forming it
+       * rather than by forming zero.
+       *
+       * 冻结的权重**仍然**向下传
+       * dX——这正是"冻结主干"的意思：它上面的层仍通过它学习。
+       * 被抑制的只是权重自己的更新，而且是**不形成**而不是形成零。 */
+            if (gw != nullptr) {
+                for (uint32_t c = 0U; c < ws.rows; ++c) {
+                    for (uint32_t k = 0U; k < ws.cols; ++k) {
+                        float acc = 0.0F;
+                        for (uint32_t r = 0U; r < xs.rows; ++r) {
+                            acc += dy[r * ys.cols + c] * x[r * xs.cols + k];
+                        }
+                        gw[c * ws.cols + k] += acc;
                     }
-                    gw[c * ws.cols + k] += acc;
                 }
             }
             continue;
@@ -182,35 +238,44 @@ infr_status infr_graph_backward(infr_graph* graph) {
             const uint32_t in1 = node.inputs[1];
             const float factor = as_cfloats(graph->data[in1])[0];
             const float* x = as_cfloats(graph->data[in0]);
-            float* g0 = as_floats(graph->grad[in0]);
+            float* g0 = writable(graph, in0);
+            float* g1 = writable(graph, in1);
             float acc = 0.0F;
             for (uint32_t i = 0U; i < graph->slots[in0].elem_count; ++i) {
-                g0[i] += dy[i] * factor;
+                if (g0 != nullptr) {
+                    g0[i] += dy[i] * factor;
+                }
                 acc += dy[i] * x[i];
             }
-            as_floats(graph->grad[in1])[0] += acc;
+            if (g1 != nullptr) {
+                g1[0] += acc;
+            }
             continue;
         }
 
-        /* `add`, `shift` and `copy` hand `dy` to their input unchanged: the partial of any
-     * operand is 1. For `shift` the second input is a scalar, so its gradient is the sum of `dy`;
-     * `copy` has only the one input and nothing else to do.
+        /* `add`, `shift` and `copy` hand `dy` to their input unchanged: the partial
+     * of any operand is 1. For `shift` the second input is a scalar, so its
+     * gradient is the sum of `dy`; `copy` has only the one input and nothing
+     * else to do.
      *
-     * `copy` used to be looked up as a body -- `{"copy", "copy"}` -- and the copy kernel copies its
-     * *input*, so the reverse pass put the node's value into the gradient instead of `dy`. A
-     * right-shaped gradient of the wrong origin, which the Python consumer found on its first run
-     * (gaps G-184) and no C++ test had covered.
+     * `copy` used to be looked up as a body -- `{"copy", "copy"}` -- and the
+     * copy kernel copies its *input*, so the reverse pass put the node's value
+     * into the gradient instead of `dy`. A right-shaped gradient of the wrong
+     * origin, which the Python consumer found on its first run (gaps G-184) and
+     * no C++ test had covered.
      *
-     * `add`、`shift` 与 `copy` 把 `dy` 原样给输入：任一操作数的偏导都是 1。`shift` 的第二个输入是
-     * 标量，所以它的梯度是 `dy` 之和；`copy` 只有一个输入，别的事不用做。
+     * `add`、`shift` 与 `copy` 把 `dy` 原样给输入：任一操作数的偏导都是
+     * 1。`shift` 的第二个输入是 标量，所以它的梯度是 `dy` 之和；`copy`
+     * 只有一个输入，别的事不用做。
      *
-     * `copy` 以前按体查表（`{"copy", "copy"}`），而 copy 内核拷的是它的**输入**，于是反向趟把节点的
-     * 值写进了梯度而不是 `dy`——形状对、来路错的梯度，Python 消费者第一次跑就抓到（gaps G-184），
+     * `copy` 以前按体查表（`{"copy", "copy"}`），而 copy
+     * 内核拷的是它的**输入**，于是反向趟把节点的 值写进了梯度而不是
+     * `dy`——形状对、来路错的梯度，Python 消费者第一次跑就抓到（gaps G-184），
      * 而此前没有任何 C++ 测试覆盖到它。 */
         if (same_name(node.op, "add") || same_name(node.op, "shift") || same_name(node.op, "copy")) {
             const uint32_t n0 = node.inputs[0];
-            float* g0 = as_floats(graph->grad[n0]);
-            for (uint32_t i = 0U; i < graph->slots[n0].elem_count; ++i) {
+            float* g0 = writable(graph, n0);
+            for (uint32_t i = 0U; g0 != nullptr && i < graph->slots[n0].elem_count; ++i) {
                 g0[i] += dy[i];
             }
             if (same_name(node.op, "shift")) {
@@ -218,7 +283,10 @@ infr_status infr_graph_backward(infr_graph* graph) {
                 for (uint32_t i = 0U; i < graph->slots[n0].elem_count; ++i) {
                     total += dy[i];
                 }
-                as_floats(graph->grad[node.inputs[1]])[0] += total;
+                float* g1 = writable(graph, node.inputs[1]);
+                if (g1 != nullptr) {
+                    g1[0] += total;
+                }
             }
             continue;
         }
@@ -248,8 +316,8 @@ infr_status infr_graph_backward(infr_graph* graph) {
                 if (status != INFR_OK) {
                     return status;
                 }
-                float* g = as_floats(graph->grad[mine]);
-                for (uint32_t i = 0U; i < graph->slots[mine].elem_count; ++i) {
+                float* g = writable(graph, mine);
+                for (uint32_t i = 0U; g != nullptr && i < graph->slots[mine].elem_count; ++i) {
                     g[i] += scratch[i];
                 }
             }
@@ -261,8 +329,8 @@ infr_status infr_graph_backward(infr_graph* graph) {
         if (status != INFR_OK) {
             return status;
         }
-        float* g = as_floats(graph->grad[node.inputs[0]]);
-        for (uint32_t i = 0U; i < graph->slots[node.inputs[0]].elem_count; ++i) {
+        float* g = writable(graph, node.inputs[0]);
+        for (uint32_t i = 0U; g != nullptr && i < graph->slots[node.inputs[0]].elem_count; ++i) {
             g[i] += scratch[i];
         }
     }
@@ -282,7 +350,7 @@ infr_status infr_graph_step(infr_graph* graph, float learning_rate) {
         return INFR_ERR_UNSUPPORTED;
     }
     for (uint32_t s = 0U; s < graph->slot_count; ++s) {
-        if (graph->slots[s].is_parameter == 0U) {
+        if (graph->slots[s].is_parameter == 0U || graph->trainable[s] == 0U) {
             continue;
         }
         float* p = as_floats(graph->data[s]);
@@ -290,6 +358,108 @@ infr_status infr_graph_step(infr_graph* graph, float learning_rate) {
         for (uint32_t i = 0U; i < graph->slots[s].elem_count; ++i) {
             p[i] -= learning_rate * g[i];
         }
+    }
+    return INFR_OK;
+}
+
+/**
+ * @brief [en] Declare which slots this run may learn.
+ * @brief [zh] 声明这一次允许学哪些槽。
+ * @since 0.1.0
+ */
+infr_status infr_graph_set_trainable(infr_graph* graph, const uint32_t* slots, uint32_t count) {
+    if (graph == nullptr || graph->slots == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (graph->mode == INFR_GRAPH_EVAL) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (count > graph->slot_count || (count > 0U && slots == nullptr)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* Validated before anything is written: a rejected call must leave the
+   * previous mask exactly as it was, or a caller that retries with corrected
+   * ids would be training a graph it did not ask for.
+   *
+   * 先全部校验再落笔：被拒绝的调用必须把上一张掩码原样留下，否则"用改好的 id
+   * 重试"的调用方 会去训一张它没要求的图。 */
+    for (uint32_t i = 0U; i < count; ++i) {
+        if (slots[i] >= graph->slot_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (graph->slots[slots[i]].is_parameter == 0U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t j = 0U; j < i; ++j) {
+            if (slots[j] == slots[i]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    }
+    for (uint32_t s = 0U; s < graph->slot_count; ++s) {
+        graph->trainable[s] = 0U;
+    }
+    for (uint32_t i = 0U; i < count; ++i) {
+        graph->trainable[slots[i]] = 1U;
+    }
+    return INFR_OK;
+}
+
+/**
+ * @brief [en] Floats a momentum buffer must hold for this graph, given the
+ * current mask.
+ * @brief [zh] 在当前掩码下，动量缓冲需要多少个 float。
+ * @since 0.1.0
+ */
+uint32_t infr_graph_velocity_floats(const infr_graph* graph) {
+    if (graph == nullptr || graph->slots == nullptr) {
+        return 0U;
+    }
+    uint32_t total = 0U;
+    for (uint32_t s = 0U; s < graph->slot_count; ++s) {
+        if (graph->slots[s].is_parameter == 0U || graph->trainable[s] == 0U) {
+            continue;
+        }
+        total += graph->slots[s].elem_count;
+    }
+    return total;
+}
+
+/**
+ * @brief [en] One SGD step with momentum.
+ * @brief [zh] 带动量的一步 SGD。
+ * @since 0.1.0
+ */
+infr_status infr_graph_step_momentum(infr_graph* graph, float learning_rate, float momentum, float* velocity,
+                                     uint32_t velocity_count) {
+    if (graph == nullptr || velocity == nullptr || !(learning_rate > 0.0F) || std::isinf(learning_rate) ||
+        !(momentum >= 0.0F) || !(momentum <= 1.0F) || std::isnan(momentum)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (graph->mode == INFR_GRAPH_EVAL) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (velocity_count < infr_graph_velocity_floats(graph)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    uint32_t offset = 0U;
+    for (uint32_t s = 0U; s < graph->slot_count; ++s) {
+        if (graph->slots[s].is_parameter == 0U || graph->trainable[s] == 0U) {
+            continue;
+        }
+        float* p = as_floats(graph->data[s]);
+        const float* g = as_cfloats(graph->grad[s]);
+        for (uint32_t i = 0U; i < graph->slots[s].elem_count; ++i) {
+            /* `momentum == 0` reduces this to `v = grad[p]` and then the same update
+       * `infr_graph_step` performs -- not a special case, the same arithmetic,
+       * so the two functions cannot drift.
+       *
+       * `momentum == 0` 把它化成 `v = grad[p]` 再走与 `infr_graph_step`
+       * 相同的更新——不是特例， 是同一段算术，所以两个函数不可能各自漂移。 */
+            velocity[offset + i] = (momentum * velocity[offset + i]) + g[i];
+            p[i] -= learning_rate * velocity[offset + i];
+        }
+        offset += graph->slots[s].elem_count;
     }
     return INFR_OK;
 }
