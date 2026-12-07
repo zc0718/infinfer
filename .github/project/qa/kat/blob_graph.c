@@ -506,12 +506,22 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
          * 除 v2 之外的每个版本都要读这条记录，而 v2 的头里没有它的位置。60 这个步长对 v3、v4、v5
          * 都一样——那个常量说的是布局不是版本——所以按步长判断会静默跳过 v5、让每个量化槽都没有
          * 种类，反量化分支随后把它当成坏槽拒绝掉。 */
+#if defined(KAT_BLOB_WITH_DEQUANTIZE)
+        /* Read only in a build that can **use** the record. An image without the arm cannot act on
+         * a quantised constant, so it refuses the slot instead of carrying the parse -- measured
+         * on `m33-an505`: the ungated version pushed `transconv` from 4,432 to 5,180 bytes of
+         * overflow on a 32 KiB flash window, for a code path that image cannot reach.
+         *
+         * 只在**用得上**这条记录的构建里读。没有那条臂的镜像对量化常量无能为力，于是它拒绝该槽
+         * 而不是背着这段解析——在 `m33-an505` 上实测：不门控的版本把 `transconv` 的溢出从 4,432
+         * 推到 5,180 字节，而那条镜像根本走不到这段代码。 */
         if (version != KAT_BLOB_VERSION_V2) {
             slots[i].quant_kind = p[44];
             slots[i].scale = rd_f32(p + 48);
             slots[i].zero_point = rd_i32(p + 52);
             slots[i].scale_count = rd_u32(p + 56);
         }
+#endif /* KAT_BLOB_WITH_DEQUANTIZE */
         /* Two four-byte types are readable here: fp32, and int32 for the **index list** an
          * embedding consumes. Every size computation below is in four-byte units either way, and
          * the operand that must be an index list is checked at its node rather than here -- a
@@ -520,8 +530,11 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
          * 这里可读两种四字节类型：fp32，以及嵌入消费的 **int32 下标表**。下面每个尺寸计算都是四
          * 字节为单位，而"这个操作数必须是下标表"在它的节点上检查而不是这里——一个直接拒绝该槽的
          * 读取器根本跑不了解码器。 */
-        if ((slots[i].dtype != KAT_BLOB_DTYPE_F32 && slots[i].dtype != KAT_BLOB_DTYPE_I32 &&
-             slots[i].dtype != KAT_BLOB_DTYPE_I8) ||
+        if ((slots[i].dtype != KAT_BLOB_DTYPE_F32 && slots[i].dtype != KAT_BLOB_DTYPE_I32
+#if defined(KAT_BLOB_WITH_DEQUANTIZE)
+             && slots[i].dtype != KAT_BLOB_DTYPE_I8
+#endif
+             ) ||
             slots[i].rank > 4U) {
             return KAT_BLOB_ERR_SLOT;
         }
@@ -529,12 +542,18 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
          * states: this arena is planned in floats.
          *
          * 这里的 int8 槽只能是**常量映像**，理由由反量化分支写明：本 arena 按 float 规划。 */
+#if defined(KAT_BLOB_WITH_DEQUANTIZE)
         if (slots[i].dtype == KAT_BLOB_DTYPE_I8 && slots[i].byte_len == 0U) {
             return KAT_BLOB_ERR_SLOT;
         }
+#endif
         offset += slot_stride;
         if (slots[i].byte_len != 0U) {
+#if defined(KAT_BLOB_WITH_DEQUANTIZE)
             const uint32_t width = slots[i].dtype == KAT_BLOB_DTYPE_I8 ? 1U : (uint32_t)sizeof(float);
+#else
+            const uint32_t width = (uint32_t)sizeof(float);
+#endif
             if (slots[i].byte_len != slot_floats(&slots[i]) * width) {
                 return KAT_BLOB_ERR_SLOT;
             }
@@ -554,6 +573,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
          *
          * 逐通道表在同一个记录的载荷**之后**，所以在这里跨过去而不是去别处找；否则下面的尾随
          * 字节检查会拒绝每一个逐通道槽。 */
+#if defined(KAT_BLOB_WITH_DEQUANTIZE)
         if (slots[i].scale_count != 0U) {
             if (offset + (slots[i].scale_count * 4U) > byte_len) {
                 return KAT_BLOB_ERR_SLOT;
@@ -561,6 +581,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             slots[i].scales_at = offset;
             offset += slots[i].scale_count * 4U;
         }
+#endif /* KAT_BLOB_WITH_DEQUANTIZE */
     }
     if (offset != byte_len) {
         return KAT_BLOB_ERR_SLOT;
