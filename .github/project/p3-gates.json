@@ -347,6 +347,13 @@
       "status": "covered",
       "by": "reuse_gate.py",
       "what": "the reuse account (R/M/N, 复用率) is counted from a requirement manifest rather than typed: each capability unit names facts, the gate reads them at the manifest's basis commit and again in the worktree, and a unit whose carrier is absent classifies as N no matter what the ledger says (ADR-012)"
+    },
+    {
+      "id": "grad-coverage",
+      "from": "project",
+      "status": "covered",
+      "by": "grad_coverage_gate.py",
+      "what": "the radius of graph differentiability is a measured number, not an adjective: of the models this library can run, how many can it train, held to a recorded value so a withdrawn gradient (or a stale record) is red (M6 follow-on)"
     }
   ]
 }

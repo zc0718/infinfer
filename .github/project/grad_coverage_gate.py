@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""How far the graph's differentiability actually reaches -- measured, not asserted.
+
+M6 shipped a reverse pass and eleven kernels with a proven gradient. "The graph is
+differentiable" then meant whatever the reader imagined, and what a reader imagines
+is an MLP, because an MLP is what the eleven kernels happen to cover: `fc`, the
+elementwise set, `mean` and `softmax`. The first time the radius was measured
+(2026-12-07) it was **23 of the 71 models this library can run** -- the other 48
+could be executed and could not be trained, and nothing said so.
+
+So this gate holds three numbers, all derived from the same two inputs: the cached
+operator histogram of the model corpus and the matrix's `grad` column.
+
+  R   models the library can **run**: every operator they use is a row of
+      `matrix.yml`. A model blocked by a missing *forward* operator is not a
+      training failure and is excluded rather than counted against the radius --
+      mixing the two would let "we cannot run it" hide inside "we cannot train it".
+  D   of those, the models whose every operator has `grad: done`.
+  U   of those, the models that also **have a weight to train** -- at least one of
+      `fc` / `conv2d` / `dwconv2d`.
+
+`U` is the number that means something, and the first version of this file did not
+have it: it reported `D = 23 of 71` and called that the trainable radius. Twenty of
+those twenty-three are graphs whose only operator is `add` -- nothing to train, and
+counting them made the radius look seven times larger than it was (**3** of 71).
+A graph with no weight is not a small model, it is not a model. `D` is still printed
+because the gap between it and `U` is the flattering part, and hiding it would make
+the flattering easy to repeat.
+
+`D` and `U` are recorded in the histogram file and must match exactly. A drop means
+a gradient was withdrawn; a rise means the recorded number is stale. Both are red,
+and both print the value to write down -- the same contract `reuse_gate.py` holds
+its ledger to, for the same reason: a number nobody re-derives drifts, and a number
+that may be edited to match reality is not a measurement.
+
+The histogram is cached in the tree on purpose. The corpus lives under
+`workspace/referential_repos/`, which is local-only, so a gate that read it
+directly would either fail in CI or pass there by accident. `--refresh` regenerates
+the cache from the corpus and prints the digest; the cache carries that digest and
+the model count, so a stale cache is visible rather than silent.
+
+ADR-012 要求"复用率"必须由门禁复算，而不是由感觉给。这条门禁对"图可微的半径"
+做同一件事：M6 之后"图可微"只是"矩阵里那些 `grad: done` 的行"的人话版本，而读者
+心里的那张图是 MLP——因为那十一个内核正好只覆盖 MLP。第一次实测是 **23/71**：能跑
+的模型里三分之二能执行、不能训，而没有任何东西说过这件事。
+
+本门禁守住三个数，都由同一组输入算出：缓存的语料算子直方图 + 矩阵的 `grad` 列。
+**R** = 能跑的模型数；**D** = 其中每个算子的 `grad` 都是 `done` 的；**U** = 其中
+**还有权重可训**的（至少一个 `fc`/`conv2d`/`dwconv2d`）。
+
+**U 才是有意义的那个数，而这个文件的第一版没有它**：它报 `D = 23/71` 并把它叫作可训
+半径。那 23 个里有 20 个只有一个 `add` 算子——没有权重可训，把它们算进去让半径看起来
+比实际大七倍（真实是 **3/71**）。没有权重的图不是小模型，它不是模型。`D` 仍然打印，
+因为**它与 `U` 之间的差距就是美化的那部分**，藏起来等于让下一次美化很容易重演。直方图缓存在树里是刻意的：语料在 `workspace/`
+下、不入库，门禁直接读它就会在 CI 里失败或者在这里意外通过；`--refresh` 从语料重建
+缓存并打印摘要，缓存带着模型数与摘要，于是"缓存过期"是看得见的。
+
+Usage:
+    python3 .github/project/grad_coverage_gate.py             # check (the gate)
+    python3 .github/project/grad_coverage_gate.py --table      # per-operator marginal value
+    python3 .github/project/grad_coverage_gate.py --refresh    # rebuild the cache from the corpus
+    python3 .github/project/grad_coverage_gate.py --selftest   # prove each rule can fail
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import sys
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HISTOGRAM = Path(__file__).resolve().parent / "qa" / "prep" / "tflite_op_histogram.json"
+AUDIT = Path(__file__).resolve().parent / "qa" / "prep" / "tflite_subset_audit.py"
+CORPUS = ROOT / "workspace" / "referential_repos"
+
+# The operators a backward could plausibly be added for, cheapest-yield first is not
+# the order that matters -- the greedy loop finds its own order. What matters is that
+# the list is *of our own rows*: an entry the matrix does not have is a forward gap,
+# not a gradient gap, and would silently inflate the curve.
+# 可以补反向的候选只从**我们自己的行**里取：矩阵里没有的条目是前向缺口，不是梯度缺口。
+
+GATE = "grad-coverage"
+
+# A model needs one of these to have anything to train. Without it the graph is a
+# chain of arithmetic over its own inputs, and calling that "trainable" is counting
+# the shape of a computation, not the possibility of learning.
+# 模型必须至少有一个这些算子才有可训的东西；否则它只是一串对输入的算术，把它算进
+# "可训"等于在计算的形状，而不是学习的可能。
+WEIGHT_OPS = frozenset({"fc", "conv2d", "dwconv2d"})
+
+# A model needs one of these to have anything to train. Without it the graph is a
+# chain of arithmetic over its own inputs, and calling that "trainable" is counting
+# the shape of a computation, not the possibility of learning.
+# 模型必须至少有一个这些算子才有可训的东西；否则它只是一串对输入的算术，把它算进
+# "可训"等于在数计算的形状，而不是学习的可能。
+WEIGHT_OPS = frozenset({"fc", "conv2d", "dwconv2d"})
+
+
+def load_audit():
+    """Import the audit tool so the TFLite op vocabulary has one definition."""
+    spec = importlib.util.spec_from_file_location("tflite_subset_audit", AUDIT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_matrix_grad(matrix_path=None):
+    """`name -> grad status` over both sections: the kernel list and the composed list."""
+    import yaml
+
+    path = Path(matrix_path) if matrix_path else ROOT / "src" / "kernel" / "matrix.yml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    status = {}
+    for section in ("kernels", "composed"):
+        for name, entry in (data.get(section) or {}).items():
+            status[name] = entry.get("grad")
+    return status
+
+
+def map_ops(model_ops, names):
+    """A model's operator set in our vocabulary."""
+    return {names.get(op, op.lower()) for op in model_ops}
+
+
+def coverage(models, grad, names, extra=()):
+    """(runnable, differentiable, usable, blocked) for one set of gradient statuses.
+
+    `extra` is a set of rows to treat as differentiable, so the greedy loop can ask
+    "what if this one had a backward" without touching the matrix.
+
+    `usable` is not a refinement of `differentiable` -- it is the correction. A model
+    made only of `add` nodes is fully differentiable and has nothing to train.
+    """
+    runnable = differentiable = usable = 0
+    blocked = {}
+    for name, ops in models.items():
+        mapped = map_ops(ops, names)
+        missing_forward = {op for op in mapped if op not in grad}
+        if missing_forward:
+            for op in missing_forward:
+                blocked[op] = blocked.get(op, 0) + 1
+            continue
+        runnable += 1
+        if all(grad[op] == "done" or op in extra for op in mapped):
+            differentiable += 1
+            if mapped & WEIGHT_OPS:
+                usable += 1
+    return runnable, differentiable, usable, blocked
+
+
+def curve(models, grad, names, candidates):
+    """Greedy: repeatedly add the backward that makes the most models *usable*."""
+    done, steps = set(), []
+    runnable, _, usable, _ = coverage(models, grad, names)
+    while True:
+        rest = [c for c in candidates if c not in done]
+        if not rest:
+            break
+        best = max(rest, key=lambda op: coverage(models, grad, names, done | {op})[2])
+        graded = coverage(models, grad, names, done | {best})[2]
+        if graded <= usable:
+            break
+        done.add(best)
+        usable = graded
+        steps.append((best, graded))
+    return runnable, steps
+
+
+def report(document, grad, names, quiet=False):
+    """Print the three readings and return the problems."""
+    models = document.get("ops", {})
+    recorded = document.get("recorded", {})
+    runnable, differentiable, usable, blocked = coverage(models, grad, names)
+    problems = []
+
+    if not quiet:
+        print(f"[{GATE}] corpus: {document.get('models')} model(s), digest {document.get('corpus_digest')}")
+        print(f"[{GATE}] can run  : {runnable}")
+        print(f"[{GATE}] can train: {differentiable} fully differentiable,"
+              f" of which {usable} have a weight to train")
+        if runnable:
+            print(f"[{GATE}]            {100.0 * usable / runnable:.0f}% of what it can run,"
+                  f" {differentiable - usable} differentiable graph(s) with nothing to train")
+        if blocked:
+            top = sorted(blocked.items(), key=lambda kv: -kv[1])[:4]
+            print(f"[{GATE}] cannot run : {sum(blocked.values())} model-blocker(s) over a missing"
+                  f" forward op -- {top}")
+
+    measured = {"runnable": runnable, "differentiable": differentiable, "usable": usable}
+    for field, value in measured.items():
+        want = recorded.get(field)
+        if want is None:
+            problems.append(f"histogram: 'recorded.{field}' is missing; run --refresh and commit the number")
+        elif want != value:
+            direction = "dropped" if value < want else "rose"
+            hint = " -- a gradient was withdrawn" if value < want else " -- run --refresh and commit the new number"
+            problems.append(f"{field} {direction}: measured {value}, recorded {want}{hint}")
+    return problems
+
+
+def refresh():
+    """Rebuild the cache from the corpus. The only writer in this file."""
+    aud = load_audit()
+    schema = aud.load_schema()
+    grad = load_matrix_grad()
+    names = aud.OUR_NAMES
+    if not CORPUS.is_dir():
+        raise SystemExit(f"[{GATE}] no corpus at {CORPUS.relative_to(ROOT)}; this command regenerates the cache")
+    files = sorted(CORPUS.rglob("*.tflite"))
+    models, sizes = {}, []
+    for model in files:
+        histogram, _, _ = aud.audit(model, schema, set(grad))
+        models[str(model.relative_to(CORPUS))] = sorted(histogram)
+        sizes.append(f"{model.relative_to(CORPUS)}:{model.stat().st_size}")
+    runnable, differentiable, usable, _ = coverage(models, grad, names)
+    recorded = {"runnable": runnable, "differentiable": differentiable, "usable": usable}
+    document = {
+        "schema": 1,
+        "what": "every .tflite model's operator set, cached so a gate can reason about coverage "
+                "without the local-only workspace/ tree",
+        "source": f"{CORPUS.relative_to(ROOT)}/**/*.tflite",
+        "tool": str(AUDIT.relative_to(ROOT)),
+        "generated": date.today().isoformat(),
+        "models": len(models),
+        "corpus_digest": hashlib.sha256("\n".join(sizes).encode()).hexdigest()[:16],
+        "recorded": recorded,
+        "ops": models,
+    }
+    HISTOGRAM.write_text(json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+                         encoding="utf-8")
+    print(f"[{GATE}] wrote {HISTOGRAM.relative_to(ROOT)}: {len(models)} model(s), "
+          f"runnable {runnable}, differentiable {differentiable}, usable {usable}")
+    return 0
+
+
+def selftest():
+    """Four fixtures, the first of which is the reason this file has three numbers.
+
+    An `add`-only graph is differentiable and has nothing to train. If it counts as
+    usable, the radius is reported seven times too large -- which is exactly what the
+    first version of this file did, and the whole point of measuring is not to do that
+    twice.
+    """
+    grad = {"fc": "done", "relu": "done", "add": "done", "conv2d": "no-grad", "pad": "no-grad"}
+    names = {"FULLY_CONNECTED": "fc", "CONV_2D": "conv2d", "ADD": "add"}
+    models = {"mlp.tflite": ["FULLY_CONNECTED"], "cnn.tflite": ["CONV_2D"],
+              "arith.tflite": ["ADD"], "other.tflite": ["SOMETHING_WE_DO_NOT_HAVE"]}
+    failures = 0
+
+    runnable, differentiable, usable, blocked = coverage(models, grad, names)
+    if (runnable, differentiable, usable) != (3, 2, 1) or blocked != {"something_we_do_not_have": 1}:
+        failures += 1
+        print(f"[{GATE}:selftest] FAIL the population rule: {(runnable, differentiable, usable, blocked)}")
+    else:
+        print(f"[{GATE}:selftest] ok   {runnable} runnable, {differentiable} differentiable,"
+              f" {usable} with a weight -- the add-only graph does not count")
+
+    doc = {"models": 4, "corpus_digest": "-", "ops": models,
+           "recorded": {"runnable": 3, "differentiable": 2, "usable": 1}}
+    if report(doc, grad, names, quiet=True):
+        failures += 1
+        print(f"[{GATE}:selftest] FAIL a matching record should be green: {report(doc, grad, names, quiet=True)}")
+    else:
+        print(f"[{GATE}:selftest] ok   a record that matches the tree")
+
+    # Withdraw a gradient a fixture model actually uses: `fc` goes done -> todo.
+    withdrawn = dict(grad)
+    withdrawn["fc"] = "todo"
+    problems = report(doc, withdrawn, names, quiet=True)
+    if any("dropped" in p for p in problems):
+        print(f"[{GATE}:selftest] ok   a withdrawn gradient -> {problems[0]}")
+    else:
+        failures += 1
+        print(f"[{GATE}:selftest] FAIL a withdrawn gradient should be red, got {problems}")
+
+    stale = dict(doc, recorded={"runnable": 3, "differentiable": 2, "usable": 0})
+    problems = report(stale, grad, names, quiet=True)
+    if any("rose" in p for p in problems):
+        print(f"[{GATE}:selftest] ok   a stale recorded number -> {problems[0]}")
+    else:
+        failures += 1
+        print(f"[{GATE}:selftest] FAIL a stale number should be red, got {problems}")
+
+    if failures:
+        print(f"[{GATE}:selftest] FAIL ({failures} fixture(s))")
+        return 1
+    print(f"[{GATE}:selftest] OK (4 case(s): the denominator, the weight rule, and both directions of drift)")
+    return 0
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--refresh", action="store_true", help="rebuild the cache from the corpus")
+    parser.add_argument("--table", action="store_true", help="print each candidate's marginal value")
+    parser.add_argument("--selftest", action="store_true", help="prove each rule can fail")
+    parser.add_argument("--histogram", default=str(HISTOGRAM), help="cache to read")
+    args = parser.parse_args(argv[1:])
+
+    if args.selftest:
+        return selftest()
+    if args.refresh:
+        return refresh()
+
+    document = json.loads(Path(args.histogram).read_text(encoding="utf-8"))
+    aud = load_audit()
+    grad = load_matrix_grad()
+    problems = report(document, grad, aud.OUR_NAMES)
+
+    if args.table:
+        runnable, _, usable, _ = coverage(document.get("ops", {}), grad, aud.OUR_NAMES)
+        candidates = [name for name, status in grad.items() if status != "done" and name in
+                      {"conv2d", "dwconv2d", "max_pool2d", "pad", "slice", "concat", "transpose",
+                       "resize", "sub", "div", "maximum", "minimum"}]
+        _, steps = curve(document.get("ops", {}), grad, aud.OUR_NAMES, candidates)
+        print(f"[{GATE}] greedy order from {usable}/{runnable} usable:")
+        for op, reached in steps:
+            print(f"[{GATE}]   +{op:12} -> {reached}/{runnable} usable ({100*reached/runnable:.0f}%)")
+
+    if problems:
+        for problem in problems:
+            print(f"[{GATE}] FAIL {problem}")
+        print(f"[{GATE}] {len(problems)} problem(s): the radius is not the one on record")
+        return 1
+    print(f"[{GATE}] OK (the recorded radius still holds)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,526 @@
+{
+  "corpus_digest": "fe093a2ea51c0458",
+  "generated": "2026-12-07",
+  "models": 149,
+  "ops": {
+    "tflite-micro/python/tflite_micro/sine_float.tflite": [
+      "FULLY_CONNECTED"
+    ],
+    "tflite-micro/tensorflow/lite/micro/examples/dtln/dtln_noise_suppression.tflite": [
+      "FULLY_CONNECTED",
+      "LOGISTIC",
+      "UNIDIRECTIONAL_SEQUENCE_LSTM"
+    ],
+    "tflite-micro/tensorflow/lite/micro/examples/hello_world/models/hello_world_float.tflite": [
+      "FULLY_CONNECTED"
+    ],
+    "tflite-micro/tensorflow/lite/micro/examples/hello_world/models/hello_world_int8.tflite": [
+      "FULLY_CONNECTED"
+    ],
+    "tflite-micro/tensorflow/lite/micro/examples/memory_footprint/models/simple_add_model.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/examples/micro_speech/models/audio_preprocessor_float.tflite": [
+      "CAST",
+      "CONCATENATION",
+      "CUSTOM",
+      "MUL",
+      "RESHAPE",
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/examples/micro_speech/models/audio_preprocessor_int8.tflite": [
+      "ADD",
+      "CAST",
+      "CONCATENATION",
+      "CUSTOM",
+      "DIV",
+      "MAXIMUM",
+      "MINIMUM",
+      "MUL",
+      "RESHAPE",
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/examples/micro_speech/models/micro_speech_quantized.tflite": [
+      "DEPTHWISE_CONV_2D",
+      "FULLY_CONNECTED",
+      "RESHAPE",
+      "SOFTMAX"
+    ],
+    "tflite-micro/tensorflow/lite/micro/examples/mnist_lstm/trained_lstm.tflite": [
+      "FULLY_CONNECTED",
+      "RESHAPE",
+      "SOFTMAX",
+      "UNIDIRECTIONAL_SEQUENCE_LSTM"
+    ],
+    "tflite-micro/tensorflow/lite/micro/examples/mnist_lstm/trained_lstm_int8.tflite": [
+      "FULLY_CONNECTED",
+      "RESHAPE",
+      "SOFTMAX",
+      "UNIDIRECTIONAL_SEQUENCE_LSTM"
+    ],
+    "tflite-micro/tensorflow/lite/micro/examples/recipes/add_four_numbers.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/examples/recipes/resource_variables.tflite": [
+      "CALL_ONCE",
+      "IF",
+      "READ_VARIABLE",
+      "RESHAPE",
+      "VAR_HANDLE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add0.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add1.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add10.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add11.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add12.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add13.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add14.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add15.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add16.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add2.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add3.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add4.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add5.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add6.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add7.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add8.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/add/add9.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv0.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv1.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv10.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv11.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv12.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv13.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv14.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv15.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv16.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv17.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv18.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv19.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv2.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv20.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv21.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv3.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv4.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv5.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv6.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv7.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv8.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/conv/conv9.tflite": [
+      "CONV_2D"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu0.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu1.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu10.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu11.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu12.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu13.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu14.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu15.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu16.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu17.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu18.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu19.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu2.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu20.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu21.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu22.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu3.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu4.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu5.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu6.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu7.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu8.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/leaky_relu/leaky_relu9.tflite": [
+      "LEAKY_RELU"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad0.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad1.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad10.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad11.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad12.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad13.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad14.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad15.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad16.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad17.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad18.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad2.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad3.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad4.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad5.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad6.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad7.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad8.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/pad/pad9.tflite": [
+      "PAD"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/quantize/quantize0.tflite": [
+      "QUANTIZE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/quantize/quantize1.tflite": [
+      "QUANTIZE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice0.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice1.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice10.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice11.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice12.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice13.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice14.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice15.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice16.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice17.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice18.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice19.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice2.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice20.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice21.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice22.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice23.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice24.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice25.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice26.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice27.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice28.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice29.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice3.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice30.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice31.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice32.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice33.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice4.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice5.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice6.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice7.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice8.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/strided_slice/strided_slice9.tflite": [
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/sub/sub0.tflite": [
+      "SUB"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/sub/sub1.tflite": [
+      "SUB"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/sub/sub2.tflite": [
+      "SUB"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/sub/sub3.tflite": [
+      "SUB"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/sub/sub4.tflite": [
+      "SUB"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/transpose_conv/transpose_conv0.tflite": [
+      "TRANSPOSE_CONV"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/transpose_conv/transpose_conv1.tflite": [
+      "TRANSPOSE_CONV"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/transpose_conv/transpose_conv2.tflite": [
+      "TRANSPOSE_CONV"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/transpose_conv/transpose_conv3.tflite": [
+      "TRANSPOSE_CONV"
+    ],
+    "tflite-micro/tensorflow/lite/micro/integration_tests/seanet/transpose_conv/transpose_conv4.tflite": [
+      "TRANSPOSE_CONV"
+    ],
+    "tflite-micro/tensorflow/lite/micro/models/keyword_scrambled.tflite": [
+      "FULLY_CONNECTED",
+      "QUANTIZE",
+      "SOFTMAX",
+      "SVDF"
+    ],
+    "tflite-micro/tensorflow/lite/micro/models/keyword_scrambled_8bit.tflite": [
+      "FULLY_CONNECTED",
+      "QUANTIZE",
+      "SOFTMAX",
+      "SVDF"
+    ],
+    "tflite-micro/tensorflow/lite/micro/models/person_detect.tflite": [
+      "AVERAGE_POOL_2D",
+      "CONV_2D",
+      "DEPTHWISE_CONV_2D",
+      "RESHAPE",
+      "SOFTMAX"
+    ],
+    "tflite-micro/tensorflow/lite/micro/models/person_detect_vela.tflite": [
+      "CUSTOM"
+    ],
+    "tflite-micro/tensorflow/lite/micro/testing/conv_test_model.tflite": [
+      "CONV_2D",
+      "FULLY_CONNECTED",
+      "MAX_POOL_2D",
+      "PACK",
+      "RESHAPE",
+      "SHAPE",
+      "STRIDED_SLICE"
+    ],
+    "tflite-micro/tensorflow/lite/micro/tools/simple_fc_int16.tflite": [
+      "DEQUANTIZE",
+      "FULLY_CONNECTED",
+      "QUANTIZE",
+      "RESHAPE",
+      "SOFTMAX"
+    ],
+    "tflite-micro/tensorflow/lite/micro/tools/simple_fc_int8.tflite": [
+      "DEQUANTIZE",
+      "FULLY_CONNECTED",
+      "QUANTIZE",
+      "RESHAPE",
+      "SOFTMAX"
+    ],
+    "tflite-micro/tensorflow/lite/micro/tools/tflite_size/tests/simple_add_model.tflite": [
+      "ADD"
+    ],
+    "tflite-micro/third_party/xtensa/examples/micro_speech_lstm/micro_speech_lstm.tflite": [
+      "FULLY_CONNECTED",
+      "RESHAPE",
+      "SOFTMAX",
+      "UNIDIRECTIONAL_SEQUENCE_LSTM"
+    ],
+    "tflite-micro/third_party/xtensa/examples/pytorch_to_tflite/mobilenet_v2_quantized_1x3x224x224.tflite": [
+      "ADD",
+      "CONV_2D",
+      "DEPTHWISE_CONV_2D",
+      "FULLY_CONNECTED",
+      "MEAN",
+      "PAD",
+      "RESHAPE",
+      "TRANSPOSE"
+    ]
+  },
+  "recorded": {
+    "differentiable": 23,
+    "runnable": 71,
+    "usable": 3
+  },
+  "schema": 1,
+  "source": "workspace/referential_repos/**/*.tflite",
+  "tool": ".github/project/qa/prep/tflite_subset_audit.py",
+  "what": "every .tflite model's operator set, cached so a gate can reason about coverage without the local-only workspace/ tree"
+}
