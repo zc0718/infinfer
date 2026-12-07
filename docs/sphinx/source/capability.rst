@@ -817,3 +817,39 @@ ahead of the code under it.
    * - ``dequantize`` int8/tensor; ``fc`` fp32/none; ``mul`` fp32/none; ``add`` fp32/none
    * - ``embedding``, ``rms_norm``, ``rope``, ``attention``, ``transpose``
    * - ``minimind_q8`` on the host and on the emulated targets
+
+Training: what the reverse pass does and does not reach
+-----------------------------------------------------
+
+``infr_graph_backward`` walks the **node table** once, from the last node to the first.
+Three consequences follow, and they are limits of the design rather than gaps in a
+backlog -- reading them as "not implemented yet" would eventually produce a model that
+trains and is silently wrong:
+
+.. list-table::
+   :header-rows: 1
+
+   * - boundary
+   * - what it means
+   * - what it does not reach
+
+   * - **no backpropagation through time**
+   * - the reverse pass has no notion of a time index, so state carried across steps
+     (an LSTM's cell, a key/value cache) receives no gradient from the step before
+   * - fine-tuning the body of a stateful model. Adapting a head that reads the state
+     is unaffected, and that is the shape this library targets
+
+   * - **no quantisation-aware training**
+   * - every reverse body is fp32; a quantised graph trains through boundary nodes with
+     float activations, which is the shape the int8 showcase uses
+   * - training an int8 graph in place. Inference is int8; training is not
+
+   * - **operators a graph node cannot dispatch**
+   * - a node is dispatched by asking the kernel registry for a body by name, and a
+     ``composed`` row has no body of its own
+   * - a graph containing ``conv2d``/``mean``/``softmax`` or any other composed row,
+     unless the caller expands it into kernel nodes by hand
+
+`grad_coverage_gate.py` measures the third row: it reports both what the matrix covers
+and what a graph can actually run, because the difference between those two numbers is
+how a claim of coverage becomes an overstatement.

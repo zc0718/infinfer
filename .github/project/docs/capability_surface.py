@@ -262,6 +262,49 @@ def render() -> str:
             add(f"   * - {uses}")
             add(f"   * - ``{entry.get('kat')}`` on the host and on the emulated targets")
         add("")
+
+    # The training boundary is a policy statement, not per-operator data, so it is authored here
+    # rather than derived from the matrix -- but it still lives in the generator, so the page has
+    # one source like every other claim on it.
+    #
+    # 训练边界是一条**政策陈述**，不是逐算子数据，所以写在这里而不是从矩阵推导；但它仍然住在
+    # 生成器里，于是这一页和它的其它主张一样只有一个来源。
+    add("Training: what the reverse pass does and does not reach")
+    add("-----------------------------------------------------")
+    add("")
+    add("``infr_graph_backward`` walks the **node table** once, from the last node to the first.")
+    add("Three consequences follow, and they are limits of the design rather than gaps in a")
+    add("backlog -- reading them as \"not implemented yet\" would eventually produce a model that")
+    add("trains and is silently wrong:")
+    add("")
+    add(".. list-table::")
+    add("   :header-rows: 1")
+    add("")
+    add("   * - boundary")
+    add("   * - what it means")
+    add("   * - what it does not reach")
+    add("")
+    add("   * - **no backpropagation through time**")
+    add("   * - the reverse pass has no notion of a time index, so state carried across steps")
+    add("     (an LSTM's cell, a key/value cache) receives no gradient from the step before")
+    add("   * - fine-tuning the body of a stateful model. Adapting a head that reads the state")
+    add("     is unaffected, and that is the shape this library targets")
+    add("")
+    add("   * - **no quantisation-aware training**")
+    add("   * - every reverse body is fp32; a quantised graph trains through boundary nodes with")
+    add("     float activations, which is the shape the int8 showcase uses")
+    add("   * - training an int8 graph in place. Inference is int8; training is not")
+    add("")
+    add("   * - **operators a graph node cannot dispatch**")
+    add("   * - a node is dispatched by asking the kernel registry for a body by name, and a")
+    add("     ``composed`` row has no body of its own")
+    add("   * - a graph containing ``conv2d``/``mean``/``softmax`` or any other composed row,")
+    add("     unless the caller expands it into kernel nodes by hand")
+    add("")
+    add("`grad_coverage_gate.py` measures the third row: it reports both what the matrix covers")
+    add("and what a graph can actually run, because the difference between those two numbers is")
+    add("how a claim of coverage becomes an overstatement.")
+    add("")
     return "\n".join(lines)
 
 

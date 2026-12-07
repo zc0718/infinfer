@@ -108,17 +108,28 @@ def load_audit():
     return module
 
 
-def load_matrix_grad(matrix_path=None):
-    """`name -> grad status` over both sections: the kernel list and the composed list."""
+def load_matrix_sections(matrix_path=None):
+    """`(kernels, composed, both)` as `name -> grad status`.
+
+    The split is load-bearing rather than tidy. A node in a graph is dispatched by asking the kernel
+    registry for a body by name; a **composed** row has no body (`matrix.yml` says so in its own
+    header), so a graph cannot run one -- `conv2d`, `mean`, `softmax` and the rest are reachable
+    only by calling their routine directly, or by a caller expanding them into nodes by hand.
+    Treating "it is a matrix row" as "a graph can run it" is what made the first version of this
+    gate report a radius that no graph could reach.
+    """
     import yaml
 
     path = Path(matrix_path) if matrix_path else ROOT / "src" / "kernel" / "matrix.yml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    status = {}
-    for section in ("kernels", "composed"):
-        for name, entry in (data.get(section) or {}).items():
-            status[name] = entry.get("grad")
-    return status
+    kernels = {name: entry.get("grad") for name, entry in (data.get("kernels") or {}).items()}
+    composed = {name: entry.get("grad") for name, entry in (data.get("composed") or {}).items()}
+    return kernels, composed, {**kernels, **composed}
+
+
+def load_matrix_grad(matrix_path=None):
+    """`name -> grad status` over both sections (kept for callers that only need the union)."""
+    return load_matrix_sections(matrix_path)[2]
 
 
 def map_ops(model_ops, names):
@@ -126,7 +137,7 @@ def map_ops(model_ops, names):
     return {names.get(op, op.lower()) for op in model_ops}
 
 
-def coverage(models, grad, names, extra=()):
+def coverage(models, grad, names, extra=(), vocabulary=None):
     """(runnable, differentiable, usable, blocked) for one set of gradient statuses.
 
     `extra` is a set of rows to treat as differentiable, so the greedy loop can ask
@@ -139,7 +150,8 @@ def coverage(models, grad, names, extra=()):
     blocked = {}
     for name, ops in models.items():
         mapped = map_ops(ops, names)
-        missing_forward = {op for op in mapped if op not in grad}
+        reachable = grad if vocabulary is None else vocabulary
+        missing_forward = {op for op in mapped if op not in reachable}
         if missing_forward:
             for op in missing_forward:
                 blocked[op] = blocked.get(op, 0) + 1
@@ -170,25 +182,33 @@ def curve(models, grad, names, candidates):
     return runnable, steps
 
 
-def report(document, grad, names, quiet=False):
-    """Print the three readings and return the problems."""
+def report(document, grad, names, quiet=False, kernels=None):
+    """Print both populations and return the problems.
+
+    `kernels` is the graph-dispatchable vocabulary; `grad` is the union (what the matrix claims).
+    Both are printed because the gap between them is the finding: a model can be "covered by the
+    matrix" and still be unreachable from a graph.
+    """
     models = document.get("ops", {})
     recorded = document.get("recorded", {})
-    runnable, differentiable, usable, blocked = coverage(models, grad, names)
+    runnable, differentiable, usable, blocked = coverage(models, grad, names, vocabulary=grad)
     problems = []
 
     if not quiet:
         print(f"[{GATE}] corpus: {document.get('models')} model(s), digest {document.get('corpus_digest')}")
-        print(f"[{GATE}] can run  : {runnable}")
-        print(f"[{GATE}] can train: {differentiable} fully differentiable,"
-              f" of which {usable} have a weight to train")
-        if runnable:
-            print(f"[{GATE}]            {100.0 * usable / runnable:.0f}% of what it can run,"
-                  f" {differentiable - usable} differentiable graph(s) with nothing to train")
-        if blocked:
-            top = sorted(blocked.items(), key=lambda kv: -kv[1])[:4]
-            print(f"[{GATE}] cannot run : {sum(blocked.values())} model-blocker(s) over a missing"
-                  f" forward op -- {top}")
+        print(f"[{GATE}] matrix covers: {runnable} model(s) whose operators are all rows of matrix.yml")
+        if kernels is not None:
+            g_runnable, g_diff, g_usable, g_blocked = coverage(models, grad, names, vocabulary=kernels)
+            print(f"[{GATE}] graph can run : {g_runnable} model(s) whose operators a graph node can dispatch")
+            print(f"[{GATE}] graph can train: {g_diff} fully differentiable, of which {g_usable}"
+                  f" have a weight to train")
+            if g_runnable:
+                print(f"[{GATE}]                 {100.0 * g_usable / g_runnable:.0f}% of what a graph"
+                      f" can run; {runnable - g_runnable} model(s) need a routine call, not a graph")
+            print(f"[{GATE}] cannot run     : {sum(g_blocked.values())} model-blocker(s) over an"
+                  f" operator no graph node can dispatch --"
+                  f" {sorted(g_blocked.items(), key=lambda kv: -kv[1])[:4]}")
+            runnable, differentiable, usable = g_runnable, g_diff, g_usable
 
     measured = {"runnable": runnable, "differentiable": differentiable, "usable": usable}
     for field, value in measured.items():
@@ -206,7 +226,7 @@ def refresh():
     """Rebuild the cache from the corpus. The only writer in this file."""
     aud = load_audit()
     schema = aud.load_schema()
-    grad = load_matrix_grad()
+    kernels, _, grad = load_matrix_sections()
     names = aud.OUR_NAMES
     if not CORPUS.is_dir():
         raise SystemExit(f"[{GATE}] no corpus at {CORPUS.relative_to(ROOT)}; this command regenerates the cache")
@@ -216,7 +236,7 @@ def refresh():
         histogram, _, _ = aud.audit(model, schema, set(grad))
         models[str(model.relative_to(CORPUS))] = sorted(histogram)
         sizes.append(f"{model.relative_to(CORPUS)}:{model.stat().st_size}")
-    runnable, differentiable, usable, _ = coverage(models, grad, names)
+    runnable, differentiable, usable, _ = coverage(models, grad, names, vocabulary=kernels)
     recorded = {"runnable": runnable, "differentiable": differentiable, "usable": usable}
     document = {
         "schema": 1,
@@ -307,16 +327,17 @@ def main(argv):
 
     document = json.loads(Path(args.histogram).read_text(encoding="utf-8"))
     aud = load_audit()
-    grad = load_matrix_grad()
-    problems = report(document, grad, aud.OUR_NAMES)
+    kernels, _, grad = load_matrix_sections()
+    problems = report(document, grad, aud.OUR_NAMES, kernels=kernels)
 
     if args.table:
-        runnable, _, usable, _ = coverage(document.get("ops", {}), grad, aud.OUR_NAMES)
+        runnable, _, usable, _ = coverage(document.get("ops", {}), grad, aud.OUR_NAMES, vocabulary=kernels)
         candidates = [name for name, status in grad.items() if status != "done" and name in
                       {"conv2d", "dwconv2d", "max_pool2d", "pad", "slice", "concat", "transpose",
                        "resize", "sub", "div", "maximum", "minimum"}]
         _, steps = curve(document.get("ops", {}), grad, aud.OUR_NAMES, candidates)
-        print(f"[{GATE}] greedy order from {usable}/{runnable} usable:")
+        print(f"[{GATE}] hypothetical order if an operator both became dispatchable AND got a"
+              f" backward, from {usable}/{runnable} usable:")
         for op, reached in steps:
             print(f"[{GATE}]   +{op:12} -> {reached}/{runnable} usable ({100*reached/runnable:.0f}%)")
 
