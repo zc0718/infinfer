@@ -1,5 +1,7 @@
 // Conan::ImportStart
 #include <infinfer/kernel/kernel.h>
+#include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "kat_chain.h"
@@ -127,6 +129,13 @@
  * 判定只走退出码，不靠 stdout：无控制台时 semihosting `printf` 会阻塞（mps2-an385
  * 实测），所以 pass/fail 路径上不能有写操作。
  */
+
+#if defined(KAT_REPORT_DIFF) && KAT_REPORT_DIFF && !defined(KAT_REPORT_TOL)
+/* The window `k3` already measured for fp32 accumulation (fc 1.024e-06, sum 1.756e-06);
+ * a face that needs a wider one has to say so at the build.
+ * `k3` 对 fp32 累加已经量过的窗口（fc 1.024e-06、sum 1.756e-06）；需要更宽的，在构建时写。 */
+#define KAT_REPORT_TOL 4e-06
+#endif
 
 #define KAT_EXIT_CHAIN 10  /* A cell returned non-OK. */
 #define KAT_EXIT_EXPECT 11 /* The produced bytes differ from the baked ones. */
@@ -785,6 +794,61 @@ int kat_check(void) {
         return KAT_EXIT_TIER_MISSING;
     }
     return 0;
+#elif defined(KAT_REPORT_DIFF) && KAT_REPORT_DIFF && !KAT_FREESTANDING
+    /* Userspace only: print the worst **relative** deviation from the golden instead of a byte
+     * verdict. S5.5 needs this because the SoC face's F1 (a vendor library) is not bit-identical
+     * to the in-tree reference -- a vectorised reduction keeps its own accumulators -- and exit 11
+     * ("they differ") says nothing about by how much. The tolerance is a compile-time number, so
+     * it appears in the build command that produced the verdict.
+     *
+     * The comparison assumes fp32 outputs, which is what the chains that use this switch carry.
+     * The floor of 1e-6 on the denominator keeps a near-zero golden from turning a tiny absolute
+     * difference into an enormous relative one.
+     *
+     * 仅用户态：打印与 golden 的**最大相对偏差**，而不是字节判定。S5.5 需要它，因为 SoC 面的 F1
+     * （厂商库）与仓内参考不是逐位相同——向量化的归约自带累加器——而 exit 11（"不一致"）并不
+     * 说明差多少。容差是编译期常量，所以它出现在产生该判定的构建命令里。
+     *
+     * 比较假定输出是 fp32，用这个开关的链都是。分母的 1e-6 地板防止"接近零的 golden"把一个很小的
+     * 绝对差变成巨大的相对值。 */
+    kat_expect(&r, expect);
+    {
+        const float *got = (const float *)(const void *)expect;
+        const float *want = (const float *)(const void *)kat_expect_bytes;
+        const size_t count = (size_t)KAT_EXPECT_LEN / sizeof(float);
+        double worst = 0.0;
+        size_t worst_at = 0u;
+        size_t i;
+        for (i = 0u; i < count; ++i) {
+            const double reference = (double)want[i];
+            const double produced = (double)got[i];
+            const double scale = fabs(reference) > 1e-6 ? fabs(reference) : 1e-6;
+            const double relative = fabs(produced - reference) / scale;
+            if (relative > worst) {
+                worst = relative;
+                worst_at = i;
+            }
+        }
+        /* The runner prints a guest's stdout only when the run fails, so a passing run's
+         * number would be invisible -- measured: both faces exited 0 and the harness saw
+         * `worst=None`. Write it to a file the driver reads, and keep the printf for a
+         * hand-run of the image.
+         *
+         * 运行器只在失败时转发 guest 的 stdout，于是**通过**的那次运行里的数字看不见——实测：
+         * 两个面都 exit 0，量具读到 `worst=None`。所以写进一个文件供驱动读取，同时保留 printf
+         * 以便手工跑镜像。 */
+        FILE *report = fopen("kat_report.txt", "w");
+        if (report != NULL) {
+            (void)fprintf(report, "count=%u worst=%.6e at=%u tol=%.6e\n",
+                          (unsigned)count, worst, (unsigned)worst_at,
+                          (double)(KAT_REPORT_TOL));
+            (void)fclose(report);
+        }
+        (void)printf("[kat] KAT_REPORT_DIFF count=%u worst=%.6e at=%u tol=%.6e\n",
+                     (unsigned)count, worst, (unsigned)worst_at,
+                     (double)(KAT_REPORT_TOL));
+        return worst <= (double)(KAT_REPORT_TOL) ? 0 : KAT_EXIT_EXPECT;
+    }
 #elif defined(KAT_NO_VERIFY)
     /* A measurement image: its verdict is the number the bracket left in RAM, and the
      * comparison is deliberately not run.

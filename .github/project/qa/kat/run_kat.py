@@ -453,6 +453,11 @@ def load_board(name):
 def sources(chain, tier=None, extra_sources=()):
     """Every translation unit one chain image needs, in link order.
 
+    `extra_libs` is the same idea for a **static archive**: an F1 face links the vendor library,
+    and a static archive has to come after the objects that reference it.
+    `extra_libs` 是同一件事的**静态库**版本：F1 面要链接厂商库，而静态库必须排在引用它的
+    目标文件之后。
+
     `extra_sources` is how a *face* build adds a library the tree does not carry: S5.1
     compiles the same chain twice, once without a vendor library and once with its
     translation units appended. Keeping the list a parameter instead of a module global means
@@ -1499,7 +1504,7 @@ def tier_pin_flags(tier):
 
 
 def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None, tier_pin=None,
-                 extra_sources=()):
+                 extra_sources=(), extra_libs=()):
     board = load_board(board_name)
     vid = variant["id"] if variant else "base"
     tag = f"{chain}_{board_name.replace('-', '_')}_{vid}" if variant else f"{chain}_{board_name.replace('-', '_')}"
@@ -1539,7 +1544,7 @@ def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None, ti
         objects = objects_for(chain, cc, cxx_for(cc), out_dir, vflags, opt, tier=tier,
                               extra_sources=extra_sources)
         link = cxx_for(cc) if chain in CHAINS_NEEDING_CPP else cc
-        run([link, "-static", opt, *vflags, *TRIM_LINK, *objects, "-lm", "-o", elf])
+        run([link, "-static", opt, *vflags, *TRIM_LINK, *objects, *extra_libs, "-lm", "-o", elf])
         check_artifact(cc, elf, variant.get("asserts") if variant else None, objects)
         return elf
     if board_arch(board) == "arm":
@@ -1551,7 +1556,7 @@ def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None, ti
                               extra_sources=extra_sources)
         link = cxx_for(gcc_arm) if chain in CHAINS_NEEDING_CPP else gcc_arm
         run([link, *target_flags, opt, "-nostartfiles", "--specs=nosys.specs",
-             *TRIM_LINK, "-T", ld, *objects, "-lm", "-o", elf])
+             *TRIM_LINK, "-T", ld, *objects, *extra_libs, "-lm", "-o", elf])
         image = BUILD / f"{tag}.bin"
         run([gcc_arm.parent / "arm-none-eabi-objcopy", "-O", "binary", elf, image])
         check_artifact(cc, elf, variant.get("asserts") if variant else None, objects)
@@ -1574,7 +1579,7 @@ def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None, ti
                           extra_sources=extra_sources)
     link = cxx_for(gcc_rv) if chain in CHAINS_NEEDING_CPP else gcc_rv
     run([link, *rv_flags, opt, "-nostartfiles", "-T", HERE / "kat_rv.ld",
-         *TRIM_LINK, "-Wl,-e,_start", *objects, "-lm", "-o", elf])
+         *TRIM_LINK, "-Wl,-e,_start", *objects, *extra_libs, "-lm", "-o", elf])
     check_artifact(cc, elf, variant.get("asserts") if variant else None, objects)
     return elf
 

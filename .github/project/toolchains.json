@@ -292,6 +292,15 @@
       ],
       "runs_from": "the host that has a Renode portable install (~/.cache/renode) and a CMSIS-NN checkout under workspace/referential_repos",
       "why_not_in_ci": "needs Renode (not installed on the gates job) and the CMSIS-NN sources, which live in the gitignored workspace/ tree; the numbers it produces are engineering evidence, not claims, and never enter claim-basis.json"
+    },
+    {
+      "id": "soc-face-qemu",
+      "command": "python3 .github/project/qa/soc-accel/measure_qemu_face.py --case k2 --board rv64-linux",
+      "profiles": [
+        "rv64-linux"
+      ],
+      "runs_from": "the host that has qemu-riscv64 and the riscv64 builds of xnnpack/pthreadpool/cpuinfo in the Conan cache",
+      "why_not_in_ci": "needs a cross-built vendor stack that the gates job does not have; it produces correctness evidence (ADR-S7), never a claim, and qemu-user time is not admissible"
     }
   ],
   "debt": [
