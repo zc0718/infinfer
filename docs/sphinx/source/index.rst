@@ -54,6 +54,7 @@ For detailed settings in project-level meta, conan recipe, or cmake file, see:
    Conanfile <components/conan>
    Metadata <components/meta>
    Capability surface <capability>
+   Evidence: the numbers are recomputed <evidence>
    Gallery of claims <gallery>
    On-device adaptation <guides/on-device-adaptation>
    On-board acceptance <guides/on-board-acceptance>

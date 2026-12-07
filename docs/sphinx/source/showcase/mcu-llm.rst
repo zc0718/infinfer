@@ -90,12 +90,12 @@ What it is not
   arithmetic-bound, and the performance numbers in :doc:`../performance` are what this library has
   actually measured, on the operators it has.
 - **Not int8 arithmetic.** What is int8 here is the **storage**: every dot product is fp32, because
-the dequantised weight is what the projection reads. An 8-bit multiply-accumulate is a different
-piece of work, and no number on this page would survive moving to it unchanged.
+  the dequantised weight is what the projection reads. An 8-bit multiply-accumulate is a different
+  piece of work, and no number on this page would survive moving to it unchanged.
 - **Not a trained model at a size anyone would deploy.** What runs on the emulated parts is a
-**whole decoder** -- one layer, sixteen hidden units -- out of one blob, and the same model with
-int8 weights. The host runs a full two-layer trained model, but 63.9 million parameters of int8
-weights still come to 78.9 MB, which is not a part this library is meant for. The size that fits is
-the small one, and what that size can say has not been measured here.
+  **whole decoder** -- one layer, sixteen hidden units -- out of one blob, and the same model with
+  int8 weights. The host runs a full two-layer trained model, but 63.9 million parameters of int8
+  weights still come to 78.9 MB, which is not a part this library is meant for. The size that fits is
+  the small one, and what that size can say has not been measured here.
 - **Not a substitute for the real capability boundary.** :doc:`../capability` remains the list of
   what is served; this page is a destination, not a status.
