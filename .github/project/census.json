@@ -66,6 +66,10 @@
     "composed/pad/fp32/none": [
       "GraphPad/MatchesAnIndependentReference"
     ],
+    "composed/pad/int8/tensor": [
+      "GraphPad/Int8FillIsTheQuantisedValueNotTheZeroPointOrZero",
+      "GraphPad/Int8ZeroFillIsTheZeroPointAndBytesAreCopiedVerbatim"
+    ],
     "composed/resize/fp32/none": [
       "GraphResizeF32/UpscaleByTwoRepeatsEachSourcePixel"
     ],

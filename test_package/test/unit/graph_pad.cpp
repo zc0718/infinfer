@@ -16,10 +16,13 @@
  *            either the input element at `coord - before` or the fill value -- and not by
  *            running the operator twice. A pad that only ever pads the **end** of an axis is a
  *            pad that never takes the "the whole row is fill" branch, so the cases below pad the
- *            near side too, and one of them pads an axis on both sides at once.
+ *            near side too, and one of them pads an axis on both sides at once. The last two
+ *            cases are the one-byte side, where `params.value` is a real value that has to come
+ *            back as a quantised byte rather than as the zero point or as zero.
  * @note [zh] 参考实现是按定义在这里另写的——每个输出坐标要么取 `coord - before` 处的输入元素、
  *            要么取填充值——而不是把算子跑两遍。只在轴的**末尾**填充的 pad 永远走不到"整行都是
- *            填充"那条分支，所以下面的用例近端也填，其中一条一条轴两端同时填。
+ *            填充"那条分支，所以下面的用例近端也填，其中一条一条轴两端同时填。最后两条是单字节
+ *            那一侧：`params.value` 是真实值，必须量化成字节返回，而不是回零点、也不是回 0。
  * @since 0.1.0
  */
 
@@ -165,4 +168,104 @@ TEST(GraphPad, RefusesAnOutputShapeThatIsNotThePaddedOne) {
     ASSERT_EQ(INFR_OK, infr_tensor_init(&out_t, got, INFR_DTYPE_F32, &wrong_shape));
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_pad_f32(&in_t, &params, &out_t))
         << "an output that is not the padded shape must be refused, not overwritten";
+}
+
+namespace {
+
+/* The one-byte side. `params.value` is a **real** value, so the byte that fills the border is
+ * `zero_point + value / scale` -- quantised, not copied, and not simply zero. Two things can go
+ * wrong here and both look plausible in a diff: filling with the zero point (which is the real
+ * value 0, so it is right only when `value == 0`), and filling with 0 (which is a different real
+ * value on every tensor whose zero point is not 0). The cases below separate all three numbers
+ * -- fill byte, zero point, and raw zero -- by choosing a scale that does not hide them.
+ *
+ * 单字节那一侧。`params.value` 是**真实值**，于是填充边界的字节是 `zero_point + value / scale`
+ * ——量化出来的，不是抄来的，也不是想当然的 0。这里有两种都"看起来像对的"写错法：用零点填
+ * （零点对应真实值 0，只有 `value == 0` 时才对），以及用 0 填（在零点非 0 的张量上是另一个
+ * 真实值）。下面的用例把三个数——填充字节、零点、裸 0——用一组不会互相伪装的比例分开。
+ */
+struct Int8PadCase {
+    const std::int8_t* in_data;
+    std::uint32_t in_count;
+    float value;
+    float scale;
+    std::int32_t zero_point;
+};
+
+void expect_pad_i8_square(const Int8PadCase& item, const std::int8_t* want, std::uint32_t want_count,
+                          const char* label) {
+    /* A 2x2 source padded by one on every side: the output is 4x4 and every border position is
+     * fill, which is the case where "fill" and "copy" are unambiguous and can be written out by
+     * hand rather than recomputed here.
+     *
+     * 2×2 的源四周各填一圈：输出 4×4，边界每一个位置都是填充——这是"填"和"抄"最不含糊的一档，
+     * 期望值可以手写出来，而不是在这里再算一遍。 */
+    const std::uint32_t dims[2] = {2U, 2U};
+    infr_shape in_shape{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&in_shape, 2U, dims)) << label;
+
+    infr_quant quant{};
+    quant.kind = INFR_QUANT_PER_TENSOR;
+    quant.scale = item.scale;
+    quant.zero_point = item.zero_point;
+
+    infr_tensor in_t{};
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&in_t, const_cast<std::int8_t*>(item.in_data), INFR_DTYPE_I8, &in_shape))
+        << label;
+    in_t.quant = quant;
+
+    infr_pad_params params{};
+    params.rank = 2U;
+    params.before[0] = 1U;
+    params.before[1] = 1U;
+    params.after[0] = 1U;
+    params.after[1] = 1U;
+    params.value = item.value;
+
+    infr_shape out_shape{};
+    ASSERT_EQ(INFR_OK, infr_pad_output_shape(&in_t, &params, &out_shape)) << label;
+    ASSERT_EQ(4U, out_shape.dims[0]) << label;
+    ASSERT_EQ(4U, out_shape.dims[1]) << label;
+
+    std::int8_t got[16] = {};
+    infr_tensor out_t{};
+    ASSERT_EQ(INFR_OK, infr_tensor_init(&out_t, got, INFR_DTYPE_I8, &out_shape)) << label;
+    out_t.quant = quant;
+    ASSERT_EQ(INFR_OK, infr_pad_i8(&in_t, &params, &out_t)) << label;
+    infr_test::expect_i8_buffers_equal(want, got, want_count, label);
+}
+
+} // namespace
+
+TEST(GraphPad, Int8FillIsTheQuantisedValueNotTheZeroPointOrZero) {
+    /* scale 0.5, zero point -7, value 1.0: one unit of real value is two bytes, so the border
+     * byte is -7 + 2 = -5. The three candidate answers are -5 (correct), -7 (the zero point,
+     * i.e. treating the fill as real 0) and 0 (treating the fill as a raw byte) -- all three
+     * differ, so this assertion cannot be satisfied by accident.
+     *
+     * scale 0.5、零点 -7、value 1.0：一个真实单位是两格，于是边界字节是 -7 + 2 = -5。三个候选
+     * 答案分别是 -5（对）、-7（把填充当成真实 0）、0（把填充当成裸字节）——两两不同，所以这条
+     * 断言不可能碰巧成立。 */
+    const std::int8_t data[4] = {10, -20, 30, -40};
+    /* Written out by hand from the definition: the border is fill, the four source bytes land
+     * at [1][1], [1][2], [2][1], [2][2].
+     *
+     * 按定义手写：边界全是填充，四个源字节落在 [1][1]、[1][2]、[2][1]、[2][2]。 */
+    const std::int8_t want[16] = {-5, -5, -5, -5, -5, 10, -20, -5, -5, 30, -40, -5, -5, -5, -5, -5};
+    expect_pad_i8_square(Int8PadCase{data, 4U, 1.0F, 0.5F, -7}, want, 16U, "int8 pad, value 1.0 at scale 0.5");
+}
+
+TEST(GraphPad, Int8ZeroFillIsTheZeroPointAndBytesAreCopiedVerbatim) {
+    /* The same geometry with value 0.0: now the correct border byte *is* the zero point (-7),
+     * which is what makes the previous case meaningful -- together they pin the whole rule
+     * rather than one point of it. The source bytes must come through unchanged: a pad that
+     * re-quantised its interior would be a rescale wearing a copy's name.
+     *
+     * 同一形状、value 0.0：这时正确的边界字节**就是**零点（-7），这也正是上一条有意义的原因
+     * ——两条合起来钉住整条规则，而不是一个点。源字节必须原样通过：一个把内部重新量化的 pad
+     * 是披着拷贝外衣的重标定。 */
+    const std::int8_t data[4] = {10, -20, 30, -40};
+    const std::int8_t want[16] = {-7, -7, -7, -7, -7, 10, -20, -7, -7, 30, -40, -7, -7, -7, -7, -7};
+    expect_pad_i8_square(Int8PadCase{data, 4U, 0.0F, 0.5F, -7}, want, 16U,
+                         "int8 pad, value 0.0 at scale 0.5");
 }
