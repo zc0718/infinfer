@@ -1527,9 +1527,18 @@ def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None, ti
         # 目标端 glibc，而这一步没铺）。进程退出码就是判定，与宿主一致。
         elf = BUILD / f"{tag}.elf"
         emit_fixture_headers(chain)
-        objects = objects_for(chain, gcc_arm, cxx_for(gcc_arm), out_dir, vflags, opt, tier=tier,
+        # `cc` (already resolved as "gcc_arm if present else gcc_rv" at the top of this function)
+        # rather than `gcc_arm`: a userspace board may be RISC-V, and it then has no ARM compiler
+        # at all. Measured 2026-12-07: naming `gcc_arm` here handed `None` to the compiler and the
+        # error was `FileNotFoundError: 'None'`, which reads like a missing toolchain.
+        #
+        # 用 `cc`（本函数开头已解析成"有 gcc_arm 就用它、否则 gcc_rv"），而不是 `gcc_arm`：
+        # userspace 板型也可能是 RISC-V，那时它根本没有 ARM 编译器。2026-12-07 实测：这里写
+        # `gcc_arm` 会把 `None` 交给编译器，报错是 `FileNotFoundError: 'None'`，读起来像
+        # 工具链没装。
+        objects = objects_for(chain, cc, cxx_for(cc), out_dir, vflags, opt, tier=tier,
                               extra_sources=extra_sources)
-        link = cxx_for(gcc_arm) if chain in CHAINS_NEEDING_CPP else gcc_arm
+        link = cxx_for(cc) if chain in CHAINS_NEEDING_CPP else cc
         run([link, "-static", opt, *vflags, *TRIM_LINK, *objects, "-lm", "-o", elf])
         check_artifact(cc, elf, variant.get("asserts") if variant else None, objects)
         return elf
@@ -1632,10 +1641,35 @@ def run_chain(chain, boards, cc, use_variants=True, tier_pin=None):
         toolchain = board["toolchain"]
         probe = toolchain["version_probe"]
         if board.get("mode") == "userspace":
-            gcc_arm, gcc_rv = tool_for("ARM_LINUX_BIN", "arm-t*",
-                                       f"{toolchain['triplet']}-gcc", probe), None
-        elif toolchain["triplet"] == "riscv-none-elf":
-            gcc_arm, gcc_rv = None, tool_for("RV_ELF_BIN", "rv-*", "riscv-none-elf-gcc", probe)
+            # Userspace is not an ARM-only shape: `rv64-linux` is a statically linked RV64
+            # Linux ELF under qemu-user, and its compiler comes from the same house recipe's
+            # Linux package. Before this, every userspace board was resolved with the ARM
+            # glob and the ARM env var, so a RISC-V userspace board failed with "no
+            # riscv64-buildroot-linux-gnu-gcc in the Conan cache" while the binary was there.
+            #
+            # userspace 不是 ARM 专有形态：`rv64-linux` 是 qemu-user 下的静态 RV64 Linux ELF，
+            # 编译器来自同一份 house 配方的 Linux 包。此前每个 userspace 板型都用 ARM 的 glob
+            # 与 ARM 的环境变量解析，于是 RISC-V userspace 板型报“缓存里没有那个 gcc”——
+            # 而二进制就在缓存里。
+            if str(toolchain["triplet"]).startswith("riscv"):
+                gcc_arm, gcc_rv = None, tool_for("RV_ELF_BIN", "rv-*",
+                                                 f"{toolchain['triplet']}-gcc", probe)
+            else:
+                gcc_arm, gcc_rv = tool_for("ARM_LINUX_BIN", "arm-t*",
+                                           f"{toolchain['triplet']}-gcc", probe), None
+        elif str(toolchain["triplet"]).startswith("riscv"):
+            # Any RISC-V triplet, not just the baremetal one: the same house recipe ships a
+            # Linux package (`riscv64-buildroot-linux-gnu`), and a board profile names the
+            # triplet it wants. Hard-coding `riscv-none-elf` here meant every Linux RISC-V
+            # cell fell into the ARM branch and got the ARM compiler -- a wrong-compiler
+            # failure that reads like a broken board (fixed 2026-12-07, S5.5).
+            #
+            # 任何 RISC-V triplet，不只是裸机那个：同一份 house 配方还产一个 Linux 包
+            # （`riscv64-buildroot-linux-gnu`），由板型点名要哪个。这里写死 `riscv-none-elf`
+            # 会让每个 Linux RISC-V 板型落进 ARM 分支、拿到 ARM 编译器——那种错看起来
+            # 像板子坏了（2026-12-07 修，S5.5）。
+            gcc_arm, gcc_rv = None, tool_for("RV_ELF_BIN", "rv-*",
+                                             f'{toolchain["triplet"]}-gcc', probe)
         else:
             gcc_arm, gcc_rv = tool_for("ARM_EABI_BIN", "arm-*", "arm-none-eabi-gcc", probe), None
         for variant in (variants_of(board) if use_variants else [None]):
@@ -1691,10 +1725,35 @@ def run_k3(boards, cc, use_variants=True):
         toolchain = board["toolchain"]
         probe = toolchain["version_probe"]
         if board.get("mode") == "userspace":
-            gcc_arm, gcc_rv = tool_for("ARM_LINUX_BIN", "arm-t*",
-                                       f"{toolchain['triplet']}-gcc", probe), None
-        elif toolchain["triplet"] == "riscv-none-elf":
-            gcc_arm, gcc_rv = None, tool_for("RV_ELF_BIN", "rv-*", "riscv-none-elf-gcc", probe)
+            # Userspace is not an ARM-only shape: `rv64-linux` is a statically linked RV64
+            # Linux ELF under qemu-user, and its compiler comes from the same house recipe's
+            # Linux package. Before this, every userspace board was resolved with the ARM
+            # glob and the ARM env var, so a RISC-V userspace board failed with "no
+            # riscv64-buildroot-linux-gnu-gcc in the Conan cache" while the binary was there.
+            #
+            # userspace 不是 ARM 专有形态：`rv64-linux` 是 qemu-user 下的静态 RV64 Linux ELF，
+            # 编译器来自同一份 house 配方的 Linux 包。此前每个 userspace 板型都用 ARM 的 glob
+            # 与 ARM 的环境变量解析，于是 RISC-V userspace 板型报“缓存里没有那个 gcc”——
+            # 而二进制就在缓存里。
+            if str(toolchain["triplet"]).startswith("riscv"):
+                gcc_arm, gcc_rv = None, tool_for("RV_ELF_BIN", "rv-*",
+                                                 f"{toolchain['triplet']}-gcc", probe)
+            else:
+                gcc_arm, gcc_rv = tool_for("ARM_LINUX_BIN", "arm-t*",
+                                           f"{toolchain['triplet']}-gcc", probe), None
+        elif str(toolchain["triplet"]).startswith("riscv"):
+            # Any RISC-V triplet, not just the baremetal one: the same house recipe ships a
+            # Linux package (`riscv64-buildroot-linux-gnu`), and a board profile names the
+            # triplet it wants. Hard-coding `riscv-none-elf` here meant every Linux RISC-V
+            # cell fell into the ARM branch and got the ARM compiler -- a wrong-compiler
+            # failure that reads like a broken board (fixed 2026-12-07, S5.5).
+            #
+            # 任何 RISC-V triplet，不只是裸机那个：同一份 house 配方还产一个 Linux 包
+            # （`riscv64-buildroot-linux-gnu`），由板型点名要哪个。这里写死 `riscv-none-elf`
+            # 会让每个 Linux RISC-V 板型落进 ARM 分支、拿到 ARM 编译器——那种错看起来
+            # 像板子坏了（2026-12-07 修，S5.5）。
+            gcc_arm, gcc_rv = None, tool_for("RV_ELF_BIN", "rv-*",
+                                             f'{toolchain["triplet"]}-gcc', probe)
         else:
             gcc_arm, gcc_rv = tool_for("ARM_EABI_BIN", "arm-*", "arm-none-eabi-gcc", probe), None
         # `claims` is the whole rule: a build either claims the tier or it does not. The skip is

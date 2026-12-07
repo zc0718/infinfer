@@ -1,0 +1,40 @@
+{
+  "id": "qemu-riscv64-linux",
+  "mode": "userspace",
+  "qemu": "qemu-riscv64",
+  "arch": "riscv",
+  "march": "rv64gc",
+  "mabi": "lp64d",
+  "timeout_s": 60,
+  "toolchain": {
+    "triplet": "riscv64-buildroot-linux-gnu",
+    "package": "rv-toolchain/14.3.rel1",
+    "version_probe": "14.3"
+  },
+  "hardware_ref": [
+    "rv64-linux-userspace"
+  ],
+  "tier": {
+    "name": "rvv",
+    "claims": [
+      "base"
+    ],
+    "skip_why": "this cell claims the base only: the vector tier is measured on renode-rv64-virt-v (RVV needs -march=rv64gcv and that profile names it), so a second vector cell here would be the same measurement with a different emulator",
+    "why": "the Linux userspace half of the RISC-V story: a statically linked rv64gc ELF under qemu-user, which is the only RISC-V target where a full (pthread-backed) XNNPACK can run -- the baremetal profiles have no threads and no cpuinfo"
+  },
+  "notes": "User-mode emulation (qemu-riscv64) of a statically linked RV64 Linux ELF, built by the house rv-toolchain's Linux package (`riscv64-buildroot-linux-gnu`, GCC 14.3.0). Measured before the profile was written (2026-12-07, G-437): `conan list rv-toolchain/14.3.rel1:*` shows two packages under one recipe, os=baremetal (xpack, reports 14.2.0) and os=Linux (Buildroot, reports 14.3.0) -- so the version probe is per triplet, not per package. A static binary linking the cached riscv64 XNNPACK + pthreadpool + cpuinfo initialises under qemu-riscv64 and exits 0. This is the S5.5 SoC face: correctness here, relative ratios on Renode. qemu-user timing is never admissible (ADR-S7).",
+  "variants": [
+    {
+      "id": "os",
+      "opt": "-Os",
+      "why": "size-optimised code takes different inlining/unrolling decisions"
+    },
+    {
+      "id": "no-autovec",
+      "flags": [
+        "-fno-tree-vectorize"
+      ],
+      "why": "the scalar path must stay correct when the vectoriser is off"
+    }
+  ]
+}

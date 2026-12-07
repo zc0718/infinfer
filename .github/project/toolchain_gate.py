@@ -396,8 +396,19 @@ def rule_versions(root, manifest):
     problems = []
     house = manifest.get("house") or {}
     for package, entry in house.items():
-        probe = str(entry.get("version_probe") or "").strip()
-        if not probe:
+        probe = entry.get("version_probe")
+        # A string covers every target of the package; an object gives one probe per triplet,
+        # which one recipe shipping two compilers needs (`rv-toolchain/14.3.rel1` ships an xpack
+        # that reports 14.2.0 and a Buildroot one that reports 14.3.0).
+        # 字符串表示该包的所有目标共用；对象表示按 triplet 各一个探针——一份配方发两个编译器时
+        # 就需要它（`rv-toolchain/14.3.rel1` 的 xpack 报 14.2.0，Buildroot 报 14.3.0）。
+        if isinstance(probe, dict):
+            missing = [target for target in entry.get("targets", [])
+                       if not str(probe.get(target) or "").strip()]
+            if missing:
+                problems.append(f"T10 house[{package}]: version_probe has no entry for "
+                                f"{', '.join(missing)}")
+        elif not str(probe or "").strip():
             problems.append(f"T10 house[{package}]: no version_probe -- a package whose version "
                             f"lives only in its label is how a 14.3.rel1 label reported 14.2.0 "
                             f"with nothing red")
@@ -412,7 +423,8 @@ def rule_versions(root, manifest):
             package = toolchain.get("package")
             if package not in house:
                 continue  # T4 reports it
-            want = house[package].get("version_probe")
+            declared = house[package].get("version_probe")
+            want = declared.get(toolchain.get("triplet")) if isinstance(declared, dict) else declared
             got = toolchain.get("version_probe")
             if got != want:
                 problems.append(

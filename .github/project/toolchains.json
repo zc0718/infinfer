@@ -28,10 +28,14 @@
     },
     "rv-toolchain/14.3.rel1": {
       "targets": [
-        "riscv-none-elf"
+        "riscv-none-elf",
+        "riscv64-buildroot-linux-gnu"
       ],
-      "version_probe": "14.2",
-      "resolved_by": "same probe mechanism; xpack reports GCC 14.2.0 -- the label says 14.3.rel1 and the compiler says 14.2.0, and PLAN 3.3 says to trust the measurement, so the probe is 14.2",
+      "version_probe": {
+        "riscv-none-elf": "14.2",
+        "riscv64-buildroot-linux-gnu": "14.3"
+      },
+      "resolved_by": "same probe mechanism, per triplet: `conan list rv-toolchain/14.3.rel1:*` shows two packages under one recipe -- os=baremetal ships the xpack compiler that reports 14.2.0, os=Linux ships the Buildroot one that reports 14.3.0 (measured 2026-12-07, G-437)",
       "why": "PLAN 3.3 pins the RV mainline to 14.3.rel1 (ratified RVV 1.0 headers need GCC >= 13); 12.3.rel1 is a compat spot-check only and 11.3 is not used, so neither may appear as a house package -- T10 refuses a house name with any other version"
     }
   },
@@ -332,7 +336,8 @@
       "kind": "toolchain",
       "obtain": "house conan package (riscv64 toolchain) or ~/Projects/HeT-FTI/rv-toolchain",
       "provides": [
-        "riscv-none-elf-gcc"
+        "riscv-none-elf-gcc",
+        "riscv64-buildroot-linux-gnu-gcc"
       ],
       "env": "INFR_ISA_RISCV64_UNKNOWN_ELF_GCC_CC",
       "used_by": [
