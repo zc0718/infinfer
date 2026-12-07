@@ -133,6 +133,44 @@ static void semihost_exit(unsigned code) {
     }
 }
 
+#if defined(MEASURE_TIME) && MEASURE_TIME
+/* R4 needs `B = T(F1 through the bridge) / T(R direct)`, and both paths are already in this
+ * image -- so the missing piece was never the harness, it was a clock. This is the same
+ * SysTick bracket the face-level A/B uses (`kat_driver.c`, `-DKAT_TIME`): DWT is not modelled
+ * on the Renode M4 (measured 2026-12-04), SysTick is, and it moves with the work.
+ *
+ * Two words per path, plus a wrap count, because a run of `MEASURE_REPS` convolutions is
+ * longer than the 24-bit period. The whole array is `volatile` and externally linked so the
+ * driver can read it out of RAM by address.
+ *
+ * R4 要的 `B = T(经桥的 F1) / T(直调的 R)`，而两条路径本来就在这张镜像里——缺的从来不是
+ * 量具，而是**一只钟**。这里用的是 face-level A/B 同一只 SysTick 表（`kat_driver.c` 的
+ * `-DKAT_TIME`）：DWT 在本仓的 Renode M4 上没实现（2026-12-04 实测），SysTick 会动，
+ * 而且随工作量动。
+ *
+ * 每条路径两个词加一个圈数，因为 `MEASURE_REPS` 次卷积比 24 位周期长。整个数组
+ * `volatile` 且外部链接，好让驱动按地址从 RAM 里读出来。 */
+volatile unsigned kat_time_words[8]; /* [0..2] bridge, [3..5] direct, [6] reps, [7] marker */
+
+#define KAT_SYST_CSR (*(volatile unsigned *)0xE000E010u)
+#define KAT_SYST_RVR (*(volatile unsigned *)0xE000E014u)
+#define KAT_SYST_CVR (*(volatile unsigned *)0xE000E018u)
+#define KAT_ICSR (*(volatile unsigned *)0xE000ED04u)
+
+static void time_open(unsigned slot) {
+    kat_time_words[slot + 2] = 0u;
+    KAT_SYST_RVR = 0x00FFFFFFu;
+    KAT_SYST_CVR = 0u;
+    KAT_SYST_CSR = 7u; /* ENABLE | TICKINT | CLKSOURCE = cpu */
+    kat_time_words[slot] = KAT_SYST_CVR & 0x00FFFFFFu;
+}
+
+static void time_close(unsigned slot) {
+    kat_time_words[slot + 1] = KAT_SYST_CVR & 0x00FFFFFFu;
+    KAT_SYST_CSR = 0u;
+}
+#endif
+
 static void fill_fixture(void) {
     unsigned state = 0x5EEDu;
     for (unsigned i = 0; i < IN_COUNT; ++i) {
@@ -288,6 +326,17 @@ static int32_t run_cmsis(void) {
  * 仓库的链接脚本给出的向量表把每个架构异常都指到这个处理函数，所以镜像必须定义它。异常不是关于
  * 卷积的判定，所以给它一个自己的码，而不是折进 1..127 的区间。 */
 void kat_fault_handler(void) {
+    /* Under MEASURE_TIME a SysTick reload arrives here, exactly as it does in the KAT driver:
+     * count it and return before anything treats the interrupt frame as a fault.
+     *
+     * MEASURE_TIME 下 SysTick 重装会到达这里，与 KAT 驱动里一模一样：记一笔，并在有人把
+     * 中断帧当成故障之前返回。 */
+#if defined(MEASURE_TIME) && MEASURE_TIME
+    if ((KAT_ICSR & 0x1FFu) == 15u) {
+        ++kat_time_words[2];
+        return;
+    }
+#endif
     semihost_exit(250u);
 }
 
@@ -309,6 +358,33 @@ void reset_handler(void) {
     *(volatile unsigned *)0xE000ED08u = (unsigned)(uintptr_t)&_estack;
 
     fill_fixture();
+
+#if defined(MEASURE_TIME) && MEASURE_TIME
+    /* Both paths, the same number of times, each bracketed on its own. `run_reference` goes
+     * through `infr_conv2d_i8` (the bridge: workspace mark, scratch alloc, layout) and
+     * `run_cmsis` calls `arm_convolve_s8` directly -- which is exactly the pair R4 asks about.
+     *
+     * 两条路径、同样次数、各自计时。`run_reference` 经 `infr_conv2d_i8`（桥：工作区标记、
+     * scratch 分配、布局），`run_cmsis` 直调 `arm_convolve_s8`——正是 R4 关心的那一对。 */
+    for (unsigned i = 0; i < MEASURE_REPS; ++i) {
+        run_reference();
+    }
+    time_open(0);
+    for (unsigned i = 0; i < MEASURE_REPS; ++i) {
+        run_reference();
+    }
+    time_close(0);
+    for (unsigned i = 0; i < MEASURE_REPS; ++i) {
+        run_cmsis();
+    }
+    time_open(3);
+    for (unsigned i = 0; i < MEASURE_REPS; ++i) {
+        run_cmsis();
+    }
+    time_close(3);
+    kat_time_words[6] = MEASURE_REPS;
+    kat_time_words[7] = 0x5A5A5A5Au;
+#endif
 
     const int32_t ref_status = run_reference();
 #if defined(MEASURE_BRIDGE) && MEASURE_BRIDGE

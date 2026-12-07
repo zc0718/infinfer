@@ -62,10 +62,23 @@ REFERENCE_SOURCES = [
     ROOT / "src" / "kernel" / "dispatch.c",  # `infr_kernel_init` / `find_best`, which conv2d.cpp calls
     ROOT / "src" / "backend" / "cmsis_nn.c",      # the marker unit
     ROOT / "src" / "backend" / "cmsis_nn_ops.c",  # the int8 capabilities, a separate unit since S2.4
+    # `conv2d.cpp` calls the *float* seam unconditionally, and that seam lives in the XNNPACK
+    # unit even when the library is off (it compiles to a refusing stub). Without these two
+    # the link fails on `infr_backend_conv2d_f32` -- measured 2026-12-07, when this tool was
+    # first given a timing mode and turned out to be unbuildable since the float capability
+    # landed. The policy unit is here because the stub's `present()` path names it.
+    #
+    # `conv2d.cpp` 无条件调**浮点**接缝，而那个接缝住在 XNNPACK 单元里——即使库关着
+    # （它编成会拒绝的桩）。缺这两个，链接就断在 `infr_backend_conv2d_f32` 上——
+    # 2026-12-07 首次给本工具加计时模式时实测，才发现它从浮点能力落地起就编不起来。
+    # 策略单元也在这里，因为桩的 `present()` 路径点名了它。
+    ROOT / "src" / "backend" / "xnnpack_ops.c",
+    ROOT / "src" / "backend" / "xnnpack_policy.c",
 ]
 
 #: Board CPU flags come from the profile, like every other image in this repository.
-BOARDS = {"m4-an386": "cortex-m4", "m7-an500": "cortex-m7"}
+BOARDS = {"m4-an386": "cortex-m4", "m7-an500": "cortex-m7",
+          "renode-m4-stm32f407": "cortex-m4"}
 
 
 def _tool() -> pathlib.Path:
@@ -105,10 +118,14 @@ def main() -> int:
     ap.add_argument("--bridge", action="store_true",
                     help="compile the backend in, so the reference side is the bridge and the shim proves it engaged")
     ap.add_argument("--keep", action="store_true", help="keep the ELF and print its path")
+    ap.add_argument("--time", action="store_true",
+                    help="R4: time both paths on one board and report B = bridge / direct "
+                         "(implies --bridge; needs a renode board)")
+    ap.add_argument("--repeat", type=int, default=5, help="image runs for --time")
     args = ap.parse_args()
 
     harness_flags = [f"-DMEASURE_WRONG_ZERO_POINT={1}"] if args.selftest else []
-    if args.bridge:
+    if args.bridge or args.time:
         harness_flags.append("-DMEASURE_BRIDGE=1")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -124,13 +141,14 @@ def main() -> int:
         elf = work / f"measure_conv_{args.board}.elf"
         common = [
             "-mcpu=" + BOARDS[args.board], "-mthumb", "-O2",
+            *(["-DMEASURE_TIME=1", "-DMEASURE_REPS=8"] if args.time else []),
             "-ffp-contract=off",  # the reference pins it; an FMA would be a different function
             "-I", str(ROOT / "include"),
             "-I", str(ROOT / "src" / "kernel" / "scalar"),
             "-I", str(ROOT / "src" / "kernel" / "vendor"),
             "-I", str(CMSIS / "Include"),
         ]
-        if args.bridge:
+        if args.bridge or args.time:
             # The option a real build would switch on. Without this the backend file compiles to
             # stubs and the count below would be zero by construction.
             #
@@ -167,7 +185,7 @@ def main() -> int:
             str(_tool()),
             "-mcpu=" + BOARDS[args.board], "-mthumb", "-O2",
             "-nostartfiles", "--specs=nosys.specs", "-Wl,--gc-sections",
-            *(["-Wl,--wrap=arm_convolve_s8"] if args.bridge else []),
+            *(["-Wl,--wrap=arm_convolve_s8"] if (args.bridge or args.time) else []),
             "-T", str(ld),
             *objects,
             "-lm", "-o", str(elf),
@@ -176,6 +194,9 @@ def main() -> int:
         if built.returncode != 0:
             print(built.stderr[-3000:], file=sys.stderr)
             raise SystemExit(f"measure_cmsis_conv_i8: build failed with {built.returncode}")
+
+        if args.time:
+            return measure_time(args.board, elf, args.repeat)
 
         runner = rk.runner_for(rk.load_board(args.board))
         done = subprocess.run([sys.executable, str(runner), args.board, str(elf), "measure-conv-i8"],
@@ -221,6 +242,94 @@ def main() -> int:
             keep_to.write_bytes(elf.read_bytes())
             print(f"[measure-conv-i8] kept {keep_to}")
         return code
+
+
+def measure_time(board_name, elf, repeat):
+    """R4 on one board: `B = T(bridge) / T(direct)`, both on the target's own clock.
+
+    The image carries both paths and a SysTick bracket around each (see `MEASURE_TIME` in the
+    harness). Five numbers come out of RAM per run; the ratio is the median of `repeat` runs,
+    and the spread is reported rather than hidden.
+
+    同一块板上量 R4：`B = T(桥) / T(直调)`，两条路径都用目标自己的时钟。镜像里两条都在，
+    各自被一段 SysTick 区间包住；每轮从 RAM 读出几个数，比值取 `repeat` 轮的中位数，离散度
+    如实报出。
+    """
+    # Loaded by path under its own name: `run_kat` is already in `sys.modules` as the *QEMU*
+    # runner this file imported above, and importing the renode one by the same name silently
+    # yields the wrong module (`AttributeError: module run_kat has no attribute PLATFORMS`).
+    # 按路径、用不同的名字加载：`run_kat` 已经以**QEMU** 运行器的身份进了 `sys.modules`，
+    # 同名再导入会静默拿到错的那个模块（实测 `no attribute PLATFORMS`）。
+    import importlib.util  # noqa: PLC0415
+    _spec = importlib.util.spec_from_file_location(
+        "renode_run_kat", ROOT / ".github/project/qa/renode/run_kat.py")
+    rr = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(rr)
+
+    board = rr.load_board(board_name)
+    if board.get("backend") != "renode":
+        raise SystemExit("measure_cmsis_conv_i8: --time needs a renode board (its monitor reads RAM)")
+    nm = _tool().with_name("arm-none-eabi-nm")
+    listing = subprocess.run([str(nm), str(elf)], capture_output=True, text=True, check=True).stdout
+    address = None
+    for line in listing.splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[2] == "kat_time_words":
+            address = int(parts[0], 16)
+    if address is None:
+        raise SystemExit("measure_cmsis_conv_i8: the image has no kat_time_words (built without --time?)")
+
+    platform = rr.PLATFORMS / f"{board['platform']}.repl"
+    launcher = rr.find_renode()
+    ratios, raw = [], []
+    for run in range(repeat):
+        port = rr.free_port()
+        log = pathlib.Path(f"/tmp/measure_bridge_{run}.log")
+        with open(log, "w+") as handle:
+            process = subprocess.Popen([launcher, "--disable-xwt", "--plain", "-P", str(port)],
+                                       stdout=handle, stderr=subprocess.STDOUT, text=True)
+            try:
+                monitor = rr.Monitor(port, "bridge")
+                monitor.cmd('mach create "bridge"')
+                out = monitor.cmd(f"machine LoadPlatformDescription @{platform}")
+                if "There was an error" in out:
+                    raise SystemExit(f"measure_cmsis_conv_i8: platform rejected: {out.strip()}")
+                out = monitor.cmd(f"sysbus LoadELF @{elf}")
+                if "There was an error" in out:
+                    raise SystemExit(f"measure_cmsis_conv_i8: image rejected: {out.strip()}")
+                monitor.cmd('emulation RunFor "00:00:30"', timeout=board.get("timeout_s", 180))
+                words = []
+                for index in range(8):
+                    out = monitor.cmd(f"sysbus ReadDoubleWord 0x{address + 4 * index:08x}")
+                    values = re.findall(r"0x([0-9a-fA-F]{8})", out)
+                    if not values:
+                        raise SystemExit(f"measure_cmsis_conv_i8: nothing read at +{index}")
+                    words.append(int(values[-1], 16))
+                monitor.close()
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+        if words[7] != 0x5A5A5A5A:
+            raise SystemExit("measure_cmsis_conv_i8: the image did not reach the timing tail")
+        reps = words[6] or 1
+        bridge = words[2] * 0x1000000 + ((words[0] - words[1]) & 0x00FFFFFF)
+        direct = words[5] * 0x1000000 + ((words[3] - words[4]) & 0x00FFFFFF)
+        if direct == 0:
+            raise SystemExit("measure_cmsis_conv_i8: the direct path measured zero ticks")
+        ratios.append((bridge / reps) / (direct / reps))
+        raw.append((bridge // reps, direct // reps))
+        print(f"[measure-conv-i8:time] run {run}: bridge {bridge // reps} tick/conv, "
+              f"direct {direct // reps} tick/conv -> x{ratios[-1]:.3f}", flush=True)
+    ratios.sort()
+    median = ratios[len(ratios) // 2] if len(ratios) % 2 else sum(ratios[len(ratios) // 2 - 1:len(ratios) // 2 + 1]) / 2
+    spread = (ratios[-1] - ratios[0]) / median if median else 0.0
+    print(f"[measure-conv-i8:time] B = {median:.3f} (median of {repeat}, spread {spread:.1%}); "
+          f"budget 1.10 -> {'inside' if median <= 1.10 else 'OVER'}")
+    return 0 if median <= 1.10 else 1
 
 
 if __name__ == "__main__":
