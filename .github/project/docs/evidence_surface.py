@@ -81,6 +81,39 @@ def numbers():
     }
 
 
+BLOBFMT = ROOT / ".github" / "project" / "qa" / "prep" / "blobfmt.py"
+BLOB_ROOT = ROOT / "test_package" / "resources" / "kat"
+
+
+def showcase():
+    """Every committed blob fixture, classified by what a graph can do with it.
+
+    The source is the artifacts themselves, decoded with the writer's own node reader -- not a
+    hand-kept list of what each chain is supposed to contain. A model that this project ships a
+    blob for and cannot express as a graph is the sharpest possible statement of the boundary.
+    """
+    blobfmt = load_module("blobfmt", BLOBFMT)
+    inverse = {code: name for name, code in blobfmt.OP.items()}
+    kernels, composed, everything = load_matrix_sections_safe()
+    rows, graph_ready, differentiable, usable = [], 0, 0, 0
+    for blob in sorted(BLOB_ROOT.rglob("model.blob")):
+        ops = {inverse.get(op, f"<{op}>") for op, _act, _ins, _outs, _p in blobfmt.nodes(blob.read_bytes())}
+        unknown = {op for op in ops if op not in everything}
+        dispatchable = not unknown and all(op in kernels for op in ops)
+        graded = dispatchable and all(kernels[op] == "done" for op in ops)
+        weighted = graded and bool(ops & {"fc", "conv2d", "dwconv2d"})
+        graph_ready += dispatchable
+        differentiable += graded
+        usable += weighted
+        rows.append((blob.parent.name, sorted(ops), dispatchable, graded, weighted))
+    return rows, graph_ready, differentiable, usable
+
+
+def load_matrix_sections_safe():
+    gate = load_module("grad_coverage_gate", GATE)
+    return gate.load_matrix_sections()
+
+
 def reuse():
     """The recorded expectations of the reuse account -- the numbers the gate refuses to let drift."""
     document = json.loads(REUSE.read_text(encoding="utf-8"))
@@ -168,6 +201,23 @@ def render() -> str:
     }
     for op, count in n["blockers"]:
         row(f"``{op}``", str(count), reasons.get(op, "not implemented as an operator"))
+    add("")
+    blobs, g_ready, g_diff, g_usable = showcase()
+    title("Do this project's own models fit a graph?", "-")
+    add(f"Each row is a blob this repository ships a fixture for, decoded with the writer's own node")
+    add(f"reader -- so the operator set is what the artifact contains, not what a chain is described as")
+    add(f"containing. Of **{len(blobs)}** blobs, **{g_ready}** can be built as a graph at all, and")
+    add(f"**{g_usable}** can be trained. That is the boundary the table above measures on a corpus of")
+    add(f"someone else's models, stated on our own.")
+    add("")
+    add(".. list-table::")
+    add("   :header-rows: 1")
+    add("   :widths: 22 10 10 10 48")
+    add("")
+    row("fixture", "graph", "trainable", "usable", "operators")
+    for name, ops, dispatchable, graded, weighted in blobs:
+        row(f"``{name}``", "yes" if dispatchable else "no", "yes" if graded else "no",
+            "yes" if weighted else "no", ", ".join(f"``{op}``" for op in ops))
     add("")
     title("Reuse of a new requirement", "-")
     add("A second measured claim: how much of a new requirement was already in the tree. The unit is a")

@@ -71,6 +71,190 @@ The operators that block the most models:
      - 20
      - composed: filling a border is a layer rule, not a kernel contract
 
+Do this project's own models fit a graph?
+-----------------------------------------
+
+Each row is a blob this repository ships a fixture for, decoded with the writer's own node
+reader -- so the operator set is what the artifact contains, not what a chain is described as
+containing. Of **33** blobs, **1** can be built as a graph at all, and
+**1** can be trained. That is the boundary the table above measures on a corpus of
+someone else's models, stated on our own.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 10 10 48
+
+   * - fixture
+     - graph
+     - trainable
+     - usable
+     - operators
+   * - ``hello_i8``
+     - no
+     - no
+     - no
+     - ``fc``, ``input``
+   * - ``i8_concat``
+     - no
+     - no
+     - no
+     - ``concat``, ``input``
+   * - ``i8_math``
+     - no
+     - no
+     - no
+     - ``add``, ``input``, ``softmax``, ``sub``
+   * - ``i8_struct``
+     - no
+     - no
+     - no
+     - ``concat``, ``input``, ``max_pool2d``, ``resize``, ``slice``, ``transpose``
+   * - ``i8_wide``
+     - no
+     - no
+     - no
+     - ``fc``, ``input``
+   * - ``k1_mlp3``
+     - yes
+     - yes
+     - yes
+     - ``fc``
+   * - ``k2_conv_micro``
+     - no
+     - no
+     - no
+     - ``conv2d``, ``fc``, ``input``, ``max_pool2d``, ``mean_hw``
+   * - ``k2_i8_conv``
+     - no
+     - no
+     - no
+     - ``conv2d``, ``input``
+   * - ``k4_slice``
+     - no
+     - no
+     - no
+     - ``input``, ``slice``
+   * - ``concat``
+     - no
+     - no
+     - no
+     - ``concat``, ``input``
+   * - ``div``
+     - no
+     - no
+     - no
+     - ``div``, ``input``
+   * - ``layer_norm``
+     - no
+     - no
+     - no
+     - ``input``, ``layer_norm``
+   * - ``maximum``
+     - no
+     - no
+     - no
+     - ``input``, ``maximum``
+   * - ``minimum``
+     - no
+     - no
+     - no
+     - ``input``, ``minimum``
+   * - ``pad``
+     - no
+     - no
+     - no
+     - ``input``, ``pad``
+   * - ``resize``
+     - no
+     - no
+     - no
+     - ``input``, ``resize``
+   * - ``softmax``
+     - no
+     - no
+     - no
+     - ``input``, ``softmax``
+   * - ``sub``
+     - no
+     - no
+     - no
+     - ``input``, ``sub``
+   * - ``transpose``
+     - no
+     - no
+     - no
+     - ``input``, ``transpose``
+   * - ``k6_lstm``
+     - no
+     - no
+     - no
+     - ``lstm``
+   * - ``k_i8_conv_fc``
+     - no
+     - no
+     - no
+     - ``conv2d``, ``fc``, ``input``
+   * - ``kvdecode``
+     - no
+     - no
+     - no
+     - ``attention``, ``attention_cache``, ``concat``, ``input``
+   * - ``lstm_fused``
+     - no
+     - no
+     - no
+     - ``input``, ``lstm_fused``
+   * - ``minimind_blob``
+     - no
+     - no
+     - no
+     - ``add``, ``attention``, ``embedding``, ``fc``, ``mul``, ``rms_norm``, ``rope``, ``transpose``
+   * - ``minimind_blob_nano``
+     - no
+     - no
+     - no
+     - ``add``, ``attention``, ``embedding``, ``fc``, ``mul``, ``rms_norm``, ``rope``, ``transpose``
+   * - ``minimind_decode``
+     - no
+     - no
+     - no
+     - ``add``, ``attention_cache``, ``concat``, ``embedding``, ``fc``, ``mul``, ``rms_norm``, ``rope``, ``transpose``
+   * - ``minimind_decode_nano``
+     - no
+     - no
+     - no
+     - ``add``, ``attention_cache``, ``concat``, ``embedding``, ``fc``, ``mul``, ``rms_norm``, ``rope``, ``transpose``
+   * - ``minimind_q8``
+     - no
+     - no
+     - no
+     - ``add``, ``attention``, ``dequantize``, ``embedding``, ``fc``, ``mul``, ``rms_norm``, ``rope``, ``transpose``
+   * - ``mixed_boundary``
+     - no
+     - no
+     - no
+     - ``dequantize``, ``input``, ``quantize``
+   * - ``onnx_subset``
+     - no
+     - no
+     - no
+     - ``conv2d``, ``div``, ``fc``, ``input``, ``maximum``, ``mean_hw``, ``minimum``, ``mul``, ``sub``
+   * - ``svdf``
+     - no
+     - no
+     - no
+     - ``input``, ``svdf``
+   * - ``transconv``
+     - no
+     - no
+     - no
+     - ``input``, ``transpose_conv``
+   * - ``transconv_i8``
+     - no
+     - no
+     - no
+     - ``input``, ``transpose_conv``
+
 Reuse of a new requirement
 --------------------------
 
