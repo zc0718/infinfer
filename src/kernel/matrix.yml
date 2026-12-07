@@ -616,6 +616,45 @@ activation_i8: [none, relu, silu, sigmoid]
 elementwise_i8_requant: [add, sub, mul]
 
 composed:
+  # `dtype_quant` on a composed row describes the **activation** side -- the operands the caller
+  # hands the operator -- because that is what the executor keys its dispatch on (ADR-011) and what
+  # a model's graph is written in. A weight or filter may carry its own scheme on top: `conv2d`'s
+  # int8 row is per-tensor on the activations and per-channel on the filter (G-370), and writing
+  # `int8/tensor` here is that pair's activation half, not a claim about the filter.
+  #
+  # Composition is also why these pairs are `none` where a kernel cell would need `tensor`: a
+  # byte-moving operator (`concat`, `slice`, `transpose`, `max_pool2d`, `resize`) asks no arithmetic
+  # question of the data, so it runs in an int8 graph without a scale. `pad` and `softmax` do need
+  # one -- the first because its fill value is written in the tensor's own quantisation, the second
+  # because it produces a distribution in it.
+  #
+  # A row here is judged by its KAT rather than by a census cell, so the pairs below are claims about
+  # what the operator accepts. Each int8 pair is backed by a **committed fixture** rather than by a
+  # reading of the guard: the five byte-movers (`max_pool2d`, `slice`, `transpose`, `concat`,
+  # `resize`) by `kat/i8_struct` through `GraphBlobI8.RunsAChainOfStructuralOperators` and
+  # `kat/i8_concat`; `softmax` by `kat/i8_math` and by the 232-case oracle; `pad` and `conv2d` by
+  # the detector's int8 chain (`kat/detector`) and `kat/k2_i8_conv`. The int8 arms are named in
+  # `include/infinfer/runtime/`: the ones spelled `_i8` are explicit, and the layout operators
+  # dispatch on `infr_tensor.dtype` even though their symbols end in `_f32` (a naming wart the
+  # docstrings state).
+  #
+  # composed 行上的 `dtype_quant` 描述的是**激活**那一侧——调用方交给算子的操作数——因为执行器正是
+  # 按它分派的（ADR-011），而模型的图也是用它写的。权重/滤波器可以另有自己的方案：`conv2d` 的
+  # int8 行在激活上逐张量、在滤波器上逐通道（G-370），这里的 `int8/tensor` 是那一对的激活半边，
+  # 不是关于滤波器的主张。
+  #
+  # 也正因为是组合，凡内核格要 `tensor` 的地方这里常常是 `none`：搬字节的算子（`concat`、`slice`、
+  # `transpose`、`max_pool2d`、`resize`）不对数据提任何算术问题，于是在 int8 图里不需要 scale。
+  # `pad` 与 `softmax` 确实需要——前者因为填充值按张量自己的量化写出，后者因为它产出的就是那个域上
+  # 的分布。
+  #
+  # 这里的行由 KAT 判定而不是由普查格判定，所以下面这些对是"算子接受什么"的声称。**每一个 int8 对
+  # 都由一份已提交的夹具支撑**，而不是靠读一遍守卫——夹具的名字见上（`kat/i8_struct`、`kat/i8_concat`、
+  # `kat/i8_math`、`kat/detector`、`kat/k2_i8_conv`）。
+  # `capability_surface.py` 拒绝词表之外的 token，而 int8 的分支本身点名在
+  # `include/infinfer/runtime/` 里：拼作 `_i8` 的是显式的那几个，布局算子则按
+  # `infr_tensor.dtype` 分派，尽管它们的符号以 `_f32` 结尾（一处命名瑕疵，docstring 里写了）。
+  #
   # A layout transform, not arithmetic: every input is a run of `copy` calls into a strided
   # window of the output. It is the first of the four layout operators G-136 measured as
   # missing (concat, slice, resize, transpose) and it exists as the proof that the pattern is
@@ -643,6 +682,7 @@ composed:
     onnx: [{op: Transpose}]
     uses: [copy]
     kat: k5_composed
+    dtype_quant: [[fp32, none], [int8, none]]
     # Layout is not arithmetic and none of these three carries a weight, so a model that
     # adapts has nothing to update behind it. The reverse pass has no node for them either:
     # they are executor-level calls, and a layout operator only becomes differentiable once
@@ -681,6 +721,7 @@ composed:
     onnx: [{op: Pad, where: "mode=constant only"}]
     uses: [copy]
     kat: GraphPad/MatchesAnIndependentReference
+    dtype_quant: [[fp32, none], [int8, tensor]]
     grad: no-grad
     grad_why: >-
       padding has no weight behind it and its gradient is the inverse crop, which is `slice` --
@@ -691,6 +732,7 @@ composed:
     onnx: [{op: Slice}]
     uses: [copy]
     kat: k4_slice
+    dtype_quant: [[fp32, none], [int8, none]]
     # `STRIDED_SLICE` is claimed on this row rather than as a new operator because `step` is
     # already part of the slice contract -- a strided slice is a slice whose `step` is not 1, and
     # a second row would be two names for one body. The one thing TFLite allows and this contract
@@ -735,6 +777,7 @@ composed:
     onnx: [{op: Resize, where: "mode == nearest"}]
     uses: [copy]
     kat: k5_composed
+    dtype_quant: [[fp32, none], [int8, none]]
     grad: no-grad
     grad_why: >-
       the derivative depends on the sampling mode (nearest has no unique derivative where two
@@ -757,6 +800,7 @@ composed:
     # 后者取代前面全部五个（G-328）。
     uses: [max, shift, exp, sum, scale, softmax_row]
     kat: k5_composed
+    dtype_quant: [[fp32, none], [int8, tensor]]
     grad: done
     grad_tests: [ComposedGrad/SoftmaxIsDifferentiableAsExpSumRsqrtMulScale]
   # Layer normalisation is the reduction row's third member, and the one that shows why the
@@ -773,6 +817,7 @@ composed:
     onnx: [{op: LayerNormalization}]
     uses: [copy, sum, shift, mul, rsqrt, scale, add]
     kat: k5_composed
+    dtype_quant: [[fp32, none]]
     grad: done
     grad_tests: [ComposedGrad/LayerNormIsDifferentiableAsItsOwnArithmetic]
   concat:
@@ -780,6 +825,7 @@ composed:
     onnx: [{op: Concat}]
     uses: [copy]
     kat: k5_composed
+    dtype_quant: [[fp32, none], [int8, none]]
     # Layout is not arithmetic and none of these three carries a weight, so a model that
     # adapts has nothing to update behind it. The reverse pass has no node for them either:
     # they are executor-level calls, and a layout operator only becomes differentiable once
@@ -798,6 +844,7 @@ composed:
     onnx: [{op: Conv, where: "group == 1"}]
     uses: [fc, add]
     kat: graph_kat_k2_conv_micro
+    dtype_quant: [[fp32, none], [int8, tensor]]
     grad: no-grad
     grad_why: >-
       the reverse needs a *window-gather* reverse (scatter-add over patches) and this operator
@@ -810,6 +857,7 @@ composed:
     onnx: [{op: Conv, where: "group == in_channels"}]
     uses: [fc, add]
     kat: graph_kat_k2_conv_micro
+    dtype_quant: [[fp32, none], [int8, tensor]]
     grad: no-grad
     grad_why: >-
       the reverse needs a *window-gather* reverse (scatter-add over patches) and this operator
@@ -822,6 +870,7 @@ composed:
     onnx: [{op: MaxPool}]
     uses: [max]
     kat: graph_kat_k2_conv_micro
+    dtype_quant: [[fp32, none], [int8, none]]
     grad: no-grad
     grad_why: >-
       the same decision as the `max` kernel it is built from: this operator returns the pooled
@@ -837,6 +886,7 @@ composed:
     onnx: [{op: ReduceMean}]
     uses: [sum, scale]
     kat: graph_kat_k2_conv_micro
+    dtype_quant: [[fp32, none]]
     grad: done
     grad_tests: [ComposedGrad/MeanIsDifferentiableAsSumThenScale]
 
@@ -893,6 +943,7 @@ composed:
     onnx: [{op: LSTM}]
     uses: [fc, add, mul, sigmoid, tanh]
     kat: k6_lstm
+    dtype_quant: [[fp32, none]]
     grad: no-grad
     grad_why: >-
       one cell needs at least seventeen nodes against the graph's cap of sixteen (four gates of
@@ -935,30 +986,35 @@ composed:
     onnx: []
     uses: [copy]
     kat: minimind
+    dtype_quant: [[fp32, none]]
     grad: todo
   rms_norm:
     tflite: []
     onnx: []
     uses: [copy, sum, mul, rsqrt, scale, add]
     kat: minimind
+    dtype_quant: [[fp32, none]]
     grad: todo
   rope:
     tflite: []
     onnx: []
     uses: [mul, add, scale]
     kat: minimind
+    dtype_quant: [[fp32, none]]
     grad: todo
   attention:
     tflite: []
     onnx: []
     uses: [fc, max, shift, exp, sum, scale, div, add, copy]
     kat: minimind
+    dtype_quant: [[fp32, none]]
     grad: todo
   attention_cache:
     tflite: []
     onnx: []
     uses: [fc, max, shift, exp, sum, scale, div, add, copy]
     kat: minimind
+    dtype_quant: [[fp32, none]]
     grad: todo
 
   # ---- Detection needs it, and the owner's decision is that the block is real (G-291) ----------
@@ -996,6 +1052,7 @@ composed:
     onnx: []
     uses: [copy]
     kat: nms
+    dtype_quant: [[fp32, none]]
     grad: no-grad
     grad_why: >-
       a selection, not a computation: the answer is a list of integer indices, and there is no

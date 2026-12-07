@@ -473,97 +473,116 @@ Composed operators
 
    * - operator
    * - composed from
+   * - dtype / quant
    * - TFLite op
    * - ONNX op
    * - on-target chain
 
    * - ``attention``
    * - ``fc``, ``max``, ``shift``, ``exp``, ``sum``, ``scale``, ``div``, ``add``, ``copy``
+   * - fp32/none
    * - —
    * - —
    * - minimind
    * - ``attention_cache``
    * - ``fc``, ``max``, ``shift``, ``exp``, ``sum``, ``scale``, ``div``, ``add``, ``copy``
+   * - fp32/none
    * - —
    * - —
    * - minimind
    * - ``concat``
    * - ``copy``
+   * - fp32/none, int8/none
    * - CONCATENATION
    * - Concat
    * - k5_composed
    * - ``conv2d``
    * - ``fc``, ``add``
+   * - fp32/none, int8/tensor
    * - CONV_2D
    * - Conv
    * - graph_kat_k2_conv_micro
    * - ``dwconv2d``
    * - ``fc``, ``add``
+   * - fp32/none, int8/tensor
    * - DEPTHWISE_CONV_2D
    * - Conv
    * - graph_kat_k2_conv_micro
    * - ``embedding``
    * - ``copy``
+   * - fp32/none
    * - —
    * - —
    * - minimind
    * - ``layer_norm``
    * - ``copy``, ``sum``, ``shift``, ``mul``, ``rsqrt``, ``scale``, ``add``
+   * - fp32/none
    * - —
    * - LayerNormalization
    * - k5_composed
    * - ``lstm``
    * - ``fc``, ``add``, ``mul``, ``sigmoid``, ``tanh``
+   * - fp32/none
    * - —
    * - LSTM
    * - k6_lstm
    * - ``max_pool2d``
    * - ``max``
+   * - fp32/none, int8/none
    * - MAX_POOL_2D
    * - MaxPool
    * - graph_kat_k2_conv_micro
    * - ``mean``
    * - ``sum``, ``scale``
+   * - fp32/none
    * - MEAN
    * - ReduceMean
    * - graph_kat_k2_conv_micro
    * - ``nms``
    * - ``copy``
+   * - fp32/none
    * - NON_MAX_SUPPRESSION_V4, NON_MAX_SUPPRESSION_V5
    * - —
    * - nms
    * - ``pad``
    * - ``copy``
+   * - fp32/none, int8/tensor
    * - PAD, PADV2
    * - Pad
    * - GraphPad/MatchesAnIndependentReference
    * - ``resize``
    * - ``copy``
+   * - fp32/none, int8/none
    * - RESIZE_NEAREST_NEIGHBOR
    * - Resize
    * - k5_composed
    * - ``rms_norm``
    * - ``copy``, ``sum``, ``mul``, ``rsqrt``, ``scale``, ``add``
+   * - fp32/none
    * - —
    * - —
    * - minimind
    * - ``rope``
    * - ``mul``, ``add``, ``scale``
+   * - fp32/none
    * - —
    * - —
    * - minimind
    * - ``slice``
    * - ``copy``
+   * - fp32/none, int8/none
    * - SLICE, STRIDED_SLICE
    * - Slice
    * - k4_slice
    * - ``softmax``
    * - ``max``, ``shift``, ``exp``, ``sum``, ``scale``, ``softmax_row``
+   * - fp32/none, int8/tensor
    * - SOFTMAX
    * - Softmax
    * - k5_composed
    * - ``transpose``
    * - ``copy``
+   * - fp32/none, int8/none
    * - TRANSPOSE
    * - Transpose
    * - k5_composed

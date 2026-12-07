@@ -43,6 +43,13 @@ except ModuleNotFoundError:  # pragma: no cover - the message is the point
 # 而数父目录的写法会在搬家时静默坏掉。
 ROOT = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "metadata.json").is_file())
 MATRIX = ROOT / "src" / "kernel" / "matrix.yml"
+# The vocabulary is the matrix header's own list (`dtype tokens:` / `quant tokens:`), repeated here as
+# data because this file has to refuse a token the generators could not build.
+#
+# 词表就是矩阵头部自己列的那份（`dtype tokens:` / `quant tokens:`），在这里作为数据重复一遍，
+# 因为本文件必须拒绝一个"生成器造不出来"的 token。
+DTYPES = ("fp32", "int8", "int16", "u8", "i32")
+QUANTS = ("none", "tensor", "channel")
 CENSUS = ROOT / ".github" / "project" / "census.json"
 TARGET = ROOT / "docs" / "sphinx" / "source" / "capability.rst"
 
@@ -142,6 +149,7 @@ def render() -> str:
     add("")
     add("   * - operator")
     add("   * - composed from")
+    add("   * - dtype / quant")
     add("   * - TFLite op")
     add("   * - ONNX op")
     add("   * - on-target chain")
@@ -152,8 +160,14 @@ def render() -> str:
             item.get("op", "?") if isinstance(item, dict) else str(item) for item in (entry.get("onnx") or [])
         ) or "—"
         uses = ", ".join(f"``{u}``" for u in (entry.get("uses") or [])) or "—"
+        # The pair the caller writes, which is the activation side; a filter may carry its own scheme
+        # on top and the row's comment in the matrix says so.
+        #
+        # 调用方写下的那一对，也就是激活这一侧；滤波器可以另有自己的方案，矩阵里该行的注释写明了。
+        pairs = ", ".join("/".join(str(token) for token in pair) for pair in (entry.get("dtype_quant") or []))
         add(f"   * - ``{name}``")
         add(f"   * - {uses}")
+        add(f"   * - {pairs or '—'}")
         add(f"   * - {tflite}")
         add(f"   * - {onnx}")
         add(f"   * - {entry.get('kat') or '—'}")
@@ -260,6 +274,30 @@ def problems(matrix=None, cells=None) -> list:
     kernels = matrix.get("kernels") or {}
     composed = matrix.get("composed") or {}
     report = []
+    # Every composed row must say which pairs it accepts, and in the vocabulary a kernel cell uses.
+    # Leaving the field out made the page silent about the one thing §12.3 named as missing ("a
+    # reader cannot tell from the page that attention is fp32 only"), and an invented token would
+    # put a dtype on the page that no operator is instantiated for.
+    #
+    # 每个组合行都必须说明它接受哪些对，且用内核格同一套词表。把字段省掉，页面就对 §12.3 点名缺的
+    # 那件事保持沉默（"读者无法从页面看出 attention 只有 fp32"）；而自造一个 token，会把一个没有
+    # 任何算子实例化的 dtype 印到页面上。
+    for name, entry in sorted(composed.items()):
+        pairs = entry.get("dtype_quant")
+        if not pairs:
+            report.append(f"composed operator '{name}' declares no dtype_quant, so the page cannot "
+                          "say which dtypes it serves")
+            continue
+        for pair in pairs:
+            if len(list(pair)) != 2:
+                report.append(f"composed operator '{name}' has a dtype_quant pair of {len(list(pair))} "
+                              "tokens, not two")
+                continue
+            dtype, quant = list(pair)
+            if dtype not in DTYPES:
+                report.append(f"composed operator '{name}' names unknown dtype token '{dtype}'")
+            if quant not in QUANTS:
+                report.append(f"composed operator '{name}' names unknown quant token '{quant}'")
     for name, entry in sorted((matrix.get("capabilities") or {}).items()):
         if not entry.get("kat"):
             report.append(f"capability '{name}' names no KAT, so nothing judges it end to end")
@@ -301,7 +339,7 @@ def selftest() -> int:
             "fc": {"dtype_quant": [["fp32", "none"]]},
             "dequantize": {"dtype_quant": [["int8", "tensor"]]},
         },
-        "composed": {"rms_norm": {}},
+        "composed": {"rms_norm": {"dtype_quant": [["fp32", "none"]]}},
         "capabilities": {
             "good": {"what": "x", "requires": [["fc", "fp32", "none"]], "composed": ["rms_norm"],
                      "kat": "some_chain"},
@@ -328,12 +366,32 @@ def selftest() -> int:
     if not any("not in the matrix" in p for p in problems(ghost, cells)):
         failures.append("a composed operator that does not exist was accepted")
 
+    # The composed table's own rule: every row declares the pairs it accepts, in the kernel
+    # vocabulary. Both halves are exercised, because "no field" and "a token nobody can build" fail
+    # for different reasons and the second one is the one that would print a lie on the page.
+    #
+    # 组合表自己的规则：每行都声明它接受的对，且用内核词表。两半都要走到，因为"没有字段"与
+    # "一个谁都造不出来的 token"错的原因不同，而后者正是会在页面上印出一句假话的那半。
+    declared = json.loads(json.dumps(matrix))
+    declared["composed"]["rms_norm"] = {"dtype_quant": [["fp32", "none"]]}
+    if problems(declared, cells):
+        failures.append("a composed row that does declare its pairs was refused")
+    quiet = json.loads(json.dumps(matrix))
+    quiet["composed"]["rms_norm"] = {}
+    if not any("declares no dtype_quant" in p for p in problems(quiet, cells)):
+        failures.append("a composed row with no dtype_quant was accepted")
+    invented = json.loads(json.dumps(matrix))
+    invented["composed"]["rms_norm"] = {"dtype_quant": [["float16", "none"]]}
+    if not any("unknown dtype token" in p for p in problems(invented, cells)):
+        failures.append("a dtype token outside the vocabulary was accepted")
+
     for line in failures:
         print(f"[capability:selftest] FAIL {line}")
     if failures:
         return 1
-    print("[capability:selftest] OK (a judged row passes; an undeclared pair, an unjudged cell and a "
-          "ghost operator are each refused)")
+    print("[capability:selftest] OK (a judged row passes; an undeclared pair, an unjudged cell, a "
+          "ghost operator, a composed row with no dtype_quant and an invented dtype token are "
+          "each refused)")
     return 0
 
 
