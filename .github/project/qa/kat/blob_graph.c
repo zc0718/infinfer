@@ -129,6 +129,18 @@
  * float 规划。`quantize` 写的是 int8 运行期槽，那需要一个按字节规划的 arena（int8 读取器有）；
  * 它按名字缺席，而不是静默地算错尺寸。 */
 #define KAT_BLOB_OP_DEQUANTIZE 31U
+/* The code exists and the **arm does not**, on purpose: `quantize` writes an int8 runtime slot and
+ * this executor's arena is planned in floats (the same reason the dequantise arm states for the
+ * other direction). The pair is asymmetric on purpose -- a graph that stores weights as int8 needs
+ * only the way back. `blob_vocab_gate.py` keeps that absence named rather than letting the constant
+ * be forgotten, which is exactly what had happened: this file had no `quantize` code at all while
+ * the other two tables had one.
+ *
+ * 码在、**分支不在**，这是有意的：`quantize` 写的是 int8 运行期槽，而本执行器的 arena 按 float
+ * 规划（反量化那一支对另一个方向写的是同一个理由）。这对算子刻意不对称——把权重存成 int8 的图只
+ * 需要回来的那一条路。`blob_vocab_gate.py` 让这个缺席有名字，而不是让常量被忘掉——而那正是已经
+ * 发生过的事：这个文件里根本没有 `quantize` 的码，另外两张表都有。 */
+#define KAT_BLOB_OP_QUANTIZE 30U
 /* The arm is compiled in only when a chain asks for it, the same rule the LSTM arm follows and for
  * the same reason: the MobileNet image already sits against a 32 KiB window, and a reader that
  * cannot run a node has to say so (`KAT_BLOB_ERR_OP`) rather than carry the code anyway.

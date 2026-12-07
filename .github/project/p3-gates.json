@@ -1,338 +1,345 @@
 {
-  "_comment": [
-    "PLAN P3's gate list as data, plus the gates this project built outside that list.",
-    "`p3_gate.py` keeps the two ends together: a covered entry must name a file that exists and",
-    "that ci.sh runs, a deferred entry must say why and what would make it buildable, and every",
-    "gate file in this directory must be named. There is no entry without a decision.",
-    "`plan_targets` repeats the plan's own list so deleting an entry cannot silently shrink it."
-  ],
-  "schema": 1,
-  "plan_targets": [
-    "build",
-    "deps",
-    "ports",
-    "oracle",
-    "accuracy",
-    "grad",
-    "targets",
-    "license",
-    "compliance",
-    "vendor",
-    "budget",
-    "claim",
-    "trim",
-    "docfmt",
-    "docdup",
-    "gaps",
-    "ci-policy",
-    "evidence",
-    "optional-pin",
-    "bare-consumer",
-    "soc-accel-matrix",
-    "soc-accel-coverage"
-  ],
-  "entries": [
-    {
-      "id": "accuracy",
-      "from": "plan",
-      "status": "deferred",
-      "why": "accuracy is a property of the quantisation pipeline, and there is no pipeline to measure yet (PLAN P5.4)",
-      "trigger": "when PTQ produces blobs, accuracy gates end-to-end top-1 against the float reference"
-    },
-    {
-      "id": "apicontract",
-      "from": "project",
-      "status": "covered",
-      "by": "apicontract_gate.py",
-      "what": "every infr_* declaration is reachable from C and C++ under the same name"
-    },
-    {
-      "id": "bare-consumer",
-      "from": "plan",
-      "status": "covered",
-      "by": "bare_consumer_gate.py:B1",
-      "what": "a downstream project that does not use Conan must be able to include the headers and link the archive: the gate compiles one C and one C++ consumer with plain `cc`/`c++`, `-I`/`-L`, and runs them. Everything else here builds through `conan create`, so this is the only place that path is exercised -- and a package built with `--coverage` is skipped rather than reported as a failure of the library"
-    },
-    {
-      "id": "body",
-      "from": "project",
-      "status": "covered",
-      "by": "body_gate.py:B1-B6",
-      "what": "the text of a kernel body is part of the matrix's promise: every `done` cell has exactly one body, that body checks its pointers, voids `quant` only while it does not read it, casts its first input to its own dtype, never grows a shape, and every exported body is either a cell or a declared exception. `census` asks whether a test exists and `registry` whether the row exists; neither reads the function the row points at, so an `_i8` body with `float *` casts, a stale `(void)quant`, or a body no cell accounts for were all green"
-    },
-    {
-      "id": "budget",
-      "from": "plan",
-      "status": "covered",
-      "by": "budget_gate.py:B1",
-      "what": "the RAM budget table (`budget.json`) held to what the tree actually measures: B1 shape, B2 every evidence name resolves to a test or a KAT chain and the k7 fixture's manifest agrees byte for byte, B3 persist == 4 x parameters and a training row splitting exactly into activation + gradient + scratch while an inference row retains nothing, B4 each model carrying one train and one eval row that agree on parameters and activations"
-    },
-    {
-      "id": "build",
-      "from": "plan",
-      "status": "covered",
-      "by": "toolchain_gate.py:T6",
-      "what": "the C/C++ standard and CMake minimum the metadata declares are the ones CMakeLists.txt sets"
-    },
-    {
-      "id": "census",
-      "from": "project",
-      "status": "covered",
-      "by": "census_gate.py",
-      "what": "matrix <-> census <-> test ids, plus the grad and scalar-reference rules"
-    },
-    {
-      "id": "ci-policy",
-      "from": "plan",
-      "status": "covered",
-      "by": "ci_policy_gate.py:Y1-Y3",
-      "what": "workflows do not dump the secret context, pin their actions, and never follow a moving branch"
-    },
-    {
-      "id": "claim",
-      "from": "plan",
-      "status": "covered",
-      "by": "claim_gate.py:C1-C7",
-      "what": "every claim in claim-basis.json has a reachable basis commit, a real gate and live counts"
-    },
-    {
-      "id": "compliance",
-      "from": "plan",
-      "status": "covered",
-      "by": "compliance_gate.py:K1-K4",
-      "what": "the standards ledger is complete and its `have` pointers resolve; the patent ledger stays empty and invents no numbers"
-    },
-    {
-      "id": "coverage",
-      "from": "project",
-      "status": "covered",
-      "by": "coverage_gate.py",
-      "what": "the coverage floors, computed from counts rather than reported rates"
-    },
-    {
-      "id": "deps",
-      "from": "plan",
-      "status": "covered",
-      "by": "deps_gate.py:D1-D6",
-      "what": "conandata.yml <-> metadata.json four buckets <-> baremetal_white_list <-> attribution"
-    },
-    {
-      "id": "docannot",
-      "from": "project",
-      "status": "covered",
-      "by": "docannot_gate.py",
-      "what": "docstring contract on include/ + src/ (D1-D8)"
-    },
-    {
-      "id": "docdup",
-      "from": "plan",
-      "status": "deferred",
-      "why": "the doc system has not started (PLAN P5); the three layers it would compare are still the template's",
-      "trigger": "when sphinx/README content is ours, the gate refuses a sentence that appears in two layers"
-    },
-    {
-      "id": "docfmt",
-      "from": "plan",
-      "status": "covered",
-      "by": "docannot_gate.py:D7+D8",
-      "what": "@param names match the declaration's parameters; no revision-log table in a file header"
-    },
-    {
-      "id": "docvoice",
-      "from": "project",
-      "status": "covered",
-      "by": "docvoice_gate.py",
-      "what": "no development-domain vocabulary (INV-n / Pn.n / plan wording) in the shipped surface"
-    },
-    {
-      "id": "evidence",
-      "from": "plan",
-      "status": "covered",
-      "by": "claim_gate.py:C2+C5",
-      "what": "a local-only conclusion must carry commit/host/date and a reproduce line, and the commit must be an ancestor of HEAD"
-    },
-    {
-      "id": "gaps",
-      "from": "plan",
-      "status": "covered",
-      "by": "gaps_gate.py:G1-G3",
-      "what": "every cited G-<n> exists in the local ledger; skip with a reason when the ledger is absent"
-    },
-    {
-      "id": "grad",
-      "from": "plan",
-      "status": "covered",
-      "by": "grad_gate.py:G1",
-      "what": "the grad column is a decision and its evidence is a computation: census_gate R9 makes `no-grad` cost a reason and `done` cost a named test, and grad_gate G1 makes that name resolve to a test which includes the shared finite-difference harness -- without G1 the forward parity test would satisfy R9 and no derivative would ever be compared"
-    },
-    {
-      "id": "header_dialect",
-      "from": "project",
-      "status": "covered",
-      "by": "header_dialect_gate.py",
-      "what": "installed headers stay C99-pedantic includable"
-    },
-    {
-      "id": "infr-claims",
-      "from": "project",
-      "status": "covered",
-      "by": "infr_claims_gate.py",
-      "what": "two claims that already went wrong once cannot come back: nms_v4 may not be described as an AttributeError failure without citing G-319, and no int8 size claim may appear in the published surface while the criterion's epsilon is recomputed from results/int8_size.json"
-    },
-    {
-      "id": "infr-security",
-      "from": "project",
-      "status": "covered",
-      "by": "infr_security_gate.py",
-      "what": "the .infr container refuses every malformed shape the 2026-12-03 sweep found, under ASan/UBSan, on the shipped reader; --selftest deletes the overlap rule and requires the corpus to name that case"
-    },
-    {
-      "id": "initform",
-      "from": "project",
-      "status": "covered",
-      "by": "initform_gate.py",
-      "what": "public structs are initialised with field names"
-    },
-    {
-      "id": "isa",
-      "from": "project",
-      "status": "covered",
-      "by": "isa_gate.py",
-      "what": "two measured claims about what the compiler vectorises and what the hand-written tiers use"
-    },
-    {
-      "id": "license",
-      "from": "plan",
-      "status": "covered",
-      "by": "deps_gate.py:D7",
-      "what": "the licence this project declares is one we accept, and the LICENSE text is the one it names"
-    },
-    {
-      "id": "optional-pin",
-      "from": "plan",
-      "status": "covered",
-      "by": "pid_pin_gate.py:P1",
-      "what": "a dependency's own configuration must reach our package id: flipping the optional dependency's switch has to mint a new id, otherwise a rebuilt dependency keeps serving the old binary. Behavioural on purpose -- a code-reading check passes the broken `str(Requirement)` shape that silently never matches"
-    },
-    {
-      "id": "oracle",
-      "from": "plan",
-      "status": "deferred",
-      "why": "there is no reference pipeline to compare against: no blob importer, no reference interpreter (PLAN P5.3/P5.4)",
-      "trigger": "when the blob format and the Python reference writer exist, oracle compares them against onnxruntime on a fixed corpus"
-    },
-    {
-      "id": "p3",
-      "from": "project",
-      "status": "covered",
-      "by": "p3_gate.py",
-      "what": "this inventory: every gate is built and wired, or deferred with a why and a trigger"
-    },
-    {
-      "id": "ports",
-      "from": "plan",
-      "status": "covered",
-      "by": "census_gate.py:R10",
-      "what": "every non-scalar done cell has a scalar reference for the same (name, dtype, quant)"
-    },
-    {
-      "id": "procdocs",
-      "from": "project",
-      "status": "covered",
-      "by": "procdocs_gate.py",
-      "what": "process documents cannot be published, and stay renderable"
-    },
-    {
-      "id": "registry",
-      "from": "project",
-      "status": "covered",
-      "by": "registry_gate.py",
-      "what": "the matrix's third list: register.c rows must match the done cells"
-    },
-    {
-      "id": "rootlayout",
-      "from": "project",
-      "status": "covered",
-      "by": "rootlayout_gate.py",
-      "what": "INV-11's root allowlist, in both directions"
-    },
-    {
-      "id": "sanitize",
-      "from": "project",
-      "status": "covered",
-      "by": "sanitize_gate.py",
-      "what": "ASan + UBSan over the runtime and kernel boundaries"
-    },
-    {
-      "id": "scaffold",
-      "from": "project",
-      "status": "covered",
-      "by": "scaffold_gate.py",
-      "what": "the template contract: pinned bytes, declared forks, pinned template prose"
-    },
-    {
-      "id": "scope",
-      "from": "project",
-      "status": "covered",
-      "by": "scope_gate.py",
-      "what": "what lives where: layer and directory scope rules"
-    },
-    {
-      "id": "since",
-      "from": "project",
-      "status": "covered",
-      "by": "since_gate.py:S1",
-      "what": "an annotation may record a release, never announce one: `@since V` must satisfy V <= metadata.json:version. The tree carried 212 inherited `0.2.0`/`0.3.0` annotations in a package that ships 0.1.0, and `docannot` D2 only ever asked that the tag be present"
-    },
-    {
-      "id": "targets",
-      "from": "plan",
-      "status": "deferred",
-      "why": "the board admission matrix is not in this tree (supportable-board-matrix.yml belongs to the platform work), so there is no list to admit into",
-      "trigger": "when a target list lands, the gate admits only targets that build with a house toolchain and pass KAT"
-    },
-    {
-      "id": "toolchain",
-      "from": "project",
-      "status": "covered",
-      "by": "toolchain_gate.py",
-      "what": "house vs third-party toolchains, the open-ecosystem admission rule, and what CI cannot run (T1-T7). T7 is the answer to a question the tree used to leave implicit: which toolchains may build this project *and why the commercial ones may not*. `open_scope` names the licence and the acquisition path of every compiler in `house` (and of clang, which compiles the C kernel layer 21/21 as of 2026-12-01); `rejected` names the closed toolchains with the cost of adopting them, and links each to the literal T1 already bans, so a rejection is enforced rather than merely stated"
-    },
-    {
-      "id": "trim",
-      "from": "plan",
-      "status": "covered",
-      "by": "trim_gate.py:T1",
-      "what": "link-time trimming: an inference-only consumer must not carry gradient code. The claim has a silent failure mode in both directions -- a row that holds a body's address is a reference the linker cannot collect, and one object file holding both halves re-links them all -- so the gate measures instead of reading: it compiles the library, links a forward-only and a training consumer against the same archive, and requires zero reverse symbols plus at least 1 kB of difference in the inference one while the training one keeps all nine"
-    },
-    {
-      "id": "vendor",
-      "from": "plan",
-      "status": "covered",
-      "by": "vendor_gate.py:V1",
-      "what": "with the vendor option off, the object defines none of the backend's symbols; with it on, it defines them (V2), so V1 cannot pass because the branch is empty"
-    },
-    {
-      "id": "notes-leak",
-      "from": "project",
-      "status": "covered",
-      "by": "notes_leak_gate.py:L1",
-      "what": "the SoC/Renode ratios stay in the engineering notebook: the recorded vocabulary (`ratio_vs_scalar`, `ratio_vs_reference`, `soc-accel-renode`) must not appear in `claim-basis.json`, `README.md`, `docs/` or the ledger, because an emulator yardstick on a published surface reads as a promise. L3 is structural: the notebook itself is never scanned, so the rule cannot be satisfied by deleting the numbers"
-    },
-    {
-      "id": "soc-accel-matrix",
-      "from": "plan",
-      "status": "deferred",
-      "what": "the emulator A/B harnesses (`measure_pool_bits`, `provision_policy`) are heavy checks and never run in CI (ci_policy Y5); their verdicts are recorded in the notebook, not on a published surface",
-      "why": "they need the XNNPACK package, an uninstrumented build and (for one of them) a device whose thread count means something; a shared runner would answer a question about the runner",
-      "trigger": "a self-hosted runner with the XNNPACK package in its cache, or the first real board in the loop"
-    },
-    {
-      "id": "soc-accel-coverage",
-      "from": "plan",
-      "status": "covered",
-      "by": "coverage_note_gate.py",
-      "what": "R3's coverage number C is generated from matrix.yml + backend.h + the guards in src/backend/*.c + cases.json, and ci.sh compares the note byte for byte: a hand-written second list cannot survive, a claimed capability the header no longer declares is red, and the two rules that decide a cell (dtype must match, guard must be live in the shipped option) are each a red-proofed selftest case"
-    }
-  ]
+ "_comment": [
+  "PLAN P3's gate list as data, plus the gates this project built outside that list.",
+  "`p3_gate.py` keeps the two ends together: a covered entry must name a file that exists and",
+  "that ci.sh runs, a deferred entry must say why and what would make it buildable, and every",
+  "gate file in this directory must be named. There is no entry without a decision.",
+  "`plan_targets` repeats the plan's own list so deleting an entry cannot silently shrink it."
+ ],
+ "schema": 1,
+ "plan_targets": [
+  "build",
+  "deps",
+  "ports",
+  "oracle",
+  "accuracy",
+  "grad",
+  "targets",
+  "license",
+  "compliance",
+  "vendor",
+  "budget",
+  "claim",
+  "trim",
+  "docfmt",
+  "docdup",
+  "gaps",
+  "ci-policy",
+  "evidence",
+  "optional-pin",
+  "bare-consumer",
+  "soc-accel-matrix",
+  "soc-accel-coverage"
+ ],
+ "entries": [
+  {
+   "id": "accuracy",
+   "from": "plan",
+   "status": "deferred",
+   "why": "accuracy is a property of the quantisation pipeline, and there is no pipeline to measure yet (PLAN P5.4)",
+   "trigger": "when PTQ produces blobs, accuracy gates end-to-end top-1 against the float reference"
+  },
+  {
+   "id": "apicontract",
+   "from": "project",
+   "status": "covered",
+   "by": "apicontract_gate.py",
+   "what": "every infr_* declaration is reachable from C and C++ under the same name"
+  },
+  {
+   "id": "bare-consumer",
+   "from": "plan",
+   "status": "covered",
+   "by": "bare_consumer_gate.py:B1",
+   "what": "a downstream project that does not use Conan must be able to include the headers and link the archive: the gate compiles one C and one C++ consumer with plain `cc`/`c++`, `-I`/`-L`, and runs them. Everything else here builds through `conan create`, so this is the only place that path is exercised -- and a package built with `--coverage` is skipped rather than reported as a failure of the library"
+  },
+  {
+   "id": "body",
+   "from": "project",
+   "status": "covered",
+   "by": "body_gate.py:B1-B6",
+   "what": "the text of a kernel body is part of the matrix's promise: every `done` cell has exactly one body, that body checks its pointers, voids `quant` only while it does not read it, casts its first input to its own dtype, never grows a shape, and every exported body is either a cell or a declared exception. `census` asks whether a test exists and `registry` whether the row exists; neither reads the function the row points at, so an `_i8` body with `float *` casts, a stale `(void)quant`, or a body no cell accounts for were all green"
+  },
+  {
+   "id": "budget",
+   "from": "plan",
+   "status": "covered",
+   "by": "budget_gate.py:B1",
+   "what": "the RAM budget table (`budget.json`) held to what the tree actually measures: B1 shape, B2 every evidence name resolves to a test or a KAT chain and the k7 fixture's manifest agrees byte for byte, B3 persist == 4 x parameters and a training row splitting exactly into activation + gradient + scratch while an inference row retains nothing, B4 each model carrying one train and one eval row that agree on parameters and activations"
+  },
+  {
+   "id": "build",
+   "from": "plan",
+   "status": "covered",
+   "by": "toolchain_gate.py:T6",
+   "what": "the C/C++ standard and CMake minimum the metadata declares are the ones CMakeLists.txt sets"
+  },
+  {
+   "id": "census",
+   "from": "project",
+   "status": "covered",
+   "by": "census_gate.py",
+   "what": "matrix <-> census <-> test ids, plus the grad and scalar-reference rules"
+  },
+  {
+   "id": "ci-policy",
+   "from": "plan",
+   "status": "covered",
+   "by": "ci_policy_gate.py:Y1-Y3",
+   "what": "workflows do not dump the secret context, pin their actions, and never follow a moving branch"
+  },
+  {
+   "id": "claim",
+   "from": "plan",
+   "status": "covered",
+   "by": "claim_gate.py:C1-C7",
+   "what": "every claim in claim-basis.json has a reachable basis commit, a real gate and live counts"
+  },
+  {
+   "id": "compliance",
+   "from": "plan",
+   "status": "covered",
+   "by": "compliance_gate.py:K1-K4",
+   "what": "the standards ledger is complete and its `have` pointers resolve; the patent ledger stays empty and invents no numbers"
+  },
+  {
+   "id": "coverage",
+   "from": "project",
+   "status": "covered",
+   "by": "coverage_gate.py",
+   "what": "the coverage floors, computed from counts rather than reported rates"
+  },
+  {
+   "id": "deps",
+   "from": "plan",
+   "status": "covered",
+   "by": "deps_gate.py:D1-D6",
+   "what": "conandata.yml <-> metadata.json four buckets <-> baremetal_white_list <-> attribution"
+  },
+  {
+   "id": "docannot",
+   "from": "project",
+   "status": "covered",
+   "by": "docannot_gate.py",
+   "what": "docstring contract on include/ + src/ (D1-D8)"
+  },
+  {
+   "id": "docdup",
+   "from": "plan",
+   "status": "deferred",
+   "why": "the doc system has not started (PLAN P5); the three layers it would compare are still the template's",
+   "trigger": "when sphinx/README content is ours, the gate refuses a sentence that appears in two layers"
+  },
+  {
+   "id": "docfmt",
+   "from": "plan",
+   "status": "covered",
+   "by": "docannot_gate.py:D7+D8",
+   "what": "@param names match the declaration's parameters; no revision-log table in a file header"
+  },
+  {
+   "id": "docvoice",
+   "from": "project",
+   "status": "covered",
+   "by": "docvoice_gate.py",
+   "what": "no development-domain vocabulary (INV-n / Pn.n / plan wording) in the shipped surface"
+  },
+  {
+   "id": "evidence",
+   "from": "plan",
+   "status": "covered",
+   "by": "claim_gate.py:C2+C5",
+   "what": "a local-only conclusion must carry commit/host/date and a reproduce line, and the commit must be an ancestor of HEAD"
+  },
+  {
+   "id": "gaps",
+   "from": "plan",
+   "status": "covered",
+   "by": "gaps_gate.py:G1-G3",
+   "what": "every cited G-<n> exists in the local ledger; skip with a reason when the ledger is absent"
+  },
+  {
+   "id": "grad",
+   "from": "plan",
+   "status": "covered",
+   "by": "grad_gate.py:G1",
+   "what": "the grad column is a decision and its evidence is a computation: census_gate R9 makes `no-grad` cost a reason and `done` cost a named test, and grad_gate G1 makes that name resolve to a test which includes the shared finite-difference harness -- without G1 the forward parity test would satisfy R9 and no derivative would ever be compared"
+  },
+  {
+   "id": "header_dialect",
+   "from": "project",
+   "status": "covered",
+   "by": "header_dialect_gate.py",
+   "what": "installed headers stay C99-pedantic includable"
+  },
+  {
+   "id": "infr-claims",
+   "from": "project",
+   "status": "covered",
+   "by": "infr_claims_gate.py",
+   "what": "two claims that already went wrong once cannot come back: nms_v4 may not be described as an AttributeError failure without citing G-319, and no int8 size claim may appear in the published surface while the criterion's epsilon is recomputed from results/int8_size.json"
+  },
+  {
+   "id": "infr-security",
+   "from": "project",
+   "status": "covered",
+   "by": "infr_security_gate.py",
+   "what": "the .infr container refuses every malformed shape the 2026-12-03 sweep found, under ASan/UBSan, on the shipped reader; --selftest deletes the overlap rule and requires the corpus to name that case"
+  },
+  {
+   "id": "initform",
+   "from": "project",
+   "status": "covered",
+   "by": "initform_gate.py",
+   "what": "public structs are initialised with field names"
+  },
+  {
+   "id": "isa",
+   "from": "project",
+   "status": "covered",
+   "by": "isa_gate.py",
+   "what": "two measured claims about what the compiler vectorises and what the hand-written tiers use"
+  },
+  {
+   "id": "license",
+   "from": "plan",
+   "status": "covered",
+   "by": "deps_gate.py:D7",
+   "what": "the licence this project declares is one we accept, and the LICENSE text is the one it names"
+  },
+  {
+   "id": "optional-pin",
+   "from": "plan",
+   "status": "covered",
+   "by": "pid_pin_gate.py:P1",
+   "what": "a dependency's own configuration must reach our package id: flipping the optional dependency's switch has to mint a new id, otherwise a rebuilt dependency keeps serving the old binary. Behavioural on purpose -- a code-reading check passes the broken `str(Requirement)` shape that silently never matches"
+  },
+  {
+   "id": "oracle",
+   "from": "plan",
+   "status": "deferred",
+   "why": "there is no reference pipeline to compare against: no blob importer, no reference interpreter (PLAN P5.3/P5.4)",
+   "trigger": "when the blob format and the Python reference writer exist, oracle compares them against onnxruntime on a fixed corpus"
+  },
+  {
+   "id": "p3",
+   "from": "project",
+   "status": "covered",
+   "by": "p3_gate.py",
+   "what": "this inventory: every gate is built and wired, or deferred with a why and a trigger"
+  },
+  {
+   "id": "ports",
+   "from": "plan",
+   "status": "covered",
+   "by": "census_gate.py:R10",
+   "what": "every non-scalar done cell has a scalar reference for the same (name, dtype, quant)"
+  },
+  {
+   "id": "procdocs",
+   "from": "project",
+   "status": "covered",
+   "by": "procdocs_gate.py",
+   "what": "process documents cannot be published, and stay renderable"
+  },
+  {
+   "id": "registry",
+   "from": "project",
+   "status": "covered",
+   "by": "registry_gate.py",
+   "what": "the matrix's third list: register.c rows must match the done cells"
+  },
+  {
+   "id": "rootlayout",
+   "from": "project",
+   "status": "covered",
+   "by": "rootlayout_gate.py",
+   "what": "INV-11's root allowlist, in both directions"
+  },
+  {
+   "id": "sanitize",
+   "from": "project",
+   "status": "covered",
+   "by": "sanitize_gate.py",
+   "what": "ASan + UBSan over the runtime and kernel boundaries"
+  },
+  {
+   "id": "scaffold",
+   "from": "project",
+   "status": "covered",
+   "by": "scaffold_gate.py",
+   "what": "the template contract: pinned bytes, declared forks, pinned template prose"
+  },
+  {
+   "id": "scope",
+   "from": "project",
+   "status": "covered",
+   "by": "scope_gate.py",
+   "what": "what lives where: layer and directory scope rules"
+  },
+  {
+   "id": "since",
+   "from": "project",
+   "status": "covered",
+   "by": "since_gate.py:S1",
+   "what": "an annotation may record a release, never announce one: `@since V` must satisfy V <= metadata.json:version. The tree carried 212 inherited `0.2.0`/`0.3.0` annotations in a package that ships 0.1.0, and `docannot` D2 only ever asked that the tag be present"
+  },
+  {
+   "id": "targets",
+   "from": "plan",
+   "status": "deferred",
+   "why": "the board admission matrix is not in this tree (supportable-board-matrix.yml belongs to the platform work), so there is no list to admit into",
+   "trigger": "when a target list lands, the gate admits only targets that build with a house toolchain and pass KAT"
+  },
+  {
+   "id": "toolchain",
+   "from": "project",
+   "status": "covered",
+   "by": "toolchain_gate.py",
+   "what": "house vs third-party toolchains, the open-ecosystem admission rule, and what CI cannot run (T1-T7). T7 is the answer to a question the tree used to leave implicit: which toolchains may build this project *and why the commercial ones may not*. `open_scope` names the licence and the acquisition path of every compiler in `house` (and of clang, which compiles the C kernel layer 21/21 as of 2026-12-01); `rejected` names the closed toolchains with the cost of adopting them, and links each to the literal T1 already bans, so a rejection is enforced rather than merely stated"
+  },
+  {
+   "id": "trim",
+   "from": "plan",
+   "status": "covered",
+   "by": "trim_gate.py:T1",
+   "what": "link-time trimming: an inference-only consumer must not carry gradient code. The claim has a silent failure mode in both directions -- a row that holds a body's address is a reference the linker cannot collect, and one object file holding both halves re-links them all -- so the gate measures instead of reading: it compiles the library, links a forward-only and a training consumer against the same archive, and requires zero reverse symbols plus at least 1 kB of difference in the inference one while the training one keeps all nine"
+  },
+  {
+   "id": "vendor",
+   "from": "plan",
+   "status": "covered",
+   "by": "vendor_gate.py:V1",
+   "what": "with the vendor option off, the object defines none of the backend's symbols; with it on, it defines them (V2), so V1 cannot pass because the branch is empty"
+  },
+  {
+   "id": "notes-leak",
+   "from": "project",
+   "status": "covered",
+   "by": "notes_leak_gate.py:L1",
+   "what": "the SoC/Renode ratios stay in the engineering notebook: the recorded vocabulary (`ratio_vs_scalar`, `ratio_vs_reference`, `soc-accel-renode`) must not appear in `claim-basis.json`, `README.md`, `docs/` or the ledger, because an emulator yardstick on a published surface reads as a promise. L3 is structural: the notebook itself is never scanned, so the rule cannot be satisfied by deleting the numbers"
+  },
+  {
+   "id": "soc-accel-matrix",
+   "from": "plan",
+   "status": "deferred",
+   "what": "the emulator A/B harnesses (`measure_pool_bits`, `provision_policy`) are heavy checks and never run in CI (ci_policy Y5); their verdicts are recorded in the notebook, not on a published surface",
+   "why": "they need the XNNPACK package, an uninstrumented build and (for one of them) a device whose thread count means something; a shared runner would answer a question about the runner",
+   "trigger": "a self-hosted runner with the XNNPACK package in its cache, or the first real board in the loop"
+  },
+  {
+   "id": "soc-accel-coverage",
+   "from": "plan",
+   "status": "covered",
+   "by": "coverage_note_gate.py",
+   "what": "R3's coverage number C is generated from matrix.yml + backend.h + the guards in src/backend/*.c + cases.json, and ci.sh compares the note byte for byte: a hand-written second list cannot survive, a claimed capability the header no longer declares is red, and the two rules that decide a cell (dtype must match, guard must be live in the shipped option) are each a red-proofed selftest case"
+  },
+  {
+   "id": "blob-vocabulary",
+   "from": "project",
+   "status": "covered",
+   "by": "blob_vocab_gate.py",
+   "what": "the blob format's operator vocabulary is spelled once: blobfmt.OP, the C reader's codes and the C++ reader's codes name the same ops with the same numbers, and each reader's dispatch has an arm for every op it claims (ADR-010)"
+  }
+ ]
 }
