@@ -78,7 +78,8 @@ anything -- which is why PLAN P1.2 makes the two files mutually accountable:
      proven by a host test or by a target chain, and either way the name is checked. A pair
      whose judge genuinely does not exist yet goes in the row's `census_na` **with a
      reason**, which makes it pending rather than green: `pad` at one byte is the live
-     example -- the body is there, no test drives it.
+     example -- the kernel body is exercised by `Int8Requant`, but no *graph-level* test
+     drives a pad node at that width, and the composed cell asks about the operator surface.
 
 **What this gate cannot know yet.** It checks that the named test is *written*, not that it is
 *green* or that it really compares the tier against the reference -- that is what running the

@@ -722,17 +722,20 @@ composed:
     uses: [copy]
     kat: GraphPad/MatchesAnIndependentReference
     dtype_quant: [[fp32, none], [int8, tensor]]
-    # No host test drives pad at one byte: `infr_pad_i8` exists (src/runtime/pad.cpp:198),
-    # the arm is there, and nothing exercises it -- so the census has no judge to name for
-    # this pair. Writing `census_na` instead of a passing test name is the whole point of
-    # gaps G-454: a name here would be the defect census_gate R8 was written to prevent,
-    # one layer up. Remove this entry when a test drives it; R15 will demand the cell.
-    # 没有任何宿主用例驱动单字节的 pad：`infr_pad_i8` 是有的（src/runtime/pad.cpp:198），
-    # 臂在、没人跑过——所以普查里没有判据可指。写 `census_na` 而不是填一个"通过"的用例名，
-    # 正是 G-454 的要点：填名字就是 R8 当初要防的那个缺陷，只是高了一层。有了用例就删掉这条，
-    # R15 会要求补格。
+    # No **graph-level** test drives a pad node at one byte. The kernel body itself is not
+    # unexercised -- `Int8Requant/*` calls `infr_pad_i8` four times and pins its fill byte
+    # (contract_i8_requant.cpp:140) -- but a composed cell asks about the operator surface,
+    # the same one `GraphTransposeI8` and `GraphSliceI8` judge for their operators, and this
+    # row has no equivalent. Writing a passing test name here instead would be the defect
+    # census_gate R8 was written to prevent, one layer up. Remove this entry when the test
+    # exists; R15 will demand the cell.
+    # 没有任何**图层**用例让 pad 节点以单字节跑过。内核体本身不是没人跑——`Int8Requant/*`
+    # 调了 `infr_pad_i8` 四次并钉住它的填充字节（contract_i8_requant.cpp:140）——但组合格问的
+    # 是**算子面**，也就是 `GraphTransposeI8`/`GraphSliceI8` 为各自算子提供的那一面，而这一行
+    # 没有对应的东西。在这里填一个"通过"的用例名，就是 R8 当初要防的那个缺陷，只是高了一层。
+    # 有了用例就删掉这条，R15 会要求补格。
     census_na:
-      int8/tensor: "no test drives pad at one byte; the body exists and is unexercised"
+      int8/tensor: "no graph-level test drives a pad node at one byte; the kernel body is covered by Int8Requant"
     grad: no-grad
     grad_why: >-
       padding has no weight behind it and its gradient is the inverse crop, which is `slice` --
