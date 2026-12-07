@@ -138,17 +138,18 @@ def vendor_flags(arch):
     return includes, libs
 
 
-def run_board(board_name, image, label, pattern, report_name):
+def run_board(board_name, image, label, pattern, report_name, extra_args=()):
     """One run, plus the report the image leaves in its working directory.
 
     The image writes that file because the runner forwards a guest's stdout only on failure (see
     `KAT_REPORT_DIFF`); each run gets a fresh directory so a stale file from the previous face can
-    never be read as this one's.
+    never be read as this one's. `extra_args` go to the runner, which forwards them to qemu -- that
+    is how the instruction-count ruler asks for a trace.
     """
     runner = rk.runner_for(rk.load_board(board_name))
     work = pathlib.Path(tempfile.mkdtemp(prefix=f"qemu-face-{label}-"))
     try:
-        done = subprocess.run([sys.executable, str(runner), board_name, str(image), label],
+        done = subprocess.run([sys.executable, str(runner), board_name, str(image), label, *extra_args],
                               capture_output=True, text=True, cwd=work)
         text = done.stdout + done.stderr
         return done.returncode, report_fields(text, pattern, work, report_name), text
@@ -156,8 +157,9 @@ def run_board(board_name, image, label, pattern, report_name):
         shutil.rmtree(work, ignore_errors=True)
 
 
-def build(board_name, chain, gcc_rv, face, arch, dtype):
+def build(board_name, chain, gcc_rv, face, arch, dtype, extra_flags=()):
     flags = ["-DKAT_REPORT_BYTES=1"] if dtype == "i8" else ["-DKAT_REPORT_DIFF=1"]
+    flags += list(extra_flags)
     extra_libs = ()
     if face == "F1":
         includes, libs = vendor_flags(arch)
@@ -294,6 +296,140 @@ def verdict_i8(f0, f1, probe0, probe1):
               file=sys.stderr)
     return ok
 
+#: A trace run writes no report line; this pattern says so instead of matching by accident.
+ratio_insn_re = re.compile(r"(?!)")
+
+
+def vector_ops(image, gcc):
+    """How many vector instructions an image contains.
+
+    Disassembly rather than a runtime probe: the question is "can this face execute V at all",
+    and one occurrence is enough to disqualify the time ruler. `vsetvli` is the cheapest marker --
+    every vector body starts by configuring vl/vtype -- and counting it costs one `objdump`.
+    """
+    objdump = gcc.parent / f"{gcc.name.replace('-gcc', '-objdump')}"
+    if not objdump.is_file():
+        return -1
+    done = subprocess.run([str(objdump), "-d", str(image)], capture_output=True, text=True)
+    return sum(1 for line in done.stdout.splitlines() if "vsetvli" in line)
+
+
+def ratio_of(args, gcc_rv, arch, pattern, board):
+    """The relative A/B the plan now asks for (ADR-S8), on a userspace board.
+
+    Two rulers, and the rule is that they must agree in **direction**: the guest's own
+    `clock_gettime` reading (inside the hot loop, so the timer has resolution) and, when asked
+    for, the dynamic instruction count from a `-singlestep -d exec` trace. Neither is a cycle
+    count and neither is admissible as an absolute number -- one is the host's time spent
+    emulating, the other is work in instructions.
+
+    Measured before this rule was written: the same image counted twice gives 209,215 and
+    209,376 instructions (2026-12-07), so the counts are **not** bit-stable and a single run is
+    not evidence; the time reading of a non-repeated `k2i8` run is 0.01 s, i.e. one tick.
+    """
+    hot = [f"-DKAT_TIME=1", f"-DKAT_REPEAT={args.hot}"]
+    out = {}
+    for face in ("F0", "F1"):
+        print(f"[qemu-face] building {args.case} {face} for the ratio ...", flush=True)
+        image = build(args.board, args.case, gcc_rv, face, arch, args.dtype, extra_flags=hot)
+        samples = []
+        for run in range(args.reps):
+            exc, fields, _ = run_board(args.board, image, f"{args.case}-{face}-hot{run}",
+                                       pattern, "kat_report.txt")
+            if exc != 0 or fields is None or "elapsed_ns" not in fields:
+                print(f"[qemu-face] REFUSED: {face} run {run} did not report a time "
+                      f"(exit={exc}, fields={fields})", file=sys.stderr)
+                return None, None
+            per_iter = int(fields["elapsed_ns"]) / max(1, int(fields["repeat"]))
+            samples.append(per_iter)
+        samples.sort()
+        median = samples[len(samples) // 2]
+        spread = (samples[-1] - samples[0]) / median if median else 0.0
+        print(f"[qemu-face] {face} hot: median {median:,.0f} ns/chain, spread {spread:.1%} "
+              f"over {args.reps} run(s)", flush=True)
+        out[face] = {"image": str(image), "median_ns": median, "spread": spread,
+                     "hot": args.hot, "samples_ns": samples}
+
+    if args.instructions:
+        for face in ("F0", "F1"):
+            # A **separate** image without the hot loop: one instruction count per chain is what
+            # the number means, and 64x it would be 13M trace lines for a ratio that is identical
+            # either way (both faces would carry the same factor).
+            # **不带**热循环的独立镜像：指令数的单位是“一条链一次”，乘 64 只是让 trace 从 21 万行
+            # 涨到 1,300 万行，而比值两边乘同一个系数，一点也不会变。
+            image = build(args.board, args.case, gcc_rv, face, arch, args.dtype,
+                          extra_flags=["-DKAT_TIME=1"])
+            # `run_board` deletes its work directory, so the trace goes to a directory this
+            # process owns and reads before the run returns.
+            trace = pathlib.Path(tempfile.mkdtemp(prefix=f"insn-{face}-")) / "exec.log"
+            code, _, text = run_board(
+                args.board, image, f"{args.case}-{face}-trace", ratio_insn_re, "",
+                extra_args=["--qemu-arg=-singlestep", "--qemu-arg=-d", "--qemu-arg=exec",
+                            f"--qemu-arg=-D", f"--qemu-arg={trace}"])
+            if code != 0 or not trace.is_file():
+                print(f"[qemu-face] REFUSED: {face} produced no instruction trace "
+                      f"(exit={code})", file=sys.stderr)
+                shutil.rmtree(trace.parent, ignore_errors=True)
+                return None, None
+            with trace.open("rb") as handle:
+                count = sum(1 for _ in handle)
+            shutil.rmtree(trace.parent, ignore_errors=True)
+            print(f"[qemu-face] {face} instructions: {count:,}", flush=True)
+            out[face]["instructions"] = count
+
+    # The time ruler has a precondition that has to be **checked**, not assumed: qemu-user emulates
+    # RISC-V vector instructions one element at a time, so a face that runs V is timed at a
+    # different effective speed than one that does not. Measured 2026-12-07: `k2`'s F1 image holds
+    # 26 `vsetvli` and 55 vector loads while its F0 holds none, and the two rulers then pointed
+    # opposite ways (time 0.166x, instructions 1.750x). Agreement between the rulers is therefore
+    # not enough -- they can agree by luck -- so the vector test comes first.
+    #
+    # 时间尺子有一个必须先**检查**而不是假定的前提：qemu-user 逐元素模拟 RISC-V 向量指令，所以跑到
+    # V 的面与不跑的面被计时的有效速度不同。2026-12-07 实测：`k2` 的 F1 镜像有 26 个 `vsetvli`、
+    # 55 处向量访存，F0 一个也没有，于是两把尺子指向相反（时间 0.166x、指令数 1.750x）。所以
+    # “两把尺子一致”还不够——它们可能碰巧一致——向量检查要排在前面。
+    vector = {}
+    for face in ("F0", "F1"):
+        vector[face] = vector_ops(pathlib.Path(out[face]["image"]), gcc_rv)
+        print(f"[qemu-face] {face} vector instructions: {vector[face]}", flush=True)
+    time_admissible = all(count == 0 for count in vector.values())
+    if not time_admissible:
+        print("[qemu-face] the time ruler is NOT admissible here: a face runs vector instructions "
+              "and qemu-user emulates them element by element (ADR-008/ADR-S8)", file=sys.stderr)
+
+    s_time = out["F0"]["median_ns"] / out["F1"]["median_ns"] if out["F1"]["median_ns"] else None
+    result = {"case": args.case, "board": args.board, "dtype": args.dtype,
+              "instrument": "qemu-user: guest clock_gettime + dynamic instruction count (ADR-S8)",
+              "vector_ops": vector, "time_admissible": time_admissible,
+              "s_time": s_time if time_admissible else None, "faces": out}
+    ok = True
+    if s_time is None or not time_admissible:
+        # Not a failure: the instruction count is still a ratio, and it is the one the plan quotes
+        # when the time ruler is out. Only "no ruler at all" is a failure.
+        # 不是失败：指令数仍然是一个比值，时间尺子不可用时它就是计划引用的那个；只有“一把尺子都没有”
+        # 才算失败。
+        s_time = None if not time_admissible else s_time
+    if args.instructions and "instructions" in out["F0"] and "instructions" in out["F1"]:
+        s_insn = out["F0"]["instructions"] / out["F1"]["instructions"]
+        result["s_instructions"] = s_insn
+        # The rule: two rulers, one direction. A pair that disagrees is reported as a divergence
+        # and no ratio is claimed -- which is what ADR-008's discipline becomes once "wait for
+        # silicon" is no longer an option (ADR-S8).
+        # 规则：两把尺子，一个方向。不同向就报“分歧”且不出比值——这就是“等硅”不再是一个选项之后
+        # （ADR-S8），ADR-008 那条纪律的样子。
+        if s_time is None:
+            print(f"[qemu-face] S_instr={s_insn:.3f} (time ruler out: vector face under qemu-user)",
+                  flush=True)
+        elif (s_time - 1.0) * (s_insn - 1.0) <= 0.0:
+            print(f"[qemu-face] DIVERGED: time says {s_time:.3f}x and instructions say "
+                  f"{s_insn:.3f}x; neither is quoted", file=sys.stderr)
+            ok = False
+        else:
+            print(f"[qemu-face] S_time={s_time:.3f} S_instr={s_insn:.3f} (same direction)",
+                  flush=True)
+    return result, ok
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -302,6 +438,13 @@ def main():
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--dtype", choices=("f32", "i8"), default="f32",
                     help="the chain's output dtype; it chooses the report mode")
+    ap.add_argument("--ratio", action="store_true",
+                    help="also produce the relative A/B (guest time, optionally instructions)")
+    ap.add_argument("--reps", type=int, default=5, help="runs per face in --ratio mode")
+    ap.add_argument("--hot", type=int, default=64,
+                    help="KAT_REPEAT: chain iterations inside one timing bracket")
+    ap.add_argument("--instructions", action="store_true",
+                    help="also count dynamic instructions from a -singlestep trace (heavy)")
     args = ap.parse_args()
 
     board = rk.load_board(args.board)
@@ -344,6 +487,18 @@ def main():
         ok = verdict_i8(results["F0"], results["F1"], probes["F0"], probes["F1"])
     else:
         ok = verdict_f32(results["F0"], results["F1"])
+
+    if args.ratio:
+        print(f"[qemu-face] ratio mode: {args.reps} run(s) per face, {args.hot} chain(s) per "
+              f"bracket", flush=True)
+        ratio, ratio_ok = ratio_of(args, gcc_rv, arch, pattern, board)
+        if ratio is not None:
+            rout = ROOT / "workspace" / "qa" / "soc-accel" / "results" / \
+                f"qemu_ab_{args.case}_{args.board}.json"
+            rout.parent.mkdir(parents=True, exist_ok=True)
+            rout.write_text(json.dumps({"schema": 1, **ratio}, indent=2) + "\n", encoding="utf-8")
+            print(f"[qemu-face] ratio -> {rout.relative_to(ROOT)}", flush=True)
+        ok = ok and ratio_ok
 
     out = ROOT / "workspace" / "qa" / "soc-accel" / "results" / \
         f"qemu_face_{args.case}_{args.board}.json"

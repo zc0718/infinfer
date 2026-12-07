@@ -1,8 +1,21 @@
+/* `clock_gettime` is a POSIX call and this file is compiled with `-std=c11`, where glibc hides it
+ * unless the feature level is asked for. It has to precede **every** include -- the first one pulls
+ * glibc's `features.h`, and a level asked for afterwards is a level never applied.
+ *
+ * `clock_gettime` 是 POSIX 调用，而本文件以 `-std=c11` 编译，glibc 在那个模式下默认把它藏起来。
+ * 这行必须在**每一个** include 之前——第一个头就会拉进 glibc 的 `features.h`，之后再要级别等于
+ * 没要。 */
+#if !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 // Conan::ImportStart
 #include <infinfer/kernel/kernel.h>
+
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "kat_chain.h"
 #if defined(KAT_CHAIN_K1)
@@ -152,6 +165,17 @@
  * ——参考用 Q31 乘子/移位对，XNNPACK 用自己的——所以平局会落在边界两侧。需要更宽窗口的面
  * 在构建时自己写。 */
 #define KAT_REPORT_TOL_I8 1
+#endif
+
+/* How many times the chain ran inside the bracket; 1 when `KAT_REPEAT` is not given. Written into
+ * both report modes so a reader can turn `elapsed_ns` back into one chain run.
+ *
+ * 括号里跑了几次链；没给 `KAT_REPEAT` 时是 1。两种报告模式都写它，读者才能把 `elapsed_ns`
+ * 换算回单次。 */
+#if defined(KAT_REPEAT) && KAT_REPEAT > 1
+#define KAT_REPEAT_COUNT ((unsigned)KAT_REPEAT)
+#else
+#define KAT_REPEAT_COUNT 1u
 #endif
 
 #define KAT_EXIT_CHAIN 10  /* A cell returned non-OK. */
@@ -712,6 +736,12 @@ static void kat_time_close(void) {
  * 外部链接而非 `static`：下面的 RISC-V 启动桩按名字调用它。 */
 int kat_check(void) {
     kat_result r;
+    /* Zero on every build that does not bracket time; the report lines always print it, because a
+     * missing field would make the harness guess whether a number existed.
+     *
+     * 不量时间的构建里恒为 0；报告行总是把它打印出来，因为缺一个字段会让量具去猜"那个数到底
+     * 有没有"。 */
+    unsigned long long kat_elapsed_ns = 0ull;
 #if !defined(KAT_SELFCOMPARING) && !defined(KAT_NO_VERIFY)
     unsigned char expect[KAT_EXPECT_LEN];
 #endif
@@ -743,9 +773,49 @@ int kat_check(void) {
      * 稀释向 1——而被稀释的比值造不出胜负。 */
     kat_time_open();
 #endif
-    int status = kat_run(&r);
+    /* Userspace time ruler (ADR-S8). On a Linux target the chain is timed by `clock_gettime`, not
+     * by a target counter: qemu-user has no cycle counter to read, and the harness cannot time the
+     * process because the runner's own startup is larger than the chain (`k2i8` finishes in 0.01 s).
+     * The number is **host** time spent emulating, so it is admissible only as a relative A/B
+     * between two faces of the same image, paired with the dynamic instruction count.
+     *
+     * 用户态时间尺子（ADR-S8）。Linux 目标上用 `clock_gettime` 而不是目标侧计数器：qemu-user
+     * 没有周期计数器可读，而量具不能给进程计时，因为运行器自身的启动比链还长（`k2i8` 0.01 s
+     * 就结束）。这个数是**宿主**花在模拟上的时间，所以只能当同一镜像两个面之间的相对 A/B，
+     * 而且必须与动态指令数成对使用。 */
+#if defined(KAT_TIME) && !KAT_FREESTANDING && !defined(__arm__)
+    struct timespec kat_t0;
+    struct timespec kat_t1;
+    (void)clock_gettime(CLOCK_MONOTONIC, &kat_t0);
+#endif
+    /* `KAT_REPEAT` turns the chain into a hot loop, so a face has enough work to measure. It exists
+     * because the qemu-user faces are otherwise **below the host timer's resolution**: `k2i8` runs
+     * 209,215 instructions and finishes in 0.01 s, which is one tick of `/usr/bin/time` (measured
+     * 2026-12-07). It is a measurement switch only -- a chain with cross-call state would change
+     * meaning under it, so it is used on the stateless faces and nowhere else.
+     *
+     * `KAT_REPEAT` 把链变成热循环，让一个面有足够的活可量。它存在的原因是 qemu-user 的面否则
+     * **低于宿主计时器的分辨率**：`k2i8` 跑 209,215 条指令、0.01 s 结束，那是 `/usr/bin/time`
+     * 的一格（2026-12-07 实测）。它只是测量开关——带跨调用状态的链在它下面会变意思，所以只用在
+     * 无状态的面上。 */
+    int status = INFR_OK;
+#if defined(KAT_REPEAT) && KAT_REPEAT > 1
+    for (unsigned kat_rep = 0u; kat_rep < (unsigned)KAT_REPEAT; ++kat_rep) {
+        status = kat_run(&r);
+        if (status != INFR_OK) {
+            break;
+        }
+    }
+#else
+    status = kat_run(&r);
+#endif
 #if defined(KAT_TIME) && defined(__arm__)
     kat_time_close();
+#endif
+#if defined(KAT_TIME) && !KAT_FREESTANDING && !defined(__arm__)
+    (void)clock_gettime(CLOCK_MONOTONIC, &kat_t1);
+    kat_elapsed_ns = ((unsigned long long)kat_t1.tv_sec - (unsigned long long)kat_t0.tv_sec) * 1000000000ull +
+                     (unsigned long long)kat_t1.tv_nsec - (unsigned long long)kat_t0.tv_nsec;
 #endif
 
     if (status != INFR_OK) {
@@ -849,12 +919,15 @@ int kat_check(void) {
          * 数字必须走文件。 */
         FILE *report = fopen("kat_report.txt", "w");
         if (report != NULL) {
-            (void)fprintf(report, "count=%u mismatch=%u worst=%d at=%u tol=%d\n", (unsigned)count, mismatch,
-                          worst, (unsigned)worst_at, (int)(KAT_REPORT_TOL_I8));
+            (void)fprintf(report, "count=%u mismatch=%u worst=%d at=%u tol=%d repeat=%u elapsed_ns=%llu\n",
+                          (unsigned)count, mismatch, worst, (unsigned)worst_at, (int)(KAT_REPORT_TOL_I8),
+                          (unsigned)(KAT_REPEAT_COUNT), kat_elapsed_ns);
             (void)fclose(report);
         }
-        (void)printf("[kat] KAT_REPORT_BYTES count=%u mismatch=%u worst=%d at=%u tol=%d\n", (unsigned)count,
-                     mismatch, worst, (unsigned)worst_at, (int)(KAT_REPORT_TOL_I8));
+        (void)printf("[kat] KAT_REPORT_BYTES count=%u mismatch=%u worst=%d at=%u tol=%d repeat=%u "
+                     "elapsed_ns=%llu\n",
+                     (unsigned)count, mismatch, worst, (unsigned)worst_at, (int)(KAT_REPORT_TOL_I8),
+                     (unsigned)(KAT_REPEAT_COUNT), kat_elapsed_ns);
         return worst <= (int)(KAT_REPORT_TOL_I8) ? 0 : KAT_EXIT_EXPECT;
     }
 #elif defined(KAT_REPORT_DIFF) && KAT_REPORT_DIFF && !KAT_FREESTANDING
@@ -902,14 +975,14 @@ int kat_check(void) {
          * 以便手工跑镜像。 */
         FILE *report = fopen("kat_report.txt", "w");
         if (report != NULL) {
-            (void)fprintf(report, "count=%u worst=%.6e at=%u tol=%.6e\n",
-                          (unsigned)count, worst, (unsigned)worst_at,
-                          (double)(KAT_REPORT_TOL));
+            (void)fprintf(report, "count=%u worst=%.6e at=%u tol=%.6e repeat=%u elapsed_ns=%llu\n",
+                          (unsigned)count, worst, (unsigned)worst_at, (double)(KAT_REPORT_TOL),
+                          (unsigned)(KAT_REPEAT_COUNT), kat_elapsed_ns);
             (void)fclose(report);
         }
-        (void)printf("[kat] KAT_REPORT_DIFF count=%u worst=%.6e at=%u tol=%.6e\n",
-                     (unsigned)count, worst, (unsigned)worst_at,
-                     (double)(KAT_REPORT_TOL));
+        (void)printf("[kat] KAT_REPORT_DIFF count=%u worst=%.6e at=%u tol=%.6e repeat=%u elapsed_ns=%llu\n",
+                     (unsigned)count, worst, (unsigned)worst_at, (double)(KAT_REPORT_TOL),
+                     (unsigned)(KAT_REPEAT_COUNT), kat_elapsed_ns);
         return worst <= (double)(KAT_REPORT_TOL) ? 0 : KAT_EXIT_EXPECT;
     }
 #elif defined(KAT_NO_VERIFY)
