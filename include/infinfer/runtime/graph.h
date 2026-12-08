@@ -218,9 +218,12 @@ infr_status infr_conv2d_f32(const infr_tensor *input, const infr_tensor *filter,
  *            量化，零点可以任意。
  * @param workspace [en] Scratch source; rewound before returning, on every path. Needs
  *            `kernel_h * kernel_w * in_channels/groups` **bytes** for the window plus
- *            `out_channels * 4` bytes for the pixel's accumulators. The second buffer exists so the
- *            requantisation can be one call over a whole pixel instead of one call per channel: a
- *            call costs more than the arithmetic it performs (measured, gaps G-121).
+ *            `out_channels * 4` bytes for the pixel's accumulators. A per-channel filter needs a
+ *            further `out_channels * 12` bytes for its requantisation multipliers, which are
+ *            resolved once per call rather than once per output element (measured, gaps G-518).
+ *            The accumulator buffer exists so the requantisation can be one call over a whole
+ *            pixel instead of one call per channel: a call costs more than the arithmetic it
+ *            performs (measured, gaps G-121).
  * @param workspace [zh] 临时空间来源；任何返回路径上都会先回退。需要
  *            `kernel_h * kernel_w * in_channels/groups` 个**字节**装窗口，另加
  *            `out_channels * 4` 字节装一个像素的累加器。第二块缓冲区是为了让再量化能按整像素调用一次、

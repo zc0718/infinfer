@@ -668,6 +668,53 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
         }
     }
 
+    /* A per-channel filter's multiplier is resolved **once per call**, not once per output element.
+     * `channel_multiplier` divides two doubles and converts the ratio to a Q0.31 pair, and the
+     * measured cost of doing that per element was ~240 instructions per output element at C = 64
+     * (gaps G-518: 3,434 against 3,193 instructions per element, per-channel against per-tensor).
+     * The pairs are 12 bytes per channel, which is the price of removing the division from the
+     * inner loop; the caller's workspace is where that price is paid, and the header states it.
+     *
+     * 逐通道滤波器的乘子**每次调用解析一次**，而不是每个输出元素一次。`channel_multiplier` 要做
+     * 一次双精度除法并把比值转成 Q0.31 对，而逐元素做这件事的实测代价在 C = 64 时约为**每个输出
+     * 元素 240 条指令**（gaps G-518：逐通道 3,434 对逐张量 3,193 条/元素）。每通道 12 字节就是
+     * "把除法从内层循环里拿掉"的价钱；这笔钱付在调用方的工作区里，头文件写明了它。 */
+    struct RequantPair {
+        float multiplier;
+        int32_t q31;
+        int32_t shift;
+    };
+    RequantPair* pairs = nullptr;
+    if (filter->quant.kind == INFR_QUANT_PER_CHANNEL) {
+        void* pairs_raw = nullptr;
+        status = infr_workspace_alloc(workspace, static_cast<size_t>(plan.out_c) * sizeof(RequantPair),
+                                      alignof(RequantPair), &pairs_raw);
+        if (status != INFR_OK) {
+            (void)infr_workspace_release(workspace, mark);
+            return status;
+        }
+        pairs = static_cast<RequantPair*>(pairs_raw);
+        for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
+            infr_quant resolved{};
+            resolved.kind = INFR_QUANT_PER_TENSOR;
+            if (!infr_detail::channel_multiplier(*filter, *input, *output, oc, &resolved)) {
+                (void)infr_workspace_release(workspace, mark);
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            pairs[oc].multiplier = resolved.requant_multiplier;
+            pairs[oc].q31 = resolved.requant_multiplier_q31;
+            pairs[oc].shift = resolved.requant_shift;
+        }
+    }
+    /* One record reused across every element: the kernel only reads it, and asking the compiler to
+     * zero 48 bytes per element was part of the same cost the pairs above remove.
+     *
+     * 一条记录跨所有元素复用：内核只读它，而让编译器每个元素都清 48 字节，也是上面那对数组拿掉的
+     * 同一笔开销的一部分。 */
+    infr_quant element_quant{};
+    element_quant.kind = INFR_QUANT_PER_TENSOR;
+    element_quant.zero_point = output->quant.zero_point;
+
     for (uint32_t oy = 0U; oy < plan.out_h && status == INFR_OK; ++oy) {
         const int32_t base_y = static_cast<int32_t>(oy * plan.stride_h) - static_cast<int32_t>(plan.pad_h);
         for (uint32_t ox = 0U; ox < plan.out_w && status == INFR_OK; ++ox) {
@@ -743,16 +790,18 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                 }
             } else {
                 for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
-                    infr_quant quant{};
-                    quant.kind = INFR_QUANT_PER_TENSOR;
-                    quant.zero_point = output->quant.zero_point;
-                    if (!infr_detail::channel_multiplier(*filter, *input, *output, oc, &quant)) {
-                        status = INFR_ERR_INVALID_ARGUMENT;
-                        break;
-                    }
+                    /* Four field writes and a call. What used to be here -- a zero-initialised
+                     * 48-byte record, a double division and a Q0.31 conversion, per output element
+                     * -- measured at ~240 instructions per element (gaps G-518).
+                     *
+                     * 四次字段写加一次调用。这里原来做的事——一条清零的 48 字节记录、一次双精度
+                     * 除法、一次 Q0.31 转换，每个输出元素一遍——实测约 240 条指令/元素（gaps G-518）。 */
+                    element_quant.requant_multiplier = pairs[oc].multiplier;
+                    element_quant.requant_multiplier_q31 = pairs[oc].q31;
+                    element_quant.requant_shift = pairs[oc].shift;
                     const void* requant_inputs[2] = {accum + oc, bias != nullptr ? (bias + oc) : nullptr};
                     void* requant_outputs[1] = {&pixel[oc]};
-                    status = requant->fn(requant_inputs, requant_outputs, 1U, &quant);
+                    status = requant->fn(requant_inputs, requant_outputs, 1U, &element_quant);
                     if (status != INFR_OK) {
                         break;
                     }
