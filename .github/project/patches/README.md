@@ -1,6 +1,6 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=35b6c4ac…`, which answers **ten**
+> **Revision.** This document describes the patch as of `md5=b20acd8f…`, which answers **eleven**
 > rounds of upstream review. Round 5 settled `libm` as a platform default and derived the component
 > edges from `metadata.json`; **round 6** (`07aaa0a4…`, then `46f94928…` after round 7) is a correctness pass over that work and it
 > changed four things: the orchestrator step now **falls back** to the template's own check when a
@@ -64,6 +64,22 @@
 > its line count is 0 when its body is instantiated per translation unit -- and dropping the
 > tolerance from the *collector* to match the renderer would fail on data this recipe has read for
 > its whole life. No new fork, no budget change, nine files still reverse-apply to the pinned bytes;
+>
+> **Round 11 (2026-12-08, `md5=b20acd8f…`)** answers the review's question about `-lm` and it
+> **reverses round 5**. Round 5 made `m` a platform default and wrote it into two template files;
+> round 11 separates the two facts that version had merged -- "Unix keeps libm out of the C runtime"
+> is a *platform* fact, "this library needs libm" is a *project* fact -- and the template may know
+> only the first. The mechanism (`metadata.json:system_libs.<component>.<selector>` with the
+> selectors `all|unix|linux|macos|windows|baremetal`, three readers, absent means none) now lives in
+> the template, the declaration `{"c": {"unix": ["m"]}}` lives in **this project's** `metadata.json`,
+> and both template files lost their hardcoded `m`. The one behaviour change is Android, where the
+> two carriers used to disagree (CMake added `m`, the recipe did not) and now both do. Evidence is a
+> new gate, `syslibs_gate.py`: the shipped collection block is sliced out of `CMakeLists.txt` and the
+> shipped recipe helpers are extracted from `conanfile.py`, then run in a **pure C** link pair --
+> without the declaration `undefined reference to tanhf`, with it `-lm` on the link line -- because
+> the template's own `c_api_validation` hook forces the C++ driver, where libstdc++ supplies libm and
+> the probe would prove nothing (§3.1(e), §3.3, §3.4(c)). Round 11 also reclassifies two things as
+> fork-only rather than adoption candidates (§6) and corrects the lcov 1.x explanation in §3.2(f).
 >
 > **English abstract.** This repository is built on the `fcpp` library template (v0.3.11). A
 > handful of files belong to the template rather than to this library, and we had to change nine of
@@ -142,7 +158,7 @@ grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|INFR_|\.github/proj
 
 下面每条都按同一个格式写：**改了什么 → 为什么 → 不改会怎样 → 证据**。
 
-### 3.1 `conanfile.py`（7 处）
+### 3.1 `conanfile.py`（10 处）
 
 #### (a) `_OPTIONAL_DEPS` + 由 metadata 生成的 `options` / `default_options`
 
@@ -196,7 +212,7 @@ grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|INFR_|\.github/proj
 - **证据（实测）**：同一份 graph 里，厂商 id 随 `f32` 变化（`0f99…` → `8436…`），我们的 id
   **不变**（`c458…`）；加上这行之后变成 `edb8…` / `39b1…`，随配置分裂。
 
-#### (e) `libm`：为什么它**不**在 `metadata.json` 里（第 5 轮，改过三版）
+#### (e) `libm`：从“平台默认”改成 `system_libs` 通道（第 5 轮立、第 11 轮推翻重做）
 
 - **事实**：`libm` 不是 Conan 包（`conan search m/*` 在 conancenter 上是 0 条），也不是任何厂商库
   的子模块；它是 **glibc 的数学库**——`/usr/lib/x86_64-linux-gnu/libm.so` 是 `libc6-dev` 装的
@@ -205,24 +221,43 @@ grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|INFR_|\.github/proj
 - **为什么必须有人说**：实测——一个只调 `tanhf`/`expf` 的静态归档，`cc main.c -lthat_archive`
   报 `undefined reference to tanhf`；加 `-lm` 才过。所以包不声明它，就不能被任何不恰好链了
   GTest（其 imported target 带 `-lm`）的工程链接。
-- **三版改法，前两版都被否了**：
+- **四版改法，前三版都被否了**：
   1. `if self.settings.os != "Windows": system_libs = ["m"]` + 八行讲本项目 `exp/tanh` 的注释——
      **私域事实写进模板**。换一个不用数学库的项目就是多余声明，平台判断也留在配方里。
   2. `metadata.json: system_libs = {"c": {"Linux": ["m"]}}`——**人不可读**。`metadata.json` 是项目
-     自己要改的文件，写 `m` 等于要求使用者知道链接器约定 + Conan 的 `settings.os` 词表；知道的人
-     觉得多此一举，不知道的人根本写不出来。
-  3. **现在**：当作**平台默认**，与 `if(WIN32)` 同一类事实，写在模板里，项目一个字都不用写。
-- **两处载体，一处事实**：`CMakeLists.txt` 的 `if(UNIX AND NOT APPLE) target_link_libraries(
-  ${LIB_NAME}_c PUBLIC m)` 覆盖**树内构建与 `install(EXPORT)` 配置**；配方的
-  `cpp_info.system_libs = ["m"]` 覆盖 **Conan 消费者（CMakeDeps 只读 cpp_info，不读导出的
-  config）**。这不是 `component_requires` 那种"会漂的第二份数据"：两边对同一批平台都是无条件
-  常量，只可能同时缺失，不可能互相矛盾。（第 6 轮更正：这句话原来写得过强。两处覆盖的平台集并不
-  完全相同——CMake 是 `UNIX AND NOT APPLE`，配方是 `Linux/FreeBSD/SunOS`。在模板支持矩阵
-  （Linux/macOS/Windows/baremetal）上两者一致；Android 这类边缘平台上 CMake 会加、配方不加，但
-  bionic 把数学函数放在 libc、`-lm` 也被接受，**实际无害**。安不安全靠的是“不支持矩阵之外的
-  平台”，而不是“两边逐平台相等”。）
-- **边界**：只覆盖 `libm` 这一条 Unix 惯例。项目若要 `pthread`/`dl`，目前只能在配方里加一行——
-  模板里**故意**没有发明一个"系统库声明"的 metadata 键，理由就是上面第 2 版失败的原因。
+     自己要改的文件，写 `m` 等于要求使用者知道链接器约定 + Conan 的 `settings.os` 词表；知道的
+     人觉得多此一举，不知道的人根本写不出来。
+  3. **第 5 轮：当作平台默认写进模板**（`if(UNIX AND NOT APPLE) … PUBLIC m)` + 配方里
+     `system_libs = ["m"]`），理由是“Unix 把 libm 分出来是平台事实”。
+  4. **第 11 轮：机制进模板，数据进项目**（现在）。第 3 版被推翻的理由是它混淆了两件事——
+     “Unix 把 libm 分出去”是**平台事实**，“**这个库**要不要 libm”是**项目事实**；模板可以知道
+     前者，不能替项目决定后者。它在两处上暴露：一个不调数学函数的项目白拿 `-lm`；一个需要
+     `pthread`/`dl`/`ws2_32` 的项目**没有通道**，只能再去改模板。而且两个载体对 Android 的判断
+     不一致（CMake 加、配方不加）。
+- **现在的形状**（`metadata.json:system_libs`，顶层键，与 `dependencies` 平级）：
+
+  ```json
+  "system_libs": { "c": { "unix": ["m"] } }
+  ```
+
+  组件键 `c|cpp`、选择器 `all|unix|linux|macos|windows|baremetal`、值是**链接名**（`m`、
+  `pthread`、`ws2_32`，不写 `-l`、不写路径）。**键不存在 = 不加任何系统库**，所以模板自己的
+  `metadata.json` 一个字不改、`-lm` 的声明只在采用方的数据里。
+- **三个读者、一份事实**：schema 查形状（未知组件/选择器/空名直接拒），`CMakeLists.txt` 收集后
+  挂到 `_c`/`_cpp`（`PUBLIC`，因为它是声明到达树内构建与 `install(EXPORT)` 的唯一路径），配方在
+  `package_info()` 里把同一批名字写进 `cpp_info.components[...].system_libs`（CMakeDeps 只读
+  `cpp_info`、不读导出的 config）——**两个载体，一份数据**，取代了第 3 版那个“两处常量”。
+- **选择器语义两边同义**：`unix` = 非 Apple 的 Unix（CMake `UNIX AND NOT APPLE`；Conan
+  `Linux/FreeBSD/SunOS/Android`）。与第 3 版相比**唯一的行为变化是 Android**：以前 CMake 加、
+  配方不加，现在两边都加（bionic 提供 libm，`-lm` 是无害的兼容写法）；一边加一边不加才是缺陷。
+- **证据（新门禁 `syslibs_gate.py`，进 `ci.sh`）**：不是“跑一遍 conan create”，而是一对
+  **纯 C** 链接——同一个调用 `tanhf` 的翻译单元，不声明时 `undefined reference to tanhf`（红），
+  声明时链接行出现 `-lm` 且构建成功（绿）；块与配方方法都是**从出货文件里抽出来执行**的，不是
+  另写一份。另查“模板两个文件里不许出现库名”与“项目的 `metadata.json` 必须是那条声明”。
+  模板自带的 `c_api_validation.c` 钩子**不能**当证据：它强制 `LINKER_LANGUAGE CXX`，libstdc++
+  会把 libm 传进去，于是声明是否生效它都能链接。
+- **边界**：本通道只收“链接名”。需要完整路径/原始 flag 的项目用 CMake 自己的机制，不塞进来；
+  `compile_options`/`link_options` 本轮不做，将来若做可复用同一套选择器，但先有真实需求再设计。
 
 ### 3.2 `test_package/conanfile.py`（6 处 hunk，6 条说明）
 
@@ -321,8 +356,10 @@ grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|INFR_|\.github/proj
   不可读降级成警告，报告可能是空的而 CI 照样绿。这里只需忽略被包在里面的 `inconsistent`：本地
   实测（lcov 2.0-1）`--ignore-errors mismatch,source,inconsistent` 被接受且 `rc=0`，而
   `--ignore-errors bogusclass` 被拒（`rc=255`）——所以“被接受”这件事本身是有信息量的。
-- **为什么 1.x 空着**：1.x 从来不读分支记录，它不可能是踩到这条的那一腿；而它的类别表里没有
-  `inconsistent`，塞进去会被当成未知名字直接报错。
+- **为什么 1.x 空着**：1.x 的类别表里**没有 `inconsistent` 这个名字**，它的 `genhtml` 也没有这条
+  一致性检查，所以它既不是踩到这条的那一腿，也不可能接受这个类别名（传进去会被当成未知参数）。
+  **第 11 轮更正**：这里原来写的是“1.x 从来不读分支记录”，那是推错了一格——记录读不读与这条检查
+  存不存在是两件事，真实原因是后者。
 - **残留**：本机只有 lcov 2.0-1，**1.x 的真实行为仍未验证**；这一条与 §3.2(e) 的 1.x 现状是同一个
   未闭合项，不是新增的。
 
@@ -391,7 +428,29 @@ CI 里永远走不到（我们总经过 Conan）。
   工具链注入，是因为它更简单（没有第二套来源、header-only 也生效、构建文件一个字都不用改），
   而不是因为 CMake 做不到。
 
-### 3.4 `.github/misc/metadata.schema.json`（2 处）
+#### 第 11 轮新增：`system_libs` 的收集块与两处注入
+
+- **收集块放在 `if(IS_HEADER)` 之前**，于是两个分支看到同一对变量；它用 `LENGTH`+`MEMBER` 枚举
+  组件与选择器（就是上面那段被撤回的“不可实现”论证里说能做的写法），未知组件/未知选择器/
+  非数组/空名各自 `message(WARNING)` 后跳过——**裸 CMake 不漏声明**，这正是当初那段死代码缺的
+  性质：它静默，所以以为自己生效了。
+- **两处注入**：普通分支挂到 `_c`/`_cpp`（`PUBLIC`），头文件-only 分支把两个 bucket 都挂到
+  INTERFACE 目标。两处必须不一样（头文件-only 没有组件目标可挂），但读的是同一对变量。
+- **删掉了什么**：`if(UNIX AND NOT APPLE) target_link_libraries(${LIB_NAME}_c PUBLIC m)` 及其
+  “platform default”注释。删的不是 `m`，是“模板替项目决定”这件事（§3.1(e) 四版比较）。
+- **红/绿对照**（同一份数据、只差声明；由 `syslibs_gate.py` 在 `ci.sh` 里跑）：
+
+  | 探针 | 声明 | 结果 |
+  |---|---|---|
+  | 静态组件 + 纯 C 链接 | `{"c": {"unix": ["m"]}}` | 链接行 `['-lm']`，构建成功 |
+  | 同一 TU | 无 | `undefined reference to tanhf` |
+  | 头文件-only + 纯 C 链接 | `{"c": {"unix": ["m"]}}` | 链接行 `['-lm']`，构建成功 |
+  | 同一 TU | 无 | `undefined reference to tanhf` |
+
+- **为什么必须是纯 C 链接**：C++ 链接器会经 libstdc++ 把 libm 带进来，于是“能链接”什么都不证明
+  ——模板自带的 `c_api_validation.c` 钩子正好强制 `LINKER_LANGUAGE CXX`，所以它不能当这个证据。
+
+### 3.4 `.github/misc/metadata.schema.json`（4 处）
 
 #### (a) `optional_dependencies` 的结构
 
@@ -412,9 +471,22 @@ CI 里永远走不到（我们总经过 Conan）。
 - **证据（实测）**：`src/kernel/x86/register.c` 是可移植文件、两腿都编，却在单边相减下显示为
   "只有 macOS 有"；改成**两腿对称排除**后，共享集合相等，且每个被排除的前缀都会打印出来。
 
+#### (c) `system_libs`（第 11 轮）
+
+- 顶层 `system_libs` 属性：组件只允许 `c`/`cpp`，选择器只允许六种，值是非空字符串数组；
+  `additionalProperties: false` 三层都开，所以 `"z"`、`"solaris"`、`"m"`（非数组）、`[""]` 直接
+  被 schema 拒。
+- **为什么这也归 schema**：它是一个**新键**，而这份 schema 是 `additionalProperties: false` 的
+  ——不在这里声明，采用方写它就过不了校验（和 §3.4(a) 同一个理由）。
+- **描述里写了两件事**：缺省 = 不链任何系统库；名字是平台自己的链接名（`m`/`pthread`/`ws2_32`），
+  不是 `-l` 也不是路径。
+
 ### 3.5 `.github/misc/Codegen-Starter.txt`（1 处）
 
-- **改了什么**：追加两节蓝图（`[DEPENDENCIES: TWO SOURCES]`、`[CONDITIONAL DEPENDENCIES]`）。
+- **改了什么**：追加三节蓝图（`[DEPENDENCIES: TWO SOURCES]`、`[CONDITIONAL DEPENDENCIES]`，以及
+  第 11 轮的 `[SYSTEM LIBRARIES]`）。第三节写数据形状、选择器表、“absent = none”、“写链接名不写
+  `-l`/路径”，并举一个 `{"c": {"unix": ["m"]}}` 的例子——但**不往模板自身的 `metadata.json`
+  里放这个例子**，那会变成“模板替项目声明”。
 - **为什么**：这个文件是"新项目照抄的提示词"。契约只写在这一个仓库里，下一个项目就会重新发明
   一遍；写进蓝图，规则才会被复制。
 - **注意**：它描述的是**规则**，不是本库的具体依赖清单，所以对上游是通用的；上一版把这两节
@@ -554,7 +626,10 @@ G6 完全隐形**——正是这次事故同一类失败的另一半。在真树
 5. **蓝图两节**（3.5）：纯文档，零风险。
 6. **`component_requires` 从 metadata 推导**（3.3 第 5 轮）：无键时零行为，修的是"同一契约两处
    事实源"，而模板自己的 schema 已经声明了这个键、配方也已经消费它，只有 CMake 不知道。
-7. **`libm` 平台默认**（3.1(e)、3.3）：两个载体各自到达一类消费者，项目一个字不用写。
+7. **`system_libs` 通道**（3.1(e)、3.3、3.4(c)，第 11 轮）：模板只提供“怎么把数据变成链接”，
+   项目在自己的 `metadata.json` 里说“要不要 `m`、在哪个平台要”。缺省零行为，所以上游自己的
+   `metadata.json` 一个字不用改；而任何需要 `pthread`/`dl`/`ws2_32` 的项目从此有通道，不用再改
+   模板。取代了第 5 轮的“平台默认”提议（§3.1(e) 写了为什么那个版本站不住）。
 8. **`[ -f .github/project/scaffold_gate.py ]` 回退**（3.7）：它把一个项目接入点变成通用写法——
    自带门禁的项目用自己的，素树继续用模板的。第 6 轮 N14 就是因为缺这个回退：无条件指向项目自有
    文件会让模板的每个使用者都坏掉。
@@ -569,7 +644,10 @@ G6 完全隐形**——正是这次事故同一类失败的另一半。在真树
 
 **不建议上游采纳**：`hetai-package-matrix.yml` 的变量化只对**定义了 `HETAI_PLAN_ROOT` 仓库变量**
 的仓库成立；采纳时必须同时写入仓库变量并写进文档，否则是从"能用但泄漏个人路径"变成"不能用"。
-**纯 fork 记录、不属于模板**：其它 `tolerated` 条目里属于本项目自己的策略选择。
+**纯 fork 记录、不属于模板**：其它 `tolerated` 条目里属于本项目自己的策略选择，以及两项第 11 轮
+重新归类的东西——① `ci-orchestrator.yml` 里调 `.github/project/` 私有门禁的那个接入点：回退写法
+（N14）值得上游采纳，但**要不要有私有门禁**是项目自己的事，不进模板；② `hetai` 变量同理。
+这两项不列在采纳清单里，只作为“本项目为什么动过这个文件”的记录。
 
 ## 7. 评审者三步验证
 
@@ -742,3 +820,22 @@ CMake 3.19 起就有）。**结论保留、理由改掉**：我们仍然选择�
 | C1 | **macOS 腿** | **接受并修。** 第 10 轮首次跑到 macOS 的覆盖率那一步就红：`genhtml: ERROR: (corrupt) … : (inconsistent) "graph_exec.cpp":65: line is not hit but at least one branch on line has been evaluated`。这是 N24 的**另一半**——打开分支**读取**也打开了校验，而 tracefile 是采集侧在 `inconsistent` 容错下合并出来的。已让渲染器继承采集侧的容错（§3.2(f)），并说明为什么不连 `corrupt` 一起忽略 |
 | C2 | **commitlint** | **接受并修。** 首次推送的提交标题 136 字符，撞 `subject-max-length: 100` / `header-max-length: 120`，于是 Build / Cross Compile / Documentation / Security 四条腿**全被跳过**。改写为 77 字符后重推。教训：**门禁红之前先看红的是哪一关**，标题超长会让一份本来绿的改动看起来像"什么都没跑" |
 | C3 | 其余 17 条腿 | 全绿，其中包括**从未在本代码路径上跑过**的两条：`Cross Compile (arm-linux-a53)`、`Cross Compile (mcu-m4)`，以及三个平台的 Build |
+
+### 8.11 第 11 轮复审（`-lm` 的另一条形态，2026-12-08，`md5=b20acd8f…`）
+
+| # | 复审条目 | 处置 |
+|---|---|---|
+| R1 | `-lm` 从模板拿掉；机制进模板、数据进项目 | **接受，且这是本轮的主体。** 第 5 轮的“平台默认”被推翻，理由写在 §3.1(e)：模板可以知道“Unix 把 libm 分出去”，不能替项目决定“这个库要不要 libm”。两个模板文件里的硬编码 `m` 已删，声明只在本项目的 `metadata.json` |
+| R2 | 六个选择器 + `unix` 含 Android | **接受。** 选择器表与两边映射写在 §3.1(e)；**唯一行为变化是 Android**（原来 CMake 加、配方不加），现在两边都加，并在同一节写明为什么“一边加一边不加”才是缺陷 |
+| R3 | 三个读者、一份数据 | **接受。** schema / `CMakeLists.txt` / 配方各一处，§3.4(c)、§3.3 第 11 轮节、§3.1(e) 分别记录；`syslibs_gate.py` 断言“模板两个文件里不许出现库名”，所以第四个读者出现时会红 |
+| R4 | P1-6 纯 C 消费者探针 | **接受，但换了落点。** 模板自带的 `c_api_validation.c` 钩子强制 `LINKER_LANGUAGE CXX`，libstdc++ 会把 libm 传进去——用它做证据等于什么都没证明。改为 `.github/project/syslibs_gate.py`（进 `ci.sh`）：把**出货的**收集块从 `CMakeLists.txt` 切出来、把**出货的**配方方法用 `ast` 抽出来执行，再跑一对纯 C 链接（无声明 → `undefined reference to tanhf`；有声明 → 链接行 `-lm` 且构建成功），头文件-only 分支同样一对 |
+| R5 | P2-1 README §3.1(e) 改写 | **接受。** 已从“为什么不在 metadata.json 里”改写成“四版比较 + 通道说明”，并保留前三版被否的理由（那是这份文档最有价值的部分） |
+| R6 | P2-2 蓝图加 `[SYSTEM LIBRARIES]` | **接受。** 见 §3.5；例子只写在文档代码块里，**不进模板自己的 `metadata.json`**——那会变成“模板替项目声明” |
+| R7 | P2-3 patch 三分 A/B/C | **本轮不采纳，记下理由。** 这动的是 `scaffold_gate` 的契约（现在是“单 patch 反向应用”）与 `scaffold.json` 里 9 条 `tolerated` 的 `patch` 字段；和本轮“语义变更”混在一起会让复审同时读两件事。作为独立一轮做，前置条件写清楚：`G6` 要支持多 patch，`G7` 要为每份 patch 各钉一个 md5 |
+| R8 | P2-3 gate hook / `hetai` 移出采纳清单 | **接受。** §6 末尾已改成“这两项是 fork 记录，不是采纳候选”；回退写法（N14）仍建议上游采纳，但“要不要有私有门禁”是项目自己的事 |
+| R9 | P2-3 lcov 1.x docstring 更正 | **接受。** §3.2(f) 已改为“1.x 没有 `inconsistent` 这个类别、其 `genhtml` 也没有这条检查”，并注明原来那句“1.x 从不读分支记录”是推错了一格 |
+| R10 | P3 文档示例 + 收集块的脚本级测试 | **部分接受。** 示例进了蓝图与 §3.1(e)；脚本级测试已由 `syslibs_gate.py` 覆盖（头文件-only 与静态组件各一对红/绿），但复审提的**六类警告矩阵**还没进 gate——留在 `workspace/audit/gaps.md` 的待办里，不假装做了 |
+
+**本轮未上机的部分（如实记录）**：`linux` 选择器在真实 `project()` 里测过，`macos`/`windows`/
+`baremetal` 的谓词是 CMake 标准变量（`Darwin`/`WIN32`/`Generic`），本机没有对应工具链可跑，属于
+“按定义正确、未上机”；Conan 侧的七个 `settings.os` 值不依赖宿主，已逐格实测。

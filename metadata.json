@@ -101,6 +101,13 @@
       "infinfer_c"
     ]
   },
+  "system_libs": {
+    "c": {
+      "unix": [
+        "m"
+      ]
+    }
+  },
   "baremetal_white_list": [
     "cmsis-nn"
   ],

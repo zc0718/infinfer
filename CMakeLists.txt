@@ -117,6 +117,107 @@ collect_files(CPP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src" ${CPP_SOURCE_PATTERN
 collect_files(MODULE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/src" ${MODULE_PATTERNS})
 
 
+# System libraries come from `metadata.json:system_libs.<component>.<selector>`: the project says
+# which platform and which linker names, the template only links them. Absent means none, so a
+# project that never calls a math function does not get `-lm`. The selectors are this template's
+# own vocabulary -- all | unix (the non-Apple Unix C runtime, i.e. CMake's `UNIX AND NOT APPLE`) |
+# linux | macos (Darwin) | windows | baremetal (CMAKE_SYSTEM_NAME=Generic, the Conan baremetal
+# setting) -- and the recipe maps the same six words onto Conan's `settings.os`, so one entry
+# answers both questions a build file used to answer in two places.
+#
+# system_libs 读自 `metadata.json:system_libs.<component>.<selector>`：项目说平台与链接名，模板只负责
+# 链接。缺省就是不链，所以不用数学函数的项目不会白拿 `-lm`。选择器是模板自己的词表（all | unix |
+# linux | macos | windows | baremetal），配方把同样六个词接到 Conan 的 `settings.os` 上——一条记录
+# 同时回答“哪个平台”和“哪些名字”，而这正是以前要写在两个构建文件里的那两件事。
+set(HET_SYS_C_LIBS "")
+set(HET_SYS_CPP_LIBS "")
+string(JSON HET_SYS_ROOT_TYPE ERROR_VARIABLE HET_SYS_ROOT_ERROR TYPE "${METADATA_JSON}" system_libs)
+if(NOT HET_SYS_ROOT_TYPE STREQUAL "OBJECT" AND NOT HET_SYS_ROOT_TYPE MATCHES "NOTFOUND$")
+  # present but not an object: a declaration that cannot work must not be silent.
+  message(WARNING "system_libs is a ${HET_SYS_ROOT_TYPE}, not an object; ignored")
+elseif(HET_SYS_ROOT_TYPE STREQUAL "OBJECT")
+  string(JSON HET_SYS_COUNT LENGTH "${METADATA_JSON}" system_libs)
+  if(HET_SYS_COUNT GREATER 0)
+    math(EXPR HET_SYS_COMP_LAST "${HET_SYS_COUNT} - 1")
+    foreach(HET_SYS_COMP_INDEX RANGE 0 ${HET_SYS_COMP_LAST})
+      string(JSON HET_SYS_COMP MEMBER "${METADATA_JSON}" system_libs ${HET_SYS_COMP_INDEX})
+      if(NOT HET_SYS_COMP STREQUAL "c" AND NOT HET_SYS_COMP STREQUAL "cpp")
+        message(WARNING "system_libs.${HET_SYS_COMP}: known components are c, cpp; ignored")
+        continue()
+      endif()
+      string(JSON HET_SYS_COMP_TYPE ERROR_VARIABLE HET_SYS_COMP_ERROR TYPE
+              "${METADATA_JSON}" system_libs "${HET_SYS_COMP}")
+      if(NOT HET_SYS_COMP_TYPE STREQUAL "OBJECT")
+        message(WARNING "system_libs.${HET_SYS_COMP} is a ${HET_SYS_COMP_TYPE}, not an object; ignored")
+        continue()
+      endif()
+      string(JSON HET_SYS_SEL_COUNT LENGTH "${METADATA_JSON}" system_libs "${HET_SYS_COMP}")
+      if(HET_SYS_SEL_COUNT GREATER 0)
+        math(EXPR HET_SYS_SEL_LAST "${HET_SYS_SEL_COUNT} - 1")
+        foreach(HET_SYS_SEL_INDEX RANGE 0 ${HET_SYS_SEL_LAST})
+          string(JSON HET_SYS_SEL MEMBER "${METADATA_JSON}" system_libs "${HET_SYS_COMP}" ${HET_SYS_SEL_INDEX})
+          set(HET_SYS_MATCH FALSE)
+          if(HET_SYS_SEL STREQUAL "all")
+            set(HET_SYS_MATCH TRUE)
+          elseif(HET_SYS_SEL STREQUAL "unix")
+            if(UNIX AND NOT APPLE)
+              set(HET_SYS_MATCH TRUE)
+            endif()
+          elseif(HET_SYS_SEL STREQUAL "linux")
+            if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+              set(HET_SYS_MATCH TRUE)
+            endif()
+          elseif(HET_SYS_SEL STREQUAL "macos")
+            if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+              set(HET_SYS_MATCH TRUE)
+            endif()
+          elseif(HET_SYS_SEL STREQUAL "windows")
+            if(WIN32)
+              set(HET_SYS_MATCH TRUE)
+            endif()
+          elseif(HET_SYS_SEL STREQUAL "baremetal")
+            if(CMAKE_SYSTEM_NAME STREQUAL "Generic")
+              set(HET_SYS_MATCH TRUE)
+            endif()
+          else()
+            message(WARNING "system_libs.${HET_SYS_COMP}.${HET_SYS_SEL}: unknown selector; expected all|unix|linux|macos|windows|baremetal")
+          endif()
+          if(HET_SYS_MATCH)
+            string(JSON HET_SYS_SEL_TYPE ERROR_VARIABLE HET_SYS_SEL_ERROR TYPE
+                    "${METADATA_JSON}" system_libs "${HET_SYS_COMP}" "${HET_SYS_SEL}")
+            if(NOT HET_SYS_SEL_TYPE STREQUAL "ARRAY")
+              message(WARNING "system_libs.${HET_SYS_COMP}.${HET_SYS_SEL} is a ${HET_SYS_SEL_TYPE}, not an array; ignored")
+              continue()
+            endif()
+            string(JSON HET_SYS_LIB_COUNT LENGTH "${METADATA_JSON}" system_libs "${HET_SYS_COMP}" "${HET_SYS_SEL}")
+            if(HET_SYS_LIB_COUNT GREATER 0)
+              math(EXPR HET_SYS_LIB_LAST "${HET_SYS_LIB_COUNT} - 1")
+              foreach(HET_SYS_LIB_INDEX RANGE 0 ${HET_SYS_LIB_LAST})
+                string(JSON HET_SYS_LIB GET "${METADATA_JSON}" system_libs "${HET_SYS_COMP}" "${HET_SYS_SEL}" ${HET_SYS_LIB_INDEX})
+                if(HET_SYS_LIB STREQUAL "")
+                  message(WARNING "system_libs.${HET_SYS_COMP}.${HET_SYS_SEL}[${HET_SYS_LIB_INDEX}] is empty; ignored")
+                elseif(HET_SYS_COMP STREQUAL "c")
+                  list(APPEND HET_SYS_C_LIBS ${HET_SYS_LIB})
+                else()
+                  list(APPEND HET_SYS_CPP_LIBS ${HET_SYS_LIB})
+                endif()
+              endforeach()
+            endif()
+          endif()
+        endforeach()
+      endif()
+    endforeach()
+  endif()
+endif()
+# `all` and `unix` can both name the same library on Linux; one `-lm` is the intent.
+if(HET_SYS_C_LIBS)
+  list(REMOVE_DUPLICATES HET_SYS_C_LIBS)
+endif()
+if(HET_SYS_CPP_LIBS)
+  list(REMOVE_DUPLICATES HET_SYS_CPP_LIBS)
+endif()
+
+
 if(IS_HEADER AND ENABLE_PYBIND)
   message(FATAL_ERROR "enable_python_bindings needs compiled sources; header-only (is_header=true) has none")
 endif()
@@ -132,6 +233,12 @@ if(IS_HEADER)  # header-only package
 
   # the only thing a header-only package can enforce on its consumers is the standard
   target_compile_features(${LIB_NAME} INTERFACE cxx_std_${BUILD_CPPSTD})
+
+  # A header-only package has no component libraries, so both buckets land on the interface target.
+  # It is the same data and the same selectors; only the target that carries the link line differs.
+  if(HET_SYS_C_LIBS OR HET_SYS_CPP_LIBS)
+    target_link_libraries(${LIB_NAME} INTERFACE ${HET_SYS_C_LIBS} ${HET_SYS_CPP_LIBS})
+  endif()
 
   # A header-only package ships no TU, so one probe TU per public header proves it compiles for this toolchain.
   set(HEADER_PROBE_DIR "${CMAKE_CURRENT_BINARY_DIR}/header_probe")
@@ -285,21 +392,20 @@ else()  # general package
     endforeach()
   endif()
 
-  # Unix keeps the C math library separate from the C runtime; Windows folds it into the CRT and
-  # macOS into libSystem. A platform default, not a project declaration -- naming `m` is a linker
-  # convention, and a project should not have to write it down to be linkable. It appears once here
-  # and once in the recipe because the two reach different consumers: this line reaches the in-tree
-  # build and the `install(EXPORT)` config, `cpp_info.system_libs` reaches Conan consumers through
-  # CMakeDeps. Both are unconditional for the same platforms, so there is no value that can drift.
+  # `PUBLIC` and not `PRIVATE`: this line is the only way the declared names reach the in-tree
+  # build and the `install(EXPORT)` config, exactly as it did when `m` was written here by hand.
+  # The recipe sets `cpp_info.components[...].system_libs` from the same `metadata.json` entry for
+  # Conan consumers, which read cpp_info and never the exported config -- two carriers, one fact.
   #
-  # Unix 把 C 数学库与 C 运行库分开放，Windows 折进 CRT、macOS 折进 libSystem。这是**平台默认**而不是
-  # 项目声明——`m` 是链接约定，不该要求项目为了"能链接"去记住它。这里与配方各写一次，是因为两者到达
-  # 不同消费者：这一行进树内构建与 `install(EXPORT)` 配置，配方里的 `cpp_info.system_libs` 进
-  # Conan 消费者（CMakeDeps）。两边在模板支持矩阵（Linux/macOS/Windows/baremetal）上一致；
-  # Android 这类边缘平台两处策略不同（CMake 会加、配方不加）但都可用，因为 bionic 把数学函数放在
-  # libc 里。
-  if(UNIX AND NOT APPLE)
-      target_link_libraries(${LIB_NAME}_c PUBLIC m)
+  # 用 `PUBLIC` 而不是 `PRIVATE`：这一行是声明的库名到达树内构建与 `install(EXPORT)` 配置的唯一路径，
+  # 与当初手写 `m` 时完全一样。配方把同一个 `metadata.json` 条目写进
+  # `cpp_info.components[...].system_libs` 供 Conan 消费者使用（CMakeDeps 只读 cpp_info，不读导出的
+  # 配置）——两个载体，一份事实。
+  if(HET_SYS_C_LIBS)
+      target_link_libraries(${LIB_NAME}_c PUBLIC ${HET_SYS_C_LIBS})
+  endif()
+  if(HET_SYS_CPP_LIBS)
+      target_link_libraries(${LIB_NAME}_cpp PUBLIC ${HET_SYS_CPP_LIBS})
   endif()
 
   target_link_libraries(${LIB_NAME} INTERFACE ${LIB_NAME}_c ${LIB_NAME}_cpp)

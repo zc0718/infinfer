@@ -548,6 +548,26 @@ Before finishing, the agent MUST verify:
   the file's `default`, because it is a per-run choice. A package appears in this table or in
   `dependencies`, never in both -- the recipe refuses the doubled declaration.
 
+[SYSTEM LIBRARIES]
+  A system library (libm, pthread, dl, ws2_32) is a PROJECT fact, not a platform default: a
+  project that never calls a math function must not carry `-lm`. Declare it in the generated
+  project's own metadata.json as component -> selector -> linker names, and write NOTHING in a
+  build file:
+
+    "system_libs": { "c": { "unix": ["m"] } }
+
+  Selectors, and they are the template's own vocabulary (both readers map them, so the two
+  carriers cannot disagree): all | unix (the non-Apple Unix C runtime -- CMake's `UNIX AND NOT
+  APPLE`, i.e. Linux / FreeBSD / SunOS / Android) | linux | macos | windows | baremetal
+  (CMAKE_SYSTEM_NAME=Generic, the Conan baremetal setting). Names are the platform's linker
+  spelling, no `-l` and no path.
+  Absent means no extra system libraries -- that is the default and it changes nothing. Two
+  readers, one fact: CMakeLists.txt links them PUBLIC onto the component target (in-tree build and
+  `install(EXPORT)`), and the recipe sets `cpp_info.components[...].system_libs` for Conan
+  consumers, which read cpp_info and never the exported config. A tree that never runs the schema
+  gate still gets the same shape check from the recipe, and bare CMake warns instead of ignoring a
+  declaration it cannot use.
+
 ================================================================================
 END OF PROMPT — paste this into Copilot agent with all [FILL] sections completed
 ================================================================================

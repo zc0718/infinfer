@@ -235,6 +235,7 @@ class PackageRecipe(ConanFile):
         self._make_c_compatible()
         self._component_requires()  # fail fast on a bad component graph instead of at package_info time
         self._validate_optional_options()
+        self._validate_system_libs()  # same reason: a malformed declaration must not reach a link line
 
     def _validate_optional_options(self):
         """Generated options must not collide with the ones this recipe already declares, nor
@@ -479,6 +480,68 @@ class PackageRecipe(ConanFile):
                         f"component_requires: cycle between '{_from}' and '{_to}'; "
                         "declare exactly one direction")
         return _normalized
+
+    def _validate_system_libs(self):
+        """The shape of `system_libs` is enforced once, here: a known component, a known selector,
+        and a list of non-empty names.
+
+        The schema says the same thing; this is the check a tree that never runs the schema gate
+        still gets, and it can name the offending key. Measured on this repository: all five
+        rejections below name the exact cell, which a `jsonschema` message does not.
+
+        形状只在这里判一次：已知组件、已知选择器、非空名字数组。schema 说的是同一件事，这里是
+        “从不跑 schema 门禁的树”也能拿到的检查，而且能点出是哪个格子。
+        """
+        _components = {"c", "cpp"}
+        _selectors = {"all", "unix", "linux", "macos", "windows", "baremetal"}
+        _raw = self.meta.get("system_libs")
+        if _raw is None:
+            return
+        if not isinstance(_raw, dict):
+            raise ConanInvalidConfiguration(
+                "system_libs must be an object of component -> {selector: [names]}")
+        for _comp, _spec in _raw.items():
+            if _comp not in _components:
+                raise ConanInvalidConfiguration(
+                    f"system_libs.{_comp}: known components are {sorted(_components)}")
+            if not isinstance(_spec, dict):
+                raise ConanInvalidConfiguration(
+                    f"system_libs.{_comp} must be an object of selector -> [names]")
+            for _sel, _names in _spec.items():
+                if _sel not in _selectors:
+                    raise ConanInvalidConfiguration(
+                        f"system_libs.{_comp}.{_sel}: known selectors are {sorted(_selectors)}")
+                if not isinstance(_names, list) or any(not str(_n).strip() for _n in _names):
+                    raise ConanInvalidConfiguration(
+                        f"system_libs.{_comp}.{_sel} must be a list of non-empty names")
+
+    def _system_libs(self, component):
+        """Names from `metadata.json:system_libs.<component>` for the current configuration.
+
+        One entry answers both 'which platform' (the selector) and 'which names' (the array);
+        this only filters. `unix` is this template's alias for the non-Apple Unix C runtime --
+        the same set CMake matches with `UNIX AND NOT APPLE` -- so the two carriers cannot
+        disagree about a platform; the other selectors are the exact platform.
+
+        `unix` 是模板对“非 Apple 的 Unix C 运行库”的别名（与 CMake 侧的 `UNIX AND NOT APPLE`
+        同一个集合），其余选择器就是精确平台。两个载体因此不会对“哪个平台”有分歧。
+        """
+        _spec = (self.meta.get("system_libs") or {}).get(component) or {}
+        _os = str(self.settings.os)
+        _active = {"all"}
+        if _os in ("Linux", "FreeBSD", "SunOS", "Android"):
+            _active.add("unix")
+        _alias = {"Linux": "linux", "Macos": "macos", "Windows": "windows",
+                  "baremetal": "baremetal"}.get(_os)
+        if _alias:
+            _active.add(_alias)
+        _libs = []
+        for _sel, _names in _spec.items():
+            if _sel in _active:
+                for _name in _names:
+                    if _name not in _libs:
+                        _libs.append(_name)
+        return _libs
 
     def package_id(self):
         # Fold tools.build:cflags/cxxflags into package_id so each MCU ABI gets its own binary
@@ -759,13 +822,19 @@ class PackageRecipe(ConanFile):
         self.cpp_info.components[f"{self.name}_cpp"].requires = [[_t := _.split('@')[1],
                                                                   conan_targets[_t] if _t in conan_targets
                                                                   else _t][-1] for _ in _cpp]
-        # Unix keeps the C math library separate from the C runtime; Windows folds it into the CRT
-        # and macOS into libSystem. This is a platform default, not a project declaration: naming
-        # `m` is a linker-convention detail, and a project should not have to write it down to be
-        # linkable. Without it the package is unlinkable by anyone who does not happen to link
-        # GTest, whose imported target carries `-lm` and hid the gap.
-        if self.settings.os in ("Linux", "FreeBSD", "SunOS"):
-            self.cpp_info.components[f"{self.name}_c"].system_libs = ["m"]
+        # System libraries come from `metadata.json:system_libs.<component>` -- the project says
+        # which platform and which linker names. Without this the package is unlinkable by anyone
+        # who does not happen to link GTest, whose imported target carries `-lm` and hid the gap.
+        # `CMakeLists.txt` links the same entry for the in-tree build and the exported config; this
+        # is the Conan-consumer carrier (CMakeDeps reads cpp_info, never the exported config).
+        #
+        # 系统库来自 `metadata.json:system_libs.<component>`——项目说平台与链接名。少了这一句，
+        # 不恰好链了 GTest（其 imported target 带 `-lm`）的人就会拿到一个链不起来的包。
+        # `CMakeLists.txt` 把同一个条目链给树内构建与导出配置；这里是 Conan 消费者的载体。
+        for _component, _libs in (("c", self._system_libs("c")),
+                                  ("cpp", self._system_libs("cpp"))):
+            if _libs:
+                self.cpp_info.components[f"{self.name}_{_component}"].system_libs = _libs
         # A component may need another component: the edge belongs to the project, not to the recipe.
         for _from, _to in self._component_requires().items():
             self.cpp_info.components[_from].requires += _to

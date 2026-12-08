@@ -368,6 +368,13 @@
       "status": "covered",
       "by": "format_parity_gate.py",
       "what": "one model authored in ONNX and in TFLite, translated by both front ends, must yield the same graph up to a renaming of slots: same operator sequence, same parameters, same dtype/dims/element count per slot, same baked constants. Byte identity is measured to be false for a numbering reason (each front end declares slots in its own order) and that reason, with the cost of canonicalising it, is written in the script rather than assumed away"
+    },
+    {
+      "id": "system-lib-channel",
+      "from": "project",
+      "status": "covered",
+      "by": "syslibs_gate.py",
+      "what": "`metadata.json:system_libs` reaches a **pure C** link line and is the only thing that puts a library there: the shipped CMake collection block is sliced out of CMakeLists.txt and run against two fixtures (declared -> `-lm` on the link line; undeclared -> `undefined reference to tanhf`), the shipped recipe helpers are executed over seven OS values and six malformed shapes, and neither template file may name a library. The template's own `c_api_validation` hook cannot serve as this evidence because it forces LINKER_LANGUAGE CXX, where libstdc++ supplies libm transitively"
     }
   ]
 }

@@ -120,6 +120,15 @@
       "description": "Extra edges between the generated components, as {\"<name>_c\": [\"<name>_cpp\"]}; the recipe validates the names.",
       "additionalProperties": { "type": "array", "items": { "type": "string", "minLength": 1 } }
     },
+    "system_libs": {
+      "type": "object",
+      "description": "System libraries to link, per component. One entry answers both 'which platform' (the selector) and 'which names' (the array), so a project never states a platform fact in a build file and the template never decides for the project. Selectors: all | unix | linux | macos | windows | baremetal. Absent means no extra system libraries, so a project that does not use libm does not get one. Names are the platform's own linker spelling (m, pthread, dl, ws2_32) without the -l prefix; the template links exactly what is named here.",
+      "additionalProperties": false,
+      "properties": {
+        "c": { "$ref": "#/definitions/systemLibSelectors" },
+        "cpp": { "$ref": "#/definitions/systemLibSelectors" }
+      }
+    },
     "graphviz_bin": { "type": "string" },
     "doc_languages": { "type": "array", "items": { "type": "string" } },
     "doc_versions": { "type": "array", "items": { "type": "string" } },
@@ -188,6 +197,24 @@
     }
   ],
   "definitions": {
+    "systemLibSelectors": {
+      "type": "object",
+      "description": "Selector -> linker names for one component. `unix` is this template's own alias for the non-Apple Unix C runtime (the same set CMake matches with `UNIX AND NOT APPLE`), which is why the names are not Conan's `settings.os` spelling: one vocabulary, defined here, read the same way by both the CMake and the Conan side.",
+      "additionalProperties": false,
+      "properties": {
+        "all": { "$ref": "#/definitions/systemLibNames" },
+        "unix": { "$ref": "#/definitions/systemLibNames" },
+        "linux": { "$ref": "#/definitions/systemLibNames" },
+        "macos": { "$ref": "#/definitions/systemLibNames" },
+        "windows": { "$ref": "#/definitions/systemLibNames" },
+        "baremetal": { "$ref": "#/definitions/systemLibNames" }
+      }
+    },
+    "systemLibNames": {
+      "type": "array",
+      "description": "Linker names as the platform spells them, with no -l prefix and no path.",
+      "items": { "type": "string", "minLength": 1 }
+    },
     "depBucket": {
       "type": "object",
       "additionalProperties": { "type": "array", "items": { "type": "string" } }
