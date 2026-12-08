@@ -753,7 +753,7 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - ``conv2d``
    * - composed
    * - no-grad
-   * - the reverse needs a *window-gather* reverse (scatter-add over patches) and this operator is an executor-level composition of gather/fc/add, not a graph node -- 
+   * - the reverse needs a *window-gather* reverse (scatter-add over patches) and no node expresses a scatter-add
    * - ``dwconv2d``
    * - composed
    * - no-grad

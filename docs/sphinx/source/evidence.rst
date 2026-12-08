@@ -28,14 +28,14 @@ is this project's own matrix -- no model is judged against a second list.
      - **133**
      - every operator the model uses is a row of ``matrix.yml``
    * - models a **graph node** can run
-     - **108**
-     - every operator has a body the registry can dispatch; 25 of the covered models need a direct routine call instead
+     - **131**
+     - every operator has a body the registry can dispatch; 2 of the covered models need a direct routine call instead
    * - of those, fully differentiable
      - **51**
      - every operator has a proven gradient; 48 are graphs of pure arithmetic with no weight to train
    * - **usable: differentiable and has a weight**
      - **3**
-     - the only number worth quoting -- 3% of what a graph can run
+     - the only number worth quoting -- 2% of what a graph can run
 
 Two corrections are part of that table, not footnotes to it.
 
@@ -46,8 +46,8 @@ figure is ``3``, roughly seven times smaller.
 
 **Correction 2.** The second version still said ``can run = 133``. A node is
 dispatched by asking the kernel registry for a body *by name*, and a composed row has no body
-of its own, so 25 of those models cannot be reached by a graph at all. The
-figure is ``108``.
+of its own, so 2 of those models cannot be reached by a graph at all. The
+figure is ``131``.
 
 The operators that block the most models:
 
@@ -58,9 +58,6 @@ The operators that block the most models:
    * - operator
      - models
      - why a graph cannot dispatch it
-   * - ``conv2d``
-     - 25
-     - composed: the geometry lives in a routine, and a node carries no parameters
    * - ``transpose_conv``
      - 5
      - not implemented as an operator
@@ -69,6 +66,9 @@ The operators that block the most models:
      - not implemented as an operator
    * - ``custom``
      - 3
+     - not implemented as an operator
+   * - ``cast``
+     - 2
      - not implemented as an operator
 
 Do this project's own models fit a graph?

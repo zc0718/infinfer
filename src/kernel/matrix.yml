@@ -926,19 +926,40 @@ composed:
     onnx: [{op: Conv, where: "group == 1"}]
     uses: [fc, add]
     kat: graph_kat_k2_conv_micro
+    # A node can name this operator: `infr_conv2d_params` in the node's `params`, the extents in the
+    # slots, and the bias as an **optional third operand** -- which is why `op_row` grew a minimum
+    # arity rather than forcing a zero-filled bias slot into every model that has none.
+    #
+    # 节点可以点名这个算子：`infr_conv2d_params` 在节点的 `params` 里、尺寸在槽里、偏置是**可选的
+    # 第三个操作数**——这也正是 `op_row` 长出最小元数、而不是往每个没有偏置的模型里塞一个填零偏置槽
+    # 的原因。
+    node: true
     dtype_quant: [[fp32, none], [int8, tensor]]
     grad: no-grad
     grad_why: >-
-      the reverse needs a *window-gather* reverse (scatter-add over patches) and this operator
-      is an executor-level composition of gather/fc/add, not a graph node -- so there is neither
-      a node to attach a reverse to nor a registered body that could take the shapes. The C3
-      boundary is single-step adaptation of dense heads; adapting a convolutional backbone is a
-      product decision that would bring this work with it
+      the reverse needs a *window-gather* reverse (scatter-add over patches) and no node expresses a
+      scatter-add. Being a graph node -- which this operator now is, for the forward -- does not give
+      it one: a node is a place a reverse could attach, not a reverse. The C3 boundary is
+      single-step adaptation of dense heads; adapting a convolutional backbone is a product decision
+      that would bring this work with it
+    # 反向需要一次*窗口 gather* 的反向（对 patch 做 scatter-add），而没有节点能表达 scatter-add。
+    # 已经是一个图节点——本算子现在确实是，但只限前向——并不因此就有反向：节点是反向可以挂上去的位置，
+    # 不是反向本身。
+
   dwconv2d:
     tflite: [DEPTHWISE_CONV_2D]
     onnx: [{op: Conv, where: "group == in_channels"}]
     uses: [fc, add]
     kat: graph_kat_k2_conv_micro
+    # A node can name this one through the **same** dispatch as `conv2d`: `infr_conv2d_f32` takes both,
+    # and the only difference is `params.groups` (`1` against `in_channels`). Two rows because the
+    # matrix has to say which TFLite operator each serves; one node branch because the library has
+    # one routine and a second branch would be a second definition of "dispatch a convolution".
+    #
+    # 节点可以走与 `conv2d` **同一**分支点名它：`infr_conv2d_f32` 同时吃两者，唯一差别是 `params.groups`
+    # （`1` 对 `in_channels`）。两行是因为矩阵必须说清它们各自服务哪个 TFLite 算子；一个节点分支是因为
+    # 库里只有一个例程，第二个分支等于给"派发一次卷积"添第二份定义。
+    node: true
     dtype_quant: [[fp32, none], [int8, tensor]]
     grad: no-grad
     grad_why: >-

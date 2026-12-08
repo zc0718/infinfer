@@ -205,7 +205,8 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
         if (row == nullptr || node.inputs == nullptr || node.outputs == nullptr) {
             return INFR_ERR_UNSUPPORTED;
         }
-        if (node.input_count != row->arity || node.output_count != 1U) {
+        if (node.input_count > row->arity || node.output_count != 1U ||
+            node.input_count < (row->arity_min == 0U ? row->arity : row->arity_min)) {
             return INFR_ERR_UNSUPPORTED;
         }
         for (uint32_t i = 0U; i < node.input_count; ++i) {
@@ -411,6 +412,31 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
             }
+        } else if (same_name(node.op, "conv2d") || same_name(node.op, "dwconv2d")) {
+            /* The expected shape comes from `infr_conv2d_output_shape`, not from a stride/"halo"
+             * formula written again here: a second copy of that arithmetic is a second definition, and
+             * the two would disagree exactly at the odd-padding cases where it matters.
+             *
+             * 期望形状来自 `infr_conv2d_output_shape`，而不是在这里重写一遍步长/"半核"公式：那份算术的
+             * 第二份拷贝就是第二个定义，而两者恰好会在真正要紧的奇填充情形上不同。 */
+            if (node.params == nullptr || node.input_count < 2U || node.input_count > 3U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+            infr_shape expected{};
+            if (infr_conv2d_output_shape(static_cast<const infr_conv2d_params*>(node.params), &x_shape, &expected) !=
+                INFR_OK) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < expected.rank; ++a) {
+                if (y_shape.dims[a] != expected.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
         } else if (same_name(node.op, "sum") || same_name(node.op, "max")) {
             /* A reduction's output is one element, and saying so here is what lets `max` exist as a
              * node at all: without this branch the equal-extent rule below rejects it, because a
@@ -563,6 +589,42 @@ infr_status infr_graph_forward(infr_graph* graph) {
          * 现在因为"节点能带参数"而可以被点名的组合算子。它们的几何来自槽自身——这正是
          * `infr_graph_slot.shape` 必须先存在的原因：`slice` 需要的是阶数，不是元素数；一个从张量
          * 里切窗口的算子没法靠"让内核走 `elem_count` 个值"来派发。 */
+        if (same_name(node.op, "conv2d") || same_name(node.op, "dwconv2d")) {
+            /* Two or three operands: the bias is optional, which is why `op_row` grew a minimum
+             * arity. The bias pointer is passed as `nullptr` rather than as a zero-filled slot.
+             *
+             * 两个或三个操作数：偏置是可选的，这也是 `op_row` 长出最小元数的原因。偏置以 `nullptr`
+             * 传入，而不是一个填零的槽。 */
+            if (node.params == nullptr || node.input_count < 2U || node.input_count > 3U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
+            infr_tensor filter_view = slot_view(graph->slots[node.inputs[1]], graph->data[node.inputs[1]]);
+            const float* bias =
+                node.input_count == 3U ? static_cast<const float*>(graph->data[node.inputs[2]]) : nullptr;
+            infr_tensor output_view = slot_view(
+                out_slot,
+                graph
+                    ->data[out]); /* Same lending rule as `slice` and `softmax`: a training graph has no workspace, so a
+             * zero-capacity region turns "not provided" into BUFFER_TOO_SMALL rather than a null
+             * argument.
+             *
+             * 与 `slice`、`softmax` 同一条借用规则：训练图没有工作区，于是零容量区域把"没给"变成
+             * BUFFER_TOO_SMALL，而不是一个空参数错误。 */
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch = graph->workspace;
+            if (scratch == nullptr) {
+                (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
+                scratch = &empty_workspace;
+            }
+            const infr_status convolved =
+                infr_conv2d_f32(&input_view, &filter_view, bias, static_cast<const infr_conv2d_params*>(node.params),
+                                &output_view, scratch);
+            if (convolved != INFR_OK) {
+                return convolved;
+            }
+            continue;
+        }
         if (same_name(node.op, "softmax")) {
             infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
             infr_tensor output_view = slot_view(out_slot, graph->data[out]);

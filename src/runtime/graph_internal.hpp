@@ -94,6 +94,15 @@ struct op_row {
      * 体。这一行存在的理由是让 `init` 能接受这个节点（它拒绝任何在这里找不到的名字），也让训练单元
      * 能说出**为什么**拒绝反向，而不是在一个空体查询上失败。 */
     bool composed = false;
+    /* The **fewest** input slots the node may have; 0 means "exactly `arity`". Only an operator with
+     * an optional operand needs this, and `conv2d` is the first: its bias may be absent, and
+     * demanding a zero-filled bias slot so that one number can equal another would spend memory on a
+     * 128 KiB part to satisfy a validation rule.
+     *
+     * 节点至少需要的输入槽数；0 表示"恰好 `arity`"。只有带可选操作数的算子需要它，而 `conv2d` 是
+     * 第一个：偏置可以缺席，而为了"一个数与另一个数相等"去要求一个填零的偏置槽，会在 128 KiB 的片子上
+     * 为一条校验规则花掉内存。 */
+    uint32_t arity_min = 0;
 };
 
 inline constexpr op_row kOps[] = {
@@ -174,6 +183,17 @@ inline constexpr op_row kOps[] = {
      * `softmax` 是第三个。它需要 `dim(axis) + 2` 个 float 的工作区，图层像对 `slice` 那样借给它——
      * 而它保持形状，所以三个里它的校验最便宜：输出尺寸必须等于输入尺寸，轴必须在秩之内。 */
     {"softmax", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
+    /* `conv2d` is the largest of them and the first with an optional operand: `inputs[0]` is the
+     * NHWC input, `inputs[1]` the filter and `inputs[2]`, when present, the bias. Two or three.
+     *
+     * `conv2d` 是这些里最大的一个、也是第一个带可选操作数的：`inputs[0]` 是 NHWC 输入、
+     * `inputs[1]` 是滤波器、`inputs[2]`（若存在）是偏置。两个或三个。 */
+    {"conv2d", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/2U},
+    /* `dwconv2d` shares that row's dispatch: one routine, one branch, and the group count is the only
+     * thing that separates them.
+     *
+     * `dwconv2d` 与那一行共用派发：一个例程、一个分支，分开它们的只有组数。 */
+    {"dwconv2d", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/2U},
     {"add", nullptr, false, 2U},
     {"shift", nullptr, false, 2U},
     {"scale", nullptr, false, 2U},
