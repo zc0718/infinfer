@@ -269,6 +269,35 @@ typedef struct infr_matmul_params {
      * @brief [zh] 0 表示 `b` 是 `[K, N]`；1 表示 `b` 是 `[N, K]`。
      */
     uint32_t transpose_b;
+    /**
+     * @brief [en] Rows of the result; 0 means "take it from `a`'s own shape".
+     * @brief [zh] 结果的行数；0 表示"取自 `a` 自己的形状"。
+     * @note [en] The three extents exist because a product in an exported graph arrives through a
+     *            `Reshape` that changes the rank: the slot still carries the producer's shape
+     *            (`[1, k, h, w]`) while the product needs `[k, h*w]`, and the blob has one slot per
+     *            tensor rather than a second view of the same bytes. Carrying the geometry here is
+     *            the same answer `conv2d` gives for kernel/stride/padding -- the node says what it
+     *            means, and the operand's element count is checked against it so nothing is
+     *            reinterpreted silently. All three are 0 (derive from the shapes) or all three are
+     *            set; a mixture is refused.
+     * @note [zh] 这三个尺寸存在的原因是：导出图里的乘积是穿过一个**改变秩**的 `Reshape` 到来的——槽仍
+     *           带着生产者的形状（`[1, k, h, w]`），而乘积要的是 `[k, h*w]`，而 blob 是每个张量一个槽，
+     *           没有"同一份字节的第二个视图"。把几何放在这里，与 `conv2d` 对核/步长/填充给出的答案
+     *           是同一条：节点说出它的意思，而操作数的元素个数会拿它来校验，于是没有任何东西被悄悄重新
+     *           解释。三个要么全为 0（从形状取）、要么全部给出；混填会被拒绝。
+     * @since 0.1.0
+     */
+    uint32_t m;
+    /**
+     * @brief [en] Shared (reduction) extent; 0 means "take it from the shapes".
+     * @brief [zh] 公共（归约）长度；0 表示"从形状取"。
+     */
+    uint32_t k;
+    /**
+     * @brief [en] Columns of the result; 0 means "take it from the shapes".
+     * @brief [zh] 结果的列数；0 表示"从形状取"。
+     */
+    uint32_t n;
 } infr_matmul_params;
 
 /**

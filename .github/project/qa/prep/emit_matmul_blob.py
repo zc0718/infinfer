@@ -62,7 +62,7 @@ SLOTS = (
 
 NODES = (
     {"op": "input", "out": "ma"},
-    {"op": "matmul", "inputs": ["ma", "mb"], "outputs": ["my"], "p": (0, 0, 0, 0)},
+    {"op": "matmul", "inputs": ["ma", "mb"], "outputs": ["my"], "p": (2, 3, 2, 0)},
     {"op": "output", "inputs": ["my"]},
 )
 
@@ -73,7 +73,7 @@ def build() -> dict:
         "fixture": "matmul",
         "why": "the rank-2 product whose second operand is not a static fc weight; it runs inside "
                "the graph, not in the caller",
-        "graph": ["input(ma)", "matmul(a=ma, b=mb, transpose_b=0) -> my", "output(my)"],
+        "graph": ["input(ma)", "matmul(a=ma, b=mb, m=2, k=3, n=2) -> my", "output(my)"],
         "slots": [{"name": name, "dims": list(dims), "constant": bool(payload)} for name, dims, payload in SLOTS],
         "arithmetic": "exact (integer weights), so the test can compare with equality",
     }

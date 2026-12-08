@@ -1824,7 +1824,10 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
                 return false;
             }
             infr_matmul_params params{};
-            params.transpose_b = node.p[0];
+            params.transpose_b = node.p[3];
+            params.m = node.p[0];
+            params.k = node.p[1];
+            params.n = node.p[2];
             status = infr_matmul_f32(&a_t, &b_t, &params, &out_t, workspace);
         } else {
             *err = where + ": unknown op " + std::to_string(node.op);

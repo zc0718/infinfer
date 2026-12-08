@@ -77,7 +77,7 @@ PASSTHROUGH = {"Flatten", "Reshape", "Identity"}
 # 另一个的参数在 ONNX 里是属性（`Softmax` → `p[0]`）。它们同样是被翻译的，所以必须进 census 读作
 # "导入器服务这个算子"的集合——漏掉它们会让 R13a 把一个已服务的算子报成未服务，是反方向的同一类错。
 SPECIAL = {"LeakyRelu", "Softmax", "Pad", "Transpose", "Concat", "LayerNormalization", "Resize",
-           "Slice", "ConvTranspose"}
+           "Slice", "ConvTranspose", "MatMul"}
 # ONNX op_type -> the blob activation name (a `blobfmt.ACT` key).
 ACTIVATIONS = {
     "Relu": "relu",
@@ -101,20 +101,17 @@ ACTIVATIONS = {
 # 而沉默与“我们支持它”无法区分：`census_gate` 的 R13a 现在拒绝“既没翻译也没登记”的矩阵声称，
 # R13b 拒绝“工作已经完成却还留着”的条目。
 DEFERRED = {
-    # What is left is the set the project **decided not to translate**, with the reason: a bare
-    # `MatMul` would restate `Gemm`'s bias/transB rules, quantisation is the post-training step's
-    # output rather than an import, a general reduce needs an axis rule the format does not carry,
-    # and `LSTM` needs a sequence unrolled that this importer does not write. The seven composed
-    # operators that used to be deferred here (Softmax, Pad, Transpose, Concat, LayerNormalization,
-    # Resize, Slice) have all closed; they were never missing bodies, only the packing.
+    # What is left is the set the project **decided not to translate**, with the reason: quantisation
+    # is the post-training step's output rather than an import, a general reduce needs an axis rule
+    # the format does not carry, and `LSTM` needs a sequence unrolled that this importer does not
+    # write. A bare `MatMul` used to be here on the grounds that it would restate `Gemm`'s
+    # bias/transB rules; that reason died when a real exported segmentation head arrived with a
+    # `MatMul` whose two operands are both dynamic (gaps G-522), which `fc` cannot express at all.
     #
-    # 剩下的都是项目**裁定不翻译**的，连带理由：裸 `MatMul` 要把 `Gemm` 的 bias/transB 规则重述一遍，
-    # 量化是训练后步骤的产物而不是导入，通用归约需要格式并不携带的轴规则，`LSTM` 要解开一段序列而本
-    # 导入器不写那种循环。原先在这里的七个组合算子（Softmax、Pad、Transpose、Concat、
-    # LayerNormalization、Resize、Slice）都已收口——它们缺的从来不是实现体，只是打包。
-    "MatMul": "`fc` serves it at the library level, but the importer only translates `Gemm`, "
-              "which carries the bias and transB handling; a bare MatMul would need those "
-              "rules restated here, and MobileNetV3 has none",
+    # 剩下的都是项目**裁定不翻译**的，连带理由：量化是训练后步骤的产物而不是导入，通用归约需要格式
+    # 并不携带的轴规则，`LSTM` 要解开一段序列而本导入器不写那种循环。裸 `MatMul` 原先在这里，理由
+    # 是它会把 `Gemm` 的 bias/transB 规则重述一遍；当一份真实的导出分割头带来一个**两个操作数都是
+    # 动态的** `MatMul` 时，那条理由就不成立了（gaps G-522）——那种乘积 `fc` 根本表达不了。
     "QuantizeLinear": "quantisation is the PTQ step's output (PLAN P5.3), which emits the blob "
                        "directly; a model that still carries Q/DQ pairs is not translated yet",
     "DequantizeLinear": "the other half of the same pair; see QuantizeLinear",
@@ -383,6 +380,41 @@ def _nchw_to_nhwc(dims):
     return [n, h, w, c]
 
 
+def _resolve_reshape(requested, source):
+    """The concrete shape a **static** Reshape target asks for, or None.
+
+    ONNX's own rule for the two special values: `0` copies that axis from the input, `-1` takes
+    whatever is left. Anything else that is not positive is refused rather than guessed -- a
+    reshape this function cannot read is one the importer cannot honestly place.
+
+    ONNX 自己对两个特殊值的规则：`0` 照抄输入的该轴、`-1` 拿剩下的量。任何其它非正数一律拒绝而不是
+    猜——这个函数读不出的 reshape，就是导入器无法诚实地安置的那一种。
+    """
+    out = []
+    unknown = None
+    for axis, value in enumerate(requested):
+        if value == 0:
+            if axis >= len(source):
+                return None
+            out.append(int(source[axis]))
+        elif value == -1:
+            if unknown is not None:
+                return None
+            unknown = axis
+            out.append(1)
+        elif value > 0:
+            out.append(int(value))
+        else:
+            return None
+    if unknown is not None:
+        known = int(np.prod(out))
+        total = int(np.prod(source))
+        if known == 0 or total % known != 0:
+            return None
+        out[unknown] = total // known
+    return out
+
+
 def nchw_axis_to_nhwc(axis, rank):
     """Where an axis of an NCHW tensor sits in the NHWC tensor the blob stores.
 
@@ -548,6 +580,25 @@ def translate(model):
                 if after != before:
                     raise Unsupported(f"{label}: Reshape changes the element count ({before} -> "
                                       f"{after}); only shape-only reshapes are dropped")
+                # A reshape that **changes the rank** stays an alias for its *bytes* -- the blob has
+                # one slot per tensor and no second view of them -- but its **shape** is recorded as
+                # the reshape asked, because that is the truth about the tensor. A consumer that
+                # cannot derive the geometry from a slot (the mask product, whose slot still says
+                # rank 4) reads it from `shape_of` and carries it in the node's parameters, which is
+                # how `conv2d` already says what it means. Materialising the view instead would need
+                # a `copy` op code the format does not have.
+                #
+                # 改秩的 reshape 在**字节**上仍是别名——blob 是每个张量一个槽、没有第二个视图——但它的
+                # **形状**按 reshape 的要求记下来，因为那才是这个张量的真相。无法从槽推出几何的消费者
+                # （mask 乘积，它的槽还说秩 4）从 `shape_of` 读、并把几何带在节点参数里，这正是 `conv2d`
+                # 已有的"节点说出它的意思"。物化视图则需要一个格式里没有的 `copy` 操作码。
+                resolved = _resolve_reshape(requested, shape_of[src])
+                if resolved is None:
+                    raise Unsupported(f"{label}: Reshape target {requested} is not a static shape "
+                                      "this importer can resolve")
+                shape_of[node.output[0]] = list(resolved)
+                alias_of[node.output[0]] = src
+                continue
             alias_of[node.output[0]] = src
             shape_of[node.output[0]] = list(shape_of[src])
             continue
@@ -1302,6 +1353,58 @@ def translate(model):
                           "w": node.input[1], "b": bias_name})
             continue
 
+        if kind == "MatMul":
+            # A product whose second operand is **not** a static weight -- the case `fc` cannot
+            # express, because `fc` reads one `[out][in]` matrix the graph was built around while
+            # this node's operands are both produced by other nodes. A rank-changing `Reshape`
+            # upstream has already been materialised into its own slot by the passthrough branch,
+            # so both operands arrive here as rank-2 shapes the blob can point at.
+            #
+            # 第二操作数**不是**静态权重的乘积——`fc` 表达不了的那种：`fc` 读的是图围绕它搭起来的
+            # 一个 `[out][in]` 矩阵，而这个节点的两个操作数都由其它节点产出。上游那个改秩的
+            # `Reshape` 已经由直穿分支物化成自己的槽，所以两个操作数到这里时都是 blob 能指的秩 2 形状。
+            lhs_name, rhs_name = node.input[0], node.input[1]
+
+            def operand_dims(name):
+                """A MatMul operand is either produced by a node or is a constant initializer."""
+                if name in shape_of:
+                    return list(shape_of[name])
+                value = weights.get(name)
+                return list(value.shape) if value is not None else None
+
+            def operand_slot(name):
+                """Declare a constant operand as its own slot; a produced one already has a name."""
+                if name in shape_of:
+                    return edge(name)
+                value = weights[name]
+                shape_of[name] = list(value.shape)
+                declare_constant(name, list(value.shape),
+                                 np.ascontiguousarray(value, dtype="<f4").tobytes())
+                return name
+
+            a_dims = operand_dims(lhs_name)
+            b_dims = operand_dims(rhs_name)
+            if a_dims is None or b_dims is None:
+                raise Unsupported(f"{label}: a MatMul operand is neither produced nor a constant")
+            if len(a_dims) != 2 or len(b_dims) != 2:
+                raise Unsupported(f"{label}: only a rank-2 MatMul is supported, got {a_dims} x {b_dims}")
+            if a_dims[1] != b_dims[0]:
+                raise Unsupported(f"{label}: the reduction extents disagree ({a_dims} x {b_dims})")
+            out_dims = [int(a_dims[0]), int(b_dims[1])]
+            shape_of[node.output[0]] = list(out_dims)
+            declare(node.output[0], list(out_dims), b"")
+            a_slot = operand_slot(lhs_name)
+            b_slot = operand_slot(rhs_name)
+            # The geometry travels in the node's four words, because one operand's slot still carries
+            # the rank the `Reshape` above it did not change on disk. `p = (m, k, n, transpose_b)`.
+            #
+            # 几何放在节点的四个字里，因为其中一个操作数的槽还带着上游 `Reshape` 在盘上没有改掉的秩。
+            # `p = (m, k, n, transpose_b)`。
+            nodes.append({"op": "matmul", "inputs": [a_slot, b_slot],
+                          "outputs": [node.output[0]],
+                          "p": (int(a_dims[0]), int(a_dims[1]), int(b_dims[1]), 0)})
+            continue
+
         if kind in BINARY_OPS:
             lhs_name, rhs_name = node.input[0], node.input[1]
             lhs, rhs = edge(lhs_name), edge(rhs_name)
@@ -1420,7 +1523,18 @@ def translate(model):
     # 答案是 `boxes` **和** `scores`，而旧规则（blob 的输出就是最后一个节点的输出）永远只能说其中一个。
     # 单输出模型走同一条路，于是只有一条规则而不是两条——而这次声明不改变任何算术（G-304）。
     graph_outputs = [entry.name for entry in model.graph.output]
-    produced = {entry["out"] for entry in nodes}
+    # Both spellings, for the same reason the trailing comparison below reads both: a node that
+    # needs two operands writes `outputs`, and a `produced` set built from `out` alone would have
+    # called that node's result unproduced.
+    #
+    # 两种写法都认，理由与下面那处末尾比较相同：需要两个操作数的节点写的是 `outputs`，而只用 `out`
+    # 构造的 `produced` 集合会把那个节点的结果说成"没有生产者"。
+    produced = set()
+    for entry in nodes:
+        if "outputs" in entry:
+            produced.update(entry["outputs"])
+        elif entry.get("out") is not None:
+            produced.add(entry["out"])
     declared = []
     for name in graph_outputs:
         resolved = edge(name)
@@ -1449,7 +1563,16 @@ def translate(model):
     last = nodes[-1]
     last_outputs = list(last["outputs"]) if "outputs" in last else (
         [last["out"]] if last.get("out") is not None else [])
-    if declared == last_outputs:
+    # A graph with a node written in the **wide** spelling (`inputs`/`outputs`, which a two-operand
+    # product needs) has to be written with the wide record even when its answer is one tensor.
+    # `blobfmt.encode_node` translates the old spelling up, so only the version choice changes --
+    # and every graph without such a node keeps the bytes it had.
+    #
+    # 带**宽**写法节点（`inputs`/`outputs`，两操作数的乘积需要它）的图，即便答案只有一个张量，也必须
+    # 用宽记录写出。`blobfmt.encode_node` 会把旧写法向上翻译，所以变的只有版本选择——而没有这种节点的
+    # 图逐字节不变。
+    wide = any("inputs" in entry for entry in nodes)
+    if declared == last_outputs and not wide:
         return blobfmt.build(slots, nodes)
     # A declaration names two or more slots and produces none, which the v2/v3 record cannot say:
     # it has exactly one `out` field. The wide record exists for this, and a graph that needs it

@@ -1,0 +1,11 @@
+{
+  "fixture": "matmul_onnx",
+  "why": "the mask product of a segmentation head, imported from ONNX: a rank-changing Reshape feeding a MatMul whose two operands are both dynamic",
+  "graph": [
+    "input(x)",
+    "copy(Reshape x -> a [2,3])",
+    "matmul(a, b) -> y [2,2]",
+    "output(y)"
+  ],
+  "arithmetic": "exact (integer weights), so the test can compare with equality"
+}

@@ -307,13 +307,18 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # 落地之前的诚实状态。
       "quantize": 30, "dequantize": 31,
       # A rank-2 product whose second operand is **not** a static weight: `inputs = [a, b]`,
-      # `outputs = [out]`, `p = (transpose_b, 0, 0, 0)`. `fc` already covers the case where the
+      # `outputs = [out]`, `p = (m, k, n, transpose_b)`. `fc` already covers the case where the
       # second operand is an `[out][in]` weight; this code is for the other case -- the one a
-      # segmentation head needs, where the prototype matrix is another node's output.
+      # segmentation head needs, where the prototype matrix is another node's output. The three
+      # extents travel in the record because an operand that arrived through a rank-changing
+      # `Reshape` still carries its producer's rank in the slot, and the product is the only place
+      # that knows what shape it means -- the same reason `conv2d` carries its kernel and strides.
       #
       # 秩 2 的乘积，其第二操作数**不是**静态权重：`inputs = [a, b]`、`outputs = [out]`、
-      # `p = (transpose_b, 0, 0, 0)`。`fc` 已经覆盖了第二操作数是 `[out][in]` 权重的情形；
-      # 这个码是给另一种情形的——分割头需要的那一种，原型矩阵是另一个节点的输出。
+      # `p = (m, k, n, transpose_b)`。`fc` 已经覆盖了第二操作数是 `[out][in]` 权重的情形；
+      # 这个码是给另一种情形的——分割头需要的那一种，原型矩阵是另一个节点的输出。三个尺寸放在记录里，
+      # 是因为穿过改秩 `Reshape` 的操作数在槽里仍带着生产者的秩，而乘积是唯一知道它要什么形状的地方——
+      # 与 `conv2d` 自带核尺寸和步长同一个理由。
       "matmul": 32,
       }
 # The node's fused-activation attribute. `silu` is a **spelling** of `sigmoid` followed by `mul`, not a

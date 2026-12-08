@@ -65,24 +65,52 @@ infr_status infr_matmul_output_shape(const infr_shape* a_shape, const infr_shape
     if (a_shape == nullptr || b_shape == nullptr || params == nullptr || out_shape == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    /* Rank is checked here and not in the product below: `dims[0]`/`dims[1]` of a
-   * rank-1 shape are (extent, 0), and a "product" against a zero reduction
-   * would return OK with an empty answer that reads like a correct one.
-   *
-   * 秩在这里查、而不是留到下面的乘积里：秩 1 的形状的 `dims[0]`/`dims[1]` 是
-   * (长度, 0)， 对着一个零长度的归约做"乘积"会返回 OK
-   * 并给出一个读起来像正确结果的空答案。 */
-    if (a_shape->rank != 2U || b_shape->rank != 2U) {
-        return INFR_ERR_INVALID_ARGUMENT;
-    }
-    const uint32_t m = a_shape->dims[0];
-    const uint32_t k = a_shape->dims[1];
-    const uint32_t b0 = b_shape->dims[0];
-    const uint32_t b1 = b_shape->dims[1];
-    const uint32_t reduction = params->transpose_b == 0U ? b0 : b1;
-    const uint32_t n = params->transpose_b == 0U ? b1 : b0;
-    if (k != reduction) {
-        return INFR_ERR_INVALID_ARGUMENT;
+    /* Two ways to say the geometry, and the choice is the caller's: from the operands' own shapes
+     * (the ordinary case), or explicitly in the params (an operand that arrived through a
+     * rank-changing `Reshape`, whose slot still carries the producer's rank). A mixture of the two
+     * is refused, because "two of three extents given" has no reading that is not a guess.
+     *
+     * 两种说法，选择权在调用方：取自操作数自己的形状（常见情形），或显式写在参数里（操作数穿过了一个
+     * 改秩的 `Reshape`，槽里仍是生产者的秩）。两者混填被拒，因为"三个尺寸给了两个"没有一种读法不是猜。 */
+    const bool explicit_geometry = params->m != 0U || params->k != 0U || params->n != 0U;
+    uint32_t m = 0U;
+    uint32_t k = 0U;
+    uint32_t n = 0U;
+    if (explicit_geometry) {
+        if (params->m == 0U || params->k == 0U || params->n == 0U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        m = params->m;
+        k = params->k;
+        n = params->n;
+        /* The element counts are what make this check loud: an operand that does not hold `m * k`
+         * values would be reinterpreted silently otherwise, which is the failure mode the whole
+         * explicit form exists to prevent.
+         *
+         * 元素个数才是让这条检查响亮的那个东西：否则一个装不下 `m * k` 个值的操作数会被悄悄重新解释，
+         * 而这正是"显式形式"本身要防的失败。 */
+        if (a_shape->elem_count != m * k || b_shape->elem_count != n * k) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+    } else {
+        /* Rank is checked here and not in the product below: `dims[0]`/`dims[1]` of a rank-1 shape
+         * are (extent, 0), and a "product" against a zero reduction would return OK with an empty
+         * answer that reads like a correct one.
+         *
+         * 秩在这里查、而不是留到下面的乘积里：秩 1 的形状的 `dims[0]`/`dims[1]` 是 (长度, 0)，
+         * 对着一个零长度的归约做"乘积"会返回 OK 并给出一个读起来像正确结果的空答案。 */
+        if (a_shape->rank != 2U || b_shape->rank != 2U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        m = a_shape->dims[0];
+        k = a_shape->dims[1];
+        const uint32_t b0 = b_shape->dims[0];
+        const uint32_t b1 = b_shape->dims[1];
+        const uint32_t reduction = params->transpose_b == 0U ? b0 : b1;
+        n = params->transpose_b == 0U ? b1 : b0;
+        if (k != reduction) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
     }
     out_shape->rank = 2U;
     out_shape->dims[0] = m;
@@ -118,7 +146,14 @@ infr_status infr_matmul_f32(const infr_tensor* a, const infr_tensor* b, const in
     }
 
     const uint32_t m = expected.dims[0];
-    const uint32_t k = a->shape.dims[1];
+    /* The reduction extent comes from the params when they carried the geometry, because `a`'s own
+     * shape may still be the producer's (rank 4 after a `Reshape`). Falling back to `dims[1]`
+     * unconditionally would read four rows of a `[1, k, h, w]` operand as `k` and produce numbers
+     * of the right magnitude and the wrong indices.
+     *
+     * 归约长度在参数带着几何时取自参数，因为 `a` 自己的形状可能还是生产者的（`Reshape` 之后的秩 4）。
+     * 无条件回退到 `dims[1]`，会把一个 `[1, k, h, w]` 操作数的四「行」当成 `k`，产出量级对、下标错的数。 */
+    const uint32_t k = params->k != 0U ? params->k : a->shape.dims[1];
     const uint32_t n = expected.dims[1];
 
     /* Each output element is read once and written once, but a row of `a` and a

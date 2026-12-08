@@ -3,7 +3,7 @@
   "why": "the rank-2 product whose second operand is not a static fc weight; it runs inside the graph, not in the caller",
   "graph": [
     "input(ma)",
-    "matmul(a=ma, b=mb, transpose_b=0) -> my",
+    "matmul(a=ma, b=mb, m=2, k=3, n=2) -> my",
     "output(my)"
   ],
   "slots": [
