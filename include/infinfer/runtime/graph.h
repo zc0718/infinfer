@@ -434,6 +434,34 @@ infr_status infr_concat_f32(const infr_tensor *const *inputs, const infr_concat_
                             infr_workspace *workspace);
 
 /**
+ * @brief [en] Where a stack inserts its new axis, and how many tensors it stacks.
+ * @brief [zh] 堆叠把新轴插在哪里，以及堆叠多少个张量。
+ * @since 0.1.0
+ * @note [en] This type has no routine beside it, and that is the honest shape of the operator: a
+ *            stack is pure data movement that a **graph node** performs run by run, so the numbers
+ *            it needs reach the graph through `node.params` and nothing else takes them. It is a
+ *            separate type from `infr_concat_params` on purpose -- there `axis` names an axis the
+ *            operands already have, here it names the axis the result gains, and one struct with
+ *            two readings of the same field is the defect the operator table exists to prevent.
+ * @note [zh] 这个类型旁边没有对应的例程，而那正是这个算子诚实的形状：堆叠是由**图节点**按段执行的
+ *           纯数据搬运，于是它需要的数字经 `node.params` 到达图层、没有别的东西接手。它刻意与
+ *           `infr_concat_params` 分开——那里的 `axis` 是操作数已有的轴，这里的是结果新得的轴，而
+ *           一个字段两种读法的结构正是算子表要防的那种缺陷。
+ */
+typedef struct infr_pack_params {
+    /**
+     * @brief [en] Zero-based position the new axis takes in the output, `0..input_rank`.
+     * @brief [zh] 新轴在输出里的从 0 开始的位置，`0..输入秩`。
+     */
+    uint32_t axis;
+    /**
+     * @brief [en] Number of entries in the node's `inputs` array; must equal `input_count`.
+     * @brief [zh] 节点 `inputs` 数组的项数；必须等于 `input_count`。
+     */
+    uint32_t values_count;
+} infr_pack_params;
+
+/**
  * @brief [en] Which input axis becomes which output axis.
  * @brief [zh] 哪条输入轴变成哪条输出轴。
  * @since 0.1.0

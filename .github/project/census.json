@@ -67,7 +67,8 @@
       "GraphLstmF32/OneStepMatchesTheReference"
     ],
     "composed/max_pool2d/fp32/none": [
-      "GraphMaxPool2d/MatchesReferenceWithoutPadding"
+      "GraphMaxPool2d/MatchesReferenceWithoutPadding",
+      "GraphMaxPool2dNode/TheTiledWindowsPoolThroughTheNode"
     ],
     "composed/max_pool2d/int8/none": [
       "GraphMaxPool2d/Int8PaddingUsesTheSmallestByteNotZero"
@@ -77,6 +78,12 @@
     ],
     "composed/nms/fp32/none": [
       "BlobNms/TheGraphDecidesWhichBoxesSurviveAndSaysHowManyItPicked"
+    ],
+    "composed/pack/fp32/none": [
+      "GraphPackNode/StacksTwoPlanesAlongANewAxis"
+    ],
+    "composed/pack/int8/none": [
+      "GraphPackNode/Int8BytesAreCopiedAndNotConverted"
     ],
     "composed/pad/fp32/none": [
       "GraphPad/MatchesAnIndependentReference"
@@ -96,6 +103,9 @@
     ],
     "composed/rope/fp32/none": [
       "GraphBlobMinimind/OneBlobDecodesTheWholeDecoderToTheModelsOwnLogits"
+    ],
+    "composed/shape/fp32/none": [
+      "GraphShapeNode/TheExtentsComeOutAsInt32"
     ],
     "composed/slice/fp32/none": [
       "GraphSliceF32/ChannelCutKeepsThePixelOrder"

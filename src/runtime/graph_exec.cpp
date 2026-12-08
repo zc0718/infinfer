@@ -227,7 +227,16 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                 return INFR_ERR_UNSUPPORTED;
             }
         } else {
+            /* A row that declares an **index output** (`shape`) keeps the rule for its operands and
+             * exempts the slot it writes: the values it stores are extents, not samples, so they are
+             * int32 whatever the operand is. The exemption is the cell; which type the output must
+             * be is the operator's own validation.
+             *
+             * 声明了**下标输出**（`shape`）的行对它的操作数保留这条规则、只豁免它写的那个槽：它存的
+             * 值是各轴长度而不是采样值，所以无论操作数是什么类型，它们都是 int32。豁免是那一格；输出
+             * 必须是什么类型由算子自己的校验说。 */
             const infr_dtype node_dtype = slot_dtype(slots[out]);
+            const infr_dtype operand_dtype = row->index_output ? slot_dtype(slots[node.inputs[0]]) : node_dtype;
             for (uint32_t i = 0U; i < node.input_count; ++i) {
                 if (row->index_operand == i) {
                     /* Exempt, not unchecked: which type this operand must be is the operator's own
@@ -238,13 +247,19 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                      * 被检查的地方。在这里豁免它，正是上面那条规则能对其余每个操作数保持无条件的原因。 */
                     continue;
                 }
-                if (slot_dtype(slots[node.inputs[i]]) != node_dtype) {
+                if (slot_dtype(slots[node.inputs[i]]) != operand_dtype) {
                     return INFR_ERR_UNSUPPORTED;
                 }
             }
         }
         const infr_dtype node_dtype = slot_dtype(slots[out]);
-        if (node_dtype != INFR_DTYPE_F32 && slots[out].quant.kind == INFR_QUANT_NONE) {
+        /* An **index output** is the second exception to "an integer slot needs a scale": a dims
+         * vector is not a quantised activation, so there is nothing for a scale to describe. Every
+         * other integer slot still has to say where its scale came from.
+         *
+         * **下标输出**是"整数槽需要 scale"的第二处例外：一条各轴长度不是量化激活，没有任何东西需要
+         * scale 来描述。其它每一个整数槽仍然要说清它的 scale 从哪来。 */
+        if (node_dtype != INFR_DTYPE_F32 && slots[out].quant.kind == INFR_QUANT_NONE && !row->index_output) {
             /* An integer slot with no quantisation record has no scale, so every kernel that reads
              * one would reject it at run time -- after the graph was declared well formed. Refusing
              * it here keeps `infr_graph_init` the one place that says whether a graph is runnable.
@@ -392,6 +407,84 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                 y_shape.dims[2] != fused->hidden_size) {
                 return INFR_ERR_INVALID_ARGUMENT;
             }
+        } else if (same_name(node.op, "shape")) {
+            /* The output is a **dims vector**: rank 1, `rank` elements, int32.
+       * Nothing about the input needs checking beyond its rank being
+       * representable -- the values written are the extents themselves.
+       *
+       * 输出是一条**各轴长度向量**：1 维、`rank`
+       * 个元素、int32。输入除了"秩能表示"之外没有别的
+       * 要查——写进去的值就是各轴长度本身。
+       */
+            if (node.input_count != 1U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (slot_dtype(slots[out]) != INFR_DTYPE_I32 || y_shape.rank != 1U || y_shape.dims[0] != x_shape.rank) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        } else if (same_name(node.op, "pack")) {
+            /* A **new** axis, so the expected output shape is the operand's with one
+       * extent inserted -- the check is written as "the output minus that axis
+       * is the input", which is the same statement backwards and catches a
+       * wrong axis without a second formula. The parameters carry their own
+       * count for the reason `concat`'s do: accepting a node whose operand list
+       * disagrees with them would let the run walk read past the array.
+       *
+       * **新**轴，所以期望的输出形状是操作数的形状插进一条轴——这条检查写成"输出减去那条轴就是
+       * 输入"，是同一句话反过来讲，于是不用第二份公式也能抓住轴写错的情形。参数自带个数，理由与
+       * `concat`
+       * 的相同：接受一个操作数列表与它不一致的节点，会让运行趟读过数组末尾。 */
+            /* The operand count's bounds are the **table's** (`arity` 8, `arity_min` 1), refused
+             * before this branch runs, so they are not repeated here: a refusal no test can reach is
+             * not a refusal. What is left is the pair the table cannot know -- a missing `params`
+             * and a count that disagrees with the operand list.
+             *
+             * 操作数个数的上下界属于**表**（`arity` 8、`arity_min` 1），在这个分支之前就被拒了，所以
+             * 不在这里重复：测试到不了的拒绝不算拒绝。剩下的是表不可能知道的那一对——缺 `params`，以及
+             * 与操作数列表不一致的计数。 */
+            if (node.params == nullptr) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const auto* stack = static_cast<const infr_pack_params*>(node.params);
+            if (stack->values_count != node.input_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            /* `rank == INFR_TENSOR_MAX_RANK` is refused because the result would need one more axis
+             * than a shape can hold, and `stack->axis > rank` because the new axis has to land
+             * between existing ones or after the last (`axis == rank` is legal and tested).
+             *
+             * 秩等于 `INFR_TENSOR_MAX_RANK` 会被拒，因为结果需要比形状能装的多一条轴；`stack->axis >
+             * 秩` 也被拒，因为新轴必须落在既有轴之间或最后一条之后（`axis == rank` 合法且有测试）。 */
+            const infr_shape part_shape = slot_shape(slots[node.inputs[0]]);
+            if (part_shape.rank >= INFR_TENSOR_MAX_RANK || stack->axis > part_shape.rank) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t i = 1U; i < node.input_count; ++i) {
+                const infr_shape other = slot_shape(slots[node.inputs[i]]);
+                if (other.rank != part_shape.rank || other.elem_count != part_shape.elem_count) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+                for (uint32_t a = 0U; a < part_shape.rank; ++a) {
+                    if (other.dims[a] != part_shape.dims[a]) {
+                        return INFR_ERR_INVALID_ARGUMENT;
+                    }
+                }
+            }
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (y_shape.rank != part_shape.rank + 1U || y_shape.dims[stack->axis] != stack->values_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U, b = 0U; a < y_shape.rank; ++a) {
+                if (a == stack->axis) {
+                    continue;
+                }
+                if (y_shape.dims[a] != part_shape.dims[b]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+                ++b;
+            }
         } else if (same_name(node.op, "mean")) {
             /* No `params` to check, so the whole validation is the two shapes: a rank-4 input and an
              * output that is `[1,1,1,channels]` of it. The routine would refuse anything else in its
@@ -509,6 +602,34 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
             const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
             infr_shape expected{};
             if (infr_conv2d_output_shape(static_cast<const infr_conv2d_params*>(node.params), &x_shape, &expected) !=
+                INFR_OK) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < expected.rank; ++a) {
+                if (y_shape.dims[a] != expected.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
+        } else if (same_name(node.op, "max_pool2d")) {
+            /* Expected shape from `infr_max_pool2d_output_shape`. The operand count is exactly one
+             * by the table's own `arity`, so a pool with weights is refused before this branch
+             * runs; `channels` in the parameters must equal the input's last extent, and that is the
+             * routine's own check -- doing it here as well would be a second definition of the same
+             * rule, so it is left where it is.
+             *
+             * 期望形状来自 `infr_max_pool2d_output_shape`，操作数恰好一个：池化没有权重，第二个操作数
+             * 会成为这个算子描述不了的图。参数里的 `channels` 必须等于输入最后一维，而那是例程自己的
+             * 检查——在这里再做一遍就是同一条规则的第二份定义，所以留给它。 */
+            if (node.params == nullptr) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+            infr_shape expected{};
+            if (infr_max_pool2d_output_shape(static_cast<const infr_pool_params*>(node.params), &x_shape, &expected) !=
                 INFR_OK) {
                 return INFR_ERR_INVALID_ARGUMENT;
             }
@@ -806,6 +927,22 @@ infr_status infr_graph_forward(infr_graph* graph) {
             }
             continue;
         }
+        if (same_name(node.op, "max_pool2d")) {
+            infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
+            infr_tensor output_view = slot_view(out_slot, graph->data[out]);
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch = graph->workspace;
+            if (scratch == nullptr) {
+                (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
+                scratch = &empty_workspace;
+            }
+            const infr_status pooled = infr_max_pool2d_f32(
+                &input_view, static_cast<const infr_pool_params*>(node.params), &output_view, scratch);
+            if (pooled != INFR_OK) {
+                return pooled;
+            }
+            continue;
+        }
         if (same_name(node.op, "concat")) {
             infr_tensor tensor_storage[8] = {};
             const infr_tensor* views[8] = {};
@@ -1013,6 +1150,71 @@ infr_status infr_graph_forward(infr_graph* graph) {
                                     static_cast<const infr_lstm_fused_params*>(node.params), &output_view, scratch);
             if (unrolled != INFR_OK) {
                 return unrolled;
+            }
+            continue;
+        }
+        if (same_name(node.op, "shape")) {
+            /* No kernel and no routine: the answer is already in the slot's own
+       * shape. Writing it here rather than looking one up keeps "which
+       * operators need a body" honest -- this one needs none, and inventing a
+       * `shape` kernel would put a shape in a kernel signature, which the
+       * kernel contract does not carry -- the same reason every composed
+       * operator is a routine the graph calls rather than a body the registry
+       * holds.
+       *
+       * 没有内核、也没有例程：答案就在槽自己的形状里。写在这里而不是去查一个体，是为了让"哪些
+       * 算子需要一个体"保持诚实——这一个不需要，而发明一个 `shape`
+       * 内核会把形状塞进内核签名，
+       * 而内核契约并不携带形状——这也是每个组合算子都是图层自己调的例程、而不是注册表持有的体
+       * 的同一个理由。
+       */
+            const infr_shape x_shape = slot_shape(graph->slots[node.inputs[0]]);
+            auto* dims = static_cast<int32_t*>(graph->data[out]);
+            for (uint32_t a = 0U; a < x_shape.rank; ++a) {
+                dims[a] = static_cast<int32_t>(x_shape.dims[a]);
+            }
+            continue;
+        }
+        if (same_name(node.op, "pack")) {
+            /* Every run is one `copy` call, and the run count is the **outer** extent
+       * while the run length is everything from the inserted axis inwards:
+       * stacking inserts the new axis between them, so an operand's contiguous
+       * block lands at `(outer * values_count + i)`. No new kernel and no
+       * routine -- the body is the registered `copy`, which is what the matrix
+       * row claims it uses.
+       *
+       * 每一段都是一次 `copy`
+       * 调用，段数是**外层**长度、段长是从插入轴往里的一切：堆叠把新轴插在
+       * 两者之间，于是某个操作数里连续的一块落在 `(外层 * 个数 + i)`
+       * 处。没有新内核、也没有例程 ——体就是已注册的
+       * `copy`，那也是矩阵行声称用到的东西。 */
+            const auto* stack = static_cast<const infr_pack_params*>(node.params);
+            const infr_kernel_desc* body = find_body("copy", dtype, INFR_QUANT_NONE);
+            if (body == nullptr) {
+                return INFR_ERR_NOT_IMPLEMENTED;
+            }
+            const std::size_t width = element_bytes(dtype);
+            const infr_shape part_shape = slot_shape(graph->slots[node.inputs[0]]);
+            size_t outer = 1U;
+            size_t inner = 1U;
+            for (uint32_t a = 0U; a < part_shape.rank; ++a) {
+                if (a < stack->axis) {
+                    outer *= part_shape.dims[a];
+                } else {
+                    inner *= part_shape.dims[a];
+                }
+            }
+            auto* destination = static_cast<unsigned char*>(graph->data[out]);
+            for (size_t o = 0U; o < outer; ++o) {
+                for (uint32_t i = 0U; i < node.input_count; ++i) {
+                    const void* start[] = {
+                        static_cast<const unsigned char*>(graph->data[node.inputs[i]]) + (o * inner * width), nullptr};
+                    void* finish[] = {destination + (((o * node.input_count) + i) * inner * width)};
+                    const infr_status copied = body->fn(start, finish, static_cast<uint32_t>(inner), quant);
+                    if (copied != INFR_OK) {
+                        return copied;
+                    }
+                }
             }
             continue;
         }

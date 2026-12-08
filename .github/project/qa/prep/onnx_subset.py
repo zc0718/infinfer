@@ -137,6 +137,17 @@ DEFERRED = {
             "still does not do is unroll a sequence and permute nothing (ONNX's order is ours), so "
             "an `LSTM` node here would have to be rewritten as a loop this importer does not write: "
             "that is the state region (PLAN P2.8)",
+    # `Shape` produces **integer data about a tensor** rather than a value computed from it. The
+    # library has a node for it (`shape`, an int32 output over an f32 operand), but this importer
+    # emits blobs whose ops are the matrix's rows, and a blob would additionally have to say that
+    # the one int32 slot is not a quantised activation. That is a real extension of the blob
+    # vocabulary rather than a translation, so it is deferred with the reason instead of claimed.
+    #
+    # `Shape` 产出的是**关于张量的整数数据**，而不是从张量算出的值。本库有它的节点（`shape`，f32 操作数
+    # 上的 int32 输出），但本导入器产出的是"算子是矩阵里的行"的 blob，而一个 blob 还得额外说明那个
+    # int32 槽不是量化激活。那是 blob 词汇的一次真实扩展、不是一次翻译，所以带理由 defer，而不是认领。
+    "Shape": "the library has a `shape` node, but a blob would also have to say that its int32 slot "
+             "is not a quantised activation -- an extension of the blob vocabulary, not a translation",
 }
 HARD_SIGMOID_ALPHA = 1.0 / 6.0
 HARD_SIGMOID_BETA = 0.5

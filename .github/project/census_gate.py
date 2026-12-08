@@ -40,7 +40,12 @@ anything -- which is why PLAN P1.2 makes the two files mutually accountable:
   R7 `composed` rows are operators the graph layer assembles from kernels: they
      declare tflite / onnx / uses / kat, every `uses` names an existing kernel,
      and no name appears in both sections (a convolution that claims to be a
-     kernel body is exactly the defect this section exists to prevent).
+     kernel body is exactly the defect this section exists to prevent). A row
+     that declares `output: index` produces **metadata about a tensor** rather
+     than a value computed from one, so it assembles nothing and may name no
+     kernel -- the reason such an operator exists at all is that the kernel
+     contract deliberately does not carry shapes. The exemption is the declared
+     field, not an empty list: any other row with `uses: []` is still red.
   R8 every test name in a census entry is a real GTest id in `test_package/test/`
      (`Suite/Name`, parsed from `TEST`/`TEST_F`/`TEST_P`). R5 only asked whether a
      cell had a name; this asks whether the name is real. When the rule was added
@@ -177,9 +182,13 @@ def check_composed(composed, kernel_names, claims, problems):
             problems.append(f"matrix: composed '{name}' is missing {', '.join(missing)}")
             continue
         uses = entry["uses"]
-        if not isinstance(uses, list) or not uses:
-            problems.append(f"matrix: composed '{name}' uses must be a non-empty list of kernel names")
-        else:
+        metadata_output = entry.get("output") == "index"
+        if not isinstance(uses, list) or (not uses and not metadata_output):
+            problems.append(
+                f"matrix: composed '{name}' uses must be a non-empty list of kernel names "
+                "(only a row declaring output: index may name none)"
+            )
+        elif uses:
             for used in uses:
                 if used not in kernel_names:
                     problems.append(f"matrix: composed '{name}' uses '{used}', which is not a kernel in this file")
@@ -1320,6 +1329,26 @@ def selftest():
             },
             good_census,
             "declared as both a kernel and a composed operator",
+        ),
+        (
+            # R7: the metadata exemption is a declared field, not a loophole -- a row that
+            # computes values and names no kernel is still red.
+            "R7 empty uses without an index output",
+            {
+                "schema": 1,
+                "kernels": good_matrix["kernels"],
+                "composed": {
+                    "conv2d": {
+                        "tflite": ["CONV_2D"],
+                        "onnx": [{"op": "Conv"}],
+                        "uses": [],
+                        "kat": "pending",
+                        "grad": "todo",
+                    }
+                },
+            },
+            good_census,
+            "uses must be a non-empty list of kernel names",
         ),
         (
             "R7 blank kat",

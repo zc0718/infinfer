@@ -952,6 +952,35 @@ composed:
     dtype_quant: [[fp32, none]]
     grad: done
     grad_tests: [ComposedGrad/LayerNormIsDifferentiableAsItsOwnArithmetic]
+  pack:
+    tflite: [PACK]
+    # Empty on purpose, and for a reason this repository can state rather than one it inherited: a
+    # stack along a new axis is ONNX's `Unsqueeze` followed by `Concat`, so an importer can express
+    # it with two rows it already has, and a single matrix row for it here would claim a vocabulary
+    # ONNX does not have. The node exists for the case a graph builder needs (the corpus asks for it
+    # from `.tflite`), and the two-row spelling is what an ONNX model would be lowered through.
+    #
+    # 故意为空，理由是本仓能说出口的、而不是继承来的：沿新轴堆叠在 ONNX 里就是 `Unsqueeze` 接
+    # `Concat`，所以一个导入器用已有的两行就能表达它，而在这里给它单独一行等于认领一个 ONNX 没有的
+    # 词汇。节点存在是为了图构造方需要它的情形（语料里是 `.tflite` 要它），而两行的拼法是 ONNX 模型
+    # 会被降级走过来的一条。
+    onnx: []
+    # Named, not implied: the forward is pure data movement and every run of it is one call to this
+    # kernel, which is why the operator needs no routine and no new body.
+    #
+    # 点名而不是隐含：前向是纯数据搬运，它的每一段都是对这个内核的一次调用，所以本算子不需要例程、
+    # 也不需要新体。
+    uses: [copy]
+    kat: pending
+    node: true
+    dtype_quant: [[fp32, none], [int8, none]]
+    grad: no-grad
+    grad_why: >-
+      the output is the inputs rearranged, so the reverse is the same runs read back in: it exists,
+      but nothing would be learned by writing it -- a stack's operand order is fixed by the graph,
+      not by a weight, and no model here trains through one
+    # 输出就是各输入重排，所以反向是把同样那些段按原样读回去：它存在，但写出来学不到任何东西——
+    # 堆叠的操作数顺序由图决定、不由权重决定，而这里没有模型穿过它训练。
   concat:
     tflite: [CONCATENATION]
     onnx: [{op: Concat}]
@@ -1137,6 +1166,15 @@ composed:
     tflite: [MAX_POOL_2D]
     onnx: [{op: MaxPool}]
     uses: [max]
+    # `node: true` because the routine takes one operand and `infr_pool_params`, which is everything
+    # a node can carry -- and because the corpus measured this row as the last one a model was
+    # waiting on: `conv_test_model` has every operator as a matrix row and every dispatchable one
+    # but this, so the graph could reach it only by calling a routine.
+    #
+    # 记 `node: true`，因为该例程只吃一个操作数加 `infr_pool_params`，而那就是一个节点能带的一切——
+    # 也因为语料量出这一行是模型最后等着的那一个：`conv_test_model` 的每个算子都是矩阵里的一行、
+    # 可派发的也都齐了，只差这一个，于是图只能靠调例程才能到它。
+    node: true
     kat: graph_kat_k2_conv_micro
     dtype_quant: [[fp32, none], [int8, none]]
     grad: no-grad
@@ -1149,6 +1187,45 @@ composed:
       与它所用的 `max` 内核同一个决定：本算子只返回池化后的值、不返回位置，所以次梯度没有可以
       路由的目标。要路由就得有一个返回下标的池化，那是另一个输出元数不同的算子——为了让反向能跑
       而悄悄加上它，等于改变前向的返回值。
+  # The operator that returns **data about a tensor rather than from it**. It is the second row with
+  # no `params` at all (`mean` is the first) and the only one whose output slot is int32 while its
+  # operand is f32 -- not a quantised activation but a dims vector, which is why the graph's
+  # "one dtype per node" rule has exactly one table cell (`index_output`) for it and the scale
+  # requirement has the same exception.
+  #
+  # 那个返回**关于张量的数据而不是从张量算出的值**的算子。它是第二个完全没有 `params` 的行（`mean` 是
+  # 第一个），也是唯一一个输出槽是 int32、操作数是 f32 的行——那不是量化激活而是一条各轴长度向量，这也
+  # 正是图层的"一节点一 dtype"规则为它准备了一格（`index_output`）、scale 要求也有同一处例外的原因。
+  shape:
+    tflite: [SHAPE]
+    # Empty on purpose, and the gate that says so is right to ask: `onnx_subset` neither translates
+    # `Shape` nor defers it, so claiming it here would say the library serves an operator that no
+    # path from a model can reach. The node exists; the ONNX importer is where that would start.
+    #
+    # 故意为空，而这样问的那个门禁问得对：`onnx_subset` 既不翻译 `Shape` 也不 defer 它，在这里认领
+    # 它等于说本库服务一个没有任何从模型进来的路能到达的算子。节点是有的；要做的是 ONNX 导入器那一侧。
+    onnx: []
+    uses: []
+    # The one row in this section that assembles nothing, and the field is what says so rather
+    # than the empty list: `output: index` means the node emits **metadata about a tensor** and
+    # not a value computed from one, so there is no kernel composition to declare -- inventing a
+    # `shape` kernel would have to put the shape into a signature the kernel contract keeps free
+    # of shapes. `census_gate` reads this field, so a value-producing row cannot take the same
+    # shortcut by accident.
+    #
+    # 本节唯一一条什么都组合不起来的行，而说明这件事的是这个字段而不是空列表：`output: index` 意味着
+    # 节点产出的是**关于某个张量的元数据**、而不是从它算出的值，所以没有内核组合可声明——发明一个
+    # `shape` 内核只能把形状塞进内核契约刻意不放形状的签名里。`census_gate` 读这个字段，所以一条产出
+    # 数值的行没法靠巧合走上同一条捷径。
+    output: index
+    kat: pending
+    node: true
+    dtype_quant: [[fp32, none]]
+    grad: no-grad
+    grad_why: >-
+      the output is integer data about a tensor, not a value computed from it, so there is no
+      derivative to form: an extent does not move when a sample does
+    # 输出是关于一个张量的整数数据，不是从它算出来的值，所以没有导数可形成：采样值变，轴长不变。
   mean:
     tflite: [MEAN]
     onnx: [{op: ReduceMean}]

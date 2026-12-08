@@ -234,6 +234,16 @@ struct op_row {
      * 需要 2 的只有 `svdf`，理由是可核对的而不是风格上的：`infr_svdf_f32` 把激活写进 `output`、
      * **然后**才在 `state` 里移位延迟线，所以两者不能是同一个槽——别名会把输出毁掉。 */
     uint32_t outputs = 1U;
+    /* A row whose **output** is an index-typed slot rather than a computed tensor: `shape` writes
+     * dims as int32, which is data about the tensor rather than a value from it. Same reasoning as
+     * `index_operand` and the same shape of exception -- the cell says "this row's dtype rule has
+     * one exemption", and the operator's own validation says what the exempt slot must be.
+     *
+     * 输出是**下标类型**的槽而不是算出来的张量的行：`shape` 把各轴长度写成 int32，那是关于这个张量的
+     * 数据，不是从它算出来的值。理由与 `index_operand` 相同，例外的形状也相同——这一格说的是"这一行的
+     * dtype 规则有一处豁免"，而豁免的槽必须是什么类型由算子自己的校验说。
+     */
+    bool index_output = false;
 };
 
 inline constexpr op_row kOps[] = {
@@ -337,6 +347,16 @@ inline constexpr op_row kOps[] = {
      * `lstm_fused` 4、`svdf` 2、`mean` 2、`custom` 1——而四个里只有这一个既是活、又不是边界或递推。 */
     {"mean", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U,
      /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
+    /* `shape` is the operator that returns **data about a tensor rather than from it**: one int32
+     * slot holding the input's extents. Like `mean` it needs no `params` -- everything it reports is
+     * in the operand's own slot -- and like `embedding`'s index operand it is the one place the
+     * "one dtype per node" rule cannot hold, which is what `index_output` records.
+     *
+     * `shape` 是那个返回**关于张量的数据而不是从张量算出的值**的算子：一个 int32 槽，装着输入的各轴
+     * 长度。与 `mean` 一样它不需要 `params`——它报告的一切都在操作数自己的槽里；而与 `embedding` 的
+     * 下标操作数一样，它是"一节点一 dtype"唯一撑不住的地方，那正是 `index_output` 记下的事。 */
+    {"shape", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U,
+     /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false, /*outputs=*/1U, /*index_output=*/true},
     /* `lstm_fused` takes **fifteen** operands, and that is the whole reason it could not be a node
      * before: its twelve weights are separate tensors (`infr_lstm_fused_weights` holds twelve
      * pointers), and a node's `inputs` is an array -- so `arity` is all that was missing, not a new
@@ -414,6 +434,38 @@ inline constexpr op_row kOps[] = {
      */
     {"concat", nullptr, false, 8U, /*mixed_dtype=*/false, /*composed=*/true,
      /*arity_min=*/2U},
+    /* `pack` is the second variadic composed node and the only one that gives the result an axis none
+     * of its operands has: TFLite's `PACK` stacks N tensors along a **new** axis, so the axis is a
+     * position in the output rather than in the input. That is the whole reason it could not be
+     * spelled as `concat` -- same bytes moved, different geometry -- and why the arity bound lives
+     * here (eight, the same stack array) while the axis and the count travel in `infr_pack_params`.
+     *
+     * Its forward needs no routine and no new kernel: every run is a `copy` call, so the row says
+     * `uses: [copy]` and the graph walks the runs. A one-operand stack is legal and is an insert of a
+     * length-1 axis, which is what a importer produces after folding a single-input pack.
+     *
+     * `pack` 是第二个变长组合节点，也是唯一一个给结果一条它任何操作数都没有的轴的：TFLite 的 `PACK`
+     * 把 N 个张量沿一条**新**轴堆起来，所以那条轴是输出里的位置、不是输入里的。这正是它没法拼作
+     * `concat` 的全部原因——搬的字节一样、几何不一样——也是元数上界放在这里（八，与那块栈数组同源）
+     * 而轴与个数走 `infr_pack_params` 的原因。
+     *
+     * 它的前向不需要例程、也不需要新内核：每一段都是一次 `copy` 调用，所以这一行写 `uses: [copy]`、
+     * 由图层走这些段。单操作数堆叠是合法的，就是插入一条长度为 1 的轴，也是导入器折掉单输入 pack 之后
+     * 得到的东西。 */
+    {"pack", nullptr, false, 8U, /*mixed_dtype=*/false, /*composed=*/true,
+     /*arity_min=*/1U},
+    /* `max_pool2d` was the last composed row a model was waiting on: one model in the corpus has
+     * every operator as a matrix row and every one of them dispatchable except this one, which is
+     * what the instrument prints as "needs a routine call, not a graph". The routine already existed
+     * and takes exactly one operand plus `infr_pool_params`, so the row costs a table entry, a
+     * shape check against `infr_max_pool2d_output_shape` and one call -- the same shape of work as
+     * `mean`, with a window instead of a reduction.
+     *
+     * `max_pool2d` 是模型最后等着的那个组合行：语料里有一个模型每个算子都是矩阵里的一行、每个都能
+     * 派发、只差这一个——那正是仪器印成"需要一个例程调用而不是一张图"的东西。例程本来就有，只吃一个
+     * 操作数外加 `infr_pool_params`，所以这一行的代价是一条表项、一次对着 `infr_max_pool2d_output_shape`
+     * 的形状检查和一次调用——与 `mean` 同形的工作量，用一个窗口换掉一个归约。 */
+    {"max_pool2d", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U},
     /* `transpose_conv` has the same operand shape as `conv2d` -- input, filter,
      * optional bias -- and its own routine, because a transposed convolution is
      * not a convolution with different numbers.

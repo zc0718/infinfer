@@ -562,6 +562,12 @@ Composed operators
    * - NON_MAX_SUPPRESSION_V4, NON_MAX_SUPPRESSION_V5
    * - —
    * - nms
+   * - ``pack``
+   * - ``copy``
+   * - fp32/none, int8/none
+   * - PACK
+   * - —
+   * - pending
    * - ``pad``
    * - ``copy``
    * - fp32/none, int8/tensor
@@ -586,6 +592,12 @@ Composed operators
    * - —
    * - —
    * - minimind
+   * - ``shape``
+   * - —
+   * - fp32/none
+   * - SHAPE
+   * - —
+   * - pending
    * - ``slice``
    * - ``copy``
    * - fp32/none, int8/none
@@ -625,8 +637,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 28 · ``todo`` 1 · ``no-grad`` 22
-(30 kernels + 21 composed operators).
+**Now**: ``done`` 28 · ``todo`` 1 · ``no-grad`` 24
+(30 kernels + 23 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -804,6 +816,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - composed
    * - no-grad
    * - a selection, not a computation: the answer is a list of integer indices, and there is no derivative of "which box was kept"
+   * - ``pack``
+   * - composed
+   * - no-grad
+   * - the output is the inputs rearranged, so the reverse is the same runs read back in: it exists, but nothing would be learned by writing it -- a stack's operand or
    * - ``pad``
    * - composed
    * - done
@@ -820,6 +836,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - composed
    * - done
    * - ``ComposedGrad/RopeIsDifferentiableAsTheTransposedRotation``
+   * - ``shape``
+   * - composed
+   * - no-grad
+   * - the output is integer data about a tensor, not a value computed from it, so there is no derivative to form: an extent does not move when a sample does
    * - ``slice``
    * - composed
    * - done

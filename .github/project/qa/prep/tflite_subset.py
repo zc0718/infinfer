@@ -232,6 +232,30 @@ DEFERRED = {
     "IF": "control flow: a node would have to carry a subgraph, and the blob format has no such "
           "node; the one corpus model that uses it also needs VAR_HANDLE / READ_VARIABLE / "
           "CALL_ONCE, which is mutable state this subset does not have",
+    # `PACK` is a stack along an axis **none of its operands has**, and the library has a node for it
+    # (`pack`, `p = (axis, values_count)`). What is missing is on this side: the blob format's
+    # operator vocabulary is frozen in three places that must agree (the writer's table and both
+    # readers' dispatches), and a new code there is a format decision rather than a translation --
+    # the same wall `CONV_2D` would hit if it were not already in all three. Deferring it here keeps
+    # the matrix's claim honest: the node exists, the path from a model into it does not yet.
+    #
+    # `PACK` 是沿一条**任何操作数都没有的轴**的堆叠，本库有它的节点（`pack`，`p = (轴, 个数)`）。缺的
+    # 在这一侧：blob 格式的算子词表冻结在三个必须一致的地方（写出器的表与两个读取器的分派），在那里加
+    # 一个编码是格式决定而不是一次翻译——与 `CONV_2D` 若无缘存在于那三处时会撞上的同一堵墙。在这里
+    # defer 它，是为了让矩阵的认领保持诚实：节点有了，从模型进到它的路还没有。
+    "PACK": "the library has a `pack` node, but the blob format's operator vocabulary is frozen in "
+            "three tables that must agree -- a new code there is a format decision, not a translation",
+    # `SHAPE` produces **integer data about a tensor** rather than a value computed from it. The
+    # library has a node for it, but this importer emits blobs whose operators are the matrix's
+    # rows, and a blob would additionally have to state that the one int32 slot is not a quantised
+    # activation. That is an extension of the blob vocabulary rather than a translation, so it is
+    # deferred with the reason instead of being translated badly.
+    #
+    # `SHAPE` 产出的是**关于张量的整数数据**，而不是从张量算出的值。本库有它的节点，但本导入器产出的
+    # blob 的算子就是矩阵里的行，而一个 blob 还得额外声明那个 int32 槽不是量化激活。那是 blob 词汇的
+    # 一次扩展而不是一次翻译，所以带理由 defer，而不是做一次糟糕的翻译。
+    "SHAPE": "the library has a `shape` node, but a blob would also have to state that its int32 "
+             "slot is not a quantised activation -- an extension of the blob vocabulary",
     "CAST": "measured: the corpus's four casts are UINT32->INT32 (twice), INT16->FLOAT32 and "
             "INT16->INT32, plus INT32->INT8 at the int8 model's output -- none keeps the dtype, so "
             "the pass-through rule does not apply, and none is the f32<->i8 pair "
