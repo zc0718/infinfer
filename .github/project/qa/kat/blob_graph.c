@@ -141,6 +141,16 @@
  * 需要回来的那一条路。`blob_vocab_gate.py` 让这个缺席有名字，而不是让常量被忘掉——而那正是已经
  * 发生过的事：这个文件里根本没有 `quantize` 的码，另外两张表都有。 */
 #define KAT_BLOB_OP_QUANTIZE 30U
+/* The code exists and the **arm does not**, for the same reason `quantize` has no arm here: this
+ * reader runs a graph for a target that has no rank-2 slot form to bind `a` and `b` to, and the
+ * `fc` row it would compose is already reachable through the `fc` node. A blob that carries this
+ * code is refused **by name** (`KAT_BLOB_ERR_OP`) rather than mis-run, and `blob_vocab_gate.py`
+ * keeps that absence named so the constant cannot be forgotten.
+ *
+ * 码在、**分支不在**，理由与这里的 `quantize` 一致：本读取器服务的目标没有可用来绑 `a`、`b`
+ * 的秩 2 槽形态，而它要组合的 `fc` 行已经可以经由 `fc` 节点到达。带这个码的 blob 会**按名**被
+ * 拒绝（`KAT_BLOB_ERR_OP`）而不是跑错，而 `blob_vocab_gate.py` 让这个缺席有名字，常量不会被忘掉。 */
+#define KAT_BLOB_OP_MATMUL 32U
 /* The arm is compiled in only when a chain asks for it, the same rule the LSTM arm follows and for
  * the same reason: the MobileNet image already sits against a 32 KiB window, and a reader that
  * cannot run a node has to say so (`KAT_BLOB_ERR_OP`) rather than carry the code anyway.
@@ -920,8 +930,8 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             const uint32_t n = slot_floats(out_slot);
             const int8_t *codes;
             float *floats;
-            if (x_slot->dtype != KAT_BLOB_DTYPE_I8 || x_slot->byte_len == 0U ||
-                x_slot->quant_kind == 0U || slot_floats(x_slot) != n) {
+            if (x_slot->dtype != KAT_BLOB_DTYPE_I8 || x_slot->byte_len == 0U || x_slot->quant_kind == 0U ||
+                slot_floats(x_slot) != n) {
                 return KAT_BLOB_ERR_SLOT;
             }
             codes = codes_of(bytes, x_slot);
@@ -945,8 +955,8 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                     one.channel_zero_points = 0;
                     one.channel_count = 1U;
                     one.axis = 0U;
-                    status = infr_dequantize_i8(codes + (channel * (n / channels)),
-                                                floats + (channel * (n / channels)), n / channels, &one);
+                    status = infr_dequantize_i8(codes + (channel * (n / channels)), floats + (channel * (n / channels)),
+                                                n / channels, &one);
                 }
             } else {
                 infr_quant one;
@@ -1821,8 +1831,7 @@ static uint32_t i8_slot_count(const kat_i8_slot *slot) {
 
 /* Where an operand's bytes are: the caller's buffer, the blob's image, or the arena. */
 static const void *i8_slot_operand(const unsigned char *bytes, const kat_i8_slot *slot, const int8_t *input,
-                                   uint32_t input_slot, uint32_t index, unsigned char *arena,
-                                   const uint32_t *slot_at) {
+                                   uint32_t input_slot, uint32_t index, unsigned char *arena, const uint32_t *slot_at) {
     if (index == input_slot) {
         return (const void *)input;
     }
@@ -1832,9 +1841,9 @@ static const void *i8_slot_operand(const unsigned char *bytes, const kat_i8_slot
     return (const void *)(arena + slot_at[index]);
 }
 
-static int i8_bind_tensor(const unsigned char *bytes, const kat_i8_slot *slot, const int8_t *input,
-                          uint32_t input_slot, uint32_t index, unsigned char *arena,
-                          const uint32_t *slot_at, infr_tensor *tensor, infr_shape *shape) {
+static int i8_bind_tensor(const unsigned char *bytes, const kat_i8_slot *slot, const int8_t *input, uint32_t input_slot,
+                          uint32_t index, unsigned char *arena, const uint32_t *slot_at, infr_tensor *tensor,
+                          infr_shape *shape) {
     void *data;
     if (infr_shape_init(shape, (uint8_t)slot->rank, slot->dims) != INFR_OK) {
         return -1;
@@ -1980,10 +1989,9 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
             input_slot = node_out_slot[index];
         } else if (node_op[index] == KAT_BLOB_OP_OUTPUT) {
             /* A declaration: it produces no slot and computes nothing. */
-        } else if (node_op[index] == 1U || node_op[index] == 2U || node_op[index] == 4U ||
-                   node_op[index] == 5U || node_op[index] == 6U || node_op[index] == 7U ||
-                   node_op[index] == 8U || node_op[index] == 9U || node_op[index] == 10U ||
-                   node_op[index] == 11U || node_op[index] == 14U || node_op[index] == 18U ||
+        } else if (node_op[index] == 1U || node_op[index] == 2U || node_op[index] == 4U || node_op[index] == 5U ||
+                   node_op[index] == 6U || node_op[index] == 7U || node_op[index] == 8U || node_op[index] == 9U ||
+                   node_op[index] == 10U || node_op[index] == 11U || node_op[index] == 14U || node_op[index] == 18U ||
                    node_op[index] == KAT_BLOB_OP_ACTIVATION) {
             /* Everything the vocabulary can run goes in **node order**, whether or not its arm is
              * written yet: an operator that is still refused says so when it is reached, with the
@@ -2109,12 +2117,12 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
             const uint32_t b_index = node_w_slot[node];
             const uint32_t out_index = node_out_slot[node];
             if (b_index == NO_SLOT_I8 ||
-                i8_bind_tensor(bytes, &slots[a_index], input, input_slot, a_index, arena, slot_at,
-                               &a_tensor, &a_shape) != 0 ||
-                i8_bind_tensor(bytes, &slots[b_index], input, input_slot, b_index, arena, slot_at,
-                               &b_tensor, &b_shape) != 0 ||
-                i8_bind_tensor(bytes, &slots[out_index], input, input_slot, out_index, arena, slot_at,
-                               &out_tensor, &out_shape) != 0) {
+                i8_bind_tensor(bytes, &slots[a_index], input, input_slot, a_index, arena, slot_at, &a_tensor,
+                               &a_shape) != 0 ||
+                i8_bind_tensor(bytes, &slots[b_index], input, input_slot, b_index, arena, slot_at, &b_tensor,
+                               &b_shape) != 0 ||
+                i8_bind_tensor(bytes, &slots[out_index], input, input_slot, out_index, arena, slot_at, &out_tensor,
+                               &out_shape) != 0) {
                 return KAT_BLOB_ERR_SHAPE;
             }
             params.axis = node_p[node][0];
@@ -2175,21 +2183,19 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
                 quant_y.scale = slots[out_index].scale;
                 quant_y.zero_point = slots[out_index].zero_point;
                 if (node_op[node] == 6U) {
-                    requant = infr_add_i8_requant(
-                        (const int8_t *)i8_slot_operand(bytes, &slots[a_index], input, input_slot,
-                                                        a_index, arena, slot_at),
-                        (const int8_t *)i8_slot_operand(bytes, &slots[b_index], input, input_slot,
-                                                        b_index, arena, slot_at),
-                        (int8_t *)(arena + slot_at[out_index]), i8_slot_count(&slots[out_index]),
-                        &quant_a, &quant_b, &quant_y);
+                    requant = infr_add_i8_requant((const int8_t *)i8_slot_operand(bytes, &slots[a_index], input,
+                                                                                  input_slot, a_index, arena, slot_at),
+                                                  (const int8_t *)i8_slot_operand(bytes, &slots[b_index], input,
+                                                                                  input_slot, b_index, arena, slot_at),
+                                                  (int8_t *)(arena + slot_at[out_index]),
+                                                  i8_slot_count(&slots[out_index]), &quant_a, &quant_b, &quant_y);
                 } else {
-                    requant = infr_sub_i8_requant(
-                        (const int8_t *)i8_slot_operand(bytes, &slots[a_index], input, input_slot,
-                                                        a_index, arena, slot_at),
-                        (const int8_t *)i8_slot_operand(bytes, &slots[b_index], input, input_slot,
-                                                        b_index, arena, slot_at),
-                        (int8_t *)(arena + slot_at[out_index]), i8_slot_count(&slots[out_index]),
-                        &quant_a, &quant_b, &quant_y);
+                    requant = infr_sub_i8_requant((const int8_t *)i8_slot_operand(bytes, &slots[a_index], input,
+                                                                                  input_slot, a_index, arena, slot_at),
+                                                  (const int8_t *)i8_slot_operand(bytes, &slots[b_index], input,
+                                                                                  input_slot, b_index, arena, slot_at),
+                                                  (int8_t *)(arena + slot_at[out_index]),
+                                                  i8_slot_count(&slots[out_index]), &quant_a, &quant_b, &quant_y);
                 }
                 if (requant != INFR_OK) {
                     return KAT_BLOB_ERR_OP;
@@ -2246,13 +2252,11 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
             quant_y.kind = INFR_QUANT_PER_TENSOR;
             quant_y.scale = slots[out_index].scale;
             quant_y.zero_point = slots[out_index].zero_point;
-            if (infr_mul_i8_requant((const int8_t *)i8_slot_operand(bytes, &slots[a_index], input,
-                                                                    input_slot, a_index, arena, slot_at),
-                                    (const int8_t *)i8_slot_operand(bytes, &slots[b_index], input,
-                                                                    input_slot, b_index, arena, slot_at),
-                                    (int8_t *)(arena + slot_at[out_index]),
-                                    i8_slot_count(&slots[out_index]), &quant_a, &quant_b,
-                                    &quant_y) != INFR_OK) {
+            if (infr_mul_i8_requant(
+                    (const int8_t *)i8_slot_operand(bytes, &slots[a_index], input, input_slot, a_index, arena, slot_at),
+                    (const int8_t *)i8_slot_operand(bytes, &slots[b_index], input, input_slot, b_index, arena, slot_at),
+                    (int8_t *)(arena + slot_at[out_index]), i8_slot_count(&slots[out_index]), &quant_a, &quant_b,
+                    &quant_y) != INFR_OK) {
                 return KAT_BLOB_ERR_OP;
             }
             continue;
@@ -2273,9 +2277,9 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
             const uint32_t x_index = node_in_slot[node];
             const uint32_t y_index = node_out_slot[node];
             if (i8_bind_tensor(bytes, &slots[x_index], input, input_slot, x_index, arena, slot_at, &x_tensor,
-                              &x_shape) != 0 ||
+                               &x_shape) != 0 ||
                 i8_bind_tensor(bytes, &slots[y_index], input, input_slot, y_index, arena, slot_at, &y_tensor,
-                              &y_shape) != 0) {
+                               &y_shape) != 0) {
                 return KAT_BLOB_ERR_SHAPE;
             }
             if (x_shape.rank > 4U) {
@@ -2302,9 +2306,9 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
             const uint32_t x_index = node_in_slot[node];
             const uint32_t y_index = node_out_slot[node];
             if (i8_bind_tensor(bytes, &slots[x_index], input, input_slot, x_index, arena, slot_at, &x_tensor,
-                              &x_shape) != 0 ||
+                               &x_shape) != 0 ||
                 i8_bind_tensor(bytes, &slots[y_index], input, input_slot, y_index, arena, slot_at, &y_tensor,
-                              &y_shape) != 0) {
+                               &y_shape) != 0) {
                 return KAT_BLOB_ERR_SHAPE;
             }
             if (node_op[node] == 7U) { /* slice */
@@ -2491,7 +2495,7 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
                 }
             }
             if (apply_i8_activation(node_act[node], (int8_t *)out_data, out_count, out_slot->scale,
-                                 out_slot->zero_point) != 0) {
+                                    out_slot->zero_point) != 0) {
                 return KAT_BLOB_ERR_OP;
             }
             continue;
@@ -2506,14 +2510,13 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
         params.out_channels = out_slot->dims[3];
         params.groups = node_p[node][3] != 0U ? node_p[node][3] : 1U;
 
-        status = infr_conv2d_i8(&in_tensor, &w_tensor, b_slot == NULL ? NULL : bias_local, &params, &out_tensor,
-                               workspace);
+        status =
+            infr_conv2d_i8(&in_tensor, &w_tensor, b_slot == NULL ? NULL : bias_local, &params, &out_tensor, workspace);
         if (status != INFR_OK) {
             return KAT_BLOB_ERR_OP;
         }
-        if (apply_i8_activation(node_act[node], (int8_t *)out_data, slot_count_of[out_index],
-                                 out_slot->scale, out_slot->zero_point) !=
-            0) {
+        if (apply_i8_activation(node_act[node], (int8_t *)out_data, slot_count_of[out_index], out_slot->scale,
+                                out_slot->zero_point) != 0) {
             return KAT_BLOB_ERR_OP;
         }
     }

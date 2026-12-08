@@ -544,6 +544,12 @@ Composed operators
    * - UNIDIRECTIONAL_SEQUENCE_LSTM
    * - —
    * - pending
+   * - ``matmul``
+   * - ``fc``
+   * - fp32/none
+   * - —
+   * - MatMul
+   * - matmul
    * - ``max_pool2d``
    * - ``max``
    * - fp32/none, int8/none
@@ -637,8 +643,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 28 · ``todo`` 1 · ``no-grad`` 24
-(30 kernels + 23 composed operators).
+**Now**: ``done`` 28 · ``todo`` 2 · ``no-grad`` 24
+(30 kernels + 24 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -804,6 +810,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - composed
    * - no-grad
    * - a reverse would have to run the recurrence backwards over a sequence the graph does not keep -- R6's boundary, and the reason this row stays a forward even thou
+   * - ``matmul``
+   * - composed
+   * - todo
+   * - —
    * - ``max_pool2d``
    * - composed
    * - no-grad

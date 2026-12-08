@@ -1,0 +1,36 @@
+{
+  "fixture": "matmul",
+  "why": "the rank-2 product whose second operand is not a static fc weight; it runs inside the graph, not in the caller",
+  "graph": [
+    "input(ma)",
+    "matmul(a=ma, b=mb, transpose_b=0) -> my",
+    "output(my)"
+  ],
+  "slots": [
+    {
+      "name": "ma",
+      "dims": [
+        2,
+        3
+      ],
+      "constant": false
+    },
+    {
+      "name": "mb",
+      "dims": [
+        3,
+        2
+      ],
+      "constant": true
+    },
+    {
+      "name": "my",
+      "dims": [
+        2,
+        2
+      ],
+      "constant": false
+    }
+  ],
+  "arithmetic": "exact (integer weights), so the test can compare with equality"
+}

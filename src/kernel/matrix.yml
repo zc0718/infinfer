@@ -78,7 +78,16 @@ kernels:
       here would put "second derivative of relu" on a work list nobody intends to build.
   fc:
     tflite: [FULLY_CONNECTED]
-    onnx: [{op: Gemm}, {op: MatMul}]
+    # Two claimants for `MatMul`, so `where` says which one serves it: `fc` is the case where the
+    # second operand is a static `[out][in]` weight (the `Gemm` shape), and `matmul` is the case
+    # where it is dynamic or arrives reduction-axis-first. A model's `MatMul` therefore lands on a
+    # row either way, and the two rows are different implementations of the same product rather
+    # than two names for one thing.
+    #
+    # `MatMul` 有两个声称者，所以用 `where` 说清谁服务它：`fc` 是第二操作数为静态 `[out][in]`
+    # 权重的情形（`Gemm` 形状），`matmul` 是第二操作数为动态、或按归约轴在前送来的情形。于是
+    # 模型的 `MatMul` 无论如何都落到一行上，而这两行是同一个乘积的两种实现，不是一个东西的两个名字。
+    onnx: [{op: Gemm}, {op: MatMul, where: "the second operand is a static [out][in] weight"}]
     dtype_quant: [[fp32, none], [int8, tensor], [int16, tensor]]
     # Per-pair on purpose (gaps G-51): the DSP path is the dot product, and it
     # exists for both quantized element types -- int8 with packed lanes, int16
@@ -1515,6 +1524,44 @@ composed:
       derivative of "which box was kept". A detector trains through a matching rule that assigns
       ground truth to anchors, which is a loss-side decision rather than a derivative of this
       operator
+
+  # ---- The product `fc` cannot express (2026-12-08) ------------------------------------------------
+  # A rank-2 product whose second operand is **not** a static `[out][in]` weight. The case that
+  # motivated it: a segmentation head multiplies mask coefficients `[n, 32]` by the prototype matrix
+  # `[32, h*w]`, and that matrix is another node's output. `fc` is a dot-product kernel with no
+  # shape and no notion of which operand varies, so it has no way to say "this operand is the one
+  # being walked"; the product is therefore a row of its own, built from the same `fc` body.
+  #
+  # 秩 2 的乘积，其第二操作数**不是**静态的 `[out][in]` 权重。催生它的情形：分割头把 mask 系数
+  # `[n, 32]` 乘上原型矩阵 `[32, h*w]`，而那个矩阵是另一个节点的输出。`fc` 是没有 shape、
+  # 也没有"哪个操作数在变"这个概念的 点积内核，所以它无法说出"被走查的是这个操作数"；于是
+  # 这个乘积自成一格，由同一个 `fc` 体组合而成。
+  #
+  # `transpose_b` is a parameter and not a second row: `[K, N]` and `[N, K]` are the same product,
+  # and two rows would be two places to keep the same arithmetic correct. The operator absorbs the
+  # layout instead of asking the caller to transpose -- a transpose is a whole pass over memory.
+  #
+  # `transpose_b` 是参数而不是第二行：`[K, N]` 与 `[N, K]` 是同一个乘积，两行就是两处要维护同
+  # 一段算术。算子吸收布局，而不是要求调用方先转置——转置是一整趟内存往返。
+  matmul:
+    tflite: []
+    onnx: [{op: MatMul, where: "the second operand is dynamic or arrives as [K, N]"}]
+    uses: [fc]
+    kat: matmul
+    node: true
+    dtype_quant: [[fp32, none]]
+    # `todo`, not `no-grad`: unlike `nms` or `resize`, this operator really does have a derivative
+    # (two of them, one per operand), so saying "no gradient" would be a false statement about
+    # mathematics rather than a statement about what is built. It is not built because the reverse
+    # accretes into *both* operands -- two different shapes, two different rules -- and nothing in
+    # scope needs it yet. A `todo` is reported as pending and does not fail the gate, which is
+    # exactly the status a known gap should have.
+    #
+    # `todo` 而不是 `no-grad`：与 `nms`、`resize` 不同，这个算子确实有导数（两个，每个操作数
+    # 一个），所以写"没有梯度"会是一句关于数学的假话，而不是关于"建了什么"的陈述。没建的理由
+    # 是反向会累加到**两个**操作数上——两种形状、两条规则——而当前范围里还没有需要它的东西。
+    # `todo` 会被报告为待办且不让门禁变红，正是一个已知缺口应有的状态。
+    grad: todo
 
 # Capabilities are the question a **reader** asks ("can it run this kind of model?"); a cell is what
 # this library builds. A row here names the cells it stands on, and the generator refuses a row whose

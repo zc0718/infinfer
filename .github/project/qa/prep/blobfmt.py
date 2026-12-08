@@ -306,6 +306,15 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # 没有，它会按名拒绝带这两个码的 blob（`KAT_BLOB_ERR_OP`），而不是跑错——这是第二条臂
       # 落地之前的诚实状态。
       "quantize": 30, "dequantize": 31,
+      # A rank-2 product whose second operand is **not** a static weight: `inputs = [a, b]`,
+      # `outputs = [out]`, `p = (transpose_b, 0, 0, 0)`. `fc` already covers the case where the
+      # second operand is an `[out][in]` weight; this code is for the other case -- the one a
+      # segmentation head needs, where the prototype matrix is another node's output.
+      #
+      # 秩 2 的乘积，其第二操作数**不是**静态权重：`inputs = [a, b]`、`outputs = [out]`、
+      # `p = (transpose_b, 0, 0, 0)`。`fc` 已经覆盖了第二操作数是 `[out][in]` 权重的情形；
+      # 这个码是给另一种情形的——分割头需要的那一种，原型矩阵是另一个节点的输出。
+      "matmul": 32,
       }
 # The node's fused-activation attribute. `silu` is a **spelling** of `sigmoid` followed by `mul`, not a
 # fourth logistic curve: it is here because a detector node's activation is an attribute, and a graph

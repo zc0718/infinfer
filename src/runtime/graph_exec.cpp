@@ -740,6 +740,35 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
             }
+        } else if (same_name(node.op, "matmul")) {
+            /* A product's geometry is the one thing an element count cannot say: `[M, K]` times
+             * `[K, N]` and `[M, K]` times `[N, K]` have the same operands and different answers, and
+             * the difference is decided by a parameter rather than by a shape. So the row is checked
+             * through the same function the operator uses -- a second copy of the extent arithmetic
+             * here is a second place for `K` to disagree with itself.
+             *
+             * 乘积的几何正是元素数说不出的那件事：`[M, K]` 乘 `[K, N]` 与乘 `[N, K]` 操作数相同、
+             * 答案不同，而这个差别由一个参数决定而不是由形状决定。所以这一行走算子自己用的同一个
+             * 函数——在这里再写一份尺寸换算，就是第二处让 `K` 与它自己分歧的地方。 */
+            if (node.params == nullptr || node.input_count != 2U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape a_shape = slot_shape(slots[node.inputs[0]]);
+            const infr_shape b_shape = slot_shape(slots[node.inputs[1]]);
+            infr_shape expected{};
+            if (infr_matmul_output_shape(&a_shape, &b_shape, static_cast<const infr_matmul_params*>(node.params),
+                                         &expected) != INFR_OK) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < expected.rank; ++a) {
+                if (y_shape.dims[a] != expected.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
         } else if (same_name(node.op, "rope")) {
             /* `rope` preserves the shape, so -- as with `softmax` -- there is nothing to compute,
              * only something to compare. The tables' own geometry (are there rows for
@@ -1124,6 +1153,32 @@ infr_status infr_graph_forward(infr_graph* graph) {
                 &table_view, tokens, static_cast<const infr_embedding_params*>(node.params), &output_view);
             if (gathered != INFR_OK) {
                 return gathered;
+            }
+            continue;
+        }
+        if (same_name(node.op, "matmul")) {
+            /* Both operands are read as tensors; neither is an index or a static weight, which is
+             * what separates this node from `fc` (
+             * its second operand is a weight the graph was built around). `scratch` is empty in the
+             * `[N, K]` layout and carries the one-shot transpose in the `[K, N]` one, and the
+             * operator states that itself -- the graph does not need to know which layout is in use.
+             *
+             * 两个操作数都按张量读，都不是下标、也不是静态权重——这就是它与 `fc` 的区别（后者的第二
+             * 操作数是图围绕它搭起来的权重）。`scratch` 在 `[N, K]` 布局下是空的，在 `[K, N]`
+             * 布局下装那一趟转置，而这件事由算子自己声明——图层不需要知道在用哪种布局。 */
+            infr_tensor a_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
+            infr_tensor b_view = slot_view(graph->slots[node.inputs[1]], graph->data[node.inputs[1]]);
+            infr_tensor output_view = slot_view(out_slot, graph->data[out]);
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch = graph->workspace;
+            if (scratch == nullptr) {
+                (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
+                scratch = &empty_workspace;
+            }
+            const infr_status multiplied = infr_matmul_f32(
+                &a_view, &b_view, static_cast<const infr_matmul_params*>(node.params), &output_view, scratch);
+            if (multiplied != INFR_OK) {
+                return multiplied;
             }
             continue;
         }

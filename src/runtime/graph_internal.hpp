@@ -541,6 +541,25 @@ mute node to describe it;
     {"rope", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true,
      /*arity_min=*/0U,
      /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
+    /* The product `fc` cannot express: `inputs = [a, b]`, both tensors, neither of them an index or
+     * a static weight. It is `composed` because its forward is `infr_matmul_f32` rather than a body
+     * the registry holds, and `arity` is 2 because a product has two operands -- the optional
+     * `arity_min` is not needed, since omitting either operand is not a product.
+     *
+     * `fc` 表达不了的那个乘积：`inputs = [a, b]`，两个都是张量，都不是下标、也不是静态权重。
+     * 它是 `composed`，因为它的前向是 `infr_matmul_f32` 而不是注册表里的一个体；`arity` 是 2，
+     * 因为乘积有两个操作数——不需要可选的 `arity_min`，缺任一操作数就不是乘积。
+     *
+     * `reverse_in_unit` is `false` on purpose: `matmul` has no reverse body yet (`grad: todo` in
+     * the matrix), so the training unit must report "not differentiable" rather than look one up
+     * and fail on a null.
+     *
+     * `reverse_in_unit` 故意是 `false`：`matmul` 目前没有反向体（矩阵里 `grad: todo`），所以
+     * 训练单元应当报"不可微"，而不是去查一个空体。
+     */
+    {"matmul", nullptr, false, 2U, /*mixed_dtype=*/false, /*composed=*/true,
+     /*arity_min=*/0U,
+     /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false},
     {"add", nullptr, false, 2U},
     {"shift", nullptr, false, 2U},
     {"scale", nullptr, false, 2U},

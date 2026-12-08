@@ -58,6 +58,9 @@ CPP_READER = ROOT / "test_package" / "test" / "unit" / "blob_graph.hpp"
 ABSENT = {
     "c": {
         "QUANTIZE": "writes an int8 **runtime** slot, and this executor's arena is planned in floats",
+        "MATMUL": "this reader has no rank-2 slot form to bind `a` and `b` to, and the `fc` row it "
+                  "would compose is already reachable through the `fc` node; a blob carrying it is "
+                  "refused by name instead of being mis-run",
     },
     "cpp": {
         "DIV": "no committed host fixture drives a `div` node through this reader; the C reader "

@@ -246,6 +246,92 @@ infr_status infr_conv2d_i8(const infr_tensor *input, const infr_tensor *filter, 
                            const infr_conv2d_params *params, infr_tensor *output, infr_workspace *workspace);
 
 /**
+ * @brief [en] Which way the second operand of a matrix product is stored.
+ * @brief [zh] 矩阵乘的第二个操作数按哪个方向存放。
+ * @note [en] The two spellings are the two layouts that actually arrive: `MatMul` in an exported
+ *            ONNX graph hands over `[K, N]` (the reduction axis first), while a fully-connected
+ *            weight is `[N, K]` (the reduction axis last, which is what `fc` reads). Both are
+ *            "the same product"; the flag is how a caller says which one it has instead of
+ *            transposing the tensor first -- and a transpose is a whole extra pass over memory
+ *            for something the operator can absorb.
+ * @note [zh] 这两种拼法就是真正会送来的两种布局：导出的 ONNX 图里 `MatMul` 给的是 `[K, N]`
+ *            （归约轴在前），而全连接权重是 `[N, K]`（归约轴在后，也就是 `fc` 读的方向）。
+ *            两者是"同一个乘积"；这个标志让调用方说出它手里是哪种，而不是先转置一遍——
+ *            转置是一次完整的内存往返，而算子本可以吸收掉它。
+ * @since 0.1.0
+ */
+typedef struct infr_matmul_params {
+    /**
+     * @brief [en] 0: `b` is `[K, N]`; 1: `b` is `[N, K]`.
+     * @brief [zh] 0 表示 `b` 是 `[K, N]`；1 表示 `b` 是 `[N, K]`。
+     */
+    uint32_t transpose_b;
+} infr_matmul_params;
+
+/**
+ * @brief [en] Output shape of a rank-2 matrix product, so callers do not re-derive it.
+ * @brief [zh] 秩 2 矩阵乘的输出形状，免得每个调用方自己再推一遍。
+ * @param a_shape [en] Rank-2 `[M, K]`.
+ * @param a_shape [zh] 秩 2 的 `[M, K]`。
+ * @param b_shape [en] Rank-2 `[K, N]` (or `[N, K]` when `transpose_b` is 1).
+ * @param b_shape [zh] 秩 2 的 `[K, N]`（`transpose_b` 为 1 时是 `[N, K]`）。
+ * @param params [en] Layout selector; must not be NULL.
+ * @param params [zh] 布局选择；不得为 NULL。
+ * @param out_shape [en] Receives `[M, N]`.
+ * @param out_shape [zh] 接收 `[M, N]`。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL argument, a rank other than 2, or a
+ *         reduction extent that the two operands disagree about.
+ * @note [en] The extent arithmetic lives in one place because getting it wrong is silent: a wrong
+ *            `K` reads past the end of `b`, and the numbers that come out still look like a product.
+ * @note [zh] 尺寸换算只放在一处，因为算错了是无声的：`K` 错会读越 `b` 的边界，而算出来的数
+ *           仍然像一个乘积。
+ * @since 0.1.0
+ */
+infr_status infr_matmul_output_shape(const infr_shape *a_shape, const infr_shape *b_shape,
+                                     const infr_matmul_params *params, infr_shape *out_shape);
+
+/**
+ * @brief [en] Rank-2 matrix product `out[M,N] = a[M,K] * b`, as an L2 composition of `fc`.
+ * @brief [zh] 秩 2 矩阵乘 `out[M,N] = a[M,K] * b`，作为 `fc` 的 L2 组合。
+ * @param a [en] Rank-2 fp32 `[M, K]`; must not be NULL.
+ * @param a [zh] 秩 2 fp32 `[M, K]`；不得为 NULL。
+ * @param b [en] Rank-2 fp32 `[K, N]`, or `[N, K]` when `transpose_b` is 1.
+ * @param b [zh] 秩 2 fp32 `[K, N]`；`transpose_b` 为 1 时是 `[N, K]`。
+ * @param params [en] Layout selector; must not be NULL.
+ * @param params [zh] 布局选择；不得为 NULL。
+ * @param out [en] Rank-2 fp32 `[M, N]`, already the shape `infr_matmul_output_shape` returns.
+ * @param out [zh] 秩 2 fp32 `[M, N]`，形状已等于 `infr_matmul_output_shape` 的返回值。
+ * @param workspace [en] Scratch. With `transpose_b == 1` nothing is taken; with `transpose_b == 0`
+ *            it needs `N * K * sizeof(float)` bytes to hold `b` transposed once, which turns
+ *            `M * N * K` strided reads into `N * K` of them. The cursor is rewound on every path.
+ * @param workspace [zh] 临时空间。`transpose_b == 1` 时不取；`transpose_b == 0` 时需要
+ *            `N * K * sizeof(float)` 字节把 `b` 一次性转置，从而把 `M * N * K` 次跨步读变成
+ *            `N * K` 次。任何返回路径上都会回退游标。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a rank other than 2, mismatched
+ *         reduction extents, a shape the output does not match, or aliased operands;
+ *         INFR_ERR_UNSUPPORTED for a dtype or quantisation outside the stated subset;
+ *         INFR_ERR_BUFFER_TOO_SMALL when the workspace cannot hold the transpose;
+ *         INFR_ERR_NOT_IMPLEMENTED when no registered tier supplies `fc`.
+ * @note [en] There is no arithmetic in this file: every output element is one call to the
+ *            registered `fc` body over `K` contiguous values. That is the same composition rule
+ *            `conv2d` follows, and it is why this row can be `uses: [fc]` in `matrix.yml` --
+ *            the tier that wins for `fc` is the tier this operator runs at.
+ * @note [zh] 本文件里没有算术：每个输出元素都是对已注册 `fc` 的一次调用，喂给它 `K` 个连续值。
+ *            这与 `conv2d` 遵循的是同一条组合规则，也正是这一行在 `matrix.yml` 里能写成
+ *            `uses: [fc]` 的原因——`fc` 赢下的那一档就是这个算子运行的那一档。
+ * @note [en] Scoped to rank 2 on purpose. A batched product (`[B, M, K]`) would need a batch axis
+ *            in the params and a rule for what a `B` of 1 means; the segmentation head that
+ *            motivated this operator multiplies one 2-D coefficient block by one 2-D prototype
+ *            matrix, and a row that claims more than it is asked for is a row nobody tests.
+ * @note [zh] 刻意只做秩 2。带批的乘积（`[B, M, K]`）要在参数里加一个批轴、还要定下 `B` 为 1
+ *           时算什么；催生本算子的分割头只是把一个 2 维系数块乘上一个 2 维原型矩阵，
+ *           而一行主张超过自身需要的算子，就是一行没人测的算子。
+ * @since 0.1.0
+ */
+infr_status infr_matmul_f32(const infr_tensor *a, const infr_tensor *b, const infr_matmul_params *params,
+                            infr_tensor *out, infr_workspace *workspace);
+
+/**
  * @brief [en] Window geometry of a pooling operator.
  * @brief [zh] 池化算子的窗口几何。
  * @since 0.1.0

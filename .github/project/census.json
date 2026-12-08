@@ -370,6 +370,10 @@
     ],
     "tanh_grad/fp32/none/scalar": [
       "GradTanh/MatchesCentralDifference"
+    ],
+    "composed/matmul/fp32/none": [
+      "Matmul/NodeMultipliesThroughTheGraph",
+      "GraphBlobMatmul/RunsTheProductInsideTheGraphAndAnswersInTheDeclaredSlot"
     ]
   },
   "schema": 1

@@ -175,6 +175,13 @@ constexpr std::uint8_t kOpPad = 18;
  * 码是解码器的契约。 */
 constexpr std::uint8_t kOpQuantize = 30;
 constexpr std::uint8_t kOpDequantize = 31;
+/* The rank-2 product `fc` cannot express: `inputs = [a, b]`, `outputs = [out]`, `p[0]` is
+ * `transpose_b`. The C reader carries the code and refuses a blob that uses it by name; this reader
+ * runs it, because a host fixture is where the composition is judged.
+ *
+ * `fc` 表达不了的那个秩 2 乘积：`inputs = [a, b]`、`outputs = [out]`、`p[0]` 是 `transpose_b`。
+ * C 读取器带着这个码并按名拒绝使用它的 blob；本读取器跑它，因为宿主夹具正是判定组合的地方。 */
+constexpr std::uint8_t kOpMatmul = 32;
 
 inline std::uint32_t perm_of(std::uint32_t packed, std::uint32_t axis) { return (packed >> (3U * axis)) & 0x7U; }
 
@@ -1802,6 +1809,23 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             params.positions = node.p[0];
             params.start = node.p[1];
             status = infr_rope_f32(&x_t, &cos_t, &sin_t, &params, &out_t, workspace);
+        } else if (node.op == kOpMatmul) {
+            /* `inputs = [a, b]`, `outputs = [out]`, `p[0]` is `transpose_b`. Both operands are
+             * tensors — neither is an index or a static weight — which is the whole difference
+             * between this node and `fc`.
+             *
+             * `inputs = [a, b]`、`outputs = [out]`、`p[0]` 是 `transpose_b`。两个操作数都是张量
+             * ——都不是下标、也不是静态权重——这就是本节点与 `fc` 的全部差别。 */
+            infr_tensor a_t{};
+            infr_tensor b_t{};
+            if (node.in_count != 2 || node.out_count != 1 || !detail::bind(blob, arena, node.refs[0], &a_t, err) ||
+                !detail::bind(blob, arena, node.refs[1], &b_t, err)) {
+                *err = where + ": a matmul node takes [a, b] and one output";
+                return false;
+            }
+            infr_matmul_params params{};
+            params.transpose_b = node.p[0];
+            status = infr_matmul_f32(&a_t, &b_t, &params, &out_t, workspace);
         } else {
             *err = where + ": unknown op " + std::to_string(node.op);
             return false;

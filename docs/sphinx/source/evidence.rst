@@ -78,7 +78,7 @@ Do this project's own models fit a graph?
 
 Each row is a blob this repository ships a fixture for, decoded with the writer's own node
 reader -- so the operator set is what the artifact contains, not what a chain is described as
-containing. Of **34** blobs, **26** can be built as a graph at all, and
+containing. Of **35** blobs, **27** can be built as a graph at all, and
 **6** can be trained. That is the boundary the table above measures on a corpus of
 someone else's models, stated on our own.
 
@@ -206,6 +206,11 @@ someone else's models, stated on our own.
      - no
      - no
      - ``lstm_fused``
+   * - ``matmul``
+     - yes
+     - no
+     - no
+     - ``matmul``
    * - ``minimind_blob``
      - no
      - no
