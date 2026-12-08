@@ -907,16 +907,25 @@ composed:
     kat: pending
     uses: [fc, mul, add]
     # Implemented, tested and reachable -- but through the **blob executor**, not through
-    # `infr_graph_forward`. The reason is structural and worth stating: `infr_svdf_f32` takes its
-    # state as an **in-out operand** (it is the layer's memory and the call advances it), and a graph
-    # node has exactly one output slot and no in-out concept. Naming it as a node therefore needs a
-    # change to the node model -- a second output or an in-out slot -- not a matrix row, which is why
-    # this row exists with no `node: true`.
+    # `infr_graph_forward`. The obstacle is precise and measured: `infr_svdf_f32` computes the
+    # activations into `output` and **then shifts the delay line in `state`**, so an output that
+    # aliased the state slot would be overwritten by that shift. The two are genuinely different
+    # slots, which means a node whose `output_count` is **two** -- and "one output per node" is
+    # assumed in six places at the graph level (`graph_exec.cpp` 4, `graph_train.cpp` 2) plus the
+    # `output_count != 1U` refusal in `infr_graph_init`.
     #
-    # 已实现、已测、可达——但走的是 **blob 执行器**而不是 `infr_graph_forward`。理由是结构性的：
-    # `infr_svdf_f32` 的 state 是**双向操作数**（它是这层的记忆，调用会推进它），而图节点恰好只有一个
-    # 输出槽、也没有"双向"这个概念。所以要把它变成节点，需要改动节点模型（第二个输出或一个双向槽），
-    # 而不是加一行矩阵——这也是本行存在但没有 `node: true` 的原因。
+    # That is a real node-model change, and it is not taken here: it would touch the loop every
+    # graph goes through, for 2 of the corpus's 149 models, with no way to keep the regression
+    # surface at zero. A second output slot is the shape it needs when something justifies it.
+    #
+    # 已实现、已测、可达——但走的是 **blob 执行器**而不是 `infr_graph_forward`。障碍是精确量到的：
+    # `infr_svdf_f32` 先把激活算进 `output`、**然后**在 `state` 里移位延迟线，所以一个与 state 槽别名的
+    # output 会被那次移位覆盖掉。两者确实是不同的槽，意味着这个节点的 `output_count` 必须是 **2**——而
+    # "一节点一输出"在图这一层被假定了六处（`graph_exec.cpp` 4 处、`graph_train.cpp` 2 处），外加
+    # `infr_graph_init` 里那句 `output_count != 1U` 的拒绝。
+    #
+    # 那是一次真正的节点模型改动，这里**不做**：它要动每一张图都会走的那层循环，只为 149 个模型里的 2 个，
+    # 且无法把回归面压到零。等有东西值得时，它的形状是"第二个输出槽"。
     dtype_quant: [[fp32, none]]
     grad: no-grad
     grad_why: >-
