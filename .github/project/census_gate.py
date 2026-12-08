@@ -585,6 +585,7 @@ def tflite_tables():
     return {
         "translated": (set(tflite_subset.BUILTINS) | set(tflite_subset.PASSTHROUGH)
                        | set(getattr(tflite_subset, "FOLDED", set()))
+                       | set(getattr(tflite_subset, "LOWERED", set()))
                        | set(getattr(tflite_subset, "SPECIAL", set()))),
         "deferred": dict(tflite_subset.DEFERRED),
         "node_targets": set(tflite_subset.BUILTINS.values()),

@@ -69,6 +69,12 @@ OUR_NAMES = {
     "TRANSPOSE": "transpose",
     "CONCATENATION": "concat",
     "SLICE": "slice",
+    # A **tuple**: this operator is lowered into these, so it stands for all of them. Mapping it to
+    # one of them would credit a model with an operator it never uses while hiding the one it does.
+    #
+    # 一个**元组**：这个算子被降级成它们，所以它代表它们全体。只映射到其中一个，会让模型凭空多出一个
+    # 它没用过的算子，同时把它真正用的那个藏起来。
+    "LEAKY_RELU": ("maximum", "mul"),
     # `STRIDED_SLICE` was missing from this table while `tflite_subset` had been translating it (its
     # own branch, one single-axis `slice` node per axis) and the matrix's `slice` row had been
     # claiming it. The census therefore fell back to `op.lower()` and reported `strided_slice` as an

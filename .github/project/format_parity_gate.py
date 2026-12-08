@@ -157,13 +157,79 @@ def mapping_of(left, right, problems):
     return pair
 
 
-def audit(left_weights=WEIGHTS, right_weights=WEIGHTS):
-    """Parity problems between the two front ends for one model."""
+def onnx_leaky_blob(alpha=0.1):
+    """`y = leaky_relu(x)`, as the ONNX front end lowers it."""
+    from onnx import TensorProto, helper
+
+    import onnx_subset
+
+    node = helper.make_node("LeakyRelu", ["x"], ["y"], alpha=alpha)
+    graph = helper.make_graph(
+        [node],
+        "leaky",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 4, 1, 1])],
+        [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 4, 1, 1])],
+        [],
+    )
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
+    return onnx_subset.translate(model)
+
+
+def tflite_leaky_blob(alpha=0.1):
+    """The same model as TFLite states it, which is the case that did not exist until the TFLite
+    front end learned the lowering. A model this gate could only build on one side would be a gate
+    about the fixture rather than about the front ends.
+
+    同一个模型按 TFLite 的写法——也就是 TFLite 前端学会这个降级之前并不存在的那个用例。只能在一侧
+    造出来的模型，是一条关于夹具而不是关于前端的门禁。"""
+    import tflite_subset
+
+    schema = tflite_subset._schema()
+    model = schema.ModelT()
+    model.version = 3
+    subgraph = schema.SubGraphT()
+    subgraph.tensors = []
+    model.buffers = [schema.BufferT()]
+    for name in ("x", "y"):
+        tensor = schema.TensorT()
+        tensor.name = name
+        tensor.shape = [1, 1, 1, 4]
+        tensor.type = schema.TensorType.FLOAT32
+        tensor.buffer = 0
+        subgraph.tensors.append(tensor)
+    subgraph.inputs = [0]
+    subgraph.outputs = [1]
+    op = schema.OperatorT()
+    op.opcodeIndex = 0
+    op.inputs = [0]
+    op.outputs = [1]
+    options = schema.LeakyReluOptionsT()
+    options.alpha = alpha
+    op.builtinOptions = options
+    op.builtinOptionsType = schema.BuiltinOptions.LeakyReluOptions
+    subgraph.operators = [op]
+    model.subgraphs = [subgraph]
+    model.operatorCodes = [schema.OperatorCodeT()]
+    model.operatorCodes[0].builtinCode = schema.BuiltinOperator.LEAKY_RELU
+    return tflite_subset.translate(model)
+
+
+# Every model this gate puts through both front ends. Adding one is a line here, and the count in the
+# pass line is derived from it so the message cannot claim more coverage than the loop has.
+#
+# 本门禁送进两个前端的每个模型。加一个就是这里一行，而通过行里的数量由它推导——消息不能声称比循环
+# 实际覆盖得更多。
+PAIRS = (
+    ("add", onnx_blob, tflite_blob),
+    ("leaky_relu", onnx_leaky_blob, tflite_leaky_blob),
+)
+
+
+def audit_pair(left, right):
+    """Parity problems between two blobs of the same model."""
     import blobfmt
 
     problems = []
-    left = onnx_blob(left_weights)
-    right = tflite_blob(right_weights)
 
     left_ops, left_params, left_slots = parse(left)
     right_ops, right_params, right_slots = parse(right)
@@ -197,12 +263,34 @@ def audit(left_weights=WEIGHTS, right_weights=WEIGHTS):
         elif one_baked and left_constants[one["name"]] != right_constants[two["name"]]:
             problems.append(f"slot {left_id} -> {right_id}: constant {one['name']} differs")
 
-    # Every slot has to be reachable from the mapping: a slot the nodes never mention would slip
-    # past all of the above, and an unreferenced slot is exactly the kind of thing a front end
-    # emits by accident.
+    # Every slot has to be reachable from the mapping: a slot the nodes never mention would slip past
+    # all of the above, and an unreferenced slot is exactly the kind of thing a front end emits by
+    # accident.
+    #
+    # 每个槽都必须能被映射到达：节点从不提及的槽会从上面所有检查里溜过去，而一个没人引用的槽正是前端
+    # 会误发出来的那种东西。
     if len(pair) != len(left_slots):
         reached = {left_slots[index]["name"] for index in pair}
         problems.append(f"slots no node references: {sorted({s['name'] for s in left_slots} - reached)}")
+    return problems
+
+
+def audit(left_weights=WEIGHTS, right_weights=WEIGHTS):
+    """Every parity problem, over every model the two front ends both accept.
+
+    The weight arguments exist for the selftest: it perturbs one side of the first pair and expects
+    the constant check to fire.
+
+    两个前端都接受的每个模型上的全部不一致问题。权重参数是给自检用的：它扰动第一对的一侧，期望常量检查
+    响起来。
+    """
+    problems = []
+    for name, left_builder, right_builder in PAIRS:
+        if name == "add":
+            left, right = left_builder(left_weights), right_builder(right_weights)
+        else:
+            left, right = left_builder(), right_builder()
+        problems += [f"{name}: {problem}" for problem in audit_pair(left, right)]
     return problems
 
 
@@ -232,7 +320,8 @@ def main(argv=None):
     if problems:
         print(f"[format-parity] FAIL ({len(problems)} problem(s))")
         return 1
-    print("[format-parity] OK (one model, two front ends, one graph up to slot naming)")
+    print(f"[format-parity] OK ({len(PAIRS)} models, two front ends each, one graph per model up to "
+          "slot naming)")
     return 0
 
 

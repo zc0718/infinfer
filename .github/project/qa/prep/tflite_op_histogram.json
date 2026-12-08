@@ -515,8 +515,8 @@
     ]
   },
   "recorded": {
-    "differentiable": 28,
-    "runnable": 64,
+    "differentiable": 51,
+    "runnable": 87,
     "usable": 3
   },
   "schema": 1,

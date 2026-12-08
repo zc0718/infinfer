@@ -52,6 +52,23 @@ def _schema():
 # 的目标检查去找一个冻结表里并不存在的 `relu` 算子。
 FOLDED = {"RELU"}
 
+# Operators this front end **lowers** into nodes that already exist, rather than translating one to
+# one. A lowered operator is neither folded into a producer's activation byte nor passed through: it
+# becomes several nodes, so it needs its own bucket and `check()` has to admit it.
+#
+# `LEAKY_RELU` is here because the ONNX front end has lowered it for as long as the two have existed
+# side by side (`maximum(x, alpha * x)`), and the disagreement cost real models: the census counted
+# 23 of them as blocked over an operator one importer already handled. Two front ends that disagree
+# about what "the subset" contains are two subsets, and the smaller one is not a policy.
+#
+# 本前端**降级**成已有节点、而不是一对一翻译的算子。降级的算子既不是折进产出者的激活字节，也不是
+# 直穿：它变成好几个节点，所以需要自己的桶，`check()` 必须收下它。
+#
+# `LEAKY_RELU` 在这里，是因为 ONNX 前端自从两者并存以来就一直在降级它（`maximum(x, alpha * x)`），
+# 而这份不一致有真实的代价：普查把 23 个模型记成被一个"已经有一个导入器支持"的算子挡住。两个前端对
+# "子集包含什么"意见不同，就是两个子集，而小的那个不是策略。
+LOWERED = {"LEAKY_RELU"}
+
 
 class Unsupported(Exception):
     """A model this front end cannot translate, naming the reason."""
@@ -539,7 +556,7 @@ def check(model):
         for index, op in enumerate(subgraph.operators):
             name = f"op{index}"
             builtin = codes[op.opcodeIndex]
-            if builtin in BUILTINS or builtin in PASSTHROUGH or builtin in FOLDED:
+            if builtin in BUILTINS or builtin in PASSTHROUGH or builtin in FOLDED or builtin in LOWERED:
                 problems.extend(_type_problems(model, subgraph, op, name, schema, builtin))
                 continue
             reason = DEFERRED.get(builtin)
@@ -859,6 +876,55 @@ def translate(model):
             if len(op.inputs) > 3 and op.inputs[3] >= 0:
                 node["b"] = resolved(named(op.inputs[3]))
             nodes.append(node)
+            continue
+        if builtin == "LEAKY_RELU":
+            # `leaky_relu(x) = maximum(x, alpha * x)`, the same two nodes `onnx_subset` emits and
+            # for the same reason: `alpha` is a parameter, and a kernel signature carries a pointer,
+            # a length and the quantisation -- no room for a scalar. The per-channel `mul` form
+            # (`p[0] == 1`) carries alpha as one element per channel, which is a shape a rank-four
+            # map already has, so the blob format needs nothing new for this.
+            #
+            # Unquantised only, and said so by name: the per-channel form above is the fp32 one.
+            # An int8 `leaky_relu` is a *requantising* two-input multiply, and lowering it with this
+            # form would produce a graph that runs and computes something else.
+            #
+            # `leaky_relu(x) = maximum(x, alpha * x)`，与 `onnx_subset` 发出的同两个节点、同一理由：
+            # `alpha` 是参数，而内核签名里只有指针、长度与量化参数——放不下一个标量。每通道 `mul`
+            # 形式（`p[0] == 1`）用\"每通道一个元素\"承载 alpha，正是 4 维特征图本来就有的形状，所以
+            # blob 格式不需要为此新增任何东西。
+            #
+            # 只支持未量化，而且按名字说出来：上面那个每通道形式是 fp32 的那一种。int8 的
+            # `leaky_relu` 是一次**需要再量化**的两输入乘法，用这个形式降级会得到一个跑得通、算的是
+            # 别的东西的图。
+            if quantised:
+                raise Unsupported(f"op{index}: LEAKY_RELU on a quantised tensor; the per-channel "
+                                  "multiply this lowering uses is the fp32 form")
+            src = resolved(named(op.inputs[0]))
+            in_dims = shape_of[src]
+            if len(in_dims) != 4 or len(out_dims) != 4:
+                raise Unsupported(f"op{index}: LEAKY_RELU with rank {len(in_dims)} input and rank "
+                                  f"{len(out_dims)} output; the per-channel form is rank four")
+            channels = int(in_dims[3])
+            if channels <= 0 or int(out_dims[3]) != channels:
+                raise Unsupported(f"op{index}: LEAKY_RELU changes the channel count "
+                                  f"({in_dims} against {out_dims})")
+            options = op.builtinOptions
+            alpha = float(getattr(options, "alpha", 0.0) or 0.0)
+            # Slots are declared **produced before named**, the rule this file's other branches and
+            # the ONNX side both follow: two blobs that mean the same thing must not differ in their
+            # bytes because one branch wrote its constants first.
+            #
+            # 槽按**先产出、后点名**声明，这与本文件其它分支和 ONNX 侧都遵守的规则一致：两个意思相同
+            # 的 blob 不能因为某个分支先写了常量而在字节上不同。
+            scaled = f"{out_name}~scaled"
+            alpha_name = f"{out_name}~alpha"
+            declare(scaled, list(out_dims), b"")
+            declare(out_name, list(out_dims), b"")
+            declare(alpha_name, [1, 1, 1, channels], struct.pack(f"<{channels}f", *([alpha] * channels)))
+            nodes.append({"op": BUILTINS["MUL"], "in": src, "w": alpha_name, "out": scaled,
+                          "p": (1, 0, 0, 0)})
+            nodes.append({"op": BUILTINS["MAXIMUM"], "in": src, "w": scaled, "out": out_name,
+                          "p": (0, 0, 0, 0)})
             continue
         if builtin == "SOFTMAX":
             src = resolved(named(op.inputs[0]))

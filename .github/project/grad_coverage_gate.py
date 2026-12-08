@@ -145,8 +145,25 @@ def load_matrix_grad(matrix_path=None):
 
 
 def map_ops(model_ops, names):
-    """A model's operator set in our vocabulary."""
-    return {names.get(op, op.lower()) for op in model_ops}
+    """A model's operator set in our vocabulary.
+
+    An entry may be a **tuple**: a lowered operator stands for every operator it becomes, and
+    mapping it to just one of them would credit a model with an operator it does not use while
+    hiding the one it does.
+
+    一条目可以是**元组**：被降级的算子代表它变成的每一个算子；只映射到其中一个，会让模型凭空多出一个
+    它没用过的算子，同时藏起它真正用的那个。
+    """
+    mapped = set()
+    for op in model_ops:
+        entry = names.get(op)
+        if entry is None:
+            mapped.add(op.lower())
+        elif isinstance(entry, str):
+            mapped.add(entry)
+        else:
+            mapped.update(entry)
+    return mapped
 
 
 def coverage(models, grad, names, extra=(), vocabulary=None):
