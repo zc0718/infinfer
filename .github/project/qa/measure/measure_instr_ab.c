@@ -34,30 +34,205 @@
  *       -Iinclude .github/project/qa/measure/measure_instr_ab.c /tmp/armlib/*.o -o /tmp/instr_ab -lm
  *
  *   for tier in 0 3; do for k in 0 1 3 5; do
- *       qemu-arm -d exec -singlestep /tmp/instr_ab 16 $tier $k 2>/tmp/tr.log | tr -d '\n'
- *       echo " tier=$tier k=$k instr=$(grep -c '^Trace' /tmp/tr.log)"
+ *       f=$(mktemp /tmp/trXXXXXX.log)                 # NEVER a fixed path, see below
+ *       qemu-arm -d exec -singlestep /tmp/instr_ab 16 $tier $k >/dev/null 2>"$f"
+ *       echo " tier=$tier k=$k instr=$(grep -c '^Trace' "$f")"
+ *       rm -f "$f"
  *   done; done
+ *   # int8 is the seventh argument (dt), per-tensor weights the eighth (wq),
+ *   # dense channels the ninth (dc); depthwise int8 is the same call with dw=1
+ *   qemu-arm -d exec -singlestep /tmp/instr_ab 16 0 3 0 8 1 0 64 ...
+ *
+ * **The trace file must be unique per run.** `-d exec` writes to stderr, so a fixed path (`2>/tmp/tr.log`)
+ * lets two concurrent runs append to one file and `grep -c` then counts both processes' lines. That is
+ * not hypothetical: on 2026-12-08 two sessions did exactly this and the same configuration reported
+ * 306,761 and 2,029,916 instructions with an identical checksum. `mktemp` per run is the fix.
+ *
+ * **trace 文件必须每次唯一。** `-d exec` 写到 stderr，所以固定路径（`2>/tmp/tr.log`）会让两个并发运行
+ * 追加到同一个文件，`grep -c` 数的是两个进程混在一起的行数。这不是假想：2026-12-08 两个会话正是这样做，
+ * 同一配置报出 306,761 与 2,029,916 两个数而校验和相同。每次 `mktemp` 就是修法。
  *
  * `grep -c '^Trace'` is the instruction count because `-singlestep` ends every translation block
  * after one instruction and `-d exec` logs each block. Determinism is the acceptance criterion:
- * the same tier must produce the identical count twice, or the number is not a property of the code.
+ * the same configuration must produce the identical count twice, or the number is not a property of
+ * the code. The scope of that claim is **one binary in one environment**: rebuilding this file moves
+ * the *startup* term by a few hundred instructions (measured: +792 on the fp32 C=4 run when the int8
+ * path was added), because a different binary has a different amount of work before `main`. The
+ * comparable quantities across builds are therefore the **net** count and the **fit** (`a`, `b`), not
+ * the absolute total -- which is exactly how G-514 and G-516 were reconciled between two binaries.
  *
  * `grep -c '^Trace'` 就是指令数：`-singlestep` 让每个翻译块只含一条指令，`-d exec` 每条都记一行。
- * 判据是确定性——同一 tier 连跑两次必须逐条相同，否则这个数不是代码的性质。
+ * 判据是确定性——同一配置连跑两次必须逐条相同，否则这个数不是代码的性质。这条主张的范围是
+ * **同一个二进制、同一个环境**：重建本文件会让**启动**项移动几百条指令（实测：加入 int8 路径时，
+ * fp32 C=4 那组整体 +792），因为不同的二进制在 `main` 之前做的事不一样多。所以跨构建可比的量是
+ * **净指令数**与**拟合**（`a`、`b`），不是绝对总数——G-514 与 G-516 在两条独立二进制之间对账，
+ * 用的就是这个口径。
  *
- * Not covered here: depthwise path selection (`infr_conv2d_f32` picks `dwconv3x3` when
- * `in_per_group == 1 && k == 3`), int8 (`infr_conv2d_i8` needs quantisation params), and the
- * elementwise/pooling operators. Those are the next M0 points, added as arguments rather than as
- * a second harness.
+ * Covered by arguments, not by a second file: depthwise (`dw`, which selects `dwconv3x3` for fp32
+ * when `in_per_group == 1 && k == 3`) and int8 (`dt`, with `wq` for the weight scheme and `dc` for the
+ * dense channel count). The int8 path is a separate function rather than a branch inside the fp32
+ * path, so a mistake in the new code cannot silently change what the fp32 path measures.
  *
- * 未覆盖：深卷积分支的选择（`in_per_group == 1 && k == 3` 时 `infr_conv2d_f32` 走 `dwconv3x3`）、
- * int8（`infr_conv2d_i8` 需要量化参数）、以及逐元素/池化。它们是 M0 的后续点，以参数形式加进来，
- * 不再另起一个 harness。
+ * 以参数覆盖、而不是另起文件：深卷积（`dw`，fp32 下 `in_per_group == 1 && k == 3` 时选中
+ * `dwconv3x3`）与 int8（`dt`，另有 `wq` 选权重方案、`dc` 选稠密通道数）。int8 走**独立函数**
+ * 而不是在 fp32 路径里加分支，这样新代码的错误不可能静默改变 fp32 路径所测的东西。
+ *
+ * Still not covered: the elementwise/pooling operators (M0-e).
+ *
+ * 仍未覆盖：逐元素/池化算子（M0-e）。
  */
 #include <stdio.h>
 #include <stdlib.h>
 
 #include <infinfer/infinfer.h>
+
+/* The int8 operator, measured with the same one-call shape as the fp32 one.
+ *
+ * Why a separate function: the fp32 counts in G-514/G-516 are already recorded, and a shared code
+ * path with an added branch is one more way for them to move without anyone noticing. Two functions
+ * cost a duplicated shape setup; they buy the guarantee that the old numbers still describe this
+ * file.
+ *
+ * The quantization record is the realistic one, not the cheapest one: per-tensor input, per-channel
+ * weights (what exported int8 models carry), per-tensor output, and a non-zero bias -- the bias is
+ * added to the accumulator *before* the requantisation, so leaving it NULL would skip a branch of
+ * the operator that every real model takes.
+ *
+ * int8 算子，采用与 fp32 完全相同的"一次调用"形状。
+ *
+ * 为什么单独一个函数：G-514/G-516 的 fp32 数字已经记录在案，而"共用一条代码路径 + 加一个分支"
+ * 正是那些数字会在无人察觉时移动的一种方式。两个函数代价是形状设置重复一遍，换来的是"旧数字仍然
+ * 描述这个文件"。
+ *
+ * 量化记录取**真实**的那种而不是最省的那种：输入逐张量、权重逐通道（导出的 int8 模型就是这样），
+ * 输出逐张量，并且带非零 bias——bias 加在再量化**之前**的累加器上，留 NULL 就会跳过算子的一条
+ * 真实模型必然会走的分支。
+ */
+static int measure_i8(unsigned n, unsigned k, unsigned dw, unsigned c, unsigned out_c,
+                      unsigned in_per_group, unsigned wq) {
+    const unsigned pad = k == 0U ? 0U : (k - 1U) / 2U;
+    const size_t in_count = (size_t)n * n * c;
+    const size_t w_count = (size_t)out_c * (k == 0U ? 1U : k) * (k == 0U ? 1U : k) * in_per_group;
+    const size_t out_count = (size_t)n * n * out_c;
+
+    int8_t *in = (int8_t *)calloc(in_count, sizeof(int8_t));
+    int8_t *w = (int8_t *)calloc(w_count, sizeof(int8_t));
+    int8_t *out = (int8_t *)calloc(out_count, sizeof(int8_t));
+    int32_t *bias = (int32_t *)calloc(out_c, sizeof(int32_t));
+    float *w_scales = (float *)calloc(out_c, sizeof(float));
+    uint8_t *arena = (uint8_t *)calloc(1U << 20, 1U);
+    if (in == NULL || w == NULL || out == NULL || bias == NULL || w_scales == NULL || arena == NULL) {
+        return 4;
+    }
+    for (size_t i = 0; i < in_count; ++i) {
+        in[i] = (int8_t)((int)((i * 37U) % 251U) - 125);
+    }
+    for (size_t i = 0; i < w_count; ++i) {
+        w[i] = (int8_t)((int)((i * 53U) % 199U) - 99);
+    }
+    for (unsigned oc = 0; oc < out_c; ++oc) {
+        bias[oc] = (int32_t)((oc * 7U) % 17U) - 8;
+        w_scales[oc] = 0.002F + 0.0002F * (float)(oc % 5U);
+    }
+
+    infr_shape is = {0};
+    infr_shape fs = {0};
+    infr_shape os = {0};
+    is.rank = 4U;
+    is.dims[0] = 1U;
+    is.dims[1] = n;
+    is.dims[2] = n;
+    is.dims[3] = c;
+    is.elem_count = (uint32_t)in_count;
+    fs.rank = 4U;
+    fs.dims[0] = out_c;
+    fs.dims[1] = k;
+    fs.dims[2] = k;
+    fs.dims[3] = in_per_group;
+    fs.elem_count = (uint32_t)w_count;
+    os.rank = 4U;
+    os.dims[0] = 1U;
+    os.dims[1] = n;
+    os.dims[2] = n;
+    os.dims[3] = out_c;
+    os.elem_count = (uint32_t)out_count;
+
+    infr_tensor ti;
+    infr_tensor tf;
+    infr_tensor to;
+    if (infr_tensor_init(&ti, in, INFR_DTYPE_I8, &is) != INFR_OK ||
+        infr_tensor_init(&tf, w, INFR_DTYPE_I8, &fs) != INFR_OK ||
+        infr_tensor_init(&to, out, INFR_DTYPE_I8, &os) != INFR_OK) {
+        return 5;
+    }
+    /* Scales chosen so the output does **not** saturate: a saturated checksum is a constant and
+     * would stop being an integrity check. With these, the largest case here (k=5, C=4) lands around
+     * 50 of 127.
+     *
+     * scale 取得让输出**不饱和**：全饱和的校验和是个常数，就不再是完整性检查。按这组数，本文件里
+     * 最大的情形（k=5、C=4）落在 127 的 50 左右。 */
+    ti.quant.kind = INFR_QUANT_PER_TENSOR;
+    ti.quant.scale = 0.02F;
+    ti.quant.zero_point = -3;
+    /* `wq == 1` declares the filter per **tensor**, which is the degenerate case of the same
+     * operator: `infr_conv2d_i8` then calls `requant` once per pixel instead of once per channel
+     * (conv2d.cpp, the `filter->quant.kind` branch). Measuring both is what separates "int8 costs
+     * more per element" into "the dot is slower" and "the per-channel multiplier is resolved per
+     * element" -- two different defects with two different fixes.
+     *
+     * `wq == 1` 把滤波器声明成逐**张量**，它是同一个算子的退化情形：`infr_conv2d_i8` 于是每像素调用
+     * 一次 `requant`，而不是每通道一次（conv2d.cpp 里 `filter->quant.kind` 的那个分支）。两个都量，
+     * 才能把"int8 每元素更贵"拆成"点积更慢"与"逐通道乘子是逐元素解析的"——两种缺陷、两种修法。 */
+    tf.quant.kind = wq == 1U ? INFR_QUANT_PER_TENSOR : INFR_QUANT_PER_CHANNEL;
+    tf.quant.scale = w_scales[0];
+    tf.quant.channel_scales = w_scales;
+    tf.quant.channel_count = out_c;
+    tf.quant.axis = 0U;
+    to.quant.kind = INFR_QUANT_PER_TENSOR;
+    to.quant.scale = 1.0F;
+    to.quant.zero_point = -12;
+
+    infr_workspace ws;
+    if (infr_workspace_init(&ws, arena, 1U << 20) != INFR_OK) {
+        return 6;
+    }
+
+    infr_conv2d_params params = {0};
+    params.kernel_h = k == 0U ? 1U : k;
+    params.kernel_w = params.kernel_h;
+    params.stride_h = 1U;
+    params.stride_w = 1U;
+    params.pad_h = pad;
+    params.pad_w = pad;
+    params.in_channels = c;
+    params.out_channels = out_c;
+    params.groups = dw == 1U ? c : 1U;
+
+    const infr_status rc =
+        (k == 0U) ? INFR_OK : infr_conv2d_i8(&ti, &tf, bias, &params, &to, &ws);
+
+    double sum = 0.0;
+    for (size_t i = 0; i < out_count; ++i) {
+        sum += (double)out[i] * (double)(i + 1U);
+    }
+    /* There is no fused int8 depthwise kernel today (matrix.yml: `dwconv3x3` is fp32 only), so the
+     * depthwise int8 shape runs the per-channel path in both tiers -- which is the fact this
+     * argument exists to measure rather than to assume.
+     *
+     * 今天没有融合的 int8 深卷积内核（matrix.yml 里 `dwconv3x3` 只有 fp32），所以深卷积 int8 形状在
+     * 两个 tier 上走的都是逐通道路径——这正是这个参数要**量**而不是假设的事实。 */
+    const size_t calls = (size_t)n * n * out_c;
+    const size_t macs = (size_t)n * n * out_c * (size_t)k * k * (size_t)in_per_group;
+    (void)printf("rc=%d n=%u tier=%d k=%u dw=%u ch=%u dt=1 wq=%u calls=%zu macs=%zu checksum=%.6f\n",
+                 (int)rc, n, (int)infr_kernel_tier(), k, dw, c, wq, calls, macs, sum);
+    free(in);
+    free(w);
+    free(out);
+    free(bias);
+    free(w_scales);
+    free(arena);
+    return rc == INFR_OK ? 0 : 7;
+}
 
 int main(int argc, char **argv) {
     const unsigned n = argc > 1 ? (unsigned)atoi(argv[1]) : 16U;   /* spatial side, in == out */
@@ -73,8 +248,26 @@ int main(int argc, char **argv) {
      * 能不能吃到红利由它决定，所以做成参数而不是第二个文件。 */
     const unsigned dw = argc > 4 ? (unsigned)atoi(argv[4]) : 0U;
     const unsigned channels = argc > 5 ? (unsigned)atoi(argv[5]) : 8U;
-    const unsigned c = dw == 1U ? channels : 4U;
-    const unsigned out_c = dw == 1U ? channels : 4U;
+    /* `dt == 1` measures the int8 operator instead of the fp32 one (M0-c).
+     *
+     * `dt == 1` 测 int8 算子而不是 fp32（M0-c）。 */
+    const unsigned dt = argc > 6 ? (unsigned)atoi(argv[6]) : 0U;
+    /* `wq == 1` makes the int8 filter per tensor instead of per channel. */
+    /* `wq == 1` 让 int8 滤波器按张量量化而不是逐通道。 */
+    const unsigned wq = argc > 7 ? (unsigned)atoi(argv[7]) : 0U;
+    /* `dc` is the dense shape's channel count. It exists because the recorded C=4 shape answers
+     * "how expensive is one call" but not "does int8 win on a layer anyone ships": a MobileNet
+     * point convolution is C=64, and the per-element cost only pays off above a MAC/call the C=4
+     * shape never reaches. The default is 4, which is what G-514/G-516 were measured at, so an
+     * argument-less run still reproduces them.
+     *
+     * `dc` 是稠密形状的通道数。它存在的理由：已记录的 C=4 形状回答的是"一次调用多贵"，不是"int8
+     * 在真网层上赢不赢"——MobileNet 的点卷积是 C=64，而每元素成本只有在 MAC/次 足够大时才划得来，
+     * C=4 这个形状从来到不了那里。默认值 4 就是 G-514/G-516 的测量条件，所以不带参数的运行仍然复现
+     * 它们。 */
+    const unsigned dc = argc > 8 ? (unsigned)atoi(argv[8]) : 4U;
+    const unsigned c = dw == 1U ? channels : dc;
+    const unsigned out_c = dw == 1U ? channels : dc;
     const unsigned in_per_group = dw == 1U ? 1U : c;
 
     if (infr_kernel_init() != INFR_OK) {
@@ -82,6 +275,9 @@ int main(int argc, char **argv) {
     }
     if (tier >= 0 && infr_kernel_set_tier((infr_tier)tier) != INFR_OK) {
         return 3;
+    }
+    if (dt == 1U) {
+        return measure_i8(n, k, dw, c, out_c, in_per_group, wq);
     }
 
     const unsigned pad = k == 0U ? 0U : (k - 1U) / 2U;

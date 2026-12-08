@@ -16,7 +16,7 @@ Conan cache and (for two of them) the XNNPACK package, so they are declared in
 | `measure_xnnpack_i8.cxx` | int8 conv: this library vs XNNPACK qs8/qc8w | same |
 | `measure_pool_bits.cxx` | does the pool change the output **bits**? one operator, four arrangements, byte comparison | the XNNPACK package only — it links nothing of ours |
 | `provision_policy.cxx` | measures the pool crossover **on this device** and mints the policy blob (S3.7b) | the XNNPACK package + clean library objects (it calls `infr_backend_policy_mint`) |
-| `measure_instr_ab.c` | **instructions per call and per MAC**, scalar vs this build's vector tier, on a target ISA under qemu (no silicon; ADR-008) | the ARM toolchain from the Conan cache + `qemu-arm` |
+| `measure_instr_ab.c` | **instructions per call and per MAC**, scalar vs this build's vector tier, on a target ISA under qemu (no silicon; ADR-008); `dw` adds the depthwise shape and `dt`/`wq`/`dc` add int8, the weight scheme and the dense channel count | the ARM toolchain from the Conan cache + `qemu-arm` |
 | `op_census.py` | which ONNX operators real exported models need, checked against `matrix.yml` | `torch`, `torchvision`, `onnx`, `pyyaml` |
 
 ## Running them
@@ -86,6 +86,17 @@ python3 .github/project/qa/measure/op_census.py
 ```
 
 ## What these numbers are not
+
+**`measure_instr_ab.c` needs a unique trace file per run, or its numbers are worthless.** `qemu-arm -d
+exec` writes the trace to stderr; redirecting that to a fixed path (`2>/tmp/tr.log`) lets two concurrent
+runs append to one file, and `grep -c '^Trace'` then counts both processes' lines. On 2026-12-08 two
+sessions did exactly that and one configuration reported 306,761 and 2,029,916 instructions with an
+identical checksum. Use `f=$(mktemp /tmp/trXXXXXX.log)`, count, then `rm -f "$f"`.
+
+Second, determinism is scoped to **one binary in one environment**. Rebuilding the harness moves the
+*startup* term by a few hundred instructions (measured +792 when the int8 path was added), so what
+compares across builds is the **net** count (total minus the `k == 0` run) and the fit (`a`, `b`) --
+not the absolute total. That is the basis G-514 and G-516 were reconciled on.
 
 Absolute throughput is only meaningful on the machine that produced it, and on a
 host with `avx512_vnni` / `amx_int8` the XNNPACK comparison is measuring an ISA
