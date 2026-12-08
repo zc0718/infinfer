@@ -1,17 +1,22 @@
 // Conan::ImportStart
+#include <infinfer/runtime/graph.h>
 #include <infinfer/runtime/graph_exec.h>
 // Conan::ImportEnd
 
-/* The fp32 order is part of the contract, so it is pinned in the source rather than in the build:
- * every kernel and every composition accumulates in the order written, never as a fused
- * multiply-add. Clang honours the standard pragma, GCC needs its own spelling, and MSVC does not
- * contract unless asked. Without the pin, Apple clang on arm64 fuses the tail of a dot product and
- * the bitwise comparison against the training reference fails by one ulp (gaps G-231); the build
- * files are the template's surface, which is why this cannot be a compile flag here.
+/* The fp32 order is part of the contract, so it is pinned in the source rather
+ * than in the build: every kernel and every composition accumulates in the
+ * order written, never as a fused multiply-add. Clang honours the standard
+ * pragma, GCC needs its own spelling, and MSVC does not contract unless asked.
+ * Without the pin, Apple clang on arm64 fuses the tail of a dot product and the
+ * bitwise comparison against the training reference fails by one ulp (gaps
+ * G-231); the build files are the template's surface, which is why this cannot
+ * be a compile flag here.
  *
- * fp32 的求和顺序是契约的一部分，所以钉子下在源码里而不是构建里：每个内核与每个组合都按写下的顺序
- * 累加，绝不融成乘加。Clang 认标准 pragma，GCC 要它自己的写法，MSVC 不主动融合。没有这个钉子，
- * Apple clang 在 arm64 上会把点积尾部融成 FMA，与训练参考的逐位比较就差一个 ulp（gaps G-231）；
+ * fp32
+ * 的求和顺序是契约的一部分，所以钉子下在源码里而不是构建里：每个内核与每个组合都按写下的顺序
+ * 累加，绝不融成乘加。Clang 认标准 pragma，GCC 要它自己的写法，MSVC
+ * 不主动融合。没有这个钉子， Apple clang 在 arm64 上会把点积尾部融成
+ * FMA，与训练参考的逐位比较就差一个 ulp（gaps G-231）；
  * 构建文件属于模板的表面，这正是它不能在这里做成编译选项的原因。
  */
 #if defined(__clang__)
@@ -48,6 +53,74 @@
 
 namespace infr_detail {
 
+/* Three readings of a slot that both translation units need: `graph_exec`
+ * dispatches with them and `graph_train` reverses with them. They live here for
+ * the reason `shape_internal.hpp` gives for its own helpers -- a second copy of
+ * "what shape does this slot describe" would drift from the first, and the
+ * drift would be invisible until a graph with a legacy `rows`/`cols` slot was
+ * trained.
+ *
+ * 两个编译单元都要的三种"读槽"：`graph_exec` 用它们派发、`graph_train`
+ * 用它们求反向。放在这里的理由与 `shape_internal.hpp`
+ * 为自己的助手写下的相同——"这个槽描述的是什么形状"的第二份拷贝必然会
+ * 与第一份漂移，而漂移在一张带旧式 `rows`/`cols` 槽的图被训练之前是看不见的。
+ */
+
+/**
+ * @brief [en] The slot's effective dtype; `0` is the migration value read as
+ * f32.
+ * @brief [zh] 槽的有效 dtype；`0` 是迁移值，读作 f32。
+ * @note [en] Deciding that here and nowhere else is the point: the alternative
+ * is `|| dtype == 0U` at every use site, which is how one migration becomes
+ * permanent ambiguity.
+ * @note [zh] 只在这一处决定它才是重点：另一种做法是每个使用点都写一遍 `|| dtype
+ * == 0U`，而那正是 "一次迁移"变成"永久歧义"的方式。
+ * @since 0.1.0
+ */
+inline infr_dtype slot_dtype(const infr_graph_slot& slot) { return slot.dtype == 0 ? INFR_DTYPE_F32 : slot.dtype; }
+
+/**
+ * @brief [en] The slot's quantisation kind, forced to `NONE` for a float slot.
+ * @brief [zh] 槽的量化种类，浮点槽一律为 `NONE`。
+ * @note [en] The pair `(dtype, kind)` is one decision, and letting a stale
+ * `kind` on an f32 slot pick a quantised kernel is the failure this function
+ * makes impossible.
+ * @note [zh] `(dtype, kind)` 是**一个**决定，而让 f32 槽上残留的 `kind`
+ * 去挑一个量化内核，正是这个 函数要让它不可能发生的那种失败。
+ * @since 0.1.0
+ */
+inline infr_quant_kind slot_quant(const infr_graph_slot& slot) {
+    return slot_dtype(slot) == INFR_DTYPE_F32 ? INFR_QUANT_NONE : slot.quant.kind;
+}
+
+/**
+ * @brief [en] The shape a slot describes: its own when it has one, the legacy
+ * reading otherwise.
+ * @brief [zh] 槽所描述的形状：有就用它自己的，否则按旧读法。
+ * @note [en] `rank == 0` is the migration sentinel, documented on the member
+ * itself. A slot with `rows` and `cols` was a matrix; one without was a flat
+ * vector, and reading it as rank 1 keeps every element count right while giving
+ * an operator a rank to work with.
+ * @note [zh] `rank == 0` 是迁移哨兵，写在该成员自己的注释里。带 `rows`/`cols`
+ * 的槽曾经是矩阵， 不带的曾经是平向量；读作 1
+ * 维既让元素数保持正确，又给了算子一个可用的秩。
+ * @since 0.1.0
+ */
+inline infr_shape slot_shape(const infr_graph_slot& slot) {
+    if (slot.shape.rank != 0U) {
+        return slot.shape;
+    }
+    infr_shape shape{};
+    if (slot.rows != 0U && slot.cols != 0U) {
+        uint32_t dims[2] = {slot.rows, slot.cols};
+        (void)infr_shape_init(&shape, 2U, dims);
+        return shape;
+    }
+    uint32_t dims[1] = {slot.elem_count};
+    (void)infr_shape_init(&shape, 1U, dims);
+    return shape;
+}
+
 /**
  * @brief [en] What each operator needs from the graph, in one table.
  * @brief [zh] 每个算子需要图提供什么，集中在一张表里。
@@ -71,56 +144,80 @@ struct op_row {
     const char* op;
     const char* grad_op; /* nullptr: computed by the training unit */
     bool reads_output;   /* true: the reverse body reads the node's output (y),
-                          false its input (z) */
+                        false its input (z) */
     uint32_t arity;      /* input slots */
-    /* A boundary operator: its input and output slots may be **different dtypes**, and the kernel
-     * it dispatches to is keyed by the *input* dtype (the registry instantiates `quantize` on f32
-     * and `dequantize` on i8). Every other operator keeps one dtype per node -- an int8 body casts
-     * its pointers without looking, so a mixed node outside this table would produce silent
-     * garbage. That is why this is a table cell and not a string comparison at the use site
-     * (ADR-010/ADR-011).
-     *
-     * 边界算子：它的输入槽与输出槽**可以不是同一个 dtype**，且它派发到的内核按**输入** dtype
-     * 建键（注册表把 `quantize` 实例化在 f32 上、`dequantize` 在 i8 上）。其余算子仍是一节点一
-     * dtype——int8 内核体直接强转指针，于是表外的混合节点会产出静默的垃圾。所以这是一个表单元
-     * 而不是使用点上的字符串比较（ADR-010/ADR-011）。 */
+    /* A boundary operator: its input and output slots may be **different
+   * dtypes**, and the kernel it dispatches to is keyed by the *input* dtype
+   * (the registry instantiates `quantize` on f32 and `dequantize` on i8). Every
+   * other operator keeps one dtype per node -- an int8 body casts its pointers
+   * without looking, so a mixed node outside this table would produce silent
+   * garbage. That is why this is a table cell and not a string comparison at
+   * the use site (ADR-010/ADR-011).
+   *
+   * 边界算子：它的输入槽与输出槽**可以不是同一个
+   * dtype**，且它派发到的内核按**输入** dtype 建键（注册表把 `quantize`
+   * 实例化在 f32 上、`dequantize` 在 i8 上）。其余算子仍是一节点一 dtype——int8
+   * 内核体直接强转指针，于是表外的混合节点会产出静默的垃圾。所以这是一个表单元
+   * 而不是使用点上的字符串比较（ADR-010/ADR-011）。 */
     bool mixed_dtype = false;
-    /* A **composed** row: its forward is a routine the graph calls itself (`infr_slice_f32` and
-     * friends) rather than a body it looks up in the registry. Such a row exists so `init` can
-     * accept the node at all -- it refuses any name it cannot find here -- and so the training unit
-     * can say *why* it refuses the reverse instead of failing on a null body lookup.
-     *
-     * **组合**行：它的前向是图层自己调用的例程（`infr_slice_f32` 之类），不是它去注册表里查的
-     * 体。这一行存在的理由是让 `init` 能接受这个节点（它拒绝任何在这里找不到的名字），也让训练单元
-     * 能说出**为什么**拒绝反向，而不是在一个空体查询上失败。 */
+    /* A **composed** row: its forward is a routine the graph calls itself
+   * (`infr_slice_f32` and friends) rather than a body it looks up in the
+   * registry. Such a row exists so `init` can accept the node at all -- it
+   * refuses any name it cannot find here -- and so the training unit can say
+   * *why* it refuses the reverse instead of failing on a null body lookup.
+   *
+   * **组合**行：它的前向是图层自己调用的例程（`infr_slice_f32`
+   * 之类），不是它去注册表里查的 体。这一行存在的理由是让 `init`
+   * 能接受这个节点（它拒绝任何在这里找不到的名字），也让训练单元
+   * 能说出**为什么**拒绝反向，而不是在一个空体查询上失败。 */
     bool composed = false;
-    /* The **fewest** input slots the node may have; 0 means "exactly `arity`". Only an operator with
-     * an optional operand needs this, and `conv2d` is the first: its bias may be absent, and
-     * demanding a zero-filled bias slot so that one number can equal another would spend memory on a
-     * 128 KiB part to satisfy a validation rule.
-     *
-     * 节点至少需要的输入槽数；0 表示"恰好 `arity`"。只有带可选操作数的算子需要它，而 `conv2d` 是
-     * 第一个：偏置可以缺席，而为了"一个数与另一个数相等"去要求一个填零的偏置槽，会在 128 KiB 的片子上
-     * 为一条校验规则花掉内存。 */
+    /* The **fewest** input slots the node may have; 0 means "exactly `arity`".
+   * Only an operator with an optional operand needs this, and `conv2d` is the
+   * first: its bias may be absent, and demanding a zero-filled bias slot so
+   * that one number can equal another would spend memory on a 128 KiB part to
+   * satisfy a validation rule.
+   *
+   * 节点至少需要的输入槽数；0 表示"恰好
+   * `arity`"。只有带可选操作数的算子需要它，而 `conv2d` 是
+   * 第一个：偏置可以缺席，而为了"一个数与另一个数相等"去要求一个填零的偏置槽，会在
+   * 128 KiB 的片子上 为一条校验规则花掉内存。 */
     uint32_t arity_min = 0;
-    /* The input slot that carries **indices** rather than data, or `UINT32_MAX` for none. An
-     * embedding's second operand is a list of token ids: it is int32 while the rest of the node is
-     * f32, so it is the one place where "one dtype per node" cannot hold and still describe the
-     * operator. The exemption is a table cell for the same reason `mixed_dtype` is -- a name
-     * comparison at the check site would be a second, silent definition of which operators carry
-     * an index.
-     *
-     * Note what this cell does **not** say: it does not say the operand must be int32. That is the
-     * operator's own validation, which returns `INVALID_ARGUMENT` (the caller built it wrong)
-     * rather than `UNSUPPORTED` (this version cannot express it).
-     *
-     * 装着**下标**而不是数据的输入槽，没有则为 `UINT32_MAX`。嵌入的第二操作数是一串 token id：它是
-     * int32、节点其余部分是 f32，这是"一节点一 dtype"唯一撑不住的地方。这个豁免是表单元，理由与
-     * `mixed_dtype` 相同——在检查点上比较名字会是"哪些算子带下标"的第二份、静默的定义。
-     *
-     * 注意这一格**没有**说的事：它没说那个操作数必须是 int32。那是算子自己的校验，它返回
-     * `INVALID_ARGUMENT`（调用方搭错了）而不是 `UNSUPPORTED`（这个版本表达不了）。 */
+    /* The input slot that carries **indices** rather than data, or `UINT32_MAX`
+   * for none. An embedding's second operand is a list of token ids: it is int32
+   * while the rest of the node is f32, so it is the one place where "one dtype
+   * per node" cannot hold and still describe the operator. The exemption is a
+   * table cell for the same reason `mixed_dtype` is -- a name comparison at the
+   * check site would be a second, silent definition of which operators carry an
+   * index.
+   *
+   * Note what this cell does **not** say: it does not say the operand must be
+   * int32. That is the operator's own validation, which returns
+   * `INVALID_ARGUMENT` (the caller built it wrong) rather than `UNSUPPORTED`
+   * (this version cannot express it).
+   *
+   * 装着**下标**而不是数据的输入槽，没有则为
+   * `UINT32_MAX`。嵌入的第二操作数是一串 token id：它是 int32、节点其余部分是
+   * f32，这是"一节点一 dtype"唯一撑不住的地方。这个豁免是表单元，理由与
+   * `mixed_dtype`
+   * 相同——在检查点上比较名字会是"哪些算子带下标"的第二份、静默的定义。
+   *
+   * 注意这一格**没有**说的事：它没说那个操作数必须是
+   * int32。那是算子自己的校验，它返回 `INVALID_ARGUMENT`（调用方搭错了）而不是
+   * `UNSUPPORTED`（这个版本表达不了）。 */
     uint32_t index_operand = UINT32_MAX;
+    /* A composed row whose reverse the **training unit** computes. Without this
+   * cell the unit would have to name the operators it can reverse, and that
+   * list grows with every composed row that gains a reverse -- which is exactly
+   * the name comparison this table exists to avoid. `false` therefore means
+   * "this composed row is a place a reverse could attach, not a reverse": the
+   * unit refuses it with a reason instead of reporting a missing registration.
+   *
+   * 反向由**训练单元**计算的组合行。没有这一格，训练单元就只能把"它能反向的算子"写成名单，而那份
+   * 名单会随着每个接上反向的组合行一起变长——正是这张表要避免的那种名字比较。所以
+   * `false` 的意思是
+   * "这一行是反向可以挂上去的位置，不是反向本身"：训练单元带着理由拒绝它，而不是报"漏了注册"。
+   */
+    bool reverse_in_unit = false;
 };
 
 inline constexpr op_row kOps[] = {
@@ -129,120 +226,154 @@ inline constexpr op_row kOps[] = {
     {"sigmoid", "sigmoid_grad", true, 1U},
     {"tanh", "tanh_grad", true, 1U},
     {"rsqrt", "rsqrt_grad", true, 1U},
-    /* `copy`'s partial is one and its reverse is `dy` itself, so it is computed by the training
-     * unit rather than looked up: the copy *kernel* copies its input, which is the forward, and
-     * handing it to the reverse pass made it copy the node's **value** into the gradient. That
-     * looked plausible -- a gradient of the right shape with the right magnitude -- and the Python
+    /* `copy`'s partial is one and its reverse is `dy` itself, so it is computed
+     * by the training unit rather than looked up: the copy *kernel* copies its
+     * input, which is the forward, and handing it to the reverse pass made it
+     * copy the node's **value** into the gradient. That looked plausible -- a
+     * gradient of the right shape with the right magnitude -- and the Python
      * consumer found it on its first run (gaps G-184).
      *
-     * `copy` 的偏导是 1、反向就是 `dy` 本身，所以由训练单元自己算而不是查表：copy **内核**拷的是它的
+     * `copy` 的偏导是 1、反向就是 `dy`
+     * 本身，所以由训练单元自己算而不是查表：copy **内核**拷的是它的
      * 输入（那是前向），把它交给反向趟会让它把节点的**值**拷进梯度。那看起来很像——形状与量级都对的
      * 梯度——而 Python 消费者第一次跑就抓到了它（gaps G-184）。 */
     {"copy", nullptr, false, 1U},
     {"sum", nullptr, false, 1U},
-    /* `max` is a node because the compositions that need it exist (`softmax` in its stable form and
-     * `attention` both subtract a row maximum before exponentiating), and a chain that cannot name
-     * its reduction cannot be built. Its own matrix cell stays `no-grad` and this row routes **no**
-     * gradient: the kernel returns the value, not the index, so there is nothing to route to.
+    /* `max` is a node because the compositions that need it exist (`softmax` in
+     * its stable form and `attention` both subtract a row maximum before
+     * exponentiating), and a chain that cannot name its reduction cannot be
+     * built. Its own matrix cell stays `no-grad` and this row routes **no**
+     * gradient: the kernel returns the value, not the index, so there is
+     * nothing to route to.
      *
-     * That is exact wherever the maximum is used as a *shift*, which is the only way these
-     * compositions use it: `exp(s - m) / sum(exp(s - m))` is invariant to a constant shift, so the
-     * derivative of `m` cancels and treating it as a constant gives the true Jacobian. It would be
-     * wrong for a maximum whose *value* is an output -- which is why the `max` cell keeps its own
-     * `no-grad`, and why a composed row that carries gradient through it says so in its note rather
-     * than claiming the operator is differentiable in general.
+     * That is exact wherever the maximum is used as a *shift*, which is the
+     * only way these compositions use it: `exp(s - m) / sum(exp(s - m))` is
+     * invariant to a constant shift, so the derivative of `m` cancels and
+     * treating it as a constant gives the true Jacobian. It would be wrong for
+     * a maximum whose *value* is an output -- which is why the `max` cell keeps
+     * its own `no-grad`, and why a composed row that carries gradient through
+     * it says so in its note rather than claiming the operator is
+     * differentiable in general.
      *
-     * `max` 是节点，因为需要它的组合确实存在（稳定形式下的 `softmax` 与 `attention` 都在取指数前
-     * 减一行最大值），而一条说不出它那个归约的链根本搭不起来。它自己的矩阵格仍是 `no-grad`，这一行
+     * `max` 是节点，因为需要它的组合确实存在（稳定形式下的 `softmax` 与
+     * `attention` 都在取指数前
+     * 减一行最大值），而一条说不出它那个归约的链根本搭不起来。它自己的矩阵格仍是
+     * `no-grad`，这一行
      * **不路由**梯度：内核返回的是值不是下标，没有可路由的目标。
      *
      * 只要最大值被当作**平移量**用，这个做法就是精确的，而这些组合里它也只有这一种用法：
-     * `exp(s - m) / sum(exp(s - m))` 对常数平移不变，所以 `m` 的导数相消，把它当常数得到的就是真实
-     * 的 Jacobian。若最大值的**结果本身是输出**，这样做就是错的——这正是 `max` 那一格保留自己的
-     * `no-grad`、也正是一条经由它求导的组合行要在注释里写明这一点的原因，而不是声称该算子一般可微。 */
+     * `exp(s - m) / sum(exp(s - m))` 对常数平移不变，所以 `m`
+     * 的导数相消，把它当常数得到的就是真实 的
+     * Jacobian。若最大值的**结果本身是输出**，这样做就是错的——这正是 `max`
+     * 那一格保留自己的
+     * `no-grad`、也正是一条经由它求导的组合行要在注释里写明这一点的原因，而不是声称该算子一般可微。
+     */
     {"max", nullptr, false, 1U},
     {"mul", "mul_grad", false, 2U},
-    /* The four elemental binary operators (B1). None of them gets a `<op>_grad` body, and the
-     * reason is the same one `add`/`shift` already carry: their reverses are arithmetic on values
-     * the training unit is holding. `sub` is a sign per side; `maximum`/`minimum` are a *masked*
-     * copy of `dy`; `div` needs an **asymmetric** pair of formulas (`dy/b` against `-dy*a/b^2`)
-     * that one body with one output cannot express. A registered body would also have to be handed
-     * three things -- this side's operand, the other, and `dy` -- where every existing reverse
-     * takes two, so the third would exist for these rows alone.
+    /* The four elemental binary operators (B1). None of them gets a `<op>_grad`
+     * body, and the reason is the same one `add`/`shift` already carry: their
+     * reverses are arithmetic on values the training unit is holding. `sub` is
+     * a sign per side; `maximum`/`minimum` are a *masked* copy of `dy`; `div`
+     * needs an **asymmetric** pair of formulas (`dy/b` against `-dy*a/b^2`)
+     * that one body with one output cannot express. A registered body would
+     * also have to be handed three things -- this side's operand, the other,
+     * and `dy` -- where every existing reverse takes two, so the third would
+     * exist for these rows alone.
      *
-     * 四个逐元素二元算子（B1）。都不另设 `<op>_grad` 体，理由与 `add`/`shift` 已有的那条相同：
-     * 它们的反向是训练单元本来握着的值上的算术。`sub` 是一侧取符号，`maximum`/`minimum` 是
-     * `dy` 的**掩码拷贝**，`div` 需要一对**不对称**的公式（`dy/b` 与 `-dy*a/b^2`），一个体一个
+     * 四个逐元素二元算子（B1）。都不另设 `<op>_grad` 体，理由与 `add`/`shift`
+     * 已有的那条相同： 它们的反向是训练单元本来握着的值上的算术。`sub`
+     * 是一侧取符号，`maximum`/`minimum` 是 `dy` 的**掩码拷贝**，`div`
+     * 需要一对**不对称**的公式（`dy/b` 与 `-dy*a/b^2`），一个体一个
      * 输出表达不了。已注册的体还得被交三样东西——本侧操作数、另一个、`dy`——而现有每个反向体只
      * 拿两样，那第三样只为这几行存在。 */
     {"sub", nullptr, false, 2U},
     {"maximum", nullptr, false, 2U},
     {"minimum", nullptr, false, 2U},
     {"div", nullptr, false, 2U},
-    /* `slice` is the first composed operator a node can name. Its geometry arrives in the node's
-     * `params` (an `infr_slice_params`) and the axis lengths in the slots' shapes, which is what
-     * `infr_graph_slot.shape` was added for.
+    /* `slice` is the first composed operator a node can name. Its geometry
+     * arrives in the node's `params` (an `infr_slice_params`) and the axis
+     * lengths in the slots' shapes, which is what `infr_graph_slot.shape` was
+     * added for.
      *
-     * `slice` 是第一个可以被节点点名的组合算子。它的几何随节点的 `params` 到达（一个
-     * `infr_slice_params`），各轴长度随槽的 shape 到达——`infr_graph_slot.shape` 正是为此而加。 */
+     * `slice` 是第一个可以被节点点名的组合算子。它的几何随节点的 `params`
+     * 到达（一个 `infr_slice_params`），各轴长度随槽的 shape
+     * 到达——`infr_graph_slot.shape` 正是为此而加。 */
     {"slice", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
-    /* `pad` is the second composed row a node can name. It needs no workspace, so unlike `slice` it
-     * borrows nothing from the graph -- the only thing it needs that a kernel cannot supply is the
-     * rank, and that is what `infr_graph_slot.shape` is for.
+    /* `pad` is the second composed row a node can name. It needs no workspace,
+     * so unlike `slice` it borrows nothing from the graph -- the only thing it
+     * needs that a kernel cannot supply is the rank, and that is what
+     * `infr_graph_slot.shape` is for.
      *
-     * `pad` 是第二个可以被节点点名的组合行。它不需要工作区，所以与 `slice` 不同，它不从图那里借用
-     * 任何东西——它唯一需要、而内核给不了的是秩，而那正是 `infr_graph_slot.shape` 的用途。 */
+     * `pad` 是第二个可以被节点点名的组合行。它不需要工作区，所以与 `slice`
+     * 不同，它不从图那里借用 任何东西——它唯一需要、而内核给不了的是秩，而那正是
+     * `infr_graph_slot.shape` 的用途。 */
     {"pad", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
-    /* `softmax` is the third. It needs a workspace of `dim(axis) + 2` floats, which the graph lends
-     * the same way it does for `slice` -- and it preserves the shape, so its validation is the
-     * cheapest of the three: output extents must equal input extents, and the axis must be inside
-     * the rank.
+    /* `softmax` is the third. It needs a workspace of `dim(axis) + 2` floats,
+     * which the graph lends the same way it does for `slice` -- and it
+     * preserves the shape, so its validation is the cheapest of the three:
+     * output extents must equal input extents, and the axis must be inside the
+     * rank.
      *
-     * `softmax` 是第三个。它需要 `dim(axis) + 2` 个 float 的工作区，图层像对 `slice` 那样借给它——
-     * 而它保持形状，所以三个里它的校验最便宜：输出尺寸必须等于输入尺寸，轴必须在秩之内。 */
+     * `softmax` 是第三个。它需要 `dim(axis) + 2` 个 float 的工作区，图层像对
+     * `slice` 那样借给它——
+     * 而它保持形状，所以三个里它的校验最便宜：输出尺寸必须等于输入尺寸，轴必须在秩之内。
+     */
     {"softmax", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
-    /* `conv2d` is the largest of them and the first with an optional operand: `inputs[0]` is the
-     * NHWC input, `inputs[1]` the filter and `inputs[2]`, when present, the bias. Two or three.
+    /* `conv2d` is the largest of them and the first with an optional operand:
+     * `inputs[0]` is the NHWC input, `inputs[1]` the filter and `inputs[2]`,
+     * when present, the bias. Two or three.
      *
-     * `conv2d` 是这些里最大的一个、也是第一个带可选操作数的：`inputs[0]` 是 NHWC 输入、
-     * `inputs[1]` 是滤波器、`inputs[2]`（若存在）是偏置。两个或三个。 */
-    {"conv2d", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/2U},
-    /* `dwconv2d` shares that row's dispatch: one routine, one branch, and the group count is the only
-     * thing that separates them.
+     * `conv2d` 是这些里最大的一个、也是第一个带可选操作数的：`inputs[0]` 是
+     * NHWC 输入、 `inputs[1]`
+     * 是滤波器、`inputs[2]`（若存在）是偏置。两个或三个。 */
+    {"conv2d", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true,
+     /*arity_min=*/2U},
+    /* `dwconv2d` shares that row's dispatch: one routine, one branch, and the
+     * group count is the only thing that separates them.
      *
      * `dwconv2d` 与那一行共用派发：一个例程、一个分支，分开它们的只有组数。 */
-    {"dwconv2d", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/2U},
-    /* `concat` is the first **variadic** composed node: two to eight operands joined along one axis.
-     * The upper bound is a stack array's size, not a property of the operator -- eight is what the
-     * models here concatenate at most, and a model that needs more gets a clear refusal instead of a
+    {"dwconv2d", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true,
+     /*arity_min=*/2U},
+    /* `concat` is the first **variadic** composed node: two to eight operands
+     * joined along one axis. The upper bound is a stack array's size, not a
+     * property of the operator -- eight is what the models here concatenate at
+     * most, and a model that needs more gets a clear refusal instead of a
      * silent truncation.
      *
-     * `concat` 是第一个**变长**的组合节点：两到八个操作数沿一条轴拼接。上界是一块栈数组的尺寸，不是
-     * 算子的属性——八是本仓见过的模型最多拼的个数，需要更多的模型会得到一次明确的拒绝，而不是静默截断。 */
-    {"concat", nullptr, false, 8U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/2U},
-    /* `transpose_conv` has the same operand shape as `conv2d` -- input, filter, optional bias -- and
-     * its own routine, because a transposed convolution is not a convolution with different numbers.
+     * `concat`
+     * 是第一个**变长**的组合节点：两到八个操作数沿一条轴拼接。上界是一块栈数组的尺寸，不是
+     * 算子的属性——八是本仓见过的模型最多拼的个数，需要更多的模型会得到一次明确的拒绝，而不是静默截断。
+     */
+    {"concat", nullptr, false, 8U, /*mixed_dtype=*/false, /*composed=*/true,
+     /*arity_min=*/2U},
+    /* `transpose_conv` has the same operand shape as `conv2d` -- input, filter,
+     * optional bias -- and its own routine, because a transposed convolution is
+     * not a convolution with different numbers.
      *
-     * `transpose_conv` 的操作数与 `conv2d` 同形——输入、滤波器、可选偏置——但它有自己的例程，因为
+     * `transpose_conv` 的操作数与 `conv2d`
+     * 同形——输入、滤波器、可选偏置——但它有自己的例程，因为
      * 转置卷积不是一个换了数字的卷积。 */
-    {"transpose_conv", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/2U},
-    /* `embedding` is the only node whose second operand is an **index** rather t
-han a tensor: `inputs[0]`
+    {"transpose_conv", nullptr, false, 3U, /*mixed_dtype=*/false,
+     /*composed=*/true, /*arity_min=*/2U},
+    /* `embedding` is the only node whose second operand is an **index** rather
+t han a tensor: `inputs[0]`
      * is the `[vocab, dim]` table and `inputs[1]` an int32 slot of token ids. T
 hat slot is why the row
-     * exists at all -- the gather was always expressible, the vocabulary just ha
-d no word for "a slot
+     * exists at all -- the gather was always expressible, the vocabulary just
+ha d no word for "a slot
      * whose elements are not floats until now".
      *
-     * `embedding` 是唯一一个第二操作数是**下标**而不是张量的节点：`inputs[0]` 是
+     * `embedding` 是唯一一个第二操作数是**下标**而不是张量的节点：`inputs[0]`
+是
 `[vocab, dim]` 表，
-     * `inputs[1]` 是一个装着 token id 的 int32 槽。这一行之所以存在就是因为那个槽
-——汇聚本来就表达得
+     * `inputs[1]` 是一个装着 token id 的 int32
+槽。这一行之所以存在就是因为那个槽 ——汇聚本来就表达得
      * 出来，只是词汇里一直没有"一个元素不是浮点的槽"这个词。 */
-    {"embedding", nullptr, false, 2U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U,
-     /*index_operand=*/1U},
-    /* `rope` takes three tensors -- input, `cos`, `sin` -- and reads the table r
-ows its parameters name.
+    {"embedding", nullptr, false, 2U, /*mixed_dtype=*/false, /*composed=*/true,
+     /*arity_min=*/0U,
+     /*index_operand=*/1U, /*reverse_in_unit=*/true},
+    /* `rope` takes three tensors -- input, `cos`, `sin` -- and reads the table
+r ows its parameters name.
      * The rotation itself happens inside the routine, so the graph needs no per
 mute node to describe it;
      * the "permutation" was never a permutation of slots.
@@ -250,16 +381,20 @@ mute node to describe it;
      * `rope` 吃三个张量——输入、`cos`、`sin`——并读取参数点名的那些表行。旋转本身
 发生在例程内部，
      * 所以图不需要 permute 节点来描述它；那个"重排"从来不是槽的重排。 */
-    {"rope", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true},
+    {"rope", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true,
+     /*arity_min=*/0U,
+     /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
     {"add", nullptr, false, 2U},
     {"shift", nullptr, false, 2U},
     {"scale", nullptr, false, 2U},
     {"fc", nullptr, false, 2U},
-    /* The two boundary operators a mixed-precision graph is built from (ADR-011): f32 -> i8 and
-     * i8 -> f32. Their arithmetic was already in the registry; what was missing was permission to
-     * have an input and an output of different types in one node.
+    /* The two boundary operators a mixed-precision graph is built from
+     * (ADR-011): f32 -> i8 and i8 -> f32. Their arithmetic was already in the
+     * registry; what was missing was permission to have an input and an output
+     * of different types in one node.
      *
-     * 混合精度图由这两个边界算子搭成（ADR-011）：f32 -> i8 与 i8 -> f32。它们的算术早就在注册表里，
+     * 混合精度图由这两个边界算子搭成（ADR-011）：f32 -> i8 与 i8 ->
+     * f32。它们的算术早就在注册表里，
      * 缺的只是"一个节点的输入与输出允许不同类型"这件事本身。 */
     {"quantize", nullptr, false, 1U, true},
     {"dequantize", nullptr, false, 1U, true},

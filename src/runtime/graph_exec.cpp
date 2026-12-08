@@ -24,30 +24,11 @@ using infr_detail::as_floats;
 using infr_detail::find_op;
 using infr_detail::op_row;
 using infr_detail::same_name;
+using infr_detail::slot_dtype;
+using infr_detail::slot_quant;
+using infr_detail::slot_shape;
 
 namespace {
-
-/* A slot's effective dtype. `0` is the migration value: it is what a caller written before
- * `infr_graph_slot` carried a dtype leaves behind, and every graph written then was f32. Reading it
- * as f32 here is the *only* place that decision is made -- the alternative is an `|| dtype == 0U` at
- * every use site, which is how a migration turns into a permanent ambiguity.
- *
- * 槽的有效 dtype。`0` 是迁移值：`infr_graph_slot` 还没有 dtype 时写下的调用方留下的就是它，而那时
- * 每张图都是 f32。把它读成 f32 这件事**只在这里**决定——另一种做法是每个使用点都写一遍
- * `|| dtype == 0U`，而那正是"一次迁移"变成"永久歧义"的方式。
- */
-infr_dtype slot_dtype(const infr_graph_slot& slot) { return slot.dtype == 0 ? INFR_DTYPE_F32 : slot.dtype; }
-
-/* A float slot is unquantised whatever its record happens to say: the pair (dtype, kind) is one
- * decision, and letting a stale `kind` on an f32 slot pick a quantised kernel is the failure this
- * function exists to make impossible.
- *
- * 浮点槽一律是非量化的，不管它的记录恰好写了什么：`(dtype, kind)` 是**一个**决定，而让 f32 槽上残留的
- * `kind` 去挑一个量化内核，正是这个函数要让它不可能发生的那种失败。
- */
-infr_quant_kind slot_quant(const infr_graph_slot& slot) {
-    return slot_dtype(slot) == INFR_DTYPE_F32 ? INFR_QUANT_NONE : slot.quant.kind;
-}
 
 /* Look a body up for this node's dtype, trying the slot's quantisation scheme first and
  * `INFR_QUANT_NONE` second.
@@ -86,26 +67,6 @@ std::size_t element_bytes(infr_dtype dtype) {
     default:
         return 4U; /* f32 and i32 */
     }
-}
-
-/* The shape a slot describes: its own when it has one, and the legacy reading of `rows`/`cols` when
- * it does not (`rank == 0` is the migration sentinel, documented on the member itself).
- *
- * 槽所描述的形状：有就用它自己的，没有就按 `rows`/`cols` 的旧读法（`rank == 0` 是迁移哨兵，写在
- * 该成员自己的注释里）。 */
-infr_shape slot_shape(const infr_graph_slot& slot) {
-    if (slot.shape.rank != 0U) {
-        return slot.shape;
-    }
-    infr_shape shape{};
-    if (slot.rows != 0U && slot.cols != 0U) {
-        uint32_t dims[2] = {slot.rows, slot.cols};
-        (void)infr_shape_init(&shape, 2U, dims);
-        return shape;
-    }
-    uint32_t dims[1] = {slot.elem_count};
-    (void)infr_shape_init(&shape, 1U, dims);
-    return shape;
 }
 
 /* A tensor view onto a slot's buffer. The quantisation record is copied in, because a composed

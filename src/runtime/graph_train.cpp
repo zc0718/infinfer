@@ -154,28 +154,26 @@ infr_status infr_graph_backward(infr_graph* graph) {
         if (row == nullptr) {
             return INFR_ERR_UNSUPPORTED;
         }
-        if (row->composed) {
-            /* Two composed rows are reversed **here**, where the rest refuse: `embedding` and
-             * `rope`. Their reverses are arithmetic over data this pass can already reach -- the
-             * token ids and the angle tables are node inputs -- so they need no body and no new
-             * node concept, the same arrangement `fc`, `div` and `sum` use.
+        if (row->composed && !row->reverse_in_unit) {
+            /* Which composed rows this unit can reverse is a **table cell** (`reverse_in_unit`),
+             * not a list of names here. The list was two names long when the cell was added and it
+             * grows with every composed row that gains a reverse; a growing name list inside a
+             * reverse pass is exactly what `op_row` exists to prevent.
              *
              * What refuses is the rest, and the reason is worth keeping exact: their reverses are
-             * **scatters over geometry the node does not carry** (write `dy` back into the window a
-             * `slice` cut, spread it over the patches a `conv2d` summed). Refusing here, with a
-             * reason, beats falling through to a null body lookup: that would report a missing
-             * kernel registration for an operator that never had one.
+             * **scatters or contractions over geometry the node does not carry** (spread `dy` over
+             * the patches a `conv2d` summed, replay a recurrence). Refusing here, with a reason,
+             * beats falling through to a null body lookup: that would report a missing kernel
+             * registration for an operator that never had one.
              *
-             * 有两行组合算子的反向**在这里**做，其余仍然拒绝：`embedding` 与 `rope`。它们的反向是对
-             * 这一趟本来就拿得到的数据做算术——token 下标与角度表都是节点的输入——所以既不需要内核体，
-             * 也不需要新的节点概念，与 `fc`、`div`、`sum` 同一种安排。
+             * 这一单元能反向哪些组合行是一**格表**（`reverse_in_unit`），不是这里的名字名单。加这一格
+             * 时名单只有两个名字，而它随着每个接上反向的组合行一起变长；反向趟里一份会变长的名字名单，
+             * 正是 `op_row` 存在的目的所要防止的东西。
              *
-             * 仍被拒绝的是其余那些，理由要说准：它们的反向是**对节点并不携带的几何做 scatter**
-             * （把 `dy` 写回 `slice` 切出的窗口、摊回 `conv2d` 求和过的那些 patch）。在这里带理由地
-             * 拒绝，好过落到空体查询上：那会把一个从来没有内核的算子报成"漏了注册"。 */
-            if (!same_name(node.op, "embedding") && !same_name(node.op, "rope")) {
-                return INFR_ERR_UNSUPPORTED;
-            }
+             * 仍被拒绝的是其余那些，理由要说准：它们的反向是**对节点并不携带的几何做 scatter 或收缩**
+             * （把 `dy` 摊回 `conv2d` 求和过的那些 patch、重放一段递推）。在这里带理由地拒绝，好过落到
+             * 空体查询上：那会把一个从来没有内核的算子报成"漏了注册"。 */
+            return INFR_ERR_UNSUPPORTED;
         }
         const uint32_t out = node.outputs[0];
         const infr_graph_slot& ys = graph->slots[out];
