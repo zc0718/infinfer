@@ -1222,21 +1222,31 @@ composed:
     # 已经被上面的 `lstm` 行认领，一条链认领两次会让两个主张都变弱。
     kat: pending
     uses: [fc, mul, add, sigmoid, tanh]
-    # **Not a node**, and the reason is the same one `svdf` carries: TFLite's fused recurrent block
-    # carries its state tuple as in-out operands, and a graph node has one output slot and no in-out
-    # concept. It is a distinct row from `lstm` because the **blob operator** is distinct
-    # (`lstm_fused`), and the matrix names what the blob names.
+    # `node: true`, and the note that stood here is the fourth version of the same wrong diagnosis in
+    # this area: it said the graph cannot hold the state tuple because a node has one output slot and
+    # no in-out concept. But `infr_lstm_fused_f32` is a **whole unrolled sequence with no state kept
+    # between calls** -- `h_0`/`c_0` are const inputs and the only output is every step's hidden
+    # state, so nothing aliases and nothing has to be held. What actually kept it out was `arity`:
+    # its twelve weights are separate tensors, and fifteen operands is a number, not a concept.
+    # (`svdf` is the operator that genuinely needs an in-out operand, and that is a separate
+    # decision.)
     #
-    # **不是节点**，理由与 `svdf` 相同：TFLite 的融合递推块把状态元组当作双向操作数，而图节点只有一个
-    # 输出槽、也没有双向概念。它与 `lstm` 分开成行是因为**blob 里的算子**就是另一个（`lstm_fused`），
-    # 而矩阵命名的是 blob 命名的东西。
+    # `grad` stays `no-grad`, and *that* reason survives: a reverse would have to run the recurrence
+    # backwards over a sequence the graph does not keep.
+    #
+    # 记 `node: true`，而原先那句是这个区域里同一个错误诊断的**第四版**：它说图装不下那个状态元组，因为
+    # 节点只有一个输出槽、没有双向概念。但 `infr_lstm_fused_f32` 是**整条展开的序列、调用之间不留状态**
+    # ——`h_0`/`c_0` 是 const 输入，唯一输出是每一步的隐藏状态，所以没有别名、也没有东西要装。真正挡住它的
+    # 是 `arity`：十二份权重是彼此独立的张量，而十五个操作数是个数字，不是一个概念。（真正需要双向操作数的是
+    # `svdf`，那是另一个决定。）
+    #
+    # `grad` 仍是 `no-grad`，而**那条**理由成立：反向要沿一整条图并不保留的序列把递推倒着跑。
+    node: true
     dtype_quant: [[fp32, none]]
     grad: no-grad
     grad_why: >-
-      the operator is a recurrence with an in-out state and the graph has no way to hold one; the
-      reverse would also need the whole unrolled sequence, which is what `lstm`'s note already says
-    # 这个算子是一个带双向状态的递推，而图没有地方保存它；反向还需要整段解开后的序列，那一点 `lstm`
-    # 那一行已经说过。
+      a reverse would have to run the recurrence backwards over a sequence the graph does not keep --
+      R6's boundary, and the reason this row stays a forward even though a node can now name it
   lstm:
     tflite: []
     onnx: [{op: LSTM}]

@@ -323,6 +323,26 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
             }
+        } else if (same_name(node.op, "lstm_fused")) {
+            /* Fifteen operands and one output, so the validation is the **output's** geometry: the
+             * routine cross-checks every weight against `params` on its first line, and repeating
+             * twelve matrix shapes here would be a second copy of that arithmetic. What the graph
+             * can say cheaply and the routine cannot is that this node was wired to a slot whose
+             * shape is not the answer.
+             *
+             * 十五个操作数、一个输出，所以校验看的是**输出**的几何：例程第一行就把每份权重与 `params`
+             * 对过，在这里重复十二个矩阵形状等于给那份算术抄第二份。图能便宜地说、而例程说不了的是：
+             * 这个节点被接到一个形状不是答案的槽上。
+             */
+            if (node.params == nullptr || node.input_count != 15U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const auto* fused = static_cast<const infr_lstm_fused_params*>(node.params);
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (y_shape.rank != 3U || y_shape.dims[0] != 1U || y_shape.dims[1] != fused->timesteps ||
+                y_shape.dims[2] != fused->hidden_size) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
         } else if (same_name(node.op, "mean")) {
             /* No `params` to check, so the whole validation is the two shapes: a rank-4 input and an
              * output that is `[1,1,1,channels]` of it. The routine would refuse anything else in its
@@ -869,6 +889,53 @@ infr_status infr_graph_forward(infr_graph* graph) {
                 infr_pad_f32(&input_view, static_cast<const infr_pad_params*>(node.params), &output_view);
             if (padded != INFR_OK) {
                 return padded;
+            }
+            continue;
+        }
+        if (same_name(node.op, "lstm_fused")) {
+            /* The twelve weights become `infr_tensor` views built on this frame: the routine's
+             * weights bundle holds **pointers**, and a view is the only way to hand it slots without
+             * the graph inventing a second layout. The bundle is zero-initialised so the seven
+             * optional fields are NULL by construction -- the routine refuses a non-NULL one.
+             *
+             * 十二份权重在这里变成此栈帧上的 `infr_tensor` 视图：例程的权重包装的是**指针**，而要在不
+             * 让图发明第二套布局的前提下把槽交给它，视图是唯一办法。权重包零初始化，于是七个可选字段
+             * 由构造即为 NULL——例程会拒绝非 NULL 的那七个。
+             */
+            infr_tensor weight_views[12];
+            for (uint32_t w = 0U; w < 12U; ++w) {
+                const uint32_t slot = node.inputs[3U + w];
+                weight_views[w] = slot_view(graph->slots[slot], graph->data[slot]);
+            }
+            infr_lstm_fused_weights bundle{};
+            bundle.input_to_input = &weight_views[0];
+            bundle.input_to_forget = &weight_views[1];
+            bundle.input_to_cell = &weight_views[2];
+            bundle.input_to_output = &weight_views[3];
+            bundle.recurrent_to_input = &weight_views[4];
+            bundle.recurrent_to_forget = &weight_views[5];
+            bundle.recurrent_to_cell = &weight_views[6];
+            bundle.recurrent_to_output = &weight_views[7];
+            bundle.input_gate_bias = &weight_views[8];
+            bundle.forget_gate_bias = &weight_views[9];
+            bundle.cell_gate_bias = &weight_views[10];
+            bundle.output_gate_bias = &weight_views[11];
+
+            infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
+            infr_tensor hidden_view = slot_view(graph->slots[node.inputs[1]], graph->data[node.inputs[1]]);
+            infr_tensor cell_view = slot_view(graph->slots[node.inputs[2]], graph->data[node.inputs[2]]);
+            infr_tensor output_view = slot_view(out_slot, graph->data[out]);
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch = graph->workspace;
+            if (scratch == nullptr) {
+                (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
+                scratch = &empty_workspace;
+            }
+            const infr_status unrolled =
+                infr_lstm_fused_f32(&input_view, &hidden_view, &cell_view, &bundle,
+                                    static_cast<const infr_lstm_fused_params*>(node.params), &output_view, scratch);
+            if (unrolled != INFR_OK) {
+                return unrolled;
             }
             continue;
         }

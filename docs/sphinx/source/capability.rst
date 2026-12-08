@@ -791,7 +791,7 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - ``lstm_fused``
    * - composed
    * - no-grad
-   * - the operator is a recurrence with an in-out state and the graph has no way to hold one; the reverse would also need the whole unrolled sequence, which is what `
+   * - a reverse would have to run the recurrence backwards over a sequence the graph does not keep -- R6's boundary, and the reason this row stays a forward even thou
    * - ``max_pool2d``
    * - composed
    * - no-grad

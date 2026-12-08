@@ -28,8 +28,8 @@ is this project's own matrix -- no model is judged against a second list.
      - **144**
      - every operator the model uses is a row of ``matrix.yml``
    * - models a **graph node** can run
-     - **138**
-     - every operator has a body the registry can dispatch; 6 of the covered models need a direct routine call instead
+     - **142**
+     - every operator has a body the registry can dispatch; 2 of the covered models need a direct routine call instead
    * - of those, fully differentiable
      - **129**
      - every operator has a proven gradient; 101 are graphs of pure arithmetic with no weight to train
@@ -46,8 +46,8 @@ figure is ``28``, roughly seven times smaller.
 
 **Correction 2.** The second version still said ``can run = 144``. A node is
 dispatched by asking the kernel registry for a body *by name*, and a composed row has no body
-of its own, so 6 of those models cannot be reached by a graph at all. The
-figure is ``138``.
+of its own, so 2 of those models cannot be reached by a graph at all. The
+figure is ``142``.
 
 The operators that block the most models:
 
@@ -58,9 +58,6 @@ The operators that block the most models:
    * - operator
      - models
      - why a graph cannot dispatch it
-   * - ``lstm_fused``
-     - 4
-     - not implemented as an operator
    * - ``custom``
      - 3
      - not implemented as an operator
@@ -69,6 +66,9 @@ The operators that block the most models:
      - not implemented as an operator
    * - ``svdf``
      - 2
+     - not implemented as an operator
+   * - ``call_once``
+     - 1
      - not implemented as an operator
 
 Do this project's own models fit a graph?

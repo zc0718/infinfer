@@ -321,6 +321,23 @@ inline constexpr op_row kOps[] = {
      * `lstm_fused` 4、`svdf` 2、`mean` 2、`custom` 1——而四个里只有这一个既是活、又不是边界或递推。 */
     {"mean", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U,
      /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
+    /* `lstm_fused` takes **fifteen** operands, and that is the whole reason it could not be a node
+     * before: its twelve weights are separate tensors (`infr_lstm_fused_weights` holds twelve
+     * pointers), and a node's `inputs` is an array -- so `arity` is all that was missing, not a new
+     * concept. Three operands are activations (input, `h_0`, `c_0`) and twelve are parameters.
+     *
+     * Note what this row does **not** need: an in-out state. The routine is a whole unrolled
+     * sequence with no state kept between calls, so nothing aliases. `svdf` is the operator that
+     * does need aliasing, and it is a separate decision.
+     *
+     * `lstm_fused` 吃**十五个**操作数，而这正是它此前不能成为节点的全部原因：它的十二份权重是彼此独立的
+     * 张量（`infr_lstm_fused_weights` 装着十二个指针），而节点的 `inputs` 本来就是个数组——所以缺的只是
+     * `arity`，不是一个新概念。三个操作数是激活（输入、`h_0`、`c_0`），十二个是参数。
+     *
+     * 注意这一行**不需要**什么：不需要 in-out 状态。该例程是整条展开的序列、调用之间不留状态，所以没有
+     * 任何别名。真正需要别名的是 `svdf`，那是一个独立的决定。 */
+    {"lstm_fused", nullptr, false, 15U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U,
+     /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false},
     /* `pad` is the second composed row a node can name. It needs no workspace,
      * so unlike `slice` it borrows nothing from the graph -- the only thing it
      * needs that a kernel cannot supply is the rank, and that is what

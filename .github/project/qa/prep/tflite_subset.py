@@ -219,6 +219,19 @@ DEFERRED = {
     # 16 位与 32 位整数，变的是数字本身而不是它的拼写，按字节拷贝会错。这两个模型同时还被
     # `CUSTOM` 挡住，所以本算子不是其中任何一个的约束项：写清两条显然的规则为什么不适用，比
     # 添一个"添完之后这里仍然跑不起来"的算子更有价值。
+    # Control flow is a boundary for the same reason `CUSTOM` is: the blob format has no node that
+    # carries a *subgraph*, and `resource_variables.tflite` also leans on `VAR_HANDLE` /
+    # `READ_VARIABLE` / `CALL_ONCE`, which is a mutable-state model this subset does not have. The
+    # operator surfaced only after `lstm_fused` became dispatchable and the census's "one row short"
+    # population changed -- which is the point of measuring instead of listing.
+    #
+    # 控制流与 `CUSTOM` 同因属于边界：blob 格式里没有节点能承载**子图**，而 `resource_variables.tflite`
+    # 还依赖 `VAR_HANDLE` / `READ_VARIABLE` / `CALL_ONCE`，那是本子集没有的可变状态模型。这个算子是在
+    # `lstm_fused` 变成可派发、普查的"恰好差一行"population 改变**之后**才现身的——这正是"用测量而不是
+    # 列清单"的意义。
+    "IF": "control flow: a node would have to carry a subgraph, and the blob format has no such "
+          "node; the one corpus model that uses it also needs VAR_HANDLE / READ_VARIABLE / "
+          "CALL_ONCE, which is mutable state this subset does not have",
     "CAST": "measured: the corpus's four casts are UINT32->INT32 (twice), INT16->FLOAT32 and "
             "INT16->INT32, plus INT32->INT8 at the int8 model's output -- none keeps the dtype, so "
             "the pass-through rule does not apply, and none is the f32<->i8 pair "
