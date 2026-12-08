@@ -105,6 +105,23 @@ inline constexpr op_row kOps[] = {
     {"copy", nullptr, false, 1U},
     {"sum", nullptr, false, 1U},
     {"mul", "mul_grad", false, 2U},
+    /* The four elemental binary operators (B1). None of them gets a `<op>_grad` body, and the
+     * reason is the same one `add`/`shift` already carry: their reverses are arithmetic on values
+     * the training unit is holding. `sub` is a sign per side; `maximum`/`minimum` are a *masked*
+     * copy of `dy`; `div` needs an **asymmetric** pair of formulas (`dy/b` against `-dy*a/b^2`)
+     * that one body with one output cannot express. A registered body would also have to be handed
+     * three things -- this side's operand, the other, and `dy` -- where every existing reverse
+     * takes two, so the third would exist for these rows alone.
+     *
+     * 四个逐元素二元算子（B1）。都不另设 `<op>_grad` 体，理由与 `add`/`shift` 已有的那条相同：
+     * 它们的反向是训练单元本来握着的值上的算术。`sub` 是一侧取符号，`maximum`/`minimum` 是
+     * `dy` 的**掩码拷贝**，`div` 需要一对**不对称**的公式（`dy/b` 与 `-dy*a/b^2`），一个体一个
+     * 输出表达不了。已注册的体还得被交三样东西——本侧操作数、另一个、`dy`——而现有每个反向体只
+     * 拿两样，那第三样只为这几行存在。 */
+    {"sub", nullptr, false, 2U},
+    {"maximum", nullptr, false, 2U},
+    {"minimum", nullptr, false, 2U},
+    {"div", nullptr, false, 2U},
     {"add", nullptr, false, 2U},
     {"shift", nullptr, false, 2U},
     {"scale", nullptr, false, 2U},

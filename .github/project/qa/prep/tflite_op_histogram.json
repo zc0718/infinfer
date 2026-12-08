@@ -1,6 +1,6 @@
 {
   "corpus_digest": "fe093a2ea51c0458",
-  "generated": "2026-12-07",
+  "generated": "2026-12-08",
   "models": 149,
   "ops": {
     "tflite-micro/python/tflite_micro/sine_float.tflite": [
@@ -515,7 +515,7 @@
     ]
   },
   "recorded": {
-    "differentiable": 23,
+    "differentiable": 28,
     "runnable": 30,
     "usable": 3
   },

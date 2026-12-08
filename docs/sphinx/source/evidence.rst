@@ -31,8 +31,8 @@ is this project's own matrix -- no model is judged against a second list.
      - **30**
      - every operator has a body the registry can dispatch; 41 of the covered models need a direct routine call instead
    * - of those, fully differentiable
-     - **23**
-     - every operator has a proven gradient; 20 are graphs of pure arithmetic with no weight to train
+     - **28**
+     - every operator has a proven gradient; 25 are graphs of pure arithmetic with no weight to train
    * - **usable: differentiable and has a weight**
      - **3**
      - the only number worth quoting -- 10% of what a graph can run

@@ -308,25 +308,50 @@ kernels:
       arm_m: na
       rvv: { fp32/none: todo, int8/tensor: todo }
       vendor: na
-    grad: todo
+    # Reversed by the training unit, not by a registered body: `d/da = +1`, `d/db = -1`, which is a
+    # sign and not an arithmetic definition. Same arrangement as `add`, whose reverse is also not a
+    # kernel of its own.
+    #
+    # 反向由训练单元算、不设已注册的体：`d/da = +1`、`d/db = -1`，那是一个符号而不是一份算术
+    # 定义。与 `add` 同一安排——它的反向同样不是自己的内核。
+    grad: done
+    grad_tests: [GradSub/MatchesCentralDifference]
   maximum:
     tflite: [MAXIMUM]
     onnx: [{op: Max}]
     dtype_quant: [[fp32, none]]
     tiers: { scalar: done, autovec: na, x86: todo, arm_neon: todo, arm_m: na, rvv: todo, vendor: na }
-    grad: todo
+    # The gradient is `dy` on whichever operand the forward chose, so it is a masked copy of `dy`
+    # rather than a new arithmetic: the training unit holds both operands and the mask is the
+    # forward's own predicate. A tie goes to `inputs[0]`, the side the output's value came from.
+    #
+    # 梯度是前向选中的那个操作数上的 `dy`，也就是 `dy` 的掩码拷贝、不是新算术：训练单元握着两个
+    # 操作数，掩码就是前向自己的判据。平局归 `inputs[0]`，即输出值真正来自的那一侧。
+    grad: done
+    grad_tests: [GradMaximum/MatchesCentralDifference]
   minimum:
     tflite: [MINIMUM]
     onnx: [{op: Min}]
     dtype_quant: [[fp32, none]]
     tiers: { scalar: done, autovec: na, x86: todo, arm_neon: todo, arm_m: na, rvv: todo, vendor: na }
-    grad: todo
+    # Same mask as `maximum`, with the comparison flipped; the tie still goes to `inputs[0]`.
+    #
+    # 与 `maximum` 同一张掩码、比较方向相反；平局同样归 `inputs[0]`。
+    grad: done
+    grad_tests: [GradMinimum/MatchesCentralDifference]
   div:
     tflite: [DIV]
     onnx: [{op: Div}]
     dtype_quant: [[fp32, none]]
     tiers: { scalar: done, autovec: na, x86: todo, arm_neon: todo, arm_m: na, rvv: todo, vendor: na }
-    grad: todo
+    # The quotient rule is **asymmetric** -- `d/da = 1/b` against `d/db = -a/b^2` -- so one body with
+    # one output cannot express both sides, and this row stays without a kernel for the same reason
+    # `mul`'s two partials could not share one call. The training unit has `a`, `b` and `dy`.
+    #
+    # 商法则**不对称**——`d/da = 1/b` 对 `d/db = -a/b^2`——所以一个体一个输出表达不了两侧，这一行
+    # 不设内核的理由与 `mul` 两个偏导不能共一次调用相同。训练单元手里有 `a`、`b` 和 `dy`。
+    grad: done
+    grad_tests: [GradDiv/MatchesCentralDifference]
   # The fused depthwise window. It exists because expressing a depthwise convolution
   # as one `fc` per output element made the **call** the dominant cost: 18.6 ns of
   # fixed cost against 36.7 ns total, i.e. half the time was the call (gaps G-129).

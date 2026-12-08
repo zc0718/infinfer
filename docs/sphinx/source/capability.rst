@@ -595,7 +595,7 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 14 · ``todo`` 9 · ``no-grad`` 24
+**Now**: ``done`` 18 · ``todo`` 5 · ``no-grad`` 24
 (29 kernels + 18 composed operators).
 
 .. list-table::
@@ -620,8 +620,8 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - the same step function in reverse: attributing a gradient to a quantised code is the same straight-through decision as quantize, made once at the graph layer
    * - ``div``
    * - kernel
-   * - todo
-   * - —
+   * - done
+   * - ``GradDiv/MatchesCentralDifference``
    * - ``dot``
    * - kernel
    * - no-grad
@@ -648,12 +648,12 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - this reduce-max returns the value, not the index, so a subgradient has no target to route to; argmax routing needs the index-returning kernel, which is not decl
    * - ``maximum``
    * - kernel
-   * - todo
-   * - —
+   * - done
+   * - ``GradMaximum/MatchesCentralDifference``
    * - ``minimum``
    * - kernel
-   * - todo
-   * - —
+   * - done
+   * - ``GradMinimum/MatchesCentralDifference``
    * - ``mul``
    * - kernel
    * - done
@@ -708,8 +708,8 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - training is fp32 only, so there is no caller for an int8 reverse; writing one would be a second quantisation contract (gradient scales are chosen during trainin
    * - ``sub``
    * - kernel
-   * - todo
-   * - —
+   * - done
+   * - ``GradSub/MatchesCentralDifference``
    * - ``sum``
    * - kernel
    * - done

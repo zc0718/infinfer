@@ -291,6 +291,113 @@ infr_status infr_graph_backward(infr_graph* graph) {
             continue;
         }
 
+        /* The four elemental binary operators reverse into arithmetic on values already in hand,
+     * so they take no body (see the note on their rows in `graph_internal.hpp`). Each gets its
+     * own loop rather than one loop with a mode: that is the same reason the *forward* rows are
+     * four kernels instead of one "binary op with a mode" -- a mode would be a runtime branch in
+     * the inner loop.
+     *
+     * 四个逐元素二元算子的反向是手上已有值之间的算术，所以不查体（理由写在 `graph_internal.hpp`
+     * 它们那几行上）。每个算子自己一个循环、而不是一个循环带模式：这与**前向**那四行是四个内核
+     * 而非一个「带模式的二元算子」是同一个理由——模式会是内层循环里的运行期分支。 */
+        if (same_name(node.op, "sub")) {
+            /* `a - b` has partials `+1` and `-1`, so the two sides differ only in sign. Aliasing
+             * (`inputs[0] == inputs[1]`) accumulates zero, which is the derivative of `a - a`.
+             *
+             * `a - b` 的两个偏导是 `+1` 与 `-1`，两侧只差一个符号。别名（`inputs[0] == inputs[1]`）
+             * 时累加得零，那正是 `a - a` 的导数。 */
+            const uint32_t sa = node.inputs[0];
+            const uint32_t sb = node.inputs[1];
+            float* ga = writable(graph, sa);
+            float* gb = writable(graph, sb);
+            const uint32_t count = graph->slots[out].elem_count;
+            for (uint32_t i = 0U; i < count; ++i) {
+                if (ga != nullptr) {
+                    ga[i] += dy[i];
+                }
+                if (gb != nullptr) {
+                    gb[i] -= dy[i];
+                }
+            }
+            continue;
+        }
+        if (same_name(node.op, "maximum")) {
+            /* The forward's routing is `isnan(a) ? a : isnan(b) ? b : (a >= b ? a : b)`, and the mask
+             * below is that expression with `dy` in place of the value. Reading the same routing
+             * rather than just `a >= b` is what keeps a NaN going to the operand that *produced*
+             * the NaN -- the side whose value the output actually took.
+             *
+             * 前向的路由是 `isnan(a) ? a : isnan(b) ? b : (a >= b ? a : b)`，下面这张掩码就是同一个
+             * 式子、把值换成 `dy`。跟着同一条路由、而不是只写 `a >= b`，才能让 NaN 落到**产出**它的
+             * 那个操作数上——输出真正取走的那一侧。 */
+            const uint32_t sa = node.inputs[0];
+            const uint32_t sb = node.inputs[1];
+            float* ga = writable(graph, sa);
+            float* gb = writable(graph, sb);
+            const float* a = as_cfloats(graph->data[sa]);
+            const float* b = as_cfloats(graph->data[sb]);
+            const uint32_t count = graph->slots[out].elem_count;
+            for (uint32_t i = 0U; i < count; ++i) {
+                const bool to_a = std::isnan(a[i]) || (!std::isnan(b[i]) && a[i] >= b[i]);
+                if (to_a) {
+                    if (ga != nullptr) {
+                        ga[i] += dy[i];
+                    }
+                } else if (gb != nullptr) {
+                    gb[i] += dy[i];
+                }
+            }
+            continue;
+        }
+        if (same_name(node.op, "minimum")) {
+            /* Same mask as `maximum` with the comparison flipped: `a <= b ? a : b`.
+             *
+             * 与 `maximum` 同一张掩码、比较方向相反：`a <= b ? a : b`。 */
+            const uint32_t sa = node.inputs[0];
+            const uint32_t sb = node.inputs[1];
+            float* ga = writable(graph, sa);
+            float* gb = writable(graph, sb);
+            const float* a = as_cfloats(graph->data[sa]);
+            const float* b = as_cfloats(graph->data[sb]);
+            const uint32_t count = graph->slots[out].elem_count;
+            for (uint32_t i = 0U; i < count; ++i) {
+                const bool to_a = std::isnan(a[i]) || (!std::isnan(b[i]) && a[i] <= b[i]);
+                if (to_a) {
+                    if (ga != nullptr) {
+                        ga[i] += dy[i];
+                    }
+                } else if (gb != nullptr) {
+                    gb[i] += dy[i];
+                }
+            }
+            continue;
+        }
+        if (same_name(node.op, "div")) {
+            /* The quotient rule, which is why this row has no kernel: `d/da = 1/b` and
+             * `d/db = -a/b^2` are different formulas, and a reverse body has one output. The
+             * divisor is read twice rather than squared into a temporary -- it is the same value
+             * the forward divided by.
+             *
+             * 商法则，也是这一行不设内核的原因：`d/da = 1/b` 与 `d/db = -a/b^2` 是两个不同的公式，
+             * 而反向体只有一个输出。除数读两次、不先平方进临时量——它就是前向除的那个值。 */
+            const uint32_t sa = node.inputs[0];
+            const uint32_t sb = node.inputs[1];
+            float* ga = writable(graph, sa);
+            float* gb = writable(graph, sb);
+            const float* a = as_cfloats(graph->data[sa]);
+            const float* b = as_cfloats(graph->data[sb]);
+            const uint32_t count = graph->slots[out].elem_count;
+            for (uint32_t i = 0U; i < count; ++i) {
+                if (ga != nullptr) {
+                    ga[i] += dy[i] / b[i];
+                }
+                if (gb != nullptr) {
+                    gb[i] += -dy[i] * a[i] / (b[i] * b[i]);
+                }
+            }
+            continue;
+        }
+
         /* Everything else goes through a registered reverse body, into the scratch,
      * then accumulates.
      *
