@@ -215,12 +215,26 @@ void expect_i8_tier_matches_scalar(const infr_kernel_desc* scalar, const infr_ke
                 a[i] = static_cast<std::int8_t>((state >> 13) & 0xFFU);
                 b[i] = static_cast<std::int8_t>((state >> 5) & 0xFFU);
             }
+            /* The pinned elements are written **only where the index exists**: `length == 0`
+             * still allocates one slot so the pointers are not null, and an unconditional `a[1]`
+             * then wrote past the end of a one-element vector. That survived this machine (a
+             * silent heap write) and aborted the process on the CI runner -- a fixture bug that
+             * read exactly like a kernel failure (measured: run 48016850687, ubuntu `Tests`).
+             *
+             * 钉死的元素只在**该下标存在**时才写：`length == 0` 仍会分配一个槽（好让指针非空），而
+             * 无条件的 `a[1]` 就越过了一个单元素向量的末尾。本机活下来了（静默的堆写），CI runner
+             * 上直接 abort——一个夹具 bug，读起来却像内核失败（实测：run 48016850687 的 ubuntu
+             * `Tests`）。 */
             a[0] = 127;
             b[0] = 127; /* 127 + 127 - z: saturates at the top for every z below 127 */
-            a[1] = -128;
-            b[1] = -10; /* -128 - 10 - z: saturates at the bottom */
-            a[2 % slots] = 100;
-            b[2 % slots] = 100; /* the same sum with the zero point off the saturation edge */
+            if (slots > 1U) {
+                a[1] = -128;
+                b[1] = -10; /* -128 - 10 - z: saturates at the bottom */
+            }
+            if (slots > 2U) {
+                a[slots - 1U] = 100;
+                b[slots - 1U] = 100; /* the same sum with the zero point off the saturation edge */
+            }
             std::vector<std::int8_t> want(slots, 0);
             std::vector<std::int8_t> got(slots, 0);
             const void* inputs[2] = {a.data(), b.data()};

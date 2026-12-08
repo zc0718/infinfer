@@ -4,6 +4,10 @@
 #include "scalar_internal.h"
 // Conan::ImportEnd
 
+#if defined(_MSC_VER)
+#include <intrin.h> /* `_BitScanReverse`: the portable-counter fallback below needs it on MSVC */
+#endif
+
 /*!
  * @ingroup group_scalar
  * @file
@@ -146,8 +150,37 @@ static int32_t one_over_one_plus_x(int32_t a) {
 }
 
 /* The reference's `GetReciprocal`: `1/x` in F0 plus the exponent of the headroom. */
+/**
+ * @brief [en] Count the leading zero bits of a non-zero word, on both compilers this library ships
+ *            for.
+ * @brief [zh] 数一个非零字的前导零位数，两个本库出货的编译器上都可用。
+ * @note [en] `__builtin_clz` is a GCC/Clang builtin with no MSVC spelling, and it was used here
+ *            unguarded: the Windows leg then failed to **link** the Python bindings with
+ *            `unresolved external symbol __builtin_clz` while every other leg stayed green, because
+ *            the Windows build only runs on a commit that asks for it (measured 2026-12-08, run
+ *            48016850687). `_BitScanReverse` is the MSVC counterpart and reports the index of the
+ *            highest set bit from the least significant end, so the count is `31 - index`.
+ * @note [zh] `__builtin_clz` 是 GCC/Clang 的内建，MSVC 没有对应拼法，而这里此前是无保护地使用：
+ *            于是 Windows 腿在**链接** Python 绑定时报 `unresolved external symbol __builtin_clz`，
+ *            而其它腿全绿——因为 Windows 只在要求它的提交上才跑（2026-12-08 实测，run 48016850687）。
+ *            `_BitScanReverse` 是 MSVC 的对应物，它报告最高置位位从最低位起的下标，所以位数是
+ *            `31 - index`。
+ * @since 0.1.0
+ */
+static int count_leading_zeros(uint32_t value) {
+#if defined(_MSC_VER)
+    unsigned long highest = 0U;
+    if (_BitScanReverse(&highest, value) == 0U) {
+        return 32; /* value == 0: the caller's accumulated sum is at least one, so this is a guard */
+    }
+    return 31 - (int)highest;
+#else
+    return (int)__builtin_clz(value);
+#endif
+}
+
 static int32_t get_reciprocal(int32_t x, int x_integer_digits, int *num_bits_over_unit) {
-    const int headroom_plus_one = (int)__builtin_clz((unsigned)x);
+    const int headroom_plus_one = count_leading_zeros((uint32_t)x);
     const int32_t shifted_sum_minus_one = (int32_t)(((uint32_t)x << headroom_plus_one) - ((uint32_t)1 << 31));
 
     *num_bits_over_unit = x_integer_digits - headroom_plus_one;
