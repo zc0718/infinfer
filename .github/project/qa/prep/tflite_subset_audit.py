@@ -88,6 +88,15 @@ OUR_NAMES = {
     # 没有它的行——于是回退 `op.lower()` 恰好产出了正确的名字，这也正是没人注意到映射缺失的原因。
     # 现在写下来，让名字来自表而不是来自一次巧合。
     "TRANSPOSE_CONV": "transpose_conv",
+    # The blob op has **its own name**, `lstm_fused`, and the matrix records the capability under that
+    # name. The fallback `op.lower()` produced `unidirectional_sequence_lstm`, which is not a matrix
+    # row -- so the census reported a name nobody could look up, the same shape of mistake the
+    # TRANSPOSE_CONV entry above records. Written here so the name comes from the table.
+    #
+    # blob 里的算子有**自己的名字** `lstm_fused`，矩阵也按那个名字记录这份能力。回退
+    # `op.lower()` 产出的是 `unidirectional_sequence_lstm`，而那不是矩阵里的行——于是普查报出一个
+    # 谁都查不到的名字，与上面 TRANSPOSE_CONV 那条记录的同一类错。写在这里，让名字来自表。
+    "UNIDIRECTIONAL_SEQUENCE_LSTM": "lstm_fused",
     # A **tuple**: this operator is lowered into these, so it stands for all of them. Mapping it to
     # one of them would credit a model with an operator it never uses while hiding the one it does.
     #

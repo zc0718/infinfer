@@ -538,6 +538,12 @@ Composed operators
    * - —
    * - LSTM
    * - k6_lstm
+   * - ``lstm_fused``
+   * - ``fc``, ``mul``, ``add``, ``sigmoid``, ``tanh``
+   * - fp32/none
+   * - UNIDIRECTIONAL_SEQUENCE_LSTM
+   * - —
+   * - pending
    * - ``max_pool2d``
    * - ``max``
    * - fp32/none, int8/none
@@ -592,6 +598,12 @@ Composed operators
    * - SOFTMAX
    * - Softmax
    * - k5_composed
+   * - ``svdf``
+   * - ``fc``, ``mul``, ``add``
+   * - fp32/none
+   * - SVDF
+   * - —
+   * - pending
    * - ``transpose``
    * - ``copy``
    * - fp32/none, int8/none
@@ -613,8 +625,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 21 · ``todo`` 3 · ``no-grad`` 25
-(30 kernels + 19 composed operators).
+**Now**: ``done`` 21 · ``todo`` 3 · ``no-grad`` 27
+(30 kernels + 21 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -776,6 +788,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - composed
    * - no-grad
    * - one cell needs at least seventeen nodes against the graph's cap of sixteen (four gates of fc + bias, three sigmoids, two tanhs, three products, one add -- measu
+   * - ``lstm_fused``
+   * - composed
+   * - no-grad
+   * - the operator is a recurrence with an in-out state and the graph has no way to hold one; the reverse would also need the whole unrolled sequence, which is what `
    * - ``max_pool2d``
    * - composed
    * - no-grad
@@ -812,6 +828,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - composed
    * - done
    * - ``ComposedGrad/SoftmaxIsDifferentiableAsExpSumRsqrtMulScale``
+   * - ``svdf``
+   * - composed
+   * - no-grad
+   * - the state is advanced across calls, so the operator is a recurrence rather than a function of its inputs; a reverse would have to run the recurrence backwards o
    * - ``transpose``
    * - composed
    * - no-grad

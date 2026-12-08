@@ -35,6 +35,16 @@
       "GraphTransposeConvNode/AnOutputShapeThatTheParamsDoNotProduceIsRefused",
       "GraphTransposeConvNode/ParamsTheHelperRefusesAreRefusedAtInit"
     ],
+    "composed/svdf/fp32/none": [
+      "Svdf/AdvancesItsStateAcrossTwoCalls",
+      "GraphBlobSvdf/AdvancesTheStateItCarriesAsAnOperand"
+    ],
+    "composed/lstm_fused/fp32/none": [
+      "LstmFused/ThreeStepsMatchAnIndependentImplementation",
+      "LstmFused/RefusesTheOptionalFamiliesThisSubsetDoesNotImplement",
+      "LstmFused/RefusesAShapeThatDisagreesOrAWorkspaceThatIsShort",
+      "GraphBlobLstmFused/RunsThroughTheVersionFiveRecord"
+    ],
     "composed/conv2d/fp32/none": [
       "GraphConv2d/DenseMatchesDoubleReference"
     ],

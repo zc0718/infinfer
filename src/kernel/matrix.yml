@@ -885,6 +885,29 @@ composed:
     dtype_quant: [[fp32, none], [int8, tensor]]
     grad: done
     grad_tests: [ComposedGrad/SoftmaxIsDifferentiableAsExpSumRsqrtMulScale]
+  svdf:
+    tflite: [SVDF]
+    onnx: []
+    kat: pending
+    uses: [fc, mul, add]
+    # Implemented, tested and reachable -- but through the **blob executor**, not through
+    # `infr_graph_forward`. The reason is structural and worth stating: `infr_svdf_f32` takes its
+    # state as an **in-out operand** (it is the layer's memory and the call advances it), and a graph
+    # node has exactly one output slot and no in-out concept. Naming it as a node therefore needs a
+    # change to the node model -- a second output or an in-out slot -- not a matrix row, which is why
+    # this row exists with no `node: true`.
+    #
+    # 已实现、已测、可达——但走的是 **blob 执行器**而不是 `infr_graph_forward`。理由是结构性的：
+    # `infr_svdf_f32` 的 state 是**双向操作数**（它是这层的记忆，调用会推进它），而图节点恰好只有一个
+    # 输出槽、也没有"双向"这个概念。所以要把它变成节点，需要改动节点模型（第二个输出或一个双向槽），
+    # 而不是加一行矩阵——这也是本行存在但没有 `node: true` 的原因。
+    dtype_quant: [[fp32, none]]
+    grad: no-grad
+    grad_why: >-
+      the state is advanced across calls, so the operator is a recurrence rather than a function of
+      its inputs; a reverse would have to run the recurrence backwards over a call history the graph
+      does not keep
+    # 状态跨调用推进，所以这个算子是递推而不是输入的函数；反向要沿一段图并不保留的调用历史往回跑。
   # Layer normalisation is the reduction row's third member, and the one that shows why the
   # trailing axes matter: normalising the *trailing* extents keeps every block contiguous, so there
   # is no gather and no workspace -- the block is copied into the output and transformed in place.
@@ -1101,6 +1124,34 @@ composed:
   # 链的期望值不是我们产出的：`emit_lstm_fixture.py` 把一个真正的 `onnx.LSTM` 节点交给
   # ONNX Runtime，并且在我们自己对公式的读法与它相差超过 1e-5 时拒绝写夹具。所以 `kat: k6_lstm`
   # 的含义是"目标与 ONNX Runtime 一致"，这才是值得作出的主张。
+  lstm_fused:
+    tflite: [UNIDIRECTIONAL_SEQUENCE_LSTM]
+    onnx: []
+    # `pending`, and the uncertainty is written out rather than guessed: the fused blob has its own
+    # emitter (`emit_lstm_fused_blob.py`) and is exercised through the v5 record by
+    # `GraphBlobLstmFused/...`, but which KAT chain carries it is not recorded here -- `k6_lstm` is
+    # claimed by the `lstm` row above, and claiming one chain twice would make both claims weaker.
+    #
+    # 记 `pending`，而且把不确定写出来而不是猜：融合 blob 有自己的写器（`emit_lstm_fused_blob.py`），
+    # 并由 `GraphBlobLstmFused/...` 透过 v5 记录跑到，但**哪条 KAT 链承载它**这里没有记录——`k6_lstm`
+    # 已经被上面的 `lstm` 行认领，一条链认领两次会让两个主张都变弱。
+    kat: pending
+    uses: [fc, mul, add, sigmoid, tanh]
+    # **Not a node**, and the reason is the same one `svdf` carries: TFLite's fused recurrent block
+    # carries its state tuple as in-out operands, and a graph node has one output slot and no in-out
+    # concept. It is a distinct row from `lstm` because the **blob operator** is distinct
+    # (`lstm_fused`), and the matrix names what the blob names.
+    #
+    # **不是节点**，理由与 `svdf` 相同：TFLite 的融合递推块把状态元组当作双向操作数，而图节点只有一个
+    # 输出槽、也没有双向概念。它与 `lstm` 分开成行是因为**blob 里的算子**就是另一个（`lstm_fused`），
+    # 而矩阵命名的是 blob 命名的东西。
+    dtype_quant: [[fp32, none]]
+    grad: no-grad
+    grad_why: >-
+      the operator is a recurrence with an in-out state and the graph has no way to hold one; the
+      reverse would also need the whole unrolled sequence, which is what `lstm`'s note already says
+    # 这个算子是一个带双向状态的递推，而图没有地方保存它；反向还需要整段解开后的序列，那一点 `lstm`
+    # 那一行已经说过。
   lstm:
     tflite: []
     onnx: [{op: LSTM}]

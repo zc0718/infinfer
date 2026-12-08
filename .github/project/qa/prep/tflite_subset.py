@@ -190,6 +190,23 @@ PASSTHROUGH = {"RESHAPE"}
 # 真实模型会用、而本前端还没读的算子，连带理由。规则与 `onnx_subset.DEFERRED` 相同：带理由的条目是
 # 工作项，沉默是缺陷。
 DEFERRED = {
+    # The three operators the 149-model corpus uses and this front end does not read. Each is here
+    # with what would remove it, because "not in the subset" without a reason is the silence the rule
+    # above refuses -- and the census names all three as blockers, so a reader deserves to know which
+    # kind of gap each one is.
+    #
+    # 149 个模型的语料用到、而本前端不读的三个算子。每一个都带着"什么能把它去掉"，因为不带理由的
+    # "不在子集里"正是上面那条规则拒绝的沉默——而普查把这几个都命名为 blocker，读的人有权知道每一个
+    # 是哪一种缺口。
+    "CUSTOM": "a custom op is a vendor's own kernel under a name only its runtime registry knows; the "
+              "blob format has names for *our* operators and no way to carry an implementation, so "
+              "this is a boundary rather than a work item -- a model with one can be served only by "
+              "the library that registered it",
+    "CAST": "a cast that keeps the element count only changes a tensor's spelling, which is what "
+            "`PASSTHROUGH` already covers for `RESHAPE`, and a cast that changes the dtype is what "
+            "`quantize`/`dequantize` are for at the graph level. Neither is this operator, and the "
+            "two corpus models that use it need looking at to see whether their cast is a no-op "
+            "before either rule is applied -- so it is a work item with a specific next step",
 }
 
 
