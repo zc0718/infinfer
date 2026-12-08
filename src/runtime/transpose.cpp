@@ -4,6 +4,7 @@
 #include <infinfer/runtime/graph.h>
 
 #include "shape_internal.hpp"
+#include "transpose_internal.hpp"
 // Conan::ImportEnd
 
 /*!
@@ -43,35 +44,12 @@
  * 而不是被道歉。工作区需求因此是契约的一部分，写在头文件里。
  */
 
-namespace {
+namespace infr_detail {
 
 /**
  * @brief [en] A validated permutation plus the strides it implies.
  * @brief [zh] 一个已校验的置换，以及它蕴含的步长。
  */
-struct transpose_plan {
-    /**
-     * @brief [en] Number of axes; 1..`INFR_TENSOR_MAX_RANK`.
-     * @brief [zh] 轴数；1..`INFR_TENSOR_MAX_RANK`。
-     */
-    uint32_t rank;
-    /**
-     * @brief [en] Output extent of each axis.
-     * @brief [zh] 每条轴的输出长度。
-     */
-    uint32_t out_dims[INFR_TENSOR_MAX_RANK];
-    /**
-     * @brief [en] Input offset contributed by one step along output axis `a`.
-     * @brief [zh] 沿输出轴 `a` 走一步所贡献的输入偏移。
-     */
-    ptrdiff_t in_delta[INFR_TENSOR_MAX_RANK];
-    /**
-     * @brief [en] Total number of elements in the output.
-     * @brief [zh] 输出元素总数。
-     */
-    size_t total;
-};
-
 /**
  * @brief [en] Resolve `params` against the input rank and check that it is a permutation.
  * @brief [zh] 用输入秩解析 `params`，并检查它确实是一个置换。
@@ -82,7 +60,8 @@ struct transpose_plan {
  *            调用方的缺陷推迟到两层之后以错误数字的形式出现。
  * @since 0.1.0
  */
-infr_status resolve_plan(const infr_shape& in_shape, const infr_transpose_params* params, transpose_plan* plan) {
+infr_status resolve_transpose_plan(const infr_shape& in_shape, const infr_transpose_params* params,
+                                   transpose_plan* plan) {
     const uint32_t rank = in_shape.rank;
     if (rank == 0U || rank > INFR_TENSOR_MAX_RANK) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -118,7 +97,7 @@ infr_status resolve_plan(const infr_shape& in_shape, const infr_transpose_params
     return INFR_OK;
 }
 
-} // namespace
+} // namespace infr_detail
 
 /**
  * @brief [en] Shape produced by transposing `input_shape` with `params`.
@@ -130,8 +109,8 @@ infr_status infr_transpose_output_shape(const infr_shape* input_shape, const inf
     if (input_shape == nullptr || params == nullptr || out_shape == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    transpose_plan plan{};
-    const infr_status status = resolve_plan(*input_shape, params, &plan);
+    infr_detail::transpose_plan plan{};
+    const infr_status status = infr_detail::resolve_transpose_plan(*input_shape, params, &plan);
     if (status != INFR_OK) {
         return status;
     }
@@ -172,8 +151,8 @@ infr_status infr_transpose_f32(const infr_tensor* input, const infr_transpose_pa
         return INFR_ERR_UNSUPPORTED;
     }
 
-    transpose_plan plan{};
-    infr_status status = resolve_plan(input->shape, params, &plan);
+    infr_detail::transpose_plan plan{};
+    infr_status status = infr_detail::resolve_transpose_plan(input->shape, params, &plan);
     if (status != INFR_OK) {
         return status;
     }

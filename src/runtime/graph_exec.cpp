@@ -323,6 +323,33 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
             }
+        } else if (same_name(node.op, "transpose")) {
+            /* A permutation preserves the element count, so the check is "the output is the permuted
+             * input" -- and the expected shape comes from `infr_transpose_output_shape`, which is also
+             * what rejects a `perm` that repeats an axis or names one outside the rank. Writing the
+             * permutation rule a second time here would be a second place for it to be wrong.
+             *
+             * 置换保持元素数，所以校验是"输出就是被置换的输入"——期望形状来自
+             * `infr_transpose_output_shape`，它同时也拒绝重复或越界的 `perm`。在这里把置换规则写第二
+             * 遍，等于给它第二个出错的地方。 */
+            if (node.params == nullptr || node.input_count != 1U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+            infr_shape expected{};
+            if (infr_transpose_output_shape(&x_shape, static_cast<const infr_transpose_params*>(node.params),
+                                            &expected) != INFR_OK) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < expected.rank; ++a) {
+                if (y_shape.dims[a] != expected.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
         } else if (same_name(node.op, "pad")) {
             /* Same rule as `slice`: the shapes are checked against what the parameters imply before
              * anything is allocated, so a graph with a mis-sized pad slot is refused rather than
@@ -824,6 +851,22 @@ infr_status infr_graph_forward(infr_graph* graph) {
                 infr_pad_f32(&input_view, static_cast<const infr_pad_params*>(node.params), &output_view);
             if (padded != INFR_OK) {
                 return padded;
+            }
+            continue;
+        }
+        if (same_name(node.op, "transpose")) {
+            infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
+            infr_tensor output_view = slot_view(out_slot, graph->data[out]);
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch = graph->workspace;
+            if (scratch == nullptr) {
+                (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
+                scratch = &empty_workspace;
+            }
+            const infr_status permuted = infr_transpose_f32(
+                &input_view, static_cast<const infr_transpose_params*>(node.params), &output_view, scratch);
+            if (permuted != INFR_OK) {
+                return permuted;
             }
             continue;
         }

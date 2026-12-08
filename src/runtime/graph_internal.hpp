@@ -300,6 +300,16 @@ inline constexpr op_row kOps[] = {
      * 到达——`infr_graph_slot.shape` 正是为此而加。 */
     {"slice", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U,
      /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
+    /* `transpose` is the last layout row to become a node, and the only one whose backward moves a
+     * model that has something to learn (`grad_coverage_gate --table`: 26 -> 28 usable). It walks a
+     * permutation, so both directions need `infr_transpose_params` and the input's rank -- the same
+     * pair the routine needs, which is why the plan is shared rather than re-derived.
+     *
+     * `transpose` 是最后一个变成节点的布局行，也是唯一一个反向能推动"有东西可学"的模型的
+     * （`grad_coverage_gate --table`：可学 26 → 28）。它走的是一次置换，所以两个方向都需要
+     * `infr_transpose_params` 与输入的秩——与例程需要的同一对，这也是置换被共享而不是重推的原因。 */
+    {"transpose", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U,
+     /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
     /* `pad` is the second composed row a node can name. It needs no workspace,
      * so unlike `slice` it borrows nothing from the graph -- the only thing it
      * needs that a kernel cannot supply is the rank, and that is what

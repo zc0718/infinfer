@@ -742,19 +742,22 @@ composed:
     uses: [copy]
     kat: k5_composed
     dtype_quant: [[fp32, none], [int8, none]]
-    # Layout is not arithmetic and none of these three carries a weight, so a model that
-    # adapts has nothing to update behind it. The reverse pass has no node for them either:
-    # they are executor-level calls, and a layout operator only becomes differentiable once
-    # it is a graph node -- that is the work, not a missing formula.
+    # `node: true` and `done`, and the note this row shared with its siblings was wrong in both
+    # clauses. "Layout is not arithmetic ... nothing to update behind it" conflated "no own weight"
+    # with "no gradient": a transpose in the middle of a graph still owes its input the permutation
+    # of `dy`, and the models it unlocks have weights *elsewhere* -- measured, `--table` moves usable
+    # 26 -> 28 on this row alone. And "the reverse pass has no node for it" was answered by making it
+    # one: the reverse needs `infr_transpose_params` plus the input's rank, both of which the
+    # training unit reads, and it walks the **same** plan the forward does.
     #
-    # 布局不是算术，这三个也都不带权重，所以做自适应的模型在它后面没有东西要更新。反向趟也没有
-    # 它们的节点：它们是执行器级的调用，而布局算子只有先成为图节点才谈得上求导——那是工作项，不是
-    # 缺公式。
-    grad: no-grad
-    grad_why: >-
-      a pure index remap with no weight behind it: nothing to adapt, and the reverse pass
-      has no node for it. Differentiating through a layout transform needs the transform to
-      become a graph node first, which is a vocabulary change rather than a derivative
+    # 记 `node: true` 与 `done`，而这一行与兄弟行共用的那段理由两个从句都不对。"布局不是算术……它们
+    # 后面没有东西要更新"把"自己没有权重"与"没有梯度"混为一谈：图中间的转置仍然欠它输入一份 `dy` 的
+    # 置换，而它解锁的模型的权重在**别处**——实量：仅这一行就把可学从 26 推到 28。至于"反向趟没有它的
+    # 节点"，把它变成节点就是对它的回答：反向需要 `infr_transpose_params` 与输入的秩，训练单元都读得到，
+    # 走的是前向**同一份** plan。
+    node: true
+    grad: done
+    grad_tests: [ComposedGrad/TransposeIsDifferentiableAsTheInversePermutation]
   # The third layout transform. Its cost model is the one worth stating out loud: slicing the
   # channel axis of an NHWC tensor keeps the innermost axis contiguous, so the whole cut is one
   # `copy` per pixel rather than one per element -- and the case that breaks that (a strided
@@ -961,11 +964,27 @@ composed:
     # 布局不是算术，这三个也都不带权重，所以做自适应的模型在它后面没有东西要更新。反向趟也没有
     # 它们的节点：它们是执行器级的调用，而布局算子只有先成为图节点才谈得上求导——那是工作项，不是
     # 缺公式。
+    # `no-grad`, and this time the reason is a **measurement** rather than a claim about nodes. The
+    # second clause of what stood here ("the reverse pass has no node for it") has been false since
+    # this row became a node, and the first ("nothing to adapt") answered the wrong question -- a
+    # concatenation still owes each input its slice of `dy`. What is true is smaller and checkable:
+    # a backward here moves **0 models**. `grad_coverage_gate --next` ranks every dispatchable
+    # `no-grad` row by what its reverse would unlock, and this one unlocks none -- a model's operator
+    # set is what decides the radius, and no corpus model is one concatenation short of trainable.
+    # The reverse is a split along `axis`: small work, worth doing **when something needs it**, which
+    # is a decision rather than an open todo.
+    #
+    # 记 `no-grad`，而这次的理由是一次**测量**，不是一句关于节点的断言。原来那句的第二个从句（"反向趟
+    # 没有它的节点"）在这一行成为节点之后就不成立了，第一个（"没有可学的东西"）则问错了问题——一次拼接
+    # 仍然欠它的每个输入一份 `dy` 切片。成立的、可核对的是更小的一件事：这里的反向推动 **0 个模型**。
+    # `grad_coverage_gate --next` 把每个可派发的 `no-grad` 行按"它的反向能解锁什么"排序，这一行一个也
+    # 解锁不了——半径由模型的算子集决定，而语料里没有哪个模型是"只差一次 concat"。反向是沿 `axis` 的一次
+    # 切分：活不大，**等有东西需要它**时再做，而那是一句决定，不是一个未竟事项。
     grad: no-grad
     grad_why: >-
-      a pure index remap with no weight behind it: nothing to adapt, and the reverse pass
-      has no node for it. Differentiating through a layout transform needs the transform to
-      become a graph node first, which is a vocabulary change rather than a derivative
+      measured: a reverse here would move 0 models -- no corpus model is one concatenation short of
+      being trainable. It is a node and its reverse is a split along `axis`; the cell records the
+      measurement rather than an intention
   conv2d:
     tflite: [CONV_2D]
     onnx: [{op: Conv, where: "group == 1"}]
@@ -1080,11 +1099,27 @@ composed:
     # 它**，而一条没有判据测试的已声明格子正是 `census` 拒绝的东西——没有证据的主张。所以 int8 格是缺席
     # 而不是绿的；一旦有了量化夹具，把它加回来是两行的事。
     dtype_quant: [[fp32, none]]
+    # `no-grad`, but not for the reason that stood here. "The reverse is itself a convolution with a
+    # flipped filter -- a different operator, not a derivative of this one" is right about the shape
+    # of the arithmetic and wrong about whether we could do it: `infr_conv2d_f32` **is** that
+    # convolution, and the precedent is established three times over -- `slice`'s scatter, `conv2d`'s
+    # tap accumulation and `transpose`'s inverse permutation are all arithmetic over data the training
+    # unit already reads. So this is a piece of work with a known shape, not a missing vocabulary. It
+    # stays `no-grad` because it was **measured first**: `--next` puts it at +5 differentiable and
+    # +0 with a weight -- five models would become fully differentiable and none has a weight to
+    # learn, which makes it the cheapest known zero on the board.
+    #
+    # 记 `no-grad`，但**不是**原先写在这里的那个理由。"反向本身是一次带翻转滤波器的卷积——那是另一个
+    # 算子，不是本算子的导数"对算术的形状说得对，对"我们做不做得了"说得不对：`infr_conv2d_f32` **就是**
+    # 那次卷积，而先例已经立了三次——`slice` 的 scatter、`conv2d` 的抽头累加、`transpose` 的逆置换，
+    # 全是训练单元已经读得到的数据上的算术。所以这是一件形状已知的活，不是缺词汇。它仍是 `no-grad`，
+    # 因为**先量了**：`--next` 给它 +5 可微、+0 有东西可学——五个模型会变成全可微，而没有一个有可学的
+    # 权重，于是它是棋盘上已知最便宜的一个零。
     grad: no-grad
     grad_why: >-
-      the forward is a scatter-add over patches (each input pixel spreads through the filter), and a
-      node is a place a reverse could attach, not a reverse. The reverse here is itself a convolution
-      with a flipped filter -- a different operator, not a derivative of this one
+      measured: +5 models would become fully differentiable and 0 of them has a weight to learn. The
+      reverse is a convolution with a flipped filter, which `infr_conv2d_f32` already is -- work with
+      a known shape, parked at a measured zero rather than at a missing vocabulary
     # 前向是对 patch 的 scatter-add（每个输入像素经滤波器四散开），而节点是反向可以挂上去的**位置**、
     # 不是反向本身。这里的反向是一次**翻转滤波器**的卷积——那是另一个算子，不是本算子的一个导数。
   max_pool2d:

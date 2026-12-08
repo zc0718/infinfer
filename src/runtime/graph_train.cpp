@@ -7,6 +7,7 @@
 #include "graph_internal.hpp"
 #include "shape_internal.hpp"
 #include "slice_internal.hpp"
+#include "transpose_internal.hpp"
 
 #include <cmath>
 
@@ -329,6 +330,52 @@ infr_status infr_graph_backward(infr_graph* graph) {
                      *
                      * 传 `plan.rank` 而不是 `plan.rank - 1U`：前向每次调用搬末轴的一整段，所以只推进外层轴，
                      * 而这个循环每次只写一个元素。复用助手意味着复用**它**的契约，不是前向调用点的那个。 */
+                    if (!infr_detail::advance_odometer(idx, plan.out_dims, plan.in_delta, plan.rank, &at)) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if (same_name(node.op, "transpose")) {
+            /* A permutation's reverse is the **inverse permutation**, and it is obtained without
+             * inverting anything: the plan already carries `in_delta` -- how far the input moves per
+             * step along each **output** axis -- so the same walk that read `dy` in order writes `dx`
+             * in order. Walking it per element means passing the full rank to `advance_odometer`,
+             * not the forward's `rank - 1`: the forward copies whole innermost runs, so it advances
+             * only the outer axes.
+             *
+             * 置换的反向是**逆置换**，而且不需要真的去求逆：plan 已经带着 `in_delta`——沿每条**输出**
+             * 轴走一步时输入移动多远——于是读出 `dy` 的那次走查，按同一顺序写回 `dx` 就是了。逐元素
+             * 走查要把整个秩传给 `advance_odometer`，而不是前向的 `rank - 1`：前向搬的是末轴的整段，
+             * 所以它只推进外层轴。 */
+            if (node.params == nullptr || node.input_count != 1U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            infr_detail::transpose_plan plan{};
+            if (infr_detail::resolve_transpose_plan(slot_shape(graph->slots[node.inputs[0]]),
+                                                    static_cast<const infr_transpose_params*>(node.params),
+                                                    &plan) != INFR_OK) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            /* No `plan.total != ys.elem_count` guard here, and the absence is deliberate: a
+             * permutation **preserves** the element count, so the two are equal for every `params`
+             * that `resolve_transpose_plan` accepts -- which means such a guard could never fire.
+             * A refusal no test can reach is not a refusal, it is a line that looks like safety.
+             * (`slice` keeps its guard because a cut's total genuinely can disagree with a mutated
+             * `params`; a permutation cannot.)
+             *
+             * 这里**没有** `plan.total != ys.elem_count` 的守卫，而"没有"是刻意的：置换**保持**元素数，
+             * 于是对 `resolve_transpose_plan` 接受的每一个 `params` 两者都相等——那条守卫永远响不了。
+             * 到不了的拒绝不是拒绝，是一行看起来像安全网的东西。（`slice` 保留它的守卫，因为一次切分的
+             * 结果确实可能与改动过的 `params` 不一致；置换不可能。）
+             */
+            float* gx = writable(graph, node.inputs[0]);
+            if (gx != nullptr) {
+                uint32_t idx[INFR_TENSOR_MAX_RANK] = {0U, 0U, 0U, 0U};
+                ptrdiff_t at = 0;
+                for (size_t p = 0U; p < plan.total; ++p) {
+                    gx[at] += dy[p];
                     if (!infr_detail::advance_odometer(idx, plan.out_dims, plan.in_delta, plan.rank, &at)) {
                         break;
                     }

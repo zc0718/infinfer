@@ -625,7 +625,7 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 27 · ``todo`` 1 · ``no-grad`` 23
+**Now**: ``done`` 28 · ``todo`` 1 · ``no-grad`` 22
 (30 kernels + 21 composed operators).
 
 .. list-table::
@@ -767,7 +767,7 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - ``concat``
    * - composed
    * - no-grad
-   * - a pure index remap with no weight behind it: nothing to adapt, and the reverse pass has no node for it
+   * - measured: a reverse here would move 0 models -- no corpus model is one concatenation short of being trainable
    * - ``conv2d``
    * - composed
    * - done
@@ -834,12 +834,12 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - the state is advanced across calls, so the operator is a recurrence rather than a function of its inputs; a reverse would have to run the recurrence backwards o
    * - ``transpose``
    * - composed
-   * - no-grad
-   * - a pure index remap with no weight behind it: nothing to adapt, and the reverse pass has no node for it
+   * - done
+   * - ``ComposedGrad/TransposeIsDifferentiableAsTheInversePermutation``
    * - ``transpose_conv``
    * - composed
    * - no-grad
-   * - the forward is a scatter-add over patches (each input pixel spreads through the filter), and a node is a place a reverse could attach, not a reverse
+   * - measured: +5 models would become fully differentiable and 0 of them has a weight to learn
 
 Capabilities (derived)
 ----------------------
