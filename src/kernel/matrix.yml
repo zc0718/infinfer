@@ -352,6 +352,40 @@ kernels:
     # 不设内核的理由与 `mul` 两个偏导不能共一次调用相同。训练单元手里有 `a`、`b` 和 `dy`。
     grad: done
     grad_tests: [GradDiv/MatchesCentralDifference]
+  leaky_relu:
+    tflite: [LEAKY_RELU]
+    onnx: [{op: LeakyRelu}]
+    # **Served by lowering, not by a node of this name** -- and this is the first row where those
+    # two are different things, so it is worth spelling out. Both importers translate this operator
+    # into `maximum(x, alpha * x)` (the ONNX one since it existed, the TFLite one since G-470), so
+    # neither ever emits a node called `leaky_relu`: the claim above is about the **operator being
+    # served**, which is the granularity the census compares against, and it is served.
+    #
+    # The row itself exists because the operator is part of the library's surface: a caller that
+    # names it directly gets it, and a kernel nobody registered is a kernel nobody can find.
+    #
+    # **靠降级服务、而不是靠一个同名的节点**——这是第一行这两件事不是同一回事的地方，所以值得写
+    # 清。两个导入器都把这个算子翻译成 `maximum(x, alpha * x)`（ONNX 自存在起、TFLite 自 G-470
+    # 起），所以两者都不会发出名为 `leaky_relu` 的节点：上面的声明说的是**该算子被服务了**，而那
+    # 正是普查比较的粒度，而它确实被服务了。
+    #
+    # 这一行本身存在的理由是该算子属于本库的能力面：直接点名它的调用方拿得到它，而一个没人注册的内核
+    # 等于一个没人找得到的内核。
+    dtype_quant: [[fp32, none]]
+    # `alpha` is `inputs[1][0]`, not a parameter of the body: `infr_act_f32_fn` is `(in, out, n)` and
+    # adding a fourth argument there would change every activation body in every tier. Same
+    # arrangement as `scale`'s factor.
+    #
+    # `alpha` 取自 `inputs[1][0]`，不是体内的参数：`infr_act_f32_fn` 是 `(in, out, n)`，给它加第四个
+    # 参数会改动每一档里每一个激活体的签名。与 `scale` 的因子同一种安排。
+    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: todo, arm_m: na, rvv: todo, vendor: na }
+    # No reverse yet: the partial is `dy * (x >= 0 ? 1 : alpha)`, which needs `x`, `alpha` and `dy`
+    # -- three operands where a reverse body takes two, the same reason the B1 rows reverse in the
+    # training unit instead. Left `todo` rather than claimed.
+    #
+    # 反向还没有：偏导是 `dy * (x >= 0 ? 1 : alpha)`，需要 `x`、`alpha` 与 `dy` 三样，而反向体只收
+    # 两样——与 B1 那几行改在训练单元里求逆的理由相同。记 `todo` 而不是认领。
+    grad: todo
   # The fused depthwise window. It exists because expressing a depthwise convolution
   # as one `fc` per output element made the **call** the dominant cost: 18.6 ns of
   # fixed cost against 36.7 ns total, i.e. half the time was the call (gaps G-129).

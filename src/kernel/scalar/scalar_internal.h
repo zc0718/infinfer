@@ -231,6 +231,17 @@ infr_status infr_scalar_minimum_f32(const void *const *inputs, void *const *outp
                                     const infr_quant *quant);
 
 /**
+ * @brief [en] Leaky ReLU: `y = x >= 0 ? x : alpha * x`, with alpha at `inputs[1][0]`.
+ * @brief [zh] Leaky ReLU：`y = x >= 0 ? x : alpha * x`，alpha 取自 `inputs[1][0]`。
+ * @note [en] The slope is an input rather than a parameter of the body because the activation
+ *            function-pointer type has no room for one; see the note on the body.
+ * @note [zh] 斜率是一个输入而不是体内的参数，因为激活函数指针类型没有放参数的位置；见体内注释。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_leaky_relu_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                       const infr_quant *quant);
+
+/**
  * @brief [en] Elementwise binary divide over `element_count` floats; IEEE, no epsilon.
  * @brief [zh] 对 `element_count` 个 float 做逐元素二元除法；按 IEEE，不加 epsilon。
  * @since 0.1.0

@@ -188,6 +188,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - FULLY_CONNECTED
    * - Gemm, MatMul
    * - **no test named yet**
+   * - ``leaky_relu``
+   * - fp32 / none
+   * - ✅
+   * - —
+   * - …
+   * - …
+   * - —
+   * - …
+   * - —
+   * - LEAKY_RELU
+   * - LeakyRelu
+   * - **no test named yet**
    * - ``max``
    * - fp32 / none
    * - ✅
@@ -595,8 +607,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 21 · ``todo`` 2 · ``no-grad`` 24
-(29 kernels + 18 composed operators).
+**Now**: ``done`` 21 · ``todo`` 3 · ``no-grad`` 24
+(30 kernels + 18 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -642,6 +654,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - kernel
    * - done
    * - ``GradMlp/WeightsMatchDifference``
+   * - ``leaky_relu``
+   * - kernel
+   * - todo
+   * - —
    * - ``max``
    * - kernel
    * - no-grad

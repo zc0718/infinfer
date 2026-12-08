@@ -34,6 +34,7 @@
 | fc (int8) | capability `infr_backend_fc_i8` | `graph_exec.cpp`，守卫 `INFR_WITH_CMSIS_NN`：live |
 | add | kernel row | 矩阵：fp32/none:done/int8/tensor:todo |
 | div | kernel row | 矩阵：na |
+| leaky_relu | kernel row | 矩阵：na |
 | maximum | kernel row | 矩阵：na |
 | minimum | kernel row | 矩阵：na |
 | mul | kernel row | 矩阵：done |
@@ -79,6 +80,7 @@
 | fc (int8) | capability `infr_backend_fc_i8` | `graph_exec.cpp`，守卫 `INFR_WITH_XNNPACK`：live |
 | add | kernel row | 矩阵：fp32/none:done/int8/tensor:todo |
 | div | kernel row | 矩阵：na |
+| leaky_relu | kernel row | 矩阵：na |
 | maximum | kernel row | 矩阵：na |
 | minimum | kernel row | 矩阵：na |
 | mul | kernel row | 矩阵：done |
