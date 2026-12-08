@@ -298,7 +298,8 @@ inline constexpr op_row kOps[] = {
      * `slice` 是第一个可以被节点点名的组合算子。它的几何随节点的 `params`
      * 到达（一个 `infr_slice_params`），各轴长度随槽的 shape
      * 到达——`infr_graph_slot.shape` 正是为此而加。 */
-    {"slice", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
+    {"slice", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U,
+     /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
     /* `pad` is the second composed row a node can name. It needs no workspace,
      * so unlike `slice` it borrows nothing from the graph -- the only thing it
      * needs that a kernel cannot supply is the rank, and that is what
@@ -307,7 +308,8 @@ inline constexpr op_row kOps[] = {
      * `pad` 是第二个可以被节点点名的组合行。它不需要工作区，所以与 `slice`
      * 不同，它不从图那里借用 任何东西——它唯一需要、而内核给不了的是秩，而那正是
      * `infr_graph_slot.shape` 的用途。 */
-    {"pad", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
+    {"pad", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U,
+     /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
     /* `softmax` is the third. It needs a workspace of `dim(axis) + 2` floats,
      * which the graph lends the same way it does for `slice` -- and it
      * preserves the shape, so its validation is the cheapest of the three:

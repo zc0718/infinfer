@@ -4,6 +4,7 @@
 #include <infinfer/runtime/graph.h>
 
 #include "shape_internal.hpp"
+#include "slice_internal.hpp"
 // Conan::ImportEnd
 
 /*!
@@ -41,46 +42,14 @@
  * 导入器承担三行就能算完的算术。
  */
 
-namespace {
-
-/**
- * @brief [en] A slice resolved against a concrete input shape.
- * @brief [zh] 针对具体输入形状解析后的切片。
- */
-struct slice_plan {
-    /**
-     * @brief [en] Number of axes in the input.
-     * @brief [zh] 输入的轴数。
-     */
-    uint32_t rank;
-    /**
-     * @brief [en] Output extent of each axis.
-     * @brief [zh] 每条轴的输出长度。
-     */
-    uint32_t out_dims[INFR_TENSOR_MAX_RANK];
-    /**
-     * @brief [en] Input offset contributed by one step along each output axis.
-     * @brief [zh] 沿每条输出轴走一步所贡献的输入偏移。
-     */
-    ptrdiff_t in_delta[INFR_TENSOR_MAX_RANK];
-    /**
-     * @brief [en] Input offset of the first output element.
-     * @brief [zh] 第一个输出元素的输入偏移。
-     */
-    ptrdiff_t base;
-    /**
-     * @brief [en] Total number of output elements.
-     * @brief [zh] 输出元素总数。
-     */
-    size_t total;
-};
+namespace infr_detail {
 
 /**
  * @brief [en] Resolve `params` against `in_shape` and derive the plan.
  * @brief [zh] 用 `in_shape` 解析 `params` 并推导 plan。
  * @since 0.1.0
  */
-infr_status resolve_plan(const infr_shape& in_shape, const infr_slice_params* params, slice_plan* plan) {
+infr_status resolve_slice_plan(const infr_shape& in_shape, const infr_slice_params* params, slice_plan* plan) {
     const uint32_t rank = in_shape.rank;
     if (rank == 0U || rank > INFR_TENSOR_MAX_RANK || params->axis_count == 0U ||
         params->axis_count > INFR_TENSOR_MAX_RANK) {
@@ -155,7 +124,7 @@ infr_status resolve_plan(const infr_shape& in_shape, const infr_slice_params* pa
     return INFR_OK;
 }
 
-} // namespace
+} // namespace infr_detail
 
 /**
  * @brief [en] Shape of the slice `params` cuts out of `input_shape`.
@@ -167,8 +136,8 @@ infr_status infr_slice_output_shape(const infr_shape* input_shape, const infr_sl
     if (input_shape == nullptr || params == nullptr || out_shape == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    slice_plan plan{};
-    const infr_status status = resolve_plan(*input_shape, params, &plan);
+    infr_detail::slice_plan plan{};
+    const infr_status status = infr_detail::resolve_slice_plan(*input_shape, params, &plan);
     if (status != INFR_OK) {
         return status;
     }
@@ -210,8 +179,8 @@ infr_status infr_slice_f32(const infr_tensor* input, const infr_slice_params* pa
         return INFR_ERR_UNSUPPORTED;
     }
 
-    slice_plan plan{};
-    infr_status status = resolve_plan(input->shape, params, &plan);
+    infr_detail::slice_plan plan{};
+    infr_status status = resolve_slice_plan(input->shape, params, &plan);
     if (status != INFR_OK) {
         return status;
     }

@@ -625,7 +625,7 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 23 · ``todo`` 1 · ``no-grad`` 27
+**Now**: ``done`` 25 · ``todo`` 1 · ``no-grad`` 25
 (30 kernels + 21 composed operators).
 
 .. list-table::
@@ -806,8 +806,8 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - a selection, not a computation: the answer is a list of integer indices, and there is no derivative of "which box was kept"
    * - ``pad``
    * - composed
-   * - no-grad
-   * - padding has no weight behind it and its gradient is the inverse crop, which is `slice` -- declaring a backward pass here would claim a second implementation of 
+   * - done
+   * - ``ComposedGrad/PadIsDifferentiableAsACropOfDy``
    * - ``resize``
    * - composed
    * - no-grad
@@ -822,8 +822,8 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - ``ComposedGrad/RopeIsDifferentiableAsTheTransposedRotation``
    * - ``slice``
    * - composed
-   * - no-grad
-   * - a pure index remap with no weight behind it: nothing to adapt, and the reverse pass has no node for it
+   * - done
+   * - ``ComposedGrad/SliceIsDifferentiableAsAScatterIntoItsWindow``
    * - ``softmax``
    * - composed
    * - done

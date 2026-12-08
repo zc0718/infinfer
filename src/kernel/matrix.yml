@@ -788,11 +788,19 @@ composed:
     # 例程本身什么都没变——它不需要工作区，这也是它第二个而不是第一个变成节点的原因。
     node: true
     dtype_quant: [[fp32, none], [int8, tensor]]
-    grad: no-grad
-    grad_why: >-
-      padding has no weight behind it and its gradient is the inverse crop, which is `slice` --
-      declaring a backward pass here would claim a second implementation of something the
-      forward already provides an operator for
+    # `done`, and what stood here said otherwise for a reason that no longer holds: "padding has no
+    # weight behind it ... declaring a backward pass here would claim a second implementation of
+    # what `slice` already provides". Both halves were wrong. **No own weight is not no gradient**
+    # -- a `pad` in the middle of a graph still hands `dy` back to its input, or nothing under it
+    # learns -- and the reverse is not `slice`: it needs no window arithmetic, only the `before`
+    # offset on each axis, so it is a walk in the training unit rather than a second body.
+    #
+    # 记 `done`，而原先写在这里的理由已不成立："填充不带权重……在这里声明反向等于声称要把 `slice`
+    # 已经提供的实现再做一遍"。两半都错了。**自己没有权重不等于没有梯度**——图中间的 `pad` 仍然要
+    # 把 `dy` 交回它的输入，否则它下面那一层什么都学不到——而这个反向也不是 `slice`：它不需要窗口
+    # 算术，只要每条轴上的 `before` 偏移，所以它是训练单元里的一次走查、不是第二个体。
+    grad: done
+    grad_tests: [ComposedGrad/PadIsDifferentiableAsACropOfDy]
   slice:
     tflite: [SLICE, STRIDED_SLICE]
     onnx: [{op: Slice}]
@@ -817,19 +825,24 @@ composed:
     # `STRIDED_SLICE` 记在这一行而不是新开算子：`step` 本来就在切片契约里——带步长的切片就是
     # `step` 不为 1 的切片，另开一行等于一个体两个名字。TFLite 允许而本契约不允许的只有**负步长**：
     # `step` 至少为 1，所以反向切片会返回 INFR_ERR_INVALID_ARGUMENT，而不是悄悄给一个空张量。
-    # Layout is not arithmetic and none of these three carries a weight, so a model that
-    # adapts has nothing to update behind it. The reverse pass has no node for them either:
-    # they are executor-level calls, and a layout operator only becomes differentiable once
-    # it is a graph node -- that is the work, not a missing formula.
+    # `done`, and the note that stood here asked the wrong question twice. "Layout is not
+    # arithmetic ... nothing to update behind it" conflated **no own weight** with **no gradient**:
+    # a cut still owes its input the gradient of the window it kept, and that is what a layer under
+    # it trains through. "The reverse pass has no node for them either" is simply stale -- this row
+    # says `node: true` twenty lines up.
     #
-    # 布局不是算术，这三个也都不带权重，所以做自适应的模型在它后面没有东西要更新。反向趟也没有
-    # 它们的节点：它们是执行器级的调用，而布局算子只有先成为图节点才谈得上求导——那是工作项，不是
-    # 缺公式。
-    grad: no-grad
-    grad_why: >-
-      a pure index remap with no weight behind it: nothing to adapt, and the reverse pass
-      has no node for it. Differentiating through a layout transform needs the transform to
-      become a graph node first, which is a vocabulary change rather than a derivative
+    # The reverse is a scatter walked with the **same** `resolve_slice_plan` the forward uses, which
+    # is why that resolver moved into a header: the clamping of a negative start or of an
+    # `INT64_MAX` end cannot be allowed to disagree with itself.
+    #
+    # 记 `done`，而原先那段注释两处都问错了。"布局不是算术……后面没有东西要更新"把**自己没有权重**
+    # 当成了**没有梯度**：一次切仍然欠它的输入"它保留下来的那个窗口的梯度"，而那一层下面的层正是
+    # 靠它训练的。"反向趟也没有它们的节点"则纯粹是过期的——这一行往上二十行就写着 `node: true`。
+    #
+    # 反向是一次 scatter，沿前向用的**同一份** `resolve_slice_plan` 走，这也是那个解析器被挪进头文件的
+    # 原因：负起点或 `INT64_MAX` 终点的夹取不允许与它自己不一致。
+    grad: done
+    grad_tests: [ComposedGrad/SliceIsDifferentiableAsAScatterIntoItsWindow]
   # The fourth layout transform, and the one that pays the strided-read bill: a nearest resize
   # walks the output in order and moves a run of input elements whenever consecutive outputs land
   # on consecutive inputs. The integer upscale real models emit therefore costs one `copy` per

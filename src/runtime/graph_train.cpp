@@ -4,6 +4,8 @@
 // Conan::ImportEnd
 
 #include "graph_internal.hpp"
+#include "shape_internal.hpp"
+#include "slice_internal.hpp"
 
 #include <cmath>
 
@@ -37,6 +39,7 @@ using infr_detail::as_floats;
 using infr_detail::find_op;
 using infr_detail::op_row;
 using infr_detail::same_name;
+using infr_detail::slot_shape;
 
 /**
  * @brief [en] The gradient buffer a write may target, or null when the slot is
@@ -277,6 +280,100 @@ infr_status infr_graph_backward(infr_graph* graph) {
                             dinput[base + i] += (cos_row[i] * lower) + (sin_row[half + i] * upper);
                             dinput[base + half + i] += (cos_row[half + i] * upper) - (sin_row[i] * lower);
                         }
+                    }
+                }
+            }
+            continue;
+        }
+        if (same_name(node.op, "slice")) {
+            /* The reverse of a cut is a **scatter back into the window it came from**, and the window
+         * is not re-derived here: `resolve_slice_plan` hands back the same `base` and
+         * `in_delta` the forward reads through, so the two cannot disagree about how a negative
+         * start or an `INT64_MAX` end clamps. Everything outside the window keeps the zero the
+         * pass started with, which is the correct partial -- a cut does not depend on what it
+         * cut away.
+         *
+         * 切片的反向是一次**scatter 回它切出的那个窗口**，而窗口不在这里重推：`resolve_slice_plan`
+         * 交回的就是前向读的那份 `base` 与 `in_delta`，于是两者不可能在"负起点或 `INT64_MAX`
+         * 终点怎么夹"上产生分歧。窗口之外保持本趟开始时清零的零，那正是正确的偏导——一次切
+         * 与它切掉的东西无关。
+         */
+            if (node.params == nullptr || node.input_count != 1U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            infr_detail::slice_plan plan{};
+            if (infr_detail::resolve_slice_plan(slot_shape(graph->slots[node.inputs[0]]),
+                                                static_cast<const infr_slice_params*>(node.params), &plan) != INFR_OK) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (plan.total != static_cast<size_t>(ys.elem_count)) {
+                /* The graph checked this at init by comparing shapes; re-checking costs one
+             * comparison and means the reverse never walks `dy` past its buffer if that check
+             * ever stops being enough.
+             *
+             * 图层在初始化时用比较形状的方式查过这一点；再查一次只花一次比较，却意味着万一那条
+             * 检查不再足够时，反向永远不会走过 `dy` 的缓冲末尾。 */
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            float* gx = writable(graph, node.inputs[0]);
+            if (gx != nullptr) {
+                uint32_t idx[INFR_TENSOR_MAX_RANK] = {0U, 0U, 0U, 0U};
+                ptrdiff_t at = plan.base;
+                for (size_t p = 0U; p < plan.total; ++p) {
+                    gx[at] += dy[p];
+                    /* `plan.rank`, not `plan.rank - 1U`: the forward copies a whole run of the innermost axis
+                     * per call and therefore advances only the outer ones, while this loop emits one element per
+                     * call. Reusing the helper means reusing **its** contract, not the forward's call site.
+                     *
+                     * 传 `plan.rank` 而不是 `plan.rank - 1U`：前向每次调用搬末轴的一整段，所以只推进外层轴，
+                     * 而这个循环每次只写一个元素。复用助手意味着复用**它**的契约，不是前向调用点的那个。 */
+                    if (!infr_detail::advance_odometer(idx, plan.out_dims, plan.in_delta, plan.rank, &at)) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if (same_name(node.op, "pad")) {
+            /* Padding *adds* elements, so its reverse **drops** them: every input element maps to
+         * exactly one output element, `before` further along on each axis, and the filled region
+         * receives nothing at all. The fill value is a scalar in `params`, not a slot, so there
+         * is no third partial to form -- which is why this reverse is a walk and not a kernel.
+         *
+         * 填充**增加**元素，所以它的反向**丢掉**它们：每个输入元素对应恰好一个输出元素，在每条轴
+         * 上往后 `before` 个，而填充区什么也收不到。填充值是 `params` 里的标量、不是槽，所以没有
+         * 第三份偏导要形成——这也是这个反向是一次走查而不是一个内核的原因。
+         */
+            if (node.params == nullptr || node.input_count != 1U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const auto* grow = static_cast<const infr_pad_params*>(node.params);
+            const infr_shape x_shape = slot_shape(graph->slots[node.inputs[0]]);
+            const infr_shape y_shape = slot_shape(ys);
+            if (grow->rank == 0U || grow->rank > INFR_TENSOR_MAX_RANK || grow->rank != x_shape.rank ||
+                grow->rank != y_shape.rank) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            float* gx = writable(graph, node.inputs[0]);
+            if (gx != nullptr) {
+                /* Row-major strides of the **output**, which is the tensor `dy` indexes.
+             *
+             * **输出**的行主序步长——`dy` 索引的正是那个张量。 */
+                ptrdiff_t stride[INFR_TENSOR_MAX_RANK] = {0, 0, 0, 0};
+                ptrdiff_t running = 1;
+                for (uint32_t a = grow->rank; a-- > 0U;) {
+                    stride[a] = running;
+                    running *= static_cast<ptrdiff_t>(y_shape.dims[a]);
+                }
+                ptrdiff_t at = 0;
+                for (uint32_t a = 0U; a < grow->rank; ++a) {
+                    at += static_cast<ptrdiff_t>(grow->before[a]) * stride[a];
+                }
+                uint32_t idx[INFR_TENSOR_MAX_RANK] = {0U, 0U, 0U, 0U};
+                for (uint32_t p = 0U; p < x_shape.elem_count; ++p) {
+                    gx[p] += dy[at];
+                    if (!infr_detail::advance_odometer(idx, x_shape.dims, stride, grow->rank, &at)) {
+                        break;
                     }
                 }
             }
