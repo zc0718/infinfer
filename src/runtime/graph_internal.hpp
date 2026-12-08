@@ -310,6 +310,17 @@ inline constexpr op_row kOps[] = {
      * `infr_transpose_params` 与输入的秩——与例程需要的同一对，这也是置换被共享而不是重推的原因。 */
     {"transpose", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U,
      /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
+    /* `mean` has **no parameters at all**: its geometry is entirely in the two shapes (`[1,H,W,C]` ->
+     * `[1,1,1,C]`), so the node needs nothing but its operand. It is also the row the better
+     * instrument named: models exactly one dispatchable row short of running lack `lstm_fused` 4,
+     * `svdf` 2, `mean` 2 and `custom` 1 -- and this is the only one of the four that is work rather
+     * than a boundary or a recurrence.
+     *
+     * `mean` **完全没有参数**：它的几何全在两个形状里（`[1,H,W,C]` → `[1,1,1,C]`），所以节点除了它的
+     * 操作数什么也不需要。它同时也是更好的那台仪器点名的那一行：恰好差一个可派发行就能跑的模型缺的是
+     * `lstm_fused` 4、`svdf` 2、`mean` 2、`custom` 1——而四个里只有这一个既是活、又不是边界或递推。 */
+    {"mean", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U,
+     /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
     /* `pad` is the second composed row a node can name. It needs no workspace,
      * so unlike `slice` it borrows nothing from the graph -- the only thing it
      * needs that a kernel cannot supply is the rank, and that is what

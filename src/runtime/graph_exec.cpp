@@ -323,6 +323,24 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
             }
+        } else if (same_name(node.op, "mean")) {
+            /* No `params` to check, so the whole validation is the two shapes: a rank-4 input and an
+             * output that is `[1,1,1,channels]` of it. The routine would refuse anything else in its
+             * first lines; doing it here keeps "this graph is well formed" a statement about the
+             * graph rather than about the order in which it happens to be exercised.
+             *
+             * 没有 `params` 要查，所以整个校验就是那两个形状：4 维输入，以及它的 `[1,1,1,通道数]` 输出。
+             * 别的情形例程头几行也会拒；放在这里，是让"这张图是良构的"成为一句关于图的话，而不是关于
+             * 它恰好被哪种顺序执行到的话。 */
+            if (node.input_count != 1U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (x_shape.rank != 4U || y_shape.rank != 4U || y_shape.dims[0] != 1U || y_shape.dims[1] != 1U ||
+                y_shape.dims[2] != 1U || y_shape.dims[3] != x_shape.dims[3]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
         } else if (same_name(node.op, "transpose")) {
             /* A permutation preserves the element count, so the check is "the output is the permuted
              * input" -- and the expected shape comes from `infr_transpose_output_shape`, which is also
@@ -851,6 +869,21 @@ infr_status infr_graph_forward(infr_graph* graph) {
                 infr_pad_f32(&input_view, static_cast<const infr_pad_params*>(node.params), &output_view);
             if (padded != INFR_OK) {
                 return padded;
+            }
+            continue;
+        }
+        if (same_name(node.op, "mean")) {
+            infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
+            infr_tensor output_view = slot_view(out_slot, graph->data[out]);
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch = graph->workspace;
+            if (scratch == nullptr) {
+                (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
+                scratch = &empty_workspace;
+            }
+            const infr_status pooled = infr_mean_hw_f32(&input_view, &output_view, scratch);
+            if (pooled != INFR_OK) {
+                return pooled;
             }
             continue;
         }

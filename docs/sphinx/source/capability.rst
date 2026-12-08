@@ -799,7 +799,7 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - ``mean``
    * - composed
    * - done
-   * - ``ComposedGrad/MeanIsDifferentiableAsSumThenScale``
+   * - ``ComposedGrad/MeanIsDifferentiableAsSumThenScale``, ``ComposedGrad/MeanNodeIsDifferentiableAsAUniformBroadcast``
    * - ``nms``
    * - composed
    * - no-grad

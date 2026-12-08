@@ -28,26 +28,26 @@ is this project's own matrix -- no model is judged against a second list.
      - **144**
      - every operator the model uses is a row of ``matrix.yml``
    * - models a **graph node** can run
-     - **136**
-     - every operator has a body the registry can dispatch; 8 of the covered models need a direct routine call instead
+     - **138**
+     - every operator has a body the registry can dispatch; 6 of the covered models need a direct routine call instead
    * - of those, fully differentiable
-     - **127**
+     - **129**
      - every operator has a proven gradient; 101 are graphs of pure arithmetic with no weight to train
    * - **usable: differentiable and has a weight**
-     - **26**
-     - the only number worth quoting -- 19% of what a graph can run
+     - **28**
+     - the only number worth quoting -- 20% of what a graph can run
 
 Two corrections are part of that table, not footnotes to it.
 
 **Correction 1.** The first version reported ``23 of 71`` and called it the trainable radius.
 Twenty of those twenty-three are graphs whose only operator is ``add``, so there is nothing
 to train in them. A graph with no weight is not a small model, it is not a model: the usable
-figure is ``26``, roughly seven times smaller.
+figure is ``28``, roughly seven times smaller.
 
 **Correction 2.** The second version still said ``can run = 144``. A node is
 dispatched by asking the kernel registry for a body *by name*, and a composed row has no body
-of its own, so 8 of those models cannot be reached by a graph at all. The
-figure is ``136``.
+of its own, so 6 of those models cannot be reached by a graph at all. The
+figure is ``138``.
 
 The operators that block the most models:
 
@@ -67,9 +67,9 @@ The operators that block the most models:
    * - ``cast``
      - 2
      - not implemented as an operator
-   * - ``mean``
+   * - ``svdf``
      - 2
-     - composed, but reachable when a caller expands it into ``sum`` + ``scale`` nodes
+     - not implemented as an operator
 
 Do this project's own models fit a graph?
 -----------------------------------------

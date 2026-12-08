@@ -337,6 +337,44 @@ infr_status infr_graph_backward(infr_graph* graph) {
             }
             continue;
         }
+        if (same_name(node.op, "mean")) {
+            /* The reverse of "average over H and W" is the opposite of an average: every input
+             * element receives **the same** partial, `dy / (H*W)` -- the operator threw `H*W` values
+             * into one, so the gradient hands that one back to all of them, divided by the count
+             * that was used on the way in.
+             *
+             * The divisor is read from the **input** shape, not from `dy`: the output is `[1,1,1,C]`
+             * and carries no `H`/`W` at all, which is exactly why this reverse cannot be a kernel --
+             * the contract has no shape.
+             *
+             * "对 H、W 求平均"的反向是平均的反面：每个输入元素收到**同一份**偏导 `dy / (H*W)`——算子把
+             * `H*W` 个值并成了一个，梯度就把这一个交回给它们全部，再除以进来时用过的那个计数。
+             *
+             * 除数取自**输入**形状，而不是从 `dy` 推：输出是 `[1,1,1,C]`，根本不带 `H`/`W`，这也正是这个
+             * 反向不能做成内核的原因——契约里没有形状。 */
+            /* No operand-count or rank guard: `infr_graph_init` refuses both for this row (arity 1,
+             * rank 4 checked where the node was accepted), so such a guard could never fire -- and a
+             * refusal no test can reach is not a refusal. The shapes are read as the promise they
+             * already are.
+             *
+             * 没有操作数个数与秩的守卫：`infr_graph_init` 对这一行两者都拒绝过（元数 1、秩 4 在节点被
+             * 接受的地方查过），所以那样的守卫永远响不了——而到不了的拒绝不是拒绝。形状按它已经是的那
+             * 个承诺读取。 */
+            const infr_shape x_shape = slot_shape(graph->slots[node.inputs[0]]);
+            float* gx = writable(graph, node.inputs[0]);
+            if (gx != nullptr) {
+                const float area = static_cast<float>(x_shape.dims[1]) * static_cast<float>(x_shape.dims[2]);
+                const float scale = 1.0F / area;
+                for (uint32_t c = 0U; c < x_shape.dims[3]; ++c) {
+                    const float partial = dy[c] * scale;
+                    const uint32_t plane = x_shape.dims[1] * x_shape.dims[2];
+                    for (uint32_t i = 0U; i < plane; ++i) {
+                        gx[(i * x_shape.dims[3]) + c] += partial;
+                    }
+                }
+            }
+            continue;
+        }
         if (same_name(node.op, "transpose")) {
             /* A permutation's reverse is the **inverse permutation**, and it is obtained without
              * inverting anything: the plan already carries `in_delta` -- how far the input moves per

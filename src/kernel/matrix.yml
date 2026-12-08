@@ -1143,9 +1143,23 @@ composed:
     onnx: [{op: ReduceMean}]
     uses: [sum, scale]
     kat: graph_kat_k2_conv_micro
+    # `node: true` as well, and it is the row that shows the difference between the two
+    # instruments: `--table` ranks it by the *matrix* vocabulary (where it was already a row) and
+    # reports zero, while the question that decides the graph radius -- "which dispatchable row are
+    # models one short of" -- puts it at 2. The node needs no `params` at all: `[1,H,W,C]` in,
+    # `[1,1,1,C]` out, so the geometry is entirely in the two shapes. Its reverse is the opposite of
+    # an average -- `dy / (H*W)` for every input element -- and the divisor comes from the **input**
+    # shape, because the output carries no `H`/`W`; that is also why it cannot be a kernel.
+    #
+    # 还记 `node: true`，而它正是两台仪器差别的那一行：`--table` 按**矩阵**口径给它排序（在那个口径里
+    # 它早就是一行）并报零，而真正决定图半径的那个问题——"模型恰好差哪个可派发行"——给它 2。这个节点
+    # 根本不需要 `params`：`[1,H,W,C]` 进、`[1,1,1,C]` 出，几何全在两个形状里。它的反向是平均的反面
+    # ——每个输入元素收到 `dy / (H*W)`——而除数取自**输入**形状，因为输出不带 `H`/`W`；这也是它不能
+    # 做成内核的原因。
+    node: true
     dtype_quant: [[fp32, none]]
     grad: done
-    grad_tests: [ComposedGrad/MeanIsDifferentiableAsSumThenScale]
+    grad_tests: [ComposedGrad/MeanIsDifferentiableAsSumThenScale, ComposedGrad/MeanNodeIsDifferentiableAsAUniformBroadcast]
 
   # The last gap G-136 measured, and the row that shows what "state is a first-class citizen"
   # means in practice: the operator is a **single step** -- `[x, h, c, W, R, b] -> [h', c']` -- so
