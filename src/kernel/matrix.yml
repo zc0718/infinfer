@@ -980,16 +980,26 @@ composed:
     # 的原因。
     node: true
     dtype_quant: [[fp32, none], [int8, tensor]]
-    grad: no-grad
-    grad_why: >-
-      the reverse needs a *window-gather* reverse (scatter-add over patches) and no node expresses a
-      scatter-add. Being a graph node -- which this operator now is, for the forward -- does not give
-      it one: a node is a place a reverse could attach, not a reverse. The C3 boundary is
-      single-step adaptation of dense heads; adapting a convolutional backbone is a product decision
-      that would bring this work with it
-    # 反向需要一次*窗口 gather* 的反向（对 patch 做 scatter-add），而没有节点能表达 scatter-add。
-    # 已经是一个图节点——本算子现在确实是，但只限前向——并不因此就有反向：节点是反向可以挂上去的位置，
-    # 不是反向本身。
+    # `done`, and the reason that stood here -- "the reverse needs a scatter-add over patches and no
+    # node expresses one" -- answered a question that was never the right one. The reverse needs no
+    # node at all: it needs `dy`, the operands and the geometry, all of which the training unit
+    # already reads. It resolves that geometry with `build_conv_plan`, the **same** function the
+    # forward uses -- `pad_bottom`/`pad_right` defaulting to `pad_h`/`pad_w` and the `out_extent_asym`
+    # floor decide which input element a tap reads, so a second copy would disagree with the first
+    # exactly on asymmetric padding. All three partials are formed together: `dB` is a per-channel
+    # sum, `dW` a correlation, `dX` a scatter that **adds up** over every tap that reaches the same
+    # input element, and a reverse that skipped one of them would train the filter while silently
+    # dropping everything below the convolution.
+    #
+    # 记 `done`，而原先写在这里的理由——"反向需要对 patch 做 scatter-add，而没有节点能表达"——答的是
+    # 一个从来不是问题的问题。这个反向根本不需要节点：它需要 `dy`、操作数与几何，而训练单元都已经
+    # 读得到。它用 `build_conv_plan` 解析几何——与前向**同一个**函数：`pad_bottom`/`pad_right` 缺省
+    # 等于 `pad_h`/`pad_w`、以及 `out_extent_asym` 的向下取整决定一个抽头读哪个输入元素，所以第二份
+    # 拷贝会恰好在非对称填充上与第一份不一致。三份偏导一起形成：`dB` 是逐通道求和、`dW` 是一次相关、
+    # `dX` 是一次在"每个读到同一输入元素的抽头"上**累加**的 scatter；少做一份，就等于训练了滤波器却
+    # 静默丢掉卷积以下的一切。
+    grad: done
+    grad_tests: [ComposedGrad/DenseConvIsDifferentiableInAllThreePartials]
 
   dwconv2d:
     tflite: [DEPTHWISE_CONV_2D]
@@ -1006,13 +1016,26 @@ composed:
     # 库里只有一个例程，第二个分支等于给"派发一次卷积"添第二份定义。
     node: true
     dtype_quant: [[fp32, none], [int8, tensor]]
-    grad: no-grad
-    grad_why: >-
-      the reverse needs a *window-gather* reverse (scatter-add over patches) and no node expresses a
-      scatter-add. Being a graph node -- which this operator now is, for the forward -- does not give
-      it one: a node is a place a reverse could attach, not a reverse. The C3 boundary is
-      single-step adaptation of dense heads; adapting a convolutional backbone is a product decision
-      that would bring this work with it
+    # `done`, and the reason that stood here -- "the reverse needs a scatter-add over patches and no
+    # node expresses one" -- answered a question that was never the right one. The reverse needs no
+    # node at all: it needs `dy`, the operands and the geometry, all of which the training unit
+    # already reads. It resolves that geometry with `build_conv_plan`, the **same** function the
+    # forward uses -- `pad_bottom`/`pad_right` defaulting to `pad_h`/`pad_w` and the `out_extent_asym`
+    # floor decide which input element a tap reads, so a second copy would disagree with the first
+    # exactly on asymmetric padding. All three partials are formed together: `dB` is a per-channel
+    # sum, `dW` a correlation, `dX` a scatter that **adds up** over every tap that reaches the same
+    # input element, and a reverse that skipped one of them would train the filter while silently
+    # dropping everything below the convolution.
+    #
+    # 记 `done`，而原先写在这里的理由——"反向需要对 patch 做 scatter-add，而没有节点能表达"——答的是
+    # 一个从来不是问题的问题。这个反向根本不需要节点：它需要 `dy`、操作数与几何，而训练单元都已经
+    # 读得到。它用 `build_conv_plan` 解析几何——与前向**同一个**函数：`pad_bottom`/`pad_right` 缺省
+    # 等于 `pad_h`/`pad_w`、以及 `out_extent_asym` 的向下取整决定一个抽头读哪个输入元素，所以第二份
+    # 拷贝会恰好在非对称填充上与第一份不一致。三份偏导一起形成：`dB` 是逐通道求和、`dW` 是一次相关、
+    # `dX` 是一次在"每个读到同一输入元素的抽头"上**累加**的 scatter；少做一份，就等于训练了滤波器却
+    # 静默丢掉卷积以下的一切。
+    grad: done
+    grad_tests: [ComposedGrad/DepthwiseConvIsDifferentiableInAllThreePartials]
     # 反向需要一次*窗口 gather* 的反向（对 patch 做 scatter-add），而没有节点能表达 scatter-add。
     # 已经是一个图节点——本算子现在确实是，但只限前向——并不因此就有反向。
   transpose_conv:

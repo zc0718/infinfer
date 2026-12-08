@@ -3,6 +3,7 @@
 #include <infinfer/runtime/graph_exec.h>
 // Conan::ImportEnd
 
+#include "conv2d_internal.hpp"
 #include "graph_internal.hpp"
 #include "shape_internal.hpp"
 #include "slice_internal.hpp"
@@ -39,6 +40,7 @@ using infr_detail::as_floats;
 using infr_detail::find_op;
 using infr_detail::op_row;
 using infr_detail::same_name;
+using infr_detail::slot_dtype;
 using infr_detail::slot_shape;
 
 /**
@@ -374,6 +376,141 @@ infr_status infr_graph_backward(infr_graph* graph) {
                     gx[p] += dy[at];
                     if (!infr_detail::advance_odometer(idx, x_shape.dims, stride, grow->rank, &at)) {
                         break;
+                    }
+                }
+            }
+            continue;
+        }
+        if (same_name(node.op, "conv2d") || same_name(node.op, "dwconv2d")) {
+            /* All three partials or none. A reverse that produced `dW` and `dB` but not `dX` would
+             * leave a graph that trains its filter and silently drops the gradient of everything
+             * underneath the convolution -- the exact failure a `grad: done` cell promises is not
+             * happening, and nothing at run time would say so.
+             *
+             * The geometry comes from `build_conv_plan`, the same function the forward resolves
+             * with: `pad_bottom`/`pad_right` defaulting to `pad_h`/`pad_w` and the `out_extent_asym`
+             * floor decide which input element a tap reads, and a second copy of that rule would
+             * disagree with the first exactly on asymmetric padding.
+             *
+             * 三份偏导要么全有、要么全无。一个产出 `dW` 与 `dB` 却不产出 `dX` 的反向，会留下一张
+             * "训练了滤波器、同时静默丢掉卷积以下所有梯度"的图——那正是 `grad: done` 这一格承诺不会
+             * 发生的事，而运行期没有任何东西会说。
+             *
+             * 几何来自 `build_conv_plan`，与前向解析时用的是同一个函数：`pad_bottom`/`pad_right`
+             * 缺省等于 `pad_h`/`pad_w`、以及 `out_extent_asym` 的向下取整，决定一个抽头读哪个输入
+             * 元素，而那份规则的第二份拷贝会恰好在非对称填充上与第一份不一致。 */
+            if (node.params == nullptr || node.input_count < 2U || node.input_count > 3U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (slot_dtype(ys) != INFR_DTYPE_F32) {
+                /* A quantised convolution is a step function end to end, and a straight-through
+                 * estimator is a training-path decision this library has not made (C3). The registry
+                 * has no reverse body for it either; saying it here keeps the two refusals one
+                 * statement.
+                 *
+                 * 量化卷积端到端是阶跃函数，而直通估计是本库尚未作出的训练路径决定（C3）。注册表
+                 * 那边也没有它的反向体；写在这里，让两处拒绝是同一句话。 */
+                return INFR_ERR_UNSUPPORTED;
+            }
+            /* Shape-only descriptors, as the composed validations build them: `build_conv_plan`
+             * reads `shape` and `dtype`, never a buffer.
+             *
+             * 只带形状的描述符，与组合校验那边的做法相同：`build_conv_plan` 只读 `shape` 与
+             * `dtype`，从不读缓冲。 */
+            infr_tensor x_only{};
+            infr_tensor w_only{};
+            infr_tensor y_only{};
+            x_only.shape = slot_shape(graph->slots[node.inputs[0]]);
+            x_only.dtype = INFR_DTYPE_F32;
+            w_only.shape = slot_shape(graph->slots[node.inputs[1]]);
+            w_only.dtype = INFR_DTYPE_F32;
+            y_only.shape = slot_shape(ys);
+            y_only.dtype = INFR_DTYPE_F32;
+            infr_detail::conv_plan plan{};
+            if (infr_detail::build_conv_plan(&x_only, &w_only, static_cast<const infr_conv2d_params*>(node.params),
+                                             &y_only, &plan) != INFR_OK) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const auto* x = static_cast<const float*>(graph->data[node.inputs[0]]);
+            const auto* kernel = static_cast<const float*>(graph->data[node.inputs[1]]);
+            float* dx = writable(graph, node.inputs[0]);
+            float* dw = writable(graph, node.inputs[1]);
+            float* db = node.input_count == 3U ? writable(graph, node.inputs[2]) : nullptr;
+            const std::size_t plane = static_cast<std::size_t>(plan.in_w);
+            const std::size_t out_plane = static_cast<std::size_t>(plan.out_w);
+            /* `dB` first and on its own: every output element contributes exactly once, so it is the
+             * one partial that can be checked by eye against `sum(dy)` per channel.
+             *
+             * 先算 `dB` 且单独一轮：每个输出元素恰好贡献一次，所以它是唯一能用"逐通道 `sum(dy)`"
+             * 一眼核对的那份偏导。 */
+            if (db != nullptr) {
+                for (uint32_t oy = 0U; oy < plan.out_h; ++oy) {
+                    for (uint32_t ox = 0U; ox < plan.out_w; ++ox) {
+                        const float* pixel = dy + (((static_cast<std::size_t>(oy) * out_plane) + ox) * plan.out_c);
+                        for (uint32_t co = 0U; co < plan.out_c; ++co) {
+                            db[co] += pixel[co];
+                        }
+                    }
+                }
+            }
+            /* The order is the forward's: output pixel, then group, then tap. `dW` and `dX` are
+             * accumulated in that same walk so that a training run reproduces the forward's
+             * summation order -- reassociating here would make the two disagree in the last bits
+             * for no gain.
+             *
+             * 顺序就是前向的：输出像素、分组、抽头。`dW` 与 `dX` 在同一次走查里累加，于是训练跑出来
+             * 的是前向的求和顺序——在这里重新结合只会让两者在最后几位上不一致，没有任何好处。 */
+            for (uint32_t oy = 0U; oy < plan.out_h; ++oy) {
+                for (uint32_t ox = 0U; ox < plan.out_w; ++ox) {
+                    const int32_t base_y = static_cast<int32_t>(oy * plan.stride_h) - static_cast<int32_t>(plan.pad_h);
+                    const int32_t base_x = static_cast<int32_t>(ox * plan.stride_w) - static_cast<int32_t>(plan.pad_w);
+                    const float* out_pixel = dy + (((static_cast<std::size_t>(oy) * out_plane) + ox) * plan.out_c);
+                    for (uint32_t group = 0U; group < plan.groups; ++group) {
+                        const uint32_t in_base = group * plan.in_per_group;
+                        const uint32_t out_base = group * plan.out_per_group;
+                        for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
+                            const int32_t iy = base_y + static_cast<int32_t>(ky);
+                            if (iy < 0 || iy >= static_cast<int32_t>(plan.in_h)) {
+                                continue; /* the pad contributed a zero, so its partial is zero */
+                            }
+                            for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
+                                const int32_t ix = base_x + static_cast<int32_t>(kx);
+                                if (ix < 0 || ix >= static_cast<int32_t>(plan.in_w)) {
+                                    continue;
+                                }
+                                const float* in_pixel =
+                                    x +
+                                    (((static_cast<std::size_t>(iy) * plane) + static_cast<uint32_t>(ix)) * plan.in_c);
+                                for (uint32_t slot_c = 0U; slot_c < plan.in_per_group; ++slot_c) {
+                                    const uint32_t ci = in_base + slot_c;
+                                    for (uint32_t co = out_base; co < out_base + plan.out_per_group; ++co) {
+                                        const float tap =
+                                            kernel[((((static_cast<std::size_t>(co) * plan.kh) + ky) * plan.kw) + kx) *
+                                                       plan.in_per_group +
+                                                   slot_c];
+                                        const float dyv = out_pixel[co];
+                                        if (dw != nullptr) {
+                                            dw[((((static_cast<std::size_t>(co) * plan.kh) + ky) * plan.kw) + kx) *
+                                                   plan.in_per_group +
+                                               slot_c] += in_pixel[ci] * dyv;
+                                        }
+                                        if (dx != nullptr) {
+                                            /* Indexed by the input **pixel**, not by the channel: the
+                                             * same element is reached once per (output pixel, tap) that
+                                             * reads it, and those partials add up -- which is the whole
+                                             * difference between a convolution's reverse and a copy.
+                                             *
+                                             * 按输入的**像素**索引，不是按通道：同一个元素会被"每个读取它的
+                                             * （输出像素, 抽头）"各命中一次，而那些偏导要相加——这正是卷积反向与
+                                             * 一次复制的全部区别。 */
+                                            dx[(((static_cast<std::size_t>(iy) * plane) + static_cast<uint32_t>(ix)) *
+                                                plan.in_c) +
+                                               ci] += dyv * tap;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -625,7 +625,7 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 25 · ``todo`` 1 · ``no-grad`` 25
+**Now**: ``done`` 27 · ``todo`` 1 · ``no-grad`` 23
 (30 kernels + 21 composed operators).
 
 .. list-table::
@@ -770,12 +770,12 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - a pure index remap with no weight behind it: nothing to adapt, and the reverse pass has no node for it
    * - ``conv2d``
    * - composed
-   * - no-grad
-   * - the reverse needs a *window-gather* reverse (scatter-add over patches) and no node expresses a scatter-add
+   * - done
+   * - ``ComposedGrad/DenseConvIsDifferentiableInAllThreePartials``
    * - ``dwconv2d``
    * - composed
-   * - no-grad
-   * - the reverse needs a *window-gather* reverse (scatter-add over patches) and no node expresses a scatter-add
+   * - done
+   * - ``ComposedGrad/DepthwiseConvIsDifferentiableInAllThreePartials``
    * - ``embedding``
    * - composed
    * - done

@@ -2,6 +2,7 @@
 #include <infinfer/runtime/backend.h>
 #include <infinfer/runtime/graph.h>
 
+#include "conv2d_internal.hpp"
 #include "shape_internal.hpp"
 // Conan::ImportEnd
 
@@ -25,36 +26,14 @@
  * 的调用。这里写的只有真正需要 shape
  * 的那部分：哪些输入元素属于哪个输出像素，以及为此要借多少临时空间。 */
 
-namespace {
+namespace infr_detail {
 
 /* Everything derived from the tensors and the params, computed once and then
  * only read. Keeping it in one struct is what makes the validation impossible
  * to skip: the loop cannot run without a plan, and a plan cannot exist unless
  * every check passed. */
-struct conv_plan {
-    uint32_t in_h;
-    uint32_t in_w;
-    uint32_t in_c;
-    uint32_t out_h;
-    uint32_t out_w;
-    uint32_t out_c;
-    uint32_t kh;
-    uint32_t kw;
-    uint32_t stride_h;
-    uint32_t stride_w;
-    uint32_t pad_h;
-    uint32_t pad_w;
-    uint32_t pad_bottom;
-    uint32_t pad_right;
-    uint32_t groups;
-    uint32_t in_per_group;
-    uint32_t out_per_group;
-    uint32_t window_len;      /* kh * kw * in_per_group: the dot-product length */
-    int32_t input_zero_point; /* the quantised zero the padding has to mean */
-};
-
-infr_status build_plan(const infr_tensor* input, const infr_tensor* filter, const infr_conv2d_params* params,
-                       const infr_tensor* output, conv_plan* plan) {
+infr_status build_conv_plan(const infr_tensor* input, const infr_tensor* filter, const infr_conv2d_params* params,
+                            const infr_tensor* output, conv_plan* plan) {
     if (input->shape.rank != 4U || filter->shape.rank != 4U || output->shape.rank != 4U) {
         return INFR_ERR_UNSUPPORTED; /* batch-first 3-D and NCHW are out of the
                                     subset */
@@ -199,7 +178,7 @@ bool channel_multiplier(const infr_tensor& filter, const infr_tensor& input, con
     return quant->requant_multiplier > 0.0F;
 }
 
-} // namespace
+} // namespace infr_detail
 
 /**
  * @brief [en] Output shape of a convolution, so callers do not re-derive it.
@@ -252,8 +231,8 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
         return INFR_ERR_UNSUPPORTED;
     }
 
-    conv_plan plan{};
-    infr_status status = build_plan(input, filter, params, output, &plan);
+    infr_detail::conv_plan plan{};
+    infr_status status = infr_detail::build_conv_plan(input, filter, params, output, &plan);
     if (status != INFR_OK) {
         return status;
     }
@@ -518,8 +497,8 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
         return INFR_ERR_UNSUPPORTED;
     }
 
-    conv_plan plan{};
-    infr_status status = build_plan(input, filter, params, output, &plan);
+    infr_detail::conv_plan plan{};
+    infr_status status = infr_detail::build_conv_plan(input, filter, params, output, &plan);
     if (status != INFR_OK) {
         return status;
     }
@@ -752,7 +731,7 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                 infr_quant quant{};
                 quant.kind = INFR_QUANT_PER_TENSOR;
                 quant.zero_point = output->quant.zero_point;
-                if (!channel_multiplier(*filter, *input, *output, 0U, &quant)) {
+                if (!infr_detail::channel_multiplier(*filter, *input, *output, 0U, &quant)) {
                     status = INFR_ERR_INVALID_ARGUMENT;
                     break;
                 }
@@ -767,7 +746,7 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                     infr_quant quant{};
                     quant.kind = INFR_QUANT_PER_TENSOR;
                     quant.zero_point = output->quant.zero_point;
-                    if (!channel_multiplier(*filter, *input, *output, oc, &quant)) {
+                    if (!infr_detail::channel_multiplier(*filter, *input, *output, oc, &quant)) {
                         status = INFR_ERR_INVALID_ARGUMENT;
                         break;
                     }

@@ -515,9 +515,9 @@
     ]
   },
   "recorded": {
-    "differentiable": 104,
+    "differentiable": 127,
     "runnable": 136,
-    "usable": 3
+    "usable": 26
   },
   "schema": 1,
   "source": "workspace/referential_repos/**/*.tflite",

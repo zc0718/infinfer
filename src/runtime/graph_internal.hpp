@@ -329,13 +329,13 @@ inline constexpr op_row kOps[] = {
      * NHWC 输入、 `inputs[1]`
      * 是滤波器、`inputs[2]`（若存在）是偏置。两个或三个。 */
     {"conv2d", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true,
-     /*arity_min=*/2U},
+     /*arity_min=*/2U, /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
     /* `dwconv2d` shares that row's dispatch: one routine, one branch, and the
      * group count is the only thing that separates them.
      *
      * `dwconv2d` 与那一行共用派发：一个例程、一个分支，分开它们的只有组数。 */
     {"dwconv2d", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true,
-     /*arity_min=*/2U},
+     /*arity_min=*/2U, /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
     /* `concat` is the first **variadic** composed node: two to eight operands
      * joined along one axis. The upper bound is a stack array's size, not a
      * property of the operator -- eight is what the models here concatenate at
