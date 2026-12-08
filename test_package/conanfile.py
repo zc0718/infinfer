@@ -32,12 +32,32 @@ def _slot_name(object_path: str) -> str:
 
 def _lcov_ignore_errors() -> str:
     """Error classes to skip, named per lcov version: geninfo 2.x validates the list, 1.x rejects unknown names."""
+    return 'mismatch,source,inconsistent' if _lcov_major() >= 2 else 'gcov,source'
+
+
+def _lcov_major() -> int:
+    """The installed lcov's major version, or 0 when it cannot be asked (then the 1.x spelling is used)."""
     try:
         _version = subprocess.run(['lcov', '--version'], check=True, capture_output=True, text=True).stdout
-        _major = int(re.search(r'(\d+)\.', _version).group(1))
+        return int(re.search(r'(\d+)\.', _version).group(1))
     except (OSError, AttributeError, ValueError, subprocess.CalledProcessError):
-        return 'mismatch,source,inconsistent'
-    return 'mismatch,source,inconsistent' if _major >= 2 else 'gcov,source'
+        return 0
+
+
+def _lcov_branch_flags() -> list:
+    """Ask lcov to keep branch records, in the spelling its own major version accepts.
+
+    Branch data is the one field of an artefact that nothing else produces: geninfo records no
+    branches unless it is told to, so a collector that sums `BRH`/`BRF` out of the tracefile reports
+    0/0 for ever. The two spellings are not interchangeable -- lcov 2.x renames the key and rejects
+    the 1.x one -- which is why this asks the installed major version instead of picking one.
+    """
+    return ['--rc', 'branch_coverage=1'] if _lcov_major() >= 2 else ['--rc', 'lcov_branch_coverage=1']
+
+
+def _genhtml_branch_flags() -> list:
+    """The renderer's half of the same switch: 2.x reads the records by default, 1.x needs the rc."""
+    return [] if _lcov_major() >= 2 else ['--rc', 'lcov_branch_coverage=1']
 
 
 def _clear_test_build():
@@ -437,7 +457,7 @@ class PackageTestConan(ConanFile):
                 f.write(_line)
 
         subprocess.run(['lcov', '--ignore-errors', _lcov_ignore_errors(),
-                        '-a', _rewritten, '--output-file', merged_file], check=True)
+                        '-a', _rewritten, '--output-file', merged_file] + _lcov_branch_flags(), check=True)
         os.remove(_rewritten)
         return merged_file
 
@@ -446,14 +466,14 @@ class PackageTestConan(ConanFile):
         # scope to this package's cache root; lcov 2.x also needs --ignore-errors here.
         cmd2 = ['lcov', '--ignore-errors', _lcov_ignore_errors(), '--extract', info_file,
                 pkg_root.replace(sep, '/') + '/*', '--output-file',
-                os.path.join(coverage_folder, 'coverage_test.filtered.info')]
+                os.path.join(coverage_folder, 'coverage_test.filtered.info')] + _lcov_branch_flags()
         subprocess.run(cmd2, check=True)
 
         # one tracefile for the HTML and the numbers: two artefacts with two rates is worse than either being wrong.
         _merged = self._merge_tracefile(os.path.join(coverage_folder, 'coverage_test.filtered.info'),
                                         os.path.join(coverage_folder, 'coverage_test.merged.info'))
         cmd3 = ['genhtml', _merged,
-                '--output-directory', os.path.join(coverage_folder, 'coverage_report')]
+                '--output-directory', os.path.join(coverage_folder, 'coverage_report')] + _genhtml_branch_flags()
         subprocess.run(cmd3, check=True)
 
         _totals = self._coverage_totals(_merged)
@@ -539,7 +559,7 @@ class PackageTestConan(ConanFile):
         # `source` = deleted ucov_ copies; the line-range classes are named per lcov release (see _lcov_ignore_errors).
         cmd1 = ['lcov', '--directory', coverage_folder, '--capture', '--output-file',
                 os.path.join(coverage_folder, 'coverage_test.info'), '--rc', 'geninfo_auto_base=1',
-                '--ignore-errors', _lcov_ignore_errors()]
+                '--ignore-errors', _lcov_ignore_errors()] + _lcov_branch_flags()
         subprocess.run(cmd1, check=True)
 
         self._render_html_report(coverage_folder,

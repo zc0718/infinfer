@@ -1,6 +1,6 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=46f94928…`, which answers **six**
+> **Revision.** This document describes the patch as of `md5=cb530fc4…`, which answers **six**
 > rounds of upstream review. Round 5 settled `libm` as a platform default and derived the component
 > edges from `metadata.json`; **round 6** (`07aaa0a4…`, then `46f94928…` after round 7) is a correctness pass over that work and it
 > changed four things: the orchestrator step now **falls back** to the template's own check when a

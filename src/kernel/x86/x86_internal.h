@@ -73,6 +73,16 @@ infr_status infr_x86_add_f32(const void *const *inputs, void *const *outputs, ui
                              const infr_quant *quant);
 
 /**
+ * @brief [en] int8 elementwise add against the row's shared zero point, saturating.
+ * @brief [zh] int8 逐元素加法，对着该行共用的零点，两端饱和。
+ * @note [en] The sum is formed in int16 so `clamp(a + b - z)` sees the whole integer sum.
+ * @note [zh] 和在 int16 里算，好让 `clamp(a + b - z)` 看到完整整数和。
+ * @since 0.1.0
+ */
+infr_status infr_x86_add_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                            const infr_quant *quant);
+
+/**
  * @brief [en] fp32 elementwise multiply, bitwise identical to the reference.
  * @brief [zh] fp32 逐元素乘法，与参考实现逐位相同。
  * @since 0.1.0

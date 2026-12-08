@@ -18,7 +18,7 @@ user-invocable: true
 |------|------|------|
 | metadata.json consistency | single source of truth, all consumers agree | pass/violate |
 | board contract | gold-standard citations, mapping and `on_board_validation` resolve | pass/violate |
-| comment shape | one line per comment/docstring in `.py`/`.yml`; C/C++ Doxygen exempt | pass/violate |
+| comment shape | C/C++ per `code-conventions.md` (multi-line Doxygen, bilingual `@brief [en]`/`[zh]`, `@since`); `.py`/`.yml` comments are prose blocks and have no line-count rule — what *is* checked there is vocabulary, not shape (`docvoice_gate`: no plan identifiers in source comments; `notes_leak_gate`: no private vocabulary in published files) | pass/violate |
 | 4-bucket dep semantics | GTest only in test_package; pybind11 gated; one package per bucket | pass/violate |
 | baremetal_white_list | deps & requirements filter consistently, lowercase-normalized | pass/violate |
 | module annotations | `@exporter`/`@attacher`, ImportStart/End markers | present/missing |

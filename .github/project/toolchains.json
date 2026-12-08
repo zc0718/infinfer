@@ -301,6 +301,15 @@
       ],
       "runs_from": "the host that has qemu-riscv64 and the riscv64 builds of xnnpack/pthreadpool/cpuinfo in the Conan cache",
       "why_not_in_ci": "needs a cross-built vendor stack that the gates job does not have; it produces correctness evidence (ADR-S7), never a claim, and qemu-user time is not admissible"
+    },
+    {
+      "id": "front-end-parity",
+      "command": "python3 .github/project/format_parity_gate.py && python3 .github/project/format_parity_gate.py --selftest",
+      "profiles": [
+        "host"
+      ],
+      "runs_from": "a host with numpy, the `onnx` package and a restored workspace/referential_repos (the TFLite schema it needs is gitignored)",
+      "why_not_in_ci": "the gates job installs pyyaml only: this check imports numpy and onnx and reads the gitignored tflite-micro schema, so there it is red for a reason that has nothing to do with the tree -- and the answer to that redness is a skip, which is how a check stops meaning anything (measured 2026-12-08: run 48011521064 failed on `ModuleNotFoundError: numpy` and took five downstream jobs with it)"
     }
   ],
   "debt": [

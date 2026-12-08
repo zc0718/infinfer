@@ -249,11 +249,36 @@ kernels:
     tiers:
       scalar: done
       autovec: na
-      x86: { fp32/none: done, int8/tensor: todo }
-      arm_neon: { fp32/none: done, int8/tensor: todo }
+      # `x86` and `arm_neon` are **done** as of 2026-12-08 (G-490), each proved by its own parity
+      # test against the scalar row bit for bit: the arithmetic is `clamp(a + b - z)` on the whole
+      # integer sum, so both bodies widen to int16 and narrow once (`_mm_packs_epi16`,
+      # `vqmovn_s16`). The two-step saturated form is wrong wherever `a + b` saturates before the
+      # zero point comes off -- `127 + 127 - 100` is 127, not 27.
+      # `rvv` stays `todo` **for an environmental reason, not a design one**: this machine has no
+      # RISC-V compiler (the house `rv-toolchain/14.3.rel1` package is a 40 KB recipe placeholder
+      # in the cache, and no `riscv64-*-gcc` is on PATH), so a body written here could neither be
+      # built nor run. Writing it and leaving the cell `todo` would put uncompiled code in the tree.
+      # `vendor` becomes `na`: CMSIS-NN 8.0 has no zero-point add at this signature -- what exists is
+      # `arm_elementwise_add_s8`, a 16-parameter **requantising** call, so serving this row through
+      # it means mapping `clamp(a + b - z)` onto three (offset, mult, shift) triples and measuring
+      # that mapping first. That is a different operator's worth of work, not a row.
+      #
+      # `x86` 与 `arm_neon` 自 2026-12-08 起是 **done**（G-490），各自由对拍标量行逐位相同的 parity
+      # 用例证明：算术是对完整整数和做 `clamp(a + b - z)`，所以两个体都加宽到 int16 再窄化一次
+      # （`_mm_packs_epi16`、`vqmovn_s16`）。两步饱和写法在 `a + b` 于去零点之前就饱和的地方是错的
+      # ——`127 + 127 - 100` 是 127，不是 27。
+      # `rvv` 仍是 `todo`，**理由是环境而不是设计**：本机没有 RISC-V 编译器（house 的
+      # `rv-toolchain/14.3.rel1` 在缓存里只是个 40 KB 的配方占位，PATH 上也没有 `riscv64-*-gcc`），
+      # 在这里写出来的体既编不了也跑不了。写了却把格留成 `todo`，等于往树里放没编译过的代码。
+      # `vendor` 改 `na`：CMSIS-NN 8.0 在这个签名上没有带零点的加法——它有的是
+      # `arm_elementwise_add_s8`，一个 16 参数的**再量化**调用，要拿它服务这一行得先把
+      # `clamp(a + b - z)` 映射到三组 (offset, mult, shift) 并**实测**那个映射。那是另一个算子的
+      # 工作量，不是一行登记。
+      x86: { fp32/none: done, int8/tensor: done }
+      arm_neon: { fp32/none: done, int8/tensor: done }
       arm_m: na
       rvv: { fp32/none: done, int8/tensor: todo }
-      vendor: { fp32/none: done, int8/tensor: todo }
+      vendor: { fp32/none: done, int8/tensor: na }
     grad: done
     grad_tests: [GradAdd/MatchesCentralDifference]
   mul:

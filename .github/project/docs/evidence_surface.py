@@ -77,12 +77,42 @@ def numbers():
         "usable": usable,
         "routine_only": matrix_covers - runnable,
         "nothing_to_train": differentiable - usable,
-        "blockers": sorted(blocked.items(), key=lambda kv: (-kv[1], kv[0]))[:4],
+        # The **whole** counter, not the four rows the page has room for: the reason table below is
+        # keyed by operator name, and a name that blocks one model can sit outside the displayed
+        # four. Truncating here and comparing there was the difference between "this entry is stale"
+        # and "this entry is not on screen".
+        #
+        # **整份**计数器，而不是页面放得下的四行：下面的理由表按算子名建键，而一个只挡住一个模型的
+        # 名字可以排在显示的四行之外。在这里截断、在那里比较，正是"这条过期"与"这条没上屏"的区别。
+        "blockers": sorted(blocked.items(), key=lambda kv: (-kv[1], kv[0])),
     }
 
 
 BLOBFMT = ROOT / ".github" / "project" / "qa" / "prep" / "blobfmt.py"
 BLOB_ROOT = ROOT / "test_package" / "resources" / "kat"
+
+
+# The blob format declares **slot** codes beside its operators: `input` opens a graph input and
+# `output` reads a result out. They are not operators, and treating them as operators made every
+# blob that has a graph input "contain an unknown operator": the page said 1 of 33 could be built as
+# a graph when the answer was 21 of 33 (measured 2026-12-08, gaps G-488). A slot declaration is the
+# blob's way of saying "the caller fills this", which is exactly what a graph input is.
+#
+# blob 格式在算子旁边还声明了**槽**编码：`input` 开一个图输入，`output` 取出结果。它们不是算子，而
+# 把它们当算子会让每个带图输入的 blob 都"含有未知算子"：页面上说 33 个里 1 个能建成图，而答案是
+# 21 个（2026-12-08 实测，gaps G-488）。槽声明是 blob 说"这个由调用方填"的方式，而那正是图输入。
+SLOT_DECLARATIONS = frozenset({"input", "output"})
+
+# Where the writer's name for a blob op differs from the matrix row that serves it. The **reader** is
+# the authority -- it runs op code 3 through `infr_mean_hw_f32`, and `mean` is the row that routine
+# belongs to -- so this table records what the reader already does rather than inventing a mapping.
+# An op that is in neither place still reaches the gap list below, which is how the next divergence
+# becomes visible instead of being counted as a gap forever.
+#
+# 写出器给某个 blob 算子的名字与矩阵里服务它的行不同时，记在这里。**权威是读取器**——它把 3 号算子
+# 跑成 `infr_mean_hw_f32`，而 `mean` 就是那个例程所属的行——所以这张表记的是读取器已经在做的事，不是
+# 发明一个映射。两处都没有的算子仍会进下面的缺口清单，于是下一次分歧是可见的，而不是永远被计成缺口。
+BLOB_OP_TO_ROW = {"mean_hw": "mean"}
 
 
 def showcase():
@@ -91,6 +121,11 @@ def showcase():
     The source is the artifacts themselves, decoded with the writer's own node reader -- not a
     hand-kept list of what each chain is supposed to contain. A model that this project ships a
     blob for and cannot express as a graph is the sharpest possible statement of the boundary.
+
+    The classification is against **matrix row names**: the blob's slot declarations are dropped,
+    and a writer name that differs from its row is translated through `BLOB_OP_TO_ROW`. Both are
+    spellings of the same fact, and comparing two vocabularies literally is what made this reading
+    wrong by a factor of twenty-one.
     """
     blobfmt = load_module("blobfmt", BLOBFMT)
     inverse = {code: name for name, code in blobfmt.OP.items()}
@@ -98,14 +133,15 @@ def showcase():
     rows, graph_ready, differentiable, usable = [], 0, 0, 0
     for blob in sorted(BLOB_ROOT.rglob("model.blob")):
         ops = {inverse.get(op, f"<{op}>") for op, _act, _ins, _outs, _p in blobfmt.nodes(blob.read_bytes())}
-        unknown = {op for op in ops if op not in everything}
-        dispatchable = not unknown and all(op in kernels for op in ops)
-        graded = dispatchable and all(kernels[op] == "done" for op in ops)
-        weighted = graded and bool(ops & {"fc", "conv2d", "dwconv2d"})
+        rows_of = {BLOB_OP_TO_ROW.get(op, op) for op in ops if op not in SLOT_DECLARATIONS}
+        unknown = {op for op in rows_of if op not in everything}
+        dispatchable = not unknown and all(op in kernels for op in rows_of)
+        graded = dispatchable and all(kernels[op] == "done" for op in rows_of)
+        weighted = graded and bool(rows_of & {"fc", "conv2d", "dwconv2d"})
         graph_ready += dispatchable
         differentiable += graded
         usable += weighted
-        rows.append((blob.parent.name, sorted(ops), dispatchable, graded, weighted))
+        rows.append((blob.parent.name, sorted(rows_of), dispatchable, graded, weighted))
     return rows, graph_ready, differentiable, usable
 
 
@@ -179,9 +215,11 @@ def render() -> str:
     add(f"figure is ``{n['usable']}``, roughly seven times smaller.")
     add("")
     add(f"**Correction 2.** The second version still said ``can run = {n['matrix_covers']}``. A node is")
-    add(f"dispatched by asking the kernel registry for a body *by name*, and a composed row has no body")
-    add(f"of its own, so {n['routine_only']} of those models cannot be reached by a graph at all. The")
-    add(f"figure is ``{n['runnable']}``.")
+    add(f"dispatched by asking the kernel registry for a body *by name*, and a composed row had no body")
+    add(f"of its own, so the two figures answered different questions: ``{n['matrix_covers']}`` covered")
+    add(f"against ``{n['runnable']}`` a graph can dispatch. They agree today only because the node")
+    add(f"vocabulary work is done, and the number that keeps them apart -- ``{n['routine_only']}`` models")
+    add(f"that need a routine call rather than a graph -- is the one to watch, not the coincidence.")
     add("")
     add("The operators that block the most models:")
     add("")
@@ -190,17 +228,37 @@ def render() -> str:
     add("   :widths: 30 10 60")
     add("")
     row("operator", "models", "why a graph cannot dispatch it")
+    # The four names that block a model today, and **only** them. Every entry here was once a real
+    # row of this table and stopped being one as the work landed (`conv2d`, `mean`, `softmax`, `pad`,
+    # `concat`, `strided_slice`, `leaky_relu` all still had reasons long after a node could name
+    # them). A table of stale explanations reads as a current backlog, so the guard below turns a
+    # leftover entry into a red build instead of a quiet lie.
+    #
+    # 今天真正挡住模型的那四个名字，且**只有**它们。这里的每一条都曾经真的是本表的一行，随后随着活干
+    # 完而不再是（`conv2d`/`mean`/`softmax`/`pad`/`concat`/`strided_slice`/`leaky_relu` 在节点能
+    # 点名它们很久之后仍带着理由）。一张过期的解释表读起来就像当前的欠账，所以下面的守卫把残留条目变成
+    # 红的构建，而不是一句安静的谎话。
     reasons = {
-        "conv2d": "composed: the geometry lives in a routine, and a node carries no parameters",
-        "mean": "composed, but reachable when a caller expands it into ``sum`` + ``scale`` nodes",
-        "softmax": "composed, like ``mean``: a caller may expand it, a node cannot name it",
-        "pad": "composed: filling a border is a layer rule, not a kernel contract",
-        "concat": "composed: the segment offsets are a layer rule",
-        "strided_slice": "not implemented as an operator at all",
-        "leaky_relu": "not implemented as an operator at all",
+        "custom": "a vendor-specific operator: the blob carries it as opaque bytes, so there is no body "
+                  "to dispatch and no row that could name one",
+        "cast": "deferred in the importer with a measured reason (the corpus's four casts convert "
+                "int8 to float on a channel the blob vocabulary does not have)",
+        "if": "control flow: a node is a pure function of its operands, and a branch is not",
+        "call_once": "state: the operator exists to run its body once and keep the result across calls",
+        "var_handle": "state: a handle names a variable that outlives one forward pass",
+        "read_variable": "state: reading a variable is not a function of the node's operands",
     }
-    for op, count in n["blockers"]:
-        row(f"``{op}``", str(count), reasons.get(op, "not implemented as an operator"))
+    stale = sorted(set(reasons) - {op for op, _count in n["blockers"]})
+    if stale:
+        raise SystemExit(f"[evidence] the reason table still explains {stale}, which no longer block any "
+                         "model -- delete the entry rather than publish a backlog that is not there")
+    displayed = n["blockers"][:4]
+    unexplained = sorted({op for op, _count in displayed} - set(reasons))
+    if unexplained:
+        raise SystemExit(f"[evidence] {unexplained} block models and have no explanation in the table -- "
+                         "add one rather than printing the generic fallback")
+    for op, count in displayed:
+        row(f"``{op}``", str(count), reasons[op])
     add("")
     blobs, g_ready, g_diff, g_usable = showcase()
     title("Do this project's own models fit a graph?", "-")

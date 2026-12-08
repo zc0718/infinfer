@@ -15,6 +15,12 @@
     "add/fp32/none/x86": [
       "KernelParityX86/AddFp32MatchesScalarBitwise"
     ],
+    "add/int8/tensor/arm_neon": [
+      "KernelParityAddNeon/Int8MatchesScalarBitwise"
+    ],
+    "add/int8/tensor/x86": [
+      "KernelParityX86/AddInt8MatchesScalarBitwise"
+    ],
     "add/int8/tensor/scalar": [
       "KernelParityAdd/ScalarInt8MatchesWiderIntegerReference"
     ],

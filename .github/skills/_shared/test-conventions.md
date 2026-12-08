@@ -46,8 +46,25 @@ coverage, and the library stays uninstrumented. The build-only CI leg uses exact
 3. `conan create .` → collect `*.gcda/*.gcno` from **both** the package build and the consumer → `lcov` capture → merge per source file → `genhtml`.
 4. Artifacts: `test_package/test/export/coverage/` — `coverage_summary.json` carries the rates (`lines`/`functions`/`branches`)
    **plus `files` and `per_file`**; the HTML is rendered from the **same merged tracefile**, so the two never disagree.
+   `branches` is **0 on the clang leg by construction**: llvm-cov's lcov export has no branch records. The gcov leg
+   asks for them explicitly (`--rc branch_coverage=1` on lcov 2.x, `--rc lcov_branch_coverage=1` on 1.x — the two
+   spellings are not interchangeable and neither default is "on"), which is why the field is real there and empty
+   on the other leg (measured 2026-12-08, gaps G-489).
+   产物里 `branches` 在 clang 腿上**按构造为 0**：llvm-cov 的 lcov 导出没有分支记录。gcov 腿显式要求它
+   （lcov 2.x 用 `--rc branch_coverage=1`，1.x 用 `--rc lcov_branch_coverage=1`——两种拼法不通用，且两者都
+   默认关闭），所以该字段在 gcov 腿上是真的、在另一条腿上是空的（2026-12-08 实测，gaps G-489）。
 5. Floors come from `metadata.coverage.floors.<RUNNER_OS>` (gcov and llvm-cov count differently, so each leg has its own); with no
    `coverage` block the gate only asserts a non-empty report. lcov 1.x and 2.x both work (the `--ignore-errors` list follows the installed major).
+   **A floor is an anti-regression threshold, not a target**: it is set below the measured rate on purpose (91.0 against
+   91.36 measured on gcc-13, 2026-12-08) because gcov is not the same tool on every runner, and a floor that hugs the
+   measurement turns a different-but-correct runner red. Raising it means raising it to a number this tree has
+   measured, in the same commit that raised the rate. **Branch coverage has no floor**: the first captured reading is 69.1%
+   (3900/5640, gcc-13, 2026-12-08) and that number is published, but a floor is deliberately not:
+   it has one reading on one compiler, and a threshold written before the number has a second
+   reading is a wish rather than a judge.
+   **地板是防倒退阈值，不是目标**：它刻意定在实测值之下（gcc-13 实测 91.36 时地板是 91.0），因为 gcov 在不同
+   runner 上不是同一个工具，而贴着实测值定的地板会让"另一个正确环境"变红。要提高就提到本树实测过的数，且与
+   提高覆盖率的那次提交同一笔。**分支覆盖率没有地板**：它还没有基线，而在基线之前写阈值只是愿望、不是判据。
 6. CI runs the chain on **two legs in parallel** (ubuntu/gcc + macOS/clang). Their *rates* are not
    comparable — llvm-cov counts inline and header lines that gcov attributes to the caller — so the
    `Reconcile coverage` job asserts only that both legs instrumented the **same translation units**

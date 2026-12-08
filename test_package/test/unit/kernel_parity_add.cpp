@@ -33,7 +33,7 @@ const infr_kernel_desc* scalar_add() {
     return infr_kernel_find("add", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_SCALAR);
 }
 
-}  // namespace
+} // namespace
 
 TEST(KernelParityAdd, ScalarFp32MatchesDoubleReference) {
     const infr_kernel_desc* row = scalar_add();
@@ -87,8 +87,7 @@ TEST(KernelParityAddNeon, Fp32MatchesScalarBitwise) {
     EXPECT_EQ(INFR_OK, infr_kernel_register_scalar());
     EXPECT_EQ(INFR_OK, infr_kernel_register_arm_neon());
     const infr_kernel_desc* scalar = scalar_add();
-    const infr_kernel_desc* neon =
-        infr_kernel_find("add", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_ARM_NEON);
+    const infr_kernel_desc* neon = infr_kernel_find("add", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_ARM_NEON);
     ASSERT_NE(nullptr, scalar) << "add/fp32/none/scalar is not registered";
     if (neon == nullptr) {
         GTEST_SKIP() << "no NEON in this build: the arm_neon row is absent by design";
@@ -135,8 +134,7 @@ TEST(KernelParityAdd, ScalarInt8MatchesWiderIntegerReference) {
     // in an empty registry and failed with "not registered" while the body was fine.
     // 注册才会把行放进表里；本测试第一版在空注册表里查，于是在函数体没问题的情况下报"未注册"。
     ASSERT_NE(nullptr, scalar_add());
-    const infr_kernel_desc* row = infr_kernel_find("add", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR,
-                                                  INFR_TIER_SCALAR);
+    const infr_kernel_desc* row = infr_kernel_find("add", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
     ASSERT_NE(nullptr, row) << "add/int8/tensor/scalar is not registered";
 
     // A shared zero point, because that is the cell's precondition: -4 means every stored byte is
@@ -177,10 +175,96 @@ TEST(KernelParityAdd, ScalarInt8MatchesWiderIntegerReference) {
     EXPECT_EQ(-128, got[2]) << "-128 + (-10) - (-4) = -134 must clamp to -128";
 }
 
+namespace {
+
+/* The int8 tier tests below share one fixture generator and one verdict: the tier body and the
+ * scalar body are run on the same bytes with the same record, and every element must be **equal**,
+ * not near. An integer kernel's whole claim is that it computes the integer expression exactly, so
+ * a tolerance here would be testing the wrong thing -- and the two saturating ends are what a
+ * wrap-around or two-step-saturating implementation gets wrong.
+ *
+ * 下面两个 int8 档位用例共用一个夹具生成器与一个判据：同一批字节、同一份记录分别喂给档位体与标量体，
+ * 每个元素必须**相等**而不是接近。整数内核的全部主张就是它精确地算了那个整数表达式，所以在这里用容差
+ * 等于测错了对象——而回绕或两步饱和的实现恰恰错在两个饱和端。
+ */
+void expect_i8_tier_matches_scalar(const infr_kernel_desc* scalar, const infr_kernel_desc* tier, const char* label) {
+    const std::int8_t quant_zeros[] = {-4, 0, 12};
+    const std::uint32_t lengths[] = {0U, 1U, 7U, 8U, 9U, 15U, 16U, 17U, 33U, 64U};
+    for (std::int8_t zero_point : quant_zeros) {
+        infr_quant quant{};
+        quant.kind = INFR_QUANT_PER_TENSOR;
+        quant.scale = 0.125F;
+        quant.zero_point = zero_point;
+        for (std::uint32_t length : lengths) {
+            /* At least one slot: `vector<int8_t>(0).data()` may be null, and the kernel then
+             * refuses by contract -- a failure about the fixture, not about the tier.
+             *
+             * 至少一个槽：`vector<int8_t>(0).data()` 可能是空，内核随后按契约拒绝——那是夹具的
+             * 失败，与档位无关。 */
+            const std::uint32_t slots = length == 0U ? 1U : length;
+            std::vector<std::int8_t> a(slots);
+            std::vector<std::int8_t> b(slots);
+            for (std::uint32_t i = 0U; i < slots; ++i) {
+                /* A cheap LCG over the whole byte range, so both ends and the middle are covered
+                 * at every length; the first four elements are then pinned to the two saturation
+                 * edges by hand.
+                 *
+                 * 一个廉价的线性同余发生器铺满整个字节范围，于是每个长度都覆盖两端与中间；随后把前
+                 * 四个元素手工钉在两个饱和边界上。 */
+                const std::uint32_t state = (i * 1664525U) + 1013904223U;
+                a[i] = static_cast<std::int8_t>((state >> 13) & 0xFFU);
+                b[i] = static_cast<std::int8_t>((state >> 5) & 0xFFU);
+            }
+            a[0] = 127;
+            b[0] = 127; /* 127 + 127 - z: saturates at the top for every z below 127 */
+            a[1] = -128;
+            b[1] = -10; /* -128 - 10 - z: saturates at the bottom */
+            a[2 % slots] = 100;
+            b[2 % slots] = 100; /* the same sum with the zero point off the saturation edge */
+            std::vector<std::int8_t> want(slots, 0);
+            std::vector<std::int8_t> got(slots, 0);
+            const void* inputs[2] = {a.data(), b.data()};
+            void* want_out[1] = {want.data()};
+            void* got_out[1] = {got.data()};
+            ASSERT_EQ(INFR_OK, scalar->fn(inputs, want_out, length, &quant));
+            ASSERT_EQ(INFR_OK, tier->fn(inputs, got_out, length, &quant));
+            for (std::uint32_t i = 0U; i < length; ++i) {
+                EXPECT_EQ(want[i], got[i]) << label << ": element " << i << " of " << length << " with zero point "
+                                           << static_cast<int>(zero_point);
+            }
+        }
+    }
+}
+
+} // namespace
+
+TEST(KernelParityX86, AddInt8MatchesScalarBitwise) {
+    EXPECT_EQ(INFR_OK, infr_kernel_register_scalar());
+    EXPECT_EQ(INFR_OK, infr_kernel_register_x86());
+    const infr_kernel_desc* scalar = infr_kernel_find("add", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
+    const infr_kernel_desc* tier = infr_kernel_find("add", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_X86);
+    ASSERT_NE(nullptr, scalar) << "add/int8/tensor/scalar is not registered";
+    if (tier == nullptr) {
+        GTEST_SKIP() << "no SSE2 in this build: the x86 row is absent by design";
+    }
+    expect_i8_tier_matches_scalar(scalar, tier, "x86 add int8");
+}
+
+TEST(KernelParityAddNeon, Int8MatchesScalarBitwise) {
+    EXPECT_EQ(INFR_OK, infr_kernel_register_scalar());
+    EXPECT_EQ(INFR_OK, infr_kernel_register_arm_neon());
+    const infr_kernel_desc* scalar = infr_kernel_find("add", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
+    const infr_kernel_desc* tier = infr_kernel_find("add", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_ARM_NEON);
+    ASSERT_NE(nullptr, scalar) << "add/int8/tensor/scalar is not registered";
+    if (tier == nullptr) {
+        GTEST_SKIP() << "no NEON in this build: the arm_neon row is absent by design";
+    }
+    expect_i8_tier_matches_scalar(scalar, tier, "arm_neon add int8");
+}
+
 TEST(KernelParityAdd, ScalarInt8RefusesToGuessItsZeroPoint) {
     ASSERT_NE(nullptr, scalar_add());
-    const infr_kernel_desc* row = infr_kernel_find("add", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR,
-                                                  INFR_TIER_SCALAR);
+    const infr_kernel_desc* row = infr_kernel_find("add", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
     ASSERT_NE(nullptr, row);
     const std::int8_t a[1] = {1};
     const std::int8_t b[1] = {2};
@@ -205,8 +289,7 @@ TEST(KernelParitySub, ScalarInt8AddsTheZeroPointBack) {
     // `infr_kernel_register_scalar` 返回状态而不是指针；加法那几条用例的辅助函数返回行，所以写法
     // 不同。把状态和 nullptr 比不会编译，这是好结果。
     ASSERT_EQ(INFR_OK, infr_kernel_register_scalar());
-    const infr_kernel_desc* row = infr_kernel_find("sub", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR,
-                                                  INFR_TIER_SCALAR);
+    const infr_kernel_desc* row = infr_kernel_find("sub", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
     ASSERT_NE(nullptr, row) << "sub/int8/tensor/scalar is not registered";
 
     infr_quant quant{};
@@ -224,8 +307,7 @@ TEST(KernelParitySub, ScalarInt8AddsTheZeroPointBack) {
     std::int8_t want[4] = {};
     for (int i = 0; i < 4; ++i) {
         int difference = static_cast<int>(a[i]) - static_cast<int>(b[i]) + quant.zero_point;
-        want[i] = static_cast<std::int8_t>(difference > 127 ? 127
-                                                            : (difference < -128 ? -128 : difference));
+        want[i] = static_cast<std::int8_t>(difference > 127 ? 127 : (difference < -128 ? -128 : difference));
     }
     const void* inputs[2] = {a, b};
     void* outputs[1] = {got};
@@ -238,8 +320,7 @@ TEST(KernelParitySub, ScalarInt8AddsTheZeroPointBack) {
 
 TEST(KernelParityCopy, ScalarInt8CopiesBytesNotWords) {
     ASSERT_EQ(INFR_OK, infr_kernel_register_scalar());
-    const infr_kernel_desc* row =
-        infr_kernel_find("copy", INFR_DTYPE_I8, INFR_QUANT_NONE, INFR_TIER_SCALAR);
+    const infr_kernel_desc* row = infr_kernel_find("copy", INFR_DTYPE_I8, INFR_QUANT_NONE, INFR_TIER_SCALAR);
     ASSERT_NE(nullptr, row) << "copy/int8/none/scalar is not registered";
 
     // The bug this catches is the four-byte body with a one-byte count: copying `element_count`
@@ -265,8 +346,7 @@ TEST(KernelParityCopy, ScalarInt8CopiesBytesNotWords) {
 
 TEST(KernelParityMax, ScalarInt8KeepsTheOrdering) {
     ASSERT_EQ(INFR_OK, infr_kernel_register_scalar());
-    const infr_kernel_desc* row = infr_kernel_find("max", INFR_DTYPE_I8, INFR_QUANT_NONE,
-                                                  INFR_TIER_SCALAR);
+    const infr_kernel_desc* row = infr_kernel_find("max", INFR_DTYPE_I8, INFR_QUANT_NONE, INFR_TIER_SCALAR);
     ASSERT_NE(nullptr, row) << "max/int8/none/scalar is not registered";
 
     // The point of this cell for pooling: the byte ordering must be the real-value ordering, and a

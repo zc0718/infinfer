@@ -29,6 +29,24 @@
    正是源码树。实测：有该块时目标文件导出 `T infr_state_init`，没有时导出
    `_Z15infr_state_initP17infr_state_regionPvm`——去掉它会让注入后的头（C 链接）与归档里的
    符号对不上，所有 C 消费者都链不上。每个公共头都要保留这一块。
+   **Two more pairing exceptions, written down rather than implied（另外两种配对例外）**: the rule
+   above says one `.h` ↔ one implementation file, and two shapes in this library are deliberately not
+   that. Both are legal only when they are named here, because "one header, several translation units"
+   and "a header with no translation unit of its own" are also what an unfinished refactor looks like.
+   **聚合头（aggregate header）**: a public header whose declarations are implemented by several TUs
+   that are not named after it — `include/infinfer/runtime/graph.h` (implemented by `graph_exec.cpp`,
+   `graph_train.cpp` and the routines it declares), `kernel/kernel.h` (the registry contract, implemented
+   by `src/kernel/dispatch.c` and every tier's `register.c`), `runtime/backend.h` (implemented per tier),
+   and `infinfer.h` (an umbrella that declares nothing of its own).
+   **内部头（internal header）**: a header under `src/` that exists to be included by its siblings
+   rather than to pair with a TU — the six `src/kernel/*/…_internal.h` (one per tier, consumed by that
+   tier's `.c` files) and the five `src/runtime/*_internal.hpp` (`graph`, `shape`, `slice`, `conv2d`,
+   `transpose`; each carries the plan or the accessor that the forward **and** the reverse must agree
+   on, which is the reason it is a header at all).
+   **另外两种配对例外**：上面的规则说一个 `.h` 对一个实现文件，而本库有两种形状刻意不是这样。两者只有
+   在**被点名**时才合法——因为"一个头、多个编译单元"和"头没有自己的编译单元"同样是一处未完成重构的样子。
+   **聚合头**：声明由若干**不以它命名**的 TU 实现；**内部头**：`src/` 下为被兄弟 TU include 而存在、
+   不配 TU 的头。
 2. **Suffix roles（后缀分工）**: `.h/.c` = C, `.hpp/.cpp` = C++, `.dox` = pure docs, `.cxx` = examples. 后缀分工。
 3. Public headers in `include/`, implementations in `src/`, Python bindings in `api/python_bindings.cpp`.
 4. **Doc-only suffixes（文档专属后缀）**: `.dox` and `.cxx` belong to the documenting system only. They live **exclusively** under `docs/doxygen/dox/` (`mainpage.dox`, `demos/*.dox`, `demos/*.cxx`) as hand-written standalone files, and are **never** written as a docstring inside a file under `include/` or `src/` — those two trees carry `.h/.c/.hpp/.cpp` only. `mainpage`/`demo` have no `include/`-or-`src/` counterpart by design. A complete doc set is a landing page plus a tutorial; one `.dox` may pull in 0..N `.cxx`, no pairing required (`het-docs`). 文档专属后缀只放 `docs/doxygen/dox/`，`include/`、`src/` 里不得出现；完备 = 主页 + 教程。
@@ -60,7 +78,18 @@ Wrap the `#include` area with `// Conan::ImportStart` / `// Conan::ImportEnd`; t
 
 1. **2 blank lines between global objects** (module generation splits on this). 全局对象间强制 2 空行。
 2. Multi-line Doxygen `/** ... */` before functions/classes/variables. 声明前用多行 Doxygen。
-3. C headers are auto-wrapped with `extern "C"` by the recipe — do not hand-write. C 头自动包 extern "C"。
+3. C headers keep the hand-written `extern "C"` block — see File Organization §1 for why the recipe's
+   rewrite of the *installed* copy does not make it redundant, and for the measured symbol difference.
+   The recipe's wrapper is **additive**: it rewrites `es/include/**/*.h` after the fact, while the
+   definitions in `src/**` see the source tree, so a header that lost the block exports mangled
+   names. (This line used to say the opposite and was measurably wrong — gaps G-40, re-confirmed
+   2026-12-08: 10 of 10 public headers carry the block and `apicontract_gate` proves all 103
+   declarations are reachable from C and C++ under one name.)
+   C 头保留手写的 `extern "C"` 块——理由与实测符号差异见「文件组织」第 1 条：recipe 只重写**装机副本**，
+   不使它冗余。recipe 的包装是**追加式**的：它在事后重写 `es/include/**/*.h`，而 `src/**` 里的定义看到
+   的是源码树，所以丢掉该块的头会导出被 mangle 的名字。（这一行以前写的正好相反，且是实测错的——gaps
+   G-40，2026-12-08 复核：10 个公共头全部带该块，`apicontract_gate` 证明 103 条声明在 C 与 C++ 下同名
+   可达。）
 
 ## Comment Language Spec（注释语言规范）
 

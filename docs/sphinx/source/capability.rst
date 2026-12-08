@@ -48,11 +48,11 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - int8 / tensor
    * - ✅
    * - —
-   * - …
-   * - …
+   * - ✅
+   * - ✅
    * - —
    * - …
-   * - …
+   * - —
    * - ADD
    * - Add
    * - **no test named yet**

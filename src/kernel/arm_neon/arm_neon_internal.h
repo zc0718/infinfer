@@ -66,6 +66,16 @@ infr_status infr_arm_neon_add_f32(const void *const *inputs, void *const *output
                                   const infr_quant *quant);
 
 /**
+ * @brief [en] int8 elementwise add against the row's shared zero point, saturating.
+ * @brief [zh] int8 逐元素加法，对着该行共用的零点，两端饱和。
+ * @note [en] `vaddl_s8` widens, so only the final narrowing saturates.
+ * @note [zh] `vaddl_s8` 加宽，所以只有最后的窄化才饱和。
+ * @since 0.1.0
+ */
+infr_status infr_arm_neon_add_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);
+
+/**
  * @brief [en] fp32 elementwise multiply over four lanes: `y[i] = a[i] * b[i]`, bitwise identical.
  * @brief [zh] 四车道 fp32 逐元素乘法：`y[i] = a[i] * b[i]`，逐位相同。
  * @since 0.1.0

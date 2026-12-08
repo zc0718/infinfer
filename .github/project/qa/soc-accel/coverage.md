@@ -21,8 +21,8 @@
 | minimind | fp32 | 6 | 0 | 0/6 | fc=reference(capability infr_backend_fc_dot_f32, guard off), rope=reference, attention=reference, rms_norm=reference, silu=reference, softmax=reference |
 | kvdecode | fp32 | 2 | 0 | 0/2 | attention_cache=reference, rope=reference |
 | k2_i8_conv | int8 | 1 | 1 | 1/1 | conv2d=capability |
-| detector_tflite | int8 | 11 | 1 | 1/11 | conv2d=capability, concat=reference, activation=reference, mul=reference(row: done, guard off), slice=reference, pad=reference, softmax=reference, add=reference(row: fp32/none:done/int8/tensor:todo, not live for int8), max_pool2d=reference, sub=reference(na), resize=reference |
-| minimindnano | fp32 | 6 | 0 | 0/6 | fc=reference(capability infr_backend_fc_dot_f32, guard off), rms_norm=reference, rope=reference, add=reference(row: fp32/none:done/int8/tensor:todo, not live for fp32), mul=reference(row: done, guard off), attention=reference |
+| detector_tflite | int8 | 11 | 1 | 1/11 | conv2d=capability, concat=reference, activation=reference, mul=reference(row: done, guard off), slice=reference, pad=reference, softmax=reference, add=reference(row: fp32/none:done/int8/tensor:na, not live for int8), max_pool2d=reference, sub=reference(na), resize=reference |
+| minimindnano | fp32 | 6 | 0 | 0/6 | fc=reference(capability infr_backend_fc_dot_f32, guard off), rms_norm=reference, rope=reference, add=reference(row: fp32/none:done/int8/tensor:na, not live for fp32), mul=reference(row: done, guard off), attention=reference |
 
 ## 每一格为什么是它（cmsis-nn）
 
@@ -32,7 +32,7 @@
 | dwconv2d (int8) | capability `infr_backend_conv2d_i8` | `conv2d.cpp (grouped, G-390)`，守卫 `INFR_WITH_CMSIS_NN`：live |
 | fc (fp32) | capability `infr_backend_fc_dot_f32` | `graph_exec.cpp`，守卫 `ARM_NN_ENABLE_F32 + INFR_WITH_CMSIS_NN`：**off**（守卫的宏不在 option 的 defines 里） |
 | fc (int8) | capability `infr_backend_fc_i8` | `graph_exec.cpp`，守卫 `INFR_WITH_CMSIS_NN`：live |
-| add | kernel row | 矩阵：fp32/none:done/int8/tensor:todo |
+| add | kernel row | 矩阵：fp32/none:done/int8/tensor:na |
 | div | kernel row | 矩阵：na |
 | leaky_relu | kernel row | 矩阵：na |
 | maximum | kernel row | 矩阵：na |
@@ -66,8 +66,8 @@
 | minimind | fp32 | 6 | 0 | 0/6 | fc=reference(row: fp32/none:na/int16/tensor:na/int8/tensor:na, not live for fp32), rope=reference, attention=reference, rms_norm=reference, silu=reference, softmax=reference |
 | kvdecode | fp32 | 2 | 0 | 0/2 | attention_cache=reference, rope=reference |
 | k2_i8_conv | int8 | 1 | 1 | 1/1 | conv2d=capability |
-| detector_tflite | int8 | 11 | 1 | 1/11 | conv2d=capability, concat=reference, activation=reference, mul=reference(row: done, guard off), slice=reference, pad=reference, softmax=reference, add=reference(row: fp32/none:done/int8/tensor:todo, not live for int8), max_pool2d=reference, sub=reference(na), resize=reference |
-| minimindnano | fp32 | 6 | 0 | 0/6 | fc=reference(row: fp32/none:na/int16/tensor:na/int8/tensor:na, not live for fp32), rms_norm=reference, rope=reference, add=reference(row: fp32/none:done/int8/tensor:todo, not live for fp32), mul=reference(row: done, guard off), attention=reference |
+| detector_tflite | int8 | 11 | 1 | 1/11 | conv2d=capability, concat=reference, activation=reference, mul=reference(row: done, guard off), slice=reference, pad=reference, softmax=reference, add=reference(row: fp32/none:done/int8/tensor:na, not live for int8), max_pool2d=reference, sub=reference(na), resize=reference |
+| minimindnano | fp32 | 6 | 0 | 0/6 | fc=reference(row: fp32/none:na/int16/tensor:na/int8/tensor:na, not live for fp32), rms_norm=reference, rope=reference, add=reference(row: fp32/none:done/int8/tensor:na, not live for fp32), mul=reference(row: done, guard off), attention=reference |
 
 ## 每一格为什么是它（xnnpack）
 
@@ -78,7 +78,7 @@
 | dwconv2d (fp32) | capability `infr_backend_conv2d_f32` | `conv2d.cpp (grouped)`，守卫 `INFR_WITH_XNNPACK`：live |
 | dwconv2d (int8) | capability `infr_backend_conv2d_i8` | `conv2d.cpp (grouped, G-390)`，守卫 `INFR_WITH_XNNPACK`：live |
 | fc (int8) | capability `infr_backend_fc_i8` | `graph_exec.cpp`，守卫 `INFR_WITH_XNNPACK`：live |
-| add | kernel row | 矩阵：fp32/none:done/int8/tensor:todo |
+| add | kernel row | 矩阵：fp32/none:done/int8/tensor:na |
 | div | kernel row | 矩阵：na |
 | leaky_relu | kernel row | 矩阵：na |
 | maximum | kernel row | 矩阵：na |

@@ -55,4 +55,54 @@ infr_status infr_arm_neon_add_f32(const void *const *inputs, void *const *output
     return INFR_OK;
 }
 
+/**
+ * @brief [en] int8 elementwise add against the row's shared zero point, saturating at both ends.
+ * @brief [zh] int8 逐元素加法，对着该行共用的零点，两端饱和。
+ * @note [en] `vaddl_s8` **is** the widening add: it sign-extends both halves into eight int16
+ *            lanes, so `a + b` is formed exactly and only the final `vqmovn_s16` saturates. Two
+ *            saturating steps (`vqaddq_s8` then a saturating subtract) would disagree with the
+ *            reference exactly where `a + b` saturates before the zero point is removed.
+ * @note [zh] `vaddl_s8` **就是**加宽加法：它把两半符号扩展成八个 int16 车道，于是 `a + b`
+ *            精确成立、只有最后的 `vqmovn_s16` 才饱和。分成两步饱和（`vqaddq_s8` 再饱和减）会在
+ *            `a + b` 于去掉零点之前就饱和的地方与参考实现分歧。
+ * @since 0.1.0
+ */
+infr_status infr_arm_neon_add_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant) {
+    const int8_t *a;
+    const int8_t *b;
+    int8_t *y;
+    int16x8_t zero_point;
+    uint32_t i = 0U;
+
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* The zero point is an operand of this arithmetic, so its absence is a refusal rather than a
+     * silent zero -- the contract the reference body states.
+     *
+     * 零点是这条算术的操作数，所以缺了它是拒绝而不是默默取零——参考体写下的契约。 */
+    if (quant == NULL || quant->kind != INFR_QUANT_PER_TENSOR) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    a = (const int8_t *)inputs[0];
+    b = (const int8_t *)inputs[1];
+    y = (int8_t *)outputs[0];
+    zero_point = vdupq_n_s16((int16_t)quant->zero_point);
+
+    for (; i + 8U <= element_count; i += 8U) {
+        vst1_s8(&y[i], vqmovn_s16(vsubq_s16(vaddl_s8(vld1_s8(&a[i]), vld1_s8(&b[i])), zero_point)));
+    }
+    for (; i < element_count; ++i) {
+        int32_t sum = (int32_t)a[i] + (int32_t)b[i] - quant->zero_point;
+        if (sum > 127) {
+            sum = 127;
+        } else if (sum < -128) {
+            sum = -128;
+        }
+        y[i] = (int8_t)sum;
+    }
+    return INFR_OK;
+}
+
 #endif /* __ARM_NEON */

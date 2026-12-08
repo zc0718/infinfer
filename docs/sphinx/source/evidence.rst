@@ -45,9 +45,11 @@ to train in them. A graph with no weight is not a small model, it is not a model
 figure is ``28``, roughly seven times smaller.
 
 **Correction 2.** The second version still said ``can run = 145``. A node is
-dispatched by asking the kernel registry for a body *by name*, and a composed row has no body
-of its own, so 0 of those models cannot be reached by a graph at all. The
-figure is ``145``.
+dispatched by asking the kernel registry for a body *by name*, and a composed row had no body
+of its own, so the two figures answered different questions: ``145`` covered
+against ``145`` a graph can dispatch. They agree today only because the node
+vocabulary work is done, and the number that keeps them apart -- ``0`` models
+that need a routine call rather than a graph -- is the one to watch, not the coincidence.
 
 The operators that block the most models:
 
@@ -60,24 +62,24 @@ The operators that block the most models:
      - why a graph cannot dispatch it
    * - ``custom``
      - 3
-     - not implemented as an operator
+     - a vendor-specific operator: the blob carries it as opaque bytes, so there is no body to dispatch and no row that could name one
    * - ``cast``
      - 2
-     - not implemented as an operator
+     - deferred in the importer with a measured reason (the corpus's four casts convert int8 to float on a channel the blob vocabulary does not have)
    * - ``call_once``
      - 1
-     - not implemented as an operator
+     - state: the operator exists to run its body once and keep the result across calls
    * - ``if``
      - 1
-     - not implemented as an operator
+     - control flow: a node is a pure function of its operands, and a branch is not
 
 Do this project's own models fit a graph?
 -----------------------------------------
 
 Each row is a blob this repository ships a fixture for, decoded with the writer's own node
 reader -- so the operator set is what the artifact contains, not what a chain is described as
-containing. Of **33** blobs, **1** can be built as a graph at all, and
-**1** can be trained. That is the boundary the table above measures on a corpus of
+containing. Of **33** blobs, **23** can be built as a graph at all, and
+**6** can be trained. That is the boundary the table above measures on a corpus of
 someone else's models, stated on our own.
 
 .. list-table::
@@ -90,120 +92,120 @@ someone else's models, stated on our own.
      - usable
      - operators
    * - ``hello_i8``
-     - no
-     - no
-     - no
-     - ``fc``, ``input``
+     - yes
+     - yes
+     - yes
+     - ``fc``
    * - ``i8_concat``
+     - yes
      - no
      - no
-     - no
-     - ``concat``, ``input``
+     - ``concat``
    * - ``i8_math``
+     - yes
+     - yes
      - no
-     - no
-     - no
-     - ``add``, ``input``, ``softmax``, ``sub``
+     - ``add``, ``softmax``, ``sub``
    * - ``i8_struct``
      - no
      - no
      - no
-     - ``concat``, ``input``, ``max_pool2d``, ``resize``, ``slice``, ``transpose``
+     - ``concat``, ``max_pool2d``, ``resize``, ``slice``, ``transpose``
    * - ``i8_wide``
-     - no
-     - no
-     - no
-     - ``fc``, ``input``
+     - yes
+     - yes
+     - yes
+     - ``fc``
    * - ``k1_mlp3``
      - yes
      - yes
      - yes
      - ``fc``
    * - ``k2_conv_micro``
+     - yes
      - no
      - no
-     - no
-     - ``conv2d``, ``fc``, ``input``, ``max_pool2d``, ``mean_hw``
+     - ``conv2d``, ``fc``, ``max_pool2d``, ``mean``
    * - ``k2_i8_conv``
-     - no
-     - no
-     - no
-     - ``conv2d``, ``input``
+     - yes
+     - yes
+     - yes
+     - ``conv2d``
    * - ``k4_slice``
+     - yes
+     - yes
      - no
-     - no
-     - no
-     - ``input``, ``slice``
+     - ``slice``
    * - ``concat``
+     - yes
      - no
      - no
-     - no
-     - ``concat``, ``input``
+     - ``concat``
    * - ``div``
+     - yes
+     - yes
      - no
-     - no
-     - no
-     - ``div``, ``input``
+     - ``div``
    * - ``layer_norm``
      - no
      - no
      - no
-     - ``input``, ``layer_norm``
+     - ``layer_norm``
    * - ``maximum``
+     - yes
+     - yes
      - no
-     - no
-     - no
-     - ``input``, ``maximum``
+     - ``maximum``
    * - ``minimum``
+     - yes
+     - yes
      - no
-     - no
-     - no
-     - ``input``, ``minimum``
+     - ``minimum``
    * - ``pad``
+     - yes
+     - yes
      - no
-     - no
-     - no
-     - ``input``, ``pad``
+     - ``pad``
    * - ``resize``
      - no
      - no
      - no
-     - ``input``, ``resize``
+     - ``resize``
    * - ``softmax``
+     - yes
+     - yes
      - no
-     - no
-     - no
-     - ``input``, ``softmax``
+     - ``softmax``
    * - ``sub``
+     - yes
+     - yes
      - no
-     - no
-     - no
-     - ``input``, ``sub``
+     - ``sub``
    * - ``transpose``
+     - yes
+     - yes
      - no
-     - no
-     - no
-     - ``input``, ``transpose``
+     - ``transpose``
    * - ``k6_lstm``
      - no
      - no
      - no
      - ``lstm``
    * - ``k_i8_conv_fc``
-     - no
-     - no
-     - no
-     - ``conv2d``, ``fc``, ``input``
+     - yes
+     - yes
+     - yes
+     - ``conv2d``, ``fc``
    * - ``kvdecode``
      - no
      - no
      - no
-     - ``attention``, ``attention_cache``, ``concat``, ``input``
+     - ``attention``, ``attention_cache``, ``concat``
    * - ``lstm_fused``
+     - yes
      - no
      - no
-     - no
-     - ``input``, ``lstm_fused``
+     - ``lstm_fused``
    * - ``minimind_blob``
      - no
      - no
@@ -230,30 +232,30 @@ someone else's models, stated on our own.
      - no
      - ``add``, ``attention``, ``dequantize``, ``embedding``, ``fc``, ``mul``, ``rms_norm``, ``rope``, ``transpose``
    * - ``mixed_boundary``
+     - yes
      - no
      - no
-     - no
-     - ``dequantize``, ``input``, ``quantize``
+     - ``dequantize``, ``quantize``
    * - ``onnx_subset``
-     - no
-     - no
-     - no
-     - ``conv2d``, ``div``, ``fc``, ``input``, ``maximum``, ``mean_hw``, ``minimum``, ``mul``, ``sub``
+     - yes
+     - yes
+     - yes
+     - ``conv2d``, ``div``, ``fc``, ``maximum``, ``mean``, ``minimum``, ``mul``, ``sub``
    * - ``svdf``
+     - yes
      - no
      - no
-     - no
-     - ``input``, ``svdf``
+     - ``svdf``
    * - ``transconv``
+     - yes
      - no
      - no
-     - no
-     - ``input``, ``transpose_conv``
+     - ``transpose_conv``
    * - ``transconv_i8``
+     - yes
      - no
      - no
-     - no
-     - ``input``, ``transpose_conv``
+     - ``transpose_conv``
 
 Reuse of a new requirement
 --------------------------
