@@ -625,7 +625,7 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 21 · ``todo`` 3 · ``no-grad`` 27
+**Now**: ``done`` 23 · ``todo`` 1 · ``no-grad`` 27
 (30 kernels + 21 composed operators).
 
 .. list-table::
@@ -778,8 +778,8 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - the reverse needs a *window-gather* reverse (scatter-add over patches) and no node expresses a scatter-add
    * - ``embedding``
    * - composed
-   * - todo
-   * - —
+   * - done
+   * - ``ComposedGrad/EmbeddingIsDifferentiableAsAnAccumulatingScatter``
    * - ``layer_norm``
    * - composed
    * - done
@@ -818,8 +818,8 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - ``ComposedGrad/RmsNormIsDifferentiableAsItsOwnArithmetic``
    * - ``rope``
    * - composed
-   * - todo
-   * - —
+   * - done
+   * - ``ComposedGrad/RopeIsDifferentiableAsTheTransposedRotation``
    * - ``slice``
    * - composed
    * - no-grad

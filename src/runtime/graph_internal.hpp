@@ -103,6 +103,24 @@ struct op_row {
      * 第一个：偏置可以缺席，而为了"一个数与另一个数相等"去要求一个填零的偏置槽，会在 128 KiB 的片子上
      * 为一条校验规则花掉内存。 */
     uint32_t arity_min = 0;
+    /* The input slot that carries **indices** rather than data, or `UINT32_MAX` for none. An
+     * embedding's second operand is a list of token ids: it is int32 while the rest of the node is
+     * f32, so it is the one place where "one dtype per node" cannot hold and still describe the
+     * operator. The exemption is a table cell for the same reason `mixed_dtype` is -- a name
+     * comparison at the check site would be a second, silent definition of which operators carry
+     * an index.
+     *
+     * Note what this cell does **not** say: it does not say the operand must be int32. That is the
+     * operator's own validation, which returns `INVALID_ARGUMENT` (the caller built it wrong)
+     * rather than `UNSUPPORTED` (this version cannot express it).
+     *
+     * 装着**下标**而不是数据的输入槽，没有则为 `UINT32_MAX`。嵌入的第二操作数是一串 token id：它是
+     * int32、节点其余部分是 f32，这是"一节点一 dtype"唯一撑不住的地方。这个豁免是表单元，理由与
+     * `mixed_dtype` 相同——在检查点上比较名字会是"哪些算子带下标"的第二份、静默的定义。
+     *
+     * 注意这一格**没有**说的事：它没说那个操作数必须是 int32。那是算子自己的校验，它返回
+     * `INVALID_ARGUMENT`（调用方搭错了）而不是 `UNSUPPORTED`（这个版本表达不了）。 */
+    uint32_t index_operand = UINT32_MAX;
 };
 
 inline constexpr op_row kOps[] = {
@@ -208,6 +226,31 @@ inline constexpr op_row kOps[] = {
      * `transpose_conv` 的操作数与 `conv2d` 同形——输入、滤波器、可选偏置——但它有自己的例程，因为
      * 转置卷积不是一个换了数字的卷积。 */
     {"transpose_conv", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/2U},
+    /* `embedding` is the only node whose second operand is an **index** rather t
+han a tensor: `inputs[0]`
+     * is the `[vocab, dim]` table and `inputs[1]` an int32 slot of token ids. T
+hat slot is why the row
+     * exists at all -- the gather was always expressible, the vocabulary just ha
+d no word for "a slot
+     * whose elements are not floats until now".
+     *
+     * `embedding` 是唯一一个第二操作数是**下标**而不是张量的节点：`inputs[0]` 是
+`[vocab, dim]` 表，
+     * `inputs[1]` 是一个装着 token id 的 int32 槽。这一行之所以存在就是因为那个槽
+——汇聚本来就表达得
+     * 出来，只是词汇里一直没有"一个元素不是浮点的槽"这个词。 */
+    {"embedding", nullptr, false, 2U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U,
+     /*index_operand=*/1U},
+    /* `rope` takes three tensors -- input, `cos`, `sin` -- and reads the table r
+ows its parameters name.
+     * The rotation itself happens inside the routine, so the graph needs no per
+mute node to describe it;
+     * the "permutation" was never a permutation of slots.
+     *
+     * `rope` 吃三个张量——输入、`cos`、`sin`——并读取参数点名的那些表行。旋转本身
+发生在例程内部，
+     * 所以图不需要 permute 节点来描述它；那个"重排"从来不是槽的重排。 */
+    {"rope", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true},
     {"add", nullptr, false, 2U},
     {"shift", nullptr, false, 2U},
     {"scale", nullptr, false, 2U},

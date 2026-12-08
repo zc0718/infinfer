@@ -30,6 +30,30 @@
  * 的全部代价本就是一次 `memcpy`；它还会把越界下标变成一行静悄悄的零，而不是一次拒绝。所以收集在
  * 词汇表里自成一词，而且它是唯一以**下标**而不是张量作输入的算子。 */
 
+infr_status infr_embedding_output_shape(const infr_shape* table, const infr_embedding_params* params,
+                                        infr_shape* out_shape) {
+    uint32_t dims[2] = {0U, 0U};
+
+    if (table == nullptr || params == nullptr || out_shape == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (table->rank != 2U || params->tokens == 0U) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* Neither extent is checked for being zero, and the reason is not optimism: `infr_shape_init`
+     * refuses a zero extent, so a shape that exists always has positive ones. A check for a state
+     * the library cannot produce would be a line no test can reach, and an unreachable refusal is
+     * not a refusal. The vocabulary size does not enter the answer at all -- a lookup writes one row
+     * per token whatever the table's height.
+     *
+     * 两个尺寸都不检查是否为零，理由不是乐观：`infr_shape_init` 拒绝零尺寸，所以存在的形状一定
+     * 都是正的。为一个本库产生不出来的状态加检查，会是一行没有任何测试能到达的代码，而到不了的
+     * 拒绝不是拒绝。词表大小根本不进答案——无论表有多高，一次查表都是每个 token 一行。 */
+    dims[0] = params->tokens;
+    dims[1] = table->dims[1];
+    return infr_shape_init(out_shape, 2U, dims);
+}
+
 infr_status infr_embedding_f32(const infr_tensor* table, const int32_t* indices, const infr_embedding_params* params,
                                infr_tensor* output) {
     if (table == nullptr || indices == nullptr || params == nullptr || output == nullptr || table->data == nullptr ||

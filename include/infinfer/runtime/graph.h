@@ -1712,6 +1712,29 @@ typedef struct infr_embedding_params {
 infr_status infr_embedding_f32(const infr_tensor *table, const int32_t *indices, const infr_embedding_params *params,
                                infr_tensor *output);
 
+/**
+ * @ingroup group_runtime
+ * @brief [en] Shape `[tokens, dim]` an embedding lookup writes.
+ * @brief [zh] 一次嵌入查表写出的 `[tokens, dim]`。
+ * @param table [en] `[vocab, dim]` table shape; must not be NULL.
+ * @param table [zh] `[vocab, dim]` 表形状；不得为 NULL。
+ * @param params [en] How many rows to gather.
+ * @param params [zh] 取多少行。
+ * @param out_shape [en] Receives a rank-2 shape.
+ * @param out_shape [zh] 接收一个 2 维形状。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for a null argument, a table that is not rank 2, or a
+ *         zero token or dimension count.
+ * @return INFR_OK；空参数、不是 2 维的表、或为零的 token/维度数时返回 INFR_ERR_INVALID_ARGUMENT。
+ * @note [en] The argument is a shape rather than a tensor, as in `infr_slice_output_shape`: the rule
+ *            reads nothing else, so requiring a buffer would make every caller build a view onto
+ *            nothing to answer a question about geometry.
+ * @note [zh] 参数是形状而不是张量，与 `infr_slice_output_shape` 相同：这条规则别的不读，要求一个缓冲
+ *            只会让每个调用方为了回答几何问题而造一个指向虚无的视图。
+ * @since 0.1.0
+ */
+infr_status infr_embedding_output_shape(const infr_shape *table, const infr_embedding_params *params,
+                                        infr_shape *out_shape);
+
 
 /**
  * @ingroup group_runtime

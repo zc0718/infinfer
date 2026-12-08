@@ -10,14 +10,17 @@
 // and compares the graph's gradient against a difference -- so the claim is that the derivative
 // *is* reachable, not that it is implied.
 //
-// The other two are blocked by the **node vocabulary**, not by a formula, and that distinction is
-// the point of saying so here: `embedding` gathers rows of a table and `rope` swaps element pairs,
-// and neither is expressible as nodes over flat slots -- there is no gather or permute node. A
-// composition that cannot be built cannot be differentiated however good the derivative is.
+// The other two used to be listed here as blocked by the **node vocabulary** -- "there is no gather
+// or permute node" -- and that turned out to be wrong in a way worth keeping: neither operator ever
+// needed a permutation over flat slots. `embedding` reads the table's rows by **index** (an int32
+// operand, which a slot has always been able to carry) and `rope` rotates element pairs inside its
+// own routine from `cos`/`sin` tensor operands. Both are nodes now and both are differentiable, so
+// their cases live in `grad_embedding_rope.cpp`.
 //
-// 其余两行被挡在**节点词汇**上，不是被挡在公式上，而这个区分正是要写下来的：`embedding` 汇聚表的
-// 若干行，`rope` 交换成对的元素，两者都无法用平坦槽上的节点表达——没有 gather、也没有 permute 节点。
-// 搭不起来的组合，导数写得再好也无从求。
+// 其余两行原先在这里被记成被**节点词汇**挡住——"没有 gather、也没有 permute 节点"——而那个说法
+// 错了，错得值得留下来：两者从来都不需要平坦槽上的重排。`embedding` 按**下标**读表的行（一个槽
+// 一直承载得下的 int32 操作数），`rope` 在自己的例程内部按 `cos`/`sin` 两张张量操作数旋转成对的
+// 元素。两者现在都是节点、也都能求导，所以它们的用例在 `grad_embedding_rope.cpp` 里。
 //
 // Each case also checks a closed form or an invariant a difference cannot see: the mean's partials
 // are all 1/n, and both normalisations must have gradients that sum to zero. A reverse that dropped

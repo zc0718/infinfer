@@ -81,3 +81,60 @@ TEST(Embedding, GathersTheNamedRowsUnchanged) {
     ASSERT_EQ(INFR_OK, infr_tensor_init(&quantised_table, quantised.data(), INFR_DTYPE_I8, &table_shape));
     EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_embedding_f32(&quantised_table, indices.data(), &params, &out_tensor));
 }
+
+/* The shape rule on its own: `[tokens, dim]`, with the table's width and nothing else deciding the
+ * second axis. It is a separate function from the gather precisely so a caller can ask this question
+ * without building tensors, and the refusals below are the answers it has to give: a rank that is not
+ * a table, a zero token count and an empty dimension are all cases where the "answer" would be a
+ * shape no gather could fill.
+ *
+ * 形状规则本身：`[tokens, dim]`，第二轴只由表的宽度决定。它是独立于汇聚合的一个函数，正是为了让
+ * 调用方不造张量就能问这个问题；下面那些拒绝是它必须给出的回答：不是表的秩、为零的 token 数、
+ * 空的维度，这三种情况下"答案"都会是一个没有任何汇聚能填满的形状。
+ */
+TEST(Embedding, TheOutputShapeIsTokensByTheTablesWidth) {
+    constexpr std::uint32_t kVocabulary = 5;
+    constexpr std::uint32_t kDim = 3;
+    const std::uint32_t table_dims[2] = {kVocabulary, kDim};
+    infr_shape table_shape{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&table_shape, 2U, table_dims));
+
+    infr_embedding_params params{};
+    params.tokens = 4;
+    infr_shape out_shape{};
+    ASSERT_EQ(INFR_OK, infr_embedding_output_shape(&table_shape, &params, &out_shape));
+    EXPECT_EQ(2U, out_shape.rank);
+    EXPECT_EQ(4U, out_shape.dims[0]);
+    EXPECT_EQ(kDim, out_shape.dims[1]);
+    EXPECT_EQ(12U, out_shape.elem_count);
+
+    /* A one-dimensional "table" is not a table: there is no width to gather.
+     *
+     * 一维的"表"不是表：没有宽度可汇聚。 */
+    const std::uint32_t flat_dims[1] = {kVocabulary};
+    infr_shape flat_shape{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&flat_shape, 1U, flat_dims));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_embedding_output_shape(&flat_shape, &params, &out_shape));
+
+    /* No tokens produces an output that cannot exist, and it is refused here because the count lives
+     * in the **parameters** -- the one zero this function can actually be handed.
+     *
+     * 零个 token 会产出一个不可能存在的输出，它在这里被拒，是因为这个计数活在**参数**里——那是
+     * 这个函数真正可能收到的那一个零。 */
+    infr_embedding_params no_tokens = params;
+    no_tokens.tokens = 0U;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_embedding_output_shape(&table_shape, &no_tokens, &out_shape));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_embedding_output_shape(nullptr, &params, &out_shape));
+
+    /* A zero **width** cannot be expressed as a table shape at all, which is why the helper does not
+     * test for one: `infr_shape_init` refuses the extent first, so a shape that exists always has
+     * positive extents. Asserting that refusal here is what turns "we do not check" into a fact
+     * rather than an omission.
+     *
+     * 零**宽度**根本无法表达成表形状，这就是助手不检查它的原因：`infr_shape_init` 先一步拒绝了这个
+     * 尺寸，所以存在的形状一定都是正的。在这里断言那次拒绝，才能把"我们不检查"变成一条事实而不是
+     * 一处疏漏。 */
+    const std::uint32_t empty_dims[2] = {kVocabulary, 0U};
+    infr_shape empty_shape{};
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_shape_init(&empty_shape, 2U, empty_dims));
+}

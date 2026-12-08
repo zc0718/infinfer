@@ -263,6 +263,15 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
         } else {
             const infr_dtype node_dtype = slot_dtype(slots[out]);
             for (uint32_t i = 0U; i < node.input_count; ++i) {
+                if (row->index_operand == i) {
+                    /* Exempt, not unchecked: which type this operand must be is the operator's own
+                     * question, answered where the operator's other geometry is checked. Exempting it
+                     * here is what lets the rule above stay unconditional for every other operand.
+                     *
+                     * 豁免，而不是不查：这个操作数必须是什么类型是**算子自己**的问题，答在它别的几何
+                     * 被检查的地方。在这里豁免它，正是上面那条规则能对其余每个操作数保持无条件的原因。 */
+                    continue;
+                }
                 if (slot_dtype(slots[node.inputs[i]]) != node_dtype) {
                     return INFR_ERR_UNSUPPORTED;
                 }
@@ -488,6 +497,62 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
             }
             for (uint32_t a = 0U; a < expected.rank; ++a) {
                 if (y_shape.dims[a] != expected.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
+        } else if (same_name(node.op, "embedding")) {
+            /* The only validation here that looks at an **input's dtype**: `inputs[1]` holds token
+             * ids, and reading a float slot as int32 would produce indices nobody wrote. The slot's
+             * declared dtype is the only place that promise is recorded, so it is checked against
+             * `INFR_DTYPE_I32` rather than trusted from the element count.
+             *
+             * 这里是唯一一处要**看输入 dtype** 的校验：`inputs[1]` 装的是 token 下标，而把一个浮点槽
+             * 当 int32 读会得到没人写过的下标。槽自己声明的 dtype 是那个承诺唯一被记录的地方，所以
+             * 它被拿来与 `INFR_DTYPE_I32` 比对，而不是靠元素数去猜。 */
+            if (node.params == nullptr || node.input_count != 2U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const auto* gather = static_cast<const infr_embedding_params*>(node.params);
+            const infr_graph_slot& table_slot = slots[node.inputs[0]];
+            const infr_graph_slot& index_slot = slots[node.inputs[1]];
+            if (slot_dtype(index_slot) != INFR_DTYPE_I32 || index_slot.elem_count != gather->tokens) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            infr_shape expected{};
+            const infr_shape table_shape = slot_shape(table_slot);
+            if (infr_embedding_output_shape(&table_shape, gather, &expected) != INFR_OK) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < expected.rank; ++a) {
+                if (y_shape.dims[a] != expected.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
+        } else if (same_name(node.op, "rope")) {
+            /* `rope` preserves the shape, so -- as with `softmax` -- there is nothing to compute,
+             * only something to compare. The tables' own geometry (are there rows for
+             * `start + positions`, is `dim` even) is left to the routine: it is the same check it
+             * would run in the first microsecond of the forward, and duplicating it here would put
+             * a second copy of "how many rows does a table need" next to the first.
+             *
+             * `rope` 保持形状，所以——与 `softmax` 一样——没有东西要算，只有东西要比。表自身的几何
+             * （`start + positions` 行够不够、`dim` 是不是偶数）留给例程：那是它在前向的第一微秒就
+             * 会跑的同一个检查，在这里重复等于把"表需要多少行"抄成第二份。
+             */
+            if (node.params == nullptr || node.input_count != 3U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (x_shape.rank == 0U || y_shape.rank != x_shape.rank || y_shape.elem_count != x_shape.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < x_shape.rank; ++a) {
+                if (y_shape.dims[a] != x_shape.dims[a]) {
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
             }
@@ -720,6 +785,42 @@ infr_status infr_graph_forward(infr_graph* graph) {
                                 &output_view, scratch);
             if (convolved != INFR_OK) {
                 return convolved;
+            }
+            continue;
+        }
+        if (same_name(node.op, "embedding")) {
+            infr_tensor table_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
+            /* The indices are read raw, not through `slot_view`: the routine takes `const int32_t*`
+             * because an index is not a tensor -- it has no shape of its own, and giving it one would
+             * invent a rank the operator never reads.
+             *
+             * 下标是**裸读**的，不走 `slot_view`：例程要的是 `const int32_t*`，因为下标不是张量——它
+             * 没有自己的形状，给它一个就等于发明一个算子从不读取的秩。 */
+            const auto* tokens = static_cast<const int32_t*>(graph->data[node.inputs[1]]);
+            infr_tensor output_view = slot_view(out_slot, graph->data[out]);
+            const infr_status gathered = infr_embedding_f32(
+                &table_view, tokens, static_cast<const infr_embedding_params*>(node.params), &output_view);
+            if (gathered != INFR_OK) {
+                return gathered;
+            }
+            continue;
+        }
+        if (same_name(node.op, "rope")) {
+            infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
+            infr_tensor cos_view = slot_view(graph->slots[node.inputs[1]], graph->data[node.inputs[1]]);
+            infr_tensor sin_view = slot_view(graph->slots[node.inputs[2]], graph->data[node.inputs[2]]);
+            infr_tensor output_view = slot_view(out_slot, graph->data[out]);
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch = graph->workspace;
+            if (scratch == nullptr) {
+                (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
+                scratch = &empty_workspace;
+            }
+            const infr_status rotated =
+                infr_rope_f32(&input_view, &cos_view, &sin_view, static_cast<const infr_rope_params*>(node.params),
+                              &output_view, scratch);
+            if (rotated != INFR_OK) {
+                return rotated;
             }
             continue;
         }

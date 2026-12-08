@@ -1,4 +1,5 @@
 // Conan::ImportStart
+#include <infinfer/runtime/graph.h>
 #include <infinfer/runtime/graph_exec.h>
 // Conan::ImportEnd
 
@@ -154,19 +155,135 @@ infr_status infr_graph_backward(infr_graph* graph) {
             return INFR_ERR_UNSUPPORTED;
         }
         if (row->composed) {
-            /* A composed operator's reverse is a **scatter** -- for `slice`, write `dy` back into
-             * the window it was cut from and zero everywhere else -- and no node expresses a scatter
-             * yet. Refusing here, with a reason, beats falling through to a null body lookup: that
-             * would report a missing kernel registration for an operator that never had one.
+            /* Two composed rows are reversed **here**, where the rest refuse: `embedding` and
+             * `rope`. Their reverses are arithmetic over data this pass can already reach -- the
+             * token ids and the angle tables are node inputs -- so they need no body and no new
+             * node concept, the same arrangement `fc`, `div` and `sum` use.
              *
-             * 组合算子的反向是一次 **scatter**——对 `slice`，把 `dy` 写回它切出的那个窗口、其余置零
-             * ——而今天没有节点能表达 scatter。在这里带理由地拒绝，好过落到空体查询上：那会把一个
-             * 从来没有内核的算子报成"漏了注册"。 */
-            return INFR_ERR_UNSUPPORTED;
+             * What refuses is the rest, and the reason is worth keeping exact: their reverses are
+             * **scatters over geometry the node does not carry** (write `dy` back into the window a
+             * `slice` cut, spread it over the patches a `conv2d` summed). Refusing here, with a
+             * reason, beats falling through to a null body lookup: that would report a missing
+             * kernel registration for an operator that never had one.
+             *
+             * 有两行组合算子的反向**在这里**做，其余仍然拒绝：`embedding` 与 `rope`。它们的反向是对
+             * 这一趟本来就拿得到的数据做算术——token 下标与角度表都是节点的输入——所以既不需要内核体，
+             * 也不需要新的节点概念，与 `fc`、`div`、`sum` 同一种安排。
+             *
+             * 仍被拒绝的是其余那些，理由要说准：它们的反向是**对节点并不携带的几何做 scatter**
+             * （把 `dy` 写回 `slice` 切出的窗口、摊回 `conv2d` 求和过的那些 patch）。在这里带理由地
+             * 拒绝，好过落到空体查询上：那会把一个从来没有内核的算子报成"漏了注册"。 */
+            if (!same_name(node.op, "embedding") && !same_name(node.op, "rope")) {
+                return INFR_ERR_UNSUPPORTED;
+            }
         }
         const uint32_t out = node.outputs[0];
         const infr_graph_slot& ys = graph->slots[out];
         const float* dy = as_cfloats(graph->grad[out]);
+        if (same_name(node.op, "embedding")) {
+            /* The reverse of a gather is a **scatter that accumulates**: every token adds its row of
+             * `dy` into the row of the table it read, and a token listed twice adds it twice. That
+             * accumulation is the whole point -- overwriting instead would make a repeated token
+             * learn only from its last occurrence.
+             *
+             * The index slot gets nothing. It is int32, its "gradient" has no meaning, and the zeroing
+             * pass leaves it at zero, which is the honest value rather than a number derived from a
+             * `dy` it never influenced.
+             *
+             * 汇聚的反向是一次**累加的 scatter**：每个 token 把它那一行 `dy` 加进它读过的表行，列了
+             * 两次的 token 就加两次。这个累加就是全部要点——改成覆盖会让重复出现的 token 只从最后
+             * 一次出现学。
+             *
+             * 下标槽什么也拿不到。它是 int32，"它的梯度"没有意义，而清零那一趟把它留在零——那是
+             * 诚实值，而不是从一份它从未影响过的 `dy` 推出来的数。 */
+            if (node.params == nullptr || node.input_count != 2U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const auto* gather = static_cast<const infr_embedding_params*>(node.params);
+            float* dtable = writable(graph, node.inputs[0]);
+            if (dtable != nullptr) {
+                if (gather->tokens == 0U || (ys.elem_count % gather->tokens) != 0U) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+                const uint32_t dim = ys.elem_count / gather->tokens;
+                if (dim == 0U) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+                const auto* tokens = static_cast<const int32_t*>(graph->data[node.inputs[1]]);
+                const std::size_t rows = graph->slots[node.inputs[0]].elem_count / dim;
+                for (uint32_t token = 0U; token < gather->tokens; ++token) {
+                    const int32_t index = tokens[token];
+                    /* The init-time check already refused a slot of the wrong type, and the routine
+                     * refused an out-of-range index -- but a reverse must not depend on the forward
+                     * having run with the same indices, so the bound is re-checked instead of
+                     * assumed.
+                     *
+                     * 初始化时的校验已经拒掉了类型不对的槽，例程也拒过越界下标——但反向不能依赖
+                     * "前向用的是同一批下标"，所以这里重查上界，而不是假定它成立。 */
+                    if (index < 0 || static_cast<std::size_t>(index) >= rows) {
+                        return INFR_ERR_INVALID_ARGUMENT;
+                    }
+                    float* target = dtable + (static_cast<std::size_t>(index) * dim);
+                    const float* source = dy + (static_cast<std::size_t>(token) * dim);
+                    for (uint32_t k = 0U; k < dim; ++k) {
+                        target[k] += source[k];
+                    }
+                }
+            }
+            continue;
+        }
+        if (same_name(node.op, "rope")) {
+            /* The forward is a rotation of each element pair by the angle of that position, so the
+             * reverse is that rotation's **transpose** -- and the transpose is not "the same
+             * rotation with `-sin`": the two halves read different columns of the tables, which is
+             * the detail a guessed inverse gets wrong.
+             *
+             *   y_lo[i] = x_lo[i]*cos[i]      - x_hi[i]*sin[i]
+             *   y_hi[i] = x_lo[i]*sin[half+i] + x_hi[i]*cos[half+i]
+             *
+             * so
+             *
+             *   dx_lo[i] += cos[i]      * dy_lo[i] + sin[half+i] * dy_hi[i]
+             *   dx_hi[i] += -sin[i]     * dy_lo[i] + cos[half+i] * dy_hi[i]
+             *
+             * The tables themselves get no gradient: they are constants by contract, and the row of
+             * the matrix that names this operator says so.
+             *
+             * 前向是每一对元素按该位置的角旋转，所以反向是那次旋转的**转置**——而转置并不是"把同一个
+             * 旋转换成 `-sin`"：两个半区读的是表里不同的列，这正是猜出来的逆会搞错的细节。
+             *
+             * 表本身没有梯度：按契约它们是常量，矩阵里给这个算子的那一行写明了这一点。 */
+            if (node.params == nullptr || node.input_count != 3U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const auto* spin = static_cast<const infr_rope_params*>(node.params);
+            float* dinput = writable(graph, node.inputs[0]);
+            if (dinput != nullptr) {
+                const infr_shape x_shape = graph->slots[node.inputs[0]].shape;
+                const uint32_t dim = x_shape.rank == 3U ? x_shape.dims[2] : 0U;
+                const uint32_t heads = x_shape.rank == 3U ? x_shape.dims[1] : 0U;
+                if (dim == 0U || (dim % 2U) != 0U || heads == 0U || spin->positions != x_shape.dims[0]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+                const uint32_t half = dim / 2U;
+                const auto* cosine = static_cast<const float*>(graph->data[node.inputs[1]]);
+                const auto* sine = static_cast<const float*>(graph->data[node.inputs[2]]);
+                for (uint32_t position = 0U; position < spin->positions; ++position) {
+                    const float* cos_row = cosine + (static_cast<std::size_t>(spin->start + position) * dim);
+                    const float* sin_row = sine + (static_cast<std::size_t>(spin->start + position) * dim);
+                    for (uint32_t head = 0U; head < heads; ++head) {
+                        const std::size_t base = ((static_cast<std::size_t>(position) * heads) + head) * dim;
+                        for (uint32_t i = 0U; i < half; ++i) {
+                            const float lower = dy[base + i];
+                            const float upper = dy[base + half + i];
+                            dinput[base + i] += (cos_row[i] * lower) + (sin_row[half + i] * upper);
+                            dinput[base + half + i] += (cos_row[half + i] * upper) - (sin_row[i] * lower);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         /* `sum` and `fc` need the shapes the kernel contract does not carry, so
      * this file computes them. Every other op either has a registered reverse
      * body or (add/shift) a partial of 1.
