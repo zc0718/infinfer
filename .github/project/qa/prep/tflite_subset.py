@@ -202,11 +202,29 @@ DEFERRED = {
               "blob format has names for *our* operators and no way to carry an implementation, so "
               "this is a boundary rather than a work item -- a model with one can be served only by "
               "the library that registered it",
-    "CAST": "a cast that keeps the element count only changes a tensor's spelling, which is what "
-            "`PASSTHROUGH` already covers for `RESHAPE`, and a cast that changes the dtype is what "
-            "`quantize`/`dequantize` are for at the graph level. Neither is this operator, and the "
-            "two corpus models that use it need looking at to see whether their cast is a no-op "
-            "before either rule is applied -- so it is a work item with a specific next step",
+    # Measured 2026-12-08 rather than guessed, which is what the first version of this note asked
+    # for: the two corpus models cast `UINT32 -> INT32` twice, then `INT16 -> FLOAT32` (float model)
+    # or `INT16 -> INT32` (int8 model), and the int8 model's output is `INT32 -> INT8`. **None of
+    # them keeps the dtype**, so the pass-through rule that covers `RESHAPE` does not apply; and
+    # none is the `f32 <-> i8` pair `quantize`/`dequantize` were built for -- these convert 16- and
+    # 32-bit integers, which is a change of the numbers, not of their spelling, so a bit copy would
+    # be wrong. The models are also blocked by `CUSTOM`, so this is not the binding constraint on
+    # either of them: recording why the two obvious rules do not apply is worth more than an
+    # operator nothing here would then be able to run.
+    #
+    # 2026-12-08 量出来的，而不是猜的——这正是本条最初那版要求的那一步：两个语料模型各有两次
+    # `UINT32 -> INT32`，随后是 `INT16 -> FLOAT32`（浮点模型）或 `INT16 -> INT32`（int8 模型），
+    # 而 int8 模型的输出是 `INT32 -> INT8`。**没有一个保持 dtype**，所以覆盖 `RESHAPE` 的直穿
+    # 规则不适用；也没有一个是 `quantize`/`dequantize` 为的 `f32 <-> i8` 那一对——这些转换的是
+    # 16 位与 32 位整数，变的是数字本身而不是它的拼写，按字节拷贝会错。这两个模型同时还被
+    # `CUSTOM` 挡住，所以本算子不是其中任何一个的约束项：写清两条显然的规则为什么不适用，比
+    # 添一个"添完之后这里仍然跑不起来"的算子更有价值。
+    "CAST": "measured: the corpus's four casts are UINT32->INT32 (twice), INT16->FLOAT32 and "
+            "INT16->INT32, plus INT32->INT8 at the int8 model's output -- none keeps the dtype, so "
+            "the pass-through rule does not apply, and none is the f32<->i8 pair "
+            "`quantize`/`dequantize` serve, so those do not either. Both models are blocked by "
+            "`CUSTOM` as well, which is why this stays a boundary with a measurement instead of a "
+            "work item",
 }
 
 
