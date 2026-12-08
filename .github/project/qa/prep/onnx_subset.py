@@ -77,7 +77,7 @@ PASSTHROUGH = {"Flatten", "Reshape", "Identity"}
 # 另一个的参数在 ONNX 里是属性（`Softmax` → `p[0]`）。它们同样是被翻译的，所以必须进 census 读作
 # "导入器服务这个算子"的集合——漏掉它们会让 R13a 把一个已服务的算子报成未服务，是反方向的同一类错。
 SPECIAL = {"LeakyRelu", "Softmax", "Pad", "Transpose", "Concat", "LayerNormalization", "Resize",
-           "Slice"}
+           "Slice", "ConvTranspose"}
 # ONNX op_type -> the blob activation name (a `blobfmt.ACT` key).
 ACTIVATIONS = {
     "Relu": "relu",
@@ -115,12 +115,6 @@ DEFERRED = {
     "MatMul": "`fc` serves it at the library level, but the importer only translates `Gemm`, "
               "which carries the bias and transB handling; a bare MatMul would need those "
               "rules restated here, and MobileNetV3 has none",
-    "ConvTranspose": "the library serves it (`infr_conv_transpose_f32`, fp32 and int8) and the "
-                      "TFLite importer emits it, but ONNX's spelling puts the output shape in a "
-                      "`shape` attribute that may be absent (then derived from `output_padding` "
-                      "and the input), and it accepts `auto_pad` policies this importer has no "
-                      "rule for; a fixture pair proved the TFLite side first, so this is the "
-                      "remaining half of a capability that already exists",
     "QuantizeLinear": "quantisation is the PTQ step's output (PLAN P5.3), which emits the blob "
                        "directly; a model that still carries Q/DQ pairs is not translated yet",
     "DequantizeLinear": "the other half of the same pair; see QuantizeLinear",
@@ -1177,6 +1171,90 @@ def translate(model):
             nodes.append({"op": "conv2d", "in": src, "out": node.output[0],
                           "w": node.input[1], "b": bias_name,
                           "p": (kh, stride, pad, groups)})
+            continue
+
+        if kind == "ConvTranspose":
+            weight = weights.get(node.input[1])
+            if weight is None:
+                raise Unsupported(f"{label}: a non-static filter is not supported")
+            bias_name = node.input[2] if len(node.input) > 2 and node.input[2] else None
+            bias = weights.get(bias_name) if bias_name else None
+            attrs = _attrs(node)
+            groups = int(attrs["group"].i) if "group" in attrs else 1
+            dilations = _ints(attrs.get("dilations"), [1, 1])
+            strides = _ints(attrs.get("strides"), [1, 1])
+            pads = _ints(attrs.get("pads"), [0, 0, 0, 0])
+            output_padding = _ints(attrs.get("output_padding"), [0, 0])
+            declared = _ints(attrs.get("kernel_shape"), [])
+            # Four refusals, each with the reason the runtime is what it is. They are refusals
+            # rather than silent approximations because every one of them would produce a tensor of
+            # the right shape holding the wrong numbers -- the failure mode this importer's whole
+            # `HardSigmoid`/`Resize` history is about.
+            #
+            # 四条拒绝，各自带上"运行期为什么是那样"的理由。它们是拒绝而不是悄悄近似，因为其中任何
+            # 一条都会产出形状正确、数字错误的张量——正是本导入器 `HardSigmoid`/`Resize` 那段历史的
+            # 全部教训。
+            if groups != 1:
+                raise Unsupported(f"{label}: group={groups}; the runtime's transpose convolution is "
+                                  "one filter over the whole input")
+            if dilations != [1, 1]:
+                raise Unsupported(f"{label}: dilations={dilations}; the runtime's tap pattern is the "
+                                  "filter's own size")
+            if "auto_pad" in attrs and attrs["auto_pad"].s.decode() != "NOTSET":
+                raise Unsupported(f"{label}: auto_pad={attrs['auto_pad'].s.decode()}; only explicit "
+                                  "`pads` are translated, because the runtime derives nothing")
+            if output_padding != [0, 0]:
+                raise Unsupported(f"{label}: output_padding={output_padding}; the runtime's geometry "
+                                  "is `(in - 1) * stride + kernel - pad_top - pad_bottom` and has no "
+                                  "cell for extents the filter itself does not produce")
+            kh, kw = int(weight.shape[2]), int(weight.shape[3])
+            if declared and declared != [kh, kw]:
+                raise Unsupported(f"{label}: kernel_shape={declared} disagrees with the filter "
+                                  f"{list(weight.shape)}")
+            src_shape = shape_of[src]
+            if int(weight.shape[0]) != src_shape[3]:
+                raise Unsupported(f"{label}: a filter of {list(weight.shape)} does not consume the "
+                                  f"{src_shape[3]}-channel input")
+            out_c = int(weight.shape[1])
+            oh = (src_shape[1] - 1) * strides[0] + kh - pads[0] - pads[2]
+            ow = (src_shape[2] - 1) * strides[1] + kw - pads[1] - pads[3]
+            if oh <= 0 or ow <= 0:
+                raise Unsupported(f"{label}: pads {pads} remove more than the filter produces "
+                                  f"({oh}x{ow})")
+            shape_of[node.output[0]] = [src_shape[0], oh, ow, out_c]
+            declare(node.output[0], shape_of[node.output[0]], b"")
+            # ONNX stores a transpose convolution's filter as **IOHW** (input channels first) while
+            # the runtime, like the TFLite importer, reads **OHWI**. The permutation is (1,2,3,0)
+            # and it is deliberately not the forward convolution's (0,2,3,1): sharing one helper
+            # between the two would mean one of them is transposed the other's way, and the result
+            # would be a plausible image rather than an error.
+            #
+            # ONNX 把转置卷积的滤波器存成 **IOHW**（输入通道在前），而运行期与 TFLite 导入器一样读
+            # **OHWI**。置换是 (1,2,3,0)，而且刻意**不**复用前向卷积的 (0,2,3,1)：两者共用一个辅助
+            # 函数，就等于其中一个按另一个的方式转了置，结果会是一张看起来合理的图而不是一个错误。
+            ohwi = np.ascontiguousarray(weight.transpose(1, 2, 3, 0), dtype="<f4")
+            weight_dims = [out_c, kh, kw, int(weight.shape[0])]
+            if node.input[1] in slot_of:
+                shared_dims = list(slots[slot_of[node.input[1]]][1])
+                if shared_dims != weight_dims:
+                    raise Unsupported(f"{label}: the filter {node.input[1]!r} is shared with a slot "
+                                      f"of shape {shared_dims}, {weight_dims} expected")
+            else:
+                declare(node.input[1], weight_dims, ohwi.tobytes())
+            if bias is not None and bias_name not in slot_of:
+                declare(bias_name, list(bias.shape), np.ascontiguousarray(bias, dtype="<f4").tobytes())
+            # The four parameter words pack the geometry in pairs, which is the layout the C reader
+            # decodes (`p[0]` kernel, `p[1]` stride, `p[2]` top/bottom, `p[3]` left/right). Written
+            # from the reader's side rather than from memory, because top and bottom swapped is a
+            # one-pixel shift that no shape check can see.
+            #
+            # 四个参数字把几何按对打包，这正是 C 读取器解码的布局（`p[0]` 核、`p[1]` 步长、`p[2]`
+            # 上下、`p[3]` 左右）。按读取器那一侧写，而不是凭记忆写：上下交换是一次一像素的平移，
+            # 任何形状检查都看不见。
+            nodes.append({"op": "transpose_conv", "in": src, "out": node.output[0],
+                          "w": node.input[1], "b": bias_name,
+                          "p": ((kh << 16) | kw, (strides[0] << 16) | strides[1],
+                                (pads[0] << 16) | pads[2], (pads[1] << 16) | pads[3])})
             continue
 
         if kind == "MaxPool":

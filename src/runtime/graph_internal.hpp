@@ -244,6 +244,26 @@ struct op_row {
      * dtype 规则有一处豁免"，而豁免的槽必须是什么类型由算子自己的校验说。
      */
     bool index_output = false;
+    /* The input slot that carries an **int32 accumulator** rather than a quantised sample: the bias
+     * of an int8 convolution. It is the third shape of the same exception -- `index_operand` says
+     * "this operand selects a row", `index_output` says "this output is data *about* the tensor",
+     * and this one says "this operand is added to an accumulator, so it has no scale".
+     *
+     * It is a separate cell rather than a reuse of `index_operand` because the two answer different
+     * questions and merging them would let a bias pass as an index (or an index as a bias) with
+     * nothing to catch it. Without the cell an int8 convolution cannot be a graph node at all: the
+     * "one dtype per node" rule below compares every operand to the output's dtype, and an int8
+     * output with an int32 bias is exactly the case it refuses.
+     *
+     * 装着 **int32 累加量**而不是量化采样的输入槽：int8 卷积的偏置。它是同一个例外的第三种形状——
+     * `index_operand` 说的是"这个操作数选一行"，`index_output` 说的是"这个输出是关于张量的数据"，
+     * 而这一格说的是"这个操作数加进累加器，所以它没有 scale"。
+     *
+     * 它是**独立**的一格而不是复用 `index_operand`，因为两者回答的是不同的问题，合并之后就再没有东西
+     * 阻止一个偏置被当成下标（或反过来）。没有这一格，int8 卷积根本无法成为图节点：下面那条"一节点一
+     * dtype"规则把每个操作数都比到输出的 dtype 上，而 int8 输出配 int32 偏置正是它拒绝的情形。
+     */
+    uint32_t i32_operand = UINT32_MAX;
 };
 
 inline constexpr op_row kOps[] = {
@@ -415,13 +435,15 @@ inline constexpr op_row kOps[] = {
      * NHWC 输入、 `inputs[1]`
      * 是滤波器、`inputs[2]`（若存在）是偏置。两个或三个。 */
     {"conv2d", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true,
-     /*arity_min=*/2U, /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
+     /*arity_min=*/2U, /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true,
+     /*outputs=*/1U, /*index_output=*/false, /*i32_operand=*/2U},
     /* `dwconv2d` shares that row's dispatch: one routine, one branch, and the
      * group count is the only thing that separates them.
      *
      * `dwconv2d` 与那一行共用派发：一个例程、一个分支，分开它们的只有组数。 */
     {"dwconv2d", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true,
-     /*arity_min=*/2U, /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
+     /*arity_min=*/2U, /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true,
+     /*outputs=*/1U, /*index_output=*/false, /*i32_operand=*/2U},
     /* `concat` is the first **variadic** composed node: two to eight operands
      * joined along one axis. The upper bound is a stack array's size, not a
      * property of the operator -- eight is what the models here concatenate at
@@ -466,6 +488,19 @@ inline constexpr op_row kOps[] = {
      * 操作数外加 `infr_pool_params`，所以这一行的代价是一条表项、一次对着 `infr_max_pool2d_output_shape`
      * 的形状检查和一次调用——与 `mean` 同形的工作量，用一个窗口换掉一个归约。 */
     {"max_pool2d", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U},
+    /* `resize` is the row every detection model waited on and no instrument counted: it has been a
+     * composed row **with** a body, a blob op code, an ONNX translation and both dtype pairs for
+     * months, and had no branch -- so a graph could not name it, and the models that need it (the
+     * PAN upsample in every YOLO, the proto branch in the v5 segmentation head) were reported as
+     * blocked on an operator the library already serves. The row costs one table entry, a shape
+     * check against `infr_resize_output_shape` and one call, exactly like `max_pool2d`.
+     *
+     * `resize` 是每个检测模型都在等、却没有一个仪器在数的行：它作为组合行同时有实现体、blob 操作
+     * 码、ONNX 翻译和两种 dtype 配对已经好几个月，就是没有分支——于是图点不了它的名，而需要它的那
+     * 些模型（每个 YOLO 的 PAN 上采样、v5 分割头的 proto 分支）被报成"被一个库已经服务的算子挡
+     * 住"。这一行的代价是一条表项、一次对着 `infr_resize_output_shape` 的形状检查和一次调用，与
+     * `max_pool2d` 完全同形。 */
+    {"resize", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U},
     /* `transpose_conv` has the same operand shape as `conv2d` -- input, filter,
      * optional bias -- and its own routine, because a transposed convolution is
      * not a convolution with different numbers.
@@ -474,7 +509,9 @@ inline constexpr op_row kOps[] = {
      * 同形——输入、滤波器、可选偏置——但它有自己的例程，因为
      * 转置卷积不是一个换了数字的卷积。 */
     {"transpose_conv", nullptr, false, 3U, /*mixed_dtype=*/false,
-     /*composed=*/true, /*arity_min=*/2U},
+     /*composed=*/true, /*arity_min=*/2U, /*index_operand=*/UINT32_MAX,
+     /*reverse_in_unit=*/false, /*outputs=*/1U, /*index_output=*/false,
+     /*i32_operand=*/2U},
     /* `embedding` is the only node whose second operand is an **index** rather
 t han a tensor: `inputs[0]`
      * is the `[vocab, dim]` table and `inputs[1]` an int32 slot of token ids. T

@@ -303,6 +303,49 @@ def render() -> str:
     add("what a graph can actually run, because the difference between those two numbers is how a")
     add("claim of coverage becomes an overstatement.")
     add("")
+
+    # What a segmentation head reaches, and what it does not. Three statements, each one measured
+    # rather than projected: the chain is a committed fixture (`kat/seg_head`), the mask product is
+    # upstream source that is not in the graph, and the acceleration column is a **cell
+    # availability** statement, not a speed claim -- there is no silicon behind it.
+    #
+    # 分割头能到哪一步、以及到不了哪一步。三句话，每一句都是量出来的而不是推出来的：那条链是一份
+    # 已提交的夹具（`kat/seg_head`），mask 乘法是一段不在图里的上游源码，加速那一列是**格子可用性**
+    # 的陈述而不是速度主张——它背后没有硅。
+    heading = "Segmentation heads: how far the library takes one"
+    add(heading)
+    add("-" * len(heading))
+    add("")
+    add("A segmentation head is a detection head plus a prototype branch, and the branch is a")
+    add("``Conv -> ConvTranspose -> Conv`` chain whose result is a second graph output. All three")
+    add("operators existed before the chain did; what the fixture proves is the **composition**,")
+    add("because an operator can be right on its own and wrong once its output is another node's")
+    add("input.")
+    add("")
+    add(".. list-table::")
+    add("   :header-rows: 1")
+    add("   :widths: 30 35 35")
+    add("")
+    add("   * - question")
+    add("     - answer")
+    add("     - evidence")
+    add("   * - does the chain run?")
+    add("     - yes, two declared outputs in the head's own order; both compared element for element")
+    add("     - ``test_package/resources/kat/seg_head`` and ``GraphBlobSegHead``")
+    add("   * - is the mask assembled?")
+    add("     - no, and not by accident: the coefficient-by-prototype product lives in upstream's ``process_mask``, outside the graph")
+    add("     - the ONNX export carries no ``MatMul``; the library answers the two tensors the way the exporter does")
+    add("   * - does it accelerate on Cortex-A / RV64?")
+    add("     - the convolution and the prototype branch do (``fc`` and ``add`` are ``done`` on both); the upsampling is ``copy``, which is ``memcpy``")
+    add("     - the matrix's tier cells; ``copy`` declares ``scalar`` only because ``memcpy`` already takes the widest move the target has")
+    add("   * - what stays scalar?")
+    add("     - the activations (``sigmoid``, ``exp``, ``shift``, ``softmax_row``), and ``requant``")
+    add("     - no tier claims a vector body for them; the first three would need a parity rule that does not exist yet")
+    add("")
+    add("The last two rows are the reason this page says \"accelerates\" and not \"fully vectorised\".")
+    add("A reader who needs the whole chain in vector code has to read those rows before believing")
+    add("otherwise.")
+    add("")
     return "\n".join(lines)
 
 

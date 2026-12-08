@@ -1,0 +1,30 @@
+{
+  "graph": "seg_head",
+  "blob_version": 5,
+  "blob_bytes": 1032,
+  "input": [
+    1,
+    3,
+    4,
+    2
+  ],
+  "outputs": [
+    [
+      1,
+      6,
+      8,
+      1
+    ],
+    [
+      1,
+      6,
+      8,
+      2
+    ]
+  ],
+  "output_order": [
+    "seg_mask",
+    "seg_proto"
+  ],
+  "note": "a segmentation head's shape: Conv -> ConvTranspose -> Conv, the mask branch reading the prototype. Two graph outputs in the upstream head's order; the mask assembly itself happens outside the graph, as it does upstream."
+}

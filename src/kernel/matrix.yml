@@ -893,6 +893,7 @@ composed:
     onnx: [{op: Resize, where: "mode == nearest"}]
     uses: [copy]
     kat: k5_composed
+    node: true
     dtype_quant: [[fp32, none], [int8, none]]
     grad: no-grad
     grad_why: >-
@@ -1124,17 +1125,18 @@ composed:
     # 已经是一个图节点——本算子现在确实是，但只限前向——并不因此就有反向。
   transpose_conv:
     tflite: [TRANSPOSE_CONV]
-    # **No ONNX op**, deliberately, and as an explicit empty list rather than an omitted column: the
-    # census gate requires every composed row to state its front-end columns, and an empty list says
-    # "served by none of them" while a missing key says "nobody thought about it". `onnx_subset` does
-    # not translate `ConvTranspose`, and it is recorded in that importer's `DEFERRED` with the reason
-    # -- so the gap is a work item, not silence (G-476).
+    # Both front ends now emit it. The ONNX column used to be an explicit empty list with the reason
+    # written out (G-476): `onnx_subset` did not translate `ConvTranspose`, and saying "served by
+    # none" was better than omitting the column. The translation exists now, restricted to the
+    # spelling the runtime can actually compute -- one group, no dilation, explicit `pads`, and
+    # `output_padding == 0`, because the runtime's geometry is `(in - 1) * stride + kernel -
+    # pad_top - pad_bottom` and has no cell for extents the filter does not produce.
     #
-    # **不声明 ONNX 算子**，故意如此，而且写成显式的空列表而不是省略该列：普查门禁要求每一条组合行都
-    # 说出它的前端列，空列表说的是"一个都不服务"，而缺席的键说的是"没人想过"。`onnx_subset` 不翻译
-    # `ConvTranspose`，它被记在那边导入器的 `DEFERRED` 里并带理由——所以这个缺口是工作项而不是沉默
-    # （G-476）。
-    onnx: []
+    # 两个前端现在都会发出它。ONNX 这一列原是显式空列表并写明了理由（G-476）：`onnx_subset` 不翻译
+    # `ConvTranspose`，而说"一个都不服务"比省略该列好。现在翻译有了，被限定在运行期真正能算的那种
+    # 拼法上——单组、无膨胀、显式 `pads`、`output_padding == 0`，因为运行期的几何是
+    # `(in - 1) * stride + kernel - pad_top - pad_bottom`，没有留给"滤波器本身不产出的长度"的格子。
+    onnx: [{op: ConvTranspose, where: "group == 1 && output_padding == 0 && auto_pad == NOTSET"}]
     # No KAT chain: the operator has unit tests through a graph node (matching a direct call) and no
     # committed fixture path of its own. `pending` is the matrix's word for that, and it is not the
     # same as an empty claim.
@@ -1155,15 +1157,22 @@ composed:
     # 不在矩阵里的能力就是普查看不见的能力，而"声称的算子 → 我们的词汇"那道校验只对名称表认识的算子
     # 生效——所以这个遗漏在两侧都是静默的。
     node: true
-    # Only fp32 is claimed. `infr_conv_transpose_i8` exists in the library and the TFLite importer
-    # emits the quantised form, but **no test judges it**, and a declared cell without a judging test
-    # is exactly what `census` refuses -- a claim with no evidence. So the int8 cell is absent rather
-    # than green, and adding it back is two lines once a quantised fixture exists.
+    # Both pairs are claimed, and the int8 one is claimed **because a test judges it**:
+    # `GraphTransposeConvNode.Int8DispatchesTheInt8RoutineRatherThanTheFp32One` drives an int8 node
+    # through `infr_graph` and holds the output byte to the arithmetic. The cell was absent until
+    # 2026-12-08 for exactly the reason the comment that stood here gave -- `infr_conv_transpose_i8`
+    # existed while **nothing judged it** -- and filling it took three things, not two: the test, the
+    # `i32_operand` cell that lets an int32 bias stand beside an int8 output, and the dtype branch
+    # in the node (which called the fp32 routine unconditionally, so the capability existed one call
+    # away and was unreachable).
     #
-    # 只认领 fp32。`infr_conv_transpose_i8` 在库里存在、TFLite 导入器也发出量化形态，但**没有测试判
-    # 它**，而一条没有判据测试的已声明格子正是 `census` 拒绝的东西——没有证据的主张。所以 int8 格是缺席
-    # 而不是绿的；一旦有了量化夹具，把它加回来是两行的事。
-    dtype_quant: [[fp32, none]]
+    # 两种配对都认领，而 int8 那一格是**因为有测试判它**才认领的：
+    # `GraphTransposeConvNode.Int8DispatchesTheInt8RoutineRatherThanTheFp32One` 把一个 int8 节点
+    # 走一遍 `infr_graph` 并把输出字节按住对算术。这一格到 2026-12-08 才出现，理由正是原注释给的
+    # 那条——`infr_conv_transpose_i8` 存在而**没有东西判它**——而填上它要三件事而不是两件：那个
+    # 测试、让 int32 偏置能与 int8 输出并列的 `i32_operand` 格，以及节点里的 dtype 分支（它原先
+    # 无条件调用 fp32 例程，于是那个能力就在一次调用之外却不可达）。
+    dtype_quant: [[fp32, none], [int8, tensor]]
     # `no-grad`, but not for the reason that stood here. "The reverse is itself a convolution with a
     # flipped filter -- a different operator, not a derivative of this one" is right about the shape
     # of the arithmetic and wrong about whether we could do it: `infr_conv2d_f32` **is** that

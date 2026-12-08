@@ -78,7 +78,7 @@ Do this project's own models fit a graph?
 
 Each row is a blob this repository ships a fixture for, decoded with the writer's own node
 reader -- so the operator set is what the artifact contains, not what a chain is described as
-containing. Of **33** blobs, **23** can be built as a graph at all, and
+containing. Of **34** blobs, **26** can be built as a graph at all, and
 **6** can be trained. That is the boundary the table above measures on a corpus of
 someone else's models, stated on our own.
 
@@ -107,7 +107,7 @@ someone else's models, stated on our own.
      - no
      - ``add``, ``softmax``, ``sub``
    * - ``i8_struct``
-     - no
+     - yes
      - no
      - no
      - ``concat``, ``max_pool2d``, ``resize``, ``slice``, ``transpose``
@@ -167,7 +167,7 @@ someone else's models, stated on our own.
      - no
      - ``pad``
    * - ``resize``
-     - no
+     - yes
      - no
      - no
      - ``resize``
@@ -241,6 +241,11 @@ someone else's models, stated on our own.
      - yes
      - yes
      - ``conv2d``, ``div``, ``fc``, ``maximum``, ``mean``, ``minimum``, ``mul``, ``sub``
+   * - ``seg_head``
+     - yes
+     - no
+     - no
+     - ``conv2d``, ``transpose_conv``
    * - ``svdf``
      - yes
      - no

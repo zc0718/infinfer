@@ -342,6 +342,13 @@
       "what": "the blob format's operator vocabulary is spelled once: blobfmt.OP, the C reader's codes and the C++ reader's codes name the same ops with the same numbers, and each reader's dispatch has an arm for every op it claims (ADR-010)"
     },
     {
+      "id": "node-vocabulary",
+      "from": "project",
+      "status": "covered",
+      "by": "node_vocab_gate.py",
+      "what": "the names a graph can dispatch are declared once: every name the executor dispatches by name is a row of matrix.yml, every composed row carrying node: true has a branch, and every dispatched name is in the executor's own row table"
+    },
+    {
       "id": "reuse-account",
       "from": "project",
       "status": "covered",

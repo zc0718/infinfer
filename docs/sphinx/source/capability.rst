@@ -624,9 +624,9 @@ Composed operators
    * - k5_composed
    * - ``transpose_conv``
    * - ``fc``, ``add``
-   * - fp32/none
+   * - fp32/none, int8/tensor
    * - TRANSPOSE_CONV
-   * - —
+   * - ConvTranspose
    * - pending
 
 Differentiability
@@ -912,3 +912,36 @@ silently wrong.
 ``grad_coverage_gate.py`` measures the third row: it reports both what the matrix covers and
 what a graph can actually run, because the difference between those two numbers is how a
 claim of coverage becomes an overstatement.
+
+Segmentation heads: how far the library takes one
+-------------------------------------------------
+
+A segmentation head is a detection head plus a prototype branch, and the branch is a
+``Conv -> ConvTranspose -> Conv`` chain whose result is a second graph output. All three
+operators existed before the chain did; what the fixture proves is the **composition**,
+because an operator can be right on its own and wrong once its output is another node's
+input.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 35 35
+
+   * - question
+     - answer
+     - evidence
+   * - does the chain run?
+     - yes, two declared outputs in the head's own order; both compared element for element
+     - ``test_package/resources/kat/seg_head`` and ``GraphBlobSegHead``
+   * - is the mask assembled?
+     - no, and not by accident: the coefficient-by-prototype product lives in upstream's ``process_mask``, outside the graph
+     - the ONNX export carries no ``MatMul``; the library answers the two tensors the way the exporter does
+   * - does it accelerate on Cortex-A / RV64?
+     - the convolution and the prototype branch do (``fc`` and ``add`` are ``done`` on both); the upsampling is ``copy``, which is ``memcpy``
+     - the matrix's tier cells; ``copy`` declares ``scalar`` only because ``memcpy`` already takes the widest move the target has
+   * - what stays scalar?
+     - the activations (``sigmoid``, ``exp``, ``shift``, ``softmax_row``), and ``requant``
+     - no tier claims a vector body for them; the first three would need a parity rule that does not exist yet
+
+The last two rows are the reason this page says "accelerates" and not "fully vectorised".
+A reader who needs the whole chain in vector code has to read those rows before believing
+otherwise.

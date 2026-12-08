@@ -247,6 +247,18 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                      * 被检查的地方。在这里豁免它，正是上面那条规则能对其余每个操作数保持无条件的原因。 */
                     continue;
                 }
+                if (row->i32_operand == i) {
+                    /* Same exemption, different question: an int8 convolution's bias is an int32
+                     * accumulator with no scale, so it cannot be compared to the output's dtype.
+                     * The cell also removes the need for a quantisation record on that slot -- the
+                     * "an integer slot needs a scale" rule below looks at the **output** only, and
+                     * a bias has no scale to give.
+                     *
+                     * 同一个豁免、不同的问题：int8 卷积的偏置是一个没有 scale 的 int32 累加量，所以
+                     * 它没法与输出的 dtype 相比。这一格同时也免掉了那个槽的量化记录——下面"整数槽需要
+                     * scale"那条规则只看**输出**，而偏置没有 scale 可给。 */
+                    continue;
+                }
                 if (slot_dtype(slots[node.inputs[i]]) != operand_dtype) {
                     return INFR_ERR_UNSUPPORTED;
                 }
@@ -752,6 +764,55 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
             }
+        } else if (same_name(node.op, "resize")) {
+            /* `resize` changes the extent, so it has to be named **before** the equal-extent rule at
+             * the end of this chain: that rule is what a node falls into when no other branch
+             * matched, and an upsample is precisely a node whose output is not its input's shape.
+             *
+             * The expected shape comes from `infr_resize_output_shape`, never from extents read out
+             * of `params` a second time here: a second reading of the same target extents is a
+             * second definition, and the two would disagree on the day one of them learned a new
+             * mode. The dtype rule is the operator's own, stated once: fp32 or int8, same on both
+             * sides -- a mixed pair would be the silent-garbage case `mixed_dtype` exists to refuse.
+             *
+             * `resize` 改变尺寸，所以必须在链末那条等长规则**之前**点名：那条规则是没有别的分支匹配
+             * 时节点掉进去的地方，而上采样恰恰是一个输出形状不等于输入形状的节点。
+             *
+             * 期望形状来自 `infr_resize_output_shape`，绝不在这里把 `params` 里的目标长度再读一遍：
+             * 对同一组目标长度的第二次读法就是第二个定义，两者会在其中一个学会新模式的当天分歧。dtype
+             * 规则是算子自己的、只写一次：fp32 或 int8，两侧相同——混合配对正是 `mixed_dtype` 存在
+             * 的理由所要拒绝的静默垃圾。 */
+            if (node.params == nullptr || node.input_count != 1U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            /* Only the dtype **set** is checked here; "one dtype per node" is the table rule above,
+             * and repeating it would be a second definition of the same fact. A dtype outside
+             * fp32/int8 is `UNSUPPORTED` rather than `INVALID_ARGUMENT` because it is the status
+             * `infr_resize_f32` itself returns for it: this version cannot express it, the caller
+             * did not build anything wrong.
+             *
+             * 这里只查 dtype 的**集合**；"一节点一 dtype"是上面那条表规则，在这里重说一遍等于给同一个
+             * 事实写第二个定义。fp32/int8 以外的类型返回 `UNSUPPORTED` 而不是 `INVALID_ARGUMENT`，
+             * 因为那正是 `infr_resize_f32` 对它的返回值：是这个版本表达不了，而不是调用方搭错了。 */
+            const infr_dtype dtype = slot_dtype(slots[out]);
+            if (dtype != INFR_DTYPE_F32 && dtype != INFR_DTYPE_I8) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+            infr_shape expected{};
+            if (infr_resize_output_shape(&x_shape, static_cast<const infr_resize_params*>(node.params), &expected) !=
+                INFR_OK) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < expected.rank; ++a) {
+                if (y_shape.dims[a] != expected.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
         } else if (same_name(node.op, "sum") || same_name(node.op, "max")) {
             /* A reduction's output is one element, and saying so here is what lets `max` exist as a
              * node at all: without this branch the equal-extent rule below rejects it, because a
@@ -904,14 +965,35 @@ infr_status infr_graph_forward(infr_graph* graph) {
          * 现在因为"节点能带参数"而可以被点名的组合算子。它们的几何来自槽自身——这正是
          * `infr_graph_slot.shape` 必须先存在的原因：`slice` 需要的是阶数，不是元素数；一个从张量
          * 里切窗口的算子没法靠"让内核走 `elem_count` 个值"来派发。 */
+        if (same_name(node.op, "resize")) {
+            /* No workspace: the integer mapping is monotone, so `infr_resize_f32` writes the output
+             * straight from the input in order, one `copy` per run. That is also where its
+             * acceleration comes from -- the runs are `copy` calls, so a faster `copy` makes this
+             * operator faster without touching this file, the same relationship `conv2d` has with
+             * `fc`.
+             *
+             * 不需要工作区：整数映射是单调的，所以 `infr_resize_f32` 按输出顺序直接从输入写出，每
+             * 一段一次 `copy`。它的加速也正是从那里来的——每一段都是一次 `copy` 调用，于是更快的
+             * `copy` 让本算子变快而不必改这个文件，与 `conv2d` 和 `fc` 的关系相同。 */
+            if (node.params == nullptr || node.input_count != 1U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
+            infr_tensor output_view = slot_view(out_slot, graph->data[out]);
+            const infr_status resized =
+                infr_resize_f32(&input_view, static_cast<const infr_resize_params*>(node.params), &output_view);
+            if (resized != INFR_OK) {
+                return resized;
+            }
+            continue;
+        }
         if (same_name(node.op, "transpose_conv")) {
             if (node.params == nullptr || node.input_count < 2U || node.input_count > 3U) {
                 return INFR_ERR_INVALID_ARGUMENT;
             }
             infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
             infr_tensor filter_view = slot_view(graph->slots[node.inputs[1]], graph->data[node.inputs[1]]);
-            const float* bias =
-                node.input_count == 3U ? static_cast<const float*>(graph->data[node.inputs[2]]) : nullptr;
+            const void* bias = node.input_count == 3U ? graph->data[node.inputs[2]] : nullptr;
             infr_tensor output_view = slot_view(out_slot, graph->data[out]);
             infr_workspace empty_workspace{};
             infr_workspace* scratch = graph->workspace;
@@ -919,9 +1001,24 @@ infr_status infr_graph_forward(infr_graph* graph) {
                 (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
                 scratch = &empty_workspace;
             }
-            const infr_status spread = infr_conv_transpose_f32(
-                &input_view, &filter_view, bias, static_cast<const infr_conv_transpose_params*>(node.params),
-                &output_view, scratch);
+            /* Two arms, chosen by the node's dtype, because the two routines take different bias
+             * types: fp32 accumulates in float over a float bias, int8 accumulates in int32 over an
+             * int32 bias and requantises once. The int8 routine existed and the TFLite importer
+             * emitted it while this branch called the fp32 one unconditionally, so an int8
+             * `transpose_conv` node was refused at run time with the body available one call away.
+             *
+             * 两个分支，按节点的 dtype 选，因为两个例程的偏置类型不同：fp32 在 float 里累加、偏置也
+             * 是 float；int8 在 int32 里累加、偏置是 int32，并且只重量化一次。int8 例程早就存在、
+             * TFLite 导入器也在发出它，而这条分支却无条件调用 fp32 那个——于是一个 int8 的
+             * `transpose_conv` 节点在运行期被拒绝，而它的实现就在一次调用之外。 */
+            const infr_status spread =
+                slot_dtype(out_slot) == INFR_DTYPE_I8
+                    ? infr_conv_transpose_i8(&input_view, &filter_view, static_cast<const int32_t*>(bias),
+                                             static_cast<const infr_conv_transpose_params*>(node.params), &output_view,
+                                             scratch)
+                    : infr_conv_transpose_f32(&input_view, &filter_view, static_cast<const float*>(bias),
+                                              static_cast<const infr_conv_transpose_params*>(node.params), &output_view,
+                                              scratch);
             if (spread != INFR_OK) {
                 return spread;
             }
@@ -975,8 +1072,7 @@ infr_status infr_graph_forward(infr_graph* graph) {
             }
             infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
             infr_tensor filter_view = slot_view(graph->slots[node.inputs[1]], graph->data[node.inputs[1]]);
-            const float* bias =
-                node.input_count == 3U ? static_cast<const float*>(graph->data[node.inputs[2]]) : nullptr;
+            const void* bias = node.input_count == 3U ? graph->data[node.inputs[2]] : nullptr;
             infr_tensor output_view = slot_view(
                 out_slot,
                 graph
@@ -992,9 +1088,23 @@ infr_status infr_graph_forward(infr_graph* graph) {
                 (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
                 scratch = &empty_workspace;
             }
+            /* Two arms, chosen by the node's dtype. The int8 routine had existed since the
+             * quantisation work and this branch called the fp32 one unconditionally, so **an int8
+             * convolution could not be a graph node at all** -- the whole quantised path was
+             * reachable only through the C reader, never through `infr_graph`. Measured on
+             * 2026-12-08 while wiring the config the segmentation work needs; the bias's int32 type
+             * is what made it invisible, and `op_row.i32_operand` is the cell that says so.
+             *
+             * 两个分支，按节点的 dtype 选。int8 例程从量化那一轮起就存在，而这条分支无条件调用 fp32
+             * 那个，于是 **int8 卷积根本不能作为图节点存在**——整条量化路径只能通过 C 读取器到达，
+             * 永远不经过 `infr_graph`。这是 2026-12-08 在接分割所需配置时量出来的；让它一直看不见的
+             * 是偏置的 int32 类型，而 `op_row.i32_operand` 正是说出这件事的那一格。 */
             const infr_status convolved =
-                infr_conv2d_f32(&input_view, &filter_view, bias, static_cast<const infr_conv2d_params*>(node.params),
-                                &output_view, scratch);
+                slot_dtype(out_slot) == INFR_DTYPE_I8
+                    ? infr_conv2d_i8(&input_view, &filter_view, static_cast<const int32_t*>(bias),
+                                     static_cast<const infr_conv2d_params*>(node.params), &output_view, scratch)
+                    : infr_conv2d_f32(&input_view, &filter_view, static_cast<const float*>(bias),
+                                      static_cast<const infr_conv2d_params*>(node.params), &output_view, scratch);
             if (convolved != INFR_OK) {
                 return convolved;
             }

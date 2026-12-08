@@ -189,3 +189,106 @@ TEST(GraphTransposeConvNode, AnOutputShapeThatTheParamsDoNotProduceIsRefused) {
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
               infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 4U, &node, 1U, &workspace, nullptr, nullptr));
 }
+
+TEST(GraphTransposeConvNode, Int8DispatchesTheInt8RoutineRatherThanTheFp32One) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    /* The node used to call `infr_conv_transpose_f32` unconditionally, so an int8 graph was refused
+     * at run time with `INFR_ERR_UNSUPPORTED` -- while `infr_conv_transpose_i8` sat one call away
+     * and the TFLite importer was already emitting the quantised form. This case is the judge that
+     * the matrix needs before it may claim the `int8/tensor` pair: a declared cell with no judging
+     * test is what `census` refuses.
+     *
+     * 这个节点曾经无条件调用 `infr_conv_transpose_f32`，于是一张 int8 图在运行期被
+     * `INFR_ERR_UNSUPPORTED` 拒绝——而 `infr_conv_transpose_i8` 就在一次调用之外，TFLite 导入器也
+     * 早已在发出量化形态。本用例正是矩阵认领 `int8/tensor` 这一格所必需的判据：一个没有判据测试的
+     * 已声明格子，正是 `census` 拒绝的东西。
+     *
+     * Geometry chosen so every number is exact: a 1x1 map, a 1x1 filter, one channel, stride 2, no
+     * padding -- so the output is the filter's own 2x2 extent, every pixel sees the same single
+     * product, and an int8 comparison can be equality rather than a tolerance.
+     *
+     * 几何选得让每个数都精确：1x1 图、1x1 滤波器、单通道、步长 2、无填充——于是输出就是滤波器自己的
+     * 2x2 尺寸，每个像素看到同一个乘积，int8 的比较可以是相等而不是容差。 */
+    const infr_quant unit = [] {
+        infr_quant quant{};
+        quant.kind = INFR_QUANT_PER_TENSOR;
+        quant.scale = 1.0F;
+        quant.zero_point = 0;
+        return quant;
+    }();
+
+    const uint32_t in_dims[4] = {1U, 1U, 1U, 1U};
+    const uint32_t filter_dims[4] = {1U, 2U, 2U, 1U};
+    const uint32_t bias_dims[1] = {1U};
+    const uint32_t out_dims[4] = {1U, 2U, 2U, 1U};
+
+    infr_graph_slot slots[4] = {};
+    slots[0].elem_count = 1U;
+    slots[0].shape = shape_of(in_dims, 4U);
+    slots[0].dtype = INFR_DTYPE_I8;
+    slots[0].quant = unit;
+    slots[1].elem_count = 4U;
+    slots[1].shape = shape_of(filter_dims, 4U);
+    slots[1].dtype = INFR_DTYPE_I8;
+    slots[1].quant = unit;
+    slots[2].elem_count = 1U;
+    slots[2].shape = shape_of(bias_dims, 1U);
+    slots[2].dtype = INFR_DTYPE_I32;
+    slots[2].quant = unit;
+    slots[3].elem_count = 4U;
+    slots[3].shape = shape_of(out_dims, 4U);
+    slots[3].dtype = INFR_DTYPE_I8;
+    slots[3].quant = unit;
+
+    infr_conv_transpose_params params{};
+    params.kernel_h = 2U;
+    params.kernel_w = 2U;
+    params.stride_h = 2U;
+    params.stride_w = 2U;
+    params.in_channels = 1U;
+    params.out_channels = 1U;
+
+    infr_graph_node node{};
+    const uint32_t inputs[3] = {0U, 1U, 2U};
+    const uint32_t outputs[1] = {3U};
+    node.op = "transpose_conv";
+    node.inputs = inputs;
+    node.input_count = 3U;
+    node.outputs = outputs;
+    node.output_count = 1U;
+    node.params = &params;
+
+    std::vector<uint8_t> storage(4096U, 0U);
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, storage.data(), storage.size()));
+    infr_graph graph{};
+    ASSERT_EQ(INFR_OK,
+              infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 4U, &node, 1U, &workspace, nullptr, nullptr));
+
+    const int8_t input_value = 3;
+    const int8_t filter_value = 5;
+    const int32_t bias_value = 2;
+    *static_cast<int8_t *>(infr_graph_slot_data(&graph, 0U)) = input_value;
+    int8_t *filter = static_cast<int8_t *>(infr_graph_slot_data(&graph, 1U));
+    for (uint32_t i = 0U; i < 4U; ++i) {
+        filter[i] = filter_value;
+    }
+    *static_cast<int32_t *>(infr_graph_slot_data(&graph, 2U)) = bias_value;
+
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+
+    /* The expected byte, computed from the same three integers the graph was given: one product per
+     * output pixel, the bias added in int32, and one requantisation at unit scale with zero point
+     * zero. Written out rather than compared against the direct call alone, because two wrong
+     * sides agreeing is exactly the failure a comparison cannot see.
+     *
+     * 期望字节由交给图的同样三个整数算出来：每个输出像素一个乘积、偏置在 int32 里相加、按单位
+     * scale 与零零点再量化一次。写成字面量而不是只与直接调用比对，因为两边错得一样正是比较看不见的
+     * 那种失败。 */
+    const int8_t expected = static_cast<int8_t>((input_value * filter_value) + bias_value);
+    const auto *from_graph = static_cast<const int8_t *>(infr_graph_slot_data(&graph, 3U));
+    for (uint32_t i = 0U; i < 4U; ++i) {
+        EXPECT_EQ(expected, from_graph[i]) << "output byte " << i;
+    }
+    EXPECT_NE(static_cast<int8_t>(0), expected) << "a zero expectation would pass on a zeroed slot";
+}
