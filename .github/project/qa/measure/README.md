@@ -26,7 +26,7 @@ distort the timings. Build the objects yourself and pass them on the command lin
 
 ```sh
 mkdir -p /tmp/cleanlib
-for f in $(find src -name '*.c' | grep -vE 'src/(ctest|doctest)'); do
+for f in $(find src -name '*.c'); do
     gcc -O2 -std=c11 -Iinclude -ffp-contract=off -c "$f" -o "/tmp/cleanlib/$(echo "$f" | tr '/' '_').o"
 done
 for f in $(find src -name '*.cpp' | grep -vE 'src/(cpptest|etl)'); do

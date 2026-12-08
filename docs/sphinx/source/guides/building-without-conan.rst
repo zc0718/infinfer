@@ -17,9 +17,6 @@ From a fresh clone, with no package manager involved:
    # 1. compile every translation unit in the library
    for f in $(find src -name '*.c' -o -name '*.cpp'); do
        case "$f" in
-           src/cpptest.cpp|src/etl.cpp) continue ;;   # see below
-       esac
-       case "$f" in
            *.c)   cc  -std=c11   -O2 -Iinclude -c "$f" -o "build/$(echo "$f" | tr / _).o" ;;
            *.cpp) c++ -std=c++17 -O2 -Iinclude -c "$f" -o "build/$(echo "$f" | tr / _).o" ;;
        esac
@@ -39,31 +36,22 @@ The last line is worth a note: a **C** consumer of this library links with
 That is not an accident of the build; it is what "one library, two dialects"
 costs, and hiding it would only move the surprise later.
 
-Two files are skipped, and they are the only two out of eighty-seven
-translation units that need this:
-
-.. list-table::
-   :widths: 26 74
-   :header-rows: 1
-
-   * - File
-     - Why it cannot be in a Conan-free build
-   * - ``src/cpptest.cpp``
-     - includes ``<Eigen/Dense>``: the template's C++ demonstration unit
-   * - ``src/etl.cpp``
-     - includes ``<etl/algorithm.h>``: the template's ETL demonstration unit
-
-Neither is part of the library. Their dependency is exactly what the package
-manager was buying, which is why they are the ones that fall out.
+Nothing is skipped. The template used to ship two demonstration units that could
+not build this way (``src/cpptest.cpp`` included ``<Eigen/Dense>``,
+``src/etl.cpp`` included ``<etl/algorithm.h>``); they were removed on 2026-12-08,
+so the rule is now the strong one: **every** translation unit under ``src/``
+builds with a compiler and ``-Iinclude``, and the gate fails if one stops doing
+so. `DEMO_UNITS` in the gate is an empty set kept as the place a future
+exemption has to declare itself.
 
 What is measured, and what is not
 ----------------------------------
 
-Measured on 2026-12-01, from a clean clone of the repository: **85 of 87
-translation units compile** with the commands above, the archive is about 180 KB,
-and a consumer compiled with `cc` links against it and runs — it initialises the
-registry and resolves `relu`, which means the registration chain and the tier
-table are live, not merely linked.
+Measured by the gate on every run: **all** translation units under ``src/``
+compile with the commands above (2026-12-08: 103 objects, no exceptions), the
+archive is about 180 KB, and a consumer compiled with `cc` links against it and
+runs — it initialises the registry and resolves `relu`, which means the
+registration chain and the tier table are live, not merely linked.
 
 Checked on every run of the gate sweep, not just measured once: the consumer gate
 builds the whole tree this way and runs a consumer against the result. It used to

@@ -18,8 +18,7 @@
 #include <array>
 #include <stdint.h>
 
-// Include algorithm headers here. For example:
-#include "etl.hpp"
+// Include your algorithm headers here.
 
 /* ============================================================
  * USER ZONE (algorithm engineer edits only this block)

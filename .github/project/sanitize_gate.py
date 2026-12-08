@@ -45,10 +45,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DRIVER = Path(__file__).resolve().with_name("sanitize") / "smoke.c"
 
-# The inference core, declared as roots rather than filtered as files: the template's
-# own demo units (`src/cpptest.cpp`, `src/etl.cpp`) pull Eigen and ETL from the conan
-# cache, which a CI runner does not have, and neither carries inference code. A file
-# list would go stale the day someone adds a kernel; a root list does not.
+# The inference core, declared as roots rather than filtered as files: a file list would go
+# stale the day someone adds a kernel, a root list does not. The template's two demo units
+# (`src/cpptest.cpp`, `src/etl.cpp`) were the reason this had to be roots -- they pulled
+# Eigen and ETL from the conan cache -- and they were removed on 2026-12-08, so every unit
+# under these roots is now inference code with no exception.
 SOURCE_ROOTS = ("src/kernel", "src/runtime", "src/abi", "src/backend", "src/format")
 
 SAN_FLAGS = ["-g", "-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]

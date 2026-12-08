@@ -93,10 +93,13 @@ int main() {
 # 而它们依赖的正是包管理器买来的东西。树里其余的一切——内核、C++ 运行时、后端适配——只需要
 # 一个编译器和 `-Iinclude`。2026-12-01 实测：**整棵树 87 个翻译单元里 85 个能编**，编不过的
 # 恰好就是下面这两个。
-DEMO_UNITS = {
-    "cpptest.cpp": "includes <Eigen/Dense>; the template's C++ demo unit",
-    "etl.cpp": "includes <etl/algorithm.h>; the template's ETL demo unit",
-}
+# Empty since 2026-12-08: the two demo units this exempted (`cpptest.cpp`, `etl.cpp`) are gone, so
+# the rule is now the strong one -- **every** translation unit must compile without Conan. The set
+# stays as the seam a future exemption has to declare itself in, rather than deleting the mechanism.
+# 2026-12-08 起为空：它豁免的两个演示单元（`cpptest.cpp`、`etl.cpp`）已删除，于是规则变成强的那条
+# ——**每个**翻译单元都必须能在没有 Conan 的情况下编过。集合本身留着，作为将来豁免必须自我声明的
+# 接缝，而不是把机制删掉。
+DEMO_UNITS = {}
 
 
 def package_paths():
