@@ -1,6 +1,6 @@
 --- a/test_package/conanfile.py
 +++ b/test_package/conanfile.py
-@@ -16,14 +16,48 @@
+@@ -16,14 +16,62 @@
  _get_file_name = (lambda x: x.split(sep)[-1])
  
  
@@ -47,12 +47,26 @@
 +
 +
 +def _genhtml_branch_flags() -> list:
-+    """The renderer's half of the same switch: 2.x reads the records by default, 1.x needs the rc."""
-+    return [] if _lcov_major() >= 2 else ['--rc', 'lcov_branch_coverage=1']
++    """The renderer's half of the same switch, and it is the **same** switch, not a second one.
++
++    2.x used to look like it needed nothing here because the tracefile already carries `BRDA`
++    records -- and that reasoning is wrong: `/etc/lcovrc` ships `branch_coverage = 0`, so `genhtml`
++    reads the records but renders none unless the key is turned on. Measured on 2.0-1 (the apt
++    version on `ubuntu-latest`): the same tracefile renders `lines/functions` alone without the
++    flag, and `branches=4 hit=1` with it. That is exactly the pair of artefacts disagreeing that
++    `_render_html_report` exists to prevent -- `coverage_summary.json` counting `BRH`/`BRF` while
++    the HTML shows no branch row.
++
++    The key that decides whether a record is *written* and the key that decides whether it is
++    *read* are therefore the same key in both majors, so this returns what the collector returns.
++    Keeping one helper would be shorter; keeping two is what will let a future genhtml grow its own
++    spelling without touching the collector.
++    """
++    return _lcov_branch_flags()
  
  
  def _clear_test_build():
-@@ -96,8 +130,40 @@
+@@ -96,8 +144,40 @@
          self.build_requires(f"cmake/{_override or self.metadata.get('cmake_version')}")
  
      def requirements(self):
@@ -93,7 +107,7 @@
              self.requires(req)
  
      def _tests_enabled(self):
-@@ -391,7 +457,7 @@
+@@ -391,7 +471,7 @@
                  f.write(_line)
  
          subprocess.run(['lcov', '--ignore-errors', _lcov_ignore_errors(),
@@ -102,7 +116,7 @@
          os.remove(_rewritten)
          return merged_file
  
-@@ -400,14 +466,14 @@
+@@ -400,14 +480,14 @@
          # scope to this package's cache root; lcov 2.x also needs --ignore-errors here.
          cmd2 = ['lcov', '--ignore-errors', _lcov_ignore_errors(), '--extract', info_file,
                  pkg_root.replace(sep, '/') + '/*', '--output-file',
@@ -119,7 +133,7 @@
          subprocess.run(cmd3, check=True)
  
          _totals = self._coverage_totals(_merged)
-@@ -478,14 +544,22 @@
+@@ -478,14 +558,22 @@
  
          coverage_folder = self._coverage_folder()
  
@@ -670,3 +684,37 @@
    target_link_libraries(${LIB_NAME} INTERFACE ${LIB_NAME}_c ${LIB_NAME}_cpp)
  
    if(WIN32)
+--- a/.github/workflows/security-linters.yml
++++ b/.github/workflows/security-linters.yml
+@@ -36,7 +36,9 @@
+           # system packages derive from conandata.yml; extend the mapping for new deps whose headers land in src/
+           DEPS=$(python3 - <<'PY'
+           import yaml
+-          reqs = yaml.safe_load(open('conandata.yml'))['requirements']
++          # `or []` and not a bare subscript: this step already treats "not declared" as "nothing to
++          # install", so a missing key must mean the same thing rather than a traceback.
++          reqs = yaml.safe_load(open('conandata.yml')).get('requirements') or []
+           mapping = {'zlib': 'zlib1g-dev', 'pcre2': 'libpcre2-dev', 'eigen': 'libeigen3-dev'}
+           pkgs = {mapping[r.split('/')[0]] for r in reqs if r.split('/')[0] in mapping}
+           print(' '.join(sorted(pkgs)))
+@@ -46,10 +48,18 @@
+           # apt clang-format 18 lacks the "Language: C" section (< 19) -- pin the pip build
+           python3 -m pip install --only-binary :all: clang-format==23.1.0
+ 
+-      # ETL is header-only with no apt package: fetch the version declared in conandata.yml
++      # ETL is header-only with no apt package: fetch the version declared in conandata.yml.
++      # The step above already tolerates a requirement that is absent from conandata.yml -- it
++      # installs only what the mapping names -- and this one did not: indexing `[0]` of an empty
++      # match list aborts the job before any gate runs. The template's own sample libraries are
++      # optional, so "no etl/ requirement" is a legitimate project shape and skips the fetch.
+       - name: Install ETL headers (version from conandata.yml)
+         run: |
+-          ETL_VER=$(python3 -c "import yaml; d=yaml.safe_load(open('conandata.yml')); print([r for r in d['requirements'] if r.startswith('etl/')][0].split('/')[1])")
++          ETL_VER=$(python3 -c "import yaml; d=yaml.safe_load(open('conandata.yml')); m=[r for r in d.get('requirements') or [] if r.startswith('etl/')]; print(m[0].split('/')[1] if m else '')")
++          if [ -z "${ETL_VER}" ]; then
++            echo "conandata.yml names no etl/ requirement: nothing to fetch, ETL_INC stays unset"
++            exit 0
++          fi
+           curl --proto '=https' --proto-redir '=https' -sSL -o /tmp/etl.zip "https://github.com/ETLCPP/etl/archive/refs/tags/${ETL_VER}.zip"
+           unzip -q /tmp/etl.zip -d /tmp/etl-src
+           echo "ETL_INC=/tmp/etl-src/etl-${ETL_VER}/include" >> "$GITHUB_ENV"

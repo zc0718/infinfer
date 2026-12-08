@@ -1,6 +1,6 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=cb530fc4…`, which answers **six**
+> **Revision.** This document describes the patch as of `md5=aae192fe…`, which answers **ten**
 > rounds of upstream review. Round 5 settled `libm` as a platform default and derived the component
 > edges from `metadata.json`; **round 6** (`07aaa0a4…`, then `46f94928…` after round 7) is a correctness pass over that work and it
 > changed four things: the orchestrator step now **falls back** to the template's own check when a
@@ -11,11 +11,49 @@
 > prefix for the template's `HET_` (N17); and the platform claim about `libm` was **too strong** and
 > is corrected (N18) together with a self-contradicting budget paragraph (N19). N15 stays a
 > documentation obligation, not a code change: the workflow now reads a repository variable, which
-> upstream must define. Round 5 had also withdrawn the `tolerance_budget` raise -- the budget is
-> **8 of 8**. Round 4 rewrote the `CMakeLists.txt` hunk; rounds 1-3 are in §8.1/§8.4/§8.5.
+> upstream must define. Round 5 had also withdrawn the `tolerance_budget` raise -- the budget went
+> back to **8**. Round 4 rewrote the `CMakeLists.txt` hunk; rounds 1-3 are in §8.1/§8.4/§8.5.
+> **Round 8 (withdrawn text kept for the record, `md5=f40e3cf9…`)** added one hunk and raised the
+> budget **8 → 9**, and the two facts were one decision: the Security job's ETL header install
+> indexed `[0]` of the requirements it filtered, so a project whose `conandata.yml` names no `etl/`
+> requirement died on `IndexError` **before any gate ran** — measured: that leg failed in setup on
+> every push that triggered it. The template ships its sample libraries as optional, so this is a
+> template defect, not a private fact: the toolchain step directly above already installs only what
+> its mapping names, and the new hunk makes this step as tolerant as that one (§3.8). The round-5
+> raise was withdrawn because it bought room for *this project's* facts in a template file; this one
+> buys a fix any consumer needs, and it is the only way in: the file is hash-pinned and cannot be
+> edited without a declared fork.
+>
+> **Round 9 (2026-12-08, `md5=57e38dcc…`)** is a review-response pass with **no new fork and no
+> budget change**, and it fixes four things the round-8 patch had wrong. **N24**: the branch-coverage
+> hunk told `genhtml` nothing on lcov 2.x on the claim that "2.x reads the records by default" — it
+> does not: `/etc/lcovrc` ships `branch_coverage = 0`, so the renderer read the records and drew
+> none. Reproduced on 2.0-1 (the apt version on `ubuntu-latest`): the same tracefile renders
+> `lines/functions` alone without the flag and `branches=4 hit=1` with it. The renderer now returns
+> the collector's flags, with the reason written down (§3.2(e)). **N25**: the branch-coverage hunks
+> had **no documentation at all** — §3.2 now explains why all four stages need the switch, why the
+> two majors spell it differently, what breaks silently at each stage, and what changes for an
+> adopter (the `branches` field stops being `0/0`); §3.2's hunk count is corrected to 5 and the item
+> joins the adoption list in §6. **N23** (carried from round 8): §3.7 described the
+> `ci-orchestrator.yml` hunk as "1 line" when it has always been an 11-line `if/then/else`
+> fallback — corrected. **N26**: §3.3's budget sentence still read as present tense "8, exhausted"
+> while §1/§2/§7 and `scaffold.json` say 9 — corrected in place. The reviewer's P3 (guard a missing
+> `requirements:` key) is **not applied, on purpose**, and §3.8 says why: a Conan-managed
+> `conandata.yml` always carries that key, and the sibling step above runs first and would fail on
+> the same shape, so a lone guard would buy nothing while making two adjacent steps disagree about
+> the same file — the very defect §3.8 exists to fix.
+>
+> **Round 10 (2026-12-08, `md5=aae192fe…`)** is a two-item response and closes the round-9
+> thread. **N27**: round 9's N23–N26 had no §8.x disposition table, so §8.8 and §8.9 now carry
+> them — the information was never missing, only the structure. **P3, reversed**: round 9 declined
+> the `d['requirements']` guard because guarding only the ETL step would leave two adjacent steps
+> disagreeing about the same file; round 10 applied it to **both** (`Install toolchain` and `Install
+> ETL headers`), which is what makes the guard reachable instead of dead code — reprising the §3.8
+> argument in the other direction. No new fork, no budget change, and the nine files still
+> reverse-apply to the pinned upstream bytes.
 >
 > **English abstract.** This repository is built on the `fcpp` library template (v0.3.11). A
-> handful of files belong to the template rather than to this library, and we had to change eight of
+> handful of files belong to the template rather than to this library, and we had to change nine of
 > them. Instead of scattering those edits across the working tree, every one of them is collected
 > in the single patch next to this file, and each tolerated file is registered in
 > `../scaffold.json` with a reason and an exit condition. This document explains **what each hunk
@@ -42,7 +80,7 @@
 
 所以约定是：**脚手架面上的一切改动，必须能被 `patches/scaffold-forks.patch` 一个文件完整描述**，
 且每个被容忍的文件在 `scaffold.json:tolerated` 里有一条登记（`why` 说明理由，`exit` 说明
-什么条件下这条登记可以删掉）。当前预算 `tolerance_budget = 8`，已用 8 条——**预算满不是问题，
+什么条件下这条登记可以删掉）。当前预算 `tolerance_budget = 9`，已用 9 条——**预算满不是问题，
 预算悄悄变大才是**，所以它是一条门禁（G4）。第 5 轮曾一度把它抬到 9，同日又**退回 8**：
 本轮没有新增分叉（只改写了已有的 `CMakeLists.txt` 分叉、补齐了两条一直没被描述的 workflow），
 而多出来的那一格恰好是让“把本项目的事实写进模板文件”变得无代价的那一格——见 §3.1(e) 的更正。
@@ -173,7 +211,7 @@ grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|INFR_|\.github/proj
 - **边界**：只覆盖 `libm` 这一条 Unix 惯例。项目若要 `pthread`/`dl`，目前只能在配方里加一行——
   模板里**故意**没有发明一个"系统库声明"的 metadata 键，理由就是上面第 2 版失败的原因。
 
-### 3.2 `test_package/conanfile.py`（3 处 hunk，4 条说明）
+### 3.2 `test_package/conanfile.py`（5 处 hunk，5 条说明）
 
 #### (a) `_slot_name()`：覆盖率的 `.gcda`/`.gcno` 按**对象目录**哈希分槽
 
@@ -214,6 +252,37 @@ grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|INFR_|\.github/proj
   写法原样绕开。
 - **一个包只能有一种"同名"**：这条规则原本只活在 `_optional_state()` 里，是**隐含**的；把它写进
   schema 描述之后，"同名"有了唯一的说明位置，两个读取点都指向它。
+
+#### (e) 分支覆盖率：四个环节都要同一个开关，包括**渲染器**（第 9 轮补的说明）
+
+- **改了什么**：新增 `_lcov_major()` / `_lcov_branch_flags()` / `_genhtml_branch_flags()` 三个
+  小函数，并接到 `lcov --capture`、`lcov -a`（合并）、`lcov --extract`（过滤）、`genhtml`（渲染）
+  四处。多个小函数、四个调用点，因为**缺任何一处都是静默丢数据**。
+- **为什么**：`geninfo` 默认**不记录**分支（`BRDA` 一条都不写），于是一个从 tracefile 里
+  `sum(BRH/BRF)` 的收集器永远报 `0/0`——这是模板原有行为，没人发现是因为分母是零、比率不缺。
+  而分支数据是**唯一没有任何东西会替你产生**的那类字段：行/函数命中由编译器自己写进 gcda，
+  分支却要靠开关。
+- **为什么四个环节都要**：实测（lcov 2.0-1）——`capture` 不带 flag 得 `BRDA: 0`；`-a` 不带 flag
+  **会把已经采到的 4 条 `BRDA` 丢掉**；`--extract` 同理。所以不是只有采集一趟要，是整条链都
+  要。
+- **两种拼法不是兼容别名那么简单**：2.x 把键改名为 `branch_coverage`，1.x 叫
+  `lcov_branch_coverage`。所以这两个函数都去问**装着的那个 major**，而不是二选一写死。
+- **第 9 轮抓到的错（N24）**：`_genhtml_branch_flags()` 原本对 2.x 返回 `[]`，注释写“2.x 默认
+  读记录”。**这条推理错了**：`/etc/lcovrc` 出厂就是 `branch_coverage = 0`，所以 `genhtml` 读得到
+  记录却一条都不渲染。修正后它**与采集侧返回同一个 flag**，并在 docstring 里写明“写记录和读记录
+  在 2.x 里是同一个键”——这正是 `_render_html_report` 要避免的那种“两个产物说两件事”：
+  `coverage_summary.json` 有 `branches`，HTML 却没有那一行。
+- **验证（可复算）**：同一份 tracefile（`BRDA: 4`）
+
+  | `genhtml` 调用 | 输出 |
+  |---|---|
+  | 不带 flag | `lines=2 hit=2 functions=2 hit=2`（**无 branches 行**） |
+  | `--rc branch_coverage=1` | `… branches=4 hit=1`，报告里 `branches......: 25.0% (1 of 4 branches)` |
+
+  Ubuntu 24.04（`ubuntu-latest`）的 apt lcov 就是 2.0-1，所以这条在 CI 上会真实发生。
+- **对采纳方的行为变化**：`coverage_summary.json` 的 `branches` 从 `0/0` 变成真实值，HTML 报
+  告多一行；任何把“分支覆盖必须为 0”当基线的下游判据会红。这是**内容变化**而不是格式变化，
+  所以它进了 §6 的采纳清单。
 
 #### 曾经有过、现在**删掉**的那一处：可选依赖的链接行
 
@@ -257,9 +326,10 @@ grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|INFR_|\.github/proj
 > `undefined reference to 'c_sym'`（`libp_c.a libp_cpp.a`）。
 > **退出条件**：上游模板自己从 metadata 推导组件边时删掉本条目；如果上游只是手写
 > `_cpp PUBLIC _c`，hunk 能缩成一行，但**会漂的那处第二事实源还在**。
-> **代价**：容忍条目数不变（仍是 8）；`tolerance_budget` 保持 **8（用尽）**——第 5 轮曾把它抬到
-> 9，同日又退回：本轮没有新增分叉，而多出来的一格恰好是让"把本项目事实写进模板"变得无代价的
-> 那一格，见 §3.1(e)。
+> **代价**：第 4 轮时容忍条目数**不变（当时仍是 8）**、`tolerance_budget` 保持 **8（用尽）**——
+> 第 5 轮曾把它抬到 9，同日又退回：那轮没有新增分叉，而多出来的一格恰好是让"把本项目事实写进
+> 模板"变得无代价的那一格，见 §3.1(e)。（**现在时更正，第 9 轮**：预算**已是 9**——第 8 轮为
+> ETL 修复真加了一条登记，见 §3.8；那一次与第 5 轮回退的理由不冲突，两者都写在 §1。）
 
 
 上一版在这里加了一段"裸 CMake 也按 metadata 注入宏"的代码，用的是
@@ -331,14 +401,68 @@ CI 里永远走不到（我们总经过 Conan）。
 不进比对，于是"容忍了、但 patch 没描述"这种状态可以一直绿着。第 5 轮既把两个 hunk 补进来，也把
 这条盲区堵上（见 §4 的补记）。
 
-- `.github/workflows/ci-orchestrator.yml`（1 行）：第一个 job 调 `.github/project/scaffold_gate.py`
-  而不是上游的 `.github/misc/scaffold_check.py`——上游那份检查不接受任何声明的分叉，本项目只要
-  有一条登记就永久红，而永久红等于没门禁。
+- `.github/workflows/ci-orchestrator.yml`（**11 行 `if/then/else`，不是 1 行**——第 9 轮更正）：
+  第一个 job 调 `.github/project/scaffold_gate.py` 而不是上游的 `.github/misc/scaffold_check.py`。
+  上游那份检查不接受任何声明的分叉，本项目只要有一条登记就永久红，而永久红等于没门禁。**但
+  无条件指向项目自有文件会让模板的每一个使用者都坏掉**，所以落地形式是回退探针：项目自带门禁
+  就用它，素树继续用模板的检查。这条在第 5 轮写作"1 行"，而实际 hunk 一直是一次 `-` 加十一次
+  `+`——不是实现变了，是这段描述从来没对过（N23，第 8 轮提出、第 9 轮修）。
 - `.github/workflows/hetai-package-matrix.yml`（2 行改 + 2 行注）：`HETAI_PLAN_ROOT` 原本写死成
   上游作者本机的 `/home/fcpp/WorkProject/Plan`（IDENTITY_LEAK，gaps G-24），改为
   `${{ vars.HETAI_PLAN_ROOT }}`，与同文件另两个环境变量取值的来源一致。
-- **验证**：把 patch 反打到它列出的全部 8 个文件上，8 个都逐字节等于上游（`patch -R -p1` 后逐个
-  `cmp`，全 OK）。
+- **验证**：把 patch 反打到它列出的全部 9 个文件上，9 个都逐字节等于上游（`patch -R -p1` 后逐个
+  `cmp`，全 OK；第 8 轮加入 `security-linters.yml` 时重做过这一轮）。
+
+### 3.8 `.github/workflows/security-linters.yml`（第 8 轮，1 处 hunk）
+
+**改了什么**：`Install ETL headers` 那一步原本这样取版本号——
+
+```python
+[r for r in d['requirements'] if r.startswith('etl/')][0].split('/')[1]
+```
+
+——一旦 `conandata.yml` 里没有 `etl/` 条目，这个列表是空的，`[0]` 抛 `IndexError`，整条腿在
+**任何门禁开跑之前**就死了。改成先取列表、空了就把版本置空，并加一个 `if [ -z ... ]` 守卫：没有
+声明就打印一行、`exit 0`，`ETL_INC` 保持未设置。
+
+**为什么**：模板自带四个示例库（`cpptest` / `ctest` / `doctest` / `etl`），它们是**可选**的；
+一个消费者项目合法地可以一个都不要，那时 `conandata.yml` 里也不会有 `etl/`。而**同一个 job 的上
+一步**（`Install toolchain`）本来就是这么写的——它按映射只为**声明过的**依赖装系统包，没声明就是
+空集。所以这不是"某项目的要求"，是"同一条流水线里两步的容错程度不一致"。
+
+**不改会怎样**：`conandata.yml` 没有 `etl/` 的项目，Security 这条腿 100% 红在 setup 步，
+**clang-tidy 一行都没跑**——红的是脚手架自己的假设，不是被检查的树。
+
+**证据（可复算）**：
+
+- 本仓实测：该腿在 `fa90859`、`4e3dad4` 两次 push 上都是 `IndexError: list index out of range`
+  （见这两个 commit 的 Actions 日志），而 `gates.py tidy` 在 `ETL_INC` 未设置时全绿——即 ETL 头
+  对这门检查不是必需的。
+- 反向可还性：`patch -R -p1` 之后 `cmp` 与上游钉住的 sha256 逐字节相同（G6 每次跑都在验这件事）。
+
+**给上游的采纳建议**：直接吸收，且**与示例库解耦**——即使模板继续带示例库，这一步也不该假设
+依赖一定存在。相邻那一步的写法就是现成的范式。
+
+**第 9 轮评审的 P3：先拒后收，落成"两步一起改"（第 10 轮）**。评审建议把
+`d['requirements']` 换成 `d.get('requirements') or []`，理由是"本意就是 depend 声明可以没有，那
+整键缺失也不该炸"。
+
+第 9 轮我们**拒了**，理由写在这里：`conandata.yml` 是 Conan 自己写出来并维护的文件，
+`requirements:` 键在它里面总是存在；而且同一个 job 的**上一步**（`Install toolchain`）用的是同一种
+硬下标、并且先执行，真缺这个键时它会先死——给这一步单独加守卫，只会让相邻两步对同一个文件抱不同
+的假设，**正是本节要修的那种不一致**。
+
+第 10 轮把同一条推理反过来用：既然"不一致"是症结，那就**两步一起改**，守卫立刻变得可达而不是死
+代码。两处都是一行：
+
+```python
+reqs    = yaml.safe_load(open('conandata.yml')).get('requirements') or []   # Install toolchain
+m       = [r for r in d.get('requirements') or [] if r.startswith('etl/')]  # Install ETL headers
+```
+
+所以本节现在有**两个 hunk**：一处是"没有 `etl/` 就跳过下载"，一处是"整键缺失等价于空列表"。前者
+修的是**载荷**（这一趟该装什么），后者修的是**读法**（这个文件可以有几种形状）——评审把它们编号成
+P3 是对的，但它们是同一件事的两半，分开落地就会退回第 9 轮说的那种不一致。
 
 ## 4. 一次真实的事故，以及它带来的第 6 条门禁
 
@@ -392,6 +516,14 @@ G6 完全隐形**——正是这次事故同一类失败的另一半。在真树
 8. **`[ -f .github/project/scaffold_gate.py ]` 回退**（3.7）：它把一个项目接入点变成通用写法——
    自带门禁的项目用自己的，素树继续用模板的。第 6 轮 N14 就是因为缺这个回退：无条件指向项目自有
    文件会让模板的每个使用者都坏掉。
+9. **ETL 头安装的容错**（3.8，第 8 轮）：一个不带 `etl/` 依赖的项目今天会让 Security 这条腿在
+   **setup 步**就死（`IndexError`），门禁一行都没跑；而**同一个 job 的上一步**本来就只为声明过的
+   依赖装包。修法 4 行，与示例库解耦。任何删掉（或从不使用）模板示例库的项目都会踩。
+10. **分支覆盖率采集与渲染**（3.2(e)，第 9 轮）：模板今天报 `branches 0/0` 不是"没有分支"，是
+   **从没采集**。四个环节（capture / merge / extract / genhtml）各差一个 flag，缺任何一处都是
+   静默丢数据；两种 lcov major 的键名不同，所以按 major 问。**采纳方需要知道的行为变化**：
+   `coverage_summary.json` 的 `branches` 会从 `0/0` 变成真实值，HTML 报告多一行——把
+   "分支覆盖必须为 0"当基线的下游判据会红。
 
 **不建议上游采纳**：`hetai-package-matrix.yml` 的变量化只对**定义了 `HETAI_PLAN_ROOT` 仓库变量**
 的仓库成立；采纳时必须同时写入仓库变量并写进文档，否则是从"能用但泄漏个人路径"变成"不能用"。
@@ -414,7 +546,7 @@ python3 .github/project/scaffold_gate.py --selftest
 python3 .github/project/scaffold_gate.py
 ```
 
-第 3 步的输出会给出两件事：匹配上游的文件数，以及已登记的容忍条目数（当前 74 / 8）。
+第 3 步的输出会给出两件事：匹配上游的文件数，以及已登记的容忍条目数（当前 74 / 9）。
 
 ## 8. 上游评审的处理（C1–C16）
 
@@ -543,3 +675,20 @@ CMake 3.19 起就有）。**结论保留、理由改掉**：我们仍然选择�
 | N22 | P3 | **接受。** 裸 CMake 遇到非数组值原来**静默跳过**，正是这套改动要消灭的"声明了却没生效"。现在 `message(WARNING "component_requires.<comp> is a <type>, not an array; the edge is ignored …")` 再 `continue()`。同一轮把配方错误消息里的建议值从写死的 `['{self.name}_c']` 改成引用原值 `['{_to}']`——写 `_cpp` 边的用户不会被误导到 `_c` |
 
 复查后的自查 grep 只剩 `+++ b/.github/workflows/hetai-package-matrix.yml` 一行，即模板自己的文件名。
+
+### 8.8 第 9 轮复审（N23–N26 + P3，2026-12-08）
+
+| # | 级别 | 处置 |
+|---|---|---|
+| N23 | P3（carry-over） | **接受。** §3.7 把 `ci-orchestrator.yml` 的 hunk 描述成"1 行"，而它一直是一次 `-` 加十一次 `+` 的 `if/then/else` 回退——**不是实现变了，是这段描述从来没对过**。已按实际内容改写 |
+| N24 | P2 | **接受，先复现再改。** `_genhtml_branch_flags()` 对 lcov 2.x 返回 `[]`，注释理由"2.x 默认读记录"是错的：`/etc/lcovrc:280` 出厂 `branch_coverage = 0`，渲染器**读得到记录、一条都不画**。同一份 `BRDA:4` 的 tracefile，不带队 → `lines/functions` 两项；带队 → `branches=4 hit=1`（25.0%）。现在它返回采集侧同一个 flag，docstring 写明"写记录与读记录在 2.x 是同一个键" |
+| N25 | P2 | **接受。** lcov 改动此前**零文档**。新增 §3.2(e)：四个环节各差一个 flag、两个丢失点（`-a`/`--extract` 会丢掉已采到的记录）、两种 major 键名不同、N24 的错因、以及**采纳方要知道的行为变化**（`branches` 从 `0/0` 变真实值）；§3.2 标题改为"5 处 hunk，5 条说明"；§6 采纳清单新增第 10 项 |
+| N26 | P3 | **接受。** §3.3 那句预算是第 4 轮的历史记录却用现在时写"8（用尽）"，与 §1/§2/§7 的 9 冲突。已改为"当时仍是 8"并注明第 8 轮的抬升 |
+| P3 | P3 | **第 9 轮拒、第 10 轮收。** 理由见 §3.8：单独给 ETL 那一步加守卫会让相邻两步对同一文件抱不同假设；**两步一起改**后守卫才可达。最终两个 hunk 都在 |
+
+### 8.9 第 10 轮复审（N27，2026-12-08）
+
+| # | 级别 | 处置 |
+|---|---|---|
+| N27 | P3 | **接受。** §8 的惯例是每轮复审一个子节，而第 9 轮的 N23–N26 处置只写在修订头与正文里。本节与 §8.8 就是补上的那张表 |
+| （复验） | — | 第 10 轮确认 N23–N26 全部闭环、未发现新的功能性问题；本轮唯一实质改动是把 §8.8 里 P3 的"不采纳"改成"两步一起改"的落地形态 |

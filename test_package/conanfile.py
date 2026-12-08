@@ -56,8 +56,22 @@ def _lcov_branch_flags() -> list:
 
 
 def _genhtml_branch_flags() -> list:
-    """The renderer's half of the same switch: 2.x reads the records by default, 1.x needs the rc."""
-    return [] if _lcov_major() >= 2 else ['--rc', 'lcov_branch_coverage=1']
+    """The renderer's half of the same switch, and it is the **same** switch, not a second one.
+
+    2.x used to look like it needed nothing here because the tracefile already carries `BRDA`
+    records -- and that reasoning is wrong: `/etc/lcovrc` ships `branch_coverage = 0`, so `genhtml`
+    reads the records but renders none unless the key is turned on. Measured on 2.0-1 (the apt
+    version on `ubuntu-latest`): the same tracefile renders `lines/functions` alone without the
+    flag, and `branches=4 hit=1` with it. That is exactly the pair of artefacts disagreeing that
+    `_render_html_report` exists to prevent -- `coverage_summary.json` counting `BRH`/`BRF` while
+    the HTML shows no branch row.
+
+    The key that decides whether a record is *written* and the key that decides whether it is
+    *read* are therefore the same key in both majors, so this returns what the collector returns.
+    Keeping one helper would be shorter; keeping two is what will let a future genhtml grow its own
+    spelling without touching the collector.
+    """
+    return _lcov_branch_flags()
 
 
 def _clear_test_build():

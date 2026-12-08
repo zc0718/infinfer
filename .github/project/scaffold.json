@@ -88,7 +88,7 @@
     "test_package/conanfile.py": "28ca75ff819233055d95334554904c6b1c6ea1eb0665d08ccece714aaac6bf39",
     "CMakeLists.txt": "65cbd4dddf3c0879bd39e9ea4f9f4e635a91e2d4851d5ee30eece008c18dc7b1"
   },
-  "tolerance_budget": 8,
+  "tolerance_budget": 9,
   "tolerated": [
     {
       "path": ".github/workflows/ci-orchestrator.yml",
@@ -136,6 +136,12 @@
       "path": "CMakeLists.txt",
       "why": "the template writes the interface list by hand -- `_c` then `_cpp` -- which is a second copy of a fact `metadata.json:component_requires` already states and `conanfile.py:package_info()` already honours, and the copy drifted: with `_c` first the Python module's link line put the C archive ahead of the C++ one and left `undefined symbol: infr_backend_fc_i8` in a **shared** object, which links fine and fails on import (measured: 366 executable tests green, `python_bindings` red). The fork walks the map with `LENGTH`/`MEMBER` and declares each edge as a target dependency, so metadata is the only place an edge is written; upstream's own interface line is left byte-identical and the hunk is purely additive (measured: 43 added lines, 0 removed)",
       "exit": "drop the entry when the upstream template derives its component edges from metadata.json; if upstream instead only writes `_cpp PUBLIC _c` by hand, the hunk can shrink to one line but the second copy of the fact -- the one that drifted -- remains",
+      "patch": ".github/project/patches/scaffold-forks.patch"
+    },
+    {
+      "path": ".github/workflows/security-linters.yml",
+      "why": "the ETL header install indexes `[0]` of the requirements it filters, so a project whose conandata.yml declares no `etl/` requirement aborts the job on IndexError before any gate runs -- measured: the whole leg died in the setup step, never reaching clang-tidy. The template ships its sample libraries as optional, so 'no etl/' is a legitimate project shape; the toolchain step immediately above already installs only what the mapping names, and the patch makes this step as tolerant as that one",
+      "exit": "drop this entry when upstream makes the install conditional on the requirement being declared, or drops the step along with the sample libraries",
       "patch": ".github/project/patches/scaffold-forks.patch"
     }
   ],

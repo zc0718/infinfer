@@ -36,7 +36,9 @@ jobs:
           # system packages derive from conandata.yml; extend the mapping for new deps whose headers land in src/
           DEPS=$(python3 - <<'PY'
           import yaml
-          reqs = yaml.safe_load(open('conandata.yml'))['requirements']
+          # `or []` and not a bare subscript: this step already treats "not declared" as "nothing to
+          # install", so a missing key must mean the same thing rather than a traceback.
+          reqs = yaml.safe_load(open('conandata.yml')).get('requirements') or []
           mapping = {'zlib': 'zlib1g-dev', 'pcre2': 'libpcre2-dev', 'eigen': 'libeigen3-dev'}
           pkgs = {mapping[r.split('/')[0]] for r in reqs if r.split('/')[0] in mapping}
           print(' '.join(sorted(pkgs)))
@@ -46,10 +48,18 @@ jobs:
           # apt clang-format 18 lacks the "Language: C" section (< 19) -- pin the pip build
           python3 -m pip install --only-binary :all: clang-format==23.1.0
 
-      # ETL is header-only with no apt package: fetch the version declared in conandata.yml
+      # ETL is header-only with no apt package: fetch the version declared in conandata.yml.
+      # The step above already tolerates a requirement that is absent from conandata.yml -- it
+      # installs only what the mapping names -- and this one did not: indexing `[0]` of an empty
+      # match list aborts the job before any gate runs. The template's own sample libraries are
+      # optional, so "no etl/ requirement" is a legitimate project shape and skips the fetch.
       - name: Install ETL headers (version from conandata.yml)
         run: |
-          ETL_VER=$(python3 -c "import yaml; d=yaml.safe_load(open('conandata.yml')); print([r for r in d['requirements'] if r.startswith('etl/')][0].split('/')[1])")
+          ETL_VER=$(python3 -c "import yaml; d=yaml.safe_load(open('conandata.yml')); m=[r for r in d.get('requirements') or [] if r.startswith('etl/')]; print(m[0].split('/')[1] if m else '')")
+          if [ -z "${ETL_VER}" ]; then
+            echo "conandata.yml names no etl/ requirement: nothing to fetch, ETL_INC stays unset"
+            exit 0
+          fi
           curl --proto '=https' --proto-redir '=https' -sSL -o /tmp/etl.zip "https://github.com/ETLCPP/etl/archive/refs/tags/${ETL_VER}.zip"
           unzip -q /tmp/etl.zip -d /tmp/etl-src
           echo "ETL_INC=/tmp/etl-src/etl-${ETL_VER}/include" >> "$GITHUB_ENV"
