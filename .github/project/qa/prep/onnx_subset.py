@@ -251,6 +251,40 @@ def silu_pairs(model):
     return pairs
 
 
+def _fold_constant_nodes(model):
+    """A `Constant` **node** is an initializer written as a node; fold it back.
+
+    Modern exporters emit shape and weight constants this way, and treating them as unsupported
+    refused a whole graph over a difference in spelling -- the defect class ADR-010 names. The fold
+    is done on a copy so neither entry point can be surprised by a model it has seen before.
+
+    现代导出器把形状与权重常量写成这种方式，而把它当不支持，会因为一种拼写差异拒绝整张图——正是
+    ADR-010 点名的缺陷类。折叠在副本上做，于是两个入口都不会被"已经见过的模型"绊到。
+    """
+    if not any(node.op_type == "Constant" for node in model.graph.node):
+        return model
+    folded = type(model)()
+    folded.CopyFrom(model)
+    keep = []
+    for node in folded.graph.node:
+        if node.op_type != "Constant":
+            keep.append(node)
+            continue
+        value = None
+        for attr in node.attribute:
+            if attr.name == "value":
+                value = attr.t
+        if value is None or len(node.output) != 1:
+            raise Unsupported(f"{node.name or 'Constant'}: a Constant node needs a `value` tensor "
+                              "and exactly one output")
+        tensor = folded.graph.initializer.add()
+        tensor.CopyFrom(value)
+        tensor.name = node.output[0]
+    del folded.graph.node[:]
+    folded.graph.node.extend(keep)
+    return folded
+
+
 def check(model):
     """`[(node_name, reason)]` for everything outside the subset.
 
@@ -258,6 +292,7 @@ def check(model):
     here" without running it.
     """
     problems = []
+    model = _fold_constant_nodes(model)
     silu_outputs = set(silu_pairs(model))
     opset = max((entry.version for entry in model.opset_import), default=0)
     if opset > MAX_OPSET:
@@ -368,9 +403,20 @@ def check(model):
                     problems.append((label, "ReduceMean axes must be a static integer "
                                             "initializer when given as an input"))
             keepdims = int(attrs["keepdims"].i) if "keepdims" in attrs else 1
-            if sorted(axis % 4 for axis in axes) != [2, 3] or keepdims != 1:
+            # `keepdims=0` is accepted as well, because it is the same arithmetic: `mean_hw` writes
+            # one value per channel, and `[1, C]` and `[1, 1, 1, C]` hold those values in the same
+            # order. The blob spells the result rank 4 like every other tensor in it (the importer
+            # already normalises NCHW to NHWC globally), and a consumer that needs another rank
+            # carries its own geometry -- `matmul` states it, `fc` reads element counts. Refusing
+            # the keepdims-free spelling only made a real export's tail un-importable.
+            #
+            # `keepdims=0` 也接受，因为算术是同一个：`mean_hw` 每通道写一个值，而 `[1, C]` 与
+            # `[1, 1, 1, C]` 装的就是那组值、顺序相同。blob 把结果拼成秩 4（导入器本来就全局
+            # 做 NCHW→NHWC 归一化），需要别的秩的消费者自带几何——`matmul` 显式声明，`fc` 读元素
+            # 个数。拒绝不写 keepdims 的那种拼法，只是让一份真导出的尾巴变得无法导入。
+            if sorted(axis % 4 for axis in axes) != [2, 3] or keepdims not in (0, 1):
                 problems.append((label, f"ReduceMean(axes={axes}, keepdims={keepdims}) is not a "
-                                        "global average pool; only axes=[2,3] with keepdims=1 "
+                                        "global average pool; only axes=[2,3] with keepdims 0 or 1 "
                                         "is in the subset"))
     return problems
 
@@ -490,6 +536,7 @@ def ensure_constant_slot(name, declare, shape_of, slot_of, weights):
 
 def translate(model):
     """ONNX model -> v2 blob bytes. Raises `Unsupported`, naming the node."""
+    model = _fold_constant_nodes(model)
     problems = check(model)
     if problems:
         name, reason = problems[0]
@@ -505,6 +552,54 @@ def translate(model):
     slot_of = {}
     shape_of = {}
     alias_of = {}
+    # Who produced each tensor, by ONNX op type. Needed by the rank-changing `Reshape` guard below:
+    # a reshape's meaning is defined in ONNX's own layout, and the importer converts NCHW to NHWC
+    # for the operators that care -- so the same bytes flattened after a conversion are a different
+    # tensor. Failing closed is the only honest option; the remedy (make the layout explicit with a
+    # `Transpose` before the `view`) is named in the message.
+    #
+    # 每个张量由哪种 ONNX 算子产出。下面的"改秩 Reshape"守卫需要它：reshape 的含义是在 ONNX 自己的
+    # 布局里定义的，而导入器对在意布局的算子做了 NCHW→NHWC 转换——所以转换之后同样的字节摊开是另一个
+    # 张量。失败关闭（fail closed）是唯一诚实的做法；补救办法（在 `view` 之前用 `Transpose` 把布局
+    # 写明）写在消息里。
+    producer = {}
+    producer_node = {}
+    for entry in model.graph.node:
+        for name in entry.output:
+            producer[name] = entry.op_type
+            producer_node[name] = entry
+    layout_converted = {"Conv", "ConvTranspose", "MaxPool", "GlobalAveragePool", "ReduceMean"}
+    # Tensors whose NHWC order the model itself has stated -- the outputs of a `(0, 2, 3, 1)`
+    # transpose. A rank-changing `Reshape` on one of these flattens the same order the model meant,
+    # so the guard below accepts it; a reshape straight off a converted producer does not, because
+    # then only this importer knows the order and the model's meaning is the NCHW one (G-524).
+    #
+    # 模型自己**说明过** NHWC 顺序的张量——`(0, 2, 3, 1)` 转置的输出。对其一做改秩 `Reshape`，摊开
+    # 的顺序就是模型的本意，所以下面的闸接受它；而直接接在被转换算子的产出上则不行，因为那时只有
+    # 本导入器知道那个顺序、模型的意思是 NCHW 那个（G-524）。
+    layout_declared: set = set()
+
+    # A 2-D transpose whose only job is to feed a product is folded into that product's
+    # `transpose_b` flag, so the node itself must not be emitted: it would be a node the reader has
+    # to run for no result anyone reads, and over a *reshaped view* it is one the reader cannot run
+    # at all (gaps G-524). Computing the set up front is what makes the skip possible at emit time,
+    # because the product comes after the transpose in the graph.
+    #
+    # 只为喂乘积而存在的 2 维转置会被折进那个乘积的 `transpose_b` 标志，所以那个节点本身不能再发出：
+    # 它会让读取器为一个没人读的结果跑一次，而作用在**改秩视图**上时更是读取器根本跑不了的那种
+    # （gaps G-524）。提前算好这个集合，才能在发射时跳过它——因为乘积在图上位于转置之后。
+    folded_into_product = set()
+    for entry in model.graph.node:
+        if entry.op_type != "MatMul":
+            continue
+        for name in entry.input:
+            maker = producer_node.get(name)
+            if maker is None or maker.op_type != "Transpose":
+                continue
+            perm = _attrs(maker).get("perm")
+            perm = [int(v) for v in perm.ints] if perm is not None else []
+            if perm == [1, 0]:
+                folded_into_product.add(name)
     silu_outputs = set(silu_pairs(model))
     nodes = []          # {"op": <OP key>, "in"/"out"/"w"/"b": names, "p": tuple, "act": key}
 
@@ -575,7 +670,17 @@ def translate(model):
                     raise Unsupported(f"{label}: Reshape target {node.input[1]!r} is not a static "
                                       "integer initializer")
                 requested = [int(axis) for axis in target]
-                after = int(np.prod([v for v in requested if v != 0]))
+                # Resolved **before** the element count is compared: a `-1` axis is part of the
+                # target's spelling and not part of its size, and comparing `prod` on the raw list
+                # counted it as a -1 extent (a real export's `view(k, -1)` came out as 8 * -1 = -8).
+                #
+                # 元素个数比较**之前**先解析：`-1` 是目标形状的拼法而不是它的尺寸，直接在原始表上算
+                # `prod` 会把它当成 -1 的尺寸（一份真导出的 `view(k, -1)` 被算成 8 * -1 = -8）。
+                resolved = _resolve_reshape(requested, shape_of[src])
+                if resolved is None:
+                    raise Unsupported(f"{label}: Reshape target {requested} is not a static shape "
+                                      "this importer can resolve")
+                after = int(np.prod(resolved))
                 before = int(np.prod(shape_of[src]))
                 if after != before:
                     raise Unsupported(f"{label}: Reshape changes the element count ({before} -> "
@@ -592,10 +697,15 @@ def translate(model):
                 # **形状**按 reshape 的要求记下来，因为那才是这个张量的真相。无法从槽推出几何的消费者
                 # （mask 乘积，它的槽还说秩 4）从 `shape_of` 读、并把几何带在节点参数里，这正是 `conv2d`
                 # 已有的"节点说出它的意思"。物化视图则需要一个格式里没有的 `copy` 操作码。
-                resolved = _resolve_reshape(requested, shape_of[src])
-                if resolved is None:
-                    raise Unsupported(f"{label}: Reshape target {requested} is not a static shape "
-                                      "this importer can resolve")
+                if (len(resolved) != len(shape_of[src])
+                        and producer.get(src) in layout_converted
+                        and node.input[0] not in layout_declared):
+                    raise Unsupported(
+                        f"{label}: a rank-changing Reshape after {producer.get(src)} would flatten a "
+                        "tensor whose layout this importer has already converted (NCHW -> NHWC), so "
+                        "the reshape's meaning would change. Make the layout explicit before the "
+                        "view -- e.g. `x.permute(0, 2, 3, 1).reshape(...)` -- and the same graph "
+                        "becomes expressible")
                 shape_of[node.output[0]] = list(resolved)
                 alias_of[node.output[0]] = src
                 continue
@@ -706,8 +816,21 @@ def translate(model):
             # 两条 deferred 的结论相同——blob 带得动参数、导入器没打包——而它们都是纯打包，所以在这里
             # 收口。`transpose` 要 `(rank, perm 四个 3 位字段打包)`；`concat` 要轴在 `p[0]`、两个
             # 操作数在 `in`/`w`，所以三个以上输入的变长节点按名字拒绝而不是折链。
+            if node.output[0] in folded_into_product:
+                src = edge(node.input[0])
+                alias_of[node.output[0]] = src
+                shape_of[node.output[0]] = list(shape_of[src])
+                continue
             src = edge(node.input[0])
-            src_shape = shape_of.get(src)
+            # The **immediate** operand's declared shape, not the aliased source's: a rank-changing
+            # `Reshape` records what the tensor it names is, while `edge()` walks back to the bytes.
+            # Reading the aliased shape made a transposed rank-2 view look like rank 4, and the
+            # permutation was then refused -- correctly, for the wrong question.
+            #
+            # 取**紧邻操作数**声明的形状，而不是别名源的：改秩的 `Reshape` 记下的是它命名的那个张量
+            # 是什么，而 `edge()` 走回到字节。读别名源的形状，会让被转置的秩 2 视图看起来像秩 4，
+            # 于是排列被拒——拒得对，但问的是错的问题。
+            src_shape = shape_of.get(node.input[0]) or shape_of.get(src)
             if not src_shape:
                 raise Unsupported(f"{label}: the input shape is not known")
             rank = len(src_shape)
@@ -716,6 +839,24 @@ def translate(model):
                 perm = [int(v) for v in perm.ints] if perm is not None else list(range(rank))[::-1]
                 if sorted(perm) != list(range(rank)):
                     raise Unsupported(f"{label}: perm {perm} is not a permutation of rank {rank}")
+                # A rank-4 `(0, 2, 3, 1)` transpose is the model **declaring** NCHW->NHWC, which is
+                # the layout the blob already stores. It is therefore an identity here, not an
+                # arithmetic step: emitting it would permute bytes that are already in that order,
+                # and the graph would run to completion with every downstream number wrong -- the
+                # failure a shape check cannot see, because the permuted rank-4 shape is legal.
+                # The rank-2 view of this tensor is stated by the product's own `(m, k, n)` record,
+                # so nothing needs materialising.
+                #
+                # 秩 4 的 `(0, 2, 3, 1)` 转置是模型在**声明** NCHW->NHWC，而这正是 blob 已经存着的
+                # 布局。所以它在这里是恒等，不是一步算术：照发一个节点会把已经按这个顺序排好的字节
+                # 再置换一次，图照样跑完、而下游每个数都是错的——形状检查看不见这种失败，因为置换后
+                # 的秩 4 形状是合法的。这张张量的秩 2 视图由乘积自己的 `(m, k, n)` 记录说明，不需要
+                # 落地。
+                if len(src_shape) == 4 and perm == [0, 2, 3, 1]:
+                    alias_of[node.output[0]] = src
+                    shape_of[node.output[0]] = list(src_shape)
+                    layout_declared.add(node.output[0])
+                    continue
                 out_dims = [src_shape[axis] for axis in perm]
                 packed = 0
                 for axis, value in enumerate(perm):
@@ -1382,15 +1523,36 @@ def translate(model):
                                  np.ascontiguousarray(value, dtype="<f4").tobytes())
                 return name
 
+            # The fold happens **before** the rank and extent checks, because it changes which tensor
+            # the second operand *is*: `A @ B.t()` has a rank-2 `B`, and the transpose wrapping it is
+            # the only reason the expression looks rank-4 on one side.
+            #
+            # 折叠发生在**秩与尺寸检查之前**，因为它改变了第二操作数**是**哪个张量：`A @ B.t()` 的
+            # `B` 是秩 2 的，外面那层转置只是让这个表达式在某一侧看起来像秩 4。
+            transpose_b = 0
+            folded = producer_node.get(rhs_name)
+            if folded is not None and folded.op_type == "Transpose":
+                perm = _attrs(folded).get("perm")
+                perm = [int(v) for v in perm.ints] if perm is not None else []
+                if perm == [1, 0]:
+                    rhs_name = folded.input[0]
+                    transpose_b = 1
             a_dims = operand_dims(lhs_name)
             b_dims = operand_dims(rhs_name)
             if a_dims is None or b_dims is None:
                 raise Unsupported(f"{label}: a MatMul operand is neither produced nor a constant")
             if len(a_dims) != 2 or len(b_dims) != 2:
                 raise Unsupported(f"{label}: only a rank-2 MatMul is supported, got {a_dims} x {b_dims}")
-            if a_dims[1] != b_dims[0]:
-                raise Unsupported(f"{label}: the reduction extents disagree ({a_dims} x {b_dims})")
-            out_dims = [int(a_dims[0]), int(b_dims[1])]
+            # The reduction axis sits first in `[K, N]` and last in `[N, K]`, and which one this is
+            # depends on whether a transpose was folded a few lines up.
+            #
+            # 归约轴在 `[K, N]` 里排第一、在 `[N, K]` 里排最后，而这里是哪一种取决于上面几行有没有
+            # 折掉一层转置。
+            reduction = int(b_dims[1] if transpose_b else b_dims[0])
+            if a_dims[1] != reduction:
+                raise Unsupported(f"{label}: the reduction extents disagree ({a_dims} x {b_dims}, "
+                                  f"transpose_b={transpose_b})")
+            out_dims = [int(a_dims[0]), int(b_dims[0] if transpose_b else b_dims[1])]
             shape_of[node.output[0]] = list(out_dims)
             declare(node.output[0], list(out_dims), b"")
             a_slot = operand_slot(lhs_name)
@@ -1402,7 +1564,8 @@ def translate(model):
             # `p = (m, k, n, transpose_b)`。
             nodes.append({"op": "matmul", "inputs": [a_slot, b_slot],
                           "outputs": [node.output[0]],
-                          "p": (int(a_dims[0]), int(a_dims[1]), int(b_dims[1]), 0)})
+                          "p": (int(a_dims[0]), int(a_dims[1]),
+                                int(b_dims[0] if transpose_b else b_dims[1]), transpose_b)})
             continue
 
         if kind in BINARY_OPS:

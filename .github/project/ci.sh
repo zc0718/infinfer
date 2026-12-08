@@ -100,10 +100,32 @@ if python3 -c "import onnx" >/dev/null 2>&1; then
     # 以及分割头**本身**的那个组合：`Conv -> ConvTranspose -> Conv` 加两个图输出。三个算子各有自己的
     # 测试；只有这一条能发现整条链接反了。
     python3 .github/project/qa/prep/emit_onnx_seg_blob.py --selftest || status=1
+    # And the product a segmentation mask actually needs, imported from a hand-built export: the
+    # one place where `matmul`'s `(m, k, n)` record and a `Reshape`-fed operand meet. Needs numpy
+    # and `onnx`, not torch, so it runs wherever the block above does.
+    #
+    # 以及分割 mask 真正需要的那个乘积，从一份手搭的导出导入：`matmul` 的 `(m, k, n)` 记录与
+    # `Reshape` 喂来的操作数相遇的唯一一处。它要 numpy 与 `onnx`、不要 torch，所以上面那段能跑
+    # 的地方它就能跑。
+    python3 .github/project/qa/prep/emit_onnx_matmul_blob.py --selftest || status=1
 else
     echo "[ci] emit_onnx_blob.py --selftest NOT run: this python3 has no 'onnx' package"
     echo "[ci] emit_onnx_transconv_blob.py --selftest NOT run: this python3 has no 'onnx' package"
     echo "[ci] emit_onnx_seg_blob.py --selftest NOT run: this python3 has no 'onnx' package"
+    echo "[ci] emit_onnx_matmul_blob.py --selftest NOT run: this python3 has no 'onnx' package"
+fi
+# The whole-tail fixture is generated from a **real torch export**, so regenerating it needs torch
+# -- which no runner in this project has. Saying so in the log is the point: a fixture whose
+# generator silently never runs is a fixture nobody can rebuild, and the difference between "checked
+# and green" and "not checked" must not have to be inferred from the absence of a line.
+#
+# 整条尾巴的夹具是从一份**真的 torch 导出**生成的，所以复算它要 torch——本项目的 runner 都没有。
+# 把这件事写进日志才是重点：一个生成器从不运行的夹具，是谁也重建不了的夹具，而“检查过且绿”与
+# “没检查”之间的差别，不该靠日志里少了一行去推断。
+if python3 -c "import torch" >/dev/null 2>&1; then
+    python3 .github/project/qa/prep/emit_onnx_seg_mask_blob.py --selftest || status=1
+else
+    echo "[ci] emit_onnx_seg_mask_blob.py --selftest NOT run: this python3 has no 'torch' package"
 fi
 python3 .github/project/qa/prep/tflite_subset.py || status=1
 # The two int8 fixture generators are pure Python: no numpy, no flatbuffers, no generated schema, so

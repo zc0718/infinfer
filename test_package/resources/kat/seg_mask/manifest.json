@@ -1,0 +1,18 @@
+{
+  "fixture": "seg_mask",
+  "why": "a whole segmentation tail imported from a torch export: Conv -> ConvTranspose -> Conv plus ReduceMean/Gemm/Reshape/MatMul, two graph outputs",
+  "graph": [
+    "input(x)",
+    "conv2d(neck)",
+    "transpose_conv(up)",
+    "conv2d(protos)",
+    "mean_hw(pooled)",
+    "fc(coef)",
+    "matmul(coef @ protos.view(-1, k).T -> masks)",
+    "output(masks, protos)"
+  ],
+  "node_count": 8,
+  "folded": "Transpose(0,2,3,1) is the layout declaration (identity); Reshape is a shape statement carried by the product; Transpose(1,0) is `transpose_b`",
+  "arithmetic": "dyadic weights and input, compared with equality",
+  "requires": "torch + onnx to regenerate; the blob alone to run"
+}
