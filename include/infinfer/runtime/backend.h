@@ -266,13 +266,26 @@ typedef struct infr_backend_fc_i8_args {
     int32_t shift;
     /** @brief [en] Output zero point. @brief [zh] 输出零点。 */
     int32_t output_zero_point;
-    /** @brief [en] Scratch from `infr_backend_fc_i8_scratch_bytes`, or NULL when
-   * that returned 0.
-   * @brief [zh] 来自 `infr_backend_fc_i8_scratch_bytes` 的临时缓冲；它返回 0
-   * 时为 NULL。 */
+    /* Every doxygen block in this header ends with the closer on a line of its own, and that is a
+     * documentation-build requirement rather than a style choice: `docs/build.py` drops the `[zh]`
+     * half before Doxygen runs the English build, so a closer sharing a line with `[zh]` text
+     * disappears with it and leaves the block open. The pipeline then stops with "1 block
+     * comment(s) unclosed" and Doxygen documents nothing -- measured on 2026-12-08. This file was
+     * written on 2026-12-04 and the documentation leg had not been triggered since, so the defect
+     * sat here invisible until a commit carried the `:book:` trigger. Written down because the next
+     * field added to this header will be written the same way.
+     *
+     * 本头文件里每一个 doxygen 块都以独占一行的结束符收尾，这是**文档构建的要求**而不是风格选择：
+     * `docs/build.py` 在 Doxygen 跑英文构建之前会丢掉 `[zh]` 那一半，所以与 `[zh]` 同行写的结束符
+     * 会一起消失、把注释块留在打开状态。流水线于是停在"1 block comment(s) unclosed"，Doxygen
+     * 什么都不记录——2026-12-08 实测。本文件写于 2026-12-04，而文档腿此后一直没被触发，所以这个
+     * 缺陷一直隐形，直到某次提交带上 `:book:` 触发词。写在这里，是因为下一个往本头文件加字段的人
+     * 会照着同一种写法写。 */
+    /** @brief [en] Scratch from `infr_backend_fc_i8_scratch_bytes`, or NULL when that returned 0.
+     * @brief [zh] 来自 `infr_backend_fc_i8_scratch_bytes` 的临时缓冲；它返回 0 时为 NULL。
+     */
     void *scratch;
-    /** @brief [en] How many bytes `scratch` has. @brief [zh] `scratch`
-   * 有多少字节。 */
+    /** @brief [en] How many bytes `scratch` has. @brief [zh] `scratch` 有多少字节。 */
     uint32_t scratch_bytes;
 } infr_backend_fc_i8_args;
 

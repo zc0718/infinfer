@@ -233,7 +233,15 @@ static int8_t i8_from_real(float value, const infr_quant *quant) {
 static infr_status act_none_i8(const int8_t *in, int8_t *out, uint32_t n, const infr_quant *quant) {
     (void)quant;
     if (in != out) {
-        memmove(out, in, (size_t)n);
+        /* `memmove` and not `memcpy`, and the suppression says which: the identity activation is the
+         * one kernel a caller may legitimately run in place, so the two ranges may overlap and
+         * `memcpy` would be undefined exactly there. The length is the caller's validated element
+         * count, and both bounds are the caller's buffers.
+         *
+         * 用 `memmove` 而不是 `memcpy`，而抑制注释说的就是这件事：恒等激活是调用方**可以**原地跑的
+         * 那一个内核，所以两个区间可能重叠，`memcpy` 恰在那里是未定义行为。长度是调用方校验过的
+         * 元素数，两端也都是调用方的缓冲区。 */
+        memmove(out, in, (size_t)n); /* DevSkim: ignore DS154189 */
     }
     return INFR_OK;
 }

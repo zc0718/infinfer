@@ -231,7 +231,17 @@ infr_status infr_softmax_i8(const int8_t *in, int8_t *out, uint32_t rows, uint32
     {
         uint32_t bits = 0U;
         uint32_t exponent_field;
-        memcpy(&bits, &in_quant->scale, sizeof bits);
+        /* Type punning, not a buffer copy: the destination is `bits` and the length is `sizeof bits`,
+         * so the length-confusion class DS121708 exists for cannot occur here. The alternative is a
+         * `union`, which is undefined behaviour in C99 for this direction; the standard's blessed
+         * spelling of "same bytes, different type" is this call. Suppressed with the reason rather
+         * than restructured into something that only looks safer.
+         *
+         * 类型双关，不是缓冲区拷贝：目标是 `bits`、长度是 `sizeof bits`，所以 DS121708 要抓的长度
+         * 混淆这一类在这里不可能发生。另一种写法是 `union`，而在 C99 里这个方向是未定义行为；标准
+         * 认可的"同一批字节、另一种类型"的拼法就是这次调用。带理由抑制，而不是重构成一个只是**看起来**
+         * 更安全的写法。 */
+        memcpy(&bits, &in_quant->scale, sizeof bits); /* DevSkim: ignore DS121708 */
         exponent_field = (bits >> 23) & 0xFFU;
         /* A zero, subnormal, infinite or NaN scale has no such split; the caller's record is wrong. */
         if (exponent_field == 0U || exponent_field == 0xFFU) {
