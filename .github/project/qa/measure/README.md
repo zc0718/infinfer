@@ -16,6 +16,7 @@ Conan cache and (for two of them) the XNNPACK package, so they are declared in
 | `measure_xnnpack_i8.cxx` | int8 conv: this library vs XNNPACK qs8/qc8w | same |
 | `measure_pool_bits.cxx` | does the pool change the output **bits**? one operator, four arrangements, byte comparison | the XNNPACK package only — it links nothing of ours |
 | `provision_policy.cxx` | measures the pool crossover **on this device** and mints the policy blob (S3.7b) | the XNNPACK package + clean library objects (it calls `infr_backend_policy_mint`) |
+| `measure_instr_ab.c` | **instructions per call and per MAC**, scalar vs this build's vector tier, on a target ISA under qemu (no silicon; ADR-008) | the ARM toolchain from the Conan cache + `qemu-arm` |
 | `op_census.py` | which ONNX operators real exported models need, checked against `matrix.yml` | `torch`, `torchvision`, `onnx`, `pyyaml` |
 
 ## Running them
