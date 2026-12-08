@@ -218,6 +218,22 @@ struct op_row {
    * "这一行是反向可以挂上去的位置，不是反向本身"：训练单元带着理由拒绝它，而不是报"漏了注册"。
    */
     bool reverse_in_unit = false;
+    /* How many output slots this row declares; 1 for everything but `svdf`. The graph refuses
+     * `node.output_count != row->outputs`, so a row that says 1 keeps exactly the refusal it always
+     * had, and a row that says 2 accepts a second slot **and nothing else changes**: every existing
+     * row reads 1 here, so every existing graph takes the same path with the same comparison result.
+     *
+     * `svdf` is the one row that needs 2, and the reason is checkable rather than stylistic:
+     * `infr_svdf_f32` writes the activations into `output` and **then** shifts the delay line in
+     * `state`, so the two cannot be the same slot -- aliasing them would destroy the output.
+     *
+     * 这一行声明几个输出槽；除 `svdf` 外都是 1。图层拒绝 `node.output_count != row->outputs`，所以
+     * 声明 1 的行保有的正是它一直有的那条拒绝，而声明 2 的行接受第二个槽、**别的什么都不变**：每一
+     * 个既有行在这里都读到 1，于是每一张既有图走的都是同一条路、同一个比较结果。
+     *
+     * 需要 2 的只有 `svdf`，理由是可核对的而不是风格上的：`infr_svdf_f32` 把激活写进 `output`、
+     * **然后**才在 `state` 里移位延迟线，所以两者不能是同一个槽——别名会把输出毁掉。 */
+    uint32_t outputs = 1U;
 };
 
 inline constexpr op_row kOps[] = {
@@ -338,6 +354,18 @@ inline constexpr op_row kOps[] = {
      * 任何别名。真正需要别名的是 `svdf`，那是一个独立的决定。 */
     {"lstm_fused", nullptr, false, 15U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/0U,
      /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false},
+    /* `svdf` is the only row with **two** output slots: the activations and the advanced delay line.
+     * Its operand list is `{input, weights_feature, weights_time, state, bias?}` -- the state sits at
+     * index 3 and is also `outputs[1]`, which is what "in-out" means here: one slot that the routine
+     * reads and then writes. Bias is last and optional, exactly as `conv2d`'s is, so the operand that
+     * may be absent is not the one whose index matters.
+     *
+     * `svdf` 是唯一有**两个**输出槽的行：激活与推进后的延迟线。它的操作数列表是
+     * `{input, weights_feature, weights_time, state, bias?}`——state 在索引 3，同时也是 `outputs[1]`，
+     * 这就是这里"双向"的含义：一个例程先读、后写的槽。偏置在最后且可选，与 `conv2d` 的偏置一样，于是
+     * "可能缺席的那个操作数"不是"下标要紧的那个"。 */
+    {"svdf", nullptr, false, 5U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/4U,
+     /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false, /*outputs=*/2U},
     /* `pad` is the second composed row a node can name. It needs no workspace,
      * so unlike `slice` it borrows nothing from the graph -- the only thing it
      * needs that a kernel cannot supply is the rank, and that is what

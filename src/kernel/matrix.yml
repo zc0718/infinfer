@@ -906,26 +906,28 @@ composed:
     onnx: []
     kat: pending
     uses: [fc, mul, add]
-    # Implemented, tested and reachable -- but through the **blob executor**, not through
-    # `infr_graph_forward`. The obstacle is precise and measured: `infr_svdf_f32` computes the
-    # activations into `output` and **then shifts the delay line in `state`**, so an output that
-    # aliased the state slot would be overwritten by that shift. The two are genuinely different
-    # slots, which means a node whose `output_count` is **two** -- and "one output per node" is
-    # assumed in six places at the graph level (`graph_exec.cpp` 4, `graph_train.cpp` 2) plus the
-    # `output_count != 1U` refusal in `infr_graph_init`.
+    # `node: true`, and it is the only row in the matrix with **two** output slots. The reason is
+    # checkable rather than stylistic: `infr_svdf_f32` writes the activations into `output` and
+    # **then** shifts the delay line in `state`, so the two cannot be the same slot -- aliasing them
+    # would destroy the output. The node therefore names `{output, state}` as outputs and the state
+    # is **also** `inputs[3]`: one slot the routine reads and then writes, which is what in-out
+    # means here and what the graph now checks (`node.outputs[1] == node.inputs[3]`) rather than
+    # assumes.
     #
-    # That is a real node-model change, and it is not taken here: it would touch the loop every
-    # graph goes through, for 2 of the corpus's 149 models, with no way to keep the regression
-    # surface at zero. A second output slot is the shape it needs when something justifies it.
+    # What that cost the graph is one table cell and one relaxed comparison: `row->outputs` is 1 for
+    # every other row, so every existing graph takes the same path. A GRAD graph refuses the
+    # combination outright -- the forward would overwrite the state a reverse has to read, and this
+    # operator has no reverse either way.
     #
-    # 已实现、已测、可达——但走的是 **blob 执行器**而不是 `infr_graph_forward`。障碍是精确量到的：
-    # `infr_svdf_f32` 先把激活算进 `output`、**然后**在 `state` 里移位延迟线，所以一个与 state 槽别名的
-    # output 会被那次移位覆盖掉。两者确实是不同的槽，意味着这个节点的 `output_count` 必须是 **2**——而
-    # "一节点一输出"在图这一层被假定了六处（`graph_exec.cpp` 4 处、`graph_train.cpp` 2 处），外加
-    # `infr_graph_init` 里那句 `output_count != 1U` 的拒绝。
+    # 记 `node: true`，而它是矩阵里**唯一**有两个输出槽的行。理由可核对而非风格：`infr_svdf_f32` 把激活
+    # 写进 `output`、**然后**才在 `state` 里移位延迟线，所以两者不能是同一个槽——别名会把输出毁掉。于是
+    # 节点把 `{output, state}` 记为输出，而 state **同时**是 `inputs[3]`：一个例程先读后写的槽，这就是
+    # 这里"双向"的含义，也是图层现在**查**（`node.outputs[1] == node.inputs[3]`）而不假定的东西。
     #
-    # 那是一次真正的节点模型改动，这里**不做**：它要动每一张图都会走的那层循环，只为 149 个模型里的 2 个，
-    # 且无法把回归面压到零。等有东西值得时，它的形状是"第二个输出槽"。
+    # 这给图层带来的代价是一格表单元加一处被放宽的比较：其它每一行的 `row->outputs` 都是 1，所以每张
+    # 既有图走的都是同一条路。GRAD 图直接拒绝这个组合——前向会覆盖反向必须读的状态，而本算子本来也没有
+    # 反向。
+    node: true
     dtype_quant: [[fp32, none]]
     grad: no-grad
     grad_why: >-

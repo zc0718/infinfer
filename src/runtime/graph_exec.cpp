@@ -166,7 +166,12 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
         if (row == nullptr || node.inputs == nullptr || node.outputs == nullptr) {
             return INFR_ERR_UNSUPPORTED;
         }
-        if (node.input_count > row->arity || node.output_count != 1U ||
+        /* `row->outputs` is 1 for every row but `svdf`, so this is the same refusal it has always
+         * been for every other node -- the comparison result cannot change for a graph that exists.
+         *
+         * 除 `svdf` 外每一行的 `row->outputs` 都是 1，所以对其它任何节点这仍是它一直有的那条拒绝
+         * ——对一张已经存在的图，比较结果不可能改变。 */
+        if (node.input_count > row->arity || node.output_count != row->outputs ||
             node.input_count < (row->arity_min == 0U ? row->arity : row->arity_min)) {
             return INFR_ERR_UNSUPPORTED;
         }
@@ -259,16 +264,28 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
              * 它。那里缺 scale 意味着调用方从没填过的图输入——在这里拒掉，理由与输出侧那条相同。 */
             return INFR_ERR_INVALID_ARGUMENT;
         }
-        if (out >= slot_count) {
-            return INFR_ERR_INVALID_ARGUMENT;
+        /* Every output this node declares, not just the first: a second slot with no producer would
+         * be readable by a later node as if it were a graph input, and would never be checked for
+         * being written twice. The loop is one iteration for every row but `svdf`, so the pass over
+         * an existing graph is unchanged.
+         *
+         * 这个节点声明的**每一个**输出，而不只是第一个：一个没有产出者的第二槽会被后面的节点当作
+         * 图输入来读，也永远不会被查"写两次"。除 `svdf` 外每一行这个循环都只转一圈，于是对既有图的
+         * 这一趟没有变化。 */
+        for (uint32_t o = 0U; o < node.output_count; ++o) {
+            const uint32_t produced = node.outputs[o];
+            if (produced >= slot_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (producer[produced] != -1) {
+                return INFR_ERR_INVALID_ARGUMENT; /* written twice */
+            }
+            producer[produced] = static_cast<int32_t>(n);
         }
-        if (producer[out] != -1) {
-            return INFR_ERR_INVALID_ARGUMENT; /* written twice */
-        }
-        producer[out] = static_cast<int32_t>(n);
     }
     for (uint32_t n = 0U; n < node_count; ++n) {
         const infr_graph_node& node = nodes[n];
+        const op_row* row = find_op(node.op);
         const uint32_t out = node.outputs[0];
         for (uint32_t i = 0U; i < node.input_count; ++i) {
             const uint32_t in = node.inputs[i];
@@ -278,7 +295,16 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
        *
        * 产出者还没跑过，说明节点表不是执行序：接受它就会读到未初始化的内存，产出一个看起来
        * 合理的模型。 */
-            if (producer[in] != -1 && producer[in] >= static_cast<int32_t>(n)) {
+            /* `producer[in] == n` means **this** node produces the slot it reads -- in-place, which
+             * only `svdf` declares. It is allowed for exactly the rows that say `outputs > 1`, so
+             * the rule for every other row is unchanged: a producer that has not run yet is still
+             * refused, and the only relaxed case is the one a row asked for.
+             *
+             * `producer[in] == n` 表示**这个**节点产出它自己读的槽——就地，只有 `svdf` 会声明它。
+             * 它只为声明了 `outputs > 1` 的行放行，于是其它每一行的规则不变：还没跑的产出者照样被拒，
+             * 唯一被放宽的情形是某一行主动要求的那一个。 */
+            const bool in_place = producer[in] == static_cast<int32_t>(n) && row->outputs > 1U;
+            if (producer[in] != -1 && producer[in] >= static_cast<int32_t>(n) && !in_place) {
                 return INFR_ERR_INVALID_ARGUMENT;
             }
         }
@@ -322,6 +348,29 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                 if (y_shape.dims[a] != expected.dims[a]) {
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
+            }
+        } else if (same_name(node.op, "svdf")) {
+            /* The in-out contract, checked rather than assumed: `outputs[1]` must be **the same slot**
+             * as `inputs[3]`, because the routine reads the delay line and then writes it back. A
+             * node that named two different slots would leave the graph allocating a buffer nothing
+             * ever fills, and the caller would see a state that never advanced.
+             *
+             * 双向契约是**查出来的**而不是假定的：`outputs[1]` 必须与 `inputs[3]` 是**同一个槽**，因为
+             * 例程读那条延迟线、然后写回去。一个点名了两个不同槽的节点会让图分配一块永远没人填的缓冲，
+             * 而调用方会看到一个从不推进的状态。 */
+            if (node.params == nullptr || node.output_count != 2U || node.input_count < 4U ||
+                node.outputs[1] != node.inputs[3]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            /* In a training graph the in-place slot is a hazard rather than a feature: the forward
+             * overwrites the state a reverse would have to read. `svdf` has no reverse either way, so
+             * refusing the combination costs nothing and keeps the rule "a GRAD graph never destroys
+             * an input".
+             *
+             * 在训练图里，就地槽是隐患而不是特性：前向会覆盖反向需要读的那个状态。`svdf` 本来也没有
+             * 反向，所以拒绝这个组合不花任何代价，同时守住了"GRAD 图绝不销毁输入"这条规则。 */
+            if (retains) {
+                return INFR_ERR_UNSUPPORTED;
             }
         } else if (same_name(node.op, "lstm_fused")) {
             /* Fifteen operands and one output, so the validation is the **output's** geometry: the
@@ -889,6 +938,34 @@ infr_status infr_graph_forward(infr_graph* graph) {
                 infr_pad_f32(&input_view, static_cast<const infr_pad_params*>(node.params), &output_view);
             if (padded != INFR_OK) {
                 return padded;
+            }
+            continue;
+        }
+        if (same_name(node.op, "svdf")) {
+            infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
+            infr_tensor feature_view = slot_view(graph->slots[node.inputs[1]], graph->data[node.inputs[1]]);
+            infr_tensor time_view = slot_view(graph->slots[node.inputs[2]], graph->data[node.inputs[2]]);
+            /* The state is read and written through **one** view, which is what makes the in-place
+             * contract visible at the call site instead of being a fact about two pointers that
+             * happen to be equal.
+             *
+             * 状态通过**一个**视图读写，这让就地契约在调用点上看得见，而不是"两个恰好相等的指针"这一
+             * 事实。 */
+            infr_tensor state_view = slot_view(graph->slots[node.inputs[3]], graph->data[node.inputs[3]]);
+            const float* bias =
+                node.input_count > 4U ? static_cast<const float*>(graph->data[node.inputs[4]]) : nullptr;
+            infr_tensor output_view = slot_view(out_slot, graph->data[out]);
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch = graph->workspace;
+            if (scratch == nullptr) {
+                (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
+                scratch = &empty_workspace;
+            }
+            const infr_status filtered =
+                infr_svdf_f32(&input_view, &feature_view, &time_view, bias, &state_view,
+                              static_cast<const infr_svdf_params*>(node.params), &output_view, scratch);
+            if (filtered != INFR_OK) {
+                return filtered;
             }
             continue;
         }
