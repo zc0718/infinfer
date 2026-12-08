@@ -352,6 +352,41 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
             }
+        } else if (same_name(node.op, "pad")) {
+            /* Same rule as `slice`: the shapes are checked against what the parameters imply before
+             * anything is allocated, so a graph with a mis-sized pad slot is refused rather than
+             * half-run.
+             *
+             * 与 `slice` 同一条规则：在任何分配之前就把形状与参数应有的结果对过，于是尺寸写错的 pad
+             * 槽会被拒掉，而不是跑到一半。 */
+            if (node.params == nullptr || node.input_count != 1U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            /* Shape only, no buffer: `infr_pad_output_shape` reads `input->shape` and nothing else,
+             * and `slot_view` refuses a null data pointer by design -- a view onto nothing is not a
+             * view. Building the descriptor directly keeps the validation honest about what it
+             * actually needs.
+             *
+             * 只要形状、不要缓冲：`infr_pad_output_shape` 只读 `input->shape`，而 `slot_view` 按设计
+             * 拒绝空数据指针——指向虚无的视图不是视图。直接构造描述符，让这次校验对"它真正需要什么"
+             * 保持诚实。 */
+            infr_tensor shape_only{};
+            shape_only.shape = slot_shape(slots[node.inputs[0]]);
+            shape_only.dtype = slot_dtype(slots[node.inputs[0]]);
+            infr_shape expected{};
+            if (infr_pad_output_shape(&shape_only, static_cast<const infr_pad_params*>(node.params), &expected) !=
+                INFR_OK) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < expected.rank; ++a) {
+                if (y_shape.dims[a] != expected.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
         } else if (same_name(node.op, "sum") || same_name(node.op, "max")) {
             /* A reduction's output is one element, and saying so here is what lets `max` exist as a
              * node at all: without this branch the equal-extent rule below rejects it, because a
@@ -504,6 +539,24 @@ infr_status infr_graph_forward(infr_graph* graph) {
          * 现在因为"节点能带参数"而可以被点名的组合算子。它们的几何来自槽自身——这正是
          * `infr_graph_slot.shape` 必须先存在的原因：`slice` 需要的是阶数，不是元素数；一个从张量
          * 里切窗口的算子没法靠"让内核走 `elem_count` 个值"来派发。 */
+        if (same_name(node.op, "pad")) {
+            /* `pad` needs a tensor view and nothing else: no workspace, no scratch, no graph state.
+             * That is why it is a two-line branch where `slice` needed a workspace story -- the
+             * composed contract is not uniformly expensive, and saying so here keeps the next
+             * operator's author from assuming the worst.
+             *
+             * `pad` 只需要一个张量视图，别的都不要：不要工作区、不要临时区、不要图的状态。这就是它只占
+             * 两行、而 `slice` 需要一套工作区说法"的原因——组合契约的代价并不一致，写在这里能让下一个
+             * 算子的作者不必先假定最坏情况。 */
+            infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
+            infr_tensor output_view = slot_view(out_slot, graph->data[out]);
+            const infr_status padded =
+                infr_pad_f32(&input_view, static_cast<const infr_pad_params*>(node.params), &output_view);
+            if (padded != INFR_OK) {
+                return padded;
+            }
+            continue;
+        }
         if (same_name(node.op, "slice")) {
             infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
             infr_tensor output_view = slot_view(out_slot, graph->data[out]);

@@ -780,6 +780,13 @@ composed:
     onnx: [{op: Pad, where: "mode=constant only"}]
     uses: [copy]
     kat: GraphPad/MatchesAnIndependentReference
+    # A node can name this operator too: `infr_pad_params` arrives in the node's `params` and the
+    # axis lengths in the slots' shapes. Nothing about the routine changes -- it needs no workspace,
+    # which is why it is the second operator to become a node rather than the first.
+    #
+    # 节点也可以点名这个算子：`infr_pad_params` 随节点的 `params` 到达，各轴长度随槽的 shape 到达。
+    # 例程本身什么都没变——它不需要工作区，这也是它第二个而不是第一个变成节点的原因。
+    node: true
     dtype_quant: [[fp32, none], [int8, tensor]]
     grad: no-grad
     grad_why: >-

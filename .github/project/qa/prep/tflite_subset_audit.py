@@ -63,7 +63,17 @@ OUR_NAMES = {
     "DEQUANTIZE": "dequantize",
     "LOGISTIC": "sigmoid",
     "MEAN": "mean",
-    "RESHAPE": "reshape",
+    "RESHAPE": (),
+    # An **empty tuple** on purpose: `RESHAPE` is a pass-through, so the importer elides it and no blob
+    # ever contains a node for it. Mapping it to a matrix row called `reshape` counted every model
+    # that reshapes as blocked on an operator nobody emits -- a measurement artefact that reads like
+    # a capability gap, and the same class of mistake as the missing `STRIDED_SLICE` entry (G-470).
+    # "Requires none of ours" needs a spelling; this is it.
+    #
+    # **空元组**是故意的：`RESHAPE` 是直穿，导入器把它消掉，任何 blob 里都不会有它的节点。把它映射
+    # 到一个叫 `reshape` 的矩阵行，会让每个做了 reshape 的模型被记成"被一个没人发出的算子挡住"——
+    # 一个读起来像能力缺口的度量假象，与漏掉 `STRIDED_SLICE` 条目（G-470）同一类错误。
+    # "不需要我们的任何算子"需要一个写法；这就是那个写法。
     "ADD": "add",
     "MUL": "mul",
     "TRANSPOSE": "transpose",
@@ -158,8 +168,17 @@ def main(argv):
             mine = OUR_NAMES.get(name)
             if mine is None:
                 missing.append(f"{name} (no mapping to our vocabulary)")
-            elif mine not in ours:
-                missing.append(f"{name} -> '{mine}' is not in the matrix")
+                continue
+            # A tuple is a lowered operator standing for several; an **empty** tuple is one that
+            # requires no operator of ours at all. Both have to be checked element-wise, because
+            # `mine not in ours` on a tuple is a TypeError waiting for the first lowered op.
+            #
+            # 元组是被降级的算子、代表好几个；**空**元组则是不需要我们的任何算子。两者都得逐个检查，
+            # 因为对元组做 `mine not in ours` 是在等第一个降级算子来抛 TypeError。
+            wanted = (mine,) if isinstance(mine, str) else mine
+            for target in wanted:
+                if target not in ours:
+                    missing.append(f"{name} -> '{target}' is not in the matrix")
         if missing:
             status = 1
             print(f"   NOT COVERED: {'; '.join(missing)}")
