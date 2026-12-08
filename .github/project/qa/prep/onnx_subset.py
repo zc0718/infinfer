@@ -115,6 +115,12 @@ DEFERRED = {
     "MatMul": "`fc` serves it at the library level, but the importer only translates `Gemm`, "
               "which carries the bias and transB handling; a bare MatMul would need those "
               "rules restated here, and MobileNetV3 has none",
+    "ConvTranspose": "the library serves it (`infr_conv_transpose_f32`, fp32 and int8) and the "
+                      "TFLite importer emits it, but ONNX's spelling puts the output shape in a "
+                      "`shape` attribute that may be absent (then derived from `output_padding` "
+                      "and the input), and it accepts `auto_pad` policies this importer has no "
+                      "rule for; a fixture pair proved the TFLite side first, so this is the "
+                      "remaining half of a capability that already exists",
     "QuantizeLinear": "quantisation is the PTQ step's output (PLAN P5.3), which emits the blob "
                        "directly; a model that still carries Q/DQ pairs is not translated yet",
     "DequantizeLinear": "the other half of the same pair; see QuantizeLinear",

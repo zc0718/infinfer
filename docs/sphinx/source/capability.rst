@@ -598,6 +598,12 @@ Composed operators
    * - TRANSPOSE
    * - Transpose
    * - k5_composed
+   * - ``transpose_conv``
+   * - ``fc``, ``add``
+   * - fp32/none
+   * - TRANSPOSE_CONV
+   * - —
+   * - pending
 
 Differentiability
 -----------------
@@ -607,8 +613,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 21 · ``todo`` 3 · ``no-grad`` 24
-(30 kernels + 18 composed operators).
+**Now**: ``done`` 21 · ``todo`` 3 · ``no-grad`` 25
+(30 kernels + 19 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -757,7 +763,7 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - ``dwconv2d``
    * - composed
    * - no-grad
-   * - the reverse needs a *window-gather* reverse (scatter-add over patches) and this operator is an executor-level composition of gather/fc/add, not a graph node -- 
+   * - the reverse needs a *window-gather* reverse (scatter-add over patches) and no node expresses a scatter-add
    * - ``embedding``
    * - composed
    * - todo
@@ -810,6 +816,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - composed
    * - no-grad
    * - a pure index remap with no weight behind it: nothing to adapt, and the reverse pass has no node for it
+   * - ``transpose_conv``
+   * - composed
+   * - no-grad
+   * - the forward is a scatter-add over patches (each input pixel spreads through the filter), and a node is a place a reverse could attach, not a reverse
 
 Capabilities (derived)
 ----------------------

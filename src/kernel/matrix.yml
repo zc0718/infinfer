@@ -972,11 +972,62 @@ composed:
     dtype_quant: [[fp32, none], [int8, tensor]]
     grad: no-grad
     grad_why: >-
-      the reverse needs a *window-gather* reverse (scatter-add over patches) and this operator
-      is an executor-level composition of gather/fc/add, not a graph node -- so there is neither
-      a node to attach a reverse to nor a registered body that could take the shapes. The C3
-      boundary is single-step adaptation of dense heads; adapting a convolutional backbone is a
-      product decision that would bring this work with it
+      the reverse needs a *window-gather* reverse (scatter-add over patches) and no node expresses a
+      scatter-add. Being a graph node -- which this operator now is, for the forward -- does not give
+      it one: a node is a place a reverse could attach, not a reverse. The C3 boundary is
+      single-step adaptation of dense heads; adapting a convolutional backbone is a product decision
+      that would bring this work with it
+    # 反向需要一次*窗口 gather* 的反向（对 patch 做 scatter-add），而没有节点能表达 scatter-add。
+    # 已经是一个图节点——本算子现在确实是，但只限前向——并不因此就有反向。
+  transpose_conv:
+    tflite: [TRANSPOSE_CONV]
+    # **No ONNX op**, deliberately, and as an explicit empty list rather than an omitted column: the
+    # census gate requires every composed row to state its front-end columns, and an empty list says
+    # "served by none of them" while a missing key says "nobody thought about it". `onnx_subset` does
+    # not translate `ConvTranspose`, and it is recorded in that importer's `DEFERRED` with the reason
+    # -- so the gap is a work item, not silence (G-476).
+    #
+    # **不声明 ONNX 算子**，故意如此，而且写成显式的空列表而不是省略该列：普查门禁要求每一条组合行都
+    # 说出它的前端列，空列表说的是"一个都不服务"，而缺席的键说的是"没人想过"。`onnx_subset` 不翻译
+    # `ConvTranspose`，它被记在那边导入器的 `DEFERRED` 里并带理由——所以这个缺口是工作项而不是沉默
+    # （G-476）。
+    onnx: []
+    # No KAT chain: the operator has unit tests through a graph node (matching a direct call) and no
+    # committed fixture path of its own. `pending` is the matrix's word for that, and it is not the
+    # same as an empty claim.
+    #
+    # 没有 KAT 链：该算子有图节点级的单元测试（与直接调用对照），但没有自己的已提交夹具路径。`pending`
+    # 是矩阵里表达这件事的词，它不等于一个空主张。
+    kat: pending
+    uses: [fc, add]
+    # This row did not exist while **both** the routine (`infr_conv_transpose_f32`, fp32 and int8) and
+    # the TFLite importer did: the matrix simply never recorded the operator, so the census counted its
+    # five models as blocked on something the library implements. A capability that is not in the
+    # matrix is a capability the census cannot see, and the gate that checks "claimed op -> our
+    # vocabulary" only fires for ops the name table knows -- so the omission was silent from both
+    # sides.
+    #
+    # 这一行在**例程**（`infr_conv_transpose_f32`，fp32 与 int8）与 TFLite 导入器都存在的情况下
+    # 一直缺席：矩阵从未记录这个算子，于是普查把它那五个模型记成"被一个库已经实现了的东西挡住"。
+    # 不在矩阵里的能力就是普查看不见的能力，而"声称的算子 → 我们的词汇"那道校验只对名称表认识的算子
+    # 生效——所以这个遗漏在两侧都是静默的。
+    node: true
+    # Only fp32 is claimed. `infr_conv_transpose_i8` exists in the library and the TFLite importer
+    # emits the quantised form, but **no test judges it**, and a declared cell without a judging test
+    # is exactly what `census` refuses -- a claim with no evidence. So the int8 cell is absent rather
+    # than green, and adding it back is two lines once a quantised fixture exists.
+    #
+    # 只认领 fp32。`infr_conv_transpose_i8` 在库里存在、TFLite 导入器也发出量化形态，但**没有测试判
+    # 它**，而一条没有判据测试的已声明格子正是 `census` 拒绝的东西——没有证据的主张。所以 int8 格是缺席
+    # 而不是绿的；一旦有了量化夹具，把它加回来是两行的事。
+    dtype_quant: [[fp32, none]]
+    grad: no-grad
+    grad_why: >-
+      the forward is a scatter-add over patches (each input pixel spreads through the filter), and a
+      node is a place a reverse could attach, not a reverse. The reverse here is itself a convolution
+      with a flipped filter -- a different operator, not a derivative of this one
+    # 前向是对 patch 的 scatter-add（每个输入像素经滤波器四散开），而节点是反向可以挂上去的**位置**、
+    # 不是反向本身。这里的反向是一次**翻转滤波器**的卷积——那是另一个算子，不是本算子的一个导数。
   max_pool2d:
     tflite: [MAX_POOL_2D]
     onnx: [{op: MaxPool}]

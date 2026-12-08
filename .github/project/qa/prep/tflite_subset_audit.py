@@ -79,6 +79,15 @@ OUR_NAMES = {
     "TRANSPOSE": "transpose",
     "CONCATENATION": "concat",
     "SLICE": "slice",
+    # The blob calls this operator `transpose_conv` (`tflite_subset.BUILTINS`), and the matrix had no
+    # row for it at all until the row was added -- so the fallback `op.lower()` happened to produce
+    # the right name, which is exactly why nobody noticed the mapping was missing. Written down now
+    # so the name comes from the table rather than from a coincidence.
+    #
+    # blob 把这个算子叫 `transpose_conv`（`tflite_subset.BUILTINS`），而矩阵在补上那一行之前根本
+    # 没有它的行——于是回退 `op.lower()` 恰好产出了正确的名字，这也正是没人注意到映射缺失的原因。
+    # 现在写下来，让名字来自表而不是来自一次巧合。
+    "TRANSPOSE_CONV": "transpose_conv",
     # A **tuple**: this operator is lowered into these, so it stands for all of them. Mapping it to
     # one of them would credit a model with an operator it never uses while hiding the one it does.
     #

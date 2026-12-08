@@ -472,6 +472,25 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
             }
+        } else if (same_name(node.op, "transpose_conv")) {
+            if (node.params == nullptr || node.input_count < 2U || node.input_count > 3U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+            infr_shape expected{};
+            if (infr_conv_transpose_output_shape(static_cast<const infr_conv_transpose_params*>(node.params), &x_shape,
+                                                 &expected) != INFR_OK) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < expected.rank; ++a) {
+                if (y_shape.dims[a] != expected.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
         } else if (same_name(node.op, "sum") || same_name(node.op, "max")) {
             /* A reduction's output is one element, and saying so here is what lets `max` exist as a
              * node at all: without this branch the equal-extent rule below rejects it, because a
@@ -624,6 +643,29 @@ infr_status infr_graph_forward(infr_graph* graph) {
          * 现在因为"节点能带参数"而可以被点名的组合算子。它们的几何来自槽自身——这正是
          * `infr_graph_slot.shape` 必须先存在的原因：`slice` 需要的是阶数，不是元素数；一个从张量
          * 里切窗口的算子没法靠"让内核走 `elem_count` 个值"来派发。 */
+        if (same_name(node.op, "transpose_conv")) {
+            if (node.params == nullptr || node.input_count < 2U || node.input_count > 3U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
+            infr_tensor filter_view = slot_view(graph->slots[node.inputs[1]], graph->data[node.inputs[1]]);
+            const float* bias =
+                node.input_count == 3U ? static_cast<const float*>(graph->data[node.inputs[2]]) : nullptr;
+            infr_tensor output_view = slot_view(out_slot, graph->data[out]);
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch = graph->workspace;
+            if (scratch == nullptr) {
+                (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
+                scratch = &empty_workspace;
+            }
+            const infr_status spread = infr_conv_transpose_f32(
+                &input_view, &filter_view, bias, static_cast<const infr_conv_transpose_params*>(node.params),
+                &output_view, scratch);
+            if (spread != INFR_OK) {
+                return spread;
+            }
+            continue;
+        }
         if (same_name(node.op, "concat")) {
             infr_tensor tensor_storage[8] = {};
             const infr_tensor* views[8] = {};

@@ -30,6 +30,11 @@
     "composed/concat/int8/none": [
       "GraphConcatI8/BytesLandAtTheSameOffsetsAsFloatsWould"
     ],
+    "composed/transpose_conv/fp32/none": [
+      "GraphTransposeConvNode/MatchesADirectCallWithAndWithoutBias",
+      "GraphTransposeConvNode/AnOutputShapeThatTheParamsDoNotProduceIsRefused",
+      "GraphTransposeConvNode/ParamsTheHelperRefusesAreRefusedAtInit"
+    ],
     "composed/conv2d/fp32/none": [
       "GraphConv2d/DenseMatchesDoubleReference"
     ],

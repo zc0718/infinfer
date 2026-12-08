@@ -202,6 +202,12 @@ inline constexpr op_row kOps[] = {
      * `concat` 是第一个**变长**的组合节点：两到八个操作数沿一条轴拼接。上界是一块栈数组的尺寸，不是
      * 算子的属性——八是本仓见过的模型最多拼的个数，需要更多的模型会得到一次明确的拒绝，而不是静默截断。 */
     {"concat", nullptr, false, 8U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/2U},
+    /* `transpose_conv` has the same operand shape as `conv2d` -- input, filter, optional bias -- and
+     * its own routine, because a transposed convolution is not a convolution with different numbers.
+     *
+     * `transpose_conv` 的操作数与 `conv2d` 同形——输入、滤波器、可选偏置——但它有自己的例程，因为
+     * 转置卷积不是一个换了数字的卷积。 */
+    {"transpose_conv", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/2U},
     {"add", nullptr, false, 2U},
     {"shift", nullptr, false, 2U},
     {"scale", nullptr, false, 2U},

@@ -25,10 +25,10 @@ is this project's own matrix -- no model is judged against a second list.
      - value
      - what it means
    * - models the matrix covers
-     - **133**
+     - **138**
      - every operator the model uses is a row of ``matrix.yml``
    * - models a **graph node** can run
-     - **131**
+     - **136**
      - every operator has a body the registry can dispatch; 2 of the covered models need a direct routine call instead
    * - of those, fully differentiable
      - **51**
@@ -44,10 +44,10 @@ Twenty of those twenty-three are graphs whose only operator is ``add``, so there
 to train in them. A graph with no weight is not a small model, it is not a model: the usable
 figure is ``3``, roughly seven times smaller.
 
-**Correction 2.** The second version still said ``can run = 133``. A node is
+**Correction 2.** The second version still said ``can run = 138``. A node is
 dispatched by asking the kernel registry for a body *by name*, and a composed row has no body
 of its own, so 2 of those models cannot be reached by a graph at all. The
-figure is ``131``.
+figure is ``136``.
 
 The operators that block the most models:
 
@@ -58,9 +58,6 @@ The operators that block the most models:
    * - operator
      - models
      - why a graph cannot dispatch it
-   * - ``transpose_conv``
-     - 5
-     - not implemented as an operator
    * - ``unidirectional_sequence_lstm``
      - 4
      - not implemented as an operator
@@ -70,6 +67,9 @@ The operators that block the most models:
    * - ``cast``
      - 2
      - not implemented as an operator
+   * - ``mean``
+     - 2
+     - composed, but reachable when a caller expands it into ``sum`` + ``scale`` nodes
 
 Do this project's own models fit a graph?
 -----------------------------------------
