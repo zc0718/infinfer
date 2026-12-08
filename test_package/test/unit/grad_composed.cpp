@@ -3,12 +3,21 @@
 //
 // `census_gate` R14 puts a `grad` cell on every composed row, and its own note says why the cell
 // cannot be left empty: a composed operator's derivative is not implied by its parts, so "no
-// decision" would read as a decision. These three -- `mean`, `softmax`, `layer_norm` -- are the
-// ones whose derivative a graph can actually reach today: each is a short composition of nodes
-// that carry reverses, and a single-row form is what a dense adaptation head uses. The test builds
-// the composition node by node, fills the constants it needs, and compares the graph's gradient
-// against a difference -- so the claim is that the derivative *is* reachable, not that it is
-// implied.
+// decision" would read as a decision. These six -- `mean`, `softmax`, `layer_norm`, `rms_norm`,
+// `attention`, `attention_cache` -- are the ones whose derivative a graph can actually reach today:
+// each is a short composition of nodes that carry reverses, and a single-row form is what a dense
+// adaptation head uses. The test builds the composition node by node, fills the constants it needs,
+// and compares the graph's gradient against a difference -- so the claim is that the derivative
+// *is* reachable, not that it is implied.
+//
+// The other two are blocked by the **node vocabulary**, not by a formula, and that distinction is
+// the point of saying so here: `embedding` gathers rows of a table and `rope` swaps element pairs,
+// and neither is expressible as nodes over flat slots -- there is no gather or permute node. A
+// composition that cannot be built cannot be differentiated however good the derivative is.
+//
+// 其余两行被挡在**节点词汇**上，不是被挡在公式上，而这个区分正是要写下来的：`embedding` 汇聚表的
+// 若干行，`rope` 交换成对的元素，两者都无法用平坦槽上的节点表达——没有 gather、也没有 permute 节点。
+// 搭不起来的组合，导数写得再好也无从求。
 //
 // Each case also checks a closed form or an invariant a difference cannot see: the mean's partials
 // are all 1/n, and both normalisations must have gradients that sum to zero. A reverse that dropped
@@ -57,6 +66,19 @@ struct Constant {
     float value;
 };
 
+/* A constant with more than one element -- a key table, a value table. `Constant` writes `[0]`
+ * only, which was enough while every composition was a normalisation; attention reads whole tables,
+ * and a table of zeros would make every score equal and every gradient zero.
+ *
+ * 多元素常量——一张 key 表、一张 value 表。`Constant` 只写 `[0]`，在每个组合都是归一化的时候够用；
+ * 注意力读整张表，而全零的表会让每个分数相等、每个梯度为零。
+ */
+struct Vector {
+    uint32_t slot;
+    const float *values;
+    uint32_t count;
+};
+
 struct Case {
     const infr_graph_slot* slots;
     uint32_t slot_count;
@@ -68,6 +90,13 @@ struct Case {
     uint32_t output_slot;  /* the slot the seed is written to */
     uint32_t output_count; /* how many elements that seed covers */
     size_t retain_bytes;
+    /* Appended after the first three cases existed, so their initialisers stay valid: an aggregate
+     * that omits these leaves them null, which is exactly "no vector constants".
+     *
+     * 在前三个用例之后追加，于是它们的初始化式仍然有效：聚合初始化省略这两个就留下空值，
+     * 而那正是“没有向量常量”。 */
+    const Vector *vectors;
+    uint32_t vector_count;
 };
 
 void build(const Case& probe, const std::vector<float>& input, infr_graph* graph, infr_activation_region* activation,
@@ -80,10 +109,16 @@ void build(const Case& probe, const std::vector<float>& input, infr_graph* graph
     for (uint32_t i = 0U; i < probe.constant_count; ++i) {
         static_cast<float*>(infr_graph_slot_data(graph, probe.constants[i].slot))[0] = probe.constants[i].value;
     }
+    for (uint32_t i = 0U; i < probe.vector_count; ++i) {
+        std::copy(probe.vectors[i].values, probe.vectors[i].values + probe.vectors[i].count,
+                  static_cast<float*>(infr_graph_slot_data(graph, probe.vectors[i].slot)));
+    }
 }
 
-/* `d(sum(output))/d(input)`, from one forward, a seed of ones, and one reverse pass. */
-std::vector<float> graph_gradient(const Case& probe, const std::vector<float>& input) {
+/* `d(sum(output))/d(input)`, from one forward, a seed of ones (or `seed`, when given) and one
+ * reverse pass. */
+std::vector<float> graph_gradient(const Case& probe, const std::vector<float>& input,
+                                  const std::vector<float>* seed_values = nullptr) {
     std::vector<uint8_t> storage;
     infr_activation_region activation{};
     infr_graph graph{};
@@ -91,15 +126,20 @@ std::vector<float> graph_gradient(const Case& probe, const std::vector<float>& i
     EXPECT_EQ(INFR_OK, infr_graph_forward(&graph));
     float* seed = static_cast<float*>(infr_graph_grad_data(&graph, probe.output_slot));
     for (uint32_t i = 0U; i < probe.output_count; ++i) {
-        seed[i] = 1.0F;
+        seed[i] = seed_values == nullptr ? 1.0F : (*seed_values)[i];
     }
     EXPECT_EQ(INFR_OK, infr_graph_backward(&graph));
     const auto* grad = static_cast<const float*>(infr_graph_grad_data(&graph, probe.input_slot));
     return std::vector<float>(grad, grad + kN);
 }
 
-/* `sum(output)` after one forward: the quantity the seeded gradient differentiates. */
-float graph_value(const Case& probe, const std::vector<float>& input) {
+/* `sum(output)` after one forward: the quantity the seeded gradient differentiates. With a seed,
+ * `sum(seed * output)` -- the weight matters for an output that sums to zero on its own.
+ *
+ * 一次前向之后的 `sum(output)`：被种了梯度的那个量。给了种子则是 `sum(seed * output)`——当输出
+ * 自身的和为零时，这个权重是决定性的。 */
+float graph_value(const Case& probe, const std::vector<float>& input,
+                 const std::vector<float>* seed_values = nullptr) {
     std::vector<uint8_t> storage;
     infr_activation_region activation{};
     infr_graph graph{};
@@ -108,20 +148,22 @@ float graph_value(const Case& probe, const std::vector<float>& input) {
     const auto* out = static_cast<const float*>(infr_graph_slot_data(&graph, probe.output_slot));
     float total = 0.0F;
     for (uint32_t i = 0U; i < probe.output_count; ++i) {
-        total += out[i];
+        total += seed_values == nullptr ? out[i] : (*seed_values)[i] * out[i];
     }
     return total;
 }
 
-void expect_matches_difference(const Case& probe, const std::vector<float>& input) {
-    const std::vector<float> analytic = graph_gradient(probe, input);
+void expect_matches_difference(const Case& probe, const std::vector<float>& input,
+                               const std::vector<float>* seed_values = nullptr) {
+    const std::vector<float> analytic = graph_gradient(probe, input, seed_values);
     for (uint32_t i = 0U; i < kN; ++i) {
         const float h = grad_fd::step_for(input[i]);
         std::vector<float> up = input;
         std::vector<float> down = input;
         up[i] += h;
         down[i] -= h;
-        const float difference = (graph_value(probe, up) - graph_value(probe, down)) / (2.0F * h);
+        const float difference =
+            (graph_value(probe, up, seed_values) - graph_value(probe, down, seed_values)) / (2.0F * h);
         EXPECT_NEAR(difference, analytic[i], 1e-3F) << "element " << i;
     }
 }
@@ -270,6 +312,249 @@ const Constant kLayerNormConstants[3] = {{LN_INV_N, 0.25F}, {LN_MINUS_ONE, -1.0F
 const Case kLayerNorm = {
     kLayerNormSlots, LN_SLOTS, kLayerNormNodes, 10, kLayerNormConstants, 3, LN_X, LN_OUT, kN, 2048U};
 
+// ---------------------------------------------------------------------------------------------
+// rms_norm: mean of squares, + eps, rsqrt, scale. No mean subtraction, so unlike the two centred
+// normalisations its gradient does **not** sum to zero -- which is why this case carries no
+// `expect_zero_sum`: asserting it here would be asserting the wrong invariant.
+//
+// rms_norm：平方的均值、加 eps、开方取倒数、缩放。不减均值，所以与两个居中归一化不同，它的梯度
+// **不**为零和——这就是本用例不带 `expect_zero_sum` 的原因：在这里断言它等于断言错的不变量。
+
+enum : uint32_t {
+    RMS_X = 0,
+    RMS_SQUARED = 1,
+    RMS_SUM = 2,
+    RMS_MS = 3,
+    RMS_MS_EPS = 4,
+    RMS_RSTD = 5,
+    RMS_OUT = 6,
+    RMS_EPS = 7,
+    RMS_INV_N = 8,
+    RMS_SLOTS = 9,
+};
+
+const infr_graph_slot kRmsSlots[RMS_SLOTS] = {
+    {.elem_count = kN, .rows = 1, .cols = kN, .is_parameter = 0}, /* 0 x */
+    {.elem_count = kN, .rows = 1, .cols = kN, .is_parameter = 0}, /* 1 x^2 */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 2 sum of squares */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 3 mean of squares */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 4 + eps */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 5 rstd */
+    {.elem_count = kN, .rows = 1, .cols = kN, .is_parameter = 0}, /* 6 out */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 7 eps */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 8 1/n */
+};
+
+const uint32_t kRmsSquareIn[2] = {RMS_X, RMS_X};
+const uint32_t kRmsSquareOut[1] = {RMS_SQUARED};
+const uint32_t kRmsSumIn[1] = {RMS_SQUARED};
+const uint32_t kRmsSumOut[1] = {RMS_SUM};
+const uint32_t kRmsMeanIn[2] = {RMS_SUM, RMS_INV_N};
+const uint32_t kRmsMeanOut[1] = {RMS_MS};
+const uint32_t kRmsEpsIn[2] = {RMS_MS, RMS_EPS};
+const uint32_t kRmsEpsOut[1] = {RMS_MS_EPS};
+const uint32_t kRmsRstdIn[1] = {RMS_MS_EPS};
+const uint32_t kRmsRstdOut[1] = {RMS_RSTD};
+const uint32_t kRmsScaleIn[2] = {RMS_X, RMS_RSTD};
+const uint32_t kRmsOut[1] = {RMS_OUT};
+
+const infr_graph_node kRmsNodes[6] = {
+    {.op = "mul", .inputs = kRmsSquareIn, .input_count = 2, .outputs = kRmsSquareOut, .output_count = 1},
+    {.op = "sum", .inputs = kRmsSumIn, .input_count = 1, .outputs = kRmsSumOut, .output_count = 1},
+    {.op = "scale", .inputs = kRmsMeanIn, .input_count = 2, .outputs = kRmsMeanOut, .output_count = 1},
+    {.op = "add", .inputs = kRmsEpsIn, .input_count = 2, .outputs = kRmsEpsOut, .output_count = 1},
+    {.op = "rsqrt", .inputs = kRmsRstdIn, .input_count = 1, .outputs = kRmsRstdOut, .output_count = 1},
+    {.op = "scale", .inputs = kRmsScaleIn, .input_count = 2, .outputs = kRmsOut, .output_count = 1},
+};
+const Constant kRmsConstants[2] = {{RMS_EPS, 0.01F}, {RMS_INV_N, 1.0F / static_cast<float>(kN)}};
+const Case kRmsNorm = {kRmsSlots, RMS_SLOTS, kRmsNodes, 6, kRmsConstants, 2, RMS_X, RMS_OUT, kN, 2048U};
+
+// ---------------------------------------------------------------------------------------------
+// attention, one query row: `scores = q K^T`, stable softmax, then `p V`.
+//
+// The `max` node inside it has no reverse (the matrix keeps its own cell `no-grad`), and this case
+// is what makes that acceptable rather than a hole: the maximum is subtracted before `exp` and the
+// softmax is invariant to a constant shift, so the missing partial cancels exactly. Asserting it in
+// prose would be a claim; running the difference is a measurement.
+//
+// 一行 query 的 attention：`scores = q K^T`、稳定 softmax、再 `p V`。
+//
+// 其中的 `max` 节点没有反向（矩阵把它自己的格记为 `no-grad`），而这个用例正是让那件事可以接受、
+// 而不是一个窟窿：最大值在 `exp` 之前被减掉，而 softmax 对常数平移不变，所以缺失的那个偏导恰好
+// 相消。写在散文里是一个主张；把差分跑出来是一次测量。
+
+enum : uint32_t {
+    ATT_Q = 0,
+    ATT_K = 1,
+    ATT_SCORES = 2,
+    ATT_MAX = 3,
+    ATT_NEG_MAX = 4,
+    ATT_SHIFTED = 5,
+    ATT_EXP = 6,
+    ATT_Z = 7,
+    ATT_RSQRT = 8,
+    ATT_INV = 9,
+    ATT_P = 10,
+    ATT_V = 11,
+    ATT_OUT = 12,
+    ATT_MINUS_ONE = 13,
+    ATT_SLOTS = 14,
+};
+
+const infr_graph_slot kAttentionSlots[ATT_SLOTS] = {
+    {.elem_count = kN, .rows = 1, .cols = kN, .is_parameter = 0},  /* 0 q, one row of d_k */
+    {.elem_count = 16U, .rows = 4, .cols = kN, .is_parameter = 0}, /* 1 K: four keys of d_k */
+    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},    /* 2 scores */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},    /* 3 max */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},    /* 4 -max */
+    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},    /* 5 scores - max */
+    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},    /* 6 exp */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},    /* 7 sum */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},    /* 8 rsqrt(sum) */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},    /* 9 1/sum */
+    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},    /* 10 p */
+    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},    /* 11 V */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},    /* 12 out */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},    /* 13 -1 */
+};
+
+const uint32_t kAttFcIn[2] = {ATT_Q, ATT_K};
+const uint32_t kAttFcOut[1] = {ATT_SCORES};
+const uint32_t kAttMaxIn[1] = {ATT_SCORES};
+const uint32_t kAttMaxOut[1] = {ATT_MAX};
+const uint32_t kAttNegIn[2] = {ATT_MAX, ATT_MINUS_ONE};
+const uint32_t kAttNegOut[1] = {ATT_NEG_MAX};
+const uint32_t kAttShiftIn[2] = {ATT_SCORES, ATT_NEG_MAX};
+const uint32_t kAttShiftOut[1] = {ATT_SHIFTED};
+const uint32_t kAttExpIn[1] = {ATT_SHIFTED};
+const uint32_t kAttExpOut[1] = {ATT_EXP};
+const uint32_t kAttSumIn[1] = {ATT_EXP};
+const uint32_t kAttSumOut[1] = {ATT_Z};
+const uint32_t kAttRsqrtIn[1] = {ATT_Z};
+const uint32_t kAttRsqrtOut[1] = {ATT_RSQRT};
+const uint32_t kAttSquareIn[2] = {ATT_RSQRT, ATT_RSQRT};
+const uint32_t kAttSquareOut[1] = {ATT_INV};
+const uint32_t kAttScaleIn[2] = {ATT_EXP, ATT_INV};
+const uint32_t kAttScaleOut[1] = {ATT_P};
+const uint32_t kAttOutIn[2] = {ATT_P, ATT_V};
+const uint32_t kAttOut[1] = {ATT_OUT};
+
+const infr_graph_node kAttentionNodes[10] = {
+    {.op = "fc", .inputs = kAttFcIn, .input_count = 2, .outputs = kAttFcOut, .output_count = 1},
+    {.op = "max", .inputs = kAttMaxIn, .input_count = 1, .outputs = kAttMaxOut, .output_count = 1},
+    {.op = "scale", .inputs = kAttNegIn, .input_count = 2, .outputs = kAttNegOut, .output_count = 1},
+    {.op = "shift", .inputs = kAttShiftIn, .input_count = 2, .outputs = kAttShiftOut, .output_count = 1},
+    {.op = "exp", .inputs = kAttExpIn, .input_count = 1, .outputs = kAttExpOut, .output_count = 1},
+    {.op = "sum", .inputs = kAttSumIn, .input_count = 1, .outputs = kAttSumOut, .output_count = 1},
+    {.op = "rsqrt", .inputs = kAttRsqrtIn, .input_count = 1, .outputs = kAttRsqrtOut, .output_count = 1},
+    {.op = "mul", .inputs = kAttSquareIn, .input_count = 2, .outputs = kAttSquareOut, .output_count = 1},
+    {.op = "scale", .inputs = kAttScaleIn, .input_count = 2, .outputs = kAttScaleOut, .output_count = 1},
+    {.op = "fc", .inputs = kAttOutIn, .input_count = 2, .outputs = kAttOut, .output_count = 1},
+};
+
+/* Four distinct keys against a query with distinct entries: the scores land far enough apart that
+ * the softmax is not uniform, because a uniform softmax has a zero Jacobian and would let a broken
+ * reverse pass.
+ *
+ * 四把互不相同的 key 对一个各分量互不相同的 query：分数彼此拉得开，softmax 因此不均匀——均匀的
+ * softmax Jacobian 为零，会让一个坏的反向也过关。 */
+const float kAttentionKeyTable[16] = {0.5F, 0.25F, -0.5F, 1.0F,   //
+                                      1.0F, -0.5F, 0.5F, 0.25F,   //
+                                      -0.25F, 0.75F, 0.5F, -1.0F, //
+                                      0.25F, 0.5F, -0.75F, 1.25F};
+const float kAttentionValueTable[4] = {1.0F, -0.5F, 0.25F, 2.0F};
+
+const Constant kAttentionConstants[1] = {{ATT_MINUS_ONE, -1.0F}};
+const Vector kAttentionVectors[2] = {{ATT_K, kAttentionKeyTable, 16U}, {ATT_V, kAttentionValueTable, 4U}};
+const Case kAttention = {kAttentionSlots, ATT_SLOTS, kAttentionNodes, 10, kAttentionConstants, 1, ATT_Q, ATT_OUT,
+                         1U, 4096U, kAttentionVectors, 2U};
+
+// ---------------------------------------------------------------------------------------------
+// attention_cache: the same arithmetic with the **cached keys** as the differentiated input. Once a
+// KV cache exists this is the gradient a training loop needs -- the query is fixed by the step, the
+// keys are what the loss reaches back into -- so it is a different claim from `attention`'s, not a
+// second copy of it. `d_k` is one here so the four keys are four floats: the probe perturbs every
+// element of the input slot, and a wider key would leave most of it unmeasured.
+//
+// attention_cache：同一套算术，但被求导的输入是**缓存里的 key**。有了 KV cache 之后，这才是训练
+// 循环要的那个梯度——query 由这一步固定，key 才是损失回溯所及的东西——所以它与 `attention` 是
+// 不同的主张，不是它的第二份拷贝。这里 `d_k` 取 1，于是四把 key 就是四个 float：探针会扰动输入槽
+// 的每一个元素，更宽的 key 会让大部分元素没被量到。
+
+enum : uint32_t {
+    AC_K = 0,
+    AC_Q = 1,
+    AC_SCORES = 2,
+    AC_MAX = 3,
+    AC_NEG_MAX = 4,
+    AC_SHIFTED = 5,
+    AC_EXP = 6,
+    AC_Z = 7,
+    AC_RSQRT = 8,
+    AC_INV = 9,
+    AC_P = 10,
+    AC_V = 11,
+    AC_OUT = 12,
+    AC_MINUS_ONE = 13,
+    AC_SLOTS = 14,
+};
+
+const infr_graph_slot kAttentionCacheSlots[AC_SLOTS] = {
+    {.elem_count = kN, .rows = 4, .cols = 1, .is_parameter = 0},  /* 0 K: four cached keys, d_k = 1 */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 1 q */
+    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},   /* 2 scores */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 3 max */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 4 -max */
+    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},   /* 5 scores - max */
+    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},   /* 6 exp */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 7 sum */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 8 rsqrt(sum) */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 9 1/sum */
+    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},   /* 10 p */
+    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},   /* 11 V */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 12 out */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 13 -1 */
+};
+
+const uint32_t kAcFcIn[2] = {AC_Q, AC_K};
+const uint32_t kAcFcOut[1] = {AC_SCORES};
+const uint32_t kAcMaxIn[1] = {AC_SCORES};
+const uint32_t kAcMaxOut[1] = {AC_MAX};
+const uint32_t kAcNegIn[2] = {AC_MAX, AC_MINUS_ONE};
+const uint32_t kAcNegOut[1] = {AC_NEG_MAX};
+const uint32_t kAcShiftIn[2] = {AC_SCORES, AC_NEG_MAX};
+const uint32_t kAcShiftOut[1] = {AC_SHIFTED};
+const uint32_t kAcExpIn[1] = {AC_SHIFTED};
+const uint32_t kAcExpOut[1] = {AC_EXP};
+const uint32_t kAcSumIn[1] = {AC_EXP};
+const uint32_t kAcSumOut[1] = {AC_Z};
+const uint32_t kAcRsqrtIn[1] = {AC_Z};
+const uint32_t kAcRsqrtOut[1] = {AC_RSQRT};
+const uint32_t kAcSquareIn[2] = {AC_RSQRT, AC_RSQRT};
+const uint32_t kAcSquareOut[1] = {AC_INV};
+const uint32_t kAcScaleIn[2] = {AC_EXP, AC_INV};
+const uint32_t kAcScaleOut[1] = {AC_P};
+const uint32_t kAcOutIn[2] = {AC_P, AC_V};
+const uint32_t kAcOut[1] = {AC_OUT};
+
+const infr_graph_node kAttentionCacheNodes[10] = {
+    {.op = "fc", .inputs = kAcFcIn, .input_count = 2, .outputs = kAcFcOut, .output_count = 1},
+    {.op = "max", .inputs = kAcMaxIn, .input_count = 1, .outputs = kAcMaxOut, .output_count = 1},
+    {.op = "scale", .inputs = kAcNegIn, .input_count = 2, .outputs = kAcNegOut, .output_count = 1},
+    {.op = "shift", .inputs = kAcShiftIn, .input_count = 2, .outputs = kAcShiftOut, .output_count = 1},
+    {.op = "exp", .inputs = kAcExpIn, .input_count = 1, .outputs = kAcExpOut, .output_count = 1},
+    {.op = "sum", .inputs = kAcSumIn, .input_count = 1, .outputs = kAcSumOut, .output_count = 1},
+    {.op = "rsqrt", .inputs = kAcRsqrtIn, .input_count = 1, .outputs = kAcRsqrtOut, .output_count = 1},
+    {.op = "mul", .inputs = kAcSquareIn, .input_count = 2, .outputs = kAcSquareOut, .output_count = 1},
+    {.op = "scale", .inputs = kAcScaleIn, .input_count = 2, .outputs = kAcScaleOut, .output_count = 1},
+    {.op = "fc", .inputs = kAcOutIn, .input_count = 2, .outputs = kAcOut, .output_count = 1},
+};
+
+const Constant kAttentionCacheConstants[2] = {{AC_Q, 0.75F}, {AC_MINUS_ONE, -1.0F}};
+const Vector kAttentionCacheVectors[1] = {{AC_V, kAttentionValueTable, 4U}};
+const Case kAttentionCache = {kAttentionCacheSlots, AC_SLOTS, kAttentionCacheNodes, 10, kAttentionCacheConstants, 2,
+                              AC_K, AC_OUT, 1U, 4096U, kAttentionCacheVectors, 1U};
+
 class ComposedGrad : public grad_fd::Fixture {};
 
 TEST_F(ComposedGrad, MeanIsDifferentiableAsSumThenScale) {
@@ -296,6 +581,40 @@ TEST_F(ComposedGrad, LayerNormIsDifferentiableAsItsOwnArithmetic) {
     const std::vector<float> input = {0.5F, -1.0F, 0.25F, 1.5F};
     expect_matches_difference(kLayerNorm, input);
     expect_zero_sum(graph_gradient(kLayerNorm, input));
+    /* And a **weighted** seed, which is not a repeat of the line above. Layer norm's output sums to
+     * zero by construction, so with a ones seed the quantity being differentiated is identically
+     * zero and the normaliser's own path drops out of the difference -- measured: a reversed sign in
+     * `rsqrt`'s reverse left this test green while `rms_norm`, `softmax` and the two attentions went
+     * red. A seed that is not constant makes `sum(seed * out)` depend on `rstd`, so the path this
+     * test exists to check is actually in the difference.
+     *
+     * 再加一次**加权**种子，这不是上一行的重复。层归一化的输出按构造和为零，于是在全 1 种子下被
+     * 求导的量恒等于零，归一化自身那条路径从差分里掉了出去——**实测**：把 `rsqrt` 反向的符号取反，
+     * 这条测试仍然绿，而 `rms_norm`、`softmax` 与两个注意力全红。一个非常数种子让
+     * `sum(seed * out)` 依赖 `rstd`，这条测试存在的意义才真的进了差分。 */
+    const std::vector<float> weighted = {1.0F, -2.0F, 0.5F, 3.0F};
+    expect_matches_difference(kLayerNorm, input, &weighted);
+}
+
+TEST_F(ComposedGrad, RmsNormIsDifferentiableAsItsOwnArithmetic) {
+    const std::vector<float> input = {0.5F, -1.0F, 0.25F, 1.5F};
+    expect_matches_difference(kRmsNorm, input);
+}
+
+TEST_F(ComposedGrad, AttentionIsDifferentiableThroughTheSoftmaxShift) {
+    /* The claim this name makes is narrow on purpose: differentiable **through** the shift, i.e.
+     * the `max` node's missing partial cancels because the softmax is invariant to it. It is not a
+     * claim that a reduce-max can be differentiated.
+     *
+     * 这个名字主张得很窄，这是故意的：**经由**那个平移量可微，即 `max` 节点缺失的偏导因为 softmax
+     * 对它不变而相消。它并不主张归约 max 可以求导。 */
+    const std::vector<float> query = {0.5F, -1.0F, 0.25F, 1.5F};
+    expect_matches_difference(kAttention, query);
+}
+
+TEST_F(ComposedGrad, AttentionCacheBacksGradientIntoTheKeys) {
+    const std::vector<float> keys = {0.5F, -1.0F, 0.25F, 1.5F};
+    expect_matches_difference(kAttentionCache, keys);
 }
 
 } // namespace

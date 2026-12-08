@@ -595,7 +595,7 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 18 · ``todo`` 5 · ``no-grad`` 24
+**Now**: ``done`` 21 · ``todo`` 2 · ``no-grad`` 24
 (29 kernels + 18 composed operators).
 
 .. list-table::
@@ -724,12 +724,12 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - this is itself a reverse body: a second derivative is out of scope, and writing `todo` here would put one on a work list nobody intends to build
    * - ``attention``
    * - composed
-   * - todo
-   * - —
+   * - done
+   * - ``ComposedGrad/AttentionIsDifferentiableThroughTheSoftmaxShift``
    * - ``attention_cache``
    * - composed
-   * - todo
-   * - —
+   * - done
+   * - ``ComposedGrad/AttentionCacheBacksGradientIntoTheKeys``
    * - ``concat``
    * - composed
    * - no-grad
@@ -776,8 +776,8 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - the derivative depends on the sampling mode (nearest has no unique derivative where two sources tie, bilinear's is a second implementation of the interpolation)
    * - ``rms_norm``
    * - composed
-   * - todo
-   * - —
+   * - done
+   * - ``ComposedGrad/RmsNormIsDifferentiableAsItsOwnArithmetic``
    * - ``rope``
    * - composed
    * - todo

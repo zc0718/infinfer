@@ -104,6 +104,27 @@ inline constexpr op_row kOps[] = {
      * 梯度——而 Python 消费者第一次跑就抓到了它（gaps G-184）。 */
     {"copy", nullptr, false, 1U},
     {"sum", nullptr, false, 1U},
+    /* `max` is a node because the compositions that need it exist (`softmax` in its stable form and
+     * `attention` both subtract a row maximum before exponentiating), and a chain that cannot name
+     * its reduction cannot be built. Its own matrix cell stays `no-grad` and this row routes **no**
+     * gradient: the kernel returns the value, not the index, so there is nothing to route to.
+     *
+     * That is exact wherever the maximum is used as a *shift*, which is the only way these
+     * compositions use it: `exp(s - m) / sum(exp(s - m))` is invariant to a constant shift, so the
+     * derivative of `m` cancels and treating it as a constant gives the true Jacobian. It would be
+     * wrong for a maximum whose *value* is an output -- which is why the `max` cell keeps its own
+     * `no-grad`, and why a composed row that carries gradient through it says so in its note rather
+     * than claiming the operator is differentiable in general.
+     *
+     * `max` 是节点，因为需要它的组合确实存在（稳定形式下的 `softmax` 与 `attention` 都在取指数前
+     * 减一行最大值），而一条说不出它那个归约的链根本搭不起来。它自己的矩阵格仍是 `no-grad`，这一行
+     * **不路由**梯度：内核返回的是值不是下标，没有可路由的目标。
+     *
+     * 只要最大值被当作**平移量**用，这个做法就是精确的，而这些组合里它也只有这一种用法：
+     * `exp(s - m) / sum(exp(s - m))` 对常数平移不变，所以 `m` 的导数相消，把它当常数得到的就是真实
+     * 的 Jacobian。若最大值的**结果本身是输出**，这样做就是错的——这正是 `max` 那一格保留自己的
+     * `no-grad`、也正是一条经由它求导的组合行要在注释里写明这一点的原因，而不是声称该算子一般可微。 */
+    {"max", nullptr, false, 1U},
     {"mul", "mul_grad", false, 2U},
     /* The four elemental binary operators (B1). None of them gets a `<op>_grad` body, and the
      * reason is the same one `add`/`shift` already carry: their reverses are arithmetic on values

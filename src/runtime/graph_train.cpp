@@ -398,6 +398,23 @@ infr_status infr_graph_backward(infr_graph* graph) {
             continue;
         }
 
+        if (same_name(node.op, "max")) {
+            /* No gradient flows through a reduce-max: the kernel returns the value, not the index,
+             * so there is no target to route to -- the matrix keeps the operator's own cell
+             * `no-grad` for exactly that reason. Reporting UNSUPPORTED here would refuse the whole
+             * graph instead of this one node, and the compositions that carry a maximum are the
+             * stable `softmax` and `attention`, both of which are invariant to it: the term cancels
+             * and dropping it yields the true Jacobian. A composed row says that in its own note
+             * rather than claiming the operator became differentiable.
+             *
+             * 归约 max 上没有梯度流过：内核返回的是值而不是下标，没有可路由的目标——矩阵把该算子
+             * 自己的格记为 `no-grad` 正是这个原因。在这里报 UNSUPPORTED 会拒掉整张图而不是这一个
+             * 节点，而带着最大值的组合是稳定形式的 `softmax` 与 `attention`，两者都对它不变：那一项
+             * 相消，丢掉它得到的就是真实 Jacobian。组合行在自己的注释里说明这一点，而不是声称该算子
+             * 变可微了。 */
+            continue;
+        }
+
         /* Everything else goes through a registered reverse body, into the scratch,
      * then accumulates.
      *

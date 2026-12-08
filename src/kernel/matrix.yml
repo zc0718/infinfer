@@ -999,13 +999,25 @@ composed:
   # 算子。认领一个就等于对还没写的导入器作出主张，所以这几行写"未映射"，而不是点名一个今天没人能
   # 交给我们的算子。
   #
-  # `grad: todo` on all five is INV-9's honest token: a decoder that trains is a real thing, the
-  # derivative of each of these is textbook, and **nobody has written the test** -- so it is work
-  # left, not a decision that the job is somebody else's (`no-grad`) and not a claim (`done`).
+  # `grad` is now split, and the split is the interesting part. `rms_norm`, `attention` and
+  # `attention_cache` are `done`: each is a composition of nodes that carry a reverse, and the
+  # graph-level finite-difference tests build that composition node by node and run the difference --
+  # including the `max` node inside the two attentions, whose missing partial cancels **because**
+  # the softmax is invariant to the shift it produces. That cancellation is measured, not asserted.
   #
-  # 五行的 `grad: todo` 是 INV-9 的诚实词：会训练的解码器是真实存在的，这五个的导数都是教科书内容，
-  # 而**没人写过测试**——所以那是剩下的工作，不是"这活儿不归我"的决定（`no-grad`），也不是主张
-  # （`done`）。
+  # `embedding` and `rope` stay `todo`, and their blocker is the **node vocabulary**, not a formula:
+  # an embedding gathers table rows and rope swaps element pairs, and neither is expressible over
+  # flat slots -- there is no gather and no permute node. A composition that cannot be built cannot
+  # be differentiated, however textbook its derivative is.
+  #
+  # `grad` 现在分开了，而分开本身才是有意思的部分。`rms_norm`、`attention`、`attention_cache` 记
+  # `done`：每个都是带反向的节点的组合，图级有限差分测试逐个节点把组合搭出来再跑差分——包括两个
+  # 注意力里的 `max` 节点，它缺失的那个偏导**因为** softmax 对它产生的平移量不变而相消。那个相消
+  # 是量出来的，不是声称的。
+  #
+  # `embedding` 与 `rope` 仍是 `todo`，挡住它们的是**节点词汇**而不是公式：embedding 汇聚表的若干
+  # 行、rope 交换成对的元素，两者都无法在平坦槽上表达——没有 gather 也没有 permute 节点。搭不起来的
+  # 组合，导数再教科书也无从求。
   embedding:
     tflite: []
     onnx: []
@@ -1019,7 +1031,8 @@ composed:
     uses: [copy, sum, mul, rsqrt, scale, add]
     kat: minimind
     dtype_quant: [[fp32, none]]
-    grad: todo
+    grad: done
+    grad_tests: [ComposedGrad/RmsNormIsDifferentiableAsItsOwnArithmetic]
   rope:
     tflite: []
     onnx: []
@@ -1033,14 +1046,16 @@ composed:
     uses: [fc, max, shift, exp, sum, scale, div, add, copy]
     kat: minimind
     dtype_quant: [[fp32, none]]
-    grad: todo
+    grad: done
+    grad_tests: [ComposedGrad/AttentionIsDifferentiableThroughTheSoftmaxShift]
   attention_cache:
     tflite: []
     onnx: []
     uses: [fc, max, shift, exp, sum, scale, div, add, copy]
     kat: minimind
     dtype_quant: [[fp32, none]]
-    grad: todo
+    grad: done
+    grad_tests: [ComposedGrad/AttentionCacheBacksGradientIntoTheKeys]
 
   # ---- Detection needs it, and the owner's decision is that the block is real (G-291) ----------
   # NMS is the operator this tree deliberately did *not* have, on the grounds that a model with it

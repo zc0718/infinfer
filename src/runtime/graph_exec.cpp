@@ -294,7 +294,13 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
             if (x.cols != w.cols || y.rows != x.rows || y.cols != w.rows) {
                 return INFR_ERR_INVALID_ARGUMENT;
             }
-        } else if (same_name(node.op, "sum")) {
+        } else if (same_name(node.op, "sum") || same_name(node.op, "max")) {
+            /* A reduction's output is one element, and saying so here is what lets `max` exist as a
+             * node at all: without this branch the equal-extent rule below rejects it, because a
+             * 4-element input and a 1-element output is exactly what a reduction is.
+             *
+             * 归约的输出是一个元素，写明这一点正是让 `max` 能作为节点存在的原因：没有这个分支，
+             * 下面的等长规则会拒掉它，而 4 元素输入、1 元素输出正是归约的定义。 */
             if (slots[out].elem_count != 1U) {
                 return INFR_ERR_INVALID_ARGUMENT;
             }
@@ -461,8 +467,9 @@ infr_status infr_graph_forward(infr_graph* graph) {
        * `sum` 传输出宽度
        * 只会加一项，损失里其余元素全部缺席——图照样能跑、能训，只是悄悄只优化了一个元素。
        */
-            const uint32_t count =
-                same_name(node.op, "sum") ? graph->slots[node.inputs[0]].elem_count : graph->slots[out].elem_count;
+            const uint32_t count = same_name(node.op, "sum") || same_name(node.op, "max")
+                                       ? graph->slots[node.inputs[0]].elem_count
+                                       : graph->slots[out].elem_count;
             /* A per-channel record on a **boundary** node means one slice per outermost-axis
              * entry, and the graph layer is what resolves each slice's parameters -- the same rule
              * `conv2d` states for a per-channel filter, and the reason no kernel signature carries
