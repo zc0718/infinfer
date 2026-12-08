@@ -74,6 +74,29 @@ def _genhtml_branch_flags() -> list:
     return _lcov_branch_flags()
 
 
+def _genhtml_ignore_errors() -> list:
+    """The renderer inherits the collector's tolerance, because the collector is what let the record through.
+
+    Turning branch reading on (`_genhtml_branch_flags`) also turns on the validation of what is read,
+    and the tracefile reaching `genhtml` has already been merged under `_lcov_ignore_errors` -- so a
+    record the collector was told to *warn* about reaches the renderer as an *error*. Measured on
+    `macos-latest`: `genhtml: ERROR: (corrupt) unable to read trace file ...: (inconsistent)
+    "<unit>":65: line is not hit but at least one branch on line has been evaluated`, exit 1, which
+    fails the whole `test()` method over one artefact's annotation.
+
+    The condition is real but not ours to fix: a line can carry branch regions while its line count
+    is 0 when the line is attributed to a separately instantiated body (a `static` helper in an
+    anonymous namespace, which clang on macOS emits per translation unit). One tolerance is therefore
+    chosen for the whole pipeline instead of two disagreeing ones -- the alternative, dropping
+    `inconsistent` from the collector to match the renderer, would make the *collector* fail on data
+    it has been reading for the entire life of this recipe.
+
+    Only 2.x is given the flags: 1.x never read branch records, so it cannot be the leg that trips
+    this, and its class vocabulary predates `inconsistent` and would reject the name.
+    """
+    return ['--ignore-errors', _lcov_ignore_errors()] if _lcov_major() >= 2 else []
+
+
 def _clear_test_build():
     _build = sep.join(__file__.split(sep)[:-1] + ['build'])
     _presets = sep.join(__file__.split(sep)[:-1] + ['CMakeUserPresets.json'])
@@ -487,8 +510,8 @@ class PackageTestConan(ConanFile):
         _merged = self._merge_tracefile(os.path.join(coverage_folder, 'coverage_test.filtered.info'),
                                         os.path.join(coverage_folder, 'coverage_test.merged.info'))
         cmd3 = ['genhtml', _merged,
-                '--output-directory', os.path.join(coverage_folder, 'coverage_report')] + _genhtml_branch_flags()
-        subprocess.run(cmd3, check=True)
+                '--output-directory', os.path.join(coverage_folder, 'coverage_report')]
+        subprocess.run(cmd3 + _genhtml_branch_flags() + _genhtml_ignore_errors(), check=True)
 
         _totals = self._coverage_totals(_merged)
 

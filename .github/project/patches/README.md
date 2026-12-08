@@ -1,6 +1,6 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=aae192fe…`, which answers **ten**
+> **Revision.** This document describes the patch as of `md5=35b6c4ac…`, which answers **ten**
 > rounds of upstream review. Round 5 settled `libm` as a platform default and derived the component
 > edges from `metadata.json`; **round 6** (`07aaa0a4…`, then `46f94928…` after round 7) is a correctness pass over that work and it
 > changed four things: the orchestrator step now **falls back** to the template's own check when a
@@ -51,6 +51,19 @@
 > ETL headers`), which is what makes the guard reachable instead of dead code — reprising the §3.8
 > argument in the other direction. No new fork, no budget change, and the nine files still
 > reverse-apply to the pinned upstream bytes.
+>
+> **Round 10 on CI (2026-12-08, `md5=35b6c4ac…`)** is the first run in which the macOS leg reached
+> the coverage step, and it found the **other half** of N24. Turning branch *reading* on also turns
+> on the validation of what is read, and the tracefile arriving at `genhtml` was merged under the
+> collector's tolerance `inconsistent` -- so the same record the collector was told to warn about
+> became a hard error in the renderer: `ERROR: (corrupt) unable to read trace file …: (inconsistent)
+> "graph_exec.cpp":65: line is not hit but at least one branch on line has been evaluated`, exit 1,
+> and the whole `test()` method failed over one artefact's annotation. The renderer now inherits the
+> collector's tolerance (`_genhtml_ignore_errors`) instead of the two disagreeing about the same
+> bytes (§3.2(f)). The condition itself is not ours to fix -- a line can carry branch regions while
+> its line count is 0 when its body is instantiated per translation unit -- and dropping the
+> tolerance from the *collector* to match the renderer would fail on data this recipe has read for
+> its whole life. No new fork, no budget change, nine files still reverse-apply to the pinned bytes;
 >
 > **English abstract.** This repository is built on the `fcpp` library template (v0.3.11). A
 > handful of files belong to the template rather than to this library, and we had to change nine of
@@ -211,7 +224,7 @@ grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|INFR_|\.github/proj
 - **边界**：只覆盖 `libm` 这一条 Unix 惯例。项目若要 `pthread`/`dl`，目前只能在配方里加一行——
   模板里**故意**没有发明一个"系统库声明"的 metadata 键，理由就是上面第 2 版失败的原因。
 
-### 3.2 `test_package/conanfile.py`（5 处 hunk，5 条说明）
+### 3.2 `test_package/conanfile.py`（6 处 hunk，6 条说明）
 
 #### (a) `_slot_name()`：覆盖率的 `.gcda`/`.gcno` 按**对象目录**哈希分槽
 
@@ -283,6 +296,35 @@ grep -nE '^\+.*(cmsis|xnnpack|infinfer|HeT|hetai|libinfinfer|INFR_|\.github/proj
 - **对采纳方的行为变化**：`coverage_summary.json` 的 `branches` 从 `0/0` 变成真实值，HTML 报
   告多一行；任何把“分支覆盖必须为 0”当基线的下游判据会红。这是**内容变化**而不是格式变化，
   所以它进了 §6 的采纳清单。
+
+#### (f) 渲染器继承采集侧的容错：一段“采集宽、渲染严”的错配（第 10 轮 CI 抓到）
+
+- **改了什么**：新增 `_genhtml_ignore_errors()`，2.x 返回 `['--ignore-errors', _lcov_ignore_errors()]`
+  （即 `mismatch,source,inconsistent`），1.x 返回 `[]`（空——理由见下）。接到 `genhtml` 调用上。
+- **为什么**：把分支**读**打开，也把对读到内容的**校验**打开了。而送进渲染器的 tracefile 是
+  在采集侧的 `inconsistent` 容错下**合并**出来的，于是同一条记录在 `lcov` 那里是警告、在
+  `genhtml` 那里是错误。实测（`macos-latest`，即这条腿第一次跑到覆盖率那一步）：
+
+  ```
+  genhtml: ERROR: (corrupt) unable to read trace file '.../coverage_test.merged.info':
+                genhtml: ERROR: (inconsistent) ".../src/runtime/graph_exec.cpp":65:
+                line is not hit but at least one branch on line has been evaluated.
+  ```
+
+  退出码 1，整个 `test()` 方法因为**一个产物的注解**而失败。
+- **为什么不修数据、也不收紧采集侧**：这个条件是真的，但不是本项目能修的——一行可以带着分支区域
+  而**行计数为 0**，当这一行的函数体在每个编译单元各实例化一份时（匿名命名空间里的 `static`
+  辅助函数，macOS 的 clang 就是这么发）。只剩两条路：让渲染器容忍，或让采集器别容忍。后一条会
+  让**采集**在它这整段生命里一直正常读取的数据上失败，而渲染器只是展示层——所以选前者，一个流水线
+  只留一种容错。
+- **为什么不连 `corrupt` 一起忽略**：`corrupt` 是“**读不进 tracefile**”那一类，忽略它等于把真正的
+  不可读降级成警告，报告可能是空的而 CI 照样绿。这里只需忽略被包在里面的 `inconsistent`：本地
+  实测（lcov 2.0-1）`--ignore-errors mismatch,source,inconsistent` 被接受且 `rc=0`，而
+  `--ignore-errors bogusclass` 被拒（`rc=255`）——所以“被接受”这件事本身是有信息量的。
+- **为什么 1.x 空着**：1.x 从来不读分支记录，它不可能是踩到这条的那一腿；而它的类别表里没有
+  `inconsistent`，塞进去会被当成未知名字直接报错。
+- **残留**：本机只有 lcov 2.0-1，**1.x 的真实行为仍未验证**；这一条与 §3.2(e) 的 1.x 现状是同一个
+  未闭合项，不是新增的。
 
 #### 曾经有过、现在**删掉**的那一处：可选依赖的链接行
 
@@ -692,3 +734,11 @@ CMake 3.19 起就有）。**结论保留、理由改掉**：我们仍然选择�
 |---|---|---|
 | N27 | P3 | **接受。** §8 的惯例是每轮复审一个子节，而第 9 轮的 N23–N26 处置只写在修订头与正文里。本节与 §8.8 就是补上的那张表 |
 | （复验） | — | 第 10 轮确认 N23–N26 全部闭环、未发现新的功能性问题；本轮唯一实质改动是把 §8.8 里 P3 的"不采纳"改成"两步一起改"的落地形态 |
+
+### 8.10 第 10 轮的 CI 验收（2026-12-08，`md5=35b6c4ac…`）
+
+| # | 来源 | 处置 |
+|---|---|---|
+| C1 | **macOS 腿** | **接受并修。** 第 10 轮首次跑到 macOS 的覆盖率那一步就红：`genhtml: ERROR: (corrupt) … : (inconsistent) "graph_exec.cpp":65: line is not hit but at least one branch on line has been evaluated`。这是 N24 的**另一半**——打开分支**读取**也打开了校验，而 tracefile 是采集侧在 `inconsistent` 容错下合并出来的。已让渲染器继承采集侧的容错（§3.2(f)），并说明为什么不连 `corrupt` 一起忽略 |
+| C2 | **commitlint** | **接受并修。** 首次推送的提交标题 136 字符，撞 `subject-max-length: 100` / `header-max-length: 120`，于是 Build / Cross Compile / Documentation / Security 四条腿**全被跳过**。改写为 77 字符后重推。教训：**门禁红之前先看红的是哪一关**，标题超长会让一份本来绿的改动看起来像"什么都没跑" |
+| C3 | 其余 17 条腿 | 全绿，其中包括**从未在本代码路径上跑过**的两条：`Cross Compile (arm-linux-a53)`、`Cross Compile (mcu-m4)`，以及三个平台的 Build |
