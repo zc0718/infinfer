@@ -58,6 +58,7 @@ ADR-012 要求"复用率"必须由门禁复算，而不是由感觉给。这条�
 Usage:
     python3 .github/project/grad_coverage_gate.py             # check (the gate)
     python3 .github/project/grad_coverage_gate.py --table      # per-operator marginal value
+    python3 .github/project/grad_coverage_gate.py --next       # which reversible row next
     python3 .github/project/grad_coverage_gate.py --refresh    # rebuild the cache from the corpus
     python3 .github/project/grad_coverage_gate.py --selftest   # prove each rule can fail
 """
@@ -211,6 +212,39 @@ def curve(models, grad, names, candidates):
     return runnable, steps
 
 
+def ranking(models, grad, names, kernels):
+    """Each **already dispatchable** row's marginal value, largest first.
+
+    Different question from `curve`, and the difference is the point. `curve` asks
+    "what if this operator became dispatchable *and* got a backward", so its
+    candidates include rows no graph node can name -- `transpose`, `resize`,
+    `max_pool2d`. Those two changes are not the same size of job, and rolling them
+    into one number is how "give `conv2d` a backward" (arithmetic over data the
+    training unit can already read) came to look like the same step as "make
+    `transpose` a node first, then reverse it".
+
+    So: hold the vocabulary fixed at what a graph can dispatch today, and ask only
+    which `no-grad` row's backward moves the most models. Returns
+    `(differentiable_gain, usable_gain, op)`, sorted by both gains.
+
+    每一**已经可派发**的行的边际价值，从大到小。与 `curve` 问的是不同的问题，而这个区别正是要点。
+    `curve` 问"若这个算子既可派发又拿到反向"，于是它的候选里混着图节点根本点不了的行——
+    `transpose`、`resize`、`max_pool2d`。那两件事不是一个量级的活，把它们滚成一个数字，正是"给
+    `conv2d` 一个反向"（对训练单元已经读得到的数据做算术）被看成与"先把 `transpose` 变成节点、
+    再反向它"同一步的原因。
+    于是：把词汇固定成今天图能派发的那些，只问哪一行的反向能推动最多模型。返回
+    `(可微增量, 可学增量, op)`，按两个增量排序。
+    """
+    runnable, differentiable, usable, _ = coverage(models, grad, names, vocabulary=kernels)
+    rows = [name for name, status in grad.items() if status != "done" and name in kernels]
+    scored = []
+    for op in rows:
+        reached = coverage(models, grad, names, extra={op}, vocabulary=kernels)
+        scored.append((reached[1] - differentiable, reached[2] - usable, op))
+    scored.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    return (runnable, differentiable, usable), [item for item in scored if item[0] > 0]
+
+
 def report(document, grad, names, quiet=False, kernels=None):
     """Print both populations and return the problems.
 
@@ -334,10 +368,25 @@ def selftest():
         failures += 1
         print(f"[{GATE}:selftest] FAIL a stale number should be red, got {problems}")
 
+    # The ranking must hold the vocabulary fixed: `conv2d`'s backward is worth 2 models here, and a
+    # row no graph can dispatch (`max_pool2d`) must not appear at all -- crediting it with the models
+    # its *forward* would unlock is the conflation this mode exists to undo.
+    rank_models = {"a.tflite": ["ADD"], "b.tflite": ["ADD", "CONV_2D"], "c.tflite": ["ADD", "CONV_2D"],
+                   "d.tflite": ["MAX_POOL_2D"]}
+    rank_grad = {"add": "done", "conv2d": "no-grad", "max_pool2d": "no-grad"}
+    rank_names = {"ADD": "add", "CONV_2D": "conv2d", "MAX_POOL_2D": "max_pool2d"}
+    _, ranked = ranking(rank_models, rank_grad, rank_names, kernels={"add", "conv2d"})
+    if ranked == [(2, 2, "conv2d")]:
+        print(f"[{GATE}:selftest] ok   the ranking holds the vocabulary fixed: {ranked}")
+    else:
+        failures += 1
+        print(f"[{GATE}:selftest] FAIL the ranking should name only `conv2d` for +2, got {ranked}")
+
     if failures:
         print(f"[{GATE}:selftest] FAIL ({failures} fixture(s))")
         return 1
-    print(f"[{GATE}:selftest] OK (4 case(s): the denominator, the weight rule, and both directions of drift)")
+    print(f"[{GATE}:selftest] OK (5 case(s): the denominator, the weight rule, both directions of "
+          f"drift, and the ranking's fixed vocabulary)")
     return 0
 
 
@@ -345,6 +394,9 @@ def main(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--refresh", action="store_true", help="rebuild the cache from the corpus")
     parser.add_argument("--table", action="store_true", help="print each candidate's marginal value")
+    parser.add_argument("--next", action="store_true",
+                        help="rank the already-dispatchable `no-grad` rows by the models their "
+                             "backward would unlock")
     parser.add_argument("--selftest", action="store_true", help="prove each rule can fail")
     parser.add_argument("--histogram", default=str(HISTOGRAM), help="cache to read")
     args = parser.parse_args(argv[1:])
@@ -369,6 +421,15 @@ def main(argv):
               f" backward, from {usable}/{runnable} usable:")
         for op, reached in steps:
             print(f"[{GATE}]   +{op:12} -> {reached}/{runnable} usable ({100*reached/runnable:.0f}%)")
+
+    if args.next:
+        (n_runnable, n_diff, n_usable), scored = ranking(document.get("ops", {}), grad, aud.OUR_NAMES, kernels)
+        print(f"[{GATE}] a backward on a row a graph can already dispatch, from"
+              f" {n_diff}/{n_runnable} differentiable ({n_usable} with a weight):")
+        for gain, weight_gain, op in scored:
+            print(f"[{GATE}]   +{op:16} {gain:3d} differentiable, {weight_gain:3d} with a weight")
+        if not scored:
+            print(f"[{GATE}]   nothing left: every dispatchable row already has a backward")
 
     if problems:
         for problem in problems:
