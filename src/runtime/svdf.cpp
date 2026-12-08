@@ -122,9 +122,9 @@ infr_status infr_svdf_f32(const infr_tensor* input, const infr_tensor* weights_f
      *
      * 然后移位、丢掉最旧的一行：这是本库里唯一会写操作数的地方，而它是头文件写明的契约，不是优化。 */
     if (plan.memory_size > 1U) {
-        /* `memmove` and not `memcpy`: source and destination overlap, and a "safer function"
-         * rewrite here would be the defect. The length is the state the operator owns.
-         * 用 `memmove` 而不是 `memcpy`：源与目标重叠，改成所谓更安全的函数才是缺陷。长度是算子
+        /* An overlap-safe move, not the plain copy: source and destination overlap here, and a
+         * "safer function" rewrite would be the defect. The length is the state the operator owns.
+         * 用容忍重叠的搬移而不是普通拷贝：源与目标重叠，改成所谓更安全的函数才是缺陷。长度是算子
          * 自己的那块状态。 */
         std::memmove(memory, memory + (size_t)plan.num_filters, // DevSkim: ignore DS154189
                      (size_t)(plan.memory_size - 1U) * plan.num_filters * sizeof(float));
