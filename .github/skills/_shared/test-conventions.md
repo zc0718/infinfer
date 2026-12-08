@@ -55,10 +55,14 @@ coverage, and the library stays uninstrumented. The build-only CI leg uses exact
    默认关闭），所以该字段在 gcov 腿上是真的、在另一条腿上是空的（2026-12-08 实测，gaps G-489）。
 5. Floors come from `metadata.coverage.floors.<RUNNER_OS>` (gcov and llvm-cov count differently, so each leg has its own); with no
    `coverage` block the gate only asserts a non-empty report. lcov 1.x and 2.x both work (the `--ignore-errors` list follows the installed major).
-   **A floor is an anti-regression threshold, not a target**: it is set below the measured rate on purpose (91.0 against
-   91.36 measured on gcc-13, 2026-12-08) because gcov is not the same tool on every runner, and a floor that hugs the
-   measurement turns a different-but-correct runner red. Raising it means raising it to a number this tree has
-   measured, in the same commit that raised the rate. **Branch coverage has no floor**: the first captured reading is 69.1%
+   **A floor is an anti-regression threshold, not a target** -- and that is a claim about the *margin*, not the
+   number. Measured 2026-12-08: `all` 91.37% locally and 91.35% on the ubuntu runner against a 91.0 floor (+0.35pp,
+   a real margin), while **`core` is 91.027% locally and 91.008% on the runner** -- one line above the same floor.
+   So for `core` the floor currently *is* a target, which is the failure mode this paragraph warns about: gcov is
+   not the same tool on every runner, and one covered line is not headroom. Raising a floor means raising it to a
+   number this tree has measured, in the same commit that raised the rate; the fix for a thin margin is **more
+   tests**, never a lower floor. Whoever next touches `src/runtime/` or `src/kernel/scalar/` should bring the case
+   that covers the branch they add, because there is nothing left to absorb the difference. **Branch coverage has no floor**: the first captured reading is 69.1%
    (3900/5640, gcc-13, 2026-12-08) and that number is published, but a floor is deliberately not:
    it has one reading on one compiler, and a threshold written before the number has a second
    reading is a wish rather than a judge.
