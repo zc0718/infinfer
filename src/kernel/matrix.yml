@@ -907,6 +907,15 @@ composed:
     onnx: [{op: Concat}]
     uses: [copy]
     kat: k5_composed
+    # A node can name this operator, and it is the first with **variadic** inputs: `input_count`
+    # operands, each a tensor of its own, joined along `params.axis`. The node model already carries
+    # an input array, so nothing new was needed -- but the parameters carry their own count, and the
+    # graph refuses a mismatch rather than letting the routine read past the array it was handed.
+    #
+    # 节点可以点名这个算子，而它是第一个**变长输入**的：`input_count` 个操作数、每个都是一张张量，沿
+    # `params.axis` 拼接。节点模型本来就带输入数组，所以没有新东西——但参数自带一个计数，而图会拒绝两者
+    # 不一致，而不是让例程读过它拿到的数组末尾。
+    node: true
     dtype_quant: [[fp32, none], [int8, none]]
     # Layout is not arithmetic and none of these three carries a weight, so a model that
     # adapts has nothing to update behind it. The reverse pass has no node for them either:

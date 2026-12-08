@@ -185,6 +185,39 @@ TEST(GraphSliceNode, ALegacySlotWithNoShapeIsReadAsRowsByCols) {
     expect_node_matches_direct(slots, probe[1].shape, params, 48U * sizeof(float), &probe[0].shape);
 }
 
+TEST(GraphSliceNode, ALegacySlotWithNeitherRowsNorColsIsReadAsOneDimension) {
+    /* The other half of the migration sentinel: `rank == 0` **and** no `rows`/`cols` means a flat run
+     * of `elem_count` elements. Without this case that branch of `slot_shape` had no caller at all,
+     * which is exactly the kind of untested fallback a coverage floor is meant to notice.
+     *
+     * 迁移哨兵的另一半：`rank == 0` **且**没有 `rows`/`cols`，表示 `elem_count` 个元素的一维段。
+     * 没有这个用例，`slot_shape` 的那条分支就没有任何调用方——而这正是覆盖率下限该注意到的那种
+     * 未测回退。 */
+    infr_graph_slot slots[2] = {};
+    slots[0].elem_count = 8U;
+    slots[1].elem_count = 4U;
+
+    infr_slice_params params{};
+    params.axis_count = 1U;
+    params.axis[0] = 0U;
+    params.start[0] = 2;
+    params.end[0] = 6;
+    params.step[0] = 1;
+
+    const uint32_t in_dims[1] = {8U};
+    const uint32_t out_dims[1] = {4U};
+    infr_shape in_shape{};
+    infr_shape out_shape{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&in_shape, 1U, in_dims));
+    ASSERT_EQ(INFR_OK, infr_shape_init(&out_shape, 1U, out_dims));
+
+    /* The graph is handed the shapeless slots; the direct call is handed the 1-D shape the graph has
+     * to infer, so the two readings cannot both be wrong in the same way.
+     *
+     * 交给图的是没有形状的槽；直接调用拿到图层必须推断出的那个一维形状，于是两种读法不能"一样错"。 */
+    expect_node_matches_direct(slots, out_shape, params, 64U * sizeof(float), &in_shape);
+}
+
 TEST(GraphSliceNode, AnOutputShapeThatTheParamsDoNotProduceIsRefusedBeforeAllocation) {
     const uint32_t in_dims[4] = {1U, 2U, 3U, 4U};
     const uint32_t out_dims[4] = {1U, 2U, 3U, 4U}; /* not what the slice produces */

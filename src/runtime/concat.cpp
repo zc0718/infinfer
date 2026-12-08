@@ -194,8 +194,22 @@ infr_status infr_concat_output_shape(const infr_tensor* const* inputs, const inf
         }
         total_axis += inputs[i]->shape.dims[params->axis];
     }
-    out_shape->dims[params->axis] = total_axis;
-    return INFR_OK;
+    /* The result is built through `infr_shape_init` rather than by overwriting `dims[axis]` on the
+     * copy made above, because `elem_count` is **derived** from the dims and copying the input's
+     * shape leaves the input's element count in place. Measured: a `[2,3]` joined with a `[2,3]`
+     * along axis 1 returned dims `[2,6]` with `elem_count == 6`, so any caller that compared element
+     * counts -- which is how a graph validates an output slot -- refused a perfectly legal
+     * concatenation. The bug was invisible while this helper had no caller.
+     *
+     * 结果经 `infr_shape_init` 构造，而不是在上面的副本上改写 `dims[axis]`：`elem_count` 是由 dims
+     * **推导**出来的，直接拷输入的形状会把输入的元素数留在原地。实测：`[2,3]` 与 `[2,3]` 沿轴 1 拼接
+     * 返回 `dims == [2,6]` 而 `elem_count == 6`，于是任何按元素数比较的调用方——图校验输出槽正是这么
+     * 做的——都会拒掉一次完全合法的拼接。这个 bug 在本函数没有调用方的时候是看不见的。 */
+    uint32_t joined[INFR_TENSOR_MAX_RANK] = {0U, 0U, 0U, 0U};
+    for (uint32_t a = 0U; a < rank; ++a) {
+        joined[a] = a == params->axis ? total_axis : first.dims[a];
+    }
+    return infr_shape_init(out_shape, static_cast<uint8_t>(rank), joined);
 }
 
 /**

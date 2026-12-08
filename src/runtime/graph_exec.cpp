@@ -437,6 +437,41 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
             }
+        } else if (same_name(node.op, "concat")) {
+            /* The parameters carry their own count, so a node whose operand count disagrees with it
+             * is refused here: accepting it would let the routine read past the array the graph
+             * built, and a read past an array is not a shape error that surfaces later.
+             *
+             * 参数自带一个计数，所以操作数个数与它不一致的节点在这里就被拒：接受它会让例程读过图搭出的
+             * 数组末尾，而读越界不是一个稍后才现身的形状错误。 */
+            if (node.params == nullptr || node.input_count < 2U || node.input_count > 8U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const auto* join = static_cast<const infr_concat_params*>(node.params);
+            if (join->input_count != node.input_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            infr_tensor tensor_storage[8] = {};
+            const infr_tensor* views[8] = {};
+            for (uint32_t i = 0U; i < node.input_count; ++i) {
+                tensor_storage[i].shape = slot_shape(slots[node.inputs[i]]);
+                tensor_storage[i].dtype = slot_dtype(slots[node.inputs[i]]);
+                tensor_storage[i].quant = slots[node.inputs[i]].quant;
+                views[i] = &tensor_storage[i];
+            }
+            infr_shape expected{};
+            if (infr_concat_output_shape(views, join, &expected) != INFR_OK) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < expected.rank; ++a) {
+                if (y_shape.dims[a] != expected.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
         } else if (same_name(node.op, "sum") || same_name(node.op, "max")) {
             /* A reduction's output is one element, and saying so here is what lets `max` exist as a
              * node at all: without this branch the equal-extent rule below rejects it, because a
@@ -589,6 +624,27 @@ infr_status infr_graph_forward(infr_graph* graph) {
          * 现在因为"节点能带参数"而可以被点名的组合算子。它们的几何来自槽自身——这正是
          * `infr_graph_slot.shape` 必须先存在的原因：`slice` 需要的是阶数，不是元素数；一个从张量
          * 里切窗口的算子没法靠"让内核走 `elem_count` 个值"来派发。 */
+        if (same_name(node.op, "concat")) {
+            infr_tensor tensor_storage[8] = {};
+            const infr_tensor* views[8] = {};
+            for (uint32_t i = 0U; i < node.input_count; ++i) {
+                tensor_storage[i] = slot_view(graph->slots[node.inputs[i]], graph->data[node.inputs[i]]);
+                views[i] = &tensor_storage[i];
+            }
+            infr_tensor output_view = slot_view(out_slot, graph->data[out]);
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch = graph->workspace;
+            if (scratch == nullptr) {
+                (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
+                scratch = &empty_workspace;
+            }
+            const infr_status joined =
+                infr_concat_f32(views, static_cast<const infr_concat_params*>(node.params), &output_view, scratch);
+            if (joined != INFR_OK) {
+                return joined;
+            }
+            continue;
+        }
         if (same_name(node.op, "conv2d") || same_name(node.op, "dwconv2d")) {
             /* Two or three operands: the bias is optional, which is why `op_row` grew a minimum
              * arity. The bias pointer is passed as `nullptr` rather than as a zero-filled slot.

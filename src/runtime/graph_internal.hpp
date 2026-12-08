@@ -194,6 +194,14 @@ inline constexpr op_row kOps[] = {
      *
      * `dwconv2d` 与那一行共用派发：一个例程、一个分支，分开它们的只有组数。 */
     {"dwconv2d", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/2U},
+    /* `concat` is the first **variadic** composed node: two to eight operands joined along one axis.
+     * The upper bound is a stack array's size, not a property of the operator -- eight is what the
+     * models here concatenate at most, and a model that needs more gets a clear refusal instead of a
+     * silent truncation.
+     *
+     * `concat` 是第一个**变长**的组合节点：两到八个操作数沿一条轴拼接。上界是一块栈数组的尺寸，不是
+     * 算子的属性——八是本仓见过的模型最多拼的个数，需要更多的模型会得到一次明确的拒绝，而不是静默截断。 */
+    {"concat", nullptr, false, 8U, /*mixed_dtype=*/false, /*composed=*/true, /*arity_min=*/2U},
     {"add", nullptr, false, 2U},
     {"shift", nullptr, false, 2U},
     {"scale", nullptr, false, 2U},
