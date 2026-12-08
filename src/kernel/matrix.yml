@@ -244,7 +244,7 @@ kernels:
     # 函数文档里；需要再量化的情形属于同时知道三份记录的那一层。
     #
     # `scalar: done` 是本批的主张。向量档记 `todo` 而不是 `na`：int8 向量加法就是同样三行换个循环。
-    # `vendor` 同理记 `todo`——CMSIS-NN 有 `arm_add_q7`，我们只是还没登记。
+    # `vendor` 同理记 `todo`，但**2026-12-08 更正**：CMSIS-NN 8.0 里没有 `arm_add_q7`（旧 API 已移除），现名是 `arm_elementwise_add_s8`，而且是**带再量化**的 16 参数签名（两个输入各有 offset/mult/shift、输出另有 offset/mult/shift）。要登记它得先把 `clamp(a + b - zp)` 映射成那组参数并**实测**，不是补一行。
     dtype_quant: [[fp32, none], [int8, tensor]]
     tiers:
       scalar: done
