@@ -6,6 +6,7 @@
 #include <infinfer/kernel/kernel.h>
 #include <infinfer/runtime/activation.h>
 #include <infinfer/runtime/state.h>
+#include <infinfer/runtime/tensor.h>
 #include <infinfer/runtime/workspace.h>
 // Conan::ImportEnd
 
@@ -202,6 +203,22 @@ typedef struct infr_graph_slot {
    * @since 0.1.0
    */
     infr_quant quant;
+    /**
+   * @brief [en] The slot's shape; `rank == 0` means "the caller described none".
+   * @brief [zh] 该槽的形状；`rank == 0` 表示"调用方没有描述形状"。
+   * @note [en] This completes a truncation rather than inventing geometry: the blob already stores
+   * a rank and its dims per slot, and `rows`/`cols` are only enough for the operators that existed
+   * before a node could carry parameters. Read exactly like `dtype`'s zero: **`rank == 0` is a
+   * migration, not a shape** -- such a slot is read as `rows` x `cols` when both are non-zero and
+   * as a flat run of `elem_count` otherwise, which is what every graph written before this member
+   * meant.
+   * @note [zh] 这是**补全一处截断**，不是发明几何：blob 本来就按槽存了阶数与各维长度，而
+   * `rows`/`cols` 只够那些"节点还不能带参数"之前就存在的算子用。读法与 `dtype` 的零值完全一样：
+   * **`rank == 0` 是一次迁移，不是一个形状**——这种槽在 `rows`/`cols` 都非零时读作 `rows` x
+   * `cols`，否则读作 `elem_count` 个元素的一维段，而这正是该成员存在之前写下的每张图的含义。
+   * @since 0.1.0
+   */
+    infr_shape shape;
 } infr_graph_slot;
 
 /**
@@ -238,6 +255,20 @@ typedef struct infr_graph_node {
    * @brief [zh] 输出槽个数；本版本只接受 1。
    */
     uint32_t output_count;
+    /**
+   * @brief [en] Operator parameters, opaque here; `NULL` for the operators that need none.
+   * @brief [zh] 算子参数，在此不透明；不需要参数的算子为 `NULL`。
+   * @note [en] Why the type is `const void *`: the parameters belong to the **operator**, and the
+   * kernel contract deliberately keeps shape out of a kernel's signature (a kernel's identity
+   * already fixes its inner dimension). The graph is where geometry lives, so the graph carries
+   * it, per operator, without this header having to know every operator's parameter type. It must
+   * outlive the graph, like `inputs` and `outputs` do.
+   * @note [zh] 为什么类型是 `const void *`：参数属于**算子**，而内核契约刻意不让形状进入内核签名
+   * （内核的身份已经固定了它的内维）。形状住在图层，所以由图层按算子携带，本头文件不必知道每个
+   * 算子的参数类型。它必须比图活得久，与 `inputs`/`outputs` 一样。
+   * @since 0.1.0
+   */
+    const void *params;
 } infr_graph_node;
 
 /**

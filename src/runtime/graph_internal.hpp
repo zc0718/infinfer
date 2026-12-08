@@ -85,6 +85,15 @@ struct op_row {
      * dtype——int8 内核体直接强转指针，于是表外的混合节点会产出静默的垃圾。所以这是一个表单元
      * 而不是使用点上的字符串比较（ADR-010/ADR-011）。 */
     bool mixed_dtype = false;
+    /* A **composed** row: its forward is a routine the graph calls itself (`infr_slice_f32` and
+     * friends) rather than a body it looks up in the registry. Such a row exists so `init` can
+     * accept the node at all -- it refuses any name it cannot find here -- and so the training unit
+     * can say *why* it refuses the reverse instead of failing on a null body lookup.
+     *
+     * **组合**行：它的前向是图层自己调用的例程（`infr_slice_f32` 之类），不是它去注册表里查的
+     * 体。这一行存在的理由是让 `init` 能接受这个节点（它拒绝任何在这里找不到的名字），也让训练单元
+     * 能说出**为什么**拒绝反向，而不是在一个空体查询上失败。 */
+    bool composed = false;
 };
 
 inline constexpr op_row kOps[] = {
@@ -143,6 +152,13 @@ inline constexpr op_row kOps[] = {
     {"maximum", nullptr, false, 2U},
     {"minimum", nullptr, false, 2U},
     {"div", nullptr, false, 2U},
+    /* `slice` is the first composed operator a node can name. Its geometry arrives in the node's
+     * `params` (an `infr_slice_params`) and the axis lengths in the slots' shapes, which is what
+     * `infr_graph_slot.shape` was added for.
+     *
+     * `slice` 是第一个可以被节点点名的组合算子。它的几何随节点的 `params` 到达（一个
+     * `infr_slice_params`），各轴长度随槽的 shape 到达——`infr_graph_slot.shape` 正是为此而加。 */
+    {"slice", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
     {"add", nullptr, false, 2U},
     {"shift", nullptr, false, 2U},
     {"scale", nullptr, false, 2U},

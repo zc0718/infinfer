@@ -757,6 +757,15 @@ composed:
     onnx: [{op: Slice}]
     uses: [copy]
     kat: k4_slice
+    # A node can name this operator: its geometry arrives in `infr_graph_node.params` (an
+    # `infr_slice_params`) and its axis lengths in `infr_graph_slot.shape`. This is the first row
+    # where "composed" stopped meaning "unreachable from a graph", so the census reads this key
+    # rather than assuming the split by section still answers that question.
+    #
+    # 节点可以点名这个算子：几何随 `infr_graph_node.params`（一个 `infr_slice_params`）到达，各轴长度
+    # 随 `infr_graph_slot.shape` 到达。这是第一行"组合"不再等于"图���不到"——所以普查读这个键，
+    # 而不是继续假定按节划分还能回答那个问题。
+    node: true
     dtype_quant: [[fp32, none], [int8, none]]
     # `STRIDED_SLICE` is claimed on this row rather than as a new operator because `step` is
     # already part of the slice contract -- a strided slice is a slice whose `step` is not 1, and

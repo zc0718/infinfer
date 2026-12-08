@@ -25,17 +25,17 @@ is this project's own matrix -- no model is judged against a second list.
      - value
      - what it means
    * - models the matrix covers
-     - **71**
+     - **105**
      - every operator the model uses is a row of ``matrix.yml``
    * - models a **graph node** can run
-     - **30**
+     - **64**
      - every operator has a body the registry can dispatch; 41 of the covered models need a direct routine call instead
    * - of those, fully differentiable
      - **28**
      - every operator has a proven gradient; 25 are graphs of pure arithmetic with no weight to train
    * - **usable: differentiable and has a weight**
      - **3**
-     - the only number worth quoting -- 10% of what a graph can run
+     - the only number worth quoting -- 5% of what a graph can run
 
 Two corrections are part of that table, not footnotes to it.
 
@@ -44,10 +44,10 @@ Twenty of those twenty-three are graphs whose only operator is ``add``, so there
 to train in them. A graph with no weight is not a small model, it is not a model: the usable
 figure is ``3``, roughly seven times smaller.
 
-**Correction 2.** The second version still said ``can run = 71``. A node is
+**Correction 2.** The second version still said ``can run = 105``. A node is
 dispatched by asking the kernel registry for a body *by name*, and a composed row has no body
 of its own, so 41 of those models cannot be reached by a graph at all. The
-figure is ``30``.
+figure is ``64``.
 
 The operators that block the most models:
 
@@ -58,9 +58,6 @@ The operators that block the most models:
    * - operator
      - models
      - why a graph cannot dispatch it
-   * - ``strided_slice``
-     - 37
-     - not implemented as an operator at all
    * - ``conv2d``
      - 25
      - composed: the geometry lives in a routine, and a node carries no parameters
@@ -70,6 +67,9 @@ The operators that block the most models:
    * - ``pad``
      - 20
      - composed: filling a border is a layer rule, not a kernel contract
+   * - ``reshape``
+     - 12
+     - not implemented as an operator
 
 Do this project's own models fit a graph?
 -----------------------------------------

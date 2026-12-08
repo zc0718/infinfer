@@ -1,5 +1,6 @@
 // Conan::ImportStart
 #include <infinfer/runtime/backend.h>
+#include <infinfer/runtime/graph.h>
 #include <infinfer/runtime/graph_exec.h>
 // Conan::ImportEnd
 
@@ -85,6 +86,38 @@ std::size_t element_bytes(infr_dtype dtype) {
     default:
         return 4U; /* f32 and i32 */
     }
+}
+
+/* The shape a slot describes: its own when it has one, and the legacy reading of `rows`/`cols` when
+ * it does not (`rank == 0` is the migration sentinel, documented on the member itself).
+ *
+ * 槽所描述的形状：有就用它自己的，没有就按 `rows`/`cols` 的旧读法（`rank == 0` 是迁移哨兵，写在
+ * 该成员自己的注释里）。 */
+infr_shape slot_shape(const infr_graph_slot& slot) {
+    if (slot.shape.rank != 0U) {
+        return slot.shape;
+    }
+    infr_shape shape{};
+    if (slot.rows != 0U && slot.cols != 0U) {
+        uint32_t dims[2] = {slot.rows, slot.cols};
+        (void)infr_shape_init(&shape, 2U, dims);
+        return shape;
+    }
+    uint32_t dims[1] = {slot.elem_count};
+    (void)infr_shape_init(&shape, 1U, dims);
+    return shape;
+}
+
+/* A tensor view onto a slot's buffer. The quantisation record is copied in, because a composed
+ * operator such as `slice` moves bytes and refuses when the two sides disagree about the mapping.
+ *
+ * 指向槽缓冲的张量视图。量化记录一并拷入：`slice` 这类组合算子只搬字节，两侧映射不一致时会拒绝。 */
+infr_tensor slot_view(const infr_graph_slot& slot, void* data) {
+    infr_tensor view{};
+    const infr_shape shape = slot_shape(slot);
+    (void)infr_tensor_init(&view, data, slot_dtype(slot), &shape);
+    view.quant = slot.quant;
+    return view;
 }
 
 } // namespace
@@ -294,6 +327,31 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
             if (x.cols != w.cols || y.rows != x.rows || y.cols != w.rows) {
                 return INFR_ERR_INVALID_ARGUMENT;
             }
+        } else if (same_name(node.op, "slice")) {
+            /* A composed operator's geometry is checked here, before anything is allocated, for the
+             * same reason every other node kind is: a graph that only fails part-way through a
+             * forward has already overwritten half its slots with plausible numbers.
+             *
+             * 组合算子的几何在这里校验、在任何分配之前，理由与其它节点种类相同：跑到前向中途才失败的图，
+             * 已经用看似合理的数字覆盖了它一半的槽。 */
+            if (node.params == nullptr || node.input_count != 1U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+            const infr_shape y_shape = slot_shape(slots[out]);
+            infr_shape expected{};
+            if (infr_slice_output_shape(&x_shape, static_cast<const infr_slice_params*>(node.params), &expected) !=
+                INFR_OK) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < expected.rank; ++a) {
+                if (y_shape.dims[a] != expected.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
         } else if (same_name(node.op, "sum") || same_name(node.op, "max")) {
             /* A reduction's output is one element, and saying so here is what lets `max` exist as a
              * node at all: without this branch the equal-extent rule below rejects it, because a
@@ -437,6 +495,40 @@ infr_status infr_graph_forward(infr_graph* graph) {
         const infr_dtype dtype = mixed ? slot_dtype(graph->slots[node.inputs[0]]) : slot_dtype(out_slot);
         const infr_quant_kind quant_kind = slot_quant(quant_slot);
         const infr_quant* quant = quant_kind == INFR_QUANT_NONE ? nullptr : &quant_slot.quant;
+
+        /* Composed operators that a node can name because it can now carry parameters. Their
+         * geometry is the slot's own, which is why `infr_graph_slot.shape` had to exist first:
+         * `slice` needs a rank, not an element count -- an operator that cuts a window out of a
+         * tensor cannot be dispatched by asking a kernel to walk `elem_count` values.
+         *
+         * 现在因为"节点能带参数"而可以被点名的组合算子。它们的几何来自槽自身——这正是
+         * `infr_graph_slot.shape` 必须先存在的原因：`slice` 需要的是阶数，不是元素数；一个从张量
+         * 里切窗口的算子没法靠"让内核走 `elem_count` 个值"来派发。 */
+        if (same_name(node.op, "slice")) {
+            infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
+            infr_tensor output_view = slot_view(out_slot, graph->data[out]);
+            /* The routine needs a workspace object even when it will not touch it (it refuses a null
+             * argument up front, which is the right contract). A graph built for training puts its
+             * slots on the activation leg and leaves no workspace, so a zero-capacity region stands
+             * in: the contiguous case then succeeds, and a genuinely strided innermost axis reports
+             * BUFFER_TOO_SMALL -- which is true, rather than being misreported as a bad argument.
+             *
+             * 该函数即使不会用到工作区也要求一个对象（它开头就拒绝空参数，那是对的契约）。为训练建的
+             * 图把槽放在激活腿上、没有工作区，于是用一个零容量区域顶替：末轴连续的切片照常成功，而真的
+             * 带步长时如实报 BUFFER_TOO_SMALL，而不是被误报成参数错误。 */
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch = graph->workspace;
+            if (scratch == nullptr) {
+                (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
+                scratch = &empty_workspace;
+            }
+            const infr_status sliced =
+                infr_slice_f32(&input_view, static_cast<const infr_slice_params*>(node.params), &output_view, scratch);
+            if (sliced != INFR_OK) {
+                return sliced;
+            }
+            continue;
+        }
 
         if (!same_name(node.op, "fc")) {
             /* A per-channel record on a boundary node is resolved into one per-tensor call per

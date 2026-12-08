@@ -69,6 +69,18 @@ OUR_NAMES = {
     "TRANSPOSE": "transpose",
     "CONCATENATION": "concat",
     "SLICE": "slice",
+    # `STRIDED_SLICE` was missing from this table while `tflite_subset` had been translating it (its
+    # own branch, one single-axis `slice` node per axis) and the matrix's `slice` row had been
+    # claiming it. The census therefore fell back to `op.lower()` and reported `strided_slice` as an
+    # operator "no graph node can dispatch" -- a name that is not a matrix row at all. A fallback
+    # that invents a vocabulary entry reads exactly like a measured gap, which is why this table has
+    # to cover every op the importer handles.
+    #
+    # `tflite_subset` 早就在翻译 `STRIDED_SLICE`（它自己有分支，每条轴一个单轴 `slice` 节点），矩阵的
+    # `slice` 行也一直声明着它，而这张表里缺了这一项。于是普查回退到 `op.lower()`，把
+    # `strided_slice` 报成一个"没有图节点能派发"的算子——而那个名字根本不是矩阵里的一行。一个会凭空
+    # 造出词汇条目的回退读起来与量出来的缺口一模一样，所以这张表必须覆盖导入器处理的每一个算子。
+    "STRIDED_SLICE": "slice",
     "RESIZE_BILINEAR": "resize",
 }
 

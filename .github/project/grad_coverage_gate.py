@@ -124,7 +124,19 @@ def load_matrix_sections(matrix_path=None):
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     kernels = {name: entry.get("grad") for name, entry in (data.get("kernels") or {}).items()}
     composed = {name: entry.get("grad") for name, entry in (data.get("composed") or {}).items()}
-    return kernels, composed, {**kernels, **composed}
+    # `kernels` is the **graph-dispatchable** vocabulary, and that stopped being the same thing as
+    # "rows under `kernels:`" the moment a composed operator could carry its geometry in a node's
+    # `params`. `node: true` is a composed row saying so, and the census has to read it: otherwise a
+    # model whose operators are all dispatchable is still counted as blocked, and the number that is
+    # supposed to be a measurement becomes a stale guess.
+    #
+    # `kernels` 是**图可派发**的词汇，而在"组合算子可以把几何放进节点的 `params`"之后，它就不再等于
+    # "`kernels:` 节下的行"了。`node: true` 就是组合行在说明这件事，普查必须读它：否则一个算子全部
+    # 可派发的模型仍会被计成被挡住，而这个本该是测量的数字会变��一个过时的猜想。
+    dispatchable = dict(kernels)
+    dispatchable.update({name: entry.get("grad") for name, entry in (data.get("composed") or {}).items()
+                         if entry.get("node")})
+    return dispatchable, composed, {**kernels, **composed}
 
 
 def load_matrix_grad(matrix_path=None):

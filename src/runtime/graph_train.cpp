@@ -153,10 +153,20 @@ infr_status infr_graph_backward(infr_graph* graph) {
         if (row == nullptr) {
             return INFR_ERR_UNSUPPORTED;
         }
+        if (row->composed) {
+            /* A composed operator's reverse is a **scatter** -- for `slice`, write `dy` back into
+             * the window it was cut from and zero everywhere else -- and no node expresses a scatter
+             * yet. Refusing here, with a reason, beats falling through to a null body lookup: that
+             * would report a missing kernel registration for an operator that never had one.
+             *
+             * 组合算子的反向是一次 **scatter**——对 `slice`，把 `dy` 写回它切出的那个窗口、其余置零
+             * ——而今天没有节点能表达 scatter。在这里带理由地拒绝，好过落到空体查询上：那会把一个
+             * 从来没有内核的算子报成"漏了注册"。 */
+            return INFR_ERR_UNSUPPORTED;
+        }
         const uint32_t out = node.outputs[0];
         const infr_graph_slot& ys = graph->slots[out];
         const float* dy = as_cfloats(graph->grad[out]);
-
         /* `sum` and `fc` need the shapes the kernel contract does not carry, so
      * this file computes them. Every other op either has a registered reverse
      * body or (add/shift) a partial of 1.
