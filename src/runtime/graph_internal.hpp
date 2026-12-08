@@ -166,6 +166,14 @@ inline constexpr op_row kOps[] = {
      * `pad` 是第二个可以被节点点名的组合行。它不需要工作区，所以与 `slice` 不同，它不从图那里借用
      * 任何东西——它唯一需要、而内核给不了的是秩，而那正是 `infr_graph_slot.shape` 的用途。 */
     {"pad", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
+    /* `softmax` is the third. It needs a workspace of `dim(axis) + 2` floats, which the graph lends
+     * the same way it does for `slice` -- and it preserves the shape, so its validation is the
+     * cheapest of the three: output extents must equal input extents, and the axis must be inside
+     * the rank.
+     *
+     * `softmax` 是第三个。它需要 `dim(axis) + 2` 个 float 的工作区，图层像对 `slice` 那样借给它——
+     * 而它保持形状，所以三个里它的校验最便宜：输出尺寸必须等于输入尺寸，轴必须在秩之内。 */
+    {"softmax", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
     {"add", nullptr, false, 2U},
     {"shift", nullptr, false, 2U},
     {"scale", nullptr, false, 2U},

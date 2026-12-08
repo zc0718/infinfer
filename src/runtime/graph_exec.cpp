@@ -387,6 +387,30 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
             }
+        } else if (same_name(node.op, "softmax")) {
+            /* The cheapest of the three composed validations: this operator preserves the shape, so
+             * there is nothing to compute -- only something to compare, and an axis to bounds-check.
+             * `infr_softmax_f32` would refuse a bad axis itself, but by then the graph would be
+             * half-allocated.
+             *
+             * 三个组合校验里最便宜的一个：该算子保持形状，所以没有东西要算——只有东西要比，外加一条
+             * 轴要查界。`infr_softmax_f32` 自己会拒绝坏轴，但到那时图已经分配了一半。 */
+            if (node.params == nullptr || node.input_count != 1U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (x_shape.rank == 0U || static_cast<const infr_softmax_params*>(node.params)->axis >= x_shape.rank) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (y_shape.rank != x_shape.rank || y_shape.elem_count != x_shape.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < x_shape.rank; ++a) {
+                if (y_shape.dims[a] != x_shape.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
         } else if (same_name(node.op, "sum") || same_name(node.op, "max")) {
             /* A reduction's output is one element, and saying so here is what lets `max` exist as a
              * node at all: without this branch the equal-extent rule below rejects it, because a
@@ -539,6 +563,30 @@ infr_status infr_graph_forward(infr_graph* graph) {
          * 现在因为"节点能带参数"而可以被点名的组合算子。它们的几何来自槽自身——这正是
          * `infr_graph_slot.shape` 必须先存在的原因：`slice` 需要的是阶数，不是元素数；一个从张量
          * 里切窗口的算子没法靠"让内核走 `elem_count` 个值"来派发。 */
+        if (same_name(node.op, "softmax")) {
+            infr_tensor input_view = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
+            infr_tensor output_view = slot_view(out_slot, graph->data[out]);
+            /* Same lending rule as `slice`, and the same reason: the routine refuses a null
+             * workspace up front, and a training graph's slots live on the activation leg, so there
+             * may be no workspace at all. A zero-capacity region turns "not provided" into the
+             * truthful BUFFER_TOO_SMALL instead of a misreported null argument.
+             *
+             * 与 `slice` 同一条借用规则、同一个理由：例程开头就拒绝空工作区，而训练图的槽住在激活腿上，
+             * 可能根本没有工作区。零容量区域把"没给"变成如实的 BUFFER_TOO_SMALL，而不是一个被误报的
+             * 空参数错误。 */
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch = graph->workspace;
+            if (scratch == nullptr) {
+                (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
+                scratch = &empty_workspace;
+            }
+            const infr_status normalised = infr_softmax_f32(
+                &input_view, static_cast<const infr_softmax_params*>(node.params), &output_view, scratch);
+            if (normalised != INFR_OK) {
+                return normalised;
+            }
+            continue;
+        }
         if (same_name(node.op, "pad")) {
             /* `pad` needs a tensor view and nothing else: no workspace, no scratch, no graph state.
              * That is why it is a two-line branch where `slice` needed a workspace story -- the

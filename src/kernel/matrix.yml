@@ -875,6 +875,13 @@ composed:
     # 后者取代前面全部五个（G-328）。
     uses: [max, shift, exp, sum, scale, softmax_row]
     kat: k5_composed
+    # A node can name this operator: `infr_softmax_params` (one axis) arrives in the node's `params`
+    # and the shape in the slots. Softmax preserves the shape, so the graph can check the output
+    # against the input without knowing anything about the operator's internals.
+    #
+    # 节点可以点名这个算子：`infr_softmax_params`（一条轴）随节点的 `params` 到达，形状随槽到达。
+    # softmax 保持形状，所以图层不需要知道算子内部任何事就能把输出与输入对上。
+    node: true
     dtype_quant: [[fp32, none], [int8, tensor]]
     grad: done
     grad_tests: [ComposedGrad/SoftmaxIsDifferentiableAsExpSumRsqrtMulScale]
