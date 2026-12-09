@@ -298,10 +298,10 @@ typedef struct infr_container_input {
  * @note [en] Each section starts on an 8-byte boundary and the last one ends exactly at the end of
  *            the buffer: the reader refuses trailing bytes and overlapping sections, so the writer
  *            pads **between** sections and never after the last one. Alignment is spelled out
- *            because `PLAN`/`TENSORS` payloads are read through aligned loads on some targets.
+ *            because the plan and tensor payloads are read through aligned loads on some targets.
  * @note [zh] 每段从 8 字节边界开始，最后一段正好结束在缓冲区末尾：读取器拒绝尾随字节与重叠
  *           段，所以写入器只在**段与段之间**填充，绝不在最后一段之后补。对齐写明白是因为
- *           `PLAN`/`TENSORS` 的载荷在某些目标上按对齐宽度读。
+ *           计划段与张量段的载荷在某些目标上按对齐宽度读。
  * @since 0.1.0
  */
 uint32_t infr_container_required(const infr_container_input *sections, uint32_t count);

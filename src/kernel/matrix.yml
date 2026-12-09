@@ -187,7 +187,7 @@ kernels:
   requant:
     tflite: []
     onnx: []
-    dtype_quant: [[i32, tensor], [i32, channel]]
+    dtype_quant: [[i32, tensor]]
     # The `channel` cell is the same body serving per-channel multipliers: the caller resolves the
     # pair per channel once and hands the array over in `infr_quant::requant_pairs`, so `element_count`
     # can be the whole output channel set instead of 1. It was added because batching the
@@ -201,7 +201,12 @@ kernels:
     # rounding bit for bit -- a second definition of rounding for a share of the cost that a
     # multiplier-pair change already shrank twice (gaps G-121, G-518, G-562).
     #
-    # `channel` 这一格是同一个内核体服务逐通道乘子：调用方每通道解析一次乘子对，把数组通过
+    # **不声明 `[i32, channel]` 这一格**：注册表模型是一行一个内核体，而本行两个格共用一个体
+    # （`requant_pairs` 让同一份代码同时服务逐张量与逐通道），声明第二格会让 `registry_gate`
+    # 看见"同一个体登记两次"。能力本身由 `KernelParityRequant.ScalarHonoursPerChannelPairs`
+    # 证明，而不是靠矩阵里多写一格（gaps G-574）。
+    #
+    # 下面这段是逐通道能力的说明（不是额外声明）：调用方每通道解析一次乘子对，把数组通过
     # `infr_quant::requant_pairs` 交过来，于是 `element_count` 可以是整组输出通道而不是 1。
     # 加它是因为批处理再量化值逐通道卷积的 23%（216,246 → 166,583 条指令，gaps G-562），也
     # 因为这一行**只有一个内核体**——每个档位都白拿到这个批处理，不需要一行逐档代码。

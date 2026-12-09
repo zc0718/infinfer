@@ -37,6 +37,29 @@
  * 并不比它所替代的浮点路径更差。 */
 
 /**
+ * @brief [en] One row of int8 products into an int32 accumulator, ascending order.
+ * @brief [zh] 一行的 int8 乘积加进 int32 累加器，按升序。
+ * @param x [en] Left operand, `n` bytes.
+ * @param x [zh] 左操作数，`n` 个字节。
+ * @param w [en] Right operand, `n` bytes.
+ * @param w [zh] 右操作数，`n` 个字节。
+ * @param n [en] How many products.
+ * @param n [zh] 乘积个数。
+ * @return [en] The sum of the products.
+ * @return [zh] 乘积之和。
+ * @since 0.1.0
+ */
+static int32_t infr_scalar_dot_row(const int8_t *x, const int8_t *w, uint32_t n) {
+    int32_t acc = 0;
+    uint32_t i;
+
+    for (i = 0; i < n; ++i) {
+        acc += (int32_t)x[i] * (int32_t)w[i];
+    }
+    return acc;
+}
+
+/**
  * @brief [en] `outputs[0]` gets `inputs[0] · inputs[1]`, both int8, accumulated
  * in int32.
  * @brief [zh] `outputs[0]` 得到 `inputs[0] · inputs[1]`，两侧均为 int8，以
@@ -70,16 +93,6 @@
  * 1），而带符号溢出是未定义行为、不是有文档的回绕，因此这里不处理。
  * @since 0.1.0
  */
-static int32_t infr_scalar_dot_row(const int8_t *x, const int8_t *w, uint32_t n) {
-    int32_t acc = 0;
-    uint32_t i;
-
-    for (i = 0; i < n; ++i) {
-        acc += (int32_t)x[i] * (int32_t)w[i];
-    }
-    return acc;
-}
-
 infr_status infr_scalar_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                const infr_quant *quant) {
     const int8_t *x;
@@ -92,11 +105,13 @@ infr_status infr_scalar_dot_i8(const void *const *inputs, void *const *outputs, 
      * product against its own contiguous row of weights. It is the same number the record carries
      * everywhere else -- a convolution's output channel count -- and reading it here is what turns
      * "one call per output channel" into one call per pixel without adding a second length to the
-     * kernel signature (INV-3). NULL or 0 keeps the single-row reading every existing caller has.
+     * kernel signature -- the signature carries a count of elements, never a geometry. NULL or 0
+     * keeps the single-row reading every existing caller has.
      *
      * `quant->channel_count` 是本次调用要答几个输出通道，每一个都是与**自己那一段连续权重**
      * 做点积。它就是这条记录在别处一直携带的那个数——卷积的输出通道数——在这里读它，正是把
-     * "每输出通道一次调用"变成每像素一次调用的办法，而且不必给内核签名加第二个长度（INV-3）。
+     * "每输出通道一次调用"变成每像素一次调用的办法，而且不必给内核签名加第二个长度——
+     * 签名只携带长度，从不携带形状。
      * 为 NULL 或 0 时保持所有既有调用方熟悉的单行读法。 */
     if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;

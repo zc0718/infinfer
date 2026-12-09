@@ -375,6 +375,13 @@
       "status": "covered",
       "by": "syslibs_gate.py",
       "what": "`metadata.json:system_libs` reaches a **pure C** link line and is the only thing that puts a library there: the shipped CMake collection block is sliced out of CMakeLists.txt and run against two fixtures (declared -> `-lm` on the link line; undeclared -> `undefined reference to tanhf`), the shipped recipe helpers are executed over seven OS values and six malformed shapes, and neither template file may name a library. The template's own `c_api_validation` hook cannot serve as this evidence because it forces LINKER_LANGUAGE CXX, where libstdc++ supplies libm transitively"
+    },
+    {
+      "id": "contract-surface",
+      "from": "project",
+      "status": "covered",
+      "by": "contract_surface_gate.py",
+      "what": "Every field of a public struct (`infr_quant`, `infr_container_section`, `infr_container_input`) and the kernel entry-point signature must appear in `contract-surfaces.json` with the ledger id that paid for it, so a public ABI change cannot happen without a written decision. It exists because `infr_quant` gained `requant_pairs` (G-562) and nothing in the build asked a question: the plan said public-contract changes need the owner, and prose does not fail a build. Five rules, six self-test fixtures, and one real red (an undeclared field added to the shipped header)"
     }
   ]
 }
