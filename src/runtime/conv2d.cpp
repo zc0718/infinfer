@@ -868,8 +868,23 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
          *
          * 成对是不是本构建里更好的那一种实现，由**库**的规则回答；运行时只提供形状条件。两种实现
          * 都留在构建里，输出逐位相同。 */
+#if defined(__aarch64__)
         const bool can_pair = (plan.groups == 1U) && (plan.out_per_group == plan.out_c) && (plan.out_w >= 2U) &&
                               (infr_kernel_pairs_windows() != 0);
+#else
+        /* The rule lives in the library and answers 0 on this build; saying so *here* as well is
+         * what lets the compiler emit exactly the pre-pairing loop. A runtime false still leaves
+         * the general shape in place, and on AArch32 that shape alone measured 3.5% (2026-12-09:
+         * 0.8140 with a runtime false, 0.7794 with a compile-time one, baseline 0.7783). The
+         * duplication is a build fact, not a second rule: the pair is an AArch64-only
+         * implementation, so a 32-bit build does not carry it at all.
+         *
+         * 规则在库里、本构建答 0；**这里再说一次**，编译器才发得出成对之前的那条循环。运行期的
+         * false 仍会把通用形状留在原地，而那个形状在 AArch32 上本身就值 3.5%（实测：运行期 false
+         * 0.8140、编译期 false 0.7794、基线 0.7783）。这份重复是**构建事实**、不是第二条规则：
+         * 成对是 AArch64 专属实现，32 位构建根本不带它。 */
+        const bool can_pair = false;
+#endif
         uint32_t pw = 1U;
         for (uint32_t ox = 0U; ox < plan.out_w && status == INFR_OK; ox += pw) {
             const bool paired = can_pair && (ox + 1U < plan.out_w);
