@@ -77,6 +77,22 @@ cmsis)
     SUM_PARTS=""
     NEED_CMSIS=1
     ;;
+conv)
+    # Whole-operator rows: one int8 convolution, ours against CMSIS-NN's. These need the **runtime**
+    # linked (the operator lives in src/runtime, which is C++), so this tier builds and links the
+    # runtime and the backend as well -- and drops `xnnpack_policy.c`, which calls `sysconf` and is
+    # exactly the link error the KAT runner records for the vendor tier.
+    #
+    # 整算子行：一次 int8 卷积，我们 对 CMSIS-NN。它们要链 **runtime**（算子在 src/runtime，是 C++），
+    # 所以这个档位连 runtime 与 backend 一起编译链接——并丢掉 `xnnpack_policy.c`（它要 `sysconf`，
+    # 正是 KAT 里厂商档记录的那条链接错误）。
+    VARIANT_LIST=(base:NO_KERNEL ours:BENCH_SET=7 theirs:"BENCH_SET=8 -DBENCH_CMSIS_NN")
+    TIER_DEFS=()
+    SUM_LABEL=""
+    SUM_PARTS=""
+    NEED_CMSIS=1
+    NEED_RUNTIME=1
+    ;;
 *)
     echo "run_mcu_instr: unknown tier '$TIER_KNOB' (scalar|arm_m|cmsis)" >&2
     exit 2
@@ -193,6 +209,34 @@ build_objects || { echo "run_mcu_instr: object build failed" >&2; exit 3; }
 
 TIER_OBJS=()
 TIER_INCS=()
+if [ "${NEED_RUNTIME:-0}" = 1 ]; then
+    RT_OBJ="$OUT/runtime_obj_${FLOAT_ABI}"
+    if [ ! -f "$RT_OBJ/.complete" ]; then
+        rm -rf "$RT_OBJ"
+        mkdir -p "$RT_OBJ"
+        CXX="${CC%gcc}g++"
+        for f in "$ROOT"/src/runtime/*.cpp; do
+            "$CXX" -mcpu="$CPU" -mthumb -O2 -std=c++17 -fno-exceptions -fno-rtti \
+                -fno-threadsafe-statics -ffp-contract=off "${FP_FLAGS[@]}" -I"$ROOT/include" \
+                -c "$f" -o "$RT_OBJ/$(basename "${f%.cpp}").o" || {
+                echo "run_mcu_instr: runtime object failed: $f" >&2
+                exit 5
+            }
+        done
+        for f in "$ROOT"/src/backend/*.c "$ROOT"/src/format/*.c; do
+            case "$f" in
+            *xnnpack_policy.c) continue ;;
+            esac
+            "$CC" -mcpu="$CPU" -mthumb -O2 -std=c11 -ffp-contract=off "${FP_FLAGS[@]}" \
+                -I"$ROOT/include" -c "$f" -o "$RT_OBJ/$(basename "${f%.c}").o" || {
+                echo "run_mcu_instr: backend object failed: $f" >&2
+                exit 5
+            }
+        done
+        : >"$RT_OBJ/.complete"
+    fi
+    TIER_OBJS=("$RT_OBJ"/*.o)
+fi
 if [ "${NEED_CMSIS:-0}" = 1 ]; then
     # Resolve the opponent's **sources** the same way the toolchain is resolved: by globbing the
     # Conan cache. A checkout is what the comparison needs -- CMSIS-NN is portable C, and the point
@@ -249,7 +293,7 @@ if [ "${NEED_CMSIS:-0}" = 1 ]; then
         : >"$CMSIS_OBJ/.complete"
         echo "run_mcu_instr: CMSIS-NN objects: $n (from $CMSIS_SRC)"
     fi
-    TIER_OBJS=("$CMSIS_OBJ"/*.o)
+    TIER_OBJS+=("$CMSIS_OBJ"/*.o)
 fi
 
 build_variant() {
