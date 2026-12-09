@@ -56,8 +56,8 @@ infr_status infr_arm_neon_relu_f32(const void *const *inputs, void *const *outpu
  *            按绝对 1e-7 判定。
  * @since 0.1.0
  */
-infr_status infr_arm_neon_sigmoid_f32(const void *const *inputs, void *const *outputs,
-                                      uint32_t element_count, const infr_quant *quant);
+infr_status infr_arm_neon_sigmoid_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                      const infr_quant *quant);
 
 /**
  * @brief [en] fp32 maximum over four lanes: first occurrence wins, NaN declined, empty refused.

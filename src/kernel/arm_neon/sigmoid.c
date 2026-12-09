@@ -43,8 +43,8 @@
  *            刻意的：掩码加载需要临时缓冲，用一个拷贝换掉一个分支。
  * @since 0.1.0
  */
-infr_status infr_arm_neon_sigmoid_f32(const void *const *inputs, void *const *outputs,
-                                      uint32_t element_count, const infr_quant *quant) {
+infr_status infr_arm_neon_sigmoid_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                      const infr_quant *quant) {
     const float *in;
     float *out;
     uint32_t i = 0U;
