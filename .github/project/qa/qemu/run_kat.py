@@ -56,6 +56,39 @@ def qemu_argv(board, image, extra=()):
     return argv
 
 
+def count_instructions(board, image, label, args):
+    """Run the image twice more under `-d exec -singlestep` and print the count.
+
+    Two runs, not one: an instruction count that is not reproducible is not a measurement, and the
+    only way to see that is to run it again. A mismatch is an error with both numbers in it, not an
+    average.
+
+    跑两次而不是一次：不可复现的指令数不是测量，而看见这件事的唯一办法就是再跑一次。不一致是
+    带两个数字的报错，不是取平均。
+    """
+    import tempfile
+
+    counts = []
+    for _ in range(2):
+        argv = qemu_argv(board, image, [*args.qemu_arg, "-d", "exec", "-singlestep"])
+        handle = tempfile.NamedTemporaryFile(prefix="infr_kat_trace_", suffix=".log", delete=False)
+        handle.close()
+        try:
+            with open(handle.name, "w", encoding="utf-8") as sink:
+                subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=sink,
+                               timeout=board.get("timeout_s", 20) * 30, check=False)
+            with open(handle.name, encoding="utf-8", errors="replace") as source:
+                counts.append(sum(1 for line in source if line.startswith("Trace")))
+        finally:
+            Path(handle.name).unlink(missing_ok=True)
+    if counts[0] != counts[1]:
+        print(f"[run_kat] INSTR {label}: {counts[0]} vs {counts[1]} -- NOT REPRODUCIBLE",
+              file=sys.stderr)
+        return 1
+    print(f"[run_kat] INSTR {label} {counts[0]}")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("board", help="board profile name (file stem in ./boards)")
@@ -79,6 +112,18 @@ def main():
     # 在这里接受并回显，理由与 `--tier` 相同：PASS 那一行应当说清通过的是什么。
     parser.add_argument("--chain", default=None,
                         help="the chain this image runs; printed in the verdict")
+    # Counting is an **observation added to the same image**, not a second way to build it: the
+    # pass/fail verdict stays the exit code, and the count is printed beside it. `-d exec
+    # -singlestep` makes qemu log one line per executed instruction, so the trace file has to be
+    # unique per run -- a fixed path let two concurrent sessions append to one file once, and the
+    # counts jumped between 306,761 and 2,029,916 (gaps G-509).
+    #
+    # 计数是**加在同一个镜像上的观测量**，不是第二种构建方式：判定仍是退出码，计数印在它旁边。
+    # `-d exec -singlestep` 让 qemu 每条执行的指令写一行，所以 trace 文件必须每次唯一——固定路径
+    # 曾经让两个并发会话写进同一个文件，指令数在 306,761 与 2,029,916 之间跳（gaps G-509）。
+    parser.add_argument("--count-instructions", action="store_true",
+                        help="also run twice with -d exec -singlestep and print the instruction "
+                             "count; refuses to report a count that is not reproducible")
     args = parser.parse_args()
 
     board = load_board(args.board)
@@ -98,6 +143,8 @@ def main():
     if done.returncode == 0:
         what = f" {args.chain}" if args.chain else ""
         print(f"[run_kat] PASS {label}{what}")
+        if args.count_instructions:
+            return count_instructions(board, str(image), label, args)
         return 0
     print(f"[run_kat] FAIL {label}: qemu exit {done.returncode}", file=sys.stderr)
     for stream, text in (("stdout", done.stdout), ("stderr", done.stderr)):

@@ -1616,7 +1616,7 @@ def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None, ti
     return elf
 
 
-def run_chain(chain, boards, cc, use_variants=True, tier_pin=None):
+def run_chain(chain, boards, cc, use_variants=True, tier_pin=None, count_instructions=False):
     print(f"[run_kat] === {chain} ({CHAIN_IDS[chain]}) ===", flush=True)
     if chain == "k2m":
         kept = [name for name in boards if name in K2M_BOARDS]
@@ -1722,8 +1722,15 @@ def run_chain(chain, boards, cc, use_variants=True, tier_pin=None):
                 print(f"[run_kat] ARTIFACT FAILED {chain}/{cell}: {exc}", file=sys.stderr)
                 failures.append(cell)
                 continue
+            # The flag has to reach the **runner**; threading it through `run_chain` alone let a
+            # run print PASS and silently skip the count. Measured: `--count-instructions` on k1
+            # produced no INSTR line until this line was added.
+            #
+            # 开关必须传到 **runner**；只把它穿进 `run_chain` 会让运行打印 PASS 却悄悄不计数。
+            # 实测：`--count-instructions` 跑 k1 时在补上这一行之前没有任何 INSTR 行。
+            runner_args = ["--count-instructions"] if count_instructions else []
             done = subprocess.run([sys.executable, str(runner_for(board)),
-                                   board_name, str(image), cell, "--chain", chain])
+                                   board_name, str(image), cell, "--chain", chain, *runner_args])
             if done.returncode != 0:
                 failures.append(cell)
     return failures
@@ -1837,6 +1844,14 @@ def main():
     ap.add_argument("--boards", nargs="*", default=None,
                     help="board stems to run (default: every board profile)")
     ap.add_argument("--skip-targets", action="store_true", help="host pipeline only")
+    # Instruction counting is an observation on the image the chain already built and already
+    # judged: the verdict stays the exit code, and the count is printed beside it. Off by default
+    # because it runs every target twice more under `-d exec -singlestep`.
+    #
+    # 指令计数是对**已构建、已判定**的那个镜像的观测：判定仍是退出码，计数印在旁边。默认关闭，
+    # 因为它要把每个目标再跑两遍 `-d exec -singlestep`。
+    ap.add_argument("--count-instructions", action="store_true",
+                    help="also print each target's instruction count (two runs, must agree)")
     ap.add_argument("--no-variants", action="store_true",
                     help="skip the per-board compile-option variants")
     ap.add_argument("--tier", default=None, choices=["scalar", "autovec", "x86", "arm_neon", "arm_m",
@@ -1911,7 +1926,7 @@ def main():
         # 路上则未定义，于是每次 `--chain` 都以 `UnboundLocalError: failures` 收场。接 `detector_i8`
         # 时发现的；一条跑不了链的运行器，就是一道不可能变红的闸。
         failures = run_chain(chain, boards, args.cc, use_variants=not args.no_variants,
-                             tier_pin=args.tier)
+                             tier_pin=args.tier, count_instructions=args.count_instructions)
         if failures:
             all_failures[chain] = failures
 
