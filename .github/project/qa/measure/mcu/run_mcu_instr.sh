@@ -55,7 +55,17 @@ arm_m)
     # its row set is the int8 one. `both8` is the additivity partner.
     # DSP 档位没有 fp32 内核体（这是设计：`src/kernel/arm_m/` 是 int8/int16 上的 dot/fc/relu），所以
     # 它的行集合是 int8 那一套。`both8` 是additivity 的对家。
-    VARIANT_LIST=(base:NO_KERNEL dot:BENCH_SET=1 fc8:BENCH_SET=3 both8:BENCH_SET=4)
+    # `split8` is the shape the operator used to have -- accumulator to memory, then a second call to
+    # requantise -- so `fc8 - split8` prices fusing them, which is the decision the convolution
+    # operator is waiting on (gaps G-568). It sits beside `both8`, which is **two dot-shaped
+    # calls**, not a split: that pair answers a different question and was misread as this one once.
+    #
+    # `split8` 是算子**过去**的形状——累加器落内存、第二次调用做再量化——所以 `fc8 - split8`
+    # 给出的正是"合成一次"的价钱，也就是卷积算子当前在等的那个裁定（gaps G-568）。它与 `both8`
+    # 并列，而 `both8` 是**两次点积形状的调用**、不是拆分：那一对回答的是另一个问题，曾被当成这
+    # 个问题读过一次。
+    VARIANT_LIST=(base:NO_KERNEL dot:BENCH_SET=1 fc8:BENCH_SET=3 both8:BENCH_SET=4
+                  split8:BENCH_SET=6)
     TIER_DEFS=(-DBENCH_ARM_M)
     SUM_LABEL=both8
     SUM_PARTS="dot fc8"
