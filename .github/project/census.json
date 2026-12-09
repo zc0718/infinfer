@@ -374,6 +374,9 @@
     "composed/matmul/fp32/none": [
       "Matmul/NodeMultipliesThroughTheGraph",
       "GraphBlobMatmul/RunsTheProductInsideTheGraphAndAnswersInTheDeclaredSlot"
+    ],
+    "requant/i32/channel/scalar": [
+      "KernelParityRequant/ScalarHonoursPerChannelPairs"
     ]
   },
   "schema": 1

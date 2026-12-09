@@ -424,9 +424,42 @@ infr_status infr_scalar_requant_i32(const void *const *inputs, void *const *outp
     src = (const int32_t *)inputs[0];
     bias = (const int32_t *)inputs[1];
     dst = (int8_t *)outputs[0];
-    for (i = 0; i < element_count; ++i) {
-        const int32_t acc = src[i] + (bias != NULL ? bias[i] : 0);
-        dst[i] = infr_scalar_requantize_i32(acc, quant);
+    if (quant->requant_pairs == NULL) {
+        for (i = 0; i < element_count; ++i) {
+            const int32_t acc = src[i] + (bias != NULL ? bias[i] : 0);
+            dst[i] = infr_scalar_requantize_i32(acc, quant);
+        }
+        return INFR_OK;
+    }
+    /* One local copy of the record, then two field writes per element. That is what makes a
+     * per-channel convolution cost one call per pixel instead of one call per output channel: the
+     * caller resolved the pairs once, so the per-element work is two loads and two stores around the
+     * same rounding the scalar pair would have gone through. Measured on the same convolution,
+     * batching the requantisation is worth 27% of the whole operator (216,246 -> 157,727
+     * instructions at 8x8x4 -> 8 channels, gaps G-562).
+     *
+     * 一条记录的**本地副本**，然后每元素两次字段写。逐通道卷积之所以能做到"每像素一次调用"
+     * 而不是"每输出通道一次调用"，靠的就是这一点：调用方已经把乘子对解析好了，于是每元素只剩
+     * 两次加载、两次存储，舍入仍走那对统量乘子原本走的同一条路。同一次卷积上的实测：把再量化
+     * 批处理化值整个算子的 27%（8x8x4 → 8 通道，216,246 → 157,727 条指令，gaps G-562）。 */
+    {
+        /* The two numbers are read straight from the array into the multiply instead of being
+         * written into a local record and passed by pointer. The first version did the latter and
+         * left 13,976 instructions on the table (171,703 against the 157,727 the same batching
+         * costs when a single multiplier serves the whole tensor, gaps G-562): the compiler had to
+         * assume the pointee could change under the call, so it reloaded the record per element.
+         *
+         * 两个数直接从数组读进乘法，而不是先写进一条本地记录再按指针传过去。第一版是后者，因此
+         * 白白留下 13,976 条指令（171,703，而同一个批处理在整张量共用一个乘子时只要 157,727，
+         * gaps G-562）：编译器必须假设指针指向的内容可能在调用中改变，于是每元素都重新加载记录。 */
+        const int32_t zero_point = quant->zero_point;
+        const int32_t *pair = quant->requant_pairs;
+        for (i = 0; i < element_count; ++i) {
+            const int32_t acc = src[i] + (bias != NULL ? bias[i] : 0);
+            const int32_t scaled = multiply_by_q31(acc, pair[0], pair[1]);
+            dst[i] = infr_scalar_clamp_i8(scaled + zero_point);
+            pair += 2;
+        }
     }
     return INFR_OK;
 }

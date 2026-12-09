@@ -172,21 +172,28 @@ kernels:
   requant:
     tflite: []
     onnx: []
-    dtype_quant: [[i32, tensor]]
-    # No per-tier vector body, and that is a measured decision, not an omission:
-    # the operator is called once per output element in the only pipeline that
-    # uses it, so 3.47 ns of every element is the call itself and 1.42 ns is the
-    # arithmetic (gaps G-121). A vector body cannot remove the calls, and it
-    # would have to reproduce the double-domain rounding bit for bit -- a second
-    # definition of rounding for a share of the cost that is already smaller than
-    # the call overhead. The lever, if precision review ever allows it, is a
-    # fixed-point multiplier (a numeric-semantics change), not a tier cell.
+    dtype_quant: [[i32, tensor], [i32, channel]]
+    # The `channel` cell is the same body serving per-channel multipliers: the caller resolves the
+    # pair per channel once and hands the array over in `infr_quant::requant_pairs`, so `element_count`
+    # can be the whole output channel set instead of 1. It was added because batching the
+    # requantisation is worth 23% of a per-channel convolution (216,246 -> 166,583 instructions,
+    # gaps G-562), and because this row has exactly one body -- every tier inherits the batching
+    # without a line of per-tier code.
     #
-    # 不写逐档向量体，这是量出来的决定：唯一使用它的流水线是每个输出元素调一
-    # 次，每元素的 3.47 ns 里调用本身就是大头，算术只有 1.42 ns（gaps G-121）。
-    # 向量体去不掉调用，还要逐位复现 double 域的舍入——为一个已经小于调用开销的
-    # 份额再写一份舍入定义。若将来精度评审允许，杠杆是定点乘子（改数值语义），不
-    # 是一个档位格。
+    # No per-tier vector body, and that is still a measured decision: the body is called once per
+    # **pixel** now, so the memory traffic the earlier note described as "smaller than the call
+    # overhead" is what remains, and a vector body would have to reproduce the double-domain
+    # rounding bit for bit -- a second definition of rounding for a share of the cost that a
+    # multiplier-pair change already shrank twice (gaps G-121, G-518, G-562).
+    #
+    # `channel` 这一格是同一个内核体服务逐通道乘子：调用方每通道解析一次乘子对，把数组通过
+    # `infr_quant::requant_pairs` 交过来，于是 `element_count` 可以是整组输出通道而不是 1。
+    # 加它是因为批处理再量化值逐通道卷积的 23%（216,246 → 166,583 条指令，gaps G-562），也
+    # 因为这一行**只有一个内核体**——每个档位都白拿到这个批处理，不需要一行逐档代码。
+    #
+    # 仍然不写逐档向量体，这依旧是量出来的决定：现在这个体是**每像素**调用一次，早先那条
+    # 注释里说"小于调用开销"的访存量就是剩下的部分，而向量体还要逐位复现 double 域的舍入
+    # ——为一个已经被乘子对改小两次的份额再写一份舍入定义（gaps G-121、G-518、G-562）。
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
     grad: no-grad
     grad_why: >-

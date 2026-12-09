@@ -219,6 +219,30 @@ typedef struct infr_quant {
    */
     int32_t requant_shift;
     /**
+   * @brief [en] Pre-resolved per-channel multiplier pairs, or NULL to use the
+   * scalar pair above for every element.
+   * @brief [zh] 已解析的逐通道乘子对；NULL 表示所有元素都用上面那对。
+   * @note [en] Two `int32_t` per channel, in channel order: `[2c]` is the Q0.31
+   * multiplier and `[2c + 1]` its shift, exactly the pair
+   * `(requant_multiplier_q31, requant_shift)` narrowed to one channel. It exists
+   * because resolving a ratio costs a division and a Q0.31 conversion -- 528
+   * instructions per pixel when a caller did it per pixel -- while a caller that
+   * knows all three quantisation records can resolve every channel **once per
+   * call** and hand the results over as data (gaps G-562).
+   * @note [zh] 每通道两个 `int32_t`，按通道顺序：`[2c]` 是 Q0.31 乘子，`[2c + 1]`
+   * 是它的移位，正是把 `(requant_multiplier_q31, requant_shift)` 收到单通道上的
+   * 那对数。它存在的原因是解析一个比值要做一次除法加一次 Q0.31 转换——调用方逐像素
+   * 做时实测 528 条/像素——而知道全部三条量化记录的调用方可以**每次调用**把每个通道
+   * 解析一次，再把结果当数据交过来（gaps G-562）。
+   * @note [en] `channel_count` says how many pairs the array holds; a NULL field
+   * with a per-channel `kind` is legal and means "the scalar pair applies", which
+   * is what a hand-filled record in a test gets.
+   * @note [zh] `channel_count` 说明数组里有多少对；`kind` 是逐通道而本字段为 NULL
+   * 也是合法的，表示"用那对统量乘子"，测试里手工填的记录就是这个样子。
+   * @since 0.1.0
+   */
+    const int32_t *requant_pairs;
+    /**
    * @brief [en] Per-channel scales, or NULL.
    * @brief [zh] 逐通道 scale，可为 NULL。
    */

@@ -269,12 +269,24 @@ static infr_status conv_ours(void) {
     in_t.quant.kind = INFR_QUANT_PER_TENSOR;
     in_t.quant.scale = 0.02F;
     in_t.quant.zero_point = 0;
+#if defined(CONV_PERTENSOR)
+    /* Per-tensor weights take the operator's **batched** requantisation branch: one call per pixel
+     * over all output channels instead of one call per channel. Flipping only this field is what
+     * prices that batching without writing any code (gaps G-562).
+     *
+     * 逐张量权重会让算子走**批处理**再量化分支：每像素一次调用覆盖全部输出通道，而不是每通道一次。
+     * 只翻这一个字段，就能在**不写任何代码**的情况下给那条批处理定价（gaps G-562）。 */
+    w_t.quant.kind = INFR_QUANT_PER_TENSOR;
+    w_t.quant.scale = 0.01F;
+    w_t.quant.zero_point = 0;
+#else
     w_t.quant.kind = INFR_QUANT_PER_CHANNEL;
     w_t.quant.scale = 0.01F;
     w_t.quant.zero_point = 0;
     w_t.quant.channel_scales = g_conv_scale;
     w_t.quant.channel_count = CONV_COUT;
     w_t.quant.axis = 0U;
+#endif
     out_t.quant.kind = INFR_QUANT_PER_TENSOR;
     out_t.quant.scale = 0.03F;
     out_t.quant.zero_point = 0;

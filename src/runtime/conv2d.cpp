@@ -739,6 +739,7 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
         int32_t shift;
     };
     RequantPair* pairs = nullptr;
+    int32_t* pair_flat = nullptr;
     if (filter->quant.kind == INFR_QUANT_PER_CHANNEL) {
         void* pairs_raw = nullptr;
         status = infr_workspace_alloc(workspace, static_cast<size_t>(plan.out_c) * sizeof(RequantPair),
@@ -748,6 +749,22 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
             return status;
         }
         pairs = static_cast<RequantPair*>(pairs_raw);
+        /* The same pairs, flattened to the two-int32-per-channel form `requant` takes. Both arrays
+         * are filled from one loop, so they cannot disagree, and `pair_flat` is what lets the
+         * operator make **one** call per pixel instead of one per output channel: `infr_quant`
+         * documents the field, and the kernel reads it (gaps G-562).
+         *
+         * 同一批乘子对，摊成 `requant` 接受的"每通道两个 int32"形式。两个数组由同一个循环填出，
+         * 不可能互相矛盾；正是 `pair_flat` 让算子能**每像素一次**调用而不是每输出通道一次：
+         * `infr_quant` 记录了这个字段，内核读它（gaps G-562）。 */
+        void* flat_raw = nullptr;
+        status = infr_workspace_alloc(workspace, static_cast<size_t>(plan.out_c) * 2U * sizeof(int32_t),
+                                      alignof(int32_t), &flat_raw);
+        if (status != INFR_OK) {
+            (void)infr_workspace_release(workspace, mark);
+            return status;
+        }
+        pair_flat = static_cast<int32_t*>(flat_raw);
         for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
             infr_quant resolved{};
             resolved.kind = INFR_QUANT_PER_TENSOR;
@@ -758,6 +775,8 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
             pairs[oc].multiplier = resolved.requant_multiplier;
             pairs[oc].q31 = resolved.requant_multiplier_q31;
             pairs[oc].shift = resolved.requant_shift;
+            pair_flat[2U * oc] = resolved.requant_multiplier_q31;
+            pair_flat[(2U * oc) + 1U] = resolved.requant_shift;
         }
     }
     /* One record reused across every element: the kernel only reads it, and asking the compiler to
@@ -768,6 +787,46 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
     infr_quant element_quant{};
     element_quant.kind = INFR_QUANT_PER_TENSOR;
     element_quant.zero_point = output->quant.zero_point;
+    if (pair_flat != nullptr) {
+        /* The kernel rejects a record whose portable multiplier is not positive, so channel 0 also
+         * fills the scalar trio and the record stays valid. It is not what the per-element loop
+         * executes -- the pairs are -- but it gives a reader the value the whole tensor would use.
+         *
+         * 内核会拒绝可移植乘子非正的记录，所以通道 0 也把标量三件套填上，记录因此保持合法。它
+         * **不是**逐元素循环实际执行的东西（执行的是那对乘子），但它让读者看到"整张量"的值。 */
+        element_quant.requant_multiplier = pairs[0].multiplier;
+        element_quant.requant_multiplier_q31 = pairs[0].q31;
+        element_quant.requant_shift = pairs[0].shift;
+        element_quant.requant_pairs = pair_flat;
+    }
+
+    /* A per-tensor filter resolves **once per call**, not once per pixel. The multiplier depends
+     * only on the three quantisation records, none of which changes inside the loops, and resolving
+     * it costs a double division and a Q0.31 conversion -- measured at 528 instructions per pixel,
+     * which made the "batched" per-tensor path slower than the per-channel one it was supposed to
+     * beat (250,037 against 216,246 instructions for the same convolution; gaps G-562).
+     *
+     * 逐张量滤波器**每次调用**解析一次乘子，不是每像素一次。乘子只取决于三条量化记录，而它们在
+     * 循环里都不变；解析它要一次 double 除法加一次 Q0.31 转换——实测 **528 条/像素**，正是它让
+     * "批处理"的逐张量路径比本该更贵的逐通道路径还慢（同一次卷积 250,037 对 216,246 条；
+     * gaps G-562）。 */
+    const bool per_tensor_filter = filter->quant.kind == INFR_QUANT_PER_TENSOR;
+    infr_quant tensor_quant{};
+    if (per_tensor_filter) {
+        tensor_quant.kind = INFR_QUANT_PER_TENSOR;
+        tensor_quant.zero_point = output->quant.zero_point;
+        if (!infr_detail::channel_multiplier(*filter, *input, *output, 0U, &tensor_quant)) {
+            /* Not an early return: the tail of this function releases the workspace mark, and
+             * skipping it would leak the reservation on exactly the error path least likely to be
+             * exercised. The loops below are all guarded by `status == INFR_OK`, so setting the
+             * code is enough to fall through to the release.
+             *
+             * 不能提前 return：本函数尾部要释放工作区标记，跳过它就会在这条**最不容易被测到**的
+             * 错误路径上泄漏预留。下面的循环都以 `status == INFR_OK` 为条件，所以只需把返回码
+             * 置好，自然落到释放那一步。 */
+            status = INFR_ERR_INVALID_ARGUMENT;
+        }
+    }
 
     for (uint32_t oy = 0U; oy < plan.out_h && status == INFR_OK; ++oy) {
         const int32_t base_y = static_cast<int32_t>(oy * plan.stride_h) - static_cast<int32_t>(plan.pad_h);
@@ -851,38 +910,31 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
        * 再量化：乘子对所有通道相同时每像素一次，否则每通道一次。两条路走同一个内核、同一条
        * 舍入；变的只是调用次数——所以逐张量滤波器拿到批处理，逐通道的仍遵守
        * quant.c 写的切片 规则。 */
-            if (filter->quant.kind == INFR_QUANT_PER_TENSOR) {
-                infr_quant quant{};
-                quant.kind = INFR_QUANT_PER_TENSOR;
-                quant.zero_point = output->quant.zero_point;
-                if (!infr_detail::channel_multiplier(*filter, *input, *output, 0U, &quant)) {
-                    status = INFR_ERR_INVALID_ARGUMENT;
-                    break;
-                }
+            if (per_tensor_filter) {
                 const void* requant_inputs[2] = {accum, bias};
                 void* requant_outputs[1] = {pixel};
-                status = requant->fn(requant_inputs, requant_outputs, plan.out_c, &quant);
+                status = requant->fn(requant_inputs, requant_outputs, plan.out_c, &tensor_quant);
                 if (status != INFR_OK) {
                     break;
                 }
             } else {
-                for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
-                    /* Four field writes and a call. What used to be here -- a zero-initialised
-                     * 48-byte record, a double division and a Q0.31 conversion, per output element
-                     * -- measured at ~240 instructions per element (gaps G-518).
-                     *
-                     * 四次字段写加一次调用。这里原来做的事——一条清零的 48 字节记录、一次双精度
-                     * 除法、一次 Q0.31 转换，每个输出元素一遍——实测约 240 条指令/元素（gaps G-518）。 */
-                    element_quant.requant_multiplier = pairs[oc].multiplier;
-                    element_quant.requant_multiplier_q31 = pairs[oc].q31;
-                    element_quant.requant_shift = pairs[oc].shift;
-                    const void* requant_inputs[2] = {accum + oc, bias != nullptr ? (bias + oc) : nullptr};
-                    void* requant_outputs[1] = {&pixel[oc]};
-                    status = requant->fn(requant_inputs, requant_outputs, 1U, &element_quant);
-                    if (status != INFR_OK) {
-                        break;
-                    }
-                }
+                /* One call for the whole pixel, exactly like the per-tensor branch: the per-channel
+                 * multipliers travel as data (`requant_pairs`), so batching no longer needs one call
+                 * per output channel. Measured on the 8x8x4 -> 8 convolution: 216,246 -> 157,727
+                 * instructions, 27% of the operator, with the arithmetic and the rounding unchanged
+                 * (gaps G-562). What used to be here -- a zero-initialised 48-byte record, a double
+                 * division and a Q0.31 conversion, per output element -- was ~240 instructions per
+                 * element before the pairs existed (gaps G-518).
+                 *
+                 * 整像素一次调用，和逐张量分支完全一样：逐通道乘子作为**数据**（`requant_pairs`）
+                 * 一起过去，所以批处理不再需要"每输出通道一次调用"。8x8x4 → 8 通道的卷积实测：
+                 * 216,246 → 157,727 条指令，占整个算子 27%，而算术与舍入一个字都没变
+                 * （gaps G-562）。这里原来的做法——一条清零的 48 字节记录、一次双精度除法、一次
+                 * Q0.31 转换，每个输出元素一遍——在乘子对出现之前实测约 240 条指令/元素
+                 * （gaps G-518）。 */
+                const void* requant_inputs[2] = {accum, bias};
+                void* requant_outputs[1] = {pixel};
+                status = requant->fn(requant_inputs, requant_outputs, plan.out_c, &element_quant);
                 if (status != INFR_OK) {
                     break;
                 }
