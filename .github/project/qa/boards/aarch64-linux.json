@@ -2,6 +2,7 @@
   "id": "qemu-aarch64-linux",
   "mode": "userspace",
   "qemu": "qemu-aarch64",
+  "cpu": "cortex-a55",
   "timeout_s": 60,
   "toolchain": {
     "triplet": "aarch64-none-linux-gnu",
@@ -21,7 +22,7 @@
     "skip_why": "the no-simd variant is a deliberate no-SIMD build (-march=armv8-a+nosimd): it proves the library still works without SIMD, not that NEON agrees with the reference, and its NEON bodies compile to nothing by design",
     "why": "NEON is part of the ARMv8-A baseline, so -march=armv8-a already admits it: no extra flag needed, and a build that somehow lost it would fail the registry check rather than pass quietly. The -Os and -fno-tree-vectorize variants still have NEON available, so they claim the tier too; that is how the body is checked under two different optimisation shapes"
   },
-  "notes": "User-mode emulation (qemu-aarch64) of a statically linked AArch64 Linux ELF, built by the house arm-toolchain (aarch64-none-linux-gnu). Every fact here was measured before the profile was written, because a board profile is a claim about the whole chain and the m33 cell cost a day of chasing a wrong one: `file` reports 'ELF 64-bit LSB executable, ARM aarch64, version 1 (GNU/Linux), statically linked'; the k0 KAT exits 0, i.e. bit-identical to the host verdict; no linker script, no loader and no semihosting are involved - the C runtime owns startup, so the freestanding path in kat_driver.c must stay off. That switch is keyed on __ARM_ARCH_PROFILE == 'M', not on __arm__: AArch32 Linux defines __arm__ too, and taking the bare-metal path there leaves glibc's crt1.o with an undefined `main` (measured). Coverage: LP64, the Linux userspace ABI, and the ARMv8-A SIMD baseline that -march=armv8-a implies.",
+  "notes": "User-mode emulation (qemu-aarch64) of a statically linked AArch64 Linux ELF, built by the house arm-toolchain (aarch64-none-linux-gnu). Every fact here was measured before the profile was written, because a board profile is a claim about the whole chain and the m33 cell cost a day of chasing a wrong one: `file` reports 'ELF 64-bit LSB executable, ARM aarch64, version 1 (GNU/Linux), statically linked'; the k0 KAT exits 0, i.e. bit-identical to the host verdict; no linker script, no loader and no semihosting are involved - the C runtime owns startup, so the freestanding path in kat_driver.c must stay off. That switch is keyed on __ARM_ARCH_PROFILE == 'M', not on __arm__: AArch32 Linux defines __arm__ too, and taking the bare-metal path there leaves glibc's crt1.o with an undefined `main` (measured). Coverage: LP64, the Linux userspace ABI, and the ARMv8-A SIMD baseline that -march=armv8-a implies. `cpu` was added on 2026-12-09 (gaps G-589): without it qemu-user answers `-cpu max`, whose feature set (i8mm, SVE2) no A55 or A76 has, so any vendor payload that selects microkernels at run time measures about 1.5x faster here than the board can run. A55 is the conservative end of the SoC class this board stands for (RK3566 is A55; Pi 5 is A76). Our own bodies are unaffected -- they are built `-march=armv8-a` and their counts are identical under either CPU.",
   "variants": [
     {
       "id": "os",

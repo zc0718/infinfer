@@ -29,6 +29,23 @@ def qemu_argv(board, image, extra=()):
         # semihosting. The process exit status is the verdict, same as on the host.
         #
         # 用户态模拟直接执行 ELF：没有 machine/loader/半主机；进程退出码即判定，与宿主一致。
+        #
+        # `-cpu` is not optional for a number that will be compared against a vendor payload.
+        # Without it qemu answers `-cpu max`, whose feature set (i8mm, SVE2, ...) no A55 or A76
+        # has; a library that selects microkernels at run time then picks a path the board cannot
+        # execute, and the opponent measures 1.5x faster than it can possibly be. Measured on this
+        # tree: XNNPACK f32 conv 3.09M instructions on `max` against 4.70M on `cortex-a55`, qs8
+        # conv 0.79M against 1.21M. Our own code is unaffected because it is built
+        # `-march=armv8-a`, but the *comparison* is not, and the comparison is what gets quoted.
+        #
+        # 要和厂商载荷比较的数字里 `-cpu` 不是可选项。不给它，qemu 会答 `-cpu max`，它那套特性
+        # （i8mm、SVE2……）任何 A55/A76 都没有；运行期选微内核的库于是选到板子上根本执行不了的路，
+        # 对手被量快 1.5 倍。本树实测：XNNPACK f32 卷积 3.09M（max）对 4.70M（cortex-a55），
+        # qs8 卷积 0.79M 对 1.21M。我们自己的代码不受影响（`-march=armv8-a`），但**比较**受影响，
+        # 而被引用出去的就是那个比较。
+        argv = [board["qemu"]]
+        if board.get("cpu"):
+            argv += ["-cpu", board["cpu"]]
         # `extra` carries the board's own additions: qemu-user needs `-cpu` to turn on an
         # extension the host profile does not model by default (RVV on rv64-virt is exactly
         # that case, measured: the default `-cpu rv64` has misa.V clear and traps every vector
@@ -37,7 +54,7 @@ def qemu_argv(board, image, extra=()):
         # `extra` 带的是板型自己的附加项：qemu-user 需要 `-cpu` 才能打开宿主 profile 默认不建模的
         # 扩展（rv64-virt 的 RVV 正是这种情况，实测：默认 `-cpu rv64` 的 misa.V 为 0，每条向量
         # 指令都陷入）。
-        return [board["qemu"], *extra, image]
+        return [*argv, *extra, image]
     argv = [board["qemu"], "-M", board["machine"], "-nographic", "-monitor", "none"]
     argv += [*extra]
     if board.get("serial_none", True):
