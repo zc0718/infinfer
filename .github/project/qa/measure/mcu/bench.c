@@ -16,6 +16,21 @@
  *       `NO_KERNEL` run from a kernel run is the kernel's cost -- and the sum of the two single
  *       runs matching the combined run is the check that the subtraction is legitimate.
  *
+ *       `BENCH_SET` picks a whole measurement instead of a kernel, and the list is the map of
+ *       what the ledger's numbers were taken on. Every set below is subtracted from `NO_KERNEL`
+ *       unless it says otherwise:
+ *         0/1/2/4  the fp32 and int8 kernels, both and separately (the original sets)
+ *         3        `fc` alone -- dot and requantisation in one call
+ *         6        the pre-merge shape: dot, then a second call to requantise (prices merging)
+ *         7        a whole int8 convolution, ours        } the whole-operator pair;
+ *         8        the same convolution through CMSIS-NN } same shape, same image
+ *         10       the same convolution in fp32 (no opponent column: CMSIS-NN's `_f32` does not
+ *                  build under this package's options)
+ *         11       pre-packed weights, with the shipped row's sum checked first
+ *         12       only the packing of those weights } 11 minus 12 is the packed call,
+ *         13       packing plus the packed call    } compared with 1 for the shipped row
+ *         14       a `relu` node over the same tensor (prices fusing it into a conv epilogue)
+ *
  * @note [zh] 这个文件为什么存在。项目里此前的每个性能数字要么在宿主上、要么在 `qemu-arm` 用户态
  *       模拟下取得，两者对 Cortex-M 都说明不了什么。`qemu-system-arm -M mps2-an386` 可以——前提
  *       是镜像是个**真镜像**：向量表、复位处理，以及一个 semihosting 退出，好让运行有界。这三件
@@ -24,6 +39,19 @@
  *       编译期一个开关决定跑什么：`-DNO_KERNEL` 只量填充与退出，`-DONLY_DOT`/`-DONLY_FC` 只留一个
  *       内核，都不给就两个都跑。用 `NO_KERNEL` 那次去减，就是内核的成本——而"两次单跑之和等于合并
  *       那次"正是这次相减合法的检查。
+ *
+ *       `BENCH_SET` 选的是**整项测量**而不是某个内核，这张清单就是台账里那些数字各自的口径。除
+ *       特别说明外，每一组都减 `NO_KERNEL`：
+ *         0/1/2/4  fp32 与 int8 内核，合并与分开（最早的四组）
+ *         3        只跑 `fc`——点积与再量化一次调用做完
+ *         6        合并之前的形状：点积，然后第二次调用做再量化（给"合并"定价）
+ *         7        整条 int8 卷积，我们  } 整算子对；同形状、同镜像
+ *         8        同一条卷积过 CMSIS-NN }
+ *         10       同一条卷积的 fp32 版（没有对手列：CMSIS-NN 的 `_f32` 在本包选项下编不过）
+ *         11       预打包权重，计量前先核对出货行的和
+ *         12       只做打包          } 11 减 12 就是打包后的调用，与 1 对照
+ *         13       打包 + 打包后的调用 }
+ *         14       同一张量上的一个 `relu` 节点（给"并进卷积尾接"定价）
  * @since 0.1.0
  */
 
