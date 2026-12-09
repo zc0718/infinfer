@@ -154,6 +154,12 @@ def build(out_dir: pathlib.Path):
 
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "model.blob").write_bytes(blob)
+    # The deployable file next to the graph, same as the ONNX emitter: this is the TFLite half of
+    # "the tree can produce what a caller ships" (gaps G-578).
+    #
+    # 可部署文件放在图旁边，与 ONNX 那个 emitter 一致：这是"树能产出调用方要发的东西"的
+    # TFLite 半边（gaps G-578）。
+    (out_dir / "model.infr").write_bytes(blobfmt.container_from_graph(blob))
     (out_dir / "input.i8").write_bytes(inputs)
     (out_dir / "expect.i8").write_bytes(bytes(bytearray((v & 0xFF) for v in expected)))
     out_scale = slots[int(len(slots) - 1)]["quant"]["scale"]

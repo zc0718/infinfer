@@ -871,8 +871,20 @@ def main() -> int:
         (out_dir / "model.blob").write_bytes(blob)
         (out_dir / "input.bin").write_bytes(body.tobytes())
         (out_dir / "expect.bin").write_bytes(want.tobytes())
-        print(f"[emit_onnx_blob] wrote {out_dir} (model.blob, input.bin in blob order, "
-              f"expect.bin: {in_floats} in float -> {out_floats} out float)")
+        # The deployable file, next to the graph it wraps. Until 2026-12-09 the tree could
+        # import a model but not produce the artifact a caller ships, so a fixture directory
+        # held a `.blob` nobody could deploy (gaps G-578).
+        #
+        # 可部署的文件，就放在它包着的那张图旁边。2026-12-09 之前，树能导入模型却产不出调用方
+        # 真正要发的那个东西——于是夹具目录里躺着一个**没法部署**的 `.blob`（gaps G-578）。
+        container = blobfmt.container_from_graph(blob)
+        recovered = blobfmt.container_sections(container)
+        if recovered[1][2] != blob:
+            raise SystemExit("[emit_onnx_blob] the container does not carry the blob back")
+        (out_dir / "model.infr").write_bytes(container)
+        print(f"[emit_onnx_blob] wrote {out_dir} (model.blob, model.infr {len(container)} B, "
+              f"input.bin in blob order, expect.bin: {in_floats} in float -> "
+              f"{out_floats} out float)")
         return 0
     if args.selftest:
         return selftest()
