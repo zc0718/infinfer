@@ -338,6 +338,21 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
         for (uint32_t ox = 0U; ox < plan.out_w; ++ox) {
             const int32_t base_x = static_cast<int32_t>(ox * plan.stride_w) - static_cast<int32_t>(plan.pad_w);
 
+            /* Whether this whole window lies inside the input. Computed once per pixel and
+             * shared by **both** gather paths: the fused depthwise window (below) and the
+             * per-group one (further down), which is what a dense convolution uses. Interior
+             * pixels cannot read across the border, so they skip the bounds test entirely; only
+             * the frame keeps it, and there are O(in_h + in_w) frame pixels per channel plane,
+             * not O(in_h * in_w).
+             *
+             * 整个窗口是否落在输入内。每像素算一次，**两条** gather 路径共用：融合深卷积窗口
+             * （下面）与逐分组窗口（再往下）——稠密卷积走的是后者。内部像素碰不到边界，于是完全
+             * 跳过越界判断；只有边框像素保留它，而每个通道平面上这类像素是 O(in_h + in_w) 个，
+             * 不是 O(in_h*in_w)。 */
+            const bool interior = (base_y >= 0) && (base_x >= 0) &&
+                                  (base_y + static_cast<int32_t>(plan.kh) <= static_cast<int32_t>(plan.in_h)) &&
+                                  (base_x + static_cast<int32_t>(plan.kw) <= static_cast<int32_t>(plan.in_w));
+
             if (fused3x3) {
                 /* Depthwise: every channel owns its own window, so gather them all and
          * let one call do the whole pixel (gaps G-129).
@@ -356,22 +371,14 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
          * out_c`）的差别只在每个输出
          * 通道读哪个输入通道，这个循环两种都覆盖。若按分组迭代，就只填了一个窗口、
          * 其余读到窗口之外——实测表现是 GraphConv2d 里「奇数输出元素为 0」。 */
-                /* Two gather paths, same result. Interior pixels cannot touch the
-         * border, so they skip the per-tap bounds test entirely: measured, the
-         * checked gather was ~4.5 ms of this layer's 4.9 ms once the calls were
-         * batched (gaps G-132). Only the frame pixels keep the checked path,
-         * and there are O(in_h + in_w) of those per channel-plane, not
-         * O(in_h*in_w).
+                /* Two gather paths, same result. Measured on the fused branch, the checked
+         * gather was ~4.5 ms of this layer's 4.9 ms once the calls were batched (gaps
+         * G-132); the split is now shared with the dense path below, where the same test
+         * runs `kh * kw` times per output element rather than once per tap per channel.
          *
-         * 两条 gather
-         * 路径，结果相同。内部像素碰不到边界，于是完全跳过逐抽头的边界
-         * 判断：实测在调用被批处理之后，带检查的 gather 占了这一层 4.9 ms
-         * 里的约 4.5 ms（gaps
-         * G-132）。只有边框像素走带检查的路径，而每个通道平面上这类 像素是
-         * O(in_h + in_w) 个，不是 O(in_h*in_w)。 */
-                const bool interior = (base_y >= 0) && (base_x >= 0) &&
-                                      (base_y + 3 <= static_cast<int32_t>(plan.in_h)) &&
-                                      (base_x + 3 <= static_cast<int32_t>(plan.in_w));
+         * 两条 gather 路径，结果相同。在融合分支上实测：调用被批处理之后，带检查的 gather 占了
+         * 这一层 4.9 ms 里的约 4.5 ms（gaps G-132）；这个分叉现在与下面的稠密路径共用——在那里
+         * 同一次判断每个输出元素要跑 `kh * kw` 遍。 */
                 if (interior) {
                     for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
                         const uint32_t group = oc / plan.out_per_group;
@@ -412,13 +419,36 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
                 /* Gather this group's window once, then feed every output channel of
          * the group from it: the gather is the only shape-dependent work. */
                 const uint32_t channel_base = group * plan.in_per_group;
-                for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
-                    for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
-                        const int32_t iy = base_y + static_cast<int32_t>(ky);
-                        const int32_t ix = base_x + static_cast<int32_t>(kx);
-                        const uint32_t slot = ((ky * plan.kw) + kx) * plan.in_per_group;
-                        for (uint32_t ci = 0U; ci < plan.in_per_group; ++ci) {
-                            window[slot + ci] = gather_one(in, plan, channel_base + ci, iy, ix);
+                if (interior) {
+                    /* The bounds test costs four compares per tap, and it does not depend on the
+           * channel, so the compiler hoists it out of the channel loop -- but it is still
+           * `kh * kw` tests per output element, which on a C=4 layer is comparable to the work
+           * the taps feed. The interior path computes the row base once and walks it by one
+           * channel stride per tap.
+           *
+           * 越界判断每个抽头 4 次比较，且与通道无关，所以编译器会把它提到通道循环之外——但它仍
+           * 是每个输出元素 `kh * kw` 次，在 C=4 的层上已经和它喂的那些抽头同量级。内部路径只算
+           * 一次行基址，之后每个抽头按一个通道步长走过去。 */
+                    for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
+                        const float* row =
+                            in + (((static_cast<size_t>(base_y) + ky) * plan.in_w + base_x) * plan.in_c) + channel_base;
+                        for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
+                            const uint32_t slot = ((ky * plan.kw) + kx) * plan.in_per_group;
+                            const float* src = row + (static_cast<size_t>(kx) * plan.in_c);
+                            for (uint32_t ci = 0U; ci < plan.in_per_group; ++ci) {
+                                window[slot + ci] = src[ci];
+                            }
+                        }
+                    }
+                } else {
+                    for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
+                        for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
+                            const int32_t iy = base_y + static_cast<int32_t>(ky);
+                            const int32_t ix = base_x + static_cast<int32_t>(kx);
+                            const uint32_t slot = ((ky * plan.kw) + kx) * plan.in_per_group;
+                            for (uint32_t ci = 0U; ci < plan.in_per_group; ++ci) {
+                                window[slot + ci] = gather_one(in, plan, channel_base + ci, iy, ix);
+                            }
                         }
                     }
                 }

@@ -196,6 +196,47 @@ TEST(GraphConv2d, SamePaddingKeepsSpatialExtent) {
     infr_test::expect_float_buffers_near(want_f.data(), output_data.data(), want_f.size(), "conv2d same-pad");
 }
 
+TEST(GraphConv2d, InteriorAndFramePixelsReadTheSameWindow) {
+    /* A 3x3 pad-1 convolution splits its output in two: the frame pixels need the per-tap bounds
+     * test, the interior pixels skip it. Those are two different gather loops in the operator, so
+     * this case names **one pixel of each** and asks for exact equality. The ramp and the filter
+     * are dyadic, so every sum here is exactly representable in fp32 and a wrong window cannot
+     * hide behind a tolerance -- which is the whole point: the two paths must agree bit for bit,
+     * not approximately.
+     *
+     * 一个 3×3、pad 1 的卷积把输出分成两半：边框像素要做逐抽头的越界判断，内部像素完全跳过。
+     * 那在本算子里是两条不同的 gather 循环，所以这个用例**各点名一个像素**并要求精确相等。斜坡
+     * 与滤波器都是二进分数，这里每个和都能在 fp32 里精确表示，于是错窗口藏不进容差里——这正是
+     * 要说的事：两条路径必须逐位一致，而不是大致一致。 */
+    const uint32_t in_dims[4] = {1U, 5U, 5U, 1U};
+    const uint32_t filter_dims[4] = {1U, 3U, 3U, 1U};
+    const uint32_t out_dims[4] = {1U, 5U, 5U, 1U}; /* pad 1 keeps the extent */
+
+    auto input_data = ramp(25U, 0.25F, -1.5F);
+    auto filter_data = ramp(9U, 0.125F, -0.5F);
+    std::vector<float> output_data(25U, 0.0F);
+
+    conv_fixture fixture{};
+    bind(&fixture, &input_data, &filter_data, &output_data, in_dims, filter_dims, out_dims);
+    fixture.params = infr_conv2d_params{3U, 3U, 1U, 1U, 1U, 1U, 1U, 1U, 1U};
+
+    alignas(8) uint8_t workspace_bytes[kWorkspaceBytes] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    ASSERT_EQ(INFR_OK, infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output,
+                                       &workspace));
+
+    const auto want = reference_conv(input_data, 5U, 5U, 1U, filter_data, 5U, 5U, 1U, 3U, 3U, 1U, 1U, 1U, 1U, 1U,
+                                     nullptr);
+    const std::vector<float> want_f(want.begin(), want.end());
+    infr_test::expect_float_buffers_near(want_f.data(), output_data.data(), want_f.size(), "conv2d 5x5 same-pad");
+
+    const std::size_t frame = 0U;              /* oy = 0, ox = 0: the checked gather */
+    const std::size_t inside = (2U * 5U) + 2U; /* oy = 2, ox = 2: the unchecked gather */
+    EXPECT_EQ(want_f[frame], output_data[frame]) << "frame pixel, checked gather";
+    EXPECT_EQ(want_f[inside], output_data[inside]) << "interior pixel, unchecked gather";
+}
+
 TEST(GraphConv2d, StridedMatchesDoubleReference) {
     const uint32_t in_dims[4] = {1U, 5U, 5U, 1U};
     const uint32_t filter_dims[4] = {1U, 3U, 3U, 1U};
