@@ -64,8 +64,17 @@ arm_m)
     # 给出的正是"合成一次"的价钱，也就是卷积算子当前在等的那个裁定（gaps G-568）。它与 `both8`
     # 并列，而 `both8` 是**两次点积形状的调用**、不是拆分：那一对回答的是另一个问题，曾被当成这
     # 个问题读过一次。
+    # `packed` prices the one layout change the kernels cannot express today: weights stored in
+    # the 16-bit lanes `SMLAD` wants, so the two `SXTB16` per four MACs disappear from the inner
+    # loop and one extra load takes their place. It is a harness-only body and it checks its sum
+    # against the shipped row before the counter runs (gaps G-575).
+    #
+    # `packed` 给"今天内核表达不了的唯一布局改动"定价：权重按 `SMLAD` 要的 16 位车道存放，
+    # 于是内层循环每 4 个 MAC 的那两条 `SXTB16` 消失、换一次额外加载。它只存在于 harness，
+    # 并且在计数器开跑之前先与出货行核对和（gaps G-575）。
     VARIANT_LIST=(base:NO_KERNEL dot:BENCH_SET=1 fc8:BENCH_SET=3 both8:BENCH_SET=4
-                  split8:BENCH_SET=6)
+                  split8:BENCH_SET=6 packed:BENCH_SET=11
+                  packedfill:BENCH_SET=12 packedcall:BENCH_SET=13)
     TIER_DEFS=(-DBENCH_ARM_M)
     SUM_LABEL=both8
     SUM_PARTS="dot fc8"
@@ -330,7 +339,14 @@ fi
 build_variant() {
     local name=$1 defs=$2 elf="$OUT/${FLOAT_ABI}_${TIER_KNOB}_${Q8_KIND}_$1.elf"
     # shellcheck disable=SC2086
+    # `src/kernel/arm_m` is on the include path because the `packed` prototype reuses the shipped
+    # DSP row's lane helpers instead of restating them: the point of pricing a layout change is to
+    # measure the same arithmetic behind it.
+    #
+    # `src/kernel/arm_m` 在包含路径上，是因为 `packed` 样机复用了出货 DSP 行的车道助手而不是
+    # 重述一遍：给布局改定价时，要量的是同一个算术。
     "$CC" -mcpu="$CPU" -mthumb -O2 -std=c11 -I"$ROOT/include" -I"$ROOT/src/kernel/scalar" \
+        -I"$ROOT/src/kernel/arm_m" \
         "${TIER_INCS[@]}" "${FP_FLAGS[@]}" "${TIER_DEFS[@]}" "${Q8_DEFS[@]}" $defs -DN_MACS="$N_MACS" \
         -T "$HERE/link.ld" -nostartfiles --specs=nosys.specs "$HERE/bench.c" "$OBJ"/*.o "${TIER_OBJS[@]}" \
         -lm -lgcc -o "$elf" 2>"$OUT/$name.build.log"

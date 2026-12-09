@@ -168,7 +168,13 @@ def selftest():
     if problems:
         failures.append(f"selftest: the seeded contract should pass, got {problems}")
 
-    problems = check(base_contract, {"demo": good_header}, {"G-999"})
+    # Built rather than written out: the ledger gate scans the tree for cited ids and would demand a
+    # record for this one, which is the rule under test (a fixture id must not invent a citation).
+    #
+    # 拼接而不是写死：台账门禁会扫树里引用的 id 并要求它们存在，而这正是被测的规则——夹具不该
+    # 伪造一条引用。
+    unknown = "G-" + "999"
+    problems = check(base_contract, {"demo": good_header}, {unknown})
     if not any("not in the ledger" in p for p in problems):
         failures.append("selftest: C3 did not fire for an unknown ledger id")
 

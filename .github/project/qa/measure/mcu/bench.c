@@ -29,6 +29,10 @@
 
 #include <stdint.h>
 
+#if defined(__ARM_FEATURE_DSP)
+#include <arm_acle.h>
+#endif
+
 #include <infinfer/runtime/graph.h>
 
 #include "scalar_internal.h"
@@ -525,6 +529,95 @@ static const infr_quant k_q8_portable = {
 #define K_Q8 (&k_q8_fixed)
 #endif
 
+#if BENCH_SET == 11 || BENCH_SET == 12 || BENCH_SET == 13
+#include "arm_m_internal.h"
+
+/* Would baking the weight packing into the buffer pay?
+ *
+ * The shipped DSP row spends two of its eight instructions per four MACs turning weight bytes into
+ * the 16-bit lanes `SMLAD` wants (`sxtb16`, then `sxtb16 ... ror #8`). Pack those lanes once and
+ * those two instructions disappear; what replaces them is one more load, because four packed
+ * weights are eight bytes instead of four. Eight instructions per four MACs becomes seven -- if
+ * that is what the counter says, and not before.
+ *
+ * This body exists only in the harness, is called through a function pointer so the call boundary
+ * survives, and is checked against the shipped row before anything is counted: a prototype that
+ * measures a wrong sum is a prototype that prices a bug.
+ *
+ * 把权重打包烘进缓冲区值不值？
+ *
+ * 出货的 DSP 行每 4 个 MAC 有两条指令在把权重字节变成 `SMLAD` 要的 16 位车道（`sxtb16`，再
+ * `sxtb16 ... ror #8`）。打包一次、那两条就消失；换来的是多一次加载——四个打包权重是八字节而
+ * 不是四字节。每 4 个 MAC 从八条变七条——**前提是计数器这么说，在那之前不算数**。
+ *
+ * 这个体只存在于 harness，通过函数指针调用以保住调用边界，并且在计任何数之前先与出货行比对：
+ * 量错了和的样机，是在给一个 bug 定价。
+ */
+static int32_t g_right_packed[N_MACS];
+
+static void packed_fill(void) {
+    uint32_t i;
+    uint32_t slot = 0U;
+
+    /* (b0, b2) in the low word, (b1, b3) in the high one: the lanes `SMLAD` consumes, in the order
+     * the shipped body builds them at run time.
+     *
+     * 低字放 (b0, b2)、高字放 (b1, b3)：`SMLAD` 消费的车道，顺序与出货体在运行期构造的一致。 */
+    for (i = 0U; i + 4U <= N_MACS; i += 4U) {
+        const int32_t b0 = (int32_t)g_right_i[i + 0U];
+        const int32_t b1 = (int32_t)g_right_i[i + 1U];
+        const int32_t b2 = (int32_t)g_right_i[i + 2U];
+        const int32_t b3 = (int32_t)g_right_i[i + 3U];
+        g_right_packed[slot++] = (b0 & 0xFF) | ((b2 & 0xFF) << 16);
+        g_right_packed[slot++] = (b1 & 0xFF) | ((b3 & 0xFF) << 16);
+    }
+}
+
+static __attribute__((noinline)) int32_t packed_dot(const int8_t *x, const int32_t *packed,
+                                                    uint32_t n) {
+    int32_t acc = 0;
+    uint32_t i = 0U;
+    uint32_t slot = 0U;
+
+    /* Written out four groups at a time, exactly the shape of the shipped row: an inner `for` here
+     * would have priced this prototype's loop bookkeeping instead of the layout. The first version
+     * did exactly that and read 10.5 instructions per MAC against the shipped 2.5 -- a wrong
+     * measurement of a wrong prototype, which is the same trap the ledger already records twice.
+     *
+     * 按出货行的形状一次写开四组：这里若留一个内层 `for`，量到的就是本样机的循环记账而不是布局。
+     * 第一版正是那样，读出 10.5 条/MAC 对出货的 2.5——把"样机写坏了"量成了"布局没用"，台账里
+     * 同类陷阱已记过两次。
+     */
+    for (; i + 16U <= n; i += 16U) {
+        int8x4_t v;
+
+        __builtin_memcpy(&v, x + i, 4);
+        acc = __smlad(__sxtb16(v), packed[slot], acc);
+        acc = __smlad(infr_arm_m_lanes_hi(v), packed[slot + 1U], acc);
+        __builtin_memcpy(&v, x + i + 4U, 4);
+        acc = __smlad(__sxtb16(v), packed[slot + 2U], acc);
+        acc = __smlad(infr_arm_m_lanes_hi(v), packed[slot + 3U], acc);
+        __builtin_memcpy(&v, x + i + 8U, 4);
+        acc = __smlad(__sxtb16(v), packed[slot + 4U], acc);
+        acc = __smlad(infr_arm_m_lanes_hi(v), packed[slot + 5U], acc);
+        __builtin_memcpy(&v, x + i + 12U, 4);
+        acc = __smlad(__sxtb16(v), packed[slot + 6U], acc);
+        acc = __smlad(infr_arm_m_lanes_hi(v), packed[slot + 7U], acc);
+        slot += 8U;
+    }
+    for (; i + 4U <= n; i += 4U) {
+        int8x4_t v;
+
+        __builtin_memcpy(&v, x + i, 4);
+        acc = __smlad(__sxtb16(v), packed[slot], acc);
+        acc = __smlad(infr_arm_m_lanes_hi(v), packed[slot + 1U], acc);
+        slot += 2U;
+    }
+    return acc;
+}
+
+#endif
+
 void reset_handler(void) {
     const void *in_f[2] = {g_left, g_right};
     void *out_f[1] = {g_out_f};
@@ -575,6 +668,50 @@ void reset_handler(void) {
      * 盲买不值。 */
     require_ok(K_DOT(in_i, out_i, N_MACS, K_Q8));
     g_out_q8[0] = infr_scalar_requantize_i32(g_out_i[0], K_Q8);
+#endif
+#if BENCH_SET == 13
+    /* The call alone: fill, then the prototype, with no verification call in the same window.
+     * Subtract BENCH_SET 12 (the fill) and what remains is `packed_dot`.
+     *
+     * 只量那次调用：先填充、再跑样机，窗口里没有校验调用。减掉 `BENCH_SET` 12（只填充）剩下的
+     * 就是 `packed_dot`。 */
+    packed_fill();
+    {
+        const int32_t (*fn)(const int8_t *, const int32_t *, uint32_t) = packed_dot;
+        g_out_i[0] = fn(g_left_i, g_right_packed, N_MACS);
+    }
+#endif
+#if BENCH_SET == 12
+    /* Only the packing, so its cost can be subtracted: in production the weights are packed once at
+     * load time, which is not part of the call being priced.
+     *
+     * 只做打包，好把它的成本减掉：生产上权重在加载时打包一次，不属于被定价的那次调用。
+     *
+     * The result must be *used*, or the compiler deletes the fill and this control reads exactly
+     * the base -- which is what the first version did (70,819 = base to the instruction).
+     *
+     * 结果必须**被用到**，否则编译器会删掉填充、这个对照读出来正好等于 base——第一版就是这样
+     * （70,819，与 base 逐条相同）。 */
+    packed_fill();
+    g_out_i[0] = g_right_packed[N_MACS - 1U];
+#endif
+#if BENCH_SET == 11
+    packed_fill();
+    {
+        const int32_t (*fn)(const int8_t *, const int32_t *, uint32_t) = packed_dot;
+        const int32_t packed_sum = fn(g_left_i, g_right_packed, N_MACS);
+
+        /* The shipped row answers the same question, so a mismatch is a bug in this prototype and
+         * the image must stop before the counter turns that bug into a number.
+         *
+         * 出货行回答的是同一个问题，所以不一致就是本样机的 bug——镜像必须在计数器把这个 bug
+         * 变成数字之前停下。 */
+        require_ok(K_DOT(in_i, out_i, N_MACS, K_Q8));
+        if (packed_sum != g_out_i[0]) {
+            finish(4);
+        }
+        g_out_i[0] = packed_sum;
+    }
 #endif
 #if BENCH_SET == 7
     conv_fill();
