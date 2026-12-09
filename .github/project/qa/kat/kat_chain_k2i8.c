@@ -40,7 +40,18 @@
  * 每个运行期槽一块：(夹具里有两个——两卷积之间的中间结果与输出)。这个数太小时执行器是拒绝
  * 而不是越界，所以这个数字是可核对的，不是靠记。 */
 #define K2I8_ARENA_BYTES (2 * KAT_K2I8_EXPECT_BYTES_LEN)
-#define K2I8_WORKSPACE_BYTES 64U
+/* 512, not 64, and the reason is a change in the operator rather than in this chain:
+ * `infr_conv2d_i8` resolves its per-channel requantisation multipliers once per call into a
+ * workspace array of `out_channels * 12` bytes (gaps G-521, `graph.h` says so). For this chain's
+ * dense layer that is 3 x 12 = 36 bytes on top of an 18-byte window, and the 64 that was enough
+ * before that change stopped being enough -- which surfaced as `--chain k2i8` exiting 10 on the
+ * **host emitter**, i.e. the chain failed before any target ran (gaps G-539).
+ *
+ * 512 而不是 64，原因在**算子**那边而不在这条链：`infr_conv2d_i8` 现在每次调用把逐通道 requant
+ * 乘子解析进一块 `out_channels * 12` 字节的 workspace（gaps G-521，`graph.h` 写明）。本链的稠密层
+ * 是 3 × 12 = 36 字节，再加 18 字节窗口——那次改动之前够用的 64 之后就不够了，症状是
+ * `--chain k2i8` 在**宿主发射阶段**退出 10，也就是任何目标还没跑，链就失败了（gaps G-539）。 */
+#define K2I8_WORKSPACE_BYTES 512U
 
 int kat_k2i8_run(kat_k2i8_result *result) {
     /* static, not automatic: a Cortex-M chain runs with a few kilobytes of stack and these are
