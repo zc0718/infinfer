@@ -61,6 +61,37 @@
  * @return [zh] 又加了四个乘积的累加器。
  * @since 0.1.0
  */
+/**
+ * @brief [en] The lane pair `(b1, b3)` of a word whose low lane pair is `(b0, b2)`.
+ * @brief [zh] 一个字的 `(b1, b3)` 车道对，它的低车道对是 `(b0, b2)`。
+ * @note [en] `SXTB16` selects bits [7:0] and [23:16], so it yields `(b0, b2)`; the other pair
+ *            needs the same instruction on a word rotated by 8. The rotate is **one** instruction
+ *            because the encoding takes it as an operand (`SXTB16 rd, rm, ROR #8`), and that is
+ *            the one thing the intrinsics here cannot express: written as `v >> 8` the compiler
+ *            emits a separate `ror`, which is exactly the two instructions per four lanes that
+ *            separated this body from CMSIS-NN (measured 3.25 instructions per MAC written that
+ *            way, 2.50 with this form, 2.375 for CMSIS-NN; gaps G-549/G-552). Four lines of
+ *            inline assembly buy 23% of the kernel.
+ * @note [en] Still a **pure integer** operation, so the result cannot depend on the spelling; `k3`
+ *            re-checks that on the target rather than on the host.
+ * @note [zh] `SXTB16` 取 bit[7:0] 与 [23:16]，所以它给出 `(b0, b2)`；另一对要在右移 8 位的同一个字上
+ *            做同一条指令。这里的旋转**是一条指令**，因为编码把它当操作数（`SXTB16 rd, rm, ROR #8`），
+ *            而这正是 intrinsic 表达不了的那一件事：写成 `v >> 8` 编译器会单独发一条 `ror`，那恰好
+ *            就是这个体与 CMSIS-NN 之间每四个车道两条指令的差距（实测写成那样 3.25 条/MAC，本写法
+ *            **2.50**，CMSIS-NN 2.375；gaps G-549/G-552）。四行内联汇编换来内核的 23%。
+ * @note [zh] 仍然是**纯整数**运算，结果不可能依赖写法；由 `k3` 在目标上而不是宿主上复核。
+ * @param v [en] Four int8 values packed in one word.
+ * @param v [zh] 打包在一个字里的四个 int8。
+ * @return [en] The sign-extended lanes `(b1, b3)`.
+ * @return [zh] 符号扩展后的车道 `(b1, b3)`。
+ * @since 0.1.0
+ */
+static inline int16x2_t infr_arm_m_lanes_hi(int8x4_t v) {
+    int16x2_t lanes;
+    __asm__("sxtb16 %0, %1, ror #8" : "=r"(lanes) : "r"(v));
+    return lanes;
+}
+
 static inline int32_t infr_arm_m_mac4(const int8_t *x, const int8_t *w, int32_t acc) {
     int8x4_t vx;
     int8x4_t vw;
@@ -79,7 +110,7 @@ static inline int32_t infr_arm_m_mac4(const int8_t *x, const int8_t *w, int32_t 
      * 静默的：右移 16 会让高车道变成 0，于是 x2*w2 被加了两遍、x1*w1 与 x3*w3 一次都没加——指令数
      * 一模一样，只有逐位比较看得见（`k3` 档位对拍就看见了，`fc` int8 格退出 21；gaps G-549）。 */
     acc = __smlad(__sxtb16(vx), __sxtb16(vw), acc);
-    acc = __smlad(__sxtb16((int8x4_t)((uint32_t)vx >> 8U)), __sxtb16((int8x4_t)((uint32_t)vw >> 8U)), acc);
+    acc = __smlad(infr_arm_m_lanes_hi(vx), infr_arm_m_lanes_hi(vw), acc);
     return acc;
 }
 /**
@@ -103,6 +134,31 @@ static inline int32_t infr_arm_m_mac4(const int8_t *x, const int8_t *w, int32_t 
 static inline int32_t infr_arm_m_mac8(const int8_t *x, const int8_t *w, int32_t acc) {
     acc = infr_arm_m_mac4(x, w, acc);
     return infr_arm_m_mac4(x + 4, w + 4, acc);
+}
+
+/**
+ * @brief [en] Sixteen int8 products into one accumulator: four `MAC4` groups behind one loop test.
+ * @brief [zh] 十六个 int8 乘积加进一个累加器：四组 `MAC4` 共用一次循环判断。
+ * @note [en] The loop test is now one instruction per sixteen MACs (0.06), which is where this
+ *            stops paying: the remaining cost is `ldr`+`SXTB16`+`SMLAD` arithmetic, and CMSIS-NN
+ *            is at 2.375 with the same instruction set. Measured 2.75 per MAC with the eight-wide
+ *            group (gaps G-552).
+ * @note [zh] 循环判断现在是每十六个 MAC 一条指令（0.06），也就到此为止：剩下的全是
+ *            `ldr`+`SXTB16`+`SMLAD` 算术，而 CMSIS-NN 用同一套指令集是 2.375。八宽时实测 2.75 条/MAC
+ *            （gaps G-552）。
+ * @param x [en] Left operand, sixteen int8 values.
+ * @param x [zh] 左操作数，十六个 int8。
+ * @param w [en] Right operand, sixteen int8 values.
+ * @param w [zh] 右操作数，十六个 int8。
+ * @param acc [en] Running 32-bit accumulator.
+ * @param acc [zh] 运行中的 32 位累加器。
+ * @return [en] The accumulator with sixteen more products added.
+ * @return [zh] 又加了十六个乘积的累加器。
+ * @since 0.1.0
+ */
+static inline int32_t infr_arm_m_mac16(const int8_t *x, const int8_t *w, int32_t acc) {
+    acc = infr_arm_m_mac8(x, w, acc);
+    return infr_arm_m_mac8(x + 8, w + 8, acc);
 }
 
 #endif /* __ARM_FEATURE_DSP */

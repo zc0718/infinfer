@@ -42,8 +42,12 @@ infr_status infr_arm_m_dot_i8(const void *const *inputs, void *const *outputs, u
     x = (const int8_t *)inputs[0];
     w = (const int8_t *)inputs[1];
 
-    for (; i + 8U <= element_count; i += 8U) {
+    for (; i + 16U <= element_count; i += 16U) {
+        acc = infr_arm_m_mac16(x + i, w + i, acc);
+    }
+    if (i + 8U <= element_count) {
         acc = infr_arm_m_mac8(x + i, w + i, acc);
+        i += 8U;
     }
     if (i + 4U <= element_count) {
         acc = infr_arm_m_mac4(x + i, w + i, acc);
