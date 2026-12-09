@@ -179,3 +179,23 @@ int infr_kernel_has(const char *name, infr_dtype dtype, infr_quant_kind quant, i
      * 所以合成一个值。NULL 实现永不入库，所以「查到了行」本身就等于「可以调」。 */
     return infr_kernel_find(name, dtype, quant, tier) != NULL ? 1 : 0;
 }
+
+/**
+ * @brief [en] Whether a dot call should cover a pair of windows on this build.
+ * @brief [zh] 本构建里，一次点积调用是否应当覆盖一对窗口。
+ * @since 0.1.0
+ */
+int infr_kernel_pairs_windows(void) {
+    /* One rule, one reason: the pair doubles the window and accumulator buffers, and AArch32 NEON
+     * has sixteen vector registers against AArch64's thirty-two. Measured on 2026-12-09: -18.2%
+     * (a55) and -32.7% (a53) when pairing, +4.4% on a7 where the doubles spill.
+     *
+     * 一条规则、一个理由：成对会把窗口与累加器缓冲加倍，而 AArch32 NEON 只有十六个向量寄存器、
+     * AArch64 有三十两个。2026-12-09 实测：成对在 a55 值 −18.2%、a53 值 −32.7%，而 a7 上加倍后
+     * 溢出、倒赔 +4.4%。 */
+#if defined(__aarch64__)
+    return 1;
+#else
+    return 0;
+#endif
+}

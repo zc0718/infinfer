@@ -688,7 +688,14 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
      *
      * 两份窗口、两份累加器：一对像素由一次点积调用答完，权重行只读一遍。成对不发生的时候后半段
      * 闲置——所以多出来的字节在这里一起拿，而不是再分配一次。 */
-    status = infr_workspace_alloc(workspace, static_cast<size_t>(2U * plan.window_len) * sizeof(int8_t),
+    /* The extra half is only taken when the library's rule says a pair is the better
+     * implementation on this build. Allocating it unconditionally cost 32-bit NEON 4.6% even with
+     * pairing switched off -- the buffers themselves, not the pairing, were the regression.
+     *
+     * 多出来的那一半只有在库的规则说"本构建里成对更好"时才拿。无条件分配会让 32 位 NEON 即使
+     * 关掉成对也倒赔 4.6%——代价来自缓冲本身，不是成对。 */
+    const size_t pair_slots = (infr_kernel_pairs_windows() != 0) ? 2U : 1U;
+    status = infr_workspace_alloc(workspace, static_cast<size_t>(pair_slots * plan.window_len) * sizeof(int8_t),
                                   alignof(int8_t), &window_raw);
     if (status == INFR_OK) {
         /* One buffer for the whole pixel's accumulators, because the requantisation
@@ -701,7 +708,7 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
      * 元素的调用，而不是每通道一次。 在交付模型的一个 depthwise 层上实测（9,216
      * 像素 × 64 通道）：逐元素调用 3.47 ns/元素， 逐像素调用 1.42
      * ns/元素——成本主要是调用，不是算术。 */
-        status = infr_workspace_alloc(workspace, static_cast<size_t>(2U * plan.out_c) * sizeof(int32_t),
+        status = infr_workspace_alloc(workspace, static_cast<size_t>(pair_slots * plan.out_c) * sizeof(int32_t),
                                       alignof(int32_t), &accum_raw);
     }
     void* zero_fix_raw = nullptr;
@@ -855,7 +862,14 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
          * 当整组通道就是全部输出通道时，沿 x 相邻的两个像素由**一次**点积调用答完：此时
          * `out_per_group == out_c`，两个窗口在缓冲里相邻、两份累加器也相邻，正是 `pixel_count`
          * 定义的布局。其它形状仍是一调用一个窗口。 */
-        const bool can_pair = (plan.groups == 1U) && (plan.out_per_group == plan.out_c) && (plan.out_w >= 2U);
+        /* The library owns the rule about whether pairing is the better of its two
+         * implementations on this build; the runtime only supplies the shape conditions. Both
+         * implementations stay compiled and produce bit-identical output.
+         *
+         * 成对是不是本构建里更好的那一种实现，由**库**的规则回答；运行时只提供形状条件。两种实现
+         * 都留在构建里，输出逐位相同。 */
+        const bool can_pair = (plan.groups == 1U) && (plan.out_per_group == plan.out_c) && (plan.out_w >= 2U) &&
+                              (infr_kernel_pairs_windows() != 0);
         uint32_t pw = 1U;
         for (uint32_t ox = 0U; ox < plan.out_w && status == INFR_OK; ox += pw) {
             const bool paired = can_pair && (ox + 1U < plan.out_w);

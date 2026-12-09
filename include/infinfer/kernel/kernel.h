@@ -975,6 +975,47 @@ const infr_kernel_desc *infr_kernel_find_best(const char *name, infr_dtype dtype
 int infr_kernel_has(const char *name, infr_dtype dtype, infr_quant_kind quant, infr_tier tier);
 
 /**
+ * @brief [en] Whether one dot call should cover a pair of activation windows on this build.
+ * @brief [zh] 本构建里，一次点积调用是否应当覆盖一对激活窗口。
+ * @return [en] 1 to pair, 0 to answer one window per call.
+ * @return [zh] 返回 1 表示成对，0 表示一调用一个窗口。
+ * @note [en] This is the capability rule behind `infr_quant.pixel_count`: the *runtime* owns the
+ *            gather, so it is the runtime that has to know whether asking for two windows at once
+ *            is the better of the two implementations this library carries. Both stay compiled --
+ *            the kernel honours `pixel_count` either way -- and only this rule decides which one a
+ *            convolution uses.
+ *
+ *            Measured on 2026-12-09 (operator, 3x3, C=64): pairing is worth -18.2% on
+ *            `cortex-a55` and -32.7% on `cortex-a53`, but costs +4.4% on 32-bit `cortex-a7`,
+ *            where the doubled window and accumulator buffers spill the sixteen vector registers
+ *            of AArch32 NEON. So the rule is the vector register file of the build: pair when the
+ *            target has thirty-two of them (`__aarch64__`), keep one window per call otherwise.
+ *            It is a pure function of the build, not of the data, so it is safe to call per frame
+ *            and needs no timing, no table and no I/O.
+ *
+ *            Per the resource-policy shape this project uses: the decision only chooses between
+ *            two implementations of the **same** matrix row -- it never changes which row or tier
+ *            runs -- and both implementations produce bit-identical output, so a device that
+ *            decides differently cannot change the numbers.
+ * @note [zh] 这是 `infr_quant.pixel_count` 背后的能力规则：gather 属于**运行时**，所以只有运行时
+ *            知道"一次要两个窗口"是不是本库携带的两种实现里更好的那一种。两种实现都留在构建里
+ *            ——内核无论如何都认 `pixel_count`——只有这条规则决定卷积用哪一种。
+ *
+ *            2026-12-09 实测（操作符，3×3，C=64）：成对在 `cortex-a55` 上值 **−18.2%**、在
+ *            `cortex-a53` 上 **−32.7%**，但在 32 位 `cortex-a7` 上**倒赔 +4.4%**——加倍后的窗口与
+ *            累加器缓冲把 AArch32 NEON 的十六个向量寄存器挤爆了。所以规则落在"本构建的向量寄存器
+ *            数量"上：目标有三十两个（`__aarch64__`）就成对，否则一调用一个窗口。它是构建的纯函数、
+ *            与数据无关，所以每帧调用都安全，不需要计时、不需要表、不碰 I/O。
+ *
+ *            按本项目已有的资源决策形状：这条规则只在**同一**矩阵行的两种实现之间选，**永远不改**
+ *            选哪一行/哪一档；而两种实现的输出逐位相同，所以"设备选了不同实现"改不动数值。
+ * @note [en] Single-threaded, like the registry itself.
+ * @note [zh] 与注册表一样，单线程调用。
+ * @since 0.1.0
+ */
+int infr_kernel_pairs_windows(void);
+
+/**
  * @brief [en] Register every scalar kernel compiled into this library
  * (idempotent).
  * @brief [zh] 注册本库内已编译的全部 scalar 内核（幂等）。
