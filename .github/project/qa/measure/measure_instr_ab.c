@@ -83,6 +83,7 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <infinfer/infinfer.h>
 
@@ -357,6 +358,51 @@ int main(int argc, char **argv) {
      * 两个非卷积算子。两者都读卷积用的同一张输入，于是数字与台账里已有的同轴。调用次数是**从算子里
      * 读出来的**，不是假设的：`max_pool2d` 每个（输出像素, 通道）调一次 `max`——见 `pool.cpp:227-257`
      * 的循环嵌套；`mean_hw` 每通道各调一次 `sum` 与一次 `scale`（`mean.cpp:85` / `:93`）。 */
+    /* `op == 4` and `op == 5` are the **same 4-byte copy written two ways**: through `memcpy` with a
+     * runtime length -- the spelling `pool.cpp` uses for its window slots -- and through a typed
+     * assignment. One measured question: does a runtime length stop the compiler from turning the
+     * copy into a single store? G-529 fits 41.1 instructions per tap on the pooling path and cannot
+     * yet say whether that is the copy or the loop around it; this answers it without touching a
+     * library file.
+     *
+     * `op == 4` 与 `op == 5` 是**同一次 4 字节拷贝的两种写法**：`memcpy` 配运行期长度——`pool.cpp`
+     * 物化窗口槽时就是这种写法——以及一次类型化赋值。要量的问题只有一个：运行期长度会不会让编译器
+     * 无法把这次拷贝折成一条存储？G-529 在池化路径上拟合出每次抽头 41.1 条，但还不能说明那 41 条
+     * 属于拷贝本身还是它外面的循环；这里在不碰任何库文件的前提下回答它。 */
+    if (op == 4U || op == 5U) {
+        const size_t elems = (size_t)n * n * c;
+        /* Read through `volatile`: the first version wrote `const size_t element_bytes = 4U` and the
+         * compiler folded it, so *both* spellings measured the same code and the experiment proved
+         * nothing. In `pool.cpp` the length comes from a runtime dtype, so this has to be opaque too.
+         *
+         * 经 `volatile` 读取：第一版写的是 `const size_t element_bytes = 4U`，编译器把它折掉了，于是
+         * **两种写法测的是同一段代码**，实验什么也没证明。`pool.cpp` 里这个长度来自运行期的 dtype，
+         * 所以这里也必须对编译器不透明。 */
+        volatile size_t element_bytes_v = 4U;
+        const size_t element_bytes = element_bytes_v;
+        const unsigned char *src8 = (const unsigned char *)in;
+        unsigned char *dst8 = (unsigned char *)out;
+        size_t i;
+        if (op == 4U) {
+            for (i = 0; i < elems; ++i) {
+                memcpy(dst8 + (i * element_bytes), src8 + (i * element_bytes), element_bytes);
+            }
+        } else {
+            float *dstf = (float *)out;
+            const float *srcf = (const float *)in;
+            for (i = 0; i < elems; ++i) {
+                dstf[i] = srcf[i];
+            }
+        }
+        (void)printf("rc=0 op=%u n=%u tier=%d elems=%zu element_bytes=%zu checksum=%.6f\n", op, n,
+                     (int)infr_kernel_tier(), elems, element_bytes, (double)out[0]);
+        free(in);
+        free(w);
+        free(out);
+        free(arena);
+        return 0;
+    }
+
     if (op == 1U || op == 2U) {
         const size_t elems = (op == 1U) ? (size_t)(n / k) * (size_t)(n / k) * c : (size_t)c;
         const size_t pcalls = (op == 1U) ? elems : (size_t)2U * c;
