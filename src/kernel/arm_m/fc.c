@@ -58,15 +58,15 @@ infr_status infr_arm_m_fc_i8(const void *const *inputs, void *const *outputs, ui
      * one int8, which is what SMLAD expects.
      *
      * 成对车道：打包字的每一半都是承载一个 int8 的有符号 16 位值，正是 SMLAD 期望的形状。 */
-    for (; i + 1U < element_count; i += 2U) {
-        const int32_t packed_x =
-            (int32_t)((uint32_t)(uint16_t)(int16_t)x[i] | ((uint32_t)(uint16_t)(int16_t)x[i + 1U] << 16));
-        const int32_t packed_w =
-            (int32_t)((uint32_t)(uint16_t)(int16_t)w[i] | ((uint32_t)(uint16_t)(int16_t)w[i + 1U] << 16));
-        acc = __smlad(packed_x, packed_w, acc);
+    for (; i + 8U <= element_count; i += 8U) {
+        acc = infr_arm_m_mac8(x + i, w + i, acc);
     }
-    /* Odd tail: one lane left, so the paired instruction cannot help. */
-    if (i < element_count) {
+    if (i + 4U <= element_count) {
+        acc = infr_arm_m_mac4(x + i, w + i, acc);
+        i += 4U;
+    }
+    /* Tail of fewer than four lanes: the paired instruction cannot help. */
+    for (; i < element_count; ++i) {
         acc += (int32_t)x[i] * (int32_t)w[i];
     }
 

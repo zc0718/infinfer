@@ -29,6 +29,84 @@
  * @since 0.1.0
  */
 
+#if defined(__ARM_FEATURE_DSP)
+#include <arm_acle.h>
+
+/**
+ * @brief [en] Four int8 products added into one int32 accumulator, in four instructions.
+ * @brief [zh] 把四个 int8 乘积加进一个 int32 累加器，四条指令。
+ * @note [en] This is the shape the DSP extension is built for, and the reason the previous body lost
+ *            to the scalar loop: `SXTAB16`/`SXTB16` widen a **pair** of int8 lanes out of a 32-bit
+ *            word in one instruction, where the old body paid `ldrsb` + `uxth` + `orr` per lane.
+ *            Measured on `mps2-an386` at `-O2`: 6.00 instructions per MAC before, 3.25 after, and
+ *            the scalar loop's own 5.00 (gaps G-543, G-549).
+ * @note [en] Bit-exact by construction, not by luck: every product is an exact int8 x int8, and
+ *            `SMLAD` adds two of them into the accumulator with the same 32-bit modular arithmetic
+ *            the scalar `acc += x[i] * w[i]` performs, so the result cannot depend on the grouping.
+ *            The `k3` tier-parity KAT is what checks that claim on the target.
+ * @note [zh] 逐位相同是构造出来的而不是碰巧：每个乘积都是精确的 int8 × int8，而 `SMLAD` 把两个
+ *            乘积加进累加器时用的是与标量 `acc += x[i] * w[i]` 相同的 32 位模算术，所以结果不可能
+ *            依赖分组方式。这句话由 `k3` 档位对拍 KAT 在目标上验证。
+ * @note [en] `__builtin_memcpy` rather than a pointer cast: the arrays guarantee no alignment, and
+ *            the cast would be undefined behaviour. `-O2` lowers it to a single `ldr`.
+ * @note [zh] 用 `__builtin_memcpy` 而不是指针强转：数组不保证对齐，强转是未定义行为。`-O2` 下它
+ *            降为一条 `ldr`。
+ * @param x [en] Left operand, four int8 values.
+ * @param x [zh] 左操作数，四个 int8。
+ * @param w [en] Right operand, four int8 values.
+ * @param w [zh] 右操作数，四个 int8。
+ * @param acc [en] Running 32-bit accumulator.
+ * @param acc [zh] 运行中的 32 位累加器。
+ * @return [en] The accumulator with four more products added.
+ * @return [zh] 又加了四个乘积的累加器。
+ * @since 0.1.0
+ */
+static inline int32_t infr_arm_m_mac4(const int8_t *x, const int8_t *w, int32_t acc) {
+    int8x4_t vx;
+    int8x4_t vw;
+
+    __builtin_memcpy(&vx, x, sizeof vx);
+    __builtin_memcpy(&vw, w, sizeof vw);
+    /* `SXTB16` takes bits [7:0] **and [23:16]**, not [7:0] and [15:8]: one call gives the lanes
+     * (b0, b2). The second call therefore shifts the word by **8** so that [7:0] = b1 and
+     * [23:16] = b3, giving (b1, b3). Getting this wrong is silent: shifting by 16 instead puts a
+     * zero in the high lane, so the pair sums x2*w2 twice and never adds x1*w1 or x3*w3 -- the
+     * counts stay identical and only a bitwise comparison can see it (the `k3` tier parity did,
+     * exit 21 on the `fc` int8 cell; gaps G-549).
+     *
+     * `SXTB16` 取的是 bit[7:0] **与 bit[23:16]**，不是 [7:0] 与 [15:8]：一次调用给出车道
+     * (b0, b2)。所以第二次要右移 **8** 位，让 [7:0] = b1、[23:16] = b3，得到 (b1, b3)。写错是
+     * 静默的：右移 16 会让高车道变成 0，于是 x2*w2 被加了两遍、x1*w1 与 x3*w3 一次都没加——指令数
+     * 一模一样，只有逐位比较看得见（`k3` 档位对拍就看见了，`fc` int8 格退出 21；gaps G-549）。 */
+    acc = __smlad(__sxtb16(vx), __sxtb16(vw), acc);
+    acc = __smlad(__sxtb16((int8x4_t)((uint32_t)vx >> 8U)), __sxtb16((int8x4_t)((uint32_t)vw >> 8U)), acc);
+    return acc;
+}
+/**
+ * @brief [en] Eight int8 products into one accumulator: two `MAC4` groups behind one loop test.
+ * @brief [zh] 八个 int8 乘积加进一个累加器：两组 `MAC4` 共用一次循环判断。
+ * @note [en] The loop test is four instructions of the fifteen that one `MAC4` group costs, so
+ *            doubling the group halves that share. Measured on `mps2-an386`: 4.00 instructions per
+ *            MAC for the four-wide loop, 3.00 for the eight-wide one (gaps G-549).
+ * @note [zh] 一次循环判断是一条 `MAC4` 组十五条指令里的四条，所以把组加倍就把它摊薄一半。在
+ *            `mps2-an386` 上实测：四宽循环 4.00 条/MAC，八宽 3.00 条/MAC（gaps G-549）。
+ * @param x [en] Left operand, eight int8 values.
+ * @param x [zh] 左操作数，八个 int8。
+ * @param w [en] Right operand, eight int8 values.
+ * @param w [zh] 右操作数，八个 int8。
+ * @param acc [en] Running 32-bit accumulator.
+ * @param acc [zh] 运行中的 32 位累加器。
+ * @return [en] The accumulator with eight more products added.
+ * @return [zh] 又加了八个乘积的累加器。
+ * @since 0.1.0
+ */
+static inline int32_t infr_arm_m_mac8(const int8_t *x, const int8_t *w, int32_t acc) {
+    acc = infr_arm_m_mac4(x, w, acc);
+    return infr_arm_m_mac4(x + 4, w + 4, acc);
+}
+
+#endif /* __ARM_FEATURE_DSP */
+
 /**
  * @brief [en] int8 dot product using the DSP extension's paired multiply-accumulate.
  * @brief [zh] 用 DSP 扩展的成对乘加指令完成 int8 点积。
