@@ -70,22 +70,44 @@
  * 1），而带符号溢出是未定义行为、不是有文档的回绕，因此这里不处理。
  * @since 0.1.0
  */
+static int32_t infr_scalar_dot_row(const int8_t *x, const int8_t *w, uint32_t n) {
+    int32_t acc = 0;
+    uint32_t i;
+
+    for (i = 0; i < n; ++i) {
+        acc += (int32_t)x[i] * (int32_t)w[i];
+    }
+    return acc;
+}
+
 infr_status infr_scalar_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                const infr_quant *quant) {
     const int8_t *x;
     const int8_t *w;
-    int32_t acc = 0;
-    uint32_t i;
+    int32_t *out;
+    uint32_t rows;
+    uint32_t r;
 
-    (void)quant;
+    /* `quant->channel_count` is how many output channels this call answers, and each one is a dot
+     * product against its own contiguous row of weights. It is the same number the record carries
+     * everywhere else -- a convolution's output channel count -- and reading it here is what turns
+     * "one call per output channel" into one call per pixel without adding a second length to the
+     * kernel signature (INV-3). NULL or 0 keeps the single-row reading every existing caller has.
+     *
+     * `quant->channel_count` 是本次调用要答几个输出通道，每一个都是与**自己那一段连续权重**
+     * 做点积。它就是这条记录在别处一直携带的那个数——卷积的输出通道数——在这里读它，正是把
+     * "每输出通道一次调用"变成每像素一次调用的办法，而且不必给内核签名加第二个长度（INV-3）。
+     * 为 NULL 或 0 时保持所有既有调用方熟悉的单行读法。 */
     if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
     x = (const int8_t *)inputs[0];
     w = (const int8_t *)inputs[1];
-    for (i = 0; i < element_count; ++i) {
-        acc += (int32_t)x[i] * (int32_t)w[i];
+    out = (int32_t *)outputs[0];
+    rows = (quant != NULL && quant->channel_count != 0U) ? quant->channel_count : 1U;
+    for (r = 0; r < rows; ++r) {
+        out[r] = infr_scalar_dot_row(x, w, element_count);
+        w += element_count;
     }
-    *(int32_t *)outputs[0] = acc;
     return INFR_OK;
 }

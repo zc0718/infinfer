@@ -28,19 +28,9 @@
  *            累加进 int32 车道，正是参考自己的累加器宽度。
  * @since 0.1.0
  */
-infr_status infr_rvv_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
-                            const infr_quant *quant) {
-    const int8_t *x;
-    const int8_t *w;
+static int32_t infr_rvv_dot_row(const int8_t *x, const int8_t *w, uint32_t element_count) {
     int32_t total = 0;
     uint32_t i = 0U;
-
-    (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
-        return INFR_ERR_INVALID_ARGUMENT;
-    }
-    x = (const int8_t *)inputs[0];
-    w = (const int8_t *)inputs[1];
 
     if (element_count != 0U) {
         /* Tail undisturbed: `vsetvl` may return a shorter `vl` than `vlmax`, and the accumulator
@@ -64,7 +54,33 @@ infr_status infr_rvv_dot_i8(const void *const *inputs, void *const *outputs, uin
             total = (int32_t)__riscv_vmv_x_s_i32m1_i32(folded);
         }
     }
-    *(int32_t *)outputs[0] = total;
+    return total;
+}
+
+infr_status infr_rvv_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                            const infr_quant *quant) {
+    const int8_t *x;
+    const int8_t *w;
+    int32_t *out;
+    uint32_t rows;
+    uint32_t r;
+
+    /* `quant->channel_count` rows in one call, the reading the scalar body defines: the row loop sits
+     * outside the vector path, so `vsetvl` and the fold are untouched.
+     *
+     * `quant->channel_count` 指定一次调用算几行，读法由 scalar 体定义：行循环在向量路径
+     * **外面**，所以 `vsetvl` 和归约都没动。 */
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    x = (const int8_t *)inputs[0];
+    w = (const int8_t *)inputs[1];
+    out = (int32_t *)outputs[0];
+    rows = (quant != NULL && quant->channel_count != 0U) ? quant->channel_count : 1U;
+    for (r = 0; r < rows; ++r) {
+        out[r] = infr_rvv_dot_row(x, w, element_count);
+        w += element_count;
+    }
     return INFR_OK;
 }
 

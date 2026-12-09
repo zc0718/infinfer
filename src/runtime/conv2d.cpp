@@ -870,12 +870,26 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                     }
                 }
 
-                for (uint32_t k = 0U; k < plan.out_per_group; ++k) {
-                    const uint32_t oc = (group * plan.out_per_group) + k;
-                    const int8_t* row = weights + (static_cast<size_t>(oc) * plan.window_len);
-                    const void* dot_inputs[2] = {window, row};
-                    void* dot_output[1] = {&accum[oc]};
-                    status = dot->fn(dot_inputs, dot_output, plan.window_len, nullptr);
+                /* One call for the whole group: the row count travels as `channel_count`, which is
+                 * how many output channels the call answers, and every tier's `dot` body loops rows
+                 * outside its vector path. This is the call the earlier measurement priced at 41%
+                 * of the operator on the SoC (gaps G-558): the weights of a group are contiguous
+                 * (`out_per_group` rows of `window_len`), and the accumulators are too, so nothing
+                 * but the call boundary was ever between the two loops.
+                 *
+                 * 整组一次调用：行数走 `channel_count`（本次调用要答几个输出通道），每个档位的
+                 * `dot` 体都在自己的向量路径**外面**套一层行循环。这就是早先测到在 SoC 上占算子
+                 * **41%** 的那个调用（gaps G-558）：一组的权重是连续的（`out_per_group` 行、
+                 * 每行 `window_len`），累加器也是连续的，所以两个循环之间从来只隔着一个调用边界。 */
+                {
+                    const uint32_t first = group * plan.out_per_group;
+                    const int8_t* group_weights = weights + (static_cast<size_t>(first) * plan.window_len);
+                    infr_quant dot_quant{};
+                    dot_quant.kind = INFR_QUANT_PER_TENSOR;
+                    dot_quant.channel_count = plan.out_per_group;
+                    const void* dot_inputs[2] = {window, group_weights};
+                    void* dot_output[1] = {accum + first};
+                    status = dot->fn(dot_inputs, dot_output, plan.window_len, &dot_quant);
                     if (status != INFR_OK) {
                         break;
                     }

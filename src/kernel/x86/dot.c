@@ -43,21 +43,11 @@
  *            掩码尾部恰恰是向量体最容易与参考不一致的地方。
  * @since 0.1.0
  */
-infr_status infr_x86_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
-                            const infr_quant *quant) {
-    const int8_t *x;
-    const int8_t *w;
+static int32_t infr_x86_dot_row(const int8_t *x, const int8_t *w, uint32_t element_count) {
     int32_t total;
     __m128i acc;
     const __m128i zero = _mm_setzero_si128();
     uint32_t i = 0U;
-
-    (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
-        return INFR_ERR_INVALID_ARGUMENT;
-    }
-    x = (const int8_t *)inputs[0];
-    w = (const int8_t *)inputs[1];
 
     acc = _mm_setzero_si128();
     for (; i + 16U <= element_count; i += 16U) {
@@ -77,7 +67,33 @@ infr_status infr_x86_dot_i8(const void *const *inputs, void *const *outputs, uin
     for (; i < element_count; ++i) {
         total += (int32_t)x[i] * (int32_t)w[i];
     }
-    *(int32_t *)outputs[0] = total;
+    return total;
+}
+
+infr_status infr_x86_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                            const infr_quant *quant) {
+    const int8_t *x;
+    const int8_t *w;
+    int32_t *out;
+    uint32_t rows;
+    uint32_t r;
+
+    /* `quant->channel_count` rows in one call, the reading the scalar body defines: the row loop sits
+     * outside the SSE2 path, so the unpack, the paired multiply-add and the tail are untouched.
+     *
+     * `quant->channel_count` 指定一次调用算几行，读法由 scalar 体定义：行循环在 SSE2 路径
+     * **外面**，所以解包、成对乘加与尾部都没动。 */
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    x = (const int8_t *)inputs[0];
+    w = (const int8_t *)inputs[1];
+    out = (int32_t *)outputs[0];
+    rows = (quant != NULL && quant->channel_count != 0U) ? quant->channel_count : 1U;
+    for (r = 0; r < rows; ++r) {
+        out[r] = infr_x86_dot_row(x, w, element_count);
+        w += element_count;
+    }
     return INFR_OK;
 }
 

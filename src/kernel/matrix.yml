@@ -164,6 +164,21 @@ kernels:
     onnx: []
     dtype_quant: [[int8, tensor]]
     tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: done, rvv: done }
+    # `quant->channel_count` is how many output channels one call answers: the weights are that
+    # many contiguous rows of `element_count` and the accumulators are that many int32. NULL or 0
+    # keeps the single-row reading, which is every call site that predates the count. It exists
+    # because the convolution called this row once per output channel and the call boundary was the
+    # only thing between two loops over contiguous arrays -- one call per pixel instead of one per
+    # channel is worth 4.3% of the whole operator on Cortex-M4 and 4.7% on AArch32 (gaps G-565).
+    # Every tier wraps its vector path in the row loop rather than reimplementing it, so the packed
+    # multiply-accumulate, the lanes and the tail are the ones already proven bitwise equal.
+    #
+    # `quant->channel_count` 表示一次调用要答几个输出通道：权重是 `element_count` 那么长的
+    # `channel_count` 段连续行，累加器是 `channel_count` 个 int32。为 NULL 或 0 时保持单行
+    # 读法，也就是行数出现之前所有调用方的用法。加它的理由：卷积原本每输出通道调一次这一行，
+    # 而两个循环之间只隔着一个调用边界——**每像素一次**调用而不是每通道一次，在 Cortex-M4 上
+    # 值整个算子的 4.3%，在 AArch32 上 4.7%（gaps G-565）。各档都把向量路径套进行循环，而不是
+    # 重写一遍，所以打包乘加、车道与尾部仍是已被证明逐位相等的那份。
     grad: no-grad
     grad_why: >-
       the output is an exact int32 accumulator, so a derivative would have to be defined by

@@ -95,6 +95,58 @@ TEST(KernelParityDot, ScalarI8MatchesInt32Reference) {
     expect_dot(big_x, big_w);
 }
 
+TEST(KernelParityDot, ScalarHonoursRowCount) {
+    // `quant->channel_count` is the second dimension the kernel signature does not carry, and this
+    // is the test that keeps the scalar body honest about it: N output channels in one call, each
+    // against its own contiguous row of weights. The oracle is one call per row, which is what
+    // every caller did before the count existed, plus an int64 sum per row so "all rows answer the
+    // same thing" cannot pass either.
+    //
+    // `quant->channel_count` 是内核签名不携带的第二个维度，这条测试就是让 scalar 体对它保持诚实：
+    // 一次调用算 N 个输出通道，每个对着自己那一段连续权重。判据是"每行一次调用"（行数出现前
+    // 每个调用方的做法），再加逐行 int64 求和，所以"所有行答同一个值"也不可能通过。
+    const infr_kernel_desc* kernel = scalar_dot();
+    ASSERT_NE(nullptr, kernel);
+
+    for (std::uint32_t rows : {1U, 2U, 5U}) {
+        for (std::uint32_t n : {0U, 1U, 9U, 27U}) {
+            const std::uint32_t storage = n == 0U ? 1U : n;
+            std::vector<std::int8_t> x(storage, 0);
+            std::vector<std::int8_t> w(static_cast<std::size_t>(rows) * storage, 0);
+            for (std::uint32_t i = 0; i < n; ++i) {
+                x[i] = static_cast<std::int8_t>((i * 37U) % 255U - 127);
+            }
+            for (std::uint32_t r = 0; r < rows; ++r) {
+                for (std::uint32_t i = 0; i < n; ++i) {
+                    w[(static_cast<std::size_t>(r) * n) + i] =
+                        static_cast<std::int8_t>(((i * 53U) + (r * 101U)) % 255U - 127);
+                }
+            }
+            infr_quant quant{};
+            quant.kind = INFR_QUANT_PER_TENSOR;
+            quant.scale = 1.0F;
+            quant.requant_multiplier = 1.0F;
+            quant.channel_count = rows;
+
+            std::vector<std::int32_t> got(rows, -12345);
+            const void* inputs[2] = {x.data(), w.data()};
+            void* outputs[1] = {got.data()};
+            ASSERT_EQ(INFR_OK, kernel->fn(inputs, outputs, n, &quant));
+
+            for (std::uint32_t r = 0; r < rows; ++r) {
+                std::int32_t one = 0;
+                std::int64_t exact = 0;
+                for (std::uint32_t i = 0; i < n; ++i) {
+                    const std::int8_t wi = w[(static_cast<std::size_t>(r) * n) + i];
+                    exact += static_cast<std::int64_t>(x[i]) * static_cast<std::int64_t>(wi);
+                    one = static_cast<std::int32_t>(exact);
+                }
+                EXPECT_EQ(one, got[r]) << "rows " << rows << " element_count " << n << " row " << r;
+            }
+        }
+    }
+}
+
 TEST(KernelParityDot, ScalarRejectsNullArguments) {
     const infr_kernel_desc* kernel = scalar_dot();
     ASSERT_NE(nullptr, kernel);
@@ -168,6 +220,55 @@ void expect_dot_tier(infr_status (*register_tier)(void), infr_tier tier, const c
         ASSERT_GE(exact, INT32_MIN);
         ASSERT_LE(exact, INT32_MAX);
         EXPECT_EQ(static_cast<std::int32_t>(exact), got) << name << " element_count " << n;
+    }
+
+    /* The row count is a second dimension the signature does not carry: `quant->channel_count`
+     * says how many output channels one call answers, and the weights are that many contiguous
+     * rows. Both tiers must agree row by row -- a body that ignored the count would leave the
+     * later accumulators untouched, and one that ignored the row stride would reread row 0.
+     *
+     * 行数是签名不携带的第二个维度：`quant->channel_count` 说一次调用答几个输出通道，权重就是
+     * 这么多行连续存放。两个档位必须**逐行**一致——忽略行数的体会让后面的累加器原封不动，
+     * 忽略行步长的体会把第 0 行重读一遍。 */
+    for (std::uint32_t rows : {2U, 5U}) {
+        for (std::uint32_t n : {1U, 9U, 27U}) {
+            std::vector<std::int8_t> x(n, 0);
+            std::vector<std::int8_t> w(static_cast<std::size_t>(rows) * n, 0);
+            for (std::uint32_t i = 0; i < n; ++i) {
+                x[i] = static_cast<std::int8_t>((i * 37U) % 255U - 127);
+            }
+            for (std::uint32_t r = 0; r < rows; ++r) {
+                for (std::uint32_t i = 0; i < n; ++i) {
+                    w[(static_cast<std::size_t>(r) * n) + i] =
+                        static_cast<std::int8_t>(((i * 53U) + (r * 101U)) % 255U - 127);
+                }
+            }
+            infr_quant quant{};
+            quant.kind = INFR_QUANT_PER_TENSOR;
+            quant.scale = 1.0F;
+            quant.requant_multiplier = 1.0F;
+            quant.channel_count = rows;
+
+            std::vector<std::int32_t> want(rows, 0);
+            std::vector<std::int32_t> got(rows, 0);
+            const void* inputs[2] = {x.data(), w.data()};
+            void* want_out[1] = {want.data()};
+            void* got_out[1] = {got.data()};
+            ASSERT_EQ(INFR_OK, scalar->fn(inputs, want_out, n, &quant));
+            ASSERT_EQ(INFR_OK, candidate->fn(inputs, got_out, n, &quant));
+            for (std::uint32_t r = 0; r < rows; ++r) {
+                EXPECT_EQ(want[r], got[r]) << name << " rows " << rows << " element_count " << n << " row " << r;
+            }
+            for (std::uint32_t r = 0; r < rows; ++r) {
+                std::int64_t exact = 0;
+                for (std::uint32_t i = 0; i < n; ++i) {
+                    exact += static_cast<std::int64_t>(x[i]) *
+                             static_cast<std::int64_t>(w[(static_cast<std::size_t>(r) * n) + i]);
+                }
+                EXPECT_EQ(static_cast<std::int32_t>(exact), got[r])
+                    << name << " rows " << rows << " element_count " << n << " row " << r;
+            }
+        }
     }
 }
 
