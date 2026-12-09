@@ -27,8 +27,11 @@
  *            判据是浮点窗口，与 NEON 行完全一致。
  * @since 0.1.0
  */
-infr_status infr_rvv_fc_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
-                            const infr_quant *quant) {
+/* One row; the public entry below wraps it in the `channel_count` row loop every fp32 `fc` tier
+ * now honours. The body is unchanged.
+ * 一行；下面的公开入口把它套进每个 fp32 `fc` 档位都遵守的 `channel_count` 行循环。体未变。 */
+static infr_status infr_rvv_fc_f32_one(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                       const infr_quant *quant) {
     const float *x;
     const float *w;
     float *out;
@@ -69,6 +72,34 @@ infr_status infr_rvv_fc_f32(const void *const *inputs, void *const *outputs, uin
     }
 
     out[0] = sum;
+    return INFR_OK;
+}
+
+infr_status infr_rvv_fc_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                            const infr_quant *quant) {
+    const float *w;
+    float *out;
+    uint32_t rows;
+    uint32_t r;
+
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* `channel_count` is the row count, the same reading the int8 body uses; `0` and `1` stay one
+     * row so no existing caller changes behaviour.
+     * `channel_count` 是行数，与 int8 体的读法一致；`0` 与 `1` 仍是一行，现存调用者行为不变。 */
+    rows = (quant != NULL && quant->channel_count > 1U) ? quant->channel_count : 1U;
+    out = (float *)outputs[0];
+    w = (const float *)inputs[1];
+    for (r = 0U; r < rows; ++r) {
+        const void *row_inputs[2] = {inputs[0], w};
+        void *row_output[1] = {out + r};
+        const infr_status status = infr_rvv_fc_f32_one(row_inputs, row_output, element_count, NULL);
+        if (status != INFR_OK) {
+            return status;
+        }
+        w += element_count;
+    }
     return INFR_OK;
 }
 

@@ -10,49 +10,34 @@
  * @since 0.1.0
  */
 
-/* What this body may see is fixed: two buffers and an element count, never a
- * shape. So one call produces **one** output element -- the dot product of the
- * input vector with one weight row -- and the graph layer (L2) loops over rows.
- * Kernel call count is an L2 decision; keeping shape out of the signature is what
- * lets the same body serve a 16-wide MLP row and a 512-wide one unchanged.
+/* What this body may see is fixed: two buffers, an element count and a quantization record, never a
+ * shape. The record's `channel_count` is the one exception, and it is a **count of rows**, not a
+ * shape: one call answers as many output channels as the caller names, with the weights being that
+ * many contiguous rows. `0` and `1` mean one row, which is what every caller used before the
+ * batching landed, so the reading widens without changing any existing behaviour.
  *
  * Bias and activation are not folded in: they are separate cells the graph layer
  * sequences (relu already exists; add arrives with the first model that needs
  * it). A fused variant would have to duplicate both definitions.
  *
- * 本体只能看到两个缓冲与一个元素个数、绝无 shape：因此一次调用**只
- * 产出一个**输出元素（输入向量与一行权重的点积），逐行循环属于图层（L2）的职责。
- * 把 shape 挡在签名外，才能让同一个本体既服务 16 宽的行、也服务 512 宽的行。
+ * 本体只能看到两个缓冲、一个元素个数与一份量化记录、绝无 shape。记录里的 `channel_count` 是唯一的
+ * 例外，而它是**行数**、不是 shape：一次调用答多少输出通道由调用者指定，权重就是同样多的连续行。
+ * `0` 与 `1` 都表示一行，也就是批处理落地之前所有调用者的用法，所以这个读法是**放宽**而不是改义。
  *
  * 偏置与激活不融合：它们是图层负责排序的独立格子（relu 已有；add 随第一个需要
  * 它的模型一起落地）。融合版本等于把两个定义各复制一份。 */
 
-/**
- * @brief [en] Dot product of `inputs[0]` and `inputs[1]`; writes exactly one float to `outputs[0]`.
- * @brief [zh] 计算 `inputs[0]` 与 `inputs[1]` 的点积，向 `outputs[0]` 写恰好一个 float。
- * @since 0.1.0
+/* One dot product, and the order it is accumulated in. Split out of the entry point so that the
+ * entry can answer several rows from one call (`channel_count > 1`) without a second copy of this
+ * body -- the statements below are the ones the reference is defined by, unchanged.
+ *
+ * 一次点积及其累加次序。从入口里拆出来，好让入口用一次调用答多行（`channel_count > 1`），而不必
+ * 把这套语句复制一份——下面这些语句就是参考定义本身，一字未改。
  */
-infr_status infr_scalar_fc_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
-                               const infr_quant *quant) {
-    const float *x;
-    const float *w;
-    float *out;
+static float infr_scalar_dot_f32(const float *x, const float *w, uint32_t element_count) {
     float acc = 0.0F;
-    uint32_t i;
+    uint32_t i = 0U;
 
-    (void)quant; /* Unquantized instance: parameters carry no meaning here. */
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
-        return INFR_ERR_INVALID_ARGUMENT;
-    }
-    out = (float *)outputs[0];
-    if (element_count == 0) {
-        /* An empty inner dimension is a legal zero-length reduction, not an
-         * error: the graph layer may hand us a zero-width row while probing. */
-        out[0] = 0.0F;
-        return INFR_OK;
-    }
-    x = (const float *)inputs[0];
-    w = (const float *)inputs[1];
     /* Fixed accumulation order (i ascending): the reference is defined by this
      * order, and every other tier has to reproduce it.
      *
@@ -68,7 +53,6 @@ infr_status infr_scalar_fc_f32(const void *const *inputs, void *const *outputs, 
      * 逐条循环会产生的那一个，结果逐位相同。展开买到的是循环判断——在开了 FPU 的 Cortex-M 上，一个
      * MAC 六条指令里有两条是它（实测逐条 6.00 条/MAC，八宽 **4.25**）。它买不到 `VMLA`：本文件顶部
      * 把 `FP_CONTRACT` 钉成 off，把乘法融进累加会改掉参考定义的那个舍入（gaps G-231）。 */
-    i = 0U;
     for (; i + 8U <= element_count; i += 8U) {
         acc += x[i] * w[i];
         acc += x[i + 1U] * w[i + 1U];
@@ -82,7 +66,49 @@ infr_status infr_scalar_fc_f32(const void *const *inputs, void *const *outputs, 
     for (; i < element_count; ++i) {
         acc += x[i] * w[i];
     }
-    out[0] = acc;
+    return acc;
+}
+
+/**
+ * @brief [en] Dot product of `inputs[0]` and `inputs[1]`; writes exactly one float to `outputs[0]`.
+ * @brief [zh] 计算 `inputs[0]` 与 `inputs[1]` 的点积，向 `outputs[0]` 写恰好一个 float。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_fc_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                               const infr_quant *quant) {
+    const float *x;
+    const float *w;
+    float *out;
+    uint32_t rows;
+    uint32_t r;
+
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* Row count travels as `channel_count`, exactly as the int8 body reads it: one call answers as
+     * many output channels as the caller asks for, and the weights are that many contiguous rows.
+     * `0` and `1` mean the same thing they always did -- one row -- so every existing caller keeps
+     * its behaviour, and only a caller that asks for more than one gets a loop.
+     *
+     * 行数走 `channel_count`，与 int8 体的读法一致：一次调用答多少输出通道由调用者指定，权重就是
+     * 同样多的连续行。`0` 与 `1` 的含义与以前完全一样——一行——所以所有现存调用者的行为不变，只有
+     * 明确要多于一行时才会循环。*/
+    rows = (quant != NULL && quant->channel_count > 1U) ? quant->channel_count : 1U;
+    out = (float *)outputs[0];
+    x = (const float *)inputs[0];
+    w = (const float *)inputs[1];
+    if (element_count == 0U) {
+        /* An empty inner dimension is a legal zero-length reduction, not an
+         * error: the graph layer may hand us a zero-width row while probing. */
+        for (r = 0U; r < rows; ++r) {
+            out[r] = 0.0F;
+        }
+        return INFR_OK;
+    }
+    for (r = 0U; r < rows; ++r) {
+        out[r] = infr_scalar_dot_f32(x, w, element_count);
+        w += element_count;
+    }
     return INFR_OK;
 }
 

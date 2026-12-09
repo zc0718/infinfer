@@ -203,20 +203,25 @@ TEST_F(CallCount, ADepthwisePixelCostsOneCallNotOnePerChannel) {
     }
 }
 
-TEST_F(CallCount, ADensePixelStillCostsOneCallPerChannel) {
+TEST_F(CallCount, ADensePixelCostsOneCallPerGroupNotPerChannel) {
     Fixture f;
     build(&f, 16U, 16U, 8U, /*groups=*/1U);
     ASSERT_EQ(INFR_OK, infr_conv2d_f32(&f.input, &f.filter, nullptr, &f.params, &f.output, &f.ws));
 
     const std::uint32_t pixels = 14U * 14U;
-    /* Dense is not batched yet, so this is exactly one call per output element -- recorded
-     * rather than required. When a batched dense cell lands this number must fall, and the
-     * case failing is how anyone would notice it landed.
+    /* This case was written as a canary: it recorded the unbatched count and said in so many
+     * words that "when a batched dense cell lands this number must fall, and the case failing is
+     * how anyone would notice it landed". It landed (G-599): `fc/fp32` now reads `channel_count`
+     * like the int8 body always did, so one call answers a whole group of output channels and the
+     * count is one per pixel instead of one per output element. The fixture asks for all eight
+     * output channels in a single group, hence `pixels * 1`.
      *
-     * 稠密还没批处理，所以正好是每个输出元素一次——这是**记录**而不是要求的。等批处理版
-     * 稠密落地，这个数必须下降，而这个用例变红就是别人知道它落地的途径。 */
+     * 这条用例本来是哨兵：它记下未批处理的调用数，并明写"等批处理版稠密落地，这个数必须下降，
+     * 而这个用例变红就是别人知道它落地的途径"。它落地了（G-599）：`fc/fp32` 现在和 int8 体一样
+     * 读 `channel_count`，一次调用答一整组输出通道，于是调用数按像素算而不是按输出元素算。夹具把
+     * 八个输出通道放在同一组里，所以是 `pixels * 1`。 */
     if (infr_backend_conv2d_f32_present() == 0) {
-        EXPECT_EQ(pixels * 8U, g_fc_calls) << "dense is one dot per output element today";
+        EXPECT_EQ(pixels * 1U, g_fc_calls) << "dense answers one group per call";
     } else {
         EXPECT_EQ(0U, g_fc_calls) << "a vendor convolution calls no kernel at all";
     }
