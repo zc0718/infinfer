@@ -63,19 +63,28 @@ infr_status infr_arm_neon_max_f32(const void *const *inputs, void *const *output
      * elements from index 1 on. Each lane therefore keeps the earliest winner of its own
      * subsequence, and the lane fold below keeps the earliest lane on a tie. */
     acc = vdupq_n_f32(best);
-    for (; i + 4U <= element_count; i += 4U) {
-        v = vld1q_f32(&in[i]);
-        acc = vbslq_f32(vcgtq_f32(v, acc), v, acc);
-    }
-    vst1q_f32(lanes, acc);
-    for (k = 0U; k < 4U; ++k) {
-        if (lanes[k] > best) {
-            best = lanes[k];
+    /* Pointer walk from the second element: the fold starts at index 1, so the walked pointer
+     * starts there too. Re-indexing the original variable in the tail would apply the offset a
+     * second time. 指针从第二个元素走起：折起于下标 1，走过的指针也从那里开始；尾巴里重新下标
+     * 原变量会把偏移算两遍。 */
+    {
+        const float *ip = in + 1;
+        for (; i + 4U <= element_count; i += 4U, ip += 4) {
+            v = vld1q_f32(ip);
+            acc = vbslq_f32(vcgtq_f32(v, acc), v, acc);
         }
-    }
-    for (; i < element_count; ++i) {
-        if (in[i] > best) {
-            best = in[i];
+        vst1q_f32(lanes, acc);
+        for (k = 0U; k < 4U; ++k) {
+            if (lanes[k] > best) {
+                best = lanes[k];
+            }
+        }
+        /* The tail continues from the walked pointer, not from a re-index of `in`.
+         * 尾巴从走出来的指针继续，而不是重新下标 `in`。 */
+        for (; i < element_count; ++i, ++ip) {
+            if (*ip > best) {
+                best = *ip;
+            }
         }
     }
     ((float *)outputs[0])[0] = best;

@@ -41,11 +41,15 @@ infr_status infr_arm_neon_relu_i8(const void *const *inputs, void *const *output
     in = (const int8_t *)inputs[0];
     out = (int8_t *)outputs[0];
 
-    for (; i + 16U <= element_count; i += 16U) {
-        vst1q_s8(&out[i], vmaxq_s8(vld1q_s8(&in[i]), zero));
-    }
-    for (; i < element_count; ++i) {
-        out[i] = in[i] > 0 ? in[i] : 0;
+    {
+        const int8_t *ip = in;
+        int8_t *op = out;
+        for (; i + 16U <= element_count; i += 16U, ip += 16, op += 16) {
+            vst1q_s8(op, vmaxq_s8(vld1q_s8(ip), zero));
+        }
+        for (; i < element_count; ++i, ++ip, ++op) {
+            *op = *ip > 0 ? *ip : 0;
+        }
     }
     return INFR_OK;
 }

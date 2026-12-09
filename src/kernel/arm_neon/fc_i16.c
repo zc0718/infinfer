@@ -62,9 +62,9 @@ infr_status infr_arm_neon_fc_i16(const void *const *inputs, void *const *outputs
 
     acc_lo = vdupq_n_s64(0);
     acc_hi = vdupq_n_s64(0);
-    for (; i + 8U <= element_count; i += 8U) {
-        const int16x8_t vx = vld1q_s16(&x[i]);
-        const int16x8_t vw = vld1q_s16(&w[i]);
+    for (; i + 8U <= element_count; i += 8U, x += 8, w += 8) {
+        const int16x8_t vx = vld1q_s16(x);
+        const int16x8_t vw = vld1q_s16(w);
         /* `vmull_*` is the widening multiply: int16 x int16 -> int32, exact. */
         const int32x4_t p_lo = vmull_s16(vget_low_s16(vx), vget_low_s16(vw));
         const int32x4_t p_hi = vmull_s16(vget_high_s16(vx), vget_high_s16(vw));
@@ -78,8 +78,10 @@ infr_status infr_arm_neon_fc_i16(const void *const *inputs, void *const *outputs
     vst1q_s64(lanes, acc_hi);
     total += lanes[0] + lanes[1];
 
-    for (; i < element_count; ++i) {
-        total += (int64_t)x[i] * (int64_t)w[i];
+    /* The tail continues from the advanced pointers, as in the int8 body.
+     * 尾巴从推进后的指针继续，与 int8 体一致。 */
+    for (; i < element_count; ++i, ++x, ++w) {
+        total += (int64_t)*x * (int64_t)*w;
     }
 
     /* The reference's own requantizer, so rounding and saturation have one implementation rather

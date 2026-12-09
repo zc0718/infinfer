@@ -39,11 +39,22 @@ infr_status infr_arm_neon_mul_f32(const void *const *inputs, void *const *output
     b = (const float *)inputs[1];
     y = (float *)outputs[0];
 
-    for (; i + 4U <= element_count; i += 4U) {
-        vst1q_f32(&y[i], vmulq_f32(vld1q_f32(&a[i]), vld1q_f32(&b[i])));
-    }
-    for (; i < element_count; ++i) {
-        y[i] = a[i] * b[i];
+    /* Pointer walk: `&a[i]` makes the compiler recompute the address from `i` every iteration
+     * (sub, mov, lsl on aarch64 = 2 extra instructions per four elements). Same operands in the
+     * same order, so the answer is unchanged.
+     * 指针前进：`&a[i]` 会让编译器每轮重算地址（aarch64 上 sub/mov/lsl，每四个元素多 2 条）。
+     * 同一批操作数、同一顺序，答案不变。
+     */
+    {
+        const float *ap = a;
+        const float *bp = b;
+        float *yp = y;
+        for (; i + 4U <= element_count; i += 4U, ap += 4, bp += 4, yp += 4) {
+            vst1q_f32(yp, vmulq_f32(vld1q_f32(ap), vld1q_f32(bp)));
+        }
+        for (; i < element_count; ++i, ++ap, ++bp, ++yp) {
+            *yp = *ap * *bp;
+        }
     }
     return INFR_OK;
 }

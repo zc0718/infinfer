@@ -54,11 +54,17 @@ infr_status infr_arm_neon_scale_f32(const void *const *inputs, void *const *outp
     scalar = ((const float *)inputs[1])[0];
     factor = vdupq_n_f32(scalar);
 
-    for (; i + 4U <= element_count; i += 4U) {
-        vst1q_f32(&out[i], vmulq_f32(vld1q_f32(&in[i]), factor));
-    }
-    for (; i < element_count; ++i) {
-        out[i] = in[i] * scalar;
+    /* Pointer walk; `scalar` is read once before the loop, so only the address arithmetic
+     * changes. 指针前进；`scalar` 在循环前读一次，所以变的只有地址算术。 */
+    {
+        const float *ip = in;
+        float *op = out;
+        for (; i + 4U <= element_count; i += 4U, ip += 4, op += 4) {
+            vst1q_f32(op, vmulq_f32(vld1q_f32(ip), factor));
+        }
+        for (; i < element_count; ++i, ++ip, ++op) {
+            *op = *ip * scalar;
+        }
     }
     return INFR_OK;
 }

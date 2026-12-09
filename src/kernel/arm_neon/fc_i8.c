@@ -56,17 +56,19 @@ infr_status infr_arm_neon_fc_i8(const void *const *inputs, void *const *outputs,
     w = (const int8_t *)inputs[1];
 
     acc = vdupq_n_s32(0);
-    for (; i + 16U <= element_count; i += 16U) {
-        const int8x16_t vx = vld1q_s8(&x[i]);
-        const int8x16_t vw = vld1q_s8(&w[i]);
+    for (; i + 16U <= element_count; i += 16U, x += 16, w += 16) {
+        const int8x16_t vx = vld1q_s8(x);
+        const int8x16_t vw = vld1q_s8(w);
         /* Two exact 16-bit products, then pairwise-add them into the int32 accumulator. */
         acc = vpadalq_s16(acc, vmull_s8(vget_low_s8(vx), vget_low_s8(vw)));
         acc = vpadalq_s16(acc, vmull_s8(vget_high_s8(vx), vget_high_s8(vw)));
     }
     vst1q_s32(lanes, acc);
     total = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    for (; i < element_count; ++i) {
-        total += (int32_t)x[i] * (int32_t)w[i];
+    /* The tail continues from the advanced pointers; re-indexing `x[i]` would apply the offset
+     * twice. 尾巴从推进后的指针继续；重新下标 `x[i]` 会把偏移算两遍。 */
+    for (; i < element_count; ++i, ++x, ++w) {
+        total += (int32_t)*x * (int32_t)*w;
     }
 
     /* The tail is the reference's own requantizer, so rounding and saturation have one definition. */

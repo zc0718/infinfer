@@ -46,11 +46,22 @@ infr_status infr_arm_neon_add_f32(const void *const *inputs, void *const *output
     b = (const float *)inputs[1];
     y = (float *)outputs[0];
 
-    for (; i + 4U <= element_count; i += 4U) {
-        vst1q_f32(&y[i], vaddq_f32(vld1q_f32(&a[i]), vld1q_f32(&b[i])));
-    }
-    for (; i < element_count; ++i) {
-        y[i] = a[i] + b[i];
+    /* Pointer walk: `&a[i]` makes the compiler recompute the address from `i` every iteration
+     * (sub, mov, lsl on aarch64 = 2 extra instructions per four elements). Same operands in the
+     * same order, so the answer is unchanged.
+     * 指针前进：`&a[i]` 会让编译器每轮重算地址（aarch64 上 sub/mov/lsl，每四个元素多 2 条）。
+     * 同一批操作数、同一顺序，答案不变。
+     */
+    {
+        const float *ap = a;
+        const float *bp = b;
+        float *yp = y;
+        for (; i + 4U <= element_count; i += 4U, ap += 4, bp += 4, yp += 4) {
+            vst1q_f32(yp, vaddq_f32(vld1q_f32(ap), vld1q_f32(bp)));
+        }
+        for (; i < element_count; ++i, ++ap, ++bp, ++yp) {
+            *yp = *ap + *bp;
+        }
     }
     return INFR_OK;
 }
@@ -90,17 +101,26 @@ infr_status infr_arm_neon_add_i8(const void *const *inputs, void *const *outputs
     y = (int8_t *)outputs[0];
     zero_point = vdupq_n_s16((int16_t)quant->zero_point);
 
-    for (; i + 8U <= element_count; i += 8U) {
-        vst1_s8(&y[i], vqmovn_s16(vsubq_s16(vaddl_s8(vld1_s8(&a[i]), vld1_s8(&b[i])), zero_point)));
-    }
-    for (; i < element_count; ++i) {
-        int32_t sum = (int32_t)a[i] + (int32_t)b[i] - quant->zero_point;
-        if (sum > 127) {
-            sum = 127;
-        } else if (sum < -128) {
-            sum = -128;
+    /* Pointer walk, as in the fp32 body: the indexed spelling recomputes three addresses per
+     * iteration. Eight lanes amortise it, so the win is smaller here than in the 4-lane body.
+     * 指针前进，同 fp32 体：带下标写法每轮重算三个地址。八车道摊薄了它，所以收益比四车道小。
+     */
+    {
+        const int8_t *ap = a;
+        const int8_t *bp = b;
+        int8_t *yp = y;
+        for (; i + 8U <= element_count; i += 8U, ap += 8, bp += 8, yp += 8) {
+            vst1_s8(yp, vqmovn_s16(vsubq_s16(vaddl_s8(vld1_s8(ap), vld1_s8(bp)), zero_point)));
         }
-        y[i] = (int8_t)sum;
+        for (; i < element_count; ++i, ++ap, ++bp, ++yp) {
+            int32_t sum = (int32_t)*ap + (int32_t)*bp - quant->zero_point;
+            if (sum > 127) {
+                sum = 127;
+            } else if (sum < -128) {
+                sum = -128;
+            }
+            *yp = (int8_t)sum;
+        }
     }
     return INFR_OK;
 }

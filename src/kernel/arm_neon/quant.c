@@ -64,17 +64,21 @@ infr_status infr_arm_neon_dequantize_i8(const void *const *inputs, void *const *
     zero_point = quant->zero_point;
     vzero = vdupq_n_s32(zero_point);
 
-    for (; i + 8U <= element_count; i += 8U) {
-        /* i8 -> i16 -> i32 in two steps: NEON has no direct 8-to-32 widening move, and the
-         * intermediate int16 form is what `vmovl_s16` takes. */
-        const int16x8_t wide = vmovl_s8(vld1_s8(&in[i]));
-        const int32x4_t lo = vsubq_s32(vmovl_s16(vget_low_s16(wide)), vzero);
-        const int32x4_t hi = vsubq_s32(vmovl_s16(vget_high_s16(wide)), vzero);
-        vst1q_f32(&out[i], vmulq_n_f32(vcvtq_f32_s32(lo), scale));
-        vst1q_f32(&out[i + 4U], vmulq_n_f32(vcvtq_f32_s32(hi), scale));
-    }
-    for (; i < element_count; ++i) {
-        out[i] = (float)((int32_t)in[i] - zero_point) * scale;
+    {
+        const int8_t *ip = in;
+        float *op = out;
+        for (; i + 8U <= element_count; i += 8U, ip += 8, op += 8) {
+            /* i8 -> i16 -> i32 in two steps: NEON has no direct 8-to-32 widening move, and the
+             * intermediate int16 form is what `vmovl_s16` takes. */
+            const int16x8_t wide = vmovl_s8(vld1_s8(ip));
+            const int32x4_t lo = vsubq_s32(vmovl_s16(vget_low_s16(wide)), vzero);
+            const int32x4_t hi = vsubq_s32(vmovl_s16(vget_high_s16(wide)), vzero);
+            vst1q_f32(op, vmulq_n_f32(vcvtq_f32_s32(lo), scale));
+            vst1q_f32(op + 4, vmulq_n_f32(vcvtq_f32_s32(hi), scale));
+        }
+        for (; i < element_count; ++i, ++ip, ++op) {
+            *op = (float)((int32_t)*ip - zero_point) * scale;
+        }
     }
     return INFR_OK;
 }

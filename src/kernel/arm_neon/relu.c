@@ -44,12 +44,22 @@ infr_status infr_arm_neon_relu_f32(const void *const *inputs, void *const *outpu
     in = (const float *)inputs[0];
     out = (float *)outputs[0];
 
-    for (; i + 4U <= element_count; i += 4U) {
-        v = vld1q_f32(&in[i]);
-        vst1q_f32(&out[i], vbslq_f32(vcgtq_f32(v, zero), v, zero));
-    }
-    for (; i < element_count; ++i) {
-        out[i] = in[i] > 0.0F ? in[i] : 0.0F;
+    /* Pointer walk: `&in[i]`/`&out[i]` make the compiler recompute both addresses every
+     * iteration (2 extra instructions each on aarch64). The comparison and the select are
+     * unchanged, so the answer is unchanged.
+     * 指针前进：`&in[i]`/`&out[i]` 会让编译器每轮重算两个地址（aarch64 上各多 2 条）。
+     * 比较与选择都没变，答案不变。
+     */
+    {
+        const float *ip = in;
+        float *op = out;
+        for (; i + 4U <= element_count; i += 4U, ip += 4, op += 4) {
+            v = vld1q_f32(ip);
+            vst1q_f32(op, vbslq_f32(vcgtq_f32(v, zero), v, zero));
+        }
+        for (; i < element_count; ++i, ++ip, ++op) {
+            *op = *ip > 0.0F ? *ip : 0.0F;
+        }
     }
     return INFR_OK;
 }

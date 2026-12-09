@@ -43,15 +43,23 @@ infr_status infr_arm_neon_sum_f32(const void *const *inputs, void *const *output
     }
     in = (const float *)inputs[0];
 
-    for (; i + 4U <= element_count; i += 4U) {
-        acc = vaddq_f32(acc, vld1q_f32(&in[i]));
-    }
+    /* Pointer walk: the accumulator stays a single lane vector, so the summation order is the
+     * one the reference already has to tolerate. Only the address arithmetic changes.
+     * 指针前进：累加器仍是单个车道向量，求和顺序仍是参考实现本来就要容忍的那个；变的只有地址
+     * 算术。
+     */
     {
-        const float32x2_t pair = vadd_f32(vget_low_f32(acc), vget_high_f32(acc));
-        total = vget_lane_f32(pair, 0) + vget_lane_f32(pair, 1);
-    }
-    for (; i < element_count; ++i) {
-        total += in[i];
+        const float *ip = in;
+        for (; i + 4U <= element_count; i += 4U, ip += 4) {
+            acc = vaddq_f32(acc, vld1q_f32(ip));
+        }
+        {
+            const float32x2_t pair = vadd_f32(vget_low_f32(acc), vget_high_f32(acc));
+            total = vget_lane_f32(pair, 0) + vget_lane_f32(pair, 1);
+        }
+        for (; i < element_count; ++i, ++ip) {
+            total += *ip;
+        }
     }
 
     /* One store, like the reference: an empty input is a zero sum, not a refusal. */
