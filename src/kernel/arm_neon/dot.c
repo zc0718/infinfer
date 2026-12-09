@@ -116,7 +116,7 @@ static void infr_arm_neon_dot_four(const int8_t *x, const int8_t *w, uint32_t el
  * 路径与上板产物是同一份对象，读数才做数。
  * 每行的累加次序与可移植体相同（四车道、十六宽），因此两种写法逐位相同——`sdot` 对 int8 精确。
  */
-__attribute__((target("arch=armv8.2-a+dotprod"))) static void
+__attribute__((target("arch=armv8.2-a+dotprod,tune=cortex-a55"))) static void
 infr_arm_neon_dot_four_dp(const int8_t *x, const int8_t *w, uint32_t element_count, int32_t *out) {
     int32x4_t acc0 = vdupq_n_s32(0);
     int32x4_t acc1 = vdupq_n_s32(0);
