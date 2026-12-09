@@ -111,18 +111,31 @@ def main() -> int:
     files = build()
     if args.selftest:
         problems = 0
+        compared = 0
         for name, payload in sorted(files.items()):
             path = FIXTURE / name
             if not path.exists():
                 print(f"[matmul-onnx] MISSING {path}")
                 problems += 1
                 continue
+            # `model.onnx` is provenance, not contract: its bytes are the `onnx` package's own
+            # serialisation, so two machines with different `onnx` releases write the same graph
+            # differently. Measured: this fixture drifted on `.onnx` alone between two interpreters
+            # while the blob, the input and the expectation were byte-identical. The graph itself is
+            # still covered -- any change to it changes the blob, which *is* compared.
+            #
+            # `model.onnx` 是出处，不是契约：它的字节是 `onnx` 包自己的序列化结果，所以两台装不同
+            # `onnx` 版本的机器会把同一张图写成不同字节。实测：本夹具只在 `.onnx` 上漂，而 blob、
+            # 输入与期望逐字节相同。图本身仍被覆盖——图一变 blob 就变，而 blob 是比较的。
+            if name == "model.onnx":
+                continue
+            compared += 1
             if path.read_bytes() != payload:
                 print(f"[matmul-onnx] DRIFT {path}")
                 problems += 1
         if problems:
             return 1
-        print(f"[matmul-onnx] OK ({len(files)} file(s) match the generator)")
+        print(f"[matmul-onnx] OK ({compared} file(s) match the generator; model.onnx is not compared)")
         return 0
 
     FIXTURE.mkdir(parents=True, exist_ok=True)
