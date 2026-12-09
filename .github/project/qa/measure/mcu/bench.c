@@ -100,7 +100,7 @@ static void require_ok(infr_status status) {
  * 这张镜像调用哪些内核。更早的 `ONLY_DOT` / `ONLY_FC` 标志含义不变，因此这个开关出现之前记录的
  * 每个数字都能原样重建。
  *
- *   0 = dot + fp32 fc   1 = dot   2 = fp32 fc   3 = int8 fc   4 = dot + int8 fc */
+ *   0 = dot + fp32 fc   1 = dot   2 = fp32 fc   3 = int8 fc   4 = dot + int8 fc   5 = registry init */
 #if !defined(BENCH_SET)
 #if defined(ONLY_DOT)
 #define BENCH_SET 1
@@ -314,6 +314,17 @@ void reset_handler(void) {
 #endif
 #if BENCH_SET == 3 || BENCH_SET == 4
     require_ok(K_FC8(in_i, out_q8, N_MACS, K_Q8));
+#endif
+#if BENCH_SET == 5
+    /* The cost every image pays before it computes anything. `infr_kernel_init` registers all six
+     * tiers' rows, and nothing in this project runs without it -- so this row is the subtracted
+     * baseline that makes a KAT chain count readable at all: a chain of a few hundred MACs cannot
+     * be separated from a fixed cost of this size by any amount of arithmetic.
+     *
+     * 每张镜像在计算任何东西之前先付的那笔钱。`infr_kernel_init` 登记六个档位的全部行，本项目
+     * 里没有任何东西能在没调它的情况下跑——所以这一行是让 KAT 链读数变得可解释的那条减法基线：
+     * 几百个 MAC 的链，被这么大一笔固定开销一盖，再从算术上怎么分也分不出来。 */
+    require_ok(infr_kernel_init());
 #endif
 #else
     (void)in_f;
