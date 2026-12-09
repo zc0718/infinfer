@@ -29,6 +29,8 @@
 
 #include <stdint.h>
 
+#include <infinfer/runtime/graph.h>
+
 #include "scalar_internal.h"
 
 /* The whole point of the numbers below is the instruction count, so the work must not be
@@ -44,8 +46,7 @@ __attribute__((section(".vectors"))) void (*const g_vectors[2])(void) = {
      *
      * 初始 SP：`mps2-an386` 的 4 MB RAM 窗口顶端。M-profile 读两个字：先 SP、后复位向量。这之前
      * 没有任何代码——这正是宿主探针永远不可能跑通的原因。 */
-    (void (*)(void))0x20040000,
-    reset_handler};
+    (void (*)(void))0x20040000, reset_handler};
 
 /* Cortex-M4F refuses to execute FP instructions until CP10/CP11 are enabled here; without it a
  * hard-float build faults within a few dozen instructions, which is what the first hard-float
@@ -204,6 +205,159 @@ static infr_status cmsis_fc8(const void *const *inputs, void *const *outputs, ui
 #define K_FC8 infr_scalar_fc_i8
 #endif
 
+#if BENCH_SET == 7 || BENCH_SET == 8
+/* One whole int8 convolution, the same shape on both sides: NHWC 1x8x8x4 in, 8x8x8 out, 3x3, pad 1,
+ * stride 1. Whole operator against whole operator, because that is the unit a caller buys.
+ *
+ * 一整次 int8 卷积，两侧同一个形状：NHWC 1×8×8×4 进、8×8×8 出、3×3、pad 1、stride 1。
+ * 算子对算子，因为那才是调用方真正买到的单位。 */
+#define CONV_HW 8U
+#define CONV_CIN 4U
+#define CONV_COUT 8U
+#define CONV_K 3U
+
+static int8_t g_conv_in[CONV_HW * CONV_HW * CONV_CIN];
+static int8_t g_conv_w[CONV_COUT * CONV_K * CONV_K * CONV_CIN];
+static int32_t g_conv_bias[CONV_COUT];
+static int8_t g_conv_out[CONV_HW * CONV_HW * CONV_COUT];
+static float g_conv_scale[CONV_COUT];
+static int32_t g_conv_mult[CONV_COUT];
+static int32_t g_conv_shift[CONV_COUT];
+static uint8_t g_conv_ws[16384];
+static uint8_t g_conv_scratch[16384];
+
+static void conv_fill(void) {
+    uint32_t i;
+    for (i = 0U; i < sizeof g_conv_in; ++i) {
+        g_conv_in[i] = (int8_t)((i % 11U) - 5);
+    }
+    for (i = 0U; i < sizeof g_conv_w; ++i) {
+        g_conv_w[i] = (int8_t)((i % 7U) - 3);
+    }
+    for (i = 0U; i < CONV_COUT; ++i) {
+        g_conv_bias[i] = (int32_t)i;
+        g_conv_scale[i] = 0.01F + 0.001F * (float)i;
+        g_conv_mult[i] = 1073741824; /* 2^30 */
+        g_conv_shift[i] = -10;
+    }
+}
+#endif
+
+#if BENCH_SET == 7
+static infr_status conv_ours(void) {
+    infr_shape in_shape;
+    infr_shape w_shape;
+    infr_shape out_shape;
+    infr_tensor in_t;
+    infr_tensor w_t;
+    infr_tensor out_t;
+    infr_conv2d_params params;
+    infr_workspace workspace;
+    uint32_t in_dims[4] = {1U, CONV_HW, CONV_HW, CONV_CIN};
+    uint32_t w_dims[4] = {CONV_COUT, CONV_K, CONV_K, CONV_CIN};
+    uint32_t out_dims[4] = {1U, CONV_HW, CONV_HW, CONV_COUT};
+
+    if (infr_shape_init(&in_shape, 4U, in_dims) != INFR_OK || infr_shape_init(&w_shape, 4U, w_dims) != INFR_OK ||
+        infr_shape_init(&out_shape, 4U, out_dims) != INFR_OK) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (infr_tensor_init(&in_t, g_conv_in, INFR_DTYPE_I8, &in_shape) != INFR_OK ||
+        infr_tensor_init(&w_t, g_conv_w, INFR_DTYPE_I8, &w_shape) != INFR_OK ||
+        infr_tensor_init(&out_t, g_conv_out, INFR_DTYPE_I8, &out_shape) != INFR_OK) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    in_t.quant.kind = INFR_QUANT_PER_TENSOR;
+    in_t.quant.scale = 0.02F;
+    in_t.quant.zero_point = 0;
+    w_t.quant.kind = INFR_QUANT_PER_CHANNEL;
+    w_t.quant.scale = 0.01F;
+    w_t.quant.zero_point = 0;
+    w_t.quant.channel_scales = g_conv_scale;
+    w_t.quant.channel_count = CONV_COUT;
+    w_t.quant.axis = 0U;
+    out_t.quant.kind = INFR_QUANT_PER_TENSOR;
+    out_t.quant.scale = 0.03F;
+    out_t.quant.zero_point = 0;
+    params.kernel_h = CONV_K;
+    params.kernel_w = CONV_K;
+    params.stride_h = 1U;
+    params.stride_w = 1U;
+    params.pad_h = 1U;
+    params.pad_w = 1U;
+    params.in_channels = CONV_CIN;
+    params.out_channels = CONV_COUT;
+    params.groups = 1U;
+    params.pad_bottom = 1U;
+    params.pad_right = 1U;
+    if (infr_workspace_init(&workspace, g_conv_ws, sizeof g_conv_ws) != INFR_OK) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    return infr_conv2d_i8(&in_t, &w_t, g_conv_bias, &params, &out_t, &workspace);
+}
+#endif
+
+#if BENCH_SET == 8
+static infr_status conv_cmsis(void) {
+    cmsis_nn_context ctx;
+    cmsis_nn_conv_params conv_params;
+    cmsis_nn_per_channel_quant_params quant_params;
+    cmsis_nn_dims in_dims;
+    cmsis_nn_dims filter_dims;
+    cmsis_nn_dims bias_dims;
+    cmsis_nn_dims out_dims;
+
+    /* `arm_convolve_s8` needs the im2col scratch the library asks for; a NULL buffer makes it
+     * return an argument error, and the image then exits 3 through `require_ok` instead of
+     * computing anything. Measured the hard way: the first version of this row reported 13,787
+     * instructions, which was the failure path, not a convolution.
+     *
+     * `arm_convolve_s8` 需要库自己声明的 im2col 暂存区；传 NULL 会让它返回参数错误，于是镜像经
+     * `require_ok` 以 3 退出、什么都没算。这一点是踩出来的：这一行的第一版报了 13,787 条，那是
+     * 失败路径，不是一次卷积。 */
+    ctx.buf = g_conv_scratch;
+    ctx.size = sizeof g_conv_scratch;
+    conv_params.input_offset = 0;
+    conv_params.output_offset = 0;
+    conv_params.stride.h = 1;
+    conv_params.stride.w = 1;
+    conv_params.padding.h = 1;
+    conv_params.padding.w = 1;
+    conv_params.dilation.h = 1;
+    conv_params.dilation.w = 1;
+    conv_params.activation.min = -128;
+    conv_params.activation.max = 127;
+    quant_params.multiplier = g_conv_mult;
+    quant_params.shift = g_conv_shift;
+    in_dims.n = 1;
+    in_dims.h = (int32_t)CONV_HW;
+    in_dims.w = (int32_t)CONV_HW;
+    in_dims.c = (int32_t)CONV_CIN;
+    filter_dims.n = (int32_t)CONV_COUT;
+    filter_dims.h = (int32_t)CONV_K;
+    filter_dims.w = (int32_t)CONV_K;
+    filter_dims.c = (int32_t)CONV_CIN;
+    bias_dims.n = 1;
+    bias_dims.h = 1;
+    bias_dims.w = 1;
+    bias_dims.c = (int32_t)CONV_COUT;
+    out_dims.n = 1;
+    out_dims.h = (int32_t)CONV_HW;
+    out_dims.w = (int32_t)CONV_HW;
+    out_dims.c = (int32_t)CONV_COUT;
+    {
+        const int32_t need = arm_convolve_s8_get_buffer_size(&in_dims, &filter_dims);
+        if (need > 0 && (size_t)need > sizeof g_conv_scratch) {
+            return INFR_ERR_BUFFER_TOO_SMALL;
+        }
+    }
+    if (arm_convolve_s8(&ctx, &conv_params, &quant_params, &in_dims, g_conv_in, &filter_dims, g_conv_w, &bias_dims,
+                        g_conv_bias, NULL, &out_dims, g_conv_out) != ARM_CMSIS_NN_SUCCESS) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    return INFR_OK;
+}
+#endif
+
 #ifndef N_MACS
 #define N_MACS 576U /* one MobileNet pointwise window: 3x3 taps x 64 channels */
 #endif
@@ -329,6 +483,14 @@ void reset_handler(void) {
      * 盲买不值。 */
     require_ok(K_DOT(in_i, out_i, N_MACS, K_Q8));
     g_out_q8[0] = infr_scalar_requantize_i32(g_out_i[0], K_Q8);
+#endif
+#if BENCH_SET == 7
+    conv_fill();
+    require_ok(conv_ours());
+#endif
+#if BENCH_SET == 8
+    conv_fill();
+    require_ok(conv_cmsis());
 #endif
 #if BENCH_SET == 5
     /* The cost every image pays before it computes anything. `infr_kernel_init` registers all six
