@@ -211,10 +211,27 @@ static infr_status cmsis_fc8(const void *const *inputs, void *const *outputs, ui
  *
  * 一整次 int8 卷积，两侧同一个形状：NHWC 1×8×8×4 进、8×8×8 出、3×3、pad 1、stride 1。
  * 算子对算子，因为那才是调用方真正买到的单位。 */
+/* Overridable from the command line so one image can price the shape terms: `-DCONV_K=1` takes the
+ * window from 36 elements to 4 and leaves the pixel count alone, which separates "per MAC" from
+ * "per pixel" without a switch inside the operator (gaps G-566).
+ *
+ * 可从命令行覆盖，于是同一张镜像能给形状项定价：`-DCONV_K=1` 把窗口从 36 个元素降到 4 个而
+ * 像素数不变，从而把"每 MAC"与"每像素"分开，而且**不在算子里加开关**（gaps G-566）。 */
+#ifndef CONV_HW
 #define CONV_HW 8U
+#endif
+#ifndef CONV_CIN
 #define CONV_CIN 4U
+#endif
+#ifndef CONV_COUT
 #define CONV_COUT 8U
+#endif
+#ifndef CONV_K
 #define CONV_K 3U
+#endif
+#ifndef CONV_PAD
+#define CONV_PAD 1U
+#endif
 
 static int8_t g_conv_in[CONV_HW * CONV_HW * CONV_CIN];
 static int8_t g_conv_w[CONV_COUT * CONV_K * CONV_K * CONV_CIN];
@@ -294,13 +311,13 @@ static infr_status conv_ours(void) {
     params.kernel_w = CONV_K;
     params.stride_h = 1U;
     params.stride_w = 1U;
-    params.pad_h = 1U;
-    params.pad_w = 1U;
+    params.pad_h = CONV_PAD;
+    params.pad_w = CONV_PAD;
     params.in_channels = CONV_CIN;
     params.out_channels = CONV_COUT;
     params.groups = 1U;
-    params.pad_bottom = 1U;
-    params.pad_right = 1U;
+    params.pad_bottom = CONV_PAD;
+    params.pad_right = CONV_PAD;
     if (infr_workspace_init(&workspace, g_conv_ws, sizeof g_conv_ws) != INFR_OK) {
         return INFR_ERR_INVALID_ARGUMENT;
     }

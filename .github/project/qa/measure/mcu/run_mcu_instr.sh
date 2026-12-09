@@ -86,7 +86,21 @@ conv)
     # 整算子行：一次 int8 卷积，我们 对 CMSIS-NN。它们要链 **runtime**（算子在 src/runtime，是 C++），
     # 所以这个档位连 runtime 与 backend 一起编译链接——并丢掉 `xnnpack_policy.c`（它要 `sysconf`，
     # 正是 KAT 里厂商档记录的那条链接错误）。
-    VARIANT_LIST=(base:NO_KERNEL ours:BENCH_SET=7 theirs:"BENCH_SET=8 -DBENCH_CMSIS_NN")
+    # `CONV_DEFS` appends defines to the `ours` variant only, so one image can price a shape term
+    # (`CONV_DEFS=-DCONV_K=1`) without a switch inside the operator. Empty by default: the row
+    # stays the same measurement it was (gaps G-566).
+    #
+    # `CONV_DEFS` 只给 `ours` 变体追加宏，于是同一张镜像能给某个形状项定价
+    # （`CONV_DEFS=-DCONV_K=1`），而**不必在算子里加开关**。默认空：这一行仍是原来那次测量
+    # （gaps G-566）。
+    # The shape belongs to the measurement, not to either implementation, so `CONV_DEFS` goes to
+    # both variants: a ratio between two different shapes would be a ratio between two different
+    # questions (gaps G-566).
+    #
+    # 形状属于**测量**而不属于任何一方，所以 `CONV_DEFS` 同时给两个变体：两个不同形状的比值，
+    # 就是两个不同问题的比值（gaps G-566）。
+    VARIANT_LIST=(base:NO_KERNEL ours:"BENCH_SET=7 ${CONV_DEFS:-}"
+                  theirs:"BENCH_SET=8 -DBENCH_CMSIS_NN ${CONV_DEFS:-}")
     TIER_DEFS=()
     SUM_LABEL=""
     SUM_PARTS=""
