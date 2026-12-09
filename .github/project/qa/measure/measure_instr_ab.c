@@ -108,8 +108,8 @@
  * 输出逐张量，并且带非零 bias——bias 加在再量化**之前**的累加器上，留 NULL 就会跳过算子的一条
  * 真实模型必然会走的分支。
  */
-static int measure_i8(unsigned n, unsigned k, unsigned dw, unsigned c, unsigned out_c,
-                      unsigned in_per_group, unsigned wq) {
+static int measure_i8(unsigned n, unsigned k, unsigned dw, unsigned c, unsigned out_c, unsigned in_per_group,
+                      unsigned wq) {
     const unsigned pad = k == 0U ? 0U : (k - 1U) / 2U;
     const size_t in_count = (size_t)n * n * c;
     const size_t w_count = (size_t)out_c * (k == 0U ? 1U : k) * (k == 0U ? 1U : k) * in_per_group;
@@ -208,8 +208,7 @@ static int measure_i8(unsigned n, unsigned k, unsigned dw, unsigned c, unsigned 
     params.out_channels = out_c;
     params.groups = dw == 1U ? c : 1U;
 
-    const infr_status rc =
-        (k == 0U) ? INFR_OK : infr_conv2d_i8(&ti, &tf, bias, &params, &to, &ws);
+    const infr_status rc = (k == 0U) ? INFR_OK : infr_conv2d_i8(&ti, &tf, bias, &params, &to, &ws);
 
     double sum = 0.0;
     for (size_t i = 0; i < out_count; ++i) {
@@ -223,8 +222,9 @@ static int measure_i8(unsigned n, unsigned k, unsigned dw, unsigned c, unsigned 
      * 两个 tier 上走的都是逐通道路径——这正是这个参数要**量**而不是假设的事实。 */
     const size_t calls = (size_t)n * n * out_c;
     const size_t macs = (size_t)n * n * out_c * (size_t)k * k * (size_t)in_per_group;
-    (void)printf("rc=%d n=%u tier=%d k=%u dw=%u ch=%u dt=1 wq=%u calls=%zu macs=%zu checksum=%.6f\n",
-                 (int)rc, n, (int)infr_kernel_tier(), k, dw, c, wq, calls, macs, sum);
+    (void)printf("rc=%d n=%u tier=%d k=%u dw=%u ch=%u dt=1 wq=%u calls=%zu elems=%zu macs=%zu "
+                 "checksum=%.6f\n",
+                 (int)rc, n, (int)infr_kernel_tier(), k, dw, c, wq, calls, (size_t)n * n * out_c, macs, sum);
     free(in);
     free(w);
     free(out);
@@ -235,9 +235,9 @@ static int measure_i8(unsigned n, unsigned k, unsigned dw, unsigned c, unsigned 
 }
 
 int main(int argc, char **argv) {
-    const unsigned n = argc > 1 ? (unsigned)atoi(argv[1]) : 16U;   /* spatial side, in == out */
-    const int tier = argc > 2 ? atoi(argv[2]) : -1;                /* -1 = leave the policy alone */
-    const unsigned k = argc > 3 ? (unsigned)atoi(argv[3]) : 3U;    /* 0 = no conv call at all */
+    const unsigned n = argc > 1 ? (unsigned)atoi(argv[1]) : 16U; /* spatial side, in == out */
+    const int tier = argc > 2 ? atoi(argv[2]) : -1;              /* -1 = leave the policy alone */
+    const unsigned k = argc > 3 ? (unsigned)atoi(argv[3]) : 3U;  /* 0 = no conv call at all */
     /* `dw == 1` is the depthwise shape: in_c == out_c == channels and groups == channels, so the
      * operator takes its fused `dwconv3x3` branch when k == 3 (gaps G-132): one call per output
      * pixel instead of one per output channel. That is the shape that decides whether MobileNet's
@@ -266,6 +266,20 @@ int main(int argc, char **argv) {
      * C=4 这个形状从来到不了那里。默认值 4 就是 G-514/G-516 的测量条件，所以不带参数的运行仍然复现
      * 它们。 */
     const unsigned dc = argc > 8 ? (unsigned)atoi(argv[8]) : 4U;
+    /* `op` picks the operator: 0 = `conv2d` (the default, and what every earlier number in the
+     * ledger was measured on), 1 = `max_pool2d`, 2 = `mean_hw`. The two non-convolution operators
+     * are here rather than in a second file because the cost model is the same one --
+     * `instr ≈ startup + calls * a + elems * b` -- and a second harness would be a second set of
+     * constants to keep honest. They are measured from the start of M0b because a plan that says
+     * "cut the per-element cost of the non-convolution operators by 25%" has no baseline
+     * otherwise, and a criterion without a baseline is a wish (G-525).
+     *
+     * `op` 选算子：0 = `conv2d`（默认，台账里此前的每个数都是它）、1 = `max_pool2d`、2 = `mean_hw`。
+     * 两个非卷积算子放在这里而不是另立一个文件，因为成本模型是同一个——
+     * `instr ≈ 启动 + 调用次数 × a + 元素数 × b`——而第二个 harness 就是第二套要维持诚实的常量。
+     * 它们从 M0b 起就要测，因为"把非卷积算子的每元素成本降 25%"这条判据此前没有基线，而没有
+     * 基线的判据只是愿望（G-525）。 */
+    const unsigned op = argc > 9 ? (unsigned)atoi(argv[9]) : 0U;
     const unsigned c = dw == 1U ? channels : dc;
     const unsigned out_c = dw == 1U ? channels : dc;
     const unsigned in_per_group = dw == 1U ? 1U : c;
@@ -349,8 +363,7 @@ int main(int argc, char **argv) {
      * call is one more thing that can be compiled away.
      *
      * 只调用一次：重复调用还要再除回去，而套一层循环又多了一个可能被优化掉的东西。 */
-    const infr_status rc =
-        (k == 0U) ? INFR_OK : infr_conv2d_f32(&ti, &tf, NULL, &params, &to, &ws);
+    const infr_status rc = (k == 0U) ? INFR_OK : infr_conv2d_f32(&ti, &tf, NULL, &params, &to, &ws);
 
     double sum = 0.0;
     for (size_t i = 0; i < out_count; ++i) {
@@ -365,8 +378,8 @@ int main(int argc, char **argv) {
     const bool fused = dw == 1U && k == 3U;
     const size_t calls = fused ? (size_t)n * n : (size_t)n * n * out_c;
     const size_t macs = (size_t)n * n * out_c * (size_t)k * k * (size_t)in_per_group;
-    (void)printf("rc=%d n=%u tier=%d k=%u dw=%u ch=%u calls=%zu macs=%zu checksum=%.6f\n",
-                 (int)rc, n, (int)infr_kernel_tier(), k, dw, c, calls, macs, sum);
+    (void)printf("rc=%d n=%u tier=%d k=%u dw=%u ch=%u calls=%zu elems=%zu macs=%zu checksum=%.6f\n", (int)rc, n,
+                 (int)infr_kernel_tier(), k, dw, c, calls, (size_t)n * n * out_c, macs, sum);
     free(in);
     free(w);
     free(out);
