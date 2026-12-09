@@ -251,6 +251,121 @@ infr_arm_neon_dot_eight_dp(const int8_t *x, const int8_t *w, uint32_t element_co
         out[i] = t[i];
     }
 }
+/* Two windows per weight load: eight weight vectors feed sixteen dot products instead of eight.
+ *
+ * This is the lever G-603 priced: a window costs eight weight loads whether or not anything else
+ * wants them, so a second window rides along for eight more `sdot` and nothing else. Each row of
+ * each window still takes its elements in ascending sixteen-wide steps into its own accumulator,
+ * and `sdot` is exact for int8 into int32, so the answer is bitwise identical to the one-window
+ * body.
+ *
+ * 一次权重装载服务两个窗口：八条权重向量喂十六个点积而不是八个。这正是 G-603 定价的那一档：
+ * 一个窗口无论如何都要付八次权重装载，第二个窗口就只多八条 `sdot`。每个窗口的每一行仍按升序十六宽
+ * 步进吃进自己的累加器，而 `sdot` 对 int8 是精确的，所以结果与单窗口体逐位相同。
+ */
+__attribute__((target("arch=armv8.2-a+dotprod,tune=cortex-a55"))) static void
+infr_arm_neon_dot_two_x_eight_dp(const int8_t *xa, const int8_t *xb, const int8_t *w, uint32_t element_count,
+                                 int32_t *oa, int32_t *ob) {
+    int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0), a3 = vdupq_n_s32(0);
+    int32x4_t a4 = vdupq_n_s32(0), a5 = vdupq_n_s32(0), a6 = vdupq_n_s32(0), a7 = vdupq_n_s32(0);
+    int32x4_t b0 = vdupq_n_s32(0), b1 = vdupq_n_s32(0), b2 = vdupq_n_s32(0), b3 = vdupq_n_s32(0);
+    int32x4_t b4 = vdupq_n_s32(0), b5 = vdupq_n_s32(0), b6 = vdupq_n_s32(0), b7 = vdupq_n_s32(0);
+    const int8_t *w1 = w + element_count;
+    const int8_t *w2 = w1 + element_count;
+    const int8_t *w3 = w2 + element_count;
+    const int8_t *w4 = w3 + element_count;
+    const int8_t *w5 = w4 + element_count;
+    const int8_t *w6 = w5 + element_count;
+    const int8_t *w7 = w6 + element_count;
+    int32_t lanes[4];
+    int32_t ta[8], tb[8];
+    uint32_t i = 0U;
+
+    for (; i + 16U <= element_count; i += 16U) {
+        const int8x16_t va = vld1q_s8(xa + i);
+        const int8x16_t vb = vld1q_s8(xb + i);
+        const int8x16_t v0 = vld1q_s8(w + i);
+        const int8x16_t v1 = vld1q_s8(w1 + i);
+        const int8x16_t v2 = vld1q_s8(w2 + i);
+        const int8x16_t v3 = vld1q_s8(w3 + i);
+        const int8x16_t v4 = vld1q_s8(w4 + i);
+        const int8x16_t v5 = vld1q_s8(w5 + i);
+        const int8x16_t v6 = vld1q_s8(w6 + i);
+        const int8x16_t v7 = vld1q_s8(w7 + i);
+        a0 = vdotq_s32(a0, va, v0);
+        b0 = vdotq_s32(b0, vb, v0);
+        a1 = vdotq_s32(a1, va, v1);
+        b1 = vdotq_s32(b1, vb, v1);
+        a2 = vdotq_s32(a2, va, v2);
+        b2 = vdotq_s32(b2, vb, v2);
+        a3 = vdotq_s32(a3, va, v3);
+        b3 = vdotq_s32(b3, vb, v3);
+        a4 = vdotq_s32(a4, va, v4);
+        b4 = vdotq_s32(b4, vb, v4);
+        a5 = vdotq_s32(a5, va, v5);
+        b5 = vdotq_s32(b5, vb, v5);
+        a6 = vdotq_s32(a6, va, v6);
+        b6 = vdotq_s32(b6, vb, v6);
+        a7 = vdotq_s32(a7, va, v7);
+        b7 = vdotq_s32(b7, vb, v7);
+    }
+    vst1q_s32(lanes, a0);
+    ta[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, a1);
+    ta[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, a2);
+    ta[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, a3);
+    ta[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, a4);
+    ta[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, a5);
+    ta[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, a6);
+    ta[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, a7);
+    ta[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, b0);
+    tb[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, b1);
+    tb[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, b2);
+    tb[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, b3);
+    tb[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, b4);
+    tb[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, b5);
+    tb[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, b6);
+    tb[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, b7);
+    tb[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    for (; i < element_count; ++i) {
+        const int32_t xa_k = (int32_t)xa[i];
+        const int32_t xb_k = (int32_t)xb[i];
+        ta[0] += xa_k * (int32_t)w[i];
+        ta[1] += xa_k * (int32_t)w1[i];
+        ta[2] += xa_k * (int32_t)w2[i];
+        ta[3] += xa_k * (int32_t)w3[i];
+        ta[4] += xa_k * (int32_t)w4[i];
+        ta[5] += xa_k * (int32_t)w5[i];
+        ta[6] += xa_k * (int32_t)w6[i];
+        ta[7] += xa_k * (int32_t)w7[i];
+        tb[0] += xb_k * (int32_t)w[i];
+        tb[1] += xb_k * (int32_t)w1[i];
+        tb[2] += xb_k * (int32_t)w2[i];
+        tb[3] += xb_k * (int32_t)w3[i];
+        tb[4] += xb_k * (int32_t)w4[i];
+        tb[5] += xb_k * (int32_t)w5[i];
+        tb[6] += xb_k * (int32_t)w6[i];
+        tb[7] += xb_k * (int32_t)w7[i];
+    }
+    for (i = 0U; i < 8U; ++i) {
+        oa[i] = ta[i];
+        ob[i] = tb[i];
+    }
+}
 #endif /* aarch64 + attribute */
 
 /* Which body the blocked path uses.
@@ -330,28 +445,17 @@ static int32_t infr_arm_neon_dot_row(const int8_t *x, const int8_t *w, uint32_t 
     return total;
 }
 
-infr_status infr_arm_neon_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
-                                 const infr_quant *quant) {
-    const int8_t *x;
-    const int8_t *w;
-    int32_t *out;
-    uint32_t rows;
+/* One window: `rows` output channels against `rows` contiguous weight rows. The public entry below
+ * decides how many windows a call covers and whether a pair of them can share their weight loads.
+ *
+ * 一个窗口：`rows` 个输出通道对着 `rows` 行连续权重。下面的公开入口决定一次调用覆盖几个窗口，
+ * 以及一对窗口能否共用权重装载。
+ */
+static void infr_arm_neon_dot_one_window(const int8_t *x, const int8_t *w, uint32_t element_count, uint32_t rows,
+                                         int32_t *out) {
     uint32_t r;
 
-    /* `quant->channel_count` rows in one call, the reading the scalar body defines: the row loop sits
-     * outside the vector path, so the lanes and the tail are untouched.
-     *
-     * `quant->channel_count` 指定一次调用算几行，读法由 scalar 体定义：行循环在向量路径
-     * **外面**，所以通道与尾部都没动。 */
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
-        return INFR_ERR_INVALID_ARGUMENT;
-    }
-    x = (const int8_t *)inputs[0];
-    w = (const int8_t *)inputs[1];
-    out = (int32_t *)outputs[0];
-    rows = (quant != NULL && quant->channel_count != 0U) ? quant->channel_count : 1U;
-    /* Four rows per pass, then the single-row body for whatever is left. The flag is read once per
-     * call so both loops keep a direct call to their body. */
+    /* Eight rows per pass, then four, then the single-row body for whatever is left. */
 #if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
     if (infr_arm_neon_dotprod_ready != 0) {
         for (r = 0U; r + 8U <= rows; r += 8U) {
@@ -373,6 +477,63 @@ infr_status infr_arm_neon_dot_i8(const void *const *inputs, void *const *outputs
     for (; r < rows; ++r) {
         out[r] = infr_arm_neon_dot_row(x, w, element_count);
         w += element_count;
+    }
+}
+
+infr_status infr_arm_neon_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant) {
+    const int8_t *x;
+    const int8_t *w;
+    int32_t *out;
+    uint32_t rows;
+    uint32_t pixels;
+    uint32_t p;
+    uint32_t r;
+
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    x = (const int8_t *)inputs[0];
+    w = (const int8_t *)inputs[1];
+    out = (int32_t *)outputs[0];
+    rows = (quant != NULL && quant->channel_count != 0U) ? quant->channel_count : 1U;
+    /* `pixel_count` windows in one call, window-major on the output side; one window is the
+     * historical reading. A pair goes through the body that shares its weight loads, everything
+     * else through the one-window path unchanged.
+     *
+     * 一次调用 `pixel_count` 个窗口，输出按窗口优先；一个窗口就是历史读法。成对时走共用权重装载
+     * 的体，其余情况原样走单窗口路径。 */
+    pixels = (quant != NULL && quant->pixel_count > 1U) ? quant->pixel_count : 1U;
+#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+    if (infr_arm_neon_dotprod_ready != 0 && pixels >= 2U && rows >= 8U) {
+        for (p = 0U; p + 2U <= pixels; p += 2U) {
+            const int8_t *const xb = x + element_count;
+            const int8_t *wp = w;
+            int32_t *const ob = out + rows;
+            r = 0U;
+            for (; r + 8U <= rows; r += 8U) {
+                infr_arm_neon_dot_two_x_eight_dp(x, xb, wp, element_count, out + r, ob + r);
+                wp += 8U * element_count;
+            }
+            if (r < rows) {
+                infr_arm_neon_dot_one_window(x, wp, element_count, rows - r, out + r);
+                infr_arm_neon_dot_one_window(xb, wp, element_count, rows - r, ob + r);
+            }
+            x = xb + element_count;
+            out = ob + rows;
+        }
+        for (; p < pixels; ++p) {
+            infr_arm_neon_dot_one_window(x, w, element_count, rows, out);
+            x += element_count;
+            out += rows;
+        }
+        return INFR_OK;
+    }
+#endif
+    for (p = 0U; p < pixels; ++p) {
+        infr_arm_neon_dot_one_window(x, w, element_count, rows, out);
+        x += element_count;
+        out += rows;
     }
     return INFR_OK;
 }

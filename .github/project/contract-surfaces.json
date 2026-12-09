@@ -3,36 +3,120 @@
   "structs": {
     "infr_quant": {
       "fields": [
-        { "field": "kind", "decision": "G-76", "why": "the declared scheme, present since the first public header" },
-        { "field": "scale", "decision": "G-76", "why": "resolved scale, present since the first public header" },
-        { "field": "zero_point", "decision": "G-76", "why": "resolved zero point, present since the first public header" },
-        { "field": "requant_multiplier", "decision": "G-76", "why": "the portable form of the rescaled ratio; float so a body without the exact pair still has an answer" },
-        { "field": "requant_multiplier_q31", "decision": "G-121", "why": "the exact Q0.31 form the reference int8 kernels execute" },
-        { "field": "requant_shift", "decision": "G-121", "why": "the shift that pairs with requant_multiplier_q31" },
-        { "field": "requant_pairs", "decision": "G-562", "why": "per-channel pairs resolved once per call; added so a per-channel convolution needs one call per pixel instead of one per channel (23% of the operator)" },
-        { "field": "channel_scales", "decision": "G-76", "why": "per-channel scales declared by the tensor" },
-        { "field": "channel_zero_points", "decision": "G-76", "why": "per-channel zero points, or NULL to reuse zero_point" },
-        { "field": "channel_count", "decision": "G-76", "why": "declared channel count; also read by dot as the number of rows one call answers (G-565)" },
-        { "field": "axis", "decision": "G-76", "why": "the quantised axis, ignored for per-tensor" }
+        {
+          "field": "kind",
+          "decision": "G-76",
+          "why": "the declared scheme, present since the first public header"
+        },
+        {
+          "field": "scale",
+          "decision": "G-76",
+          "why": "resolved scale, present since the first public header"
+        },
+        {
+          "field": "zero_point",
+          "decision": "G-76",
+          "why": "resolved zero point, present since the first public header"
+        },
+        {
+          "field": "requant_multiplier",
+          "decision": "G-76",
+          "why": "the portable form of the rescaled ratio; float so a body without the exact pair still has an answer"
+        },
+        {
+          "field": "requant_multiplier_q31",
+          "decision": "G-121",
+          "why": "the exact Q0.31 form the reference int8 kernels execute"
+        },
+        {
+          "field": "requant_shift",
+          "decision": "G-121",
+          "why": "the shift that pairs with requant_multiplier_q31"
+        },
+        {
+          "field": "requant_pairs",
+          "decision": "G-562",
+          "why": "per-channel pairs resolved once per call; added so a per-channel convolution needs one call per pixel instead of one per channel (23% of the operator)"
+        },
+        {
+          "field": "channel_scales",
+          "decision": "G-76",
+          "why": "per-channel scales declared by the tensor"
+        },
+        {
+          "field": "channel_zero_points",
+          "decision": "G-76",
+          "why": "per-channel zero points, or NULL to reuse zero_point"
+        },
+        {
+          "field": "channel_count",
+          "decision": "G-76",
+          "why": "declared channel count; also read by dot as the number of rows one call answers (G-565)"
+        },
+        {
+          "field": "axis",
+          "decision": "G-76",
+          "why": "the quantised axis, ignored for per-tensor"
+        },
+        {
+          "field": "pixel_count",
+          "decision": "G-604",
+          "why": "how many activation windows one call covers; 0 and 1 both mean one window, so no existing caller moves. The kernel cell reads it to reuse one weight load across a pair of windows (measured -26.6% per MAC at the kernel), and the signature still carries only lengths, never a shape (INV-3)"
+        }
       ]
     },
     "infr_container_section": {
       "fields": [
-        { "field": "type", "decision": "G-316", "why": "section type from the table, verbatim" },
-        { "field": "flags", "decision": "G-316", "why": "table flags; bit 0 is REQUIRED" },
-        { "field": "data", "decision": "G-316", "why": "payload start inside the caller's buffer; zero copy" },
-        { "field": "size", "decision": "G-316", "why": "payload length in bytes" }
+        {
+          "field": "type",
+          "decision": "G-316",
+          "why": "section type from the table, verbatim"
+        },
+        {
+          "field": "flags",
+          "decision": "G-316",
+          "why": "table flags; bit 0 is REQUIRED"
+        },
+        {
+          "field": "data",
+          "decision": "G-316",
+          "why": "payload start inside the caller's buffer; zero copy"
+        },
+        {
+          "field": "size",
+          "decision": "G-316",
+          "why": "payload length in bytes"
+        }
       ]
     },
     "infr_container_input": {
       "fields": [
-        { "field": "type", "decision": "G-572", "why": "the section type the writer packs" },
-        { "field": "flags", "decision": "G-572", "why": "the flags the writer packs" },
-        { "field": "data", "decision": "G-572", "why": "borrowed payload; never retained" },
-        { "field": "size", "decision": "G-572", "why": "payload length the writer copies" }
+        {
+          "field": "type",
+          "decision": "G-572",
+          "why": "the section type the writer packs"
+        },
+        {
+          "field": "flags",
+          "decision": "G-572",
+          "why": "the flags the writer packs"
+        },
+        {
+          "field": "data",
+          "decision": "G-572",
+          "why": "borrowed payload; never retained"
+        },
+        {
+          "field": "size",
+          "decision": "G-572",
+          "why": "payload length the writer copies"
+        }
       ]
     }
   },
   "kernel_signature": "const void *const *inputs, void *const *outputs, uint32_t element_count, const infr_quant *quant",
-  "kernel_signature_decisions": ["G-76", "G-565"]
+  "kernel_signature_decisions": [
+    "G-76",
+    "G-565"
+  ]
 }

@@ -64,6 +64,8 @@ infr_status infr_rvv_dot_i8(const void *const *inputs, void *const *outputs, uin
     int32_t *out;
     uint32_t rows;
     uint32_t r;
+    uint32_t pixels;
+    uint32_t p;
 
     /* `quant->channel_count` rows in one call, the reading the scalar body defines: the row loop sits
      * outside the vector path, so `vsetvl` and the fold are untouched.
@@ -77,9 +79,15 @@ infr_status infr_rvv_dot_i8(const void *const *inputs, void *const *outputs, uin
     w = (const int8_t *)inputs[1];
     out = (int32_t *)outputs[0];
     rows = (quant != NULL && quant->channel_count != 0U) ? quant->channel_count : 1U;
-    for (r = 0; r < rows; ++r) {
-        out[r] = infr_rvv_dot_row(x, w, element_count);
-        w += element_count;
+    pixels = (quant != NULL && quant->pixel_count > 1U) ? quant->pixel_count : 1U;
+    for (p = 0U; p < pixels; ++p) {
+        const int8_t *wp = w;
+        for (r = 0; r < rows; ++r) {
+            out[r] = infr_rvv_dot_row(x, wp, element_count);
+            wp += element_count;
+        }
+        out += rows;
+        x += element_count;
     }
     return INFR_OK;
 }

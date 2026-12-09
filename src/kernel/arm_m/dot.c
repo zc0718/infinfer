@@ -57,6 +57,8 @@ infr_status infr_arm_m_dot_i8(const void *const *inputs, void *const *outputs, u
     int32_t *out;
     uint32_t rows;
     uint32_t r;
+    uint32_t pixels;
+    uint32_t p;
 
     /* `quant->channel_count` rows in one call, exactly as the scalar body reads it: the row loop is
      * outside the DSP path, so the packed multiply-accumulate and the tail are untouched and the
@@ -71,9 +73,17 @@ infr_status infr_arm_m_dot_i8(const void *const *inputs, void *const *outputs, u
     w = (const int8_t *)inputs[1];
     out = (int32_t *)outputs[0];
     rows = (quant != NULL && quant->channel_count != 0U) ? quant->channel_count : 1U;
-    for (r = 0; r < rows; ++r) {
-        out[r] = infr_arm_m_dot_row(x, w, element_count);
-        w += element_count;
+    /* Window-major, one window unless the caller asks for more; `w` is restored per window.
+     * 按窗口优先，调用者不要更多时只有一个窗口；每个窗口都要把 `w` 复位。 */
+    pixels = (quant != NULL && quant->pixel_count > 1U) ? quant->pixel_count : 1U;
+    for (p = 0U; p < pixels; ++p) {
+        const int8_t *wp = w;
+        for (r = 0; r < rows; ++r) {
+            out[r] = infr_arm_m_dot_row(x, wp, element_count);
+            wp += element_count;
+        }
+        out += rows;
+        x += element_count;
     }
     return INFR_OK;
 }

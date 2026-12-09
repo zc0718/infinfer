@@ -100,6 +100,8 @@ infr_status infr_scalar_dot_i8(const void *const *inputs, void *const *outputs, 
     int32_t *out;
     uint32_t rows;
     uint32_t r;
+    uint32_t pixels;
+    uint32_t p;
 
     /* `quant->channel_count` is how many output channels this call answers, and each one is a dot
      * product against its own contiguous row of weights. It is the same number the record carries
@@ -120,9 +122,21 @@ infr_status infr_scalar_dot_i8(const void *const *inputs, void *const *outputs, 
     w = (const int8_t *)inputs[1];
     out = (int32_t *)outputs[0];
     rows = (quant != NULL && quant->channel_count != 0U) ? quant->channel_count : 1U;
-    for (r = 0; r < rows; ++r) {
-        out[r] = infr_scalar_dot_row(x, w, element_count);
-        w += element_count;
+    /* `pixel_count` windows in one call, window-major on the output side. One window is the
+     * historical reading, and `w` is restored per window because every window is dotted against
+     * the same weight rows.
+     *
+     * 一次调用 `pixel_count` 个窗口，输出按窗口优先。一个窗口就是历史读法；每个窗口都对着
+     * 同一批权重行，所以每个窗口都要把 `w` 复位。 */
+    pixels = (quant != NULL && quant->pixel_count > 1U) ? quant->pixel_count : 1U;
+    for (p = 0U; p < pixels; ++p) {
+        const int8_t *wp = w;
+        for (r = 0; r < rows; ++r) {
+            out[r] = infr_scalar_dot_row(x, wp, element_count);
+            wp += element_count;
+        }
+        out += rows;
+        x += element_count;
     }
     return INFR_OK;
 }

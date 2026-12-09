@@ -262,6 +262,31 @@ typedef struct infr_quant {
    * @brief [zh] 声明的量化轴；逐张量时忽略。
    */
     uint32_t axis;
+    /**
+   * @brief [en] Activation windows one call covers; 0 and 1 both mean one window.
+   * @brief [zh] 一次调用覆盖多少个激活窗口；`0` 与 `1` 都表示一个窗口。
+   * @note [en] Added for the cells that can amortise a weight load over several windows
+   * (`dot` and `fc`): `inputs[0]` holds `pixel_count` consecutive windows of
+   * `element_count` elements each, `inputs[1]` the `channel_count` weight rows, and the
+   * outputs are **window-major** -- window `p` writes its `channel_count` values starting at
+   * `outputs[0] + p * channel_count`. With `0` or `1` that is exactly the historical layout
+   * (`out[r]` is channel `r`), so no existing caller moves. A cell that does not read this
+   * field answers one window and is therefore only correct for `0`/`1`; the census cells that
+   * do read it say so in their own body.
+   *
+   *        This is a *count*, not a shape: it says how many independent problems of the same
+   * length are being asked in one call, exactly the way `channel_count` says how many rows.
+   * @note [zh] 为"一次装载权重能服务多个窗口"的格子（`dot` 与 `fc`）而加：`inputs[0]` 放
+   * `pixel_count` 个连续的、各 `element_count` 长的窗口，`inputs[1]` 是 `channel_count` 行权重，
+   * 输出**按窗口优先**——第 `p` 个窗口的 `channel_count` 个值从 `outputs[0] + p * channel_count`
+   * 开始写。取 `0` 或 `1` 时就是历史布局（`out[r]` 即通道 `r`），所以现存调用者一律不动。不读这个
+   * 字段的格子只答一个窗口，因此只对 `0`/`1` 正确；读它的格子会在自己的体里写明。
+   *
+   *        这是**计数**不是 shape：它说的是"一次问了多少个同样长度的独立问题"，与
+   * `channel_count` 说"多少行"是同一个读法。
+   * @since 0.1.0
+   */
+    uint32_t pixel_count;
 } infr_quant;
 
 /**

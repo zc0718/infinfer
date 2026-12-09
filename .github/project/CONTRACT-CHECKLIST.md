@@ -49,4 +49,5 @@ Decisions: `G-76`, `G-565`
 | 9 | `channel_zero_points` | `G-76` | per-channel zero points, or NULL to reuse zero_point | ☐ |
 | 10 | `channel_count` | `G-76` | declared channel count; also read by dot as the number of rows one call answers (G-565) | ☐ |
 | 11 | `axis` | `G-76` | the quantised axis, ignored for per-tensor | ☐ |
+| 12 | `pixel_count` | `G-604` | how many activation windows one call covers; 0 and 1 both mean one window, so no existing caller moves. The kernel cell reads it to reuse one weight load across a pair of windows (measured -26.6% per MAC at the kernel), and the signature still carries only lengths, never a shape (INV-3) | ☐ |
 
