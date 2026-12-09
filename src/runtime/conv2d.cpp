@@ -682,8 +682,14 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
     const size_t mark = infr_workspace_mark(workspace);
     void* window_raw = nullptr;
     void* accum_raw = nullptr;
-    status = infr_workspace_alloc(workspace, static_cast<size_t>(plan.window_len) * sizeof(int8_t), alignof(int8_t),
-                                  &window_raw);
+    /* Two windows and two accumulator sets: a pair of pixels is answered by one dot call so the
+     * weight rows are read once for both. The second half is unused when the pair cannot happen,
+     * which is why the extra bytes are taken here rather than by a second allocation.
+     *
+     * 两份窗口、两份累加器：一对像素由一次点积调用答完，权重行只读一遍。成对不发生的时候后半段
+     * 闲置——所以多出来的字节在这里一起拿，而不是再分配一次。 */
+    status = infr_workspace_alloc(workspace, static_cast<size_t>(2U * plan.window_len) * sizeof(int8_t),
+                                  alignof(int8_t), &window_raw);
     if (status == INFR_OK) {
         /* One buffer for the whole pixel's accumulators, because the requantisation
      * can then be one call over `out_c` elements instead of one call per
@@ -695,8 +701,8 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
      * 元素的调用，而不是每通道一次。 在交付模型的一个 depthwise 层上实测（9,216
      * 像素 × 64 通道）：逐元素调用 3.47 ns/元素， 逐像素调用 1.42
      * ns/元素——成本主要是调用，不是算术。 */
-        status = infr_workspace_alloc(workspace, static_cast<size_t>(plan.out_c) * sizeof(int32_t), alignof(int32_t),
-                                      &accum_raw);
+        status = infr_workspace_alloc(workspace, static_cast<size_t>(2U * plan.out_c) * sizeof(int32_t),
+                                      alignof(int32_t), &accum_raw);
     }
     void* zero_fix_raw = nullptr;
     if (status == INFR_OK && plan.input_zero_point != 0) {
@@ -841,9 +847,47 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
 
     for (uint32_t oy = 0U; oy < plan.out_h && status == INFR_OK; ++oy) {
         const int32_t base_y = static_cast<int32_t>(oy * plan.stride_h) - static_cast<int32_t>(plan.pad_h);
-        for (uint32_t ox = 0U; ox < plan.out_w && status == INFR_OK; ++ox) {
+        /* A pair of pixels along x is answered by ONE dot call when the whole channel set is one
+         * group: then `out_per_group == out_c`, the two windows sit next to each other in the
+         * buffer and so do the two accumulator sets, which is exactly the layout `pixel_count`
+         * defines. Every other shape keeps one window per call.
+         *
+         * 当整组通道就是全部输出通道时，沿 x 相邻的两个像素由**一次**点积调用答完：此时
+         * `out_per_group == out_c`，两个窗口在缓冲里相邻、两份累加器也相邻，正是 `pixel_count`
+         * 定义的布局。其它形状仍是一调用一个窗口。 */
+        const bool can_pair = (plan.groups == 1U) && (plan.out_per_group == plan.out_c) && (plan.out_w >= 2U);
+        uint32_t pw = 1U;
+        for (uint32_t ox = 0U; ox < plan.out_w && status == INFR_OK; ox += pw) {
+            const bool paired = can_pair && (ox + 1U < plan.out_w);
+            pw = paired ? 2U : 1U;
             const int32_t base_x = static_cast<int32_t>(ox * plan.stride_w) - static_cast<int32_t>(plan.pad_w);
             int8_t* pixel = out + ((static_cast<size_t>(oy) * plan.out_w) + ox) * plan.out_c;
+
+            /* One gather, used once or twice; the channel base travels as an argument. */
+            const auto gather_window = [&](int8_t* dst, int32_t bx, uint32_t channel_base) {
+                const bool interior = (base_y >= 0) && (bx >= 0) &&
+                                      (base_y + static_cast<int32_t>(plan.kh) <= static_cast<int32_t>(plan.in_h)) &&
+                                      (bx + static_cast<int32_t>(plan.kw) <= static_cast<int32_t>(plan.in_w));
+                if (interior && plan.groups == 1U) {
+                    const size_t row_bytes = static_cast<size_t>(plan.kw) * plan.in_c;
+                    for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
+                        const int8_t* row = in + (((static_cast<size_t>(base_y) + ky) * plan.in_w + bx) * plan.in_c);
+                        std::memcpy(dst + (static_cast<size_t>(ky) * row_bytes), row,
+                                    row_bytes); /* DevSkim: ignore DS121708 */
+                    }
+                } else {
+                    for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
+                        for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
+                            const int32_t iy = base_y + static_cast<int32_t>(ky);
+                            const int32_t ix = bx + static_cast<int32_t>(kx);
+                            const uint32_t slot = ((ky * plan.kw) + kx) * plan.in_per_group;
+                            for (uint32_t ci = 0U; ci < plan.in_per_group; ++ci) {
+                                dst[slot + ci] = gather_one_i8(in, plan, channel_base + ci, iy, ix);
+                            }
+                        }
+                    }
+                }
+            };
 
             for (uint32_t group = 0U; group < plan.groups; ++group) {
                 const uint32_t channel_base = group * plan.in_per_group;
@@ -857,28 +901,9 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                  * 没有可判的。只有一组时窗口的 `(ky, kx, ci)` 顺序就是输入的 `(行, kx, ci)` 顺序，
                  * 于是一整行窗口在输入里是一段连续字节，一次批量移动代替 `kw * in_c` 次标量 gather
                  * （gaps G-555）。 */
-                const bool interior = (base_y >= 0) && (base_x >= 0) &&
-                                      (base_y + static_cast<int32_t>(plan.kh) <= static_cast<int32_t>(plan.in_h)) &&
-                                      (base_x + static_cast<int32_t>(plan.kw) <= static_cast<int32_t>(plan.in_w));
-                if (interior && plan.groups == 1U) {
-                    const size_t row_bytes = static_cast<size_t>(plan.kw) * plan.in_c;
-                    for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
-                        const int8_t* row =
-                            in + (((static_cast<size_t>(base_y) + ky) * plan.in_w + base_x) * plan.in_c);
-                        std::memcpy(window + (static_cast<size_t>(ky) * row_bytes), row,
-                                    row_bytes); /* DevSkim: ignore DS121708 */
-                    }
-                } else {
-                    for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
-                        for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
-                            const int32_t iy = base_y + static_cast<int32_t>(ky);
-                            const int32_t ix = base_x + static_cast<int32_t>(kx);
-                            const uint32_t slot = ((ky * plan.kw) + kx) * plan.in_per_group;
-                            for (uint32_t ci = 0U; ci < plan.in_per_group; ++ci) {
-                                window[slot + ci] = gather_one_i8(in, plan, channel_base + ci, iy, ix);
-                            }
-                        }
-                    }
+                gather_window(window, base_x, channel_base);
+                if (pw == 2U) {
+                    gather_window(window + plan.window_len, base_x + static_cast<int32_t>(plan.stride_w), channel_base);
                 }
 
                 /* One call for the whole group: the row count travels as `channel_count`, which is
@@ -898,6 +923,14 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                     infr_quant dot_quant{};
                     dot_quant.kind = INFR_QUANT_PER_TENSOR;
                     dot_quant.channel_count = plan.out_per_group;
+                    /* `pixel_count` is what makes the pair one call: window-major outputs, so the
+                     * two pixels' channel blocks land next to each other in `accum`. `pw > 1`
+                     * implies one group, hence `first == 0` and the block is `accum[0..2*out_c)`.
+                     *
+                     * `pixel_count` 正是"一对像素一次调用"的开关：输出按窗口优先，所以两个
+                     * 像素的通道块在 `accum` 里紧挨着。`pw > 1` 蕴含只有一组，于是 `first == 0`，
+                     * 写的就是 `accum[0..2*out_c)`。 */
+                    dot_quant.pixel_count = pw;
                     const void* dot_inputs[2] = {window, group_weights};
                     void* dot_output[1] = {accum + first};
                     status = dot->fn(dot_inputs, dot_output, plan.window_len, &dot_quant);
@@ -910,8 +943,18 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                 break;
             }
 
-            if (zero_fix != nullptr) {
-                /* Applied to the pixel that was just accumulated, not before it: the
+            /* The correction, the requantisation and the store run once per window: the pair shares
+             * its dot call, not its output. `accum` and `pixel` advance one channel block at a time,
+             * which is the window-major layout the kernel wrote.
+             *
+             * 校正、再量化、写回按窗口各跑一次：一对像素共用的是点积调用，不是输出。`accum` 与
+             * `pixel` 每次前进一个通道块，正是内核写下的窗口优先布局。 */
+            for (uint32_t pp = 0U; pp < pw && status == INFR_OK; ++pp) {
+                const int32_t* accum_pw = accum + (static_cast<size_t>(pp) * plan.out_c);
+                int8_t* pixel_pw = pixel + (static_cast<size_t>(pp) * plan.out_c);
+
+                if (zero_fix != nullptr) {
+                    /* Applied to the pixel that was just accumulated, not before it: the
          * dot kernel
          * **writes** `accum`, so a correction placed earlier corrects the
          * previous pixel's numbers and then gets overwritten -- which is
@@ -921,12 +964,13 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
          * `accum`，放在更早的位置会校正
          * 上一个像素的数、随后被覆盖——这个改法的第一版正是这样没过自己的测试。
          */
-                for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
-                    accum[oc] += zero_fix[oc];
+                    for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
+                        int32_t v = accum_pw[oc] + zero_fix[oc];
+                        const_cast<int32_t*>(accum_pw)[oc] = v;
+                    }
                 }
-            }
 
-            /* The requantisation, once per pixel when the multiplier is the same for
+                /* The requantisation, once per pixel when the multiplier is the same for
        * every channel and once per channel otherwise. Both paths are the same
        * kernel with the same rounding; only the number of calls changes, so a
        * graph with a per-tensor filter gets the batching and a per-channel one
@@ -935,15 +979,15 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
        * 再量化：乘子对所有通道相同时每像素一次，否则每通道一次。两条路走同一个内核、同一条
        * 舍入；变的只是调用次数——所以逐张量滤波器拿到批处理，逐通道的仍遵守
        * quant.c 写的切片 规则。 */
-            if (per_tensor_filter) {
-                const void* requant_inputs[2] = {accum, bias};
-                void* requant_outputs[1] = {pixel};
-                status = requant->fn(requant_inputs, requant_outputs, plan.out_c, &tensor_quant);
-                if (status != INFR_OK) {
-                    break;
-                }
-            } else {
-                /* One call for the whole pixel, exactly like the per-tensor branch: the per-channel
+                if (per_tensor_filter) {
+                    const void* requant_inputs[2] = {accum_pw, bias};
+                    void* requant_outputs[1] = {pixel_pw};
+                    status = requant->fn(requant_inputs, requant_outputs, plan.out_c, &tensor_quant);
+                    if (status != INFR_OK) {
+                        break;
+                    }
+                } else {
+                    /* One call for the whole pixel, exactly like the per-tensor branch: the per-channel
                  * multipliers travel as data (`requant_pairs`), so batching no longer needs one call
                  * per output channel. Measured on the 8x8x4 -> 8 convolution: 216,246 -> 157,727
                  * instructions, 27% of the operator, with the arithmetic and the rounding unchanged
@@ -957,11 +1001,12 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                  * （gaps G-562）。这里原来的做法——一条清零的 48 字节记录、一次双精度除法、一次
                  * Q0.31 转换，每个输出元素一遍——在乘子对出现之前实测约 240 条指令/元素
                  * （gaps G-518）。 */
-                const void* requant_inputs[2] = {accum, bias};
-                void* requant_outputs[1] = {pixel};
-                status = requant->fn(requant_inputs, requant_outputs, plan.out_c, &element_quant);
-                if (status != INFR_OK) {
-                    break;
+                    const void* requant_inputs[2] = {accum_pw, bias};
+                    void* requant_outputs[1] = {pixel_pw};
+                    status = requant->fn(requant_inputs, requant_outputs, plan.out_c, &element_quant);
+                    if (status != INFR_OK) {
+                        break;
+                    }
                 }
             }
         }
