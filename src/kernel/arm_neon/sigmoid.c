@@ -65,7 +65,6 @@ infr_status infr_arm_neon_sigmoid_f32(const void *const *inputs, void *const *ou
         /* `-x * log2(e)`, so the reduction below produces `2^y` directly.
          * `-x * log2(e)`，这样下面的归约直接得到 `2^y`。 */
         const float32x4_t neg_log2e = vdupq_n_f32(-1.44269504088896341F);
-        const float32x4_t bias = vdupq_n_f32(127.0F);
         /* 2^r on r in [-0.5, 0.5]: (ln2)^k / k!, degree six. The largest term omitted is
          * (ln2)^7 / 7! * 0.5^7 = 4.1e-10, which is why the relative error stays near 2e-9.
          * 在 r ∈ [-0.5, 0.5] 上算 2^r：(ln2)^k / k! 的六次截断。被丢掉的最大一项是
@@ -88,7 +87,17 @@ infr_status infr_arm_neon_sigmoid_f32(const void *const *inputs, void *const *ou
              * 结果会整个压在 "接近 2^n 的一次乘法" 的精度上。 */
             const float32x4_t mag = vabsq_f32(x);
             const float32x4_t y = vmulq_f32(mag, neg_log2e);
-            const float32x4_t n = vrndnq_f32(y);
+            /* Round to nearest even without any rounding instruction: adding 1.5 * 2^23 makes the
+             * FPU round the sum to an integer in the low mantissa bits, and subtracting the same
+             * constant back leaves that integer. `vrndnq_f32` is ARMv8-only and 32-bit NEON's
+             * float-to-int convert truncates, so this is the spelling both ISAs share. The value
+             * is exact for |y| < 2^22, and y is clamped to about [-58, 0].
+             * 不用任何"取整指令"做就近取偶：加上 1.5 * 2^23 会让 FPU 把和舍入成低位尾数上的整数，
+             * 再减掉同一个常数就剩那个整数。`vrndnq_f32` 只有 ARMv8 有，而 32 位 NEON 的
+             * 浮点转整数是截断，所以这个拼写才是两条 ISA 共有的。它在 |y| < 2^22 时精确，而 y 被
+             * 夹在约 [-58, 0]。 */
+            const float32x4_t magic = vdupq_n_f32(12582912.0F);
+            const float32x4_t n = vsubq_f32(vaddq_f32(y, magic), magic);
             const float32x4_t r = vsubq_f32(y, n);
             /* Horner from the top coefficient down, then multiply by r and add 1:
              * 2^r = 1 + r * (c1 + r * (c2 + ...)). Adding the leading 1 last keeps the rounding
@@ -107,7 +116,18 @@ infr_status infr_arm_neon_sigmoid_f32(const void *const *inputs, void *const *ou
              * 这次乘法是精确的。 */
             const int32x4_t scale_bits = vshlq_n_s32(vaddq_s32(vcvtq_s32_f32(n), vdupq_n_s32(127)), 23);
             const float32x4_t decay = vmulq_f32(p, vreinterpretq_f32_s32(scale_bits));
-            const float32x4_t inv = vdivq_f32(one, vaddq_f32(one, decay));
+            /* Reciprocal by estimate + two Newton steps, not `vdivq_f32`: 32-bit NEON has no
+             * vector divide either. Each step doubles the accuracy of the estimate, so two steps
+             * from an 8-bit seed land at full single precision; the measured error is in the
+             * ledger row that introduced this body. Costs four instructions more than a hardware
+             * divide, which the instruction-count measurements do not hide.
+             * 用估计值 + 两步牛顿迭代求倒数，而不是 `vdivq_f32`：32 位 NEON 也没有向量除法。
+             * 每步把估计值的有效位翻倍，所以从 8 位种子走两步就到单精度满位；实测误差在引入这条
+             * 体的台账行里。代价是比硬件除法多四条指令，指令计数不会把这个藏起来。 */
+            float32x4_t den = vaddq_f32(one, decay);
+            float32x4_t inv = vrecpeq_f32(den);
+            inv = vmulq_f32(vrecpsq_f32(den, inv), inv);
+            inv = vmulq_f32(vrecpsq_f32(den, inv), inv);
             /* x >= 0 -> 1/(1+e^-x); x < 0 -> e^x/(1+e^x), which is `decay * inv` rather than
              * `1 - inv`: the subtraction would cancel catastrophically for small results.
              * x >= 0 用 1/(1+e^-x)；x < 0 用 e^x/(1+e^x)，写成 `decay * inv` 而不是 `1 - inv`——

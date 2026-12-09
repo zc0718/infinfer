@@ -2,6 +2,7 @@
   "id": "qemu-armv7hf-linux",
   "mode": "userspace",
   "qemu": "qemu-arm",
+  "cpu": "cortex-a7",
   "timeout_s": 60,
   "toolchain": {
     "triplet": "arm-none-linux-gnueabihf",

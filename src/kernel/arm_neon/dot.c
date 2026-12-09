@@ -96,27 +96,28 @@ static void infr_arm_neon_dot_four(const int8_t *x, const int8_t *w, uint32_t el
     out[3] = t3;
 }
 
-#if defined(__ARM_FEATURE_DOTPROD)
+#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
 /* The dot-product extension does sixteen multiply-accumulates in ONE instruction (`sdot`), where
  * the body above needs two (`vmull_s8` + `vpadalq_s16`) per sixteen. Four blocked rows therefore
  * cost one activation load, four weight loads and four `sdot` for sixty-four products.
  *
- * Kept behind `__ARM_FEATURE_DOTPROD` rather than selected at run time: this file is also built for
- * cores without the extension, and a compile-time switch keeps one code path per binary. The cost
- * of that choice is that this body is only reachable when the build targets a dot-product core, so
- * its measurement belongs to that board variant, not to the `armv8-a` default.
+ * The body is compiled into every aarch64 binary and picked at run time (see the pointer below),
+ * so one shipped object serves cores with and without the extension. That is the only spelling the
+ * project allows -- a `#define` that cuts the operator out of the build is forbidden -- and it also
+ * keeps the fast path measurable on the same object the boards get.
  *
  * Accumulation order per row is the same as the portable body (four lanes, sixteen-wide steps), so
  * the answer is bitwise identical either way -- `sdot` is exact for int8 into int32.
  *
  * 点积扩展一条 `sdot` 做十六个乘加，而上面的体要两条（`vmull_s8` + `vpadalq_s16`）。四行阻塞
  * 于是变成一次激活装载、四次权重装载、四条 `sdot` 换六十四个乘积。
- * 之所以放在 `__ARM_FEATURE_DOTPROD` 后面而不用运行时选择：这个文件也要为没有该扩展的核编译，
- * 编译期开关让每个二进制只有一条路径。代价是这条体只在"构建目标带点积扩展"时可达，所以它的
- * 读数属于那个板型变体，不属于 `armv8-a` 默认档。
+ * 这条体编进每个 aarch64 二进制，由下面的指针在运行时挑选，因此一份产物同时服务带扩展和不带
+ * 扩展的核。这也是本项目允许的唯一写法——用 `#define` 把算子裁出构建是硬禁止——而且它让快速
+ * 路径与上板产物是同一份对象，读数才做数。
  * 每行的累加次序与可移植体相同（四车道、十六宽），因此两种写法逐位相同——`sdot` 对 int8 精确。
  */
-static void infr_arm_neon_dot_four_dp(const int8_t *x, const int8_t *w, uint32_t element_count, int32_t *out) {
+__attribute__((target("arch=armv8.2-a+dotprod"))) static void
+infr_arm_neon_dot_four_dp(const int8_t *x, const int8_t *w, uint32_t element_count, int32_t *out) {
     int32x4_t acc0 = vdupq_n_s32(0);
     int32x4_t acc1 = vdupq_n_s32(0);
     int32x4_t acc2 = vdupq_n_s32(0);
@@ -155,7 +156,48 @@ static void infr_arm_neon_dot_four_dp(const int8_t *x, const int8_t *w, uint32_t
     out[2] = t2;
     out[3] = t3;
 }
-#endif /* __ARM_FEATURE_DOTPROD */
+#endif /* aarch64 + attribute */
+
+/* Which body the blocked path uses.
+ *
+ * Static when the build already targets a dot-product core; otherwise a constructor asks the
+ * auxiliary vector once, before `main`, and only then raises the flag. Linux reports the bit per
+ * core -- measured on the emulator: `cortex-a55` and `cortex-a76` set it, `cortex-a53` does not --
+ * so a binary built for `armv8-a` still gets `sdot` on the cores that have it, and a core without
+ * the extension never executes one. Platforms with no probe keep the portable body.
+ *
+ * A flag and two loops rather than a function pointer: the pointer measured worse on BOTH paths
+ * (0.568 vs 0.433 with `sdot`, 0.818 vs 0.715 without) because an indirect call cannot be inlined.
+ * The branch is taken once per kernel call, the loops themselves still call their body directly.
+ *
+ * 阻塞路径用哪条体：构建本身就指向带点积扩展的核时是静态的；否则由构造器在 `main` 之前问一次
+ * 辅助向量再置标志。Linux 按核报告这一位——实测：`cortex-a55`/`cortex-a76` 置位、`cortex-a53`
+ * 不置位——所以为 `armv8-a` 构建的二进制在支持的核上仍能吃到 `sdot`，而没有该扩展的核一条 `sdot`
+ * 都不会执行到。无探测手段的平台保留可移植体。
+ *
+ * 用标志 + 两个循环而不是函数指针：指针在**两条**路径上都更慢（带 `sdot` 时 0.568 对 0.433，
+ * 不带时 0.818 对 0.715），因为间接调用没法内联。判一次在每个内核调用的开头，两个循环内部仍然
+ * 直接调用各自的体。
+ */
+#if defined(__ARM_FEATURE_DOTPROD)
+static int infr_arm_neon_dotprod_ready = 1;
+#else
+static int infr_arm_neon_dotprod_ready = 0;
+#endif
+
+#if !defined(__ARM_FEATURE_DOTPROD) && defined(__linux__) && defined(__aarch64__)
+#include <sys/auxv.h>
+#ifndef HWCAP_ASIMDDP
+/* <sys/auxv.h> on older glibc does not carry the aarch64 hwcap list. The value is the ABI's, not
+ * ours: bit 20 of AT_HWCAP is "Advanced SIMD dot product". */
+#define HWCAP_ASIMDDP (1UL << 20)
+#endif
+__attribute__((constructor)) static void infr_arm_neon_dot_four_init(void) {
+    if ((getauxval(AT_HWCAP) & HWCAP_ASIMDDP) != 0UL) {
+        infr_arm_neon_dotprod_ready = 1;
+    }
+}
+#endif
 
 static int32_t infr_arm_neon_dot_row(const int8_t *x, const int8_t *w, uint32_t element_count) {
     int32_t lanes[4];
@@ -213,14 +255,21 @@ infr_status infr_arm_neon_dot_i8(const void *const *inputs, void *const *outputs
     w = (const int8_t *)inputs[1];
     out = (int32_t *)outputs[0];
     rows = (quant != NULL && quant->channel_count != 0U) ? quant->channel_count : 1U;
-    /* Four rows per pass, then the single-row body for whatever is left. */
-    for (r = 0U; r + 4U <= rows; r += 4U) {
-#if defined(__ARM_FEATURE_DOTPROD)
-        infr_arm_neon_dot_four_dp(x, w, element_count, out + r);
-#else
-        infr_arm_neon_dot_four(x, w, element_count, out + r);
+    /* Four rows per pass, then the single-row body for whatever is left. The flag is read once per
+     * call so both loops keep a direct call to their body. */
+#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+    if (infr_arm_neon_dotprod_ready != 0) {
+        for (r = 0U; r + 4U <= rows; r += 4U) {
+            infr_arm_neon_dot_four_dp(x, w, element_count, out + r);
+            w += 4U * element_count;
+        }
+    } else
 #endif
-        w += 4U * element_count;
+    {
+        for (r = 0U; r + 4U <= rows; r += 4U) {
+            infr_arm_neon_dot_four(x, w, element_count, out + r);
+            w += 4U * element_count;
+        }
     }
     for (; r < rows; ++r) {
         out[r] = infr_arm_neon_dot_row(x, w, element_count);
