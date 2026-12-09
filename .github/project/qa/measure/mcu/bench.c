@@ -100,7 +100,8 @@ static void require_ok(infr_status status) {
  * 这张镜像调用哪些内核。更早的 `ONLY_DOT` / `ONLY_FC` 标志含义不变，因此这个开关出现之前记录的
  * 每个数字都能原样重建。
  *
- *   0 = dot + fp32 fc   1 = dot   2 = fp32 fc   3 = int8 fc   4 = dot + int8 fc   5 = registry init */
+ *   0 = dot + fp32 fc   1 = dot   2 = fp32 fc   3 = int8 fc   4 = dot + int8 fc   5 = registry init
+ *   6 = int8 dot + a separate requant call (the pre-merge shape) */
 #if !defined(BENCH_SET)
 #if defined(ONLY_DOT)
 #define BENCH_SET 1
@@ -314,6 +315,20 @@ void reset_handler(void) {
 #endif
 #if BENCH_SET == 3 || BENCH_SET == 4
     require_ok(K_FC8(in_i, out_q8, N_MACS, K_Q8));
+#endif
+#if BENCH_SET == 6
+    /* The **pre-merge** shape: the accumulator lands in memory and a second call requantises it.
+     * Compare with `BENCH_SET == 3`, which is the same arithmetic behind one call, and the delta is
+     * exactly what fusing `dot` + `requant` would save per output element -- measured before any
+     * kernel row is written, because a new row costs a matrix entry, two tier bodies, a census cell
+     * and a KAT case, and that is not worth buying blind.
+     *
+     * **合并之前**的形状：累加器落到内存上，再由第二次调用做再量化。与 `BENCH_SET == 3`（同样的
+     * 算术、一次调用）相比，差值正是把 `dot` + `requant` 合成一次所能省下的每条输出元素——在写
+     * 任何内核行之前就量到，因为一行新内核要付矩阵条目、两个档位体、一个 census 格和一份 KAT 用例，
+     * 盲买不值。 */
+    require_ok(K_DOT(in_i, out_i, N_MACS, K_Q8));
+    g_out_q8[0] = infr_scalar_requantize_i32(g_out_i[0], K_Q8);
 #endif
 #if BENCH_SET == 5
     /* The cost every image pays before it computes anything. `infr_kernel_init` registers all six

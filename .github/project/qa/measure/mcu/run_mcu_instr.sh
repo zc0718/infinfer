@@ -45,7 +45,7 @@ scalar)
     # body in both tiers -- that pair is what makes a tier comparison possible at all.
     # `fc` 是 fp32 格（soft/hard 是浮点 ABI 问题），`fc8` 是两档都有内核体的 int8 格——正是这一对让
     # 档位比较成为可能。
-    VARIANT_LIST=(base:NO_KERNEL dot:BENCH_SET=1 fc:BENCH_SET=2 both:BENCH_SET=0 fc8:BENCH_SET=3 init:BENCH_SET=5)
+    VARIANT_LIST=(base:NO_KERNEL dot:BENCH_SET=1 fc:BENCH_SET=2 both:BENCH_SET=0 fc8:BENCH_SET=3 init:BENCH_SET=5 dotq:BENCH_SET=6)
     TIER_DEFS=()
     SUM_LABEL=both
     SUM_PARTS="dot fc"
