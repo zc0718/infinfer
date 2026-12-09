@@ -611,7 +611,7 @@ kernels:
     tflite: []
     onnx: []
     dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: done, arm_m: na, rvv: na }
     grad: done
     grad_tests: [GradSigmoid/MatchesCentralDifference]
   sigmoid_grad:

@@ -44,6 +44,12 @@ MODES = {
     "add": ("BINARY", "BITWISE"),
     "mul": ("BINARY", "BITWISE"),
     "relu": ("UNARY", "BITWISE"),
+    # `sigmoid` is the tier's one approximating row (a polynomial `exp`), so it is the one unary
+    # cell whose verdict is a window rather than bit equality -- the same criterion the parity
+    # harness uses for it (1e-7 absolute).
+    # `sigmoid` 是本档唯一一条近似的行（多项式 `exp`），所以也是唯一一条判窗口而不是逐位相等的
+    # 一元格——与 parity 骨架对它用的判据相同（绝对 1e-7）。
+    "sigmoid": ("UNARY", "WINDOW"),
     "scale": ("SCALE", "BITWISE"),
     "max": ("REDUCE", "BITWISE"),
     "sum": ("REDUCE", "WINDOW"),

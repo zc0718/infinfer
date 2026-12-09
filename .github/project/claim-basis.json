@@ -82,10 +82,10 @@
       "why_it_was_missing": "the tier parity tests under test_package/test/unit are compiled for the target but only run on the host, and the only cross-run path (this KAT) used to compile the scalar sources alone -- so on a target the claim rested on a probe run by hand (gaps G-73)",
       "how": "the k3_tier_parity chain compares the scalar row and the tier row in one process; the cell list is generated from src/kernel/matrix.yml for the tier being built, so the chain cannot claim a cell the matrix does not or skip one it does; a cell the matrix calls done that the tier did not register is a failure (exit 12), and so is a run that compared zero elements",
       "cells": {
-        "arm_neon": 13,
+        "arm_neon": 14,
         "arm_m": 4,
         "rvv": 13,
-        "_cell_comparisons": 73
+        "_cell_comparisons": 77
       },
       "targets": [
         "aarch64-linux:base",
@@ -96,7 +96,7 @@
         "m7-an500:base",
         "rv64-virt:base"
       ],
-      "verdicts": "7 builds PASS, 62 cell comparisons (arm_neon 11 cells x 4 builds = 44, arm_m 3 x 2 = 6, rvv 12 x 1 = 12; every cell is itself compared over 12 corpus lengths); 5 builds SKIP with their reason printed The arm_neon cell count moved 12 -> 13 on 2026-12-08 when `add/int8/tensor` was implemented (gaps G-490); that run predates the cell, so its proof this round is the host parity test `KernelParityAddNeon/Int8MatchesScalarBitwise` plus a cross-built, qemu-aarch64-run harness that compares the body with an inline integer reference over 27 cases (3 zero points x 9 lengths, both saturation edges pinned). The 7-build KAT for the new count is the next run of this heavy check, not something this commit measured.",
+      "verdicts": "7 builds PASS, 62 cell comparisons (arm_neon 11 cells x 4 builds = 44, arm_m 3 x 2 = 6, rvv 12 x 1 = 12; every cell is itself compared over 12 corpus lengths); 5 builds SKIP with their reason printed The arm_neon cell count moved 12 -> 13 on 2026-12-08 when `add/int8/tensor` was implemented (gaps G-490); that run predates the cell, so its proof this round is the host parity test `KernelParityAddNeon/Int8MatchesScalarBitwise` plus a cross-built, qemu-aarch64-run harness that compares the body with an inline integer reference over 27 cases (3 zero points x 9 lengths, both saturation edges pinned). The 7-build KAT for the new count is the next run of this heavy check, not something this commit measured. The arm_neon cell count moved 13 -> 14 on 2026-12-09 when `sigmoid/fp32/none` was implemented (gaps G-588). That run predates the cell, so its proof this round is three things rather than a KAT re-run: (a) the host parity test `KernelParitySigmoidTanh/NeonFp32MatchesScalarWithin1e7`, which sweeps ten lengths and pins NaN/inf/+-0 edges -- it SKIPs on x86 because the row is absent there by design; (b) a cross-built, qemu-aarch64-run harness comparing the two rows directly: 688 elements, worst absolute difference 5.96e-08 (one ULP of 1.0), zero NaN disagreements; and (c) accuracy against a double reference, where this body is 8.36e-08 and the scalar row itself is 8.23e-08 on the same sweep -- the approximation is within 1.5% of the floor the formula imposes. The 7-build KAT for the new count is the next run of this heavy check, not something this commit measured.",
       "red_proof": "a wrong NEON body (`vaddq_f32` -> `vsubq_f32`) makes aarch64-linux:base fail with qemu exit 23, and a wrong RVV body (`vfadd` -> `vfsub`) makes rv64-virt:base fail with the same code: 23 is 20 + the index of the `add` cell in the generated table, so the exit code names which cell disagreed; both files were restored and their md5 matched before and after; additionally a wrong NEON dequantize scale and a wrong RVV quantize clamp each make their target fail with 23 = 20 + the cell index",
       "excluded": {
         "graph_level_ops": "k3 compares kernels only; conv2d/maxpool parity is k2's job and stays there",

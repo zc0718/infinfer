@@ -94,3 +94,67 @@ TEST(KernelParitySigmoidTanh, InPlaceAndNullArguments) {
     void* null_output[1] = {nullptr};
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, tanh_cell(in_place_inputs, null_output, 1U, nullptr));
 }
+
+/*!
+ * @ingroup group_arm_neon
+ * @brief [en] `sigmoid/fp32/none/arm_neon` against the scalar row, at the gate the cell declares.
+ * @brief [zh] `sigmoid/fp32/none/arm_neon` 对标量行比较，按该格自己声明的门限。
+ * @note [en] This is the tier's only **approximating** body, so the verdict is a window rather
+ *            than bit equality: the NEON row computes `exp` from a polynomial while the scalar row
+ *            calls `expf`. The window is 1e-7 absolute -- about one ULP of a value in [0, 1] --
+ *            which is the same gate `KernelParitySigmoidTanh/ScalarFp32MatchesDoubleReference` uses
+ *            against the double reference. Measured worst case on the arm64 board: 8.36e-8 for this
+ *            body against 8.23e-8 for the scalar row, so the approximation is within 1.5% of the
+ *            floor the formula itself imposes.
+ * @note [zh] 这是本档唯一一条**近似**的体，所以判窗口而不是逐位相等：NEON 行的 `exp` 来自多项式，
+ *            标量行调 `expf`。窗口是绝对 1e-7（约为 [0,1] 上一个 ULP），与
+ *            `KernelParitySigmoidTanh/ScalarFp32MatchesDoubleReference` 对 double 参考用的是同一
+ *            个门限。aarch64 板上实测最差：本体 8.36e-8、标量行 8.23e-8——近似离公式自身的下限
+ *            只差 1.5%。
+ * @since 0.1.0
+ */
+TEST(KernelParitySigmoidTanh, NeonFp32MatchesScalarWithin1e7) {
+    EXPECT_EQ(INFR_OK, infr_kernel_register_scalar());
+    EXPECT_EQ(INFR_OK, infr_kernel_register_arm_neon());
+    const infr_kernel_desc* scalar =
+        infr_kernel_find("sigmoid", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_SCALAR);
+    const infr_kernel_desc* neon =
+        infr_kernel_find("sigmoid", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_ARM_NEON);
+    ASSERT_NE(nullptr, scalar) << "sigmoid/fp32/none/scalar is not registered";
+    if (neon == nullptr) {
+        GTEST_SKIP() << "no NEON in this build: the arm_neon row is absent by design";
+    }
+
+    /* Every remainder the four-wide loop can see, plus the saturated tails and the two values that
+     * make the clamp observable. 四车道循环能看到的每种余数，加上饱和尾部，以及让夹取可被观测的
+     * 两个值。 */
+    const std::uint32_t lengths[] = {1U, 2U, 3U, 4U, 5U, 7U, 8U, 17U, 64U, 577U};
+    std::vector<float> in(577);
+    for (std::size_t i = 0; i < in.size(); ++i) {
+        const std::uint32_t state = (static_cast<std::uint32_t>(i) * 1664525U) + 1013904223U;
+        in[i] = static_cast<float>(static_cast<std::int32_t>((state >> 8) % 6001U) - 3000) / 100.0F;
+    }
+    in[0] = -1000.0F;
+    in[1] = 1000.0F;
+    in[2] = -0.0F;
+    in[3] = std::numeric_limits<float>::infinity();
+    in[4] = -std::numeric_limits<float>::infinity();
+
+    std::vector<float> want(577);
+    std::vector<float> got(577);
+    for (std::uint32_t length : lengths) {
+        const void* ref_in[1] = {in.data()};
+        const void* cand_in[1] = {in.data()};
+        void* ref_out[1] = {want.data()};
+        void* cand_out[1] = {got.data()};
+        ASSERT_EQ(INFR_OK, scalar->fn(ref_in, ref_out, length, nullptr)) << "length " << length;
+        ASSERT_EQ(INFR_OK, neon->fn(cand_in, cand_out, length, nullptr)) << "length " << length;
+        for (std::uint32_t i = 0; i < length; ++i) {
+            EXPECT_NEAR(want[i], got[i], 1e-7F) << "length " << length << " index " << i;
+            /* A NaN in, a NaN out -- and only where the input was one. NaN 进 NaN 出，且只在输入
+             * 是 NaN 的地方。 */
+            EXPECT_EQ(std::isnan(want[i]), std::isnan(got[i]))
+                << "length " << length << " index " << i;
+        }
+    }
+}

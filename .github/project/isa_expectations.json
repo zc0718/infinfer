@@ -329,6 +329,12 @@
         "min_packed": 1,
         "measured": 0,
         "what": "int8 dot via vsext + vwmacc into int32 lanes"
+      },
+      "src/kernel/arm_neon/sigmoid.c": {
+        "tier": "arm_neon",
+        "min_packed": 1,
+        "measured": 12,
+        "what": "fp32 logistic sigmoid: polynomial exp (fma chain) + division"
       }
     },
     "excluded": {

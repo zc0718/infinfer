@@ -374,6 +374,9 @@
     "composed/matmul/fp32/none": [
       "Matmul/NodeMultipliesThroughTheGraph",
       "GraphBlobMatmul/RunsTheProductInsideTheGraphAndAnswersInTheDeclaredSlot"
+    ],
+    "sigmoid/fp32/none/arm_neon": [
+      "KernelParitySigmoidTanh/NeonFp32MatchesScalarWithin1e7"
     ]
   },
   "schema": 1

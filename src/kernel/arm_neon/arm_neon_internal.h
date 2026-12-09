@@ -50,6 +50,16 @@ infr_status infr_arm_neon_relu_f32(const void *const *inputs, void *const *outpu
                                    const infr_quant *quant);
 
 /**
+ * @brief [en] fp32 logistic sigmoid over four lanes, from a polynomial `exp`: the tier's one
+ *            approximating row, judged at 1e-7 absolute.
+ * @brief [zh] 四车道 fp32 logistic sigmoid，`exp` 由多项式给出：本档唯一一条**近似**的行，
+ *            按绝对 1e-7 判定。
+ * @since 0.1.0
+ */
+infr_status infr_arm_neon_sigmoid_f32(const void *const *inputs, void *const *outputs,
+                                      uint32_t element_count, const infr_quant *quant);
+
+/**
  * @brief [en] fp32 maximum over four lanes: first occurrence wins, NaN declined, empty refused.
  * @brief [zh] 四车道 fp32 最大值：首次出现者胜、NaN 不被选中、空集拒绝。
  * @since 0.1.0
