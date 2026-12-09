@@ -19,7 +19,7 @@
     "claims": [
       "base"
     ],
-    "why": "Cortex-M4 has the DSP extension the arm_m bodies use (SMLAD/SMLALD); -mcpu=cortex-m4 is already the build flag"
+    "why": "Cortex-M4 has the DSP extension the arm_m bodies use (SMLAD/SMLALD); -mcpu=cortex-m4 is already the build flag. What this profile claims is the tier's *correctness*, never its speed: measured on this board the int8 DSP body is 6.00 instructions per MAC against the scalar loop's 5.00, because GCC already lowers that loop to `smlabb` and the DSP body pays the int8-to-int16 packing on top (gaps G-543)"
   },
   "notes": "MPS2 AN386 image (Cortex-M4 with FPU/DSP)."
 }
