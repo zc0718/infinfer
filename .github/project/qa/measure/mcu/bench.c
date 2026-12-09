@@ -62,17 +62,146 @@ static void enable_fpu(void) {
 }
 
 static void finish(int code) {
-    /* Semihosting `SYS_EXIT` with `ADP_Stopped_ApplicationExit`; without it the image would spin
-     * and the instruction count would never stop growing.
+    /* SYS_EXIT_EXTENDED (0x20): a two-word block carrying the reason and a subcode, which QEMU
+     * returns as the process **exit status**.
      *
-     * semihosting 的 `SYS_EXIT` 配 `ADP_Stopped_ApplicationExit`；没有它镜像会一直转，指令数就永远
-     * 停不下来。 */
-    register int r0 __asm__("r0") = 0x18;
-    register int r1 __asm__("r1") = 0x20026 + (code & 0xff);
+     * Why not plain SYS_EXIT (0x18): its only argument is the reason word, so there is nowhere to
+     * put a failing code -- `finish(3)` under that form would still leave the status at 0 and every
+     * in-image check would be unfalsifiable. SYS_EXIT_EXTENDED is the same call the KAT driver
+     * makes (`kat_driver.c:kat_exit`), so the two harnesses report failure the same way.
+     *
+     * SYS_EXIT_EXTENDED（0x20）：两字块携带 reason 与 subcode，QEMU 把 subcode 作为进程**退出码**。
+     *
+     * 为什么不用朴素 SYS_EXIT（0x18）：它唯一的参数是 reason 字，没地方放失败码——那种形式下
+     * `finish(3)` 的进程状态仍是 0，镜像里的每条自检都会变成不可能失败的检查。SYS_EXIT_EXTENDED
+     * 就是 KAT 驱动用的同一个调用（`kat_driver.c:kat_exit`），两个 harness 用同一种方式报失败。 */
+    unsigned block[2];
+    register unsigned r0 __asm__("r0") = 0x20u;
+    register unsigned r1 __asm__("r1");
+    block[0] = 0x20026u;
+    block[1] = (unsigned)code;
+    r1 = (unsigned)(void *)block;
     __asm__ volatile("bkpt 0xab" : : "r"(r0), "r"(r1) : "memory");
     for (;;) {
     }
 }
+
+/* A kernel that reports failure must stop the run, not quietly contribute three instructions.
+ * 内核报失败必须终止运行，而不是安静地贡献三条指令。 */
+static void require_ok(infr_status status) {
+    if (status != INFR_OK) {
+        finish(3);
+    }
+}
+
+/* Which kernels this image calls. The older `ONLY_DOT` / `ONLY_FC` flags keep their meaning so
+ * every number recorded before this knob existed can be rebuilt exactly.
+ *
+ * 这张镜像调用哪些内核。更早的 `ONLY_DOT` / `ONLY_FC` 标志含义不变，因此这个开关出现之前记录的
+ * 每个数字都能原样重建。
+ *
+ *   0 = dot + fp32 fc   1 = dot   2 = fp32 fc   3 = int8 fc   4 = dot + int8 fc */
+#if !defined(BENCH_SET)
+#if defined(ONLY_DOT)
+#define BENCH_SET 1
+#elif defined(ONLY_FC)
+#define BENCH_SET 2
+#else
+#define BENCH_SET 0
+#endif
+#endif
+
+/* The tier is a build knob, not a branch: both tiers are measured by the same harness, on the same
+ * board, from the same source tree, so the only difference between two tables is the kernel body.
+ *
+ * 档位是构建开关而不是分支：两个档位由同一个 harness、同一块板、同一棵树测量，于是两张表之间唯一
+ * 的差别就是内核体本身。 */
+#if defined(BENCH_ARM_M)
+infr_status infr_arm_m_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                              const infr_quant *quant);
+infr_status infr_arm_m_fc_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant);
+#define K_DOT infr_arm_m_dot_i8
+#define K_FC8 infr_arm_m_fc_i8
+#elif defined(BENCH_CMSIS_NN)
+/* The opponent column: CMSIS-NN's `arm_fully_connected_s8`, which is one int8 dot product of
+ * `filter_dims.n` terms plus bias, requantisation and clamp -- the same unit of work as our
+ * `fc_i8`, so the two instruction counts answer the same question.
+ *
+ * CMSIS-NN 8.0.0 publishes **no** int8 dot product (it was removed), so a pure dot has no opponent
+ * on that side. The `#error` says so at compile time instead of silently measuring something else.
+ *
+ * 对手列：CMSIS-NN 的 `arm_fully_connected_s8`，即长度为 `filter_dims.n` 的 int8 点积加偏置、再
+ * 量化与夹取——与我们的 `fc_i8` 同一个工作单位，两个指令数回答同一个问题。
+ *
+ * CMSIS-NN 8.0.0 **没有**公开的 int8 点积（已被移除），所以纯点积在那一侧没有对手。`#error` 在编译
+ * 期就说明这件事，而不是安静地去量别的东西。 */
+#if BENCH_SET == 1 || BENCH_SET == 4
+#error "CMSIS-NN 8.0.0 has no int8 dot product; measure BENCH_SET=3 (fc8) for this tier"
+#endif
+
+#include "arm_nnfunctions.h"
+
+static int32_t g_cmsis_bias[1] = {0};
+
+static infr_status cmsis_fc8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant) {
+    cmsis_nn_context ctx;
+    cmsis_nn_fc_params fc;
+    cmsis_nn_per_tensor_quant_params q;
+    cmsis_nn_dims in_dims;
+    cmsis_nn_dims filter_dims;
+    cmsis_nn_dims bias_dims;
+    cmsis_nn_dims out_dims;
+
+    /* `ctx.buf` stays NULL: on a DSP target `arm_fully_connected_s8_get_buffer_size()` is 0, and
+     * only the MVE path requires a kernel-sum buffer. The source says exactly that
+     * (`arm_fully_connected_s8.c`: the NULL check is inside `#if defined(ARM_MATH_MVEI)`).
+     *
+     * `ctx.buf` 保持 NULL：在 DSP 目标上 `arm_fully_connected_s8_get_buffer_size()` 为 0，且只有
+     * MVE 路径需要 kernel-sum 缓冲。源码写得很清楚（`arm_fully_connected_s8.c`：空指针检查在
+     * `#if defined(ARM_MATH_MVEI)` 之内）。 */
+    ctx.buf = NULL;
+    ctx.size = 0;
+    fc.input_offset = 0;
+    fc.filter_offset = 0;
+    fc.output_offset = 0;
+    fc.activation.min = -128;
+    fc.activation.max = 127;
+    /* The same fixed-point pair the in-house kernels get, so the requantiser is not the difference.
+     * 与自研内核拿到同一对定点数，于是再量化器不是差异来源。 */
+    q.multiplier = quant->requant_multiplier_q31;
+    q.shift = quant->requant_shift;
+    in_dims.n = 1;
+    in_dims.h = 1;
+    in_dims.w = 1;
+    in_dims.c = (int32_t)element_count;
+    filter_dims.n = (int32_t)element_count;
+    filter_dims.h = 1;
+    filter_dims.w = 1;
+    filter_dims.c = 1;
+    bias_dims.n = 1;
+    bias_dims.h = 1;
+    bias_dims.w = 1;
+    bias_dims.c = 1;
+    out_dims.n = 1;
+    out_dims.h = 1;
+    out_dims.w = 1;
+    out_dims.c = 1;
+    if (arm_fully_connected_s8(&ctx, &fc, &q, &in_dims, (const int8_t *)inputs[0], &filter_dims,
+                               (const int8_t *)inputs[1], &bias_dims, g_cmsis_bias, &out_dims,
+                               (int8_t *)outputs[0]) != ARM_CMSIS_NN_SUCCESS) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    return INFR_OK;
+}
+
+#define K_DOT cmsis_fc8 /* never reached: BENCH_SET 1 and 4 are refused above */
+#define K_FC8 cmsis_fc8
+#else
+#define K_DOT infr_scalar_dot_i8
+#define K_FC8 infr_scalar_fc_i8
+#endif
 
 #ifndef N_MACS
 #define N_MACS 576U /* one MobileNet pointwise window: 3x3 taps x 64 channels */
@@ -84,12 +213,77 @@ static float g_out_f[1];
 static int8_t g_left_i[N_MACS];
 static int8_t g_right_i[N_MACS];
 static int32_t g_out_i[1];
+static int8_t g_out_q8[1];
+
+/* The int8 kernels refuse a null quant, so an image that passed `NULL` to measure them would be
+ * measuring the three-instruction early return.
+ *
+ * Two encodings, because the two are **different amounts of work** and confusing them would report
+ * the wrong one as the cost:
+ *
+ *   `k_q8_fixed`    the pair `requant_multiplier_q31`/`requant_shift` is filled, which is the form
+ *                   `infr_quant_set_requant()` writes and the form the reference kernels execute.
+ *                   Picked by `multiply_by_q31` + clamp.
+ *   `k_q8_portable` only the float is filled. That is legal -- the struct documents it as "portable
+ *                   form only" -- and it takes the double path (`__aeabi_dmul`/`dadd`/`d2iz`).
+ *
+ * The fixed pair is hand-filled here rather than produced by `infr_quant_set_requant()` so that a
+ * soft-float `frexp`/`ldexp` call cannot land inside the measured region. Derivation, checkable by
+ * hand: ratio = 2^-11, `frexp` gives mantissa 0.5 and exponent -10, so the multiplier is
+ * 0.5 * 2^31 = 2^30 and the shift is -10; the float is 2^30 * 2^-10 / 2^31 = 2^-11, which is what
+ * is written below.
+ *
+ * int8 内核拒绝空 quant，所以给它们传 `NULL` 去测量的镜像，量到的是那条三条指令的提前返回。
+ *
+ * 两种写法，因为两者的**工作量不同**，混为一谈就会把错的那个当成成本报出去：
+ *
+ *   `k_q8_fixed`    填了 `requant_multiplier_q31`/`requant_shift` 对，即
+ *                   `infr_quant_set_requant()` 写入、参考内核执行的形式。走 `multiply_by_q31`
+ *                   + 夹取。
+ *   `k_q8_portable` 只填 float。它是合法的（结构体把它写作“只有可移植形式”），走 double 路径
+ *                   （`__aeabi_dmul`/`dadd`/`d2iz`）。
+ *
+ * 定点对在这里手填而不是调 `infr_quant_set_requant()`，是为了不让软浮点的 `frexp`/`ldexp` 落进
+ * 被测量区间。推导（可手算核对）：比率 2^-11，`frexp` 得尾数 0.5、指数 -10，于是乘子为
+ * 0.5 * 2^31 = 2^30、移位 -10；float 为 2^30 * 2^-10 / 2^31 = 2^-11，即下面所写。 */
+static const infr_quant k_q8_fixed = {
+    .kind = INFR_QUANT_PER_TENSOR,
+    .scale = 1.0F / 128.0F,
+    .zero_point = 0,
+    .requant_multiplier = 1.0F / 2048.0F,
+    .requant_multiplier_q31 = 1073741824, /* 2^30 */
+    .requant_shift = -10,
+    .channel_scales = NULL,
+    .channel_zero_points = NULL,
+    .channel_count = 1U,
+    .axis = 0U,
+};
+
+static const infr_quant k_q8_portable = {
+    .kind = INFR_QUANT_PER_TENSOR,
+    .scale = 1.0F / 128.0F,
+    .zero_point = 0,
+    .requant_multiplier = 1.0F / 1024.0F,
+    .requant_multiplier_q31 = 0,
+    .requant_shift = 0,
+    .channel_scales = NULL,
+    .channel_zero_points = NULL,
+    .channel_count = 1U,
+    .axis = 0U,
+};
+
+#if defined(Q8_PORTABLE)
+#define K_Q8 (&k_q8_portable)
+#else
+#define K_Q8 (&k_q8_fixed)
+#endif
 
 void reset_handler(void) {
     const void *in_f[2] = {g_left, g_right};
     void *out_f[1] = {g_out_f};
     const void *in_i[2] = {g_left_i, g_right_i};
     void *out_i[1] = {g_out_i};
+    void *out_q8[1] = {g_out_q8};
     uint32_t i;
 
     enable_fpu();
@@ -112,17 +306,22 @@ void reset_handler(void) {
     }
 
 #if !defined(NO_KERNEL)
-#if !defined(ONLY_DOT)
-    (void)infr_scalar_fc_f32(in_f, out_f, N_MACS, 0);
+#if BENCH_SET == 0 || BENCH_SET == 1 || BENCH_SET == 4
+    require_ok(K_DOT(in_i, out_i, N_MACS, K_Q8));
 #endif
-#if !defined(ONLY_FC)
-    (void)infr_scalar_dot_i8(in_i, out_i, N_MACS, 0);
+#if BENCH_SET == 0 || BENCH_SET == 2
+    require_ok(infr_scalar_fc_f32(in_f, out_f, N_MACS, NULL));
+#endif
+#if BENCH_SET == 3 || BENCH_SET == 4
+    require_ok(K_FC8(in_i, out_q8, N_MACS, K_Q8));
 #endif
 #else
     (void)in_f;
     (void)out_f;
     (void)in_i;
     (void)out_i;
+    (void)out_q8;
+    (void)K_Q8;
 #endif
 
     finish(0);

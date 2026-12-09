@@ -10,15 +10,78 @@
 # 指令数，绝不报时间）。
 #
 # Usage / 用法:
-#   bash .github/project/qa/measure/mcu/run_mcu_instr.sh            # 576 MAC, soft float
-#   bash .github/project/qa/measure/mcu/run_mcu_instr.sh 64         # 64 MAC
-#   bash .github/project/qa/measure/mcu/run_mcu_instr.sh 576 hard   # enable the FPU, hard float
+#   bash .github/project/qa/measure/mcu/run_mcu_instr.sh                  # 576 MAC, soft, scalar
+#   bash .github/project/qa/measure/mcu/run_mcu_instr.sh 64               # 64 MAC
+#   bash .github/project/qa/measure/mcu/run_mcu_instr.sh 576 hard         # enable the FPU, hard float
+#   bash .github/project/qa/measure/mcu/run_mcu_instr.sh 576 soft arm_m   # the DSP tier instead
+#
+# The third argument picks **which tier's bodies** fill the same harness. Both tiers link into the
+# same image either way (`infr_kernel_init` registers every tier unconditionally), so what changes is
+# only which symbol the bench calls -- same board, same compiler, same source tree.
+#
+# 第三个参数选择**哪个档位的内核体**填充同一个 harness。两种情况下两个档位都链进同一张镜像
+# （`infr_kernel_init` 无条件登记每个档位），变的只是 bench 调哪个符号——同板、同编译器、同源树。
 set -u
 
 N_MACS=${1:-576}
 FLOAT_ABI=${2:-soft}
+TIER_KNOB=${3:-scalar}
+Q8_KIND=${4:-fixed}
 CPU=${CPU:-cortex-m4}
 BOARD=${BOARD:-mps2-an386}
+
+case "$Q8_KIND" in
+fixed) Q8_DEFS=() ;;
+portable) Q8_DEFS=(-DQ8_PORTABLE) ;;
+*)
+    echo "run_mcu_instr: unknown requant encoding '$Q8_KIND' (fixed|portable)" >&2
+    exit 2
+    ;;
+esac
+
+case "$TIER_KNOB" in
+scalar)
+    # `fc` is the fp32 cell (soft/hard is a float-ABI question) and `fc8` is the int8 cell that has a
+    # body in both tiers -- that pair is what makes a tier comparison possible at all.
+    # `fc` 是 fp32 格（soft/hard 是浮点 ABI 问题），`fc8` 是两档都有内核体的 int8 格——正是这一对让
+    # 档位比较成为可能。
+    VARIANT_LIST=(base:NO_KERNEL dot:BENCH_SET=1 fc:BENCH_SET=2 both:BENCH_SET=0 fc8:BENCH_SET=3)
+    TIER_DEFS=()
+    SUM_LABEL=both
+    SUM_PARTS="dot fc"
+    ;;
+arm_m)
+    # The DSP tier has no fp32 body (by design: `src/kernel/arm_m/` is dot/fc/relu on int8/int16), so
+    # its row set is the int8 one. `both8` is the additivity partner.
+    # DSP 档位没有 fp32 内核体（这是设计：`src/kernel/arm_m/` 是 int8/int16 上的 dot/fc/relu），所以
+    # 它的行集合是 int8 那一套。`both8` 是additivity 的对家。
+    VARIANT_LIST=(base:NO_KERNEL dot:BENCH_SET=1 fc8:BENCH_SET=3 both8:BENCH_SET=4)
+    TIER_DEFS=(-DBENCH_ARM_M)
+    SUM_LABEL=both8
+    SUM_PARTS="dot fc8"
+    ;;
+cmsis)
+    # The opponent column. CMSIS-NN 8.0.0 is compiled **into the same image** with the same house
+    # compiler and the same flags, so the comparison is one number against another and not one
+    # build against another. Two rows only: CMSIS-NN publishes no int8 dot product, so there is no
+    # opponent for the `dot` row and no additivity partner -- the bench refuses BENCH_SET 1/4 with a
+    # `#error` rather than measuring something else under the wrong name.
+    #
+    # 对手列。CMSIS-NN 8.0.0 用**同一个 house 编译器、同一套开关**编进**同一张镜像**，所以比较是一个数
+    # 对另一个数，而不是一次构建对另一次构建。只有两行：CMSIS-NN 不提供 int8 点积，因此 `dot` 行没有
+    # 对手、也没有 additivity 对家——bench 用 `#error` 拒绝 BENCH_SET 1/4，而不是换个东西顶着这个名
+    # 字去量。
+    VARIANT_LIST=(base:NO_KERNEL fc8:BENCH_SET=3)
+    TIER_DEFS=(-DBENCH_CMSIS_NN)
+    SUM_LABEL=""
+    SUM_PARTS=""
+    NEED_CMSIS=1
+    ;;
+*)
+    echo "run_mcu_instr: unknown tier '$TIER_KNOB' (scalar|arm_m|cmsis)" >&2
+    exit 2
+    ;;
+esac
 
 ROOT=$(cd "$(dirname "$0")/../../../../.." && pwd)
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -74,32 +137,128 @@ build_objects() {
 count() {
     local elf=$1 trace
     trace=$(mktemp /tmp/infr_mcu_instr_XXXXXX.log)
-    # `-d exec -singlestep` works in system emulation too, and is deterministic there as well.
-    # `-d exec -singlestep` 在系统模式下同样可用，而且同样确定。
-    timeout 300 qemu-system-arm -M "$BOARD" -nographic -semihosting -kernel "$elf" \
-        -d exec -singlestep >/dev/null 2>"$trace"
+    # The argv shape is copied from `qa/qemu/run_kat.py`, the only counter on this box that is
+    # known to work: `-display/-monitor/-serial none` plus
+    # `-semihosting-config enable=on,target=native`.
+    #
+    # The first version of this script used bare `-nographic` + `-semihosting` and hung for the
+    # whole `timeout` while the trace stayed **empty** -- QEMU never executed a single block. A
+    # hang with zero traces is not a slow emulator, it is an emulator that never started working:
+    # `-nographic` muxes the monitor onto stdio, and the stdin of a background terminal never
+    # reaches EOF. The ELFs from that run execute 7935 blocks in under a second today with the
+    # argv below, so the image was never the problem.
+    #
+    # argv 形状抄自 `qa/qemu/run_kat.py`（本机唯一确认可用的计数器）：
+    # `-display/-monitor/-serial none` 配 `-semihosting-config enable=on,target=native`。
+    #
+    # 本脚本第一版用裸 `-nographic` + `-semihosting`，结果整整耗完 `timeout` 而 trace 是**空的**
+    # ——QEMU 一条块都没执行。"卡住且零 trace" 不是模拟器慢，是模拟器从没开始干活：
+    # `-nographic` 会把 monitor 复用到 stdio 上，而后台终端的 stdin 永远等不到 EOF。那批 ELF 用
+    # 下面的 argv 今天一秒内就跑完 7935 个块，所以镜像从来不是问题所在。
+    #
+    # `-D` sends the `-d` log into a file of our choosing instead of stderr, so a QEMU that dies
+    # before executing anything leaves its own explanation in the same file we are about to read.
+    # `-D` 把 `-d` 日志写进我们指定的文件而不是 stderr，于是"还没执行就死掉"的 QEMU 会把它的解释
+    # 留在我们紧接着要读的那个文件里。
+    #
+    # `-singlestep` is not decoration: without it `-d exec` logs one line per **translated block**,
+    # and the same base image reads 542 instead of 7935. That is a 14.6x undercount that no
+    # determinism check can catch, because it is stable. Measured, on purpose, both ways.
+    # `-singlestep` 不是装饰：不给它，`-d exec` 每**翻译块**只记一行，同一张 base 镜像读出 542 而不是
+    # 7935——一个 14.6 倍的少算，而且任何"两次一致"的检查都抓不到，因为它稳定。这个对比是特意量的。
+    timeout "${TIME_LIMIT:-120}" qemu-system-arm -M "$BOARD" \
+        -display none -monitor none -serial none \
+        -semihosting-config enable=on,target=native \
+        -kernel "$elf" -d exec -singlestep -D "$trace" >/dev/null 2>&1
     local rc=$?
     local n
-    n=$(grep -c '^Trace' "$trace")
-    rm -f "$trace"
+    n=$(grep -c '^Trace' "$trace" 2>/dev/null)
+    n=${n:-0}
     if [ "$rc" -ne 0 ]; then
         echo "run_mcu_instr: $elf exited $rc after $n instructions" >&2
+        # Keep the trace and show everything that is not a block: that is where QEMU says why.
+        # 保留 trace 并显示所有非块行：QEMU 的原因就写在那里。
+        echo "run_mcu_instr: trace kept at $trace; non-Trace lines follow:" >&2
+        grep -v '^Trace' "$trace" 2>/dev/null | head -20 >&2
         return 1
     fi
+    rm -f "$trace"
     echo "$n"
 }
 
 echo "run_mcu_instr: $VER"
-echo "run_mcu_instr: board=$BOARD cpu=$CPU float=$FLOAT_ABI macs=$N_MACS"
+echo "run_mcu_instr: board=$BOARD cpu=$CPU float=$FLOAT_ABI tier=$TIER_KNOB q8=$Q8_KIND macs=$N_MACS"
 
 build_objects || { echo "run_mcu_instr: object build failed" >&2; exit 3; }
 
+TIER_OBJS=()
+TIER_INCS=()
+if [ "${NEED_CMSIS:-0}" = 1 ]; then
+    # Resolve the opponent's **sources** the same way the toolchain is resolved: by globbing the
+    # Conan cache. A checkout is what the comparison needs -- CMSIS-NN is portable C, and the point
+    # is to measure it with *this* compiler and *this* `-mcpu`, which the host package cannot do.
+    #
+    # When the tree is absent the run **skips loudly and measures nothing**: a missing opponent is
+    # not a zero-cost opponent, and a table that silently loses its third column is worse than no
+    # table (INV-6 pattern: `workspace/`-dependent steps must skip with their reason printed).
+    #
+    # 对手的**源码**按解析工具链的同一口径解析：在 Conan 缓存里 glob。比较需要源码——CMSIS-NN 是可移植
+    # C，要的是用**这个**编译器、**这个** `-mcpu` 去量它，宿主包做不到这件事。
+    #
+    # 这棵树不在时，运行**响亮地跳过、什么都不量**：缺对手不等于零成本对手，一张安静地丢掉第三列的
+    # 表比没有表更糟（INV-6 的模式：依赖 `workspace/` 的步骤必须打印理由后跳过）。
+    CMSIS_SRC=""
+    for d in "$HOME"/.conan2/p/cmsis*/s; do
+        if [ -f "$d/Source/FullyConnectedFunctions/arm_fully_connected_s8.c" ] \
+            && [ -f "$d/Include/arm_nnfunctions.h" ]; then
+            CMSIS_SRC=$d
+            break
+        fi
+    done
+    if [ -z "$CMSIS_SRC" ]; then
+        echo "run_mcu_instr: SKIP tier=cmsis: no CMSIS-NN source tree under ~/.conan2/p/cmsis*/s" >&2
+        echo "run_mcu_instr:              nothing was measured; install cmsis-nn or point the cache at one" >&2
+        exit 0
+    fi
+    TIER_INCS=(-I"$CMSIS_SRC/Include")
+    CMSIS_OBJ="$OUT/cmsisnn_obj_${FLOAT_ABI}"
+    if [ ! -f "$CMSIS_OBJ/.complete" ]; then
+        rm -rf "$CMSIS_OBJ"
+        mkdir -p "$CMSIS_OBJ"
+        n=0
+        for f in "$CMSIS_SRC"/Source/*/*.c; do
+            # The float families do not compile without the package's f16/f32 options -- measured:
+            # exactly the 38 files whose names end in `_f16`/`_f32` fail, with "unknown type name
+            # cmsis_nn_conv_params_f32". Skipping them by name is the same set the options gate,
+            # and anything else that fails is still a hard error below.
+            #
+            # 浮点家族在没有包的 f16/f32 选项时编不过——实测：恰好是名字以 `_f16`/`_f32` 结尾的那 38 个
+            # 文件失败，报 "unknown type name cmsis_nn_conv_params_f32"。按名字跳过它们，正是选项门控的
+            # 那个集合；而**别的**任何失败仍然会在下面成为硬错误。
+            case "$f" in
+            *_f16.c | *_f32.c) continue ;;
+            esac
+            base=$(echo "${f#"$CMSIS_SRC"/}" | tr '/' '_' | sed 's/\.c$//')
+            "$CC" -mcpu="$CPU" -mthumb -O2 -std=c11 "${FP_FLAGS[@]}" "${TIER_INCS[@]}" \
+                -c "$f" -o "$CMSIS_OBJ/$base.o" || {
+                echo "run_mcu_instr: CMSIS-NN object failed: $f" >&2
+                exit 4
+            }
+            n=$((n + 1))
+        done
+        : >"$CMSIS_OBJ/.complete"
+        echo "run_mcu_instr: CMSIS-NN objects: $n (from $CMSIS_SRC)"
+    fi
+    TIER_OBJS=("$CMSIS_OBJ"/*.o)
+fi
+
 build_variant() {
-    local name=$1 defs=$2 elf="$OUT/${FLOAT_ABI}_$1.elf"
+    local name=$1 defs=$2 elf="$OUT/${FLOAT_ABI}_${TIER_KNOB}_${Q8_KIND}_$1.elf"
     # shellcheck disable=SC2086
     "$CC" -mcpu="$CPU" -mthumb -O2 -std=c11 -I"$ROOT/include" -I"$ROOT/src/kernel/scalar" \
-        "${FP_FLAGS[@]}" $defs -DN_MACS="$N_MACS" -T "$HERE/link.ld" -nostartfiles \
-        --specs=nosys.specs "$HERE/bench.c" "$OBJ"/*.o -lm -lgcc -o "$elf" 2>"$OUT/$name.build.log"
+        "${TIER_INCS[@]}" "${FP_FLAGS[@]}" "${TIER_DEFS[@]}" "${Q8_DEFS[@]}" $defs -DN_MACS="$N_MACS" \
+        -T "$HERE/link.ld" -nostartfiles --specs=nosys.specs "$HERE/bench.c" "$OBJ"/*.o "${TIER_OBJS[@]}" \
+        -lm -lgcc -o "$elf" 2>"$OUT/$name.build.log"
     if [ $? -ne 0 ]; then
         echo "run_mcu_instr: link failed for $name, see $OUT/$name.build.log" >&2
         return 1
@@ -108,7 +267,14 @@ build_variant() {
 }
 
 ok=0
-for variant in base:NO_KERNEL fc:ONLY_DOT dot:ONLY_FC both:; do
+# Label == what it keeps. The first version had `fc:ONLY_DOT dot:ONLY_FC`, i.e. the printed label
+# named the kernel that was **excluded**; a label that lies is the same class of defect as a
+# measurement that lies, so the pairing is asserted by the only-dot / only-fc rows summing to
+# `both`.
+# 标签 == 它保留的那个内核。第一版写的是 `fc:ONLY_DOT dot:ONLY_FC`，即标签指的是被**排除**的内核；
+# 标签说谎和测量说谎是同一类缺陷，所以这里的配对由"两条单跑之和等于合并那次"来兜底。
+declare -A RESULT=()
+for variant in "${VARIANT_LIST[@]}"; do
     name=${variant%%:*}
     defs=${variant#*:}
     elf=$(build_variant "$name" "${defs:+-D$defs}") || { ok=1; continue; }
@@ -119,7 +285,40 @@ for variant in base:NO_KERNEL fc:ONLY_DOT dot:ONLY_FC both:; do
         ok=1
         continue
     fi
+    RESULT[$name]=$a
     printf '  %-5s %10s\n' "$name" "$a"
 done
+
+# The subtraction is only legitimate if the parts add up: the base run shares the fills and the
+# exit path with every variant, so `both - base` must equal `(dot - base) + (fc - base)`.
+#
+# Measured residual: **+2** (both is 2 instructions *cheaper* than the sum of the parts), at
+# N_MACS=64 and again at 576 -- the size does not follow N, so it is not a per-element effect. The
+# two calls sit next to each other in one basic block and share the argument setup (array address
+# and the null `quant` pointer), which the compiler computes once. That is why the check carries a
+# tolerance instead of demanding equality: a strict 0 would fire on correct code, and "make it
+# equal" would mean defeating the compiler.
+#
+# 相减只有在"部分能合起来"时才合法：base 与每个变体共享填充与退出路径，所以
+# `both - base` 必须等于 `(dot - base) + (fc - base)`。
+#
+# 实测残差：**+2**（both 比两部分之和少 2 条），N_MACS=64 与 576 都是 2——它不随 N 变，所以不是
+# 逐元素效应。两个调用在同一个基本块里相邻，共享实参准备（数组地址与空 `quant` 指针），编译器只算
+# 一次。所以这条检查带容差而不是要求严格相等：严格 0 会在正确代码上误报，而"让它相等"等于跟编译器
+# 对着干。
+if [ -n "${SUM_LABEL:-}" ] && [ -n "${RESULT[base]:-}" ] && [ -n "${RESULT[$SUM_LABEL]:-}" ]; then
+    delta=$(( RESULT[$SUM_LABEL] - RESULT[base] ))
+    parts=$(( 0 ))
+    for name in $SUM_PARTS; do
+        if [ -n "${RESULT[$name]:-}" ]; then parts=$(( parts + RESULT[$name] - RESULT[base] )); fi
+    done
+    nparts=$(printf '%s\n' $SUM_PARTS | wc -l)
+    printf '  %-5s %10s  (%s - base; %s - %s*base = %s, residual %s)\n' \
+        net "$delta" "$SUM_LABEL" "$SUM_PARTS" "$(( 1 + nparts ))" "$parts" "$(( delta - parts ))"
+    if [ $(( delta - parts )) -gt 8 ] || [ $(( parts - delta )) -gt 8 ]; then
+        echo "run_mcu_instr: additivity broken: $SUM_LABEL-base=$delta, parts sum=$parts" >&2
+        ok=1
+    fi
+fi
 
 exit "$ok"
