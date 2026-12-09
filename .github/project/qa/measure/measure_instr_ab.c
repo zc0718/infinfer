@@ -348,6 +348,54 @@ int main(int argc, char **argv) {
         return 6;
     }
 
+    /* The two non-convolution operators. Both read the same input the convolution uses, so their
+     * numbers sit on the same axis as the ones already in the ledger. Call counts are **read out of
+     * the operators**, not assumed: `max_pool2d` calls `max` once per (output pixel, channel) -- the
+     * loop nest in `pool.cpp:227-257` -- and `mean_hw` calls `sum` once and `scale` once per channel
+     * (`mean.cpp:85` / `:93`).
+     *
+     * 两个非卷积算子。两者都读卷积用的同一张输入，于是数字与台账里已有的同轴。调用次数是**从算子里
+     * 读出来的**，不是假设的：`max_pool2d` 每个（输出像素, 通道）调一次 `max`——见 `pool.cpp:227-257`
+     * 的循环嵌套；`mean_hw` 每通道各调一次 `sum` 与一次 `scale`（`mean.cpp:85` / `:93`）。 */
+    if (op == 1U || op == 2U) {
+        const size_t elems = (op == 1U) ? (size_t)(n / k) * (size_t)(n / k) * c : (size_t)c;
+        const size_t pcalls = (op == 1U) ? elems : (size_t)2U * c;
+        infr_shape ps = {0};
+        ps.rank = 4U;
+        ps.dims[0] = 1U;
+        ps.dims[1] = (op == 1U) ? (n / k) : 1U;
+        ps.dims[2] = (op == 1U) ? (n / k) : 1U;
+        ps.dims[3] = c;
+        ps.elem_count = (uint32_t)elems;
+        infr_tensor po;
+        if (infr_tensor_init(&po, out, INFR_DTYPE_F32, &ps) != INFR_OK) {
+            return 5;
+        }
+        infr_status prc;
+        if (op == 1U) {
+            infr_pool_params pool = {0};
+            pool.kernel_h = k;
+            pool.kernel_w = k;
+            pool.stride_h = k;
+            pool.stride_w = k;
+            pool.channels = c;
+            prc = infr_max_pool2d_f32(&ti, &pool, &po, &ws);
+        } else {
+            prc = infr_mean_hw_f32(&ti, &po, &ws);
+        }
+        double psum = 0.0;
+        for (size_t i = 0; i < elems; ++i) {
+            psum += (double)out[i] * (double)(i + 1U);
+        }
+        (void)printf("rc=%d op=%u n=%u tier=%d k=%u ch=%u calls=%zu elems=%zu checksum=%.6f\n", (int)prc, op, n,
+                     (int)infr_kernel_tier(), k, c, pcalls, elems, psum);
+        free(in);
+        free(w);
+        free(out);
+        free(arena);
+        return prc == INFR_OK ? 0 : 7;
+    }
+
     infr_conv2d_params params = {0};
     params.kernel_h = k == 0U ? 1U : k;
     params.kernel_w = params.kernel_h;
