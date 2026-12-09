@@ -252,6 +252,98 @@ infr_status infr_container_find_section(const infr_container *container, uint32_
  */
 uint32_t infr_container_crc32(const void *data, uint32_t len);
 
+/**
+ * @brief [en] One section as the writer should lay it out.
+ * @brief [zh] 写入器要排布的一段。
+ * @note [en] `data` is borrowed for the duration of `infr_container_build` and never retained, so a
+ *            caller can build from a stack payload.
+ * @note [zh] `data` 只在 `infr_container_build` 期间借用、绝不保留，所以调用方可以从栈上的
+ *           载荷直接构建。
+ * @since 0.1.0
+ */
+typedef struct infr_container_input {
+    /**
+     * @brief [en] Section type from `infr_section_type`; unknown types are packed verbatim.
+     * @brief [zh] `infr_section_type` 的段类型；未知类型原样打包。
+     */
+    uint32_t type;
+    /**
+     * @brief [en] Flags; bit 0 means "required".
+     * @brief [zh] 标志；第 0 位表示"必需"。
+     */
+    uint32_t flags;
+    /**
+     * @brief [en] Payload bytes, or null when `size` is zero.
+     * @brief [zh] 载荷字节；`size` 为零时可为空。
+     */
+    const void *data;
+    /**
+     * @brief [en] Payload length in bytes.
+     * @brief [zh] 载荷字节数。
+     */
+    uint32_t size;
+} infr_container_input;
+
+/**
+ * @brief [en] The buffer `infr_container_build` needs for these sections.
+ * @brief [zh] 这些段让 `infr_container_build` 需要的缓冲区大小。
+ * @param sections [en] Sections in the order they should appear.
+ * @param sections [zh] 段，按希望出现的顺序。
+ * @param count [en] How many; at most `INFR_CONTAINER_MAX_SECTIONS`.
+ * @param count [zh] 段数；至多 `INFR_CONTAINER_MAX_SECTIONS`。
+ * @return [en] The exact byte count, or 0 when the input cannot be packed (null with a non-zero
+ *         count, too many sections, or a size that overflows 32 bits with its padding).
+ * @return [zh] 精确字节数；输入无法打包时（非零段数配空指针、段数超上限、或长度连对齐一起
+ *         溢出 32 位）返回 0。
+ * @note [en] Each section starts on an 8-byte boundary and the last one ends exactly at the end of
+ *            the buffer: the reader refuses trailing bytes and overlapping sections, so the writer
+ *            pads **between** sections and never after the last one. Alignment is spelled out
+ *            because `PLAN`/`TENSORS` payloads are read through aligned loads on some targets.
+ * @note [zh] 每段从 8 字节边界开始，最后一段正好结束在缓冲区末尾：读取器拒绝尾随字节与重叠
+ *           段，所以写入器只在**段与段之间**填充，绝不在最后一段之后补。对齐写明白是因为
+ *           `PLAN`/`TENSORS` 的载荷在某些目标上按对齐宽度读。
+ * @since 0.1.0
+ */
+uint32_t infr_container_required(const infr_container_input *sections, uint32_t count);
+
+/**
+ * @brief [en] Pack sections into a container that `infr_container_open` accepts.
+ * @brief [zh] 把若干段打成 `infr_container_open` 能接受的容器。
+ * @param out [en] The buffer to fill; owned by the caller.
+ * @param out [zh] 要填的缓冲区；归调用方所有。
+ * @param capacity [en] Its size in bytes; must be at least `infr_container_required(...)`.
+ * @param capacity [zh] 它的字节数；必须不小于 `infr_container_required(...)`。
+ * @param sections [en] Sections in the order they should appear.
+ * @param sections [zh] 段，按希望出现的顺序。
+ * @param count [en] How many; at most `INFR_CONTAINER_MAX_SECTIONS`.
+ * @param count [zh] 段数；至多 `INFR_CONTAINER_MAX_SECTIONS`。
+ * @param written [en] Receives the exact byte count; may be null.
+ * @param written [zh] 接收精确字节数；可为空。
+ * @param why [en] Optional refusal reason, as in `infr_container_open`.
+ * @param why [zh] 可选的拒绝原因，同 `infr_container_open`。
+ * @return [en] `INFR_OK` when packed; `INFR_ERR_INVALID_ARGUMENT` for a null argument or a
+ *         caller field the reader would refuse (a null payload with a non-zero size);
+ *         `INFR_ERR_BUFFER_TOO_SMALL` when `capacity` is short; `INFR_ERR_UNSUPPORTED` for more
+ *         sections than the ceiling.
+ * @return [zh] 打包成功时 `INFR_OK`；参数为空、或调用方给的域会被读取器拒绝（长度非零而载荷为
+ *         空）时 `INFR_ERR_INVALID_ARGUMENT`；`capacity` 不够时 `INFR_ERR_BUFFER_TOO_SMALL`；
+ *         段数超过上限时 `INFR_ERR_UNSUPPORTED`。
+ * @note [en] The writer exists so the format is two-way **inside the library**: until 2026-12-09
+ *            the reader was shipped and the only writer was a Python prototype in `/tmp`, which
+ *            meant every `.infr` in the tree had been produced by a script that could not be tested
+ *            from the C++ suite. The per-section CRC32 is computed here, so a container built by
+ *            this function and then refused by `infr_container_open` is a bug in one of the two,
+ *            and `container_v0.cpp` asserts exactly that round trip.
+ * @note [zh] 写入器存在的理由：让格式在**库内**就是双向的。2026-12-09 之前读取器已出货，而唯一
+ *           的写入器是 `/tmp` 里的 Python 原型——这意味着树里每一个 `.infr` 都由一个无法从
+ *           C++ 用例里测试的脚本产生。每段 CRC32 在本地计算，所以"本函数造出的容器被
+ *           `infr_container_open` 拒绝"只可能是二者之一的缺陷，`container_v0.cpp` 断言的正是
+ *           这条往返。
+ * @since 0.1.0
+ */
+infr_status infr_container_build(void *out, uint32_t capacity, const infr_container_input *sections, uint32_t count,
+                                 uint32_t *written, const char **why);
+
 #ifdef __cplusplus
 }
 #endif

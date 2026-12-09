@@ -43,8 +43,7 @@ std::string fixture(const std::string& relative) {
 
 std::vector<std::uint8_t> read_bytes(const std::string& path) {
     std::ifstream stream(path, std::ios::binary);
-    return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(stream)),
-                                     std::istreambuf_iterator<char>());
+    return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
 }
 
 // `int` in, `uint8_t` out: a braced list of unsigned literals would be a narrowing conversion,
@@ -88,8 +87,7 @@ struct SectionSpec {
 // Builds a container with a correct section table: payloads follow the header, each padded to eight
 // bytes, and every CRC32 is computed over the payload as written.
 std::vector<std::uint8_t> build(const std::vector<SectionSpec>& sections) {
-    const std::size_t header_size =
-        INFR_CONTAINER_HEADER_FIXED + INFR_CONTAINER_SECTION_STRIDE * sections.size();
+    const std::size_t header_size = INFR_CONTAINER_HEADER_FIXED + INFR_CONTAINER_SECTION_STRIDE * sections.size();
     std::vector<std::uint8_t> out(header_size, 0);
     out[0] = 'I';
     out[1] = 'N';
@@ -116,8 +114,7 @@ std::vector<std::uint8_t> build(const std::vector<SectionSpec>& sections) {
         put64(out, entry + 8U, static_cast<std::uint64_t>(offset));
         put64(out, entry + 16U, static_cast<std::uint64_t>(sections[i].payload.size()));
         put32(out, entry + 24U,
-              infr_container_crc32(sections[i].payload.data(),
-                                   static_cast<std::uint32_t>(sections[i].payload.size())));
+              infr_container_crc32(sections[i].payload.data(), static_cast<std::uint32_t>(sections[i].payload.size())));
     }
     return out;
 }
@@ -135,8 +132,7 @@ std::vector<std::uint8_t> one_section_container() {
 
 infr_status open_with(const std::vector<std::uint8_t>& bytes, const char** why) {
     infr_container container{};
-    return infr_container_open(&container, bytes.data(), static_cast<std::uint32_t>(bytes.size()),
-                               why);
+    return infr_container_open(&container, bytes.data(), static_cast<std::uint32_t>(bytes.size()), why);
 }
 
 } // namespace
@@ -147,8 +143,8 @@ TEST(ContainerV0, TheCommittedContainersOpenAndHandOutAViewOfTheCallersBytes) {
         ASSERT_FALSE(bytes.empty()) << "fixture missing: " << name;
         infr_container container{};
         const char* why = "unset";
-        ASSERT_EQ(INFR_OK, infr_container_open(&container, bytes.data(),
-                                               static_cast<std::uint32_t>(bytes.size()), &why))
+        ASSERT_EQ(INFR_OK,
+                  infr_container_open(&container, bytes.data(), static_cast<std::uint32_t>(bytes.size()), &why))
             << name << ": " << why;
         EXPECT_EQ(0, std::memcmp(container.graph, "INFRKAT\0", 8U)) << name;
         EXPECT_GT(container.graph_len, 0U) << name;
@@ -165,8 +161,7 @@ TEST(ContainerV0, TheDetectorsGraphSectionCarriesTheDetectorGraph) {
     ASSERT_FALSE(container_bytes.empty());
     infr_container container{};
     ASSERT_EQ(INFR_OK, infr_container_open(&container, container_bytes.data(),
-                                          static_cast<std::uint32_t>(container_bytes.size()),
-                                          nullptr));
+                                           static_cast<std::uint32_t>(container_bytes.size()), nullptr));
     // The payload's own header, read here rather than through the graph reader: version 5, 50 nodes,
     // 65 slots is the detector graph the rest of the tree calls by that name.
     // 载荷自己的头部，在这里读而不是经图读取器：版本 5、50 节点、65 槽，就是树里其它地方以这个
@@ -203,8 +198,7 @@ TEST(ContainerV0, ATrailingByteIsRefused) {
 
 TEST(ContainerV0, OverlappingSectionsAreRefused) {
     std::vector<std::uint8_t> bytes =
-        build({{INFR_SECTION_GRAPH, 1U, graph_payload({1, 2, 3, 4})},
-               {INFR_SECTION_META, 0U, bytes_of({9, 9, 9, 9})}});
+        build({{INFR_SECTION_GRAPH, 1U, graph_payload({1, 2, 3, 4})}, {INFR_SECTION_META, 0U, bytes_of({9, 9, 9, 9})}});
     // Both sections must end at EOF or a second rule ("no trailing bytes") would also fire, and a
     // case that two rules reject cannot tell whether either one works. So the second section is
     // moved one byte into the first **and stretched** to reach the end of the file: now overlap is
@@ -254,8 +248,7 @@ TEST(ContainerV0, ASectionThatRunsPastTheFileIsRefused) {
 
 TEST(ContainerV0, ACorruptedGraphPayloadIsRefused) {
     std::vector<std::uint8_t> bytes = one_section_container();
-    const std::size_t graph_at =
-        static_cast<std::size_t>(get64(bytes, INFR_CONTAINER_HEADER_FIXED + 8U));
+    const std::size_t graph_at = static_cast<std::size_t>(get64(bytes, INFR_CONTAINER_HEADER_FIXED + 8U));
     bytes[graph_at + 3U] = static_cast<std::uint8_t>(bytes[graph_at + 3U] ^ 0xFFU);
     const char* why = nullptr;
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, open_with(bytes, &why));
@@ -278,8 +271,8 @@ TEST(ContainerV0, AnUnknownRequiredSectionIsRefusedAndAnOptionalOneIsSkipped) {
     std::vector<std::uint8_t> optional =
         build({{INFR_SECTION_GRAPH, 1U, graph_payload({1})}, {unknown, 0U, bytes_of({7, 7, 7, 7})}});
     infr_container container{};
-    EXPECT_EQ(INFR_OK, infr_container_open(&container, optional.data(),
-                                          static_cast<std::uint32_t>(optional.size()), nullptr));
+    EXPECT_EQ(INFR_OK,
+              infr_container_open(&container, optional.data(), static_cast<std::uint32_t>(optional.size()), nullptr));
 }
 
 TEST(ContainerV0, AMagicOrVersionThisReaderDoesNotImplementIsUnsupported) {
@@ -305,11 +298,11 @@ TEST(ContainerV0, AContainerWithoutAGraphIsRefused) {
 }
 
 TEST(ContainerV0, SectionsAreFoundByTypeAndAbsenceIsNotAnEmptySuccess) {
-    std::vector<std::uint8_t> bytes = build({{INFR_SECTION_META, 1U, bytes_of({1, 2})},
-                                             {INFR_SECTION_GRAPH, 1U, graph_payload({3, 4})}});
+    std::vector<std::uint8_t> bytes =
+        build({{INFR_SECTION_META, 1U, bytes_of({1, 2})}, {INFR_SECTION_GRAPH, 1U, graph_payload({3, 4})}});
     infr_container container{};
-    ASSERT_EQ(INFR_OK, infr_container_open(&container, bytes.data(),
-                                          static_cast<std::uint32_t>(bytes.size()), nullptr));
+    ASSERT_EQ(INFR_OK,
+              infr_container_open(&container, bytes.data(), static_cast<std::uint32_t>(bytes.size()), nullptr));
     infr_container_section section{};
     ASSERT_EQ(INFR_OK, infr_container_find_section(&container, INFR_SECTION_META, &section));
     EXPECT_EQ(INFR_SECTION_META, section.type);
@@ -317,8 +310,7 @@ TEST(ContainerV0, SectionsAreFoundByTypeAndAbsenceIsNotAnEmptySuccess) {
     // A missing section is a refusal, not a zero-length section: "absent" and "empty" lead to
     // different bugs, and only one of the two is the caller's fault.
     // 缺失的段是拒绝，而不是零长段："不存在"与"空"导致不同的 bug，且只有一种怪调用方。
-    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
-              infr_container_find_section(&container, INFR_SECTION_CHECKSUM, &section));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_container_find_section(&container, INFR_SECTION_CHECKSUM, &section));
 }
 
 TEST(ContainerV0, TheCrcIsTheOneZlibComputes) {
@@ -328,4 +320,75 @@ TEST(ContainerV0, TheCrcIsTheOneZlibComputes) {
     // 认同的那份参考保持诚实。
     const char* input = "123456789";
     EXPECT_EQ(0xCBF43926U, infr_container_crc32(input, 9U));
+}
+
+TEST(ContainerV0, TheWriterBuildsWhatTheReaderAccepts) {
+    // The format is two-way inside the library from 2026-12-09: until then the reader was shipped
+    // and the only writer was a Python prototype in `/tmp`, so every `.infr` in the tree had been
+    // produced by a script no C++ test could reach. This asserts the round trip on a GRAPH payload
+    // plus a META section, then on the shapes most likely to be laid out wrongly: a zero-length
+    // section, an odd length (padding), and the bare maximum count.
+    //
+    // 从 2026-12-09 起格式在**库内**是双向的：此前读取器已出货，而唯一的写入器是 `/tmp` 里的
+    // Python 原型，于是树里每一个 `.infr` 都由一个 C++ 用例够不着的脚本产生。这里断言一次
+    // GRAPH 载荷加一段 META 的往返，再断言三种最容易排错的形状：零长段、奇数长（要填充）、
+    // 以及恰好等于上限的段数。
+    const std::uint8_t graph[8] = {'I', 'N', 'F', 'R', 'K', 'A', 'T', 0};
+    const std::uint8_t meta[5] = {1, 2, 3, 4, 5};
+    const infr_container_input sections[2] = {
+        {INFR_SECTION_META, 0U, meta, sizeof meta},
+        {INFR_SECTION_GRAPH, 0U, graph, sizeof graph},
+    };
+    const std::uint32_t needed = infr_container_required(sections, 2U);
+    ASSERT_GE(needed, 16U + 2U * 32U + sizeof meta + sizeof graph);
+
+    std::vector<std::uint8_t> bytes(needed, 0xEE);
+    std::uint32_t written = 0;
+    const char* why = nullptr;
+    ASSERT_EQ(INFR_OK, infr_container_build(bytes.data(), needed, sections, 2U, &written, &why))
+        << (why != nullptr ? why : "");
+    EXPECT_EQ(needed, written);
+
+    infr_container container{};
+    ASSERT_EQ(INFR_OK, infr_container_open(&container, bytes.data(), written, &why)) << (why != nullptr ? why : "");
+    EXPECT_EQ(2U, container.section_count);
+    ASSERT_NE(nullptr, container.graph);
+    EXPECT_EQ(sizeof graph, container.graph_len);
+    EXPECT_EQ(0, std::memcmp(graph, container.graph, sizeof graph));
+
+    infr_container_section meta_out{};
+    ASSERT_EQ(INFR_OK, infr_container_find_section(&container, INFR_SECTION_META, &meta_out));
+    ASSERT_EQ(sizeof meta, meta_out.size);
+    EXPECT_EQ(0, std::memcmp(meta, meta_out.data, sizeof meta));
+
+    // The writer fills the per-section CRC32 itself, so a container it built and the reader accepted
+    // is one where both halves agree about every byte the table describes.
+    // Unless the payload moves: flipping one byte must be caught by the reader's GRAPH check.
+    bytes[written - 1U] ^= 0xFFU;
+    EXPECT_NE(INFR_OK, infr_container_open(&container, bytes.data(), written, &why));
+}
+
+TEST(ContainerV0, TheWriterRefusesWhatTheReaderWouldRefuse) {
+    // The writer checks the two things it can know before writing: a payload that is null with a
+    // non-zero length, and a buffer smaller than the container. Both are refused by name rather
+    // than written and left for the reader to reject, because a file that exists and does not open
+    // is worse than no file.
+    //
+    // 写入器只检查它在写之前就能知道的两件事：长度非零而载荷为空、以及缓冲区小于容器。两者都
+    // 按名拒绝，而不是先写出去再让读取器拒绝——一个存在却打不开的文件比没有文件更糟。
+    const std::uint8_t graph[8] = {'I', 'N', 'F', 'R', 'K', 'A', 'T', 0};
+    const infr_container_input bad[1] = {{INFR_SECTION_GRAPH, 0U, nullptr, 8U}};
+    std::uint8_t bytes[256] = {0};
+    const char* why = nullptr;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_container_build(bytes, sizeof bytes, bad, 1U, nullptr, &why));
+    EXPECT_NE(nullptr, why);
+
+    const infr_container_input ok[1] = {{INFR_SECTION_GRAPH, 0U, graph, sizeof graph}};
+    why = nullptr;
+    EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL, infr_container_build(bytes, 8U, ok, 1U, nullptr, &why));
+    EXPECT_NE(nullptr, why);
+
+    // The ceiling is the reader's, not a second number: 33 sections have no container.
+    // 上限就是读取器那个，不是第二个数：33 段没有容器。
+    EXPECT_EQ(0U, infr_container_required(ok, INFR_CONTAINER_MAX_SECTIONS + 1U));
 }

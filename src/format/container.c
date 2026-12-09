@@ -69,6 +69,29 @@ static uint32_t rd32(const unsigned char *p) {
 
 static uint64_t rd64(const unsigned char *p) { return (uint64_t)rd32(p) | ((uint64_t)rd32(p + 4U) << 32); }
 
+/* The write side of the same three widths. Kept next to the readers so a change to the format has
+ * both halves in one screen: the 2026-12-03 security fixes taught that a rule enforced on one side
+ * and forgotten on the other is how a file format starts disagreeing with itself.
+ *
+ * 同一组宽度的写侧。放在读取器旁边，是为了让"改格式"时两半同屏可见：2026-12-03 的安全修复
+ * 教过一遍——一边执行的规则、另一边忘了，就是文件格式开始自相矛盾的方式。 */
+static void wr16(unsigned char *p, uint16_t v) {
+    p[0] = (unsigned char)(v & 0xFFU);
+    p[1] = (unsigned char)((v >> 8) & 0xFFU);
+}
+
+static void wr32(unsigned char *p, uint32_t v) {
+    p[0] = (unsigned char)(v & 0xFFU);
+    p[1] = (unsigned char)((v >> 8) & 0xFFU);
+    p[2] = (unsigned char)((v >> 16) & 0xFFU);
+    p[3] = (unsigned char)((v >> 24) & 0xFFU);
+}
+
+static void wr64(unsigned char *p, uint64_t v) {
+    wr32(p, (uint32_t)(v & 0xFFFFFFFFULL));
+    wr32(p + 4U, (uint32_t)(v >> 32));
+}
+
 /* A named refusal. The string is the whole reason `why` exists: a test that can only assert "it
  * refused" cannot tell a rule that works from a rule that was never written.
  *
@@ -277,4 +300,120 @@ infr_status infr_container_find_section(const infr_container *container, uint32_
         }
     }
     return INFR_ERR_INVALID_ARGUMENT;
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Writer. The rules below are the reader's, restated once here so a container built by this half is
+ * accepted by that half by construction:
+ *   1. every section starts at or after `header_size`, and on an 8-byte boundary;
+ *   2. sections are laid out in the order given, padded **between** each other, never after the last
+ *      one -- the reader refuses trailing bytes;
+ *   3. the per-section CRC32 covers the payload only, not the padding;
+ *   4. `header_size` is exactly `16 + 32 * count`, so no byte between the table and the first
+ *      section is undescribed.
+ *
+ * 下面的规则是读取器的规则在这里复述一遍，于是这一半造出的容器**按构造**被那一半接受：
+ *   1. 每段都从 `header_size` 之后开始，并且落在 8 字节边界上；
+ *   2. 段按给定顺序排列，只在**段与段之间**填充，绝不在最后一段之后补——读取器拒绝尾随字节；
+ *   3. 每段 CRC32 只覆盖载荷，不覆盖填充；
+ *   4. `header_size` 恰好是 `16 + 32 * count`，于是段表与第一段之间没有无描述字节。
+ * ---------------------------------------------------------------------------------------------- */
+#define CONTAINER_ALIGN 8U
+
+static uint32_t align8(uint32_t v) { return (v + (CONTAINER_ALIGN - 1U)) & ~(CONTAINER_ALIGN - 1U); }
+
+uint32_t infr_container_required(const infr_container_input *sections, uint32_t count) {
+    uint64_t total;
+    uint32_t i;
+
+    if (count == 0U) {
+        return INFR_CONTAINER_HEADER_FIXED;
+    }
+    if (sections == NULL || count > INFR_CONTAINER_MAX_SECTIONS) {
+        return 0U;
+    }
+    total = (uint64_t)INFR_CONTAINER_HEADER_FIXED + ((uint64_t)INFR_CONTAINER_SECTION_STRIDE * (uint64_t)count);
+    for (i = 0U; i < count; ++i) {
+        total = (uint64_t)align8((uint32_t)total) + (uint64_t)sections[i].size;
+    }
+    if (total > 0xFFFFFFFFULL) {
+        return 0U;
+    }
+    return (uint32_t)total;
+}
+
+infr_status infr_container_build(void *out, uint32_t capacity, const infr_container_input *sections, uint32_t count,
+                                 uint32_t *written, const char **why) {
+    unsigned char *file = (unsigned char *)out;
+    uint32_t header_size;
+    uint32_t needed;
+    uint32_t offset;
+    uint32_t i;
+
+    if (why != NULL) {
+        *why = NULL;
+    }
+    if (out == NULL || (sections == NULL && count != 0U)) {
+        return refuse(why, "null argument", INFR_ERR_INVALID_ARGUMENT);
+    }
+    if (count > INFR_CONTAINER_MAX_SECTIONS) {
+        return refuse(why, "section_count exceeds the reader's ceiling", INFR_ERR_UNSUPPORTED);
+    }
+    for (i = 0U; i < count; ++i) {
+        /* The reader hands out `data + size`; a null payload with a non-zero size would describe a
+         * section nobody can read, so it is refused here rather than written and rejected later.
+         *
+         * 读取器会交出 `data + size`；长度非零而载荷为空描述的是读不到的段，所以在这里拒绝，
+         * 而不是先写出去再被那边拒绝。 */
+        if (sections[i].data == NULL && sections[i].size != 0U) {
+            return refuse(why, "section payload is null with a non-zero size", INFR_ERR_INVALID_ARGUMENT);
+        }
+    }
+    needed = infr_container_required(sections, count);
+    if (needed == 0U) {
+        return refuse(why, "sections cannot be packed", INFR_ERR_INVALID_ARGUMENT);
+    }
+    if (capacity < needed) {
+        return refuse(why, "the buffer is smaller than the container", INFR_ERR_BUFFER_TOO_SMALL);
+    }
+
+    header_size = INFR_CONTAINER_HEADER_FIXED + (INFR_CONTAINER_SECTION_STRIDE * count);
+    file[0] = 'I';
+    file[1] = 'N';
+    file[2] = 'F';
+    file[3] = 'R';
+    wr16(file + HEADER_VERSION, 0U); /* container version 0 is the only one the reader implements */
+    wr16(file + HEADER_FLAGS, 0U);
+    wr32(file + HEADER_SIZE, header_size);
+    wr32(file + HEADER_COUNT, count);
+
+    offset = header_size;
+    for (i = 0U; i < count; ++i) {
+        unsigned char *entry = file + INFR_CONTAINER_HEADER_FIXED + (INFR_CONTAINER_SECTION_STRIDE * i);
+        uint32_t start = align8(offset);
+        const unsigned char *src = (const unsigned char *)sections[i].data;
+        uint32_t k;
+
+        /* Padding between sections is written as zeros: it is undescribed by the table, and a
+         * container whose gaps differ run to run cannot be compared byte for byte.
+         *
+         * 段与段之间的填充写零：它不被段表描述，而"填充每次不同"的容器无法逐字节比较。 */
+        for (k = offset; k < start; ++k) {
+            file[k] = 0U;
+        }
+        for (k = 0U; k < sections[i].size; ++k) {
+            file[start + k] = src[k];
+        }
+        wr32(entry + ENTRY_TYPE, sections[i].type);
+        wr32(entry + ENTRY_FLAGS, sections[i].flags);
+        wr64(entry + ENTRY_OFFSET, (uint64_t)start);
+        wr64(entry + ENTRY_SIZE, (uint64_t)sections[i].size);
+        wr32(entry + ENTRY_CRC, infr_container_crc32(src, sections[i].size));
+        wr32(entry + ENTRY_CRC + 4U, 0U); /* reserved */
+        offset = start + sections[i].size;
+    }
+    if (written != NULL) {
+        *written = offset;
+    }
+    return INFR_OK;
 }
