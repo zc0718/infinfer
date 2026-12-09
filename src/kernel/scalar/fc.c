@@ -54,8 +54,32 @@ infr_status infr_scalar_fc_f32(const void *const *inputs, void *const *outputs, 
     x = (const float *)inputs[0];
     w = (const float *)inputs[1];
     /* Fixed accumulation order (i ascending): the reference is defined by this
-     * order, and every other tier has to reproduce it. */
-    for (i = 0; i < element_count; ++i) {
+     * order, and every other tier has to reproduce it.
+     *
+     * The body is unrolled eight wide **without regrouping the sum**: the eight statements are
+     * still performed in ascending order into the same accumulator, so every partial sum is the
+     * one the one-at-a-time loop produced and the result is bit-identical. What the unrolling buys
+     * is the loop test, which is two of the six instructions one MAC costs on a Cortex-M with the
+     * FPU on (measured 6.00 instructions per MAC unrolled-by-one, 4.25 eight wide). It cannot buy
+     * an `VMLA`: `FP_CONTRACT` is pinned off at the top of this file and fusing the multiply into
+     * the accumulate would change the rounding the reference is defined by (gaps G-231).
+     *
+     * 循环体按八宽展开，**但不重组求和**：八条语句仍按升序累加进同一个累加器，于是每个部分和都是
+     * 逐条循环会产生的那一个，结果逐位相同。展开买到的是循环判断——在开了 FPU 的 Cortex-M 上，一个
+     * MAC 六条指令里有两条是它（实测逐条 6.00 条/MAC，八宽 **4.25**）。它买不到 `VMLA`：本文件顶部
+     * 把 `FP_CONTRACT` 钉成 off，把乘法融进累加会改掉参考定义的那个舍入（gaps G-231）。 */
+    i = 0U;
+    for (; i + 8U <= element_count; i += 8U) {
+        acc += x[i] * w[i];
+        acc += x[i + 1U] * w[i + 1U];
+        acc += x[i + 2U] * w[i + 2U];
+        acc += x[i + 3U] * w[i + 3U];
+        acc += x[i + 4U] * w[i + 4U];
+        acc += x[i + 5U] * w[i + 5U];
+        acc += x[i + 6U] * w[i + 6U];
+        acc += x[i + 7U] * w[i + 7U];
+    }
+    for (; i < element_count; ++i) {
         acc += x[i] * w[i];
     }
     out[0] = acc;
