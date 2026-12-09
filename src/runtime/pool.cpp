@@ -225,17 +225,47 @@ infr_status infr_max_pool2d_f32(const infr_tensor* input, const infr_pool_params
                 out + (((static_cast<size_t>(oy) * plan.out_w) + ox) * plan.channels * element_bytes);
 
             for (uint32_t channel = 0U; channel < plan.channels; ++channel) {
-                for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
-                    const int32_t iy = base_y + static_cast<int32_t>(ky);
-                    for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
-                        const int32_t ix = base_x + static_cast<int32_t>(kx);
-                        const unsigned char* source = pad;
-                        if (iy >= 0 && ix >= 0 && iy < static_cast<int32_t>(plan.in_h) &&
-                            ix < static_cast<int32_t>(plan.in_w)) {
-                            const size_t pixel_index = (static_cast<size_t>(iy) * plan.in_w) + static_cast<size_t>(ix);
-                            source = in + (((pixel_index * plan.channels) + channel) * element_bytes);
+                /* Two spellings of the same tap copy, chosen once per channel on a value that does not
+                 * change inside the loop. The fp32 path stores a `float` instead of calling
+                 * `memcpy` with a **runtime** length, and the length is what cost: measured, a
+                 * 4-byte `memcpy` whose size lives in a variable is 23.9 instructions against the
+                 * typed store, i.e. about 70% of a pooling tap (gaps G-529/G-531). The generic path
+                 * keeps `memcpy` because int8 needs 1 byte.
+                 *
+                 * 同一份抽头拷贝的两种写法，按"循环内不变的值"每通道选一次。fp32 路径用一次 `float`
+                 * 存储代替带**运行期长度**的 `memcpy`，而贵的就是那个长度：实测 4 字节 `memcpy` 在长度
+                 * 取自变量时比类型化存储多 23.9 条，约占池化每个抽头的 70%（gaps G-529/G-531）。
+                 * 通用路径保留 `memcpy`，因为 int8 只要 1 字节。 */
+                if (element_bytes == sizeof(float)) {
+                    for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
+                        const int32_t iy = base_y + static_cast<int32_t>(ky);
+                        for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
+                            const int32_t ix = base_x + static_cast<int32_t>(kx);
+                            const float* source = &pad_f32;
+                            if (iy >= 0 && ix >= 0 && iy < static_cast<int32_t>(plan.in_h) &&
+                                ix < static_cast<int32_t>(plan.in_w)) {
+                                const size_t pixel_index =
+                                    (static_cast<size_t>(iy) * plan.in_w) + static_cast<size_t>(ix);
+                                source = reinterpret_cast<const float*>(
+                                    in + (((pixel_index * plan.channels) + channel) * element_bytes));
+                            }
+                            unsigned char* slot = window + (((static_cast<size_t>(ky) * plan.kw) + kx) * element_bytes);
+                            *reinterpret_cast<float*>(slot) = *source;
                         }
-                        /* The element copy: `element_bytes` is 1 or 4, both buffers are the caller's,
+                    }
+                } else {
+                    for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
+                        const int32_t iy = base_y + static_cast<int32_t>(ky);
+                        for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
+                            const int32_t ix = base_x + static_cast<int32_t>(kx);
+                            const unsigned char* source = pad;
+                            if (iy >= 0 && ix >= 0 && iy < static_cast<int32_t>(plan.in_h) &&
+                                ix < static_cast<int32_t>(plan.in_w)) {
+                                const size_t pixel_index =
+                                    (static_cast<size_t>(iy) * plan.in_w) + static_cast<size_t>(ix);
+                                source = in + (((pixel_index * plan.channels) + channel) * element_bytes);
+                            }
+                            /* The element copy: `element_bytes` is 1 or 4, both buffers are the caller's,
                          * and the window slot was sized from the same value one line above -- so this is
                          * the bounded form of `memcpy`, not the length-confused one DS121708 exists to
                          * catch. The suppression is the same one `copy.c` and `transpose_conv.cpp` carry,
@@ -248,8 +278,9 @@ infr_status infr_max_pool2d_f32(const infr_tensor* input, const infr_pool_params
                          * 的用法。压制注释与 `copy.c`、`transpose_conv.cpp` 里的是同一条，理由也相同——
                          * 并且与 `transpose_conv.cpp` 一样，它必须挂在**调用所在的那一行**上：DevSkim
                          * 逐行读注解，写成两行的调用只在第二行标注等于没标注。 */
-                        unsigned char* slot = window + (((static_cast<size_t>(ky) * plan.kw) + kx) * element_bytes);
-                        std::memcpy(slot, source, element_bytes); /* DevSkim: ignore DS121708 */
+                            unsigned char* slot = window + (((static_cast<size_t>(ky) * plan.kw) + kx) * element_bytes);
+                            std::memcpy(slot, source, element_bytes); /* DevSkim: ignore DS121708 */
+                        }
                     }
                 }
                 const void* reduce_inputs[1] = {window};
