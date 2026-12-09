@@ -74,7 +74,7 @@ arm_m)
     # 并且在计数器开跑之前先与出货行核对和（gaps G-575）。
     VARIANT_LIST=(base:NO_KERNEL dot:BENCH_SET=1 fc8:BENCH_SET=3 both8:BENCH_SET=4
                   split8:BENCH_SET=6 packed:BENCH_SET=11
-                  packedfill:BENCH_SET=12 packedcall:BENCH_SET=13)
+                  packedfill:BENCH_SET=12 packedcall:BENCH_SET=13 relu8:BENCH_SET=14)
     TIER_DEFS=(-DBENCH_ARM_M)
     SUM_LABEL=both8
     SUM_PARTS="dot fc8"

@@ -713,6 +713,15 @@ void reset_handler(void) {
         g_out_i[0] = packed_sum;
     }
 #endif
+#if BENCH_SET == 14
+    /* What a separate `relu` node costs, so "fuse it into the convolution's epilogue" can be priced
+     * before anything is fused. A graph with conv -> relu runs two nodes over the same tensor: this
+     * is the second node's own loop, which fusion would remove.
+     *
+     * 一个独立 `relu` 节点的成本，好在动手融合之前先给"并进卷积尾接"定价。conv -> relu 的图在
+     * 同一个张量上跑两个节点：这里量的是第二个节点自己的循环，也就是融合能省掉的那部分。 */
+    require_ok(infr_scalar_relu_i8(in_i, out_q8, N_MACS, &k_q8_fixed));
+#endif
 #if BENCH_SET == 7
     conv_fill();
     require_ok(conv_ours());
