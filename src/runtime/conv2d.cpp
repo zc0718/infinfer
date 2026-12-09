@@ -1,4 +1,6 @@
 // Conan::ImportStart
+#include <cstring>
+
 #include <infinfer/runtime/backend.h>
 #include <infinfer/runtime/graph.h>
 
@@ -429,14 +431,36 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
            * 越界判断每个抽头 4 次比较，且与通道无关，所以编译器会把它提到通道循环之外——但它仍
            * 是每个输出元素 `kh * kw` 次，在 C=4 的层上已经和它喂的那些抽头同量级。内部路径只算
            * 一次行基址，之后每个抽头按一个通道步长走过去。 */
-                    for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
-                        const float* row =
-                            in + (((static_cast<size_t>(base_y) + ky) * plan.in_w + base_x) * plan.in_c) + channel_base;
-                        for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
-                            const uint32_t slot = ((ky * plan.kw) + kx) * plan.in_per_group;
-                            const float* src = row + (static_cast<size_t>(kx) * plan.in_c);
-                            for (uint32_t ci = 0U; ci < plan.in_per_group; ++ci) {
-                                window[slot + ci] = src[ci];
+                    if (plan.groups == 1U) {
+                        /* Dense convolution: with one group the window's tap order `(ky, kx, ci)`
+                         * and the source's `(row, kx, ci)` order are the same sequence, so a whole
+                         * row of the window is one contiguous run of `kw * in_c` floats in the
+                         * input as well. Copying it as a run replaces `kw * in_c` scalar
+                         * load/store pairs with one bulk move -- same values, same order, same
+                         * buffer, so the window contents are bit-identical.
+                         *
+                         * 稠密卷积：只有一组时，窗口的抽头顺序 `(ky, kx, ci)` 与源的
+                         * `(行, kx, ci)` 是同一个序列，所以窗口的一整行在输入里也是 `kw * in_c` 个
+                         * 连续的 float。按"一段"拷贝就把 `kw * in_c` 组标量 load/store 换成一次
+                         * 批量移动——同样的值、同样的顺序、同一块缓冲，窗口内容逐位相同。 */
+                        const size_t row_elems = static_cast<size_t>(plan.kw) * plan.in_c;
+                        for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
+                            const float* row =
+                                in + (((static_cast<size_t>(base_y) + ky) * plan.in_w + base_x) * plan.in_c);
+                            std::memcpy(window + (static_cast<size_t>(ky) * row_elems), row,
+                                        row_elems * sizeof(float)); /* DevSkim: ignore DS121708 */
+                        }
+                    } else {
+                        for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
+                            const float* row = in +
+                                               (((static_cast<size_t>(base_y) + ky) * plan.in_w + base_x) * plan.in_c) +
+                                               channel_base;
+                            for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
+                                const uint32_t slot = ((ky * plan.kw) + kx) * plan.in_per_group;
+                                const float* src = row + (static_cast<size_t>(kx) * plan.in_c);
+                                for (uint32_t ci = 0U; ci < plan.in_per_group; ++ci) {
+                                    window[slot + ci] = src[ci];
+                                }
                             }
                         }
                     }
