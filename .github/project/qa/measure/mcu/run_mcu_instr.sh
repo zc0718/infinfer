@@ -109,7 +109,14 @@ conv)
     #
     # 形状属于**测量**而不属于任何一方，所以 `CONV_DEFS` 同时给两个变体：两个不同形状的比值，
     # 就是两个不同问题的比值（gaps G-566）。
+    # `ours32` is the fp32 twin. It has **no opponent column**: CMSIS-NN 8.0.0's `_f32` files do not
+    # compile under this package's options, so the row answers "cost per MAC of our own fp32
+    # operator", not "how far behind tier-1" (gaps G-571).
+    #
+    # `ours32` 是 fp32 孪生行。它**没有对手列**：CMSIS-NN 8.0.0 的 `_f32` 文件在本包选项下编不过，
+    # 所以这一行回答的是"我们自己的 fp32 整算子每个 MAC 多少条"，不是"落后 tier-1 多少"（gaps G-571）。
     VARIANT_LIST=(base:NO_KERNEL ours:"BENCH_SET=7 ${CONV_DEFS:-}"
+                  ours32:"BENCH_SET=10 ${CONV_DEFS:-}"
                   theirs:"BENCH_SET=8 -DBENCH_CMSIS_NN ${CONV_DEFS:-}")
     TIER_DEFS=()
     SUM_LABEL=""

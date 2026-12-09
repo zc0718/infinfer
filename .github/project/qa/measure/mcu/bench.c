@@ -205,7 +205,7 @@ static infr_status cmsis_fc8(const void *const *inputs, void *const *outputs, ui
 #define K_FC8 infr_scalar_fc_i8
 #endif
 
-#if BENCH_SET == 7 || BENCH_SET == 8
+#if BENCH_SET == 7 || BENCH_SET == 8 || BENCH_SET == 10
 /* One whole int8 convolution, the same shape on both sides: NHWC 1x8x8x4 in, 8x8x8 out, 3x3, pad 1,
  * stride 1. Whole operator against whole operator, because that is the unit a caller buys.
  *
@@ -235,6 +235,18 @@ static infr_status cmsis_fc8(const void *const *inputs, void *const *outputs, ui
 
 static int8_t g_conv_in[CONV_HW * CONV_HW * CONV_CIN];
 static int8_t g_conv_w[CONV_COUT * CONV_K * CONV_K * CONV_CIN];
+/* The fp32 twin. It exists because the 2x2 board (capability table §0.1) had exactly one empty cell:
+ * the MCU's fp32 **operator**. The kernel is measured (4.50 instructions per MAC on the hard-float
+ * ABI) but nobody had ever run the whole convolution, so "how much of fp32 is the operator" had no
+ * answer at all (gaps G-571).
+ *
+ * fp32 的孪生夹具。它存在的理由：2×2 看板（能力表 §0.1）里**只有一格是空的**——MCU 的 fp32
+ * **整算子**。内核是量过的（hard ABI 下 4.50 条/MAC），但整条卷积从来没有人跑过，于是"fp32 里
+ * 算子层占多少"完全没有答案（gaps G-571）。 */
+static float g_conv_in_f[CONV_HW * CONV_HW * CONV_CIN];
+static float g_conv_w_f[CONV_COUT * CONV_K * CONV_K * CONV_CIN];
+static float g_conv_bias_f[CONV_COUT];
+static float g_conv_out_f[CONV_HW * CONV_HW * CONV_COUT];
 static int32_t g_conv_bias[CONV_COUT];
 static int8_t g_conv_out[CONV_HW * CONV_HW * CONV_COUT];
 static float g_conv_scale[CONV_COUT];
@@ -250,6 +262,15 @@ static void conv_fill(void) {
     }
     for (i = 0U; i < sizeof g_conv_w; ++i) {
         g_conv_w[i] = (int8_t)((i % 7U) - 3);
+    }
+    for (i = 0U; i < sizeof g_conv_in_f / sizeof g_conv_in_f[0]; ++i) {
+        g_conv_in_f[i] = (float)((int32_t)(i % 11U) - 5) * 0.25F;
+    }
+    for (i = 0U; i < sizeof g_conv_w_f / sizeof g_conv_w_f[0]; ++i) {
+        g_conv_w_f[i] = (float)((int32_t)(i % 7U) - 3) * 0.125F;
+    }
+    for (i = 0U; i < CONV_COUT; ++i) {
+        g_conv_bias_f[i] = (float)(int32_t)i * 0.5F;
     }
     for (i = 0U; i < CONV_COUT; ++i) {
         g_conv_bias[i] = (int32_t)i;
@@ -322,6 +343,48 @@ static infr_status conv_ours(void) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
     return infr_conv2d_i8(&in_t, &w_t, g_conv_bias, &params, &out_t, &workspace);
+}
+#endif
+
+#if BENCH_SET == 10
+static infr_status conv_ours_f32(void) {
+    infr_shape in_shape;
+    infr_shape w_shape;
+    infr_shape out_shape;
+    infr_tensor in_t;
+    infr_tensor w_t;
+    infr_tensor out_t;
+    infr_conv2d_params params;
+    infr_workspace workspace;
+    uint32_t in_dims[4] = {1U, CONV_HW, CONV_HW, CONV_CIN};
+    uint32_t w_dims[4] = {CONV_COUT, CONV_K, CONV_K, CONV_CIN};
+    uint32_t out_dims[4] = {1U, CONV_HW, CONV_HW, CONV_COUT};
+
+    if (infr_shape_init(&in_shape, 4U, in_dims) != INFR_OK ||
+        infr_shape_init(&w_shape, 4U, w_dims) != INFR_OK ||
+        infr_shape_init(&out_shape, 4U, out_dims) != INFR_OK) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (infr_tensor_init(&in_t, g_conv_in_f, INFR_DTYPE_F32, &in_shape) != INFR_OK ||
+        infr_tensor_init(&w_t, g_conv_w_f, INFR_DTYPE_F32, &w_shape) != INFR_OK ||
+        infr_tensor_init(&out_t, g_conv_out_f, INFR_DTYPE_F32, &out_shape) != INFR_OK) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    params.kernel_h = CONV_K;
+    params.kernel_w = CONV_K;
+    params.stride_h = 1U;
+    params.stride_w = 1U;
+    params.pad_h = CONV_PAD;
+    params.pad_w = CONV_PAD;
+    params.in_channels = CONV_CIN;
+    params.out_channels = CONV_COUT;
+    params.groups = 1U;
+    params.pad_bottom = CONV_PAD;
+    params.pad_right = CONV_PAD;
+    if (infr_workspace_init(&workspace, g_conv_ws, sizeof g_conv_ws) != INFR_OK) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    return infr_conv2d_f32(&in_t, &w_t, g_conv_bias_f, &params, &out_t, &workspace);
 }
 #endif
 
@@ -516,6 +579,10 @@ void reset_handler(void) {
 #if BENCH_SET == 7
     conv_fill();
     require_ok(conv_ours());
+#endif
+#if BENCH_SET == 10
+    conv_fill();
+    require_ok(conv_ours_f32());
 #endif
 #if BENCH_SET == 8
     conv_fill();
