@@ -217,6 +217,17 @@ python3 .github/project/qa/prep/measure_xnnpack_policy.py --check || status=1
 echo "--- qa/prep/plan_guard.py --check"
 python3 .github/project/qa/prep/plan_guard.py --check || status=1
 
+# 2026-12-09：`.infr` 的生产者在 Python 侧（`blobfmt`）。它必须与出货的 C 写侧逐字节一致，否则
+# 同一个模型从 CLI 导出的文件和从 C 代码生成的会是两份格式。这条腿把树里每个已提交的 `.infr`
+# 用它自己的段重拼一遍、要求字节相同，并走一遍"从 blob 生成容器"的入口。
+#
+# 2026-12-09: the `.infr` producer lives on the Python side (`blobfmt`). It has to agree with the
+# shipped C writer byte for byte, or the same model exports as two different formats depending on
+# which path ran. This leg rebuilds every committed `.infr` from its own sections and requires
+# identical bytes, then walks the blob-to-container entry point.
+echo "--- qa/prep/blobfmt.py --selftest"
+python3 .github/project/qa/prep/blobfmt.py --selftest || status=1
+
 if [ "${status}" -ne 0 ]; then
     echo "::error::one or more project-owned gates failed"
 fi

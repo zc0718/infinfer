@@ -50,7 +50,9 @@ frozen here so that renumbering an enum cannot silently reinterpret a blob that 
 already in the tree.
 """
 import hashlib
+import pathlib
 import struct
+import sys
 
 MAGIC = b"INFRKAT\0"
 # Version 2 is every blob written before quantisation existed: a 44-byte slot header and fp32
@@ -865,3 +867,194 @@ def plan_arena(slot_counts, node_refs) -> int:
             free.append((offsets[index], slot_counts[index]))
             free.sort()
     return high_water
+
+
+# ------------------------------------------------------------------------------------------------
+# The `.infr` container: the wrapper the deployable file is.
+#
+# `blobfmt` owns the *graph* bytes; this section owns the file that carries them. It is the Python
+# half of `src/format/container.c`, and `--selftest` holds the two halves together the only way
+# that means anything: it rebuilds every committed `.infr` in the tree from its own sections and
+# requires the bytes to come out identical. A Python writer that drifts from the shipped C writer
+# turns that red.
+#
+# `blobfmt` 管的是**图**字节；这一节管装着它的那个**文件**。它是 `src/format/container.c` 的
+# Python 半边，而 `--selftest` 用唯一有意义的办法把两半钉在一起：把树里每一个已提交的 `.infr`
+# 用**它自己的段**重新拼一遍，要求字节完全相同。Python 写侧若与出货的 C 写侧漂开，这条就红。
+# ------------------------------------------------------------------------------------------------
+
+CONTAINER_MAGIC = b"INFR"
+CONTAINER_HEADER_FIXED = 16
+CONTAINER_SECTION_STRIDE = 32
+CONTAINER_MAX_SECTIONS = 32
+CONTAINER_ALIGN = 8
+
+SECTION_META, SECTION_GRAPH, SECTION_TENSORS, SECTION_PLAN, SECTION_STATE, SECTION_CHECKSUM = (
+    1, 2, 3, 4, 5, 6)
+SECTION_FLAG_REQUIRED = 1
+
+
+def container_crc32(payload: bytes) -> int:
+    """CRC32 (IEEE, reflected) with no table: the writer runs once per file, so clarity wins.
+
+    无表的 CRC32（IEEE、反射）：写入每文件只跑一次，可读性优先。
+    """
+    crc = 0xFFFFFFFF
+    for byte in payload:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ (0xEDB88320 if crc & 1 else 0)
+    return crc ^ 0xFFFFFFFF
+
+
+def container_sections(data: bytes):
+    """`[(type, flags, payload), ...]` in table order, applying the reader's rules.
+
+    按段表顺序给出 `[(type, flags, payload), ...]`，并执行读取器的规则。
+    """
+    if len(data) < CONTAINER_HEADER_FIXED or data[:4] != CONTAINER_MAGIC:
+        raise SystemExit("blobfmt: not an INFR container")
+    version, _flags = struct.unpack_from("<HH", data, 4)
+    if version != 0:
+        raise SystemExit(f"blobfmt: container version {version} is not 0")
+    header_size, count = struct.unpack_from("<II", data, 8)
+    if count > CONTAINER_MAX_SECTIONS:
+        raise SystemExit("blobfmt: section_count exceeds the ceiling")
+    if header_size < CONTAINER_HEADER_FIXED + CONTAINER_SECTION_STRIDE * count:
+        raise SystemExit("blobfmt: section table runs past header_size")
+    spans = []
+    for index in range(count):
+        s_type, s_flags, offset, size, crc, _reserved = struct.unpack_from(
+            "<IIQQII", data, CONTAINER_HEADER_FIXED + CONTAINER_SECTION_STRIDE * index)
+        if offset < header_size or offset + size > len(data):
+            raise SystemExit("blobfmt: a section escapes the file")
+        payload = data[offset:offset + size]
+        if container_crc32(payload) != crc:
+            raise SystemExit(f"blobfmt: section {s_type} fails its CRC32")
+        spans.append((offset, offset + size))
+    for i in range(len(spans)):
+        for j in range(i + 1, len(spans)):
+            if spans[i][0] < spans[j][1] and spans[j][0] < spans[i][1]:
+                raise SystemExit("blobfmt: two sections overlap")
+    if count and max(end for _start, end in spans) != len(data):
+        raise SystemExit("blobfmt: trailing bytes after the last section")
+    if not count and len(data) != header_size:
+        raise SystemExit("blobfmt: trailing bytes after the header")
+    sections = []
+    for index in range(count):
+        s_type, s_flags, offset, size, _crc, _reserved = struct.unpack_from(
+            "<IIQQII", data, CONTAINER_HEADER_FIXED + CONTAINER_SECTION_STRIDE * index)
+        sections.append((s_type, s_flags, data[offset:offset + size]))
+    return sections
+
+
+def container_build(sections) -> bytes:
+    """Pack `[(type, flags, payload), ...]` into a file `container_sections` accepts.
+
+    把 `[(type, flags, payload), ...]` 打包成 `container_sections` 能解析的文件。
+
+    Sections start on an 8-byte boundary and only gaps *between* them are padded: the reader refuses
+    trailing bytes, so the last section ends where the file ends.
+    段从 8 字节边界开始，只在**段与段之间**填充：读取器拒绝尾随字节，所以最后一段就是文件末尾。
+    """
+    count = len(sections)
+    if count > CONTAINER_MAX_SECTIONS:
+        raise SystemExit("blobfmt: section_count exceeds the ceiling")
+    header_size = CONTAINER_HEADER_FIXED + CONTAINER_SECTION_STRIDE * count
+    table = bytearray()
+    body = bytearray()
+    offset = header_size
+    for s_type, s_flags, payload in sections:
+        start = (offset + CONTAINER_ALIGN - 1) & ~(CONTAINER_ALIGN - 1)
+        body.extend(b"\0" * (start - offset))
+        body.extend(payload)
+        table.extend(struct.pack("<IIQQII", s_type, s_flags, start, len(payload),
+                                 container_crc32(payload), 0))
+        offset = start + len(payload)
+    head = CONTAINER_MAGIC + struct.pack("<HHII", 0, 0, header_size, count)
+    return bytes(head + table + body)
+
+
+def container_from_graph(graph: bytes, meta: bytes = b"") -> bytes:
+    """A deployable `.infr` from graph bytes: the producer the tree did not have.
+
+    从图字节生成可部署的 `.infr`：树里此前缺的那个生产者。
+
+    The section order and the flags are the committed fixtures' (META and GRAPH required, TENSORS /
+    PLAN / STATE present and optional, CHECKSUM last and required). CHECKSUM is the SHA-256 of the
+    GRAPH section, which is what the target-side reader never computes -- the containers exist so
+    one file feeds every target, not so the MCU spends cycles hashing.
+    段顺序与标志取自已提交的夹具（META 与 GRAPH 必需，TENSORS / PLAN / STATE 在但可选，
+    CHECKSUM 最后且必需）。CHECKSUM 是 GRAPH 段的 SHA-256——目标端读取器从不计算它：容器是为了
+    "一个文件喂所有目标"，不是为了在 MCU 上花周期算哈希。
+    """
+    if len(graph) < 8 or graph[:8] != MAGIC:
+        raise SystemExit("blobfmt: the graph payload is not an INFRKAT blob")
+    return container_build([
+        (SECTION_META, SECTION_FLAG_REQUIRED, meta),
+        (SECTION_GRAPH, SECTION_FLAG_REQUIRED, graph),
+        (SECTION_TENSORS, 0, b""),
+        (SECTION_PLAN, 0, b""),
+        (SECTION_STATE, 0, b""),
+        (SECTION_CHECKSUM, SECTION_FLAG_REQUIRED, hashlib.sha256(graph).digest()),
+    ])
+
+
+def container_selftest() -> int:
+    """Rebuild every committed `.infr` from its own sections and require identical bytes.
+
+    把树里每个已提交的 `.infr` 用它自己的段重拼一遍，要求字节完全相同。
+    """
+    root = pathlib.Path(__file__).resolve().parents[4]
+    fixtures = sorted((root / "test_package" / "resources" / "format").glob("*.infr"))
+    if not fixtures:
+        print("[blobfmt:selftest] SKIP no .infr fixtures in this clone")
+        return 0
+    failures = 0
+    for path in fixtures:
+        original = path.read_bytes()
+        rebuilt = container_build(container_sections(original))
+        if rebuilt != original:
+            print(f"[blobfmt:selftest] FAIL {path.name}: rebuild is not byte-identical")
+            failures += 1
+        else:
+            print(f"[blobfmt:selftest] PASS {path.name} ({len(original)} B, "
+                  f"{len(container_sections(original))} section(s))")
+        # A payload that moved must not survive a rebuild: the CRC32 is recomputed, so the bytes
+        # differ even though the table is regenerated the same way.
+        # 载荷动过之后重拼必须不同：CRC32 重算，所以即使段表按同样的方式生成，字节也不一样。
+        mutated = list(container_sections(original))
+        s_type, s_flags, payload = mutated[1]
+        mutated[1] = (s_type, s_flags, bytes([payload[0] ^ 0xFF]) + payload[1:])
+        if container_build(mutated) == original:
+            print(f"[blobfmt:selftest] FAIL {path.name}: a flipped GRAPH byte rebuilt identically")
+            failures += 1
+    # The producer path, on the same fixture: wrap the GRAPH section and read it back. The rebuild
+    # above proves the writer matches the shipped artifacts; this proves the *entry point* a caller
+    # would use produces a file its own reader accepts.
+    #
+    # 同一条夹具上的生产者路径：把 GRAPH 段包起来再读回去。上面的重拼证明写入器与出货产物一致；
+    # 这里证明**调用方会用的那个入口**产出的文件能被自己的读取器接受。
+    graph_fixture = root / "test_package" / "resources" / "format" / "hello_i8.infr"
+    if graph_fixture.exists():
+        graph = container_sections(graph_fixture.read_bytes())[1][2]
+        produced = container_from_graph(graph)
+        back = container_sections(produced)
+        if back[1][2] != graph or back[5][2] != hashlib.sha256(graph).digest():
+            print("[blobfmt:selftest] FAIL the producer does not round-trip its own container")
+            failures += 1
+        else:
+            print(f"[blobfmt:selftest] PASS producer round-trip ({len(produced)} B from a "
+                  f"{len(graph)} B graph)")
+
+    if failures:
+        print(f"[blobfmt:selftest] FAIL ({failures} problem(s))")
+        return 1
+    print(f"[blobfmt:selftest] OK ({len(fixtures)} fixture(s), byte-identical rebuild)")
+    return 0
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--selftest"]:
+        sys.exit(container_selftest())
+    sys.exit("blobfmt: usage: blobfmt.py --selftest")
