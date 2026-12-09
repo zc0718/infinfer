@@ -777,13 +777,36 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
 
             for (uint32_t group = 0U; group < plan.groups; ++group) {
                 const uint32_t channel_base = group * plan.in_per_group;
-                for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
-                    for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
-                        const int32_t iy = base_y + static_cast<int32_t>(ky);
-                        const int32_t ix = base_x + static_cast<int32_t>(kx);
-                        const uint32_t slot = ((ky * plan.kw) + kx) * plan.in_per_group;
-                        for (uint32_t ci = 0U; ci < plan.in_per_group; ++ci) {
-                            window[slot + ci] = gather_one_i8(in, plan, channel_base + ci, iy, ix);
+                /* Same split as the fp32 path, and for the same reason: the bounds test is per
+                 * tap and independent of the channel, and on the interior there is nothing to test.
+                 * With one group the window's `(ky, kx, ci)` order is the input's `(row, kx, ci)`
+                 * order, so a whole window row is one contiguous byte run in the input and one
+                 * bulk move replaces `kw * in_c` scalar gathers (gaps G-555).
+                 *
+                 * 与 fp32 路径同一个分叉、同一个理由：越界判断按抽头、与通道无关，而内部像素根本
+                 * 没有可判的。只有一组时窗口的 `(ky, kx, ci)` 顺序就是输入的 `(行, kx, ci)` 顺序，
+                 * 于是一整行窗口在输入里是一段连续字节，一次批量移动代替 `kw * in_c` 次标量 gather
+                 * （gaps G-555）。 */
+                const bool interior = (base_y >= 0) && (base_x >= 0) &&
+                                      (base_y + static_cast<int32_t>(plan.kh) <= static_cast<int32_t>(plan.in_h)) &&
+                                      (base_x + static_cast<int32_t>(plan.kw) <= static_cast<int32_t>(plan.in_w));
+                if (interior && plan.groups == 1U) {
+                    const size_t row_bytes = static_cast<size_t>(plan.kw) * plan.in_c;
+                    for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
+                        const int8_t* row =
+                            in + (((static_cast<size_t>(base_y) + ky) * plan.in_w + base_x) * plan.in_c);
+                        std::memcpy(window + (static_cast<size_t>(ky) * row_bytes), row,
+                                    row_bytes); /* DevSkim: ignore DS121708 */
+                    }
+                } else {
+                    for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
+                        for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
+                            const int32_t iy = base_y + static_cast<int32_t>(ky);
+                            const int32_t ix = base_x + static_cast<int32_t>(kx);
+                            const uint32_t slot = ((ky * plan.kw) + kx) * plan.in_per_group;
+                            for (uint32_t ci = 0U; ci < plan.in_per_group; ++ci) {
+                                window[slot + ci] = gather_one_i8(in, plan, channel_base + ci, iy, ix);
+                            }
                         }
                     }
                 }
