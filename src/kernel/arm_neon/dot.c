@@ -156,6 +156,101 @@ infr_arm_neon_dot_four_dp(const int8_t *x, const int8_t *w, uint32_t element_cou
     out[2] = t2;
     out[3] = t3;
 }
+
+/* Eight output channels per pass. The loads are what is left to amortise: four channels cost one
+ * activation load, four weight loads and four `sdot` per sixteen elements -- nine instructions for
+ * sixty-four products -- while eight channels cost 1 + 8 + 8 = seventeen for a hundred and
+ * twenty-eight. Elements are taken in the same ascending sixteen-wide steps as the four-channel
+ * body, so every row accumulates in the same order and the answer is bitwise identical to the
+ * scalar body.
+ *
+ * 一次吃八个输出通道。剩下能摊薄的只有装载：四通道每十六个元素是一次激活装载、四次权重装载、
+ * 四条 `sdot`，即六十四个乘积九条指令；八通道是 1+8+8=17 条换一百二十八个乘积。元素按与四通道体
+ * 相同的升序十六宽步进，所以每一行的累加次序不变，结果与标量体逐位相同。
+ */
+__attribute__((target("arch=armv8.2-a+dotprod,tune=cortex-a55"))) static void
+infr_arm_neon_dot_eight_dp(const int8_t *x, const int8_t *w, uint32_t element_count, int32_t *out) {
+    int32x4_t acc0 = vdupq_n_s32(0), acc1 = vdupq_n_s32(0), acc2 = vdupq_n_s32(0), acc3 = vdupq_n_s32(0);
+    int32x4_t acc4 = vdupq_n_s32(0), acc5 = vdupq_n_s32(0), acc6 = vdupq_n_s32(0), acc7 = vdupq_n_s32(0);
+    const int8_t *w0 = w;
+    const int8_t *w1 = w0 + element_count;
+    const int8_t *w2 = w1 + element_count;
+    const int8_t *w3 = w2 + element_count;
+    const int8_t *w4 = w3 + element_count;
+    const int8_t *w5 = w4 + element_count;
+    const int8_t *w6 = w5 + element_count;
+    const int8_t *w7 = w6 + element_count;
+    uint32_t i = 0U;
+    int32_t lanes[4];
+    int32_t t[8];
+
+    for (; i + 32U <= element_count; i += 32U) {
+        /* Two sixteen-wide steps per pass, so the counter and the branch are paid once per
+         * thirty-two products instead of per sixteen. The rows still take their elements in
+         * ascending order into the same accumulators, so nothing about the answer changes.
+         * 每轮两个十六宽步进，于是计数与分支按三十二个乘积付一次而不是十六个。各行仍按升序把元素
+         * 吃进同一批累加器，答案不变。 */
+        const int8x16_t vx0 = vld1q_s8(x + i);
+        const int8x16_t vx1 = vld1q_s8(x + i + 16);
+        acc0 = vdotq_s32(acc0, vx0, vld1q_s8(w0 + i));
+        acc0 = vdotq_s32(acc0, vx1, vld1q_s8(w0 + i + 16));
+        acc1 = vdotq_s32(acc1, vx0, vld1q_s8(w1 + i));
+        acc1 = vdotq_s32(acc1, vx1, vld1q_s8(w1 + i + 16));
+        acc2 = vdotq_s32(acc2, vx0, vld1q_s8(w2 + i));
+        acc2 = vdotq_s32(acc2, vx1, vld1q_s8(w2 + i + 16));
+        acc3 = vdotq_s32(acc3, vx0, vld1q_s8(w3 + i));
+        acc3 = vdotq_s32(acc3, vx1, vld1q_s8(w3 + i + 16));
+        acc4 = vdotq_s32(acc4, vx0, vld1q_s8(w4 + i));
+        acc4 = vdotq_s32(acc4, vx1, vld1q_s8(w4 + i + 16));
+        acc5 = vdotq_s32(acc5, vx0, vld1q_s8(w5 + i));
+        acc5 = vdotq_s32(acc5, vx1, vld1q_s8(w5 + i + 16));
+        acc6 = vdotq_s32(acc6, vx0, vld1q_s8(w6 + i));
+        acc6 = vdotq_s32(acc6, vx1, vld1q_s8(w6 + i + 16));
+        acc7 = vdotq_s32(acc7, vx0, vld1q_s8(w7 + i));
+        acc7 = vdotq_s32(acc7, vx1, vld1q_s8(w7 + i + 16));
+    }
+    for (; i + 16U <= element_count; i += 16U) {
+        const int8x16_t vx = vld1q_s8(x + i);
+        acc0 = vdotq_s32(acc0, vx, vld1q_s8(w0 + i));
+        acc1 = vdotq_s32(acc1, vx, vld1q_s8(w1 + i));
+        acc2 = vdotq_s32(acc2, vx, vld1q_s8(w2 + i));
+        acc3 = vdotq_s32(acc3, vx, vld1q_s8(w3 + i));
+        acc4 = vdotq_s32(acc4, vx, vld1q_s8(w4 + i));
+        acc5 = vdotq_s32(acc5, vx, vld1q_s8(w5 + i));
+        acc6 = vdotq_s32(acc6, vx, vld1q_s8(w6 + i));
+        acc7 = vdotq_s32(acc7, vx, vld1q_s8(w7 + i));
+    }
+    vst1q_s32(lanes, acc0);
+    t[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, acc1);
+    t[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, acc2);
+    t[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, acc3);
+    t[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, acc4);
+    t[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, acc5);
+    t[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, acc6);
+    t[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, acc7);
+    t[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    for (; i < element_count; ++i) {
+        const int32_t xk = (int32_t)x[i];
+        t[0] += xk * (int32_t)w0[i];
+        t[1] += xk * (int32_t)w1[i];
+        t[2] += xk * (int32_t)w2[i];
+        t[3] += xk * (int32_t)w3[i];
+        t[4] += xk * (int32_t)w4[i];
+        t[5] += xk * (int32_t)w5[i];
+        t[6] += xk * (int32_t)w6[i];
+        t[7] += xk * (int32_t)w7[i];
+    }
+    for (i = 0U; i < 8U; ++i) {
+        out[i] = t[i];
+    }
+}
 #endif /* aarch64 + attribute */
 
 /* Which body the blocked path uses.
@@ -259,7 +354,11 @@ infr_status infr_arm_neon_dot_i8(const void *const *inputs, void *const *outputs
      * call so both loops keep a direct call to their body. */
 #if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
     if (infr_arm_neon_dotprod_ready != 0) {
-        for (r = 0U; r + 4U <= rows; r += 4U) {
+        for (r = 0U; r + 8U <= rows; r += 8U) {
+            infr_arm_neon_dot_eight_dp(x, w, element_count, out + r);
+            w += 8U * element_count;
+        }
+        for (; r + 4U <= rows; r += 4U) {
             infr_arm_neon_dot_four_dp(x, w, element_count, out + r);
             w += 4U * element_count;
         }
