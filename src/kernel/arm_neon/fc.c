@@ -118,6 +118,58 @@ static void infr_arm_neon_fc_block8(const float *x, const float *w, uint32_t ele
     float lanes[4];
     float t[8];
 
+    /* Sixteen elements per pass before the four-wide remainder. With eight accumulators the
+     * arithmetic already fills the issue slots, but the pointer bumps, the counter and the branch
+     * were still paid once per four products; unrolling the k loop four wide pays them once per
+     * sixteen and takes the kernel from the four-wide shape to the density the prepacked
+     * microkernels reach.
+     *
+     * Every accumulator still takes its four products in ascending order inside a step, so the
+     * sums are grouped exactly as before: the answer does not move.
+     *
+     * 先按十六个元素过渡，再用四宽走余数。八个累加器已经把发射槽填满，但指针递增、计数与分支
+     * 仍按每四个乘积付一次；把 k 循环按四展开后它们按十六个付一次，内核密度才到得了预打包
+     * 微内核的水平。
+     * 每个累加器在一步之内仍按升序吃四个乘积，求和分组与之前完全相同：答案不变。 */
+    for (; i + 16U <= element_count;
+         i += 16U, xp += 16, w0 += 16, w1 += 16, w2 += 16, w3 += 16, w4 += 16, w5 += 16, w6 += 16, w7 += 16) {
+        const float32x4_t vx0 = vld1q_f32(xp);
+        const float32x4_t vx1 = vld1q_f32(xp + 4);
+        const float32x4_t vx2 = vld1q_f32(xp + 8);
+        const float32x4_t vx3 = vld1q_f32(xp + 12);
+        a0 = vfmaq_f32(a0, vx0, vld1q_f32(w0));
+        a0 = vfmaq_f32(a0, vx1, vld1q_f32(w0 + 4));
+        a0 = vfmaq_f32(a0, vx2, vld1q_f32(w0 + 8));
+        a0 = vfmaq_f32(a0, vx3, vld1q_f32(w0 + 12));
+        a1 = vfmaq_f32(a1, vx0, vld1q_f32(w1));
+        a1 = vfmaq_f32(a1, vx1, vld1q_f32(w1 + 4));
+        a1 = vfmaq_f32(a1, vx2, vld1q_f32(w1 + 8));
+        a1 = vfmaq_f32(a1, vx3, vld1q_f32(w1 + 12));
+        a2 = vfmaq_f32(a2, vx0, vld1q_f32(w2));
+        a2 = vfmaq_f32(a2, vx1, vld1q_f32(w2 + 4));
+        a2 = vfmaq_f32(a2, vx2, vld1q_f32(w2 + 8));
+        a2 = vfmaq_f32(a2, vx3, vld1q_f32(w2 + 12));
+        a3 = vfmaq_f32(a3, vx0, vld1q_f32(w3));
+        a3 = vfmaq_f32(a3, vx1, vld1q_f32(w3 + 4));
+        a3 = vfmaq_f32(a3, vx2, vld1q_f32(w3 + 8));
+        a3 = vfmaq_f32(a3, vx3, vld1q_f32(w3 + 12));
+        a4 = vfmaq_f32(a4, vx0, vld1q_f32(w4));
+        a4 = vfmaq_f32(a4, vx1, vld1q_f32(w4 + 4));
+        a4 = vfmaq_f32(a4, vx2, vld1q_f32(w4 + 8));
+        a4 = vfmaq_f32(a4, vx3, vld1q_f32(w4 + 12));
+        a5 = vfmaq_f32(a5, vx0, vld1q_f32(w5));
+        a5 = vfmaq_f32(a5, vx1, vld1q_f32(w5 + 4));
+        a5 = vfmaq_f32(a5, vx2, vld1q_f32(w5 + 8));
+        a5 = vfmaq_f32(a5, vx3, vld1q_f32(w5 + 12));
+        a6 = vfmaq_f32(a6, vx0, vld1q_f32(w6));
+        a6 = vfmaq_f32(a6, vx1, vld1q_f32(w6 + 4));
+        a6 = vfmaq_f32(a6, vx2, vld1q_f32(w6 + 8));
+        a6 = vfmaq_f32(a6, vx3, vld1q_f32(w6 + 12));
+        a7 = vfmaq_f32(a7, vx0, vld1q_f32(w7));
+        a7 = vfmaq_f32(a7, vx1, vld1q_f32(w7 + 4));
+        a7 = vfmaq_f32(a7, vx2, vld1q_f32(w7 + 8));
+        a7 = vfmaq_f32(a7, vx3, vld1q_f32(w7 + 12));
+    }
     for (; i + 4U <= element_count;
          i += 4U, xp += 4, w0 += 4, w1 += 4, w2 += 4, w3 += 4, w4 += 4, w5 += 4, w6 += 4, w7 += 4) {
         const float32x4_t vx = vld1q_f32(xp);
