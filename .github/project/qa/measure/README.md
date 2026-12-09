@@ -16,6 +16,7 @@ Conan cache and (for two of them) the XNNPACK package, so they are declared in
 | `measure_xnnpack_i8.cxx` | int8 conv: this library vs XNNPACK qs8/qc8w | same |
 | `measure_pool_bits.cxx` | does the pool change the output **bits**? one operator, four arrangements, byte comparison | the XNNPACK package only — it links nothing of ours |
 | `provision_policy.cxx` | measures the pool crossover **on this device** and mints the policy blob (S3.7b) | the XNNPACK package + clean library objects (it calls `infr_backend_policy_mint`) |
+| `mcu/run_mcu_instr.sh` | the same question for a **real Cortex-M image**: one scalar kernel inside a vector table + reset handler + semihosting exit, counted on `qemu-system-arm -M mps2-an386`; `base`/`fc`/`dot`/`both` variants so the kernel cost is a subtraction, and it prints both runs so a non-deterministic count is visible instead of averaged | house `arm-none-eabi` (resolved under `~/.conan2/p/b/arm-t*/p/bin`) + `qemu-system-arm` |
 | `measure_instr_ab.c` | **instructions per call and per MAC**, scalar vs this build's vector tier, on a target ISA under qemu (no silicon; ADR-008); `dw` adds the depthwise shape and `dt`/`wq`/`dc` add int8, the weight scheme and the dense channel count | the ARM toolchain from the Conan cache + `qemu-arm` |
 | `op_census.py` | which ONNX operators real exported models need, checked against `matrix.yml` | `torch`, `torchvision`, `onnx`, `pyyaml` |
 
