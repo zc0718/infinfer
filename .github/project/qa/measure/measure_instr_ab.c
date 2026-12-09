@@ -222,7 +222,7 @@ static int measure_i8(unsigned n, unsigned k, unsigned dw, unsigned c, unsigned 
      * 两个 tier 上走的都是逐通道路径——这正是这个参数要**量**而不是假设的事实。 */
     const size_t calls = (size_t)n * n * out_c;
     const size_t macs = (size_t)n * n * out_c * (size_t)k * k * (size_t)in_per_group;
-    (void)printf("rc=%d n=%u tier=%d k=%u dw=%u ch=%u dt=1 wq=%u calls=%zu elems=%zu macs=%zu "
+    (void)printf("rc=%d op=0 n=%u tier=%d k=%u dw=%u ch=%u dt=1 wq=%u calls=%zu elems=%zu macs=%zu "
                  "checksum=%.6f\n",
                  (int)rc, n, (int)infr_kernel_tier(), k, dw, c, wq, calls, (size_t)n * n * out_c, macs, sum);
     free(in);
@@ -426,8 +426,9 @@ int main(int argc, char **argv) {
     const bool fused = dw == 1U && k == 3U;
     const size_t calls = fused ? (size_t)n * n : (size_t)n * n * out_c;
     const size_t macs = (size_t)n * n * out_c * (size_t)k * k * (size_t)in_per_group;
-    (void)printf("rc=%d n=%u tier=%d k=%u dw=%u ch=%u calls=%zu elems=%zu macs=%zu checksum=%.6f\n", (int)rc, n,
-                 (int)infr_kernel_tier(), k, dw, c, calls, (size_t)n * n * out_c, macs, sum);
+    (void)printf("rc=%d op=0 n=%u tier=%d k=%u dw=%u ch=%u calls=%zu elems=%zu macs=%zu "
+                 "checksum=%.6f\n",
+                 (int)rc, n, (int)infr_kernel_tier(), k, dw, c, calls, (size_t)n * n * out_c, macs, sum);
     free(in);
     free(w);
     free(out);
