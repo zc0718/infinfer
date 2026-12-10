@@ -108,7 +108,7 @@ TEST(KernelParityDot, ScalarHonoursRowCount) {
     const infr_kernel_desc* kernel = scalar_dot();
     ASSERT_NE(nullptr, kernel);
 
-    for (std::uint32_t rows : {1U, 2U, 5U}) {
+    for (std::uint32_t rows : {1U, 2U, 5U, 7U, 8U}) {
         for (std::uint32_t n : {0U, 1U, 9U, 27U}) {
             const std::uint32_t storage = n == 0U ? 1U : n;
             std::vector<std::int8_t> x(storage, 0);
@@ -230,7 +230,7 @@ void expect_dot_tier(infr_status (*register_tier)(void), infr_tier tier, const c
      * 行数是签名不携带的第二个维度：`quant->channel_count` 说一次调用答几个输出通道，权重就是
      * 这么多行连续存放。两个档位必须**逐行**一致——忽略行数的体会让后面的累加器原封不动，
      * 忽略行步长的体会把第 0 行重读一遍。 */
-    for (std::uint32_t rows : {2U, 5U}) {
+    for (std::uint32_t rows : {2U, 5U, 7U, 8U}) {
         for (std::uint32_t n : {1U, 9U, 27U}) {
             std::vector<std::int8_t> x(n, 0);
             std::vector<std::int8_t> w(static_cast<std::size_t>(rows) * n, 0);

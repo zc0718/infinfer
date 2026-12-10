@@ -46,6 +46,89 @@
  * 十六宽的一步、同样的尾巴——所以结果与单行体逐位相同；整数加法在这里是精确的，而档位比对器
  * 对 int8 是逐位比较。
  */
+/* Eight rows per pass, for the leg that has to widen every product by hand.
+ *
+ * Four rows pay five loads for sixty-four products; eight pay nine for a hundred and twenty-eight,
+ * so the load share falls from 7.8% of the MACs to 7.0% -- and, more to the point, the sixteen
+ * widening multiplies and their sixteen pairwise adds stay exactly the same per product. On
+ * cortex-a53, where this body is the whole cost of the operator, the pass is 43 instructions for
+ * 128 MAC against the four-row body's 25 for 64 (gaps G-633).
+ *
+ * The high half is `smull2` through `vmull_high_s8`; spelling it with two `vget_high_s8` calls
+ * makes the compiler move each high half first (G-632). Same products into the same accumulators,
+ * so the answer is bitwise equal to the four-row body and to the scalar one.
+ *
+ * 八行一轮，给必须逐个手工加宽乘积的那条腿用。
+ *
+ * 四行用五次装载换六十四个乘积，八行用九次换一百二十八个，于是装载占比从 7.8% 降到 7.0%；
+ * 更关键的是每个乘积仍然是一次加宽乘加配对加，一点没变。在**这条体就是整算子成本**的
+ * cortex-a53 上，一轮 43 条答 128 次乘加，而四行体是 25 条答 64 次（gaps G-633）。
+ *
+ * 高半走 `vmull_high_s8`（即 `smull2`）；写成两次 `vget_high_s8` 会让编译器先搬高半（G-632）。
+ * 同样的乘积进同样的累加器，所以答案与四行体和标量体逐位相同。 */
+#if defined(__aarch64__)
+static void infr_arm_neon_dot_eight_block(const int8_t *x, const int8_t *w, uint32_t element_count, int32_t *out) {
+    int32x4_t acc0 = vdupq_n_s32(0), acc1 = vdupq_n_s32(0), acc2 = vdupq_n_s32(0);
+    int32x4_t acc3 = vdupq_n_s32(0), acc4 = vdupq_n_s32(0), acc5 = vdupq_n_s32(0);
+    int32x4_t acc6 = vdupq_n_s32(0), acc7 = vdupq_n_s32(0);
+    const int8_t *w1 = w + element_count;
+    const int8_t *w2 = w1 + element_count;
+    const int8_t *w3 = w2 + element_count;
+    const int8_t *w4 = w3 + element_count;
+    const int8_t *w5 = w4 + element_count;
+    const int8_t *w6 = w5 + element_count;
+    const int8_t *w7 = w6 + element_count;
+    uint32_t i = 0U;
+
+    for (; i + 16U <= element_count; i += 16U) {
+        const int8x16_t vx = vld1q_s8(x + i);
+        const int8x16_t b0 = vld1q_s8(w + i);
+        const int8x16_t b1 = vld1q_s8(w1 + i);
+        const int8x16_t b2 = vld1q_s8(w2 + i);
+        const int8x16_t b3 = vld1q_s8(w3 + i);
+        const int8x16_t b4 = vld1q_s8(w4 + i);
+        const int8x16_t b5 = vld1q_s8(w5 + i);
+        const int8x16_t b6 = vld1q_s8(w6 + i);
+        const int8x16_t b7 = vld1q_s8(w7 + i);
+        acc0 = vpadalq_s16(acc0, vmull_s8(vget_low_s8(vx), vget_low_s8(b0)));
+        acc0 = vpadalq_s16(acc0, vmull_high_s8(vx, b0));
+        acc1 = vpadalq_s16(acc1, vmull_s8(vget_low_s8(vx), vget_low_s8(b1)));
+        acc1 = vpadalq_s16(acc1, vmull_high_s8(vx, b1));
+        acc2 = vpadalq_s16(acc2, vmull_s8(vget_low_s8(vx), vget_low_s8(b2)));
+        acc2 = vpadalq_s16(acc2, vmull_high_s8(vx, b2));
+        acc3 = vpadalq_s16(acc3, vmull_s8(vget_low_s8(vx), vget_low_s8(b3)));
+        acc3 = vpadalq_s16(acc3, vmull_high_s8(vx, b3));
+        acc4 = vpadalq_s16(acc4, vmull_s8(vget_low_s8(vx), vget_low_s8(b4)));
+        acc4 = vpadalq_s16(acc4, vmull_high_s8(vx, b4));
+        acc5 = vpadalq_s16(acc5, vmull_s8(vget_low_s8(vx), vget_low_s8(b5)));
+        acc5 = vpadalq_s16(acc5, vmull_high_s8(vx, b5));
+        acc6 = vpadalq_s16(acc6, vmull_s8(vget_low_s8(vx), vget_low_s8(b6)));
+        acc6 = vpadalq_s16(acc6, vmull_high_s8(vx, b6));
+        acc7 = vpadalq_s16(acc7, vmull_s8(vget_low_s8(vx), vget_low_s8(b7)));
+        acc7 = vpadalq_s16(acc7, vmull_high_s8(vx, b7));
+    }
+    out[0] = vaddvq_s32(acc0);
+    out[1] = vaddvq_s32(acc1);
+    out[2] = vaddvq_s32(acc2);
+    out[3] = vaddvq_s32(acc3);
+    out[4] = vaddvq_s32(acc4);
+    out[5] = vaddvq_s32(acc5);
+    out[6] = vaddvq_s32(acc6);
+    out[7] = vaddvq_s32(acc7);
+    for (; i < element_count; ++i) {
+        const int32_t xk = (int32_t)x[i];
+        out[0] += xk * (int32_t)w[i];
+        out[1] += xk * (int32_t)w1[i];
+        out[2] += xk * (int32_t)w2[i];
+        out[3] += xk * (int32_t)w3[i];
+        out[4] += xk * (int32_t)w4[i];
+        out[5] += xk * (int32_t)w5[i];
+        out[6] += xk * (int32_t)w6[i];
+        out[7] += xk * (int32_t)w7[i];
+    }
+}
+#endif /* aarch64 */
+
 static void infr_arm_neon_dot_four(const int8_t *x, const int8_t *w, uint32_t element_count, int32_t *out) {
     int32x4_t acc0 = vdupq_n_s32(0);
     int32x4_t acc1 = vdupq_n_s32(0);
@@ -504,7 +587,13 @@ static void infr_arm_neon_dot_one_window(const int8_t *x, const int8_t *w, uint3
     } else
 #endif
     {
-        for (r = 0U; r + 4U <= rows; r += 4U) {
+#if defined(__aarch64__)
+        for (r = 0U; r + 8U <= rows; r += 8U) {
+            infr_arm_neon_dot_eight_block(x, w, element_count, out + r);
+            w += 8U * element_count;
+        }
+#endif
+        for (; r + 4U <= rows; r += 4U) {
             infr_arm_neon_dot_four(x, w, element_count, out + r);
             w += 4U * element_count;
         }
