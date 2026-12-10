@@ -925,15 +925,51 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
      * `-零点 *
      * 该输出通道的权重之和`。求和覆盖整个窗口而不是只覆盖真实像素：填充位置现在贡献
      * 的就是零点，它必须与其余位置一起被校正。 */
-        for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
-            const int8_t* row = weights + (static_cast<size_t>(oc) * plan.window_len);
-            int32_t total = 0;
-            for (uint32_t k = 0U; k < plan.window_len; ++k) {
-                total += row[k];
+        /* The sum used to walk a whole weight block byte by byte: 36,864 scalar iterations,
+     * 147,456 instructions, 8.7% of this operator -- and every one of them is a `dot` product
+     * against a vector of ones, which is a kernel this library already has. The window buffer
+     * is the ones vector (the first gather refills it anyway), so the sum costs one call
+     * instead of 36,864 scalar steps, with the same exact int32 addition.
+     *
+     * 求和原本逐字节扫一整块权重：36,864 次标量迭代、147,456 条指令、占本算子 8.7%——而它们
+     * 每一个都是"与全 1 向量做点积"，本库已经有这个内核。窗口缓冲充当那个全 1 向量（第一次
+     * gather 本来就会把它填掉），于是求和从 36,864 步标量变成一次调用，算术仍是同一套精确的
+     * int32 加法。 */
+        if (dot != nullptr && window != nullptr) {
+            std::memset(window, 1, static_cast<size_t>(plan.window_len));
+            infr_quant sum_quant{};
+            sum_quant.kind = INFR_QUANT_PER_TENSOR;
+            sum_quant.channel_count = plan.out_c;
+            const void* sum_inputs[2] = {window, weights};
+            void* sum_outputs[1] = {zero_fix};
+            status = dot->fn(sum_inputs, sum_outputs, plan.window_len, &sum_quant);
+        } else {
+            for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
+                const int8_t* row = weights + (static_cast<size_t>(oc) * plan.window_len);
+                int32_t total = 0;
+                for (uint32_t k = 0U; k < plan.window_len; ++k) {
+                    total += row[k];
+                }
+                zero_fix[oc] = total;
             }
-            zero_fix[oc] = -plan.input_zero_point * total;
+        }
+        if (status == INFR_OK) {
+            for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
+                zero_fix[oc] = (bias != nullptr ? bias[oc] : 0) - plan.input_zero_point * zero_fix[oc];
+            }
         }
     }
+
+    /* The array above now carries the bias too, so the requantiser adds it once; when the input
+     * has no zero point there is no array and the caller's bias goes through untouched. Before
+     * this fold the correction was applied per pixel by a loop of its own -- 16,384 iterations,
+     * 131,072 instructions, 7.1% of this operator -- to add a constant the requantiser adds
+     * anyway (gaps G-627).
+     *
+     * 上面那块数组现在连 bias 一起带着，再量化只加一次；输入没有零点时就没有这块数组，
+     * 调用方的 bias 原样传下去。折叠之前，校正是靠一个逐像素循环加的——本形状 16,384 轮、
+     * 131,072 条指令、占本算子 7.1%——加的是再量化本来就会加的常量（gaps G-627）。 */
+    const int32_t* eff_bias = (zero_fix != nullptr) ? zero_fix : bias;
 
     /* A per-channel filter's multiplier is resolved **once per call**, not once per output element.
      * `channel_multiplier` divides two doubles and converts the ratio to a Q0.31 pair, and the
@@ -1171,23 +1207,6 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                 const int32_t* accum_pw = accum + (static_cast<size_t>(pp) * plan.out_c);
                 int8_t* pixel_pw = pixel + (static_cast<size_t>(pp) * plan.out_c);
 
-                if (zero_fix != nullptr) {
-                    /* Applied to the pixel that was just accumulated, not before it: the
-         * dot kernel
-         * **writes** `accum`, so a correction placed earlier corrects the
-         * previous pixel's numbers and then gets overwritten -- which is
-         * exactly how the first version of this change failed its own test.
-         *
-         * 作用在**刚刚算完**的那个像素上：点积内核是**写入**
-         * `accum`，放在更早的位置会校正
-         * 上一个像素的数、随后被覆盖——这个改法的第一版正是这样没过自己的测试。
-         */
-                    for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
-                        int32_t v = accum_pw[oc] + zero_fix[oc];
-                        const_cast<int32_t*>(accum_pw)[oc] = v;
-                    }
-                }
-
                 /* The requantisation, once per pixel when the multiplier is the same for
        * every channel and once per channel otherwise. Both paths are the same
        * kernel with the same rounding; only the number of calls changes, so a
@@ -1198,7 +1217,7 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
        * 舍入；变的只是调用次数——所以逐张量滤波器拿到批处理，逐通道的仍遵守
        * quant.c 写的切片 规则。 */
                 if (per_tensor_filter) {
-                    const void* requant_inputs[2] = {accum_pw, bias};
+                    const void* requant_inputs[2] = {accum_pw, eff_bias};
                     void* requant_outputs[1] = {pixel_pw};
                     status = requant->fn(requant_inputs, requant_outputs, plan.out_c, &tensor_quant);
                     if (status != INFR_OK) {
@@ -1219,7 +1238,7 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                  * （gaps G-562）。这里原来的做法——一条清零的 48 字节记录、一次双精度除法、一次
                  * Q0.31 转换，每个输出元素一遍——在乘子对出现之前实测约 240 条指令/元素
                  * （gaps G-518）。 */
-                    const void* requant_inputs[2] = {accum_pw, bias};
+                    const void* requant_inputs[2] = {accum_pw, eff_bias};
                     void* requant_outputs[1] = {pixel_pw};
                     status = requant->fn(requant_inputs, requant_outputs, plan.out_c, &element_quant);
                     if (status != INFR_OK) {
