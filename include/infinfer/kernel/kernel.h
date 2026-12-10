@@ -985,13 +985,16 @@ int infr_kernel_has(const char *name, infr_dtype dtype, infr_quant_kind quant, i
  *            the kernel honours `pixel_count` either way -- and only this rule decides which one a
  *            convolution uses.
  *
- *            Measured on 2026-12-09 (operator, 3x3, C=64): pairing is worth -18.2% on
- *            `cortex-a55` and -32.7% on `cortex-a53`, but costs +4.4% on 32-bit `cortex-a7`,
- *            where the doubled window and accumulator buffers spill the sixteen vector registers
- *            of AArch32 NEON. So the rule is the vector register file of the build: pair when the
- *            target has thirty-two of them (`__aarch64__`), keep one window per call otherwise.
- *            It is a pure function of the build, not of the data, so it is safe to call per frame
- *            and needs no timing, no table and no I/O.
+ *            Measured on 2026-12-10 by swapping one object at a time (operator, 3x3, C=64):
+ *            pairing is worth -4.5% on `cortex-a55` (0.3902 -> 0.3726 instructions per MAC) and
+ *            costs +3.9% on `cortex-a53` (0.7143 -> 0.7425), whose cores have no dot product
+ *            extension, so there the pair degenerates into two serial windows plus bookkeeping.
+ *            The earlier -18.2% / -32.7% figures are retracted: they came from a dot object that
+ *            ignored `pixel_count` and therefore computed one window of each pair, so the number
+ *            described half the convolution (gaps G-609). The rule therefore answers the fact
+ *            that decides it -- whether the extension is there -- and not how wide the register
+ *            file is. It is a pure function of the build and of the core, not of the data, so it
+ *            is safe to call per frame and needs no timing, no table and no I/O.
  *
  *            Per the resource-policy shape this project uses: the decision only chooses between
  *            two implementations of the **same** matrix row -- it never changes which row or tier
@@ -1001,10 +1004,12 @@ int infr_kernel_has(const char *name, infr_dtype dtype, infr_quant_kind quant, i
  *            知道"一次要两个窗口"是不是本库携带的两种实现里更好的那一种。两种实现都留在构建里
  *            ——内核无论如何都认 `pixel_count`——只有这条规则决定卷积用哪一种。
  *
- *            2026-12-09 实测（操作符，3×3，C=64）：成对在 `cortex-a55` 上值 **−18.2%**、在
- *            `cortex-a53` 上 **−32.7%**，但在 32 位 `cortex-a7` 上**倒赔 +4.4%**——加倍后的窗口与
- *            累加器缓冲把 AArch32 NEON 的十六个向量寄存器挤爆了。所以规则落在"本构建的向量寄存器
- *            数量"上：目标有三十两个（`__aarch64__`）就成对，否则一调用一个窗口。它是构建的纯函数、
+ *            2026-12-10 逐对象替换实测（操作符，3×3，C=64）：成对在 `cortex-a55` 上值
+ *            **−4.5%**（0.3902 → 0.3726 指令/MAC），在 `cortex-a53` 上**倒赔 +3.9%**
+ *            （0.7143 → 0.7425）——那颗核没有点积扩展，成对退化成两个串行窗口再加簿记。
+ *            早先的 −18.2% / −32.7% 已作废：它们来自一个不认 `pixel_count` 的旧点积对象，
+ *            每次只算一对里的一个窗口，量到的是一半的卷积（gaps G-609）。所以规则改为回答真正
+ *            决定它的那个事实——扩展在不在——而不是寄存器文件有多宽。它是构建与核的纯函数、
  *            与数据无关，所以每帧调用都安全，不需要计时、不需要表、不碰 I/O。
  *
  *            按本项目已有的资源决策形状：这条规则只在**同一**矩阵行的两种实现之间选，**永远不改**

@@ -186,13 +186,34 @@ int infr_kernel_has(const char *name, infr_dtype dtype, infr_quant_kind quant, i
  * @since 0.1.0
  */
 int infr_kernel_pairs_windows(void) {
-    /* One rule, one reason: the pair doubles the window and accumulator buffers, and AArch32 NEON
-     * has sixteen vector registers against AArch64's thirty-two. Measured on 2026-12-09: -18.2%
-     * (a55) and -32.7% (a53) when pairing, +4.4% on a7 where the doubles spill.
+    /* The pair is one call covering two windows through a body that shares its weight loads, so it
+     * can only pay where `sdot` exists. Measured on 2026-12-10 by swapping one object at a time
+     * (operator, 3x3, C=64): pairing is worth -4.5% on `cortex-a55` (0.3902 -> 0.3726 instructions
+     * per MAC) and costs +3.9% on `cortex-a53` (0.7143 -> 0.7425), whose cores have no dot product
+     * extension -- there the pair degenerates into two serial windows plus bookkeeping.
      *
-     * 一条规则、一个理由：成对会把窗口与累加器缓冲加倍，而 AArch32 NEON 只有十六个向量寄存器、
-     * AArch64 有三十两个。2026-12-09 实测：成对在 a55 值 −18.2%、a53 值 −32.7%，而 a7 上加倍后
-     * 溢出、倒赔 +4.4%。 */
+     * The earlier -18.2% / -32.7% figures are retracted (gaps G-609): they came from a dot object
+     * that ignored `pixel_count` and therefore computed one window of each pair, so the number
+     * described half the convolution.
+     *
+     * The rule still answers the **build**, not the core: answering the core would make `can_pair`
+     * a run-time value, and a run-time false keeps the general loop shape in the binary -- measured
+     * on `cortex-a53`, where gating the pair at run time came out 0.7440 against 0.7425 for pairing
+     * (gaps G-610). The 3.9% that `cortex-a53` pays is real and is left open: it needs the inner
+     * loop specialised on a compile-time window count, not a cheaper decision at the top.
+     *
+     * 成对是「一次调用覆盖两个窗口、共用权重装载」，所以只在有 `sdot` 的地方可能划算。2026-12-10 逐
+     * 对象替换实测（操作符，3×3，C=64）：成对在 `cortex-a55` 上值 **−4.5%**（0.3902 → 0.3726 指令/
+     * MAC），在 `cortex-a53` 上倒赔 **+3.9%**（0.7143 → 0.7425）——那颗核没有点积扩展，成对退化成
+     * 两个串行窗口再加簿记。
+     *
+     * 早先的 −18.2% / −32.7% 已作废（gaps G-609）：它们来自一个不认 `pixel_count` 的旧点积对象，
+     * 每次只算一对里的一个窗口，量到的是一半的卷积。
+     *
+     * 规则仍然只回答**构建**、不回答核：回答核会把 `can_pair` 变成运行期值，而运行期的 false 会把
+     * 通用循环形状留在二进制里——在 `cortex-a53` 上实测：运行期门控成对得 **0.7440**，而成对是
+     * 0.7425（gaps G-610）。`cortex-a53` 付的这 3.9% 是真实存在的，暂时**留在台账上**：它需要把内层
+     * 循环按**编译期**窗口数特化，而不是在顶端做一个更便宜的判断。 */
 #if defined(__aarch64__)
     return 1;
 #else
