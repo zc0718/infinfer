@@ -270,11 +270,30 @@ static void infr_arm_neon_fc_two_x_block8_packed(const float *xa, const float *x
     float ta[8];
     float tb[8];
 
+    /* Pointers that advance, not addresses recomputed from `k`. The `xv = xa + k * 4` spelling
+     * costs four instructions per pass (`ubfiz` plus three `add`s on this build) because the
+     * compiler will not assume the base pointers stay in step; advancing them turns every load
+     * into a post-indexed one and the pass drops from 27 instructions to 23 of the 64 MAC it
+     * answers (G-630). The arithmetic is untouched -- same products, same accumulator, same
+     * order.
+     *
+     * 指针推进，而不是每轮用 `k` 重算地址。`xv = xa + k * 4` 这种写法在本构建上每轮要四条
+     * 地址指令（一条 `ubfiz` 加三条 `add`），因为编译器不能假设几个基指针同步走；改成推进
+     * 之后每个装载都成了后索引寻址，一轮从 27 条降到 23 条（它答的是 64 次乘加，G-630）。
+     * 算术一个字没动——同样的乘积、同样的累加器、同样的次序。 */
+    const float *pa = xa;
+    const float *pb = xb;
+    const float *plo = wlo;
+    const float *phi = whi;
     for (k = 0U; k < k_tiles; ++k) {
-        const float32x4_t xv = vld1q_f32(xa + (k * 4U));
-        const float32x4_t yv = vld1q_f32(xb + (k * 4U));
-        const float32x4x4_t lo = vld4q_f32(wlo + (k * 16U));
-        const float32x4x4_t hi = vld4q_f32(whi + (k * 16U));
+        const float32x4_t xv = vld1q_f32(pa);
+        const float32x4_t yv = vld1q_f32(pb);
+        const float32x4x4_t lo = vld4q_f32(plo);
+        const float32x4x4_t hi = vld4q_f32(phi);
+        pa += 4;
+        pb += 4;
+        plo += 16;
+        phi += 16;
         a0 = vfmaq_f32(a0, xv, lo.val[0]);
         b0 = vfmaq_f32(b0, yv, lo.val[0]);
         a1 = vfmaq_f32(a1, xv, lo.val[1]);
