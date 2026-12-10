@@ -88,6 +88,11 @@ The census needs no build:
 python3 .github/project/qa/measure/op_census.py
 ```
 
+**A denominator for an architecture the cache does not cover** (e.g. the
+armv7hf/RK3506 leg) is built from the cached XNNPACK *source* with the same compiler that
+built our side, and is only quoted once an aarch64 rebuild of the same recipe reproduces
+the already-published denominator — see `opponent-recipes.md` (gaps G-642).
+
 ## What these numbers are not
 
 **`measure_instr_ab.c` needs a unique trace file per run, or its numbers are worthless.** `qemu-arm -d
