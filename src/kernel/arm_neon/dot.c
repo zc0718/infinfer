@@ -52,7 +52,7 @@
  * so the load share falls from 7.8% of the MACs to 7.0% -- and, more to the point, the sixteen
  * widening multiplies and their sixteen pairwise adds stay exactly the same per product. On
  * cortex-a53, where this body is the whole cost of the operator, the pass is 43 instructions for
- * 128 MAC against the four-row body's 25 for 64 (gaps G-633).
+ * 128 MAC against the four-row body's 25 for 64 (gaps G-635).
  *
  * The high half is `smull2` through `vmull_high_s8`; spelling it with two `vget_high_s8` calls
  * makes the compiler move each high half first (G-632). Same products into the same accumulators,
