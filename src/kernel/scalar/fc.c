@@ -50,10 +50,26 @@
  * The measured benefit is the reason it was taken: 4.60 -> 3.60 instructions
  * per MAC on cortex-m4f (8 `vmul` + 8 `vadd` become 8 `vfma` per eight MACs).
  *
+ * It is **opt-in** (`-DINFR_FMA`), and the default is the two-rounding body.
+ * That is a correction to G-649, made after the first version of this change
+ * turned the hard-float leg of the whole-MobileNetV3 chain red: `k2m` bakes its
+ * expectation on the host, so the fused target answered exit 11 (expectation
+ * mismatch) on `m4-an386:fpv4` while passing on the soft-float variant. The
+ * price of the fusion was mispriced -- it is not "the last bits differ", it is
+ * "every whole-model chain that compares bit for bit stops being able to". A
+ * build that wants the 3.60 buys exactly that, knowingly (gaps G-650).
+ *
  * Targets without a fused MAC -- the soft-float M0/M3 builds, x86-64 SSE2, and
- * every non-M platform -- keep `acc += x * w` unchanged, bit for bit.
+ * every non-M platform -- keep `acc += x * w` unchanged, bit for bit, fused or
+ * not.
  *
  * 显式融合，只在一类目标上开：FPU 带融合乘加的 M 档核。
+ *
+ * 它是**可选**的（`-DINFR_FMA`），默认仍是两次舍入的体。这是对 G-649 的更正：
+ * 那一版让整张 MobileNetV3 的硬浮点腿当场变红——`k2m` 的期望在宿主烘焙，融合后
+ * 目标端回答 exit 11（期望不符），而 soft 变体照过。所以融合的价钱被估漏了：
+ * 不是"末几位不同"，而是"所有逐位对拍的整网链都失去资格"。想要 3.60 的构建，
+ * 就要**知情地**买下这一条（gaps G-650）。
  *
  * 为什么用显式 `fmaf` 而不是 `-ffp-contract=fast`：那个开关会让编译器在**每个**
  * 目标上**静默地**熔掉它愿意熔的任何表达式，于是"跨目标逐位相等"就变成编译器
@@ -67,7 +83,7 @@
  *
  * 没有融合乘加的目标——soft 的 M0/M3、x86-64 SSE2、以及所有非 M 平台——继续用
  * `acc += x * w`，逐位不变。 */
-#if defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M') && defined(__ARM_FEATURE_FMA)
+#if defined(INFR_FMA) && defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M') && defined(__ARM_FEATURE_FMA)
 #define INFR_SCALAR_F32_ACC(acc, xv, wv) ((acc) = __builtin_fmaf((xv), (wv), (acc)))
 #else
 #define INFR_SCALAR_F32_ACC(acc, xv, wv) ((acc) += (xv) * (wv))

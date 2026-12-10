@@ -30,7 +30,7 @@
         "-mfloat-abi=hard",
         "-mfpu=fpv4-sp-d16"
       ],
-      "why": "the fp32 dense body fuses its accumulate on M-profile cores whose FPU has a fused MAC (gaps G-649); soft-float builds take the two-rounding path, so this variant is the one that exercises the fused one",
+      "why": "the hard-float ABI is a separate build of the same bodies: the fp32 dense body is two-rounding here, and a build that defines INFR_FMA fuses it (4.60 -> 3.60 instructions per MAC, gaps G-650). This variant is the one whose numbers a consumer with an FPU would actually get",
       "asserts": [
         {
           "tool": "readelf",

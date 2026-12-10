@@ -27,6 +27,15 @@ N_MACS=${1:-576}
 FLOAT_ABI=${2:-soft}
 TIER_KNOB=${3:-scalar}
 Q8_KIND=${4:-fixed}
+# `FMA=1` turns on the opt-in fused accumulate (`-DINFR_FMA`) in `src/kernel/scalar/fc.c`. It is an
+# option, not a default, because the fused body answers exit 11 on every whole-model chain that bakes
+# its expectation on the host (measured on `k2m`/`m4-an386:fpv4`, gaps G-650). Two bodies, two price
+# lists: `FMA=0` is the shipped definition, `FMA=1` is what a build buys when it accepts that.
+#
+# `FMA=1` 打开 `src/kernel/scalar/fc.c` 里可选的融合累加（`-DINFR_FMA`）。它是**开关而不是默认**，
+# 因为融合体在每个「期望在宿主烘焙」的整网链上都会回答 exit 11（`k2m`/`m4-an386:fpv4` 实测，
+# gaps G-650）。两个体、两张价目表：`FMA=0` 是出货定义，`FMA=1` 是接受代价的构建买到的那个。
+FMA=${FMA:-0}
 CPU=${CPU:-cortex-m4}
 BOARD=${BOARD:-mps2-an386}
 
@@ -142,7 +151,7 @@ esac
 ROOT=$(cd "$(dirname "$0")/../../../../.." && pwd)
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT:-/tmp/infr_mcu_instr}
-OBJ="$OUT/obj_$FLOAT_ABI"
+OBJ="$OUT/obj_${FLOAT_ABI}_fma$FMA"
 
 if [ "$FLOAT_ABI" = "hard" ]; then
     FP_FLAGS=(-mfloat-abi=hard -mfpu=fpv4-sp-d16)
@@ -170,6 +179,9 @@ VER=$($CC --version | head -1)
 
 mkdir -p "$OBJ"
 CFLAGS=(-mcpu="$CPU" -mthumb -O2 -std=c11 -I"$ROOT/include" -I"$ROOT/src/kernel/scalar" "${FP_FLAGS[@]}")
+if [ "$FMA" = "1" ]; then
+    CFLAGS+=(-DINFR_FMA)
+fi
 
 # Every `register_*` is called unconditionally by `infr_kernel_init`, so a scalar-only image still
 # needs the other tiers' registration units and the `arm_m` bodies to link. That is a real source
