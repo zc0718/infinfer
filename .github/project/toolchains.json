@@ -159,7 +159,7 @@
         "cortex-m7",
         "rv64gcv"
       ],
-      "runs_from": "preflight, or any machine with the house toolchains and qemu; measured green 2026-11-26 (6 builds pass, 6 skip with reasons)",
+      "runs_from": "`bash .github/project/qa/heavy.sh tier-parity` on any machine that has the house toolchains and qemu, or the same command by hand; measured green 2026-12-10 on this box for aarch64-linux (3 variants) and armv7hf-linux",
       "why_not_in_ci": "the project-gates job has no Conan cache, no house cross toolchain and no qemu, so it would be red for reasons that have nothing to do with the tree; T5 keeps this declaration honest and located"
     },
     {
