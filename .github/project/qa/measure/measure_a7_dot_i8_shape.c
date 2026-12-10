@@ -40,6 +40,8 @@
 static int8_t g_x[PIXELS * K];
 static int8_t g_w[ROWS * K];
 static int32_t g_out[ROWS];
+static int8_t g_wb[ROWS * K]; /* the same weights, block-major: per 16-element block the eight
+                                 rows of a row-block sit contiguously */
 
 static void fill(void) {
     uint32_t i;
@@ -48,6 +50,20 @@ static void fill(void) {
     }
     for (i = 0U; i < ROWS * K; ++i) {
         g_w[i] = (int8_t)((int32_t)(i % 7U) - 3);
+    }
+    {
+        uint32_t rb, b, r, j;
+        const uint32_t blocks = K / 16U;
+        for (rb = 0U; rb < ROWS; rb += 8U) {
+            for (b = 0U; b < blocks; ++b) {
+                for (r = 0U; r < 8U; ++r) {
+                    for (j = 0U; j < 16U; ++j) {
+                        g_wb[(size_t)(rb / 8U) * blocks * 128U + (size_t)b * 128U + r * 16U + j] =
+                            g_w[(size_t)(rb + r) * K + b * 16U + j];
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -211,6 +227,104 @@ static void body_d3(const int8_t *x, const int8_t *w, uint32_t k, int32_t *out) 
     out[3] = vgetq_lane_s32(a3, 0) + vgetq_lane_s32(a3, 3);
 }
 
+/* D4 -- eight rows with the weight pointers advanced instead of recomputed:
+ * `(WP) + i` makes the compiler redo eight address calculations per pass,
+ * which is what the trace shows (20 integer instructions in a 60-instruction
+ * loop). */
+static void body_d4(const int8_t *x, const int8_t *w, uint32_t k, int32_t *out) {
+    int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0);
+    int32x4_t a3 = vdupq_n_s32(0), a4 = vdupq_n_s32(0), a5 = vdupq_n_s32(0);
+    int32x4_t a6 = vdupq_n_s32(0), a7 = vdupq_n_s32(0);
+    const int8_t *p0 = w;
+    const int8_t *p1 = p0 + k, *p2 = p1 + k, *p3 = p2 + k;
+    const int8_t *p4 = p3 + k, *p5 = p4 + k, *p6 = p5 + k, *p7 = p6 + k;
+    const int8_t *xp = x;
+    uint32_t n = k;
+#define ROWADV(ACC, P)                                                                             \
+    do {                                                                                            \
+        ACC = vpadalq_s16(ACC, vmull_s8(lo, vget_low_s8(vld1q_s8(P))));                             \
+        ACC = vpadalq_s16(ACC, vmull_s8(hi, vget_high_s8(vld1q_s8(P))));                            \
+        (P) += 16;                                                                                  \
+    } while (0)
+    while (n >= 16U) {
+        const int8x16_t vx = vld1q_s8(xp);
+        const int8x8_t lo = vget_low_s8(vx);
+        const int8x8_t hi = vget_high_s8(vx);
+        xp += 16;
+        n -= 16U;
+        ROWADV(a0, p0);
+        ROWADV(a1, p1);
+        ROWADV(a2, p2);
+        ROWADV(a3, p3);
+        ROWADV(a4, p4);
+        ROWADV(a5, p5);
+        ROWADV(a6, p6);
+        ROWADV(a7, p7);
+    }
+#undef ROWADV
+    out[0] = vgetq_lane_s32(a0, 0) + vgetq_lane_s32(a0, 3);
+    out[1] = vgetq_lane_s32(a1, 0) + vgetq_lane_s32(a1, 3);
+    out[2] = vgetq_lane_s32(a2, 0) + vgetq_lane_s32(a2, 3);
+    out[3] = vgetq_lane_s32(a3, 0) + vgetq_lane_s32(a3, 3);
+    out[4] = vgetq_lane_s32(a4, 0) + vgetq_lane_s32(a4, 3);
+    out[5] = vgetq_lane_s32(a5, 0) + vgetq_lane_s32(a5, 3);
+    out[6] = vgetq_lane_s32(a6, 0) + vgetq_lane_s32(a6, 3);
+    out[7] = vgetq_lane_s32(a7, 0) + vgetq_lane_s32(a7, 3);
+}
+
+/* D5 -- block-major weights: one pointer, eight immediate offsets. The eight
+ * loads of D2 each need their own address; here they are `[p]`, `[p+16]`, ...
+ * and the loop advances one pointer by 128 bytes. This is the candidate that
+ * would need a layout value of its own, so it is priced before it is wanted. */
+static void body_d5(const int8_t *x, const int8_t *w, uint32_t k, int32_t *out) {
+    int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0);
+    int32x4_t a3 = vdupq_n_s32(0), a4 = vdupq_n_s32(0), a5 = vdupq_n_s32(0);
+    int32x4_t a6 = vdupq_n_s32(0), a7 = vdupq_n_s32(0);
+    const int8_t *p = w;
+    const int8_t *xp = x;
+    uint32_t n = k;
+    while (n >= 16U) {
+        const int8x16_t vx = vld1q_s8(xp);
+        const int8x8_t lo = vget_low_s8(vx);
+        const int8x8_t hi = vget_high_s8(vx);
+        const int8x16_t b0 = vld1q_s8(p);
+        const int8x16_t b1 = vld1q_s8(p + 16);
+        const int8x16_t b2 = vld1q_s8(p + 32);
+        const int8x16_t b3 = vld1q_s8(p + 48);
+        const int8x16_t b4 = vld1q_s8(p + 64);
+        const int8x16_t b5 = vld1q_s8(p + 80);
+        const int8x16_t b6 = vld1q_s8(p + 96);
+        const int8x16_t b7 = vld1q_s8(p + 112);
+        a0 = vpadalq_s16(a0, vmull_s8(lo, vget_low_s8(b0)));
+        a0 = vpadalq_s16(a0, vmull_s8(hi, vget_high_s8(b0)));
+        a1 = vpadalq_s16(a1, vmull_s8(lo, vget_low_s8(b1)));
+        a1 = vpadalq_s16(a1, vmull_s8(hi, vget_high_s8(b1)));
+        a2 = vpadalq_s16(a2, vmull_s8(lo, vget_low_s8(b2)));
+        a2 = vpadalq_s16(a2, vmull_s8(hi, vget_high_s8(b2)));
+        a3 = vpadalq_s16(a3, vmull_s8(lo, vget_low_s8(b3)));
+        a3 = vpadalq_s16(a3, vmull_s8(hi, vget_high_s8(b3)));
+        a4 = vpadalq_s16(a4, vmull_s8(lo, vget_low_s8(b4)));
+        a4 = vpadalq_s16(a4, vmull_s8(hi, vget_high_s8(b4)));
+        a5 = vpadalq_s16(a5, vmull_s8(lo, vget_low_s8(b5)));
+        a5 = vpadalq_s16(a5, vmull_s8(hi, vget_high_s8(b5)));
+        a6 = vpadalq_s16(a6, vmull_s8(lo, vget_low_s8(b6)));
+        a6 = vpadalq_s16(a6, vmull_s8(hi, vget_high_s8(b6)));
+        a7 = vpadalq_s16(a7, vmull_s8(lo, vget_low_s8(b7)));
+        a7 = vpadalq_s16(a7, vmull_s8(hi, vget_high_s8(b7)));
+        xp += 16;
+        p += 128;
+        n -= 16U;
+    }
+    out[0] = vgetq_lane_s32(a0, 0) + vgetq_lane_s32(a0, 3);
+    out[1] = vgetq_lane_s32(a1, 0) + vgetq_lane_s32(a1, 3);
+    out[2] = vgetq_lane_s32(a2, 0) + vgetq_lane_s32(a2, 3);
+    out[3] = vgetq_lane_s32(a3, 0) + vgetq_lane_s32(a3, 3);
+    out[4] = vgetq_lane_s32(a4, 0) + vgetq_lane_s32(a4, 3);
+    out[5] = vgetq_lane_s32(a5, 0) + vgetq_lane_s32(a5, 3);
+    out[6] = vgetq_lane_s32(a6, 0) + vgetq_lane_s32(a6, 3);
+    out[7] = vgetq_lane_s32(a7, 0) + vgetq_lane_s32(a7, 3);
+}
+
 static double run(unsigned mode, unsigned reps) {
     double sum = 0.0;
     unsigned rep, p, r;
@@ -229,9 +343,17 @@ static double run(unsigned mode, unsigned reps) {
                 for (r = 0U; r < ROWS; r += 8U) {
                     body_d2(x, g_w + (size_t)r * K, K, g_out + r);
                 }
-            } else {
+            } else if (mode == 3U) {
                 for (r = 0U; r < ROWS; r += 4U) {
                     body_d3(x, g_w + (size_t)r * K, K, g_out + r);
+                }
+            } else if (mode == 4U) {
+                for (r = 0U; r < ROWS; r += 8U) {
+                    body_d4(x, g_w + (size_t)r * K, K, g_out + r);
+                }
+            } else {
+                for (r = 0U; r < ROWS; r += 8U) {
+                    body_d5(x, g_wb + (size_t)(r / 8U) * (K / 16U) * 128U, K, g_out + r);
                 }
             }
             for (r = 0U; r < ROWS; ++r) {

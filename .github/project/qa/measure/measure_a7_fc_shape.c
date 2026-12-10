@@ -285,6 +285,51 @@ static void body_p8(const float *x, const float *wp, uint32_t k, float *out) {
     out[7] = vgetq_lane_f32(a7, 0) + vgetq_lane_f32(a7, 3);
 }
 
+/* P9 -- the packed body with the tile loop unrolled twice: the trace shows 8
+ * integer instructions in a 20-instruction pass, so one round of bookkeeping
+ * per two tiles instead of per tile is worth pricing. */
+static void body_p9(const float *x, const float *wp, uint32_t k, float *out) {
+    float32x4_t a0 = vdupq_n_f32(0.0F), a1 = vdupq_n_f32(0.0F), a2 = vdupq_n_f32(0.0F);
+    float32x4_t a3 = vdupq_n_f32(0.0F), a4 = vdupq_n_f32(0.0F), a5 = vdupq_n_f32(0.0F);
+    float32x4_t a6 = vdupq_n_f32(0.0F), a7 = vdupq_n_f32(0.0F);
+    const uint32_t tiles = k / 4U;
+    const float *lo = wp;
+    const float *hi = wp + (size_t)tiles * 16U;
+    uint32_t t;
+    for (t = 0U; t + 2U <= tiles; t += 2U, x += 8, lo += 32, hi += 32) {
+        const float32x4_t vx0 = vld1q_f32(x);
+        const float32x4_t vx1 = vld1q_f32(x + 4);
+        const float32x4x4_t l0 = vld4q_f32(lo);
+        const float32x4x4_t h0 = vld4q_f32(hi);
+        a0 = vfmaq_f32(a0, vx0, l0.val[0]);
+        a1 = vfmaq_f32(a1, vx0, l0.val[1]);
+        a2 = vfmaq_f32(a2, vx0, l0.val[2]);
+        a3 = vfmaq_f32(a3, vx0, l0.val[3]);
+        a4 = vfmaq_f32(a4, vx0, h0.val[0]);
+        a5 = vfmaq_f32(a5, vx0, h0.val[1]);
+        a6 = vfmaq_f32(a6, vx0, h0.val[2]);
+        a7 = vfmaq_f32(a7, vx0, h0.val[3]);
+        const float32x4x4_t l1 = vld4q_f32(lo + 16);
+        const float32x4x4_t h1 = vld4q_f32(hi + 16);
+        a0 = vfmaq_f32(a0, vx1, l1.val[0]);
+        a1 = vfmaq_f32(a1, vx1, l1.val[1]);
+        a2 = vfmaq_f32(a2, vx1, l1.val[2]);
+        a3 = vfmaq_f32(a3, vx1, l1.val[3]);
+        a4 = vfmaq_f32(a4, vx1, h1.val[0]);
+        a5 = vfmaq_f32(a5, vx1, h1.val[1]);
+        a6 = vfmaq_f32(a6, vx1, h1.val[2]);
+        a7 = vfmaq_f32(a7, vx1, h1.val[3]);
+    }
+    out[0] = vgetq_lane_f32(a0, 0) + vgetq_lane_f32(a0, 3);
+    out[1] = vgetq_lane_f32(a1, 0) + vgetq_lane_f32(a1, 3);
+    out[2] = vgetq_lane_f32(a2, 0) + vgetq_lane_f32(a2, 3);
+    out[3] = vgetq_lane_f32(a3, 0) + vgetq_lane_f32(a3, 3);
+    out[4] = vgetq_lane_f32(a4, 0) + vgetq_lane_f32(a4, 3);
+    out[5] = vgetq_lane_f32(a5, 0) + vgetq_lane_f32(a5, 3);
+    out[6] = vgetq_lane_f32(a6, 0) + vgetq_lane_f32(a6, 3);
+    out[7] = vgetq_lane_f32(a7, 0) + vgetq_lane_f32(a7, 3);
+}
+
 static float run(unsigned mode, unsigned reps) {
     double sum = 0.0;
     unsigned rep;
@@ -298,8 +343,10 @@ static float run(unsigned mode, unsigned reps) {
                 body_p2(x, g_w, K, g_out);
             } else if (mode == 2U) {
                 body_p4(x, g_w, K, g_out);
-            } else {
+            } else if (mode == 3U) {
                 body_p8(x, g_wp, K, g_out);
+            } else {
+                body_p9(x, g_wp, K, g_out);
             }
             sum += (double)g_out[0] + g_out[1] + g_out[2] + g_out[3] + g_out[4] + g_out[5] +
                    g_out[6] + g_out[7];

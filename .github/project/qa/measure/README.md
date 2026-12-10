@@ -24,13 +24,17 @@ Conan cache and (for two of them) the XNNPACK package, so they are declared in
 is used, and the four-row body unrolled twice. Result: **0.4470 / 0.4996 / 0.4215 / 0.4931**
 instructions per MAC -- batching the eight loads loses (the accumulators leave the register
 bank, the failure G-594 recorded), consuming them where they are used wins and shipped (gaps
-G-644). Identical checksums in all four arms | the armv7hf toolchain + `qemu-arm -cpu cortex-a7` |
+G-644). Two later arms price what is left: advancing pointers instead of `(WP)+i` **0.4133**
+(-1.9%, not worth a verification cycle) and block-major weights read off one pointer with
+immediate offsets **0.5157** (+22%, the same register-pressure failure). Identical checksums
+in every arm | the armv7hf toolchain + `qemu-arm -cpu cortex-a7` |
 | `measure_a7_fc_shape.c` | **candidate shapes for the ARMv7 fp32 dense body**, priced before any of
 them was written into `src/kernel/arm_neon/fc.c`: the shipped row-major body, a pointer-advancing
 rewrite, a four-row block, and 4x4-packed weights read with `vld4q_f32`. Same arithmetic and the
 same checksum in every arm; `mode 0` builds, `mode 1` runs one pass, and the difference is the
 body. Result: 0.871 (row-major) / 0.871 (rewrite) / 0.945 (four rows) / **0.583 (packed)**
-instructions per MAC -- two rejected on the number, the third shipped (gaps G-643) | the armv7hf
+instructions per MAC -- two rejected on the number, the third shipped (gaps G-643). A fifth arm
+unrolls the packed body two tiles wide: **0.5833**, i.e. nothing (gaps G-645) | the armv7hf
 toolchain from the Conan cache + `qemu-arm -cpu cortex-a7` |
 | `measure_instr_ab.c` | **instructions per call and per MAC**, scalar vs this build's vector tier, on a target ISA under qemu (no silicon; ADR-008); `dw` adds the depthwise shape and `dt`/`wq`/`dc` add int8, the weight scheme and the dense channel count | the ARM toolchain from the Conan cache + `qemu-arm` |
 | `op_census.py` | which ONNX operators real exported models need, checked against `matrix.yml` | `torch`, `torchvision`, `onnx`, `pyyaml` |
