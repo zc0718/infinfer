@@ -250,49 +250,74 @@ static void infr_arm_neon_fc_block8(const float *x, const float *w, uint32_t ele
  * 0.583 条/MAC（gaps G-643）。乘积与次序不变——每个累加器仍按 k 升序吃同样的
  * 小块——所以答案与行主序体逐位相同，这正是 parity 用例钉住的那一条。 */
 static void infr_arm_neon_fc_block8_packed(const float *x, const float *wp, uint32_t k_tiles, float *out) {
-    float32x4_t a0 = vdupq_n_f32(0.0F), a1 = vdupq_n_f32(0.0F), a2 = vdupq_n_f32(0.0F);
-    float32x4_t a3 = vdupq_n_f32(0.0F), a4 = vdupq_n_f32(0.0F), a5 = vdupq_n_f32(0.0F);
-    float32x4_t a6 = vdupq_n_f32(0.0F), a7 = vdupq_n_f32(0.0F);
+    float lanes[32];
+    float *op = lanes;
+    float t[8];
     const float *lo = wp;
     const float *hi = wp + ((size_t)k_tiles * 16U);
-    uint32_t tile;
-    float lanes[4];
-    float t[8];
+    uint32_t n = k_tiles;
 
-    for (tile = 0U; tile < k_tiles; ++tile, x += 4, lo += 16, hi += 16) {
-        const float32x4_t vx = vld1q_f32(x);
-        const float32x4x4_t lv = vld4q_f32(lo);
-        const float32x4x4_t hv = vld4q_f32(hi);
-        a0 = vfmaq_f32(a0, vx, lv.val[0]);
-        a1 = vfmaq_f32(a1, vx, lv.val[1]);
-        a2 = vfmaq_f32(a2, vx, lv.val[2]);
-        a3 = vfmaq_f32(a3, vx, lv.val[3]);
-        a4 = vfmaq_f32(a4, vx, hv.val[0]);
-        a5 = vfmaq_f32(a5, vx, hv.val[1]);
-        a6 = vfmaq_f32(a6, vx, hv.val[2]);
-        a7 = vfmaq_f32(a7, vx, hv.val[3]);
-    }
-    /* Same reduction, lane for lane, as the row-major body: `(0+1)+(2+3)` per
-     * accumulator, so a pair of "the same number added differently" cannot
-     * creep in. 与行主序体逐车道相同的归约。 */
-    vst1q_f32(lanes, a0);
+    /* The loop is assembly for the same reason the int8 one is (G-646): the C
+     * shape leaves the compiler re-deriving addresses every pass. The trace of
+     * the C body shows 20 instructions for 32 MACs -- four `vld4.32`, eight
+     * `vfma`, one `vld1` and **seven** integer instructions, because the second
+     * half of each 128-bit VLD4 needs a scratch base. Here `x`, `lo` and `hi`
+     * are post-indexed and the pass is 15 instructions for the same 32 MACs.
+     * Measured in `qa/measure/measure_a7_fc_shape.c` before it was written
+     * here: **0.49676** per MAC against the C body's 0.58349, with all eight
+     * rows checked against a scalar reference (gaps G-647).
+     *
+     * The products, their order and the fused multiply-add are the ones the C
+     * body used, so the answers are bit-identical; the lane reduction below is
+     * the same `(0+1)+(2+3)` per accumulator.
+     *
+     * 循环写成汇编的理由与 int8 那个相同（G-646）：C 形状让编译器每轮重算地址。
+     * C 体的 trace 是 20 条答 32 次乘加——四条 `vld4.32`、八条 `vfma`、一条
+     * `vld1`，外加**七条整数**，因为每个 128 位 VLD4 的后半要用一个临时基址。
+     * 这里 `x`/`lo`/`hi` 都是后索引，一轮 15 条答同样的 32 次乘加。写进这里之前
+     * 在原型里量过：**0.49676** 条/MAC，C 体是 0.58349，且八行都对着标量参考核
+     * 过（gaps G-647）。乘积、次序与融合乘加都与 C 体相同，所以答案逐位相同。 */
+    __asm__ volatile("veor q0, q0, q0\n\t"
+                     "veor q1, q1, q1\n\t"
+                     "veor q2, q2, q2\n\t"
+                     "veor q3, q3, q3\n\t"
+                     "veor q4, q4, q4\n\t"
+                     "veor q5, q5, q5\n\t"
+                     "veor q6, q6, q6\n\t"
+                     "veor q7, q7, q7\n\t"
+                     "1:\n\t"
+                     "vld1.32 {d16, d17}, [%[x]]!\n\t"
+                     "vld4.32 {d18, d20, d22, d24}, [%[lo]]!\n\t"
+                     "vld4.32 {d19, d21, d23, d25}, [%[lo]]!\n\t"
+                     "vfma.f32 q0, q8, q9\n\t"
+                     "vfma.f32 q1, q8, q10\n\t"
+                     "vfma.f32 q2, q8, q11\n\t"
+                     "vfma.f32 q3, q8, q12\n\t"
+                     "vld4.32 {d18, d20, d22, d24}, [%[hi]]!\n\t"
+                     "vld4.32 {d19, d21, d23, d25}, [%[hi]]!\n\t"
+                     "vfma.f32 q4, q8, q9\n\t"
+                     "vfma.f32 q5, q8, q10\n\t"
+                     "vfma.f32 q6, q8, q11\n\t"
+                     "vfma.f32 q7, q8, q12\n\t"
+                     "subs %[n], %[n], #1\n\t"
+                     "bne 1b\n\t"
+                     "vst1.32 {q0, q1}, [%[l]]!\n\t"
+                     "vst1.32 {q2, q3}, [%[l]]!\n\t"
+                     "vst1.32 {q4, q5}, [%[l]]!\n\t"
+                     "vst1.32 {q6, q7}, [%[l]]!\n\t"
+                     : [x] "+r"(x), [lo] "+r"(lo), [hi] "+r"(hi), [n] "+r"(n), [l] "+r"(op)
+                     :
+                     : "q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10", "q11", "q12", "cc", "memory");
     t[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a1);
-    t[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a2);
-    t[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a3);
-    t[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a4);
-    t[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a5);
-    t[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a6);
-    t[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a7);
-    t[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    for (tile = 0U; tile < 8U; ++tile) {
-        out[tile] = t[tile];
+    t[1] = (lanes[4] + lanes[5]) + (lanes[6] + lanes[7]);
+    t[2] = (lanes[8] + lanes[9]) + (lanes[10] + lanes[11]);
+    t[3] = (lanes[12] + lanes[13]) + (lanes[14] + lanes[15]);
+    t[4] = (lanes[16] + lanes[17]) + (lanes[18] + lanes[19]);
+    t[5] = (lanes[20] + lanes[21]) + (lanes[22] + lanes[23]);
+    t[6] = (lanes[24] + lanes[25]) + (lanes[26] + lanes[27]);
+    t[7] = (lanes[28] + lanes[29]) + (lanes[30] + lanes[31]);
+    for (n = 0U; n < 8U; ++n) {
+        out[n] = t[n];
     }
 }
 #endif /* !__aarch64__ */

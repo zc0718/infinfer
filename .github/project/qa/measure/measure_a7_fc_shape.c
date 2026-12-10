@@ -42,6 +42,7 @@
 static float g_x[PIXELS * K];
 static float g_w[ROWS * K];
 static float g_out[ROWS];
+static float g_ref[ROWS];
 
 static float g_wp[ROWS * K]; /* the same weights as g_w, as 4x4 tiles */
 
@@ -330,6 +331,60 @@ static void body_p9(const float *x, const float *wp, uint32_t k, float *out) {
     out[7] = vgetq_lane_f32(a7, 0) + vgetq_lane_f32(a7, 3);
 }
 
+/* P10 -- the packed body in inline assembly: two `vld4.32` per tile instead of
+ * the compiler's four (a 128-bit VLD4 is two instructions on AArch32), and the
+ * accumulator set fits q0-q7 with q8 holding the activation. One pass is
+ * 1 + 2 + 8 + 2 = 13 instructions for 32 MACs, which is the floor this layout
+ * allows. Same products, same order, same fused multiply-add as the C body. */
+static void body_p10(const float *x, const float *wp, uint32_t k, float *out) {
+    float lane[32];
+    float *op = lane;
+    const uint32_t tiles = k / 4U;
+    const float *lo = wp;
+    const float *hi = wp + (size_t)tiles * 16U;
+    uint32_t n = tiles;
+    __asm__ volatile("veor q0, q0, q0\n\t"
+                     "veor q1, q1, q1\n\t"
+                     "veor q2, q2, q2\n\t"
+                     "veor q3, q3, q3\n\t"
+                     "veor q4, q4, q4\n\t"
+                     "veor q5, q5, q5\n\t"
+                     "veor q6, q6, q6\n\t"
+                     "veor q7, q7, q7\n\t"
+                     "1:\n\t"
+                     "vld1.32 {d16, d17}, [%[x]]!\n\t"
+                     "vld4.32 {d18, d20, d22, d24}, [%[lo]]!\n\t"
+                     "vld4.32 {d19, d21, d23, d25}, [%[lo]]!\n\t"
+                     "vfma.f32 q0, q8, q9\n\t"
+                     "vfma.f32 q1, q8, q10\n\t"
+                     "vfma.f32 q2, q8, q11\n\t"
+                     "vfma.f32 q3, q8, q12\n\t"
+                     "vld4.32 {d18, d20, d22, d24}, [%[hi]]!\n\t"
+                     "vld4.32 {d19, d21, d23, d25}, [%[hi]]!\n\t"
+                     "vfma.f32 q4, q8, q9\n\t"
+                     "vfma.f32 q5, q8, q10\n\t"
+                     "vfma.f32 q6, q8, q11\n\t"
+                     "vfma.f32 q7, q8, q12\n\t"
+                     "subs %[n], %[n], #1\n\t"
+                     "bne 1b\n\t"
+                     "vst1.32 {q0, q1}, [%[o]]!\n\t"
+                     "vst1.32 {q2, q3}, [%[o]]!\n\t"
+                     "vst1.32 {q4, q5}, [%[o]]!\n\t"
+                     "vst1.32 {q6, q7}, [%[o]]!\n\t"
+                     : [x] "+r"(x), [lo] "+r"(lo), [hi] "+r"(hi), [n] "+r"(n), [o] "+r"(op)
+                     :
+                     : "q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10", "q11",
+                       "q12", "cc", "memory");
+    out[0] = (lane[0] + lane[1]) + (lane[2] + lane[3]);
+    out[1] = (lane[4] + lane[5]) + (lane[6] + lane[7]);
+    out[2] = (lane[8] + lane[9]) + (lane[10] + lane[11]);
+    out[3] = (lane[12] + lane[13]) + (lane[14] + lane[15]);
+    out[4] = (lane[16] + lane[17]) + (lane[18] + lane[19]);
+    out[5] = (lane[20] + lane[21]) + (lane[22] + lane[23]);
+    out[6] = (lane[24] + lane[25]) + (lane[26] + lane[27]);
+    out[7] = (lane[28] + lane[29]) + (lane[30] + lane[31]);
+}
+
 static float run(unsigned mode, unsigned reps) {
     double sum = 0.0;
     unsigned rep;
@@ -345,8 +400,31 @@ static float run(unsigned mode, unsigned reps) {
                 body_p4(x, g_w, K, g_out);
             } else if (mode == 3U) {
                 body_p8(x, g_wp, K, g_out);
-            } else {
+            } else if (mode == 4U) {
                 body_p9(x, g_wp, K, g_out);
+            } else if (mode == 5U) {
+                body_p10(x, g_wp, K, g_out);
+            } else {
+                int q;
+                const uint32_t kt = K / 4U;
+                const float *lo = g_wp;
+                const float *hi = g_wp + (size_t)kt * 16U;
+                for (q = 0; q < 8; ++q) {
+                    double ref = 0.0;
+                    uint32_t kk;
+                    for (kk = 0; kk < K; ++kk) {
+                        const float *row = (q < 4) ? lo : hi;
+                        ref += (double)x[kk] *
+                               (double)row[((size_t)kk / 4U) * 16U + (kk % 4U) * 4U + (uint32_t)(q % 4)];
+                    }
+                    g_ref[q] = (float)ref;
+                }
+                body_p10(x, g_wp, K, g_out);
+                for (q = 0; q < 8; ++q) {
+                    printf("row%d ref=%.6f asm=%.6f %s\n", q, (double)g_ref[q], (double)g_out[q],
+                           g_ref[q] == g_out[q] ? "EXACT" : "DIFFERS");
+                }
+                return 0.0;
             }
             sum += (double)g_out[0] + g_out[1] + g_out[2] + g_out[3] + g_out[4] + g_out[5] +
                    g_out[6] + g_out[7];

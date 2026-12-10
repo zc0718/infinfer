@@ -37,7 +37,9 @@ rewrite, a four-row block, and 4x4-packed weights read with `vld4q_f32`. Same ar
 same checksum in every arm; `mode 0` builds, `mode 1` runs one pass, and the difference is the
 body. Result: 0.871 (row-major) / 0.871 (rewrite) / 0.945 (four rows) / **0.583 (packed)**
 instructions per MAC -- two rejected on the number, the third shipped (gaps G-643). A fifth arm
-unrolls the packed body two tiles wide: **0.5833**, i.e. nothing (gaps G-645) | the armv7hf
+unrolls the packed body two tiles wide: **0.5833**, i.e. nothing (gaps G-645). A sixth is the
+packed body **in assembly** (three post-indexed pointers, 15 instructions per 32 MACs):
+**0.49676**, every row checked against a scalar reference, and shipped (gaps G-647) | the armv7hf
 toolchain from the Conan cache + `qemu-arm -cpu cortex-a7` |
 | `measure_instr_ab.c` | **instructions per call and per MAC**, scalar vs this build's vector tier, on a target ISA under qemu (no silicon; ADR-008); `dw` adds the depthwise shape and `dt`/`wq`/`dc` add int8, the weight scheme and the dense channel count | the ARM toolchain from the Conan cache + `qemu-arm` |
 | `op_census.py` | which ONNX operators real exported models need, checked against `matrix.yml` | `torch`, `torchvision`, `onnx`, `pyyaml` |
