@@ -55,7 +55,6 @@ static void infr_arm_neon_dot_four(const int8_t *x, const int8_t *w, uint32_t el
     const int8_t *w2 = w1 + element_count;
     const int8_t *w3 = w2 + element_count;
     uint32_t i = 0U;
-    int32_t lanes0[4], lanes1[4], lanes2[4], lanes3[4];
     int32_t t0, t1, t2, t3;
 
     for (; i + 16U <= element_count; i += 16U) {
@@ -75,14 +74,30 @@ static void infr_arm_neon_dot_four(const int8_t *x, const int8_t *w, uint32_t el
         acc3 = vpadalq_s16(acc3, vmull_s8(lo, vget_low_s8(b3)));
         acc3 = vpadalq_s16(acc3, vmull_s8(hi, vget_high_s8(b3)));
     }
-    vst1q_s32(lanes0, acc0);
-    vst1q_s32(lanes1, acc1);
-    vst1q_s32(lanes2, acc2);
-    vst1q_s32(lanes3, acc3);
-    t0 = (lanes0[0] + lanes0[1]) + (lanes0[2] + lanes0[3]);
-    t1 = (lanes1[0] + lanes1[1]) + (lanes1[2] + lanes1[3]);
-    t2 = (lanes2[0] + lanes2[1]) + (lanes2[2] + lanes2[3]);
-    t3 = (lanes3[0] + lanes3[1]) + (lanes3[2] + lanes3[3]);
+    /* Same one-instruction reduction as the dotprod bodies: `addv` exists on every aarch64 core,
+     * not just the ones with `sdot`, so the A53 leg -- which runs this body -- collects it too.
+     * The 32-bit build keeps the portable spelling because ARMv7 NEON has no horizontal add.
+     *
+     * 与点积体同一条单指令归约：`addv` 在每个 aarch64 核上都有，不只带 `sdot` 的那些，所以
+     * 跑这条体的 A53 腿也能吃到。32 位构建保留可移植写法，因为 ARMv7 NEON 没有水平加法。 */
+#if defined(__aarch64__)
+    t0 = vaddvq_s32(acc0);
+    t1 = vaddvq_s32(acc1);
+    t2 = vaddvq_s32(acc2);
+    t3 = vaddvq_s32(acc3);
+#else
+    {
+        int32_t lanes0[4], lanes1[4], lanes2[4], lanes3[4];
+        vst1q_s32(lanes0, acc0);
+        vst1q_s32(lanes1, acc1);
+        vst1q_s32(lanes2, acc2);
+        vst1q_s32(lanes3, acc3);
+        t0 = (lanes0[0] + lanes0[1]) + (lanes0[2] + lanes0[3]);
+        t1 = (lanes1[0] + lanes1[1]) + (lanes1[2] + lanes1[3]);
+        t2 = (lanes2[0] + lanes2[1]) + (lanes2[2] + lanes2[3]);
+        t3 = (lanes3[0] + lanes3[1]) + (lanes3[2] + lanes3[3]);
+    }
+#endif
     for (; i < element_count; ++i) {
         const int32_t xk = (int32_t)x[i];
         t0 += xk * (int32_t)w[i];
@@ -126,7 +141,6 @@ infr_arm_neon_dot_four_dp(const int8_t *x, const int8_t *w, uint32_t element_cou
     const int8_t *w2 = w1 + element_count;
     const int8_t *w3 = w2 + element_count;
     uint32_t i = 0U;
-    int32_t lanes[4];
     int32_t t0, t1, t2, t3;
 
     for (; i + 16U <= element_count; i += 16U) {
@@ -136,14 +150,19 @@ infr_arm_neon_dot_four_dp(const int8_t *x, const int8_t *w, uint32_t element_cou
         acc2 = vdotq_s32(acc2, vx, vld1q_s8(w2 + i));
         acc3 = vdotq_s32(acc3, vx, vld1q_s8(w3 + i));
     }
-    vst1q_s32(lanes, acc0);
-    t0 = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, acc1);
-    t1 = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, acc2);
-    t2 = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, acc3);
-    t3 = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    /* `vaddvq_s32` is aarch64's `addv`: one instruction, no memory. The portable spelling it
+     * replaces -- store the four lanes into an array and add them as scalars -- costs a
+     * stack round trip per accumulator and measures 263 instructions of fixed cost per
+     * call in the paired body (G-626). Integer addition is associative and exact, so the
+     * result is bit-identical whichever order the hardware folds the lanes in.
+     *
+     * `vaddvq_s32` 是 aarch64 的 `addv`：一条指令、不碰的内存。它替掉的写法——把四个
+     * 通道存进数组再按标量相加——每个累加器都要一次栈往返，在成对体里实测每次调用固定
+     * 263 条（G-626）。整数加法可结合且精确，所以硬件怎么折通道，结果都逐位相同。 */
+    t0 = vaddvq_s32(acc0);
+    t1 = vaddvq_s32(acc1);
+    t2 = vaddvq_s32(acc2);
+    t3 = vaddvq_s32(acc3);
     for (; i < element_count; ++i) {
         const int32_t xk = (int32_t)x[i];
         t0 += xk * (int32_t)w[i];
@@ -181,7 +200,6 @@ infr_arm_neon_dot_eight_dp(const int8_t *x, const int8_t *w, uint32_t element_co
     const int8_t *w6 = w5 + element_count;
     const int8_t *w7 = w6 + element_count;
     uint32_t i = 0U;
-    int32_t lanes[4];
     int32_t t[8];
 
     for (; i + 32U <= element_count; i += 32U) {
@@ -220,22 +238,14 @@ infr_arm_neon_dot_eight_dp(const int8_t *x, const int8_t *w, uint32_t element_co
         acc6 = vdotq_s32(acc6, vx, vld1q_s8(w6 + i));
         acc7 = vdotq_s32(acc7, vx, vld1q_s8(w7 + i));
     }
-    vst1q_s32(lanes, acc0);
-    t[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, acc1);
-    t[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, acc2);
-    t[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, acc3);
-    t[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, acc4);
-    t[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, acc5);
-    t[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, acc6);
-    t[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, acc7);
-    t[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    t[0] = vaddvq_s32(acc0);
+    t[1] = vaddvq_s32(acc1);
+    t[2] = vaddvq_s32(acc2);
+    t[3] = vaddvq_s32(acc3);
+    t[4] = vaddvq_s32(acc4);
+    t[5] = vaddvq_s32(acc5);
+    t[6] = vaddvq_s32(acc6);
+    t[7] = vaddvq_s32(acc7);
     for (; i < element_count; ++i) {
         const int32_t xk = (int32_t)x[i];
         t[0] += xk * (int32_t)w0[i];
@@ -277,7 +287,6 @@ infr_arm_neon_dot_two_x_eight_dp(const int8_t *xa, const int8_t *xb, const int8_
     const int8_t *w5 = w4 + element_count;
     const int8_t *w6 = w5 + element_count;
     const int8_t *w7 = w6 + element_count;
-    int32_t lanes[4];
     int32_t ta[8], tb[8];
     uint32_t i = 0U;
 
@@ -309,38 +318,22 @@ infr_arm_neon_dot_two_x_eight_dp(const int8_t *xa, const int8_t *xb, const int8_
         a7 = vdotq_s32(a7, va, v7);
         b7 = vdotq_s32(b7, vb, v7);
     }
-    vst1q_s32(lanes, a0);
-    ta[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, a1);
-    ta[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, a2);
-    ta[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, a3);
-    ta[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, a4);
-    ta[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, a5);
-    ta[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, a6);
-    ta[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, a7);
-    ta[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, b0);
-    tb[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, b1);
-    tb[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, b2);
-    tb[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, b3);
-    tb[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, b4);
-    tb[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, b5);
-    tb[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, b6);
-    tb[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, b7);
-    tb[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    ta[0] = vaddvq_s32(a0);
+    ta[1] = vaddvq_s32(a1);
+    ta[2] = vaddvq_s32(a2);
+    ta[3] = vaddvq_s32(a3);
+    ta[4] = vaddvq_s32(a4);
+    ta[5] = vaddvq_s32(a5);
+    ta[6] = vaddvq_s32(a6);
+    ta[7] = vaddvq_s32(a7);
+    tb[0] = vaddvq_s32(b0);
+    tb[1] = vaddvq_s32(b1);
+    tb[2] = vaddvq_s32(b2);
+    tb[3] = vaddvq_s32(b3);
+    tb[4] = vaddvq_s32(b4);
+    tb[5] = vaddvq_s32(b5);
+    tb[6] = vaddvq_s32(b6);
+    tb[7] = vaddvq_s32(b7);
     for (; i < element_count; ++i) {
         const int32_t xa_k = (int32_t)xa[i];
         const int32_t xb_k = (int32_t)xb[i];
