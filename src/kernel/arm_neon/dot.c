@@ -241,63 +241,114 @@ static void infr_arm_neon_dot_four(const int8_t *x, const int8_t *w, uint32_t el
  *
  * 每个累加器仍按同样次序吃同样的 int16 乘积，所以和与"八次四行"逐位相同。 */
 static void infr_arm_neon_dot_eight32(const int8_t *x, const int8_t *w, uint32_t element_count, int32_t *out) {
-    int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0);
-    int32x4_t a3 = vdupq_n_s32(0), a4 = vdupq_n_s32(0), a5 = vdupq_n_s32(0);
-    int32x4_t a6 = vdupq_n_s32(0), a7 = vdupq_n_s32(0);
-    const int8_t *w1 = w + element_count;
-    const int8_t *w2 = w1 + element_count;
-    const int8_t *w3 = w2 + element_count;
-    const int8_t *w4 = w3 + element_count;
-    const int8_t *w5 = w4 + element_count;
-    const int8_t *w6 = w5 + element_count;
-    const int8_t *w7 = w6 + element_count;
-    uint32_t i;
-    int32_t lanes[4];
-    int32_t t[8];
+    int32_t lane[32];
+    int32_t *op = lane;
+    const int8_t *p0 = w;
+    const int8_t *p1 = p0 + element_count;
+    const int8_t *p2 = p1 + element_count;
+    const int8_t *p3 = p2 + element_count;
+    const int8_t *p4 = p3 + element_count;
+    const int8_t *p5 = p4 + element_count;
+    const int8_t *p6 = p5 + element_count;
+    const int8_t *p7 = p6 + element_count;
+    uint32_t n = element_count;
 
-    for (i = 0U; i + 16U <= element_count; i += 16U) {
-        const int8x16_t vx = vld1q_s8(x + i);
-        const int8x8_t lo = vget_low_s8(vx);
-        const int8x8_t hi = vget_high_s8(vx);
-#define INFR_ROW8(ACC, WP)                                                                                             \
-    do {                                                                                                               \
-        const int8x16_t b = vld1q_s8((WP) + i);                                                                        \
-        ACC = vpadalq_s16(ACC, vmull_s8(lo, vget_low_s8(b)));                                                          \
-        ACC = vpadalq_s16(ACC, vmull_s8(hi, vget_high_s8(b)));                                                         \
-    } while (0)
-        INFR_ROW8(a0, w);
-        INFR_ROW8(a1, w1);
-        INFR_ROW8(a2, w2);
-        INFR_ROW8(a3, w3);
-        INFR_ROW8(a4, w4);
-        INFR_ROW8(a5, w5);
-        INFR_ROW8(a6, w6);
-        INFR_ROW8(a7, w7);
-#undef INFR_ROW8
-    }
-    /* The same portable reduction `infr_arm_neon_dot_four` uses: ARMv7 NEON has
-     * no horizontal add, so the lanes land in memory and are folded pairwise.
-     * 与 `_four` 同一条可移植归约。 */
-    vst1q_s32(lanes, a0);
-    t[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, a1);
-    t[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, a2);
-    t[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, a3);
-    t[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, a4);
-    t[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, a5);
-    t[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, a6);
-    t[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_s32(lanes, a7);
-    t[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    for (i = 0U; i < 8U; ++i) {
-        out[i] = t[i];
-    }
+    /* The loop below is assembly because the C shape of the same arithmetic
+     * spends twenty integer instructions per pass on eight pointers the
+     * compiler will not keep in registers (G-645 measured the loop: 60
+     * instructions for 128 MACs). Here the eight pointers live in r4-r11, every
+     * load is post-indexed, and the pass is 1 + 8 x 5 + 2 = 43 instructions for
+     * the same 128 MACs. Measured in `qa/measure/measure_a7_dot_i8_shape.c`
+     * before it was written here: **0.36495** per MAC against the four-row
+     * body's 0.44421, and every row checked against a scalar reference on a
+     * 16-element pass (gaps G-646).
+     *
+     * The multiplication and the accumulation order are the ones the C body
+     * used -- `vmull.s8` low half then high half, `vpadal.s16` into the same
+     * accumulator -- so the sums are bit-identical, which is what the parity
+     * case and the k3 chain check.
+     *
+     * No scalar tail: the dispatcher above calls this body only for element
+     * counts that are a whole number of sixteen-element passes.
+     *
+     * 这段循环写成汇编，是因为同一份算术的 C 形状每轮要拿二十条整数指令去维护
+     * 编译器不肯留在寄存器里的八个指针（G-645 量过：60 条答 128 次乘加）。这里
+     * 八个指针占 r4-r11、每条装载都是后索引，一轮只要 43 条。写进这里之前在
+     * `qa/measure/measure_a7_dot_i8_shape.c` 里量过：**0.36495** 条/MAC，四行
+     * 体是 0.44421，且每一行都对着标量参考核过（gaps G-646）。乘积与累加次序
+     * 与 C 体相同，所以和逐位一致——parity 用例与 k3 链钉的就是这一条。
+     *
+     * 没有标量尾巴：上面的分派只在元素数是十六的整数倍时调用它。 */
+    __asm__ volatile("veor q0, q0, q0\n\t"
+                     "veor q1, q1, q1\n\t"
+                     "veor q2, q2, q2\n\t"
+                     "veor q3, q3, q3\n\t"
+                     "veor q4, q4, q4\n\t"
+                     "veor q5, q5, q5\n\t"
+                     "veor q6, q6, q6\n\t"
+                     "veor q7, q7, q7\n\t"
+                     "1:\n\t"
+                     "vld1.8 {d16, d17}, [%[xp]]!\n\t"
+                     "vld1.8 {d18, d19}, [%[p0]]!\n\t"
+                     "vmull.s8 q10, d16, d18\n\t"
+                     "vpadal.s16 q0, q10\n\t"
+                     "vmull.s8 q10, d17, d19\n\t"
+                     "vpadal.s16 q0, q10\n\t"
+                     "vld1.8 {d18, d19}, [%[p1]]!\n\t"
+                     "vmull.s8 q10, d16, d18\n\t"
+                     "vpadal.s16 q1, q10\n\t"
+                     "vmull.s8 q10, d17, d19\n\t"
+                     "vpadal.s16 q1, q10\n\t"
+                     "vld1.8 {d18, d19}, [%[p2]]!\n\t"
+                     "vmull.s8 q10, d16, d18\n\t"
+                     "vpadal.s16 q2, q10\n\t"
+                     "vmull.s8 q10, d17, d19\n\t"
+                     "vpadal.s16 q2, q10\n\t"
+                     "vld1.8 {d18, d19}, [%[p3]]!\n\t"
+                     "vmull.s8 q10, d16, d18\n\t"
+                     "vpadal.s16 q3, q10\n\t"
+                     "vmull.s8 q10, d17, d19\n\t"
+                     "vpadal.s16 q3, q10\n\t"
+                     "vld1.8 {d18, d19}, [%[p4]]!\n\t"
+                     "vmull.s8 q10, d16, d18\n\t"
+                     "vpadal.s16 q4, q10\n\t"
+                     "vmull.s8 q10, d17, d19\n\t"
+                     "vpadal.s16 q4, q10\n\t"
+                     "vld1.8 {d18, d19}, [%[p5]]!\n\t"
+                     "vmull.s8 q10, d16, d18\n\t"
+                     "vpadal.s16 q5, q10\n\t"
+                     "vmull.s8 q10, d17, d19\n\t"
+                     "vpadal.s16 q5, q10\n\t"
+                     "vld1.8 {d18, d19}, [%[p6]]!\n\t"
+                     "vmull.s8 q10, d16, d18\n\t"
+                     "vpadal.s16 q6, q10\n\t"
+                     "vmull.s8 q10, d17, d19\n\t"
+                     "vpadal.s16 q6, q10\n\t"
+                     "vld1.8 {d18, d19}, [%[p7]]!\n\t"
+                     "vmull.s8 q10, d16, d18\n\t"
+                     "vpadal.s16 q7, q10\n\t"
+                     "vmull.s8 q10, d17, d19\n\t"
+                     "vpadal.s16 q7, q10\n\t"
+                     "subs %[n], %[n], #16\n\t"
+                     "bne 1b\n\t"
+                     "vst1.32 {q0, q1}, [%[o]]!\n\t"
+                     "vst1.32 {q2, q3}, [%[o]]!\n\t"
+                     "vst1.32 {q4, q5}, [%[o]]!\n\t"
+                     "vst1.32 {q6, q7}, [%[o]]!\n\t"
+                     : [xp] "+r"(x), [p0] "+r"(p0), [p1] "+r"(p1), [p2] "+r"(p2), [p3] "+r"(p3), [p4] "+r"(p4),
+                       [p5] "+r"(p5), [p6] "+r"(p6), [p7] "+r"(p7), [n] "+r"(n), [o] "+r"(op)
+                     :
+                     : "q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10", "cc", "memory");
+    out[0] = (lane[0] + lane[1]) + (lane[2] + lane[3]);
+    out[1] = (lane[4] + lane[5]) + (lane[6] + lane[7]);
+    out[2] = (lane[8] + lane[9]) + (lane[10] + lane[11]);
+    out[3] = (lane[12] + lane[13]) + (lane[14] + lane[15]);
+    out[4] = (lane[16] + lane[17]) + (lane[18] + lane[19]);
+    out[5] = (lane[20] + lane[21]) + (lane[22] + lane[23]);
+    out[6] = (lane[24] + lane[25]) + (lane[26] + lane[27]);
+    out[7] = (lane[28] + lane[29]) + (lane[30] + lane[31]);
 }
+
 #endif /* !__aarch64__ */
 
 #if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))

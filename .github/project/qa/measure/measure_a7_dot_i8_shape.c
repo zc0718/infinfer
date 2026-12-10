@@ -96,10 +96,14 @@ static void body_d0(const int8_t *x, const int8_t *w, uint32_t k, int32_t *out) 
         acc3 = vpadalq_s16(acc3, vmull_s8(lo, vget_low_s8(b3)));
         acc3 = vpadalq_s16(acc3, vmull_s8(hi, vget_high_s8(b3)));
     }
-    out[0] = vgetq_lane_s32(acc0, 0) + vgetq_lane_s32(acc0, 3);
-    out[1] = vgetq_lane_s32(acc1, 0) + vgetq_lane_s32(acc1, 3);
-    out[2] = vgetq_lane_s32(acc2, 0) + vgetq_lane_s32(acc2, 3);
-    out[3] = vgetq_lane_s32(acc3, 0) + vgetq_lane_s32(acc3, 3);
+    out[0] = (vgetq_lane_s32(acc0, 0) + vgetq_lane_s32(acc0, 1)) +
+             (vgetq_lane_s32(acc0, 2) + vgetq_lane_s32(acc0, 3));
+    out[1] = (vgetq_lane_s32(acc1, 0) + vgetq_lane_s32(acc1, 1)) +
+             (vgetq_lane_s32(acc1, 2) + vgetq_lane_s32(acc1, 3));
+    out[2] = (vgetq_lane_s32(acc2, 0) + vgetq_lane_s32(acc2, 1)) +
+             (vgetq_lane_s32(acc2, 2) + vgetq_lane_s32(acc2, 3));
+    out[3] = (vgetq_lane_s32(acc3, 0) + vgetq_lane_s32(acc3, 1)) +
+             (vgetq_lane_s32(acc3, 2) + vgetq_lane_s32(acc3, 3));
 }
 
 /* D1 -- eight rows per pass: the same arithmetic, twice the rows, so one
@@ -142,14 +146,22 @@ static void body_d1(const int8_t *x, const int8_t *w, uint32_t k, int32_t *out) 
         acc7 = vpadalq_s16(acc7, vmull_s8(lo, vget_low_s8(b7)));
         acc7 = vpadalq_s16(acc7, vmull_s8(hi, vget_high_s8(b7)));
     }
-    out[0] = vgetq_lane_s32(acc0, 0) + vgetq_lane_s32(acc0, 3);
-    out[1] = vgetq_lane_s32(acc1, 0) + vgetq_lane_s32(acc1, 3);
-    out[2] = vgetq_lane_s32(acc2, 0) + vgetq_lane_s32(acc2, 3);
-    out[3] = vgetq_lane_s32(acc3, 0) + vgetq_lane_s32(acc3, 3);
-    out[4] = vgetq_lane_s32(acc4, 0) + vgetq_lane_s32(acc4, 3);
-    out[5] = vgetq_lane_s32(acc5, 0) + vgetq_lane_s32(acc5, 3);
-    out[6] = vgetq_lane_s32(acc6, 0) + vgetq_lane_s32(acc6, 3);
-    out[7] = vgetq_lane_s32(acc7, 0) + vgetq_lane_s32(acc7, 3);
+    out[0] = (vgetq_lane_s32(acc0, 0) + vgetq_lane_s32(acc0, 1)) +
+             (vgetq_lane_s32(acc0, 2) + vgetq_lane_s32(acc0, 3));
+    out[1] = (vgetq_lane_s32(acc1, 0) + vgetq_lane_s32(acc1, 1)) +
+             (vgetq_lane_s32(acc1, 2) + vgetq_lane_s32(acc1, 3));
+    out[2] = (vgetq_lane_s32(acc2, 0) + vgetq_lane_s32(acc2, 1)) +
+             (vgetq_lane_s32(acc2, 2) + vgetq_lane_s32(acc2, 3));
+    out[3] = (vgetq_lane_s32(acc3, 0) + vgetq_lane_s32(acc3, 1)) +
+             (vgetq_lane_s32(acc3, 2) + vgetq_lane_s32(acc3, 3));
+    out[4] = (vgetq_lane_s32(acc4, 0) + vgetq_lane_s32(acc4, 1)) +
+             (vgetq_lane_s32(acc4, 2) + vgetq_lane_s32(acc4, 3));
+    out[5] = (vgetq_lane_s32(acc5, 0) + vgetq_lane_s32(acc5, 1)) +
+             (vgetq_lane_s32(acc5, 2) + vgetq_lane_s32(acc5, 3));
+    out[6] = (vgetq_lane_s32(acc6, 0) + vgetq_lane_s32(acc6, 1)) +
+             (vgetq_lane_s32(acc6, 2) + vgetq_lane_s32(acc6, 3));
+    out[7] = (vgetq_lane_s32(acc7, 0) + vgetq_lane_s32(acc7, 1)) +
+             (vgetq_lane_s32(acc7, 2) + vgetq_lane_s32(acc7, 3));
 }
 
 /* D2 -- eight rows again, but each weight vector is consumed as soon as it is
@@ -183,14 +195,22 @@ static void body_d2(const int8_t *x, const int8_t *w, uint32_t k, int32_t *out) 
         ROW(a7, w7);
     }
 #undef ROW
-    out[0] = vgetq_lane_s32(a0, 0) + vgetq_lane_s32(a0, 3);
-    out[1] = vgetq_lane_s32(a1, 0) + vgetq_lane_s32(a1, 3);
-    out[2] = vgetq_lane_s32(a2, 0) + vgetq_lane_s32(a2, 3);
-    out[3] = vgetq_lane_s32(a3, 0) + vgetq_lane_s32(a3, 3);
-    out[4] = vgetq_lane_s32(a4, 0) + vgetq_lane_s32(a4, 3);
-    out[5] = vgetq_lane_s32(a5, 0) + vgetq_lane_s32(a5, 3);
-    out[6] = vgetq_lane_s32(a6, 0) + vgetq_lane_s32(a6, 3);
-    out[7] = vgetq_lane_s32(a7, 0) + vgetq_lane_s32(a7, 3);
+    out[0] = (vgetq_lane_s32(a0, 0) + vgetq_lane_s32(a0, 1)) +
+             (vgetq_lane_s32(a0, 2) + vgetq_lane_s32(a0, 3));
+    out[1] = (vgetq_lane_s32(a1, 0) + vgetq_lane_s32(a1, 1)) +
+             (vgetq_lane_s32(a1, 2) + vgetq_lane_s32(a1, 3));
+    out[2] = (vgetq_lane_s32(a2, 0) + vgetq_lane_s32(a2, 1)) +
+             (vgetq_lane_s32(a2, 2) + vgetq_lane_s32(a2, 3));
+    out[3] = (vgetq_lane_s32(a3, 0) + vgetq_lane_s32(a3, 1)) +
+             (vgetq_lane_s32(a3, 2) + vgetq_lane_s32(a3, 3));
+    out[4] = (vgetq_lane_s32(a4, 0) + vgetq_lane_s32(a4, 1)) +
+             (vgetq_lane_s32(a4, 2) + vgetq_lane_s32(a4, 3));
+    out[5] = (vgetq_lane_s32(a5, 0) + vgetq_lane_s32(a5, 1)) +
+             (vgetq_lane_s32(a5, 2) + vgetq_lane_s32(a5, 3));
+    out[6] = (vgetq_lane_s32(a6, 0) + vgetq_lane_s32(a6, 1)) +
+             (vgetq_lane_s32(a6, 2) + vgetq_lane_s32(a6, 3));
+    out[7] = (vgetq_lane_s32(a7, 0) + vgetq_lane_s32(a7, 1)) +
+             (vgetq_lane_s32(a7, 2) + vgetq_lane_s32(a7, 3));
 }
 
 /* D3 -- the shipped four rows, but the k loop unrolled twice: the same 21
@@ -221,10 +241,14 @@ static void body_d3(const int8_t *x, const int8_t *w, uint32_t k, int32_t *out) 
             a3 = vpadalq_s16(a3, vmull_s8(hi, vget_high_s8(b3)));
         }
     }
-    out[0] = vgetq_lane_s32(a0, 0) + vgetq_lane_s32(a0, 3);
-    out[1] = vgetq_lane_s32(a1, 0) + vgetq_lane_s32(a1, 3);
-    out[2] = vgetq_lane_s32(a2, 0) + vgetq_lane_s32(a2, 3);
-    out[3] = vgetq_lane_s32(a3, 0) + vgetq_lane_s32(a3, 3);
+    out[0] = (vgetq_lane_s32(a0, 0) + vgetq_lane_s32(a0, 1)) +
+             (vgetq_lane_s32(a0, 2) + vgetq_lane_s32(a0, 3));
+    out[1] = (vgetq_lane_s32(a1, 0) + vgetq_lane_s32(a1, 1)) +
+             (vgetq_lane_s32(a1, 2) + vgetq_lane_s32(a1, 3));
+    out[2] = (vgetq_lane_s32(a2, 0) + vgetq_lane_s32(a2, 1)) +
+             (vgetq_lane_s32(a2, 2) + vgetq_lane_s32(a2, 3));
+    out[3] = (vgetq_lane_s32(a3, 0) + vgetq_lane_s32(a3, 1)) +
+             (vgetq_lane_s32(a3, 2) + vgetq_lane_s32(a3, 3));
 }
 
 /* D4 -- eight rows with the weight pointers advanced instead of recomputed:
@@ -262,14 +286,22 @@ static void body_d4(const int8_t *x, const int8_t *w, uint32_t k, int32_t *out) 
         ROWADV(a7, p7);
     }
 #undef ROWADV
-    out[0] = vgetq_lane_s32(a0, 0) + vgetq_lane_s32(a0, 3);
-    out[1] = vgetq_lane_s32(a1, 0) + vgetq_lane_s32(a1, 3);
-    out[2] = vgetq_lane_s32(a2, 0) + vgetq_lane_s32(a2, 3);
-    out[3] = vgetq_lane_s32(a3, 0) + vgetq_lane_s32(a3, 3);
-    out[4] = vgetq_lane_s32(a4, 0) + vgetq_lane_s32(a4, 3);
-    out[5] = vgetq_lane_s32(a5, 0) + vgetq_lane_s32(a5, 3);
-    out[6] = vgetq_lane_s32(a6, 0) + vgetq_lane_s32(a6, 3);
-    out[7] = vgetq_lane_s32(a7, 0) + vgetq_lane_s32(a7, 3);
+    out[0] = (vgetq_lane_s32(a0, 0) + vgetq_lane_s32(a0, 1)) +
+             (vgetq_lane_s32(a0, 2) + vgetq_lane_s32(a0, 3));
+    out[1] = (vgetq_lane_s32(a1, 0) + vgetq_lane_s32(a1, 1)) +
+             (vgetq_lane_s32(a1, 2) + vgetq_lane_s32(a1, 3));
+    out[2] = (vgetq_lane_s32(a2, 0) + vgetq_lane_s32(a2, 1)) +
+             (vgetq_lane_s32(a2, 2) + vgetq_lane_s32(a2, 3));
+    out[3] = (vgetq_lane_s32(a3, 0) + vgetq_lane_s32(a3, 1)) +
+             (vgetq_lane_s32(a3, 2) + vgetq_lane_s32(a3, 3));
+    out[4] = (vgetq_lane_s32(a4, 0) + vgetq_lane_s32(a4, 1)) +
+             (vgetq_lane_s32(a4, 2) + vgetq_lane_s32(a4, 3));
+    out[5] = (vgetq_lane_s32(a5, 0) + vgetq_lane_s32(a5, 1)) +
+             (vgetq_lane_s32(a5, 2) + vgetq_lane_s32(a5, 3));
+    out[6] = (vgetq_lane_s32(a6, 0) + vgetq_lane_s32(a6, 1)) +
+             (vgetq_lane_s32(a6, 2) + vgetq_lane_s32(a6, 3));
+    out[7] = (vgetq_lane_s32(a7, 0) + vgetq_lane_s32(a7, 1)) +
+             (vgetq_lane_s32(a7, 2) + vgetq_lane_s32(a7, 3));
 }
 
 /* D5 -- block-major weights: one pointer, eight immediate offsets. The eight
@@ -315,14 +347,119 @@ static void body_d5(const int8_t *x, const int8_t *w, uint32_t k, int32_t *out) 
         p += 128;
         n -= 16U;
     }
-    out[0] = vgetq_lane_s32(a0, 0) + vgetq_lane_s32(a0, 3);
-    out[1] = vgetq_lane_s32(a1, 0) + vgetq_lane_s32(a1, 3);
-    out[2] = vgetq_lane_s32(a2, 0) + vgetq_lane_s32(a2, 3);
-    out[3] = vgetq_lane_s32(a3, 0) + vgetq_lane_s32(a3, 3);
-    out[4] = vgetq_lane_s32(a4, 0) + vgetq_lane_s32(a4, 3);
-    out[5] = vgetq_lane_s32(a5, 0) + vgetq_lane_s32(a5, 3);
-    out[6] = vgetq_lane_s32(a6, 0) + vgetq_lane_s32(a6, 3);
-    out[7] = vgetq_lane_s32(a7, 0) + vgetq_lane_s32(a7, 3);
+    out[0] = (vgetq_lane_s32(a0, 0) + vgetq_lane_s32(a0, 1)) +
+             (vgetq_lane_s32(a0, 2) + vgetq_lane_s32(a0, 3));
+    out[1] = (vgetq_lane_s32(a1, 0) + vgetq_lane_s32(a1, 1)) +
+             (vgetq_lane_s32(a1, 2) + vgetq_lane_s32(a1, 3));
+    out[2] = (vgetq_lane_s32(a2, 0) + vgetq_lane_s32(a2, 1)) +
+             (vgetq_lane_s32(a2, 2) + vgetq_lane_s32(a2, 3));
+    out[3] = (vgetq_lane_s32(a3, 0) + vgetq_lane_s32(a3, 1)) +
+             (vgetq_lane_s32(a3, 2) + vgetq_lane_s32(a3, 3));
+    out[4] = (vgetq_lane_s32(a4, 0) + vgetq_lane_s32(a4, 1)) +
+             (vgetq_lane_s32(a4, 2) + vgetq_lane_s32(a4, 3));
+    out[5] = (vgetq_lane_s32(a5, 0) + vgetq_lane_s32(a5, 1)) +
+             (vgetq_lane_s32(a5, 2) + vgetq_lane_s32(a5, 3));
+    out[6] = (vgetq_lane_s32(a6, 0) + vgetq_lane_s32(a6, 1)) +
+             (vgetq_lane_s32(a6, 2) + vgetq_lane_s32(a6, 3));
+    out[7] = (vgetq_lane_s32(a7, 0) + vgetq_lane_s32(a7, 1)) +
+             (vgetq_lane_s32(a7, 2) + vgetq_lane_s32(a7, 3));
+}
+
+/* D6 -- the eight-row body written as one inline-assembly loop. The trace says
+ * the compiled body spends 20 of its 60 instructions moving eight weight
+ * pointers; in assembly each load is a post-indexed `vld1.8 {q}, [r]!`, so the
+ * pointer arithmetic is part of the load and the pass is 43 instructions:
+ * 8x (1 load + 2 vmull + 2 vpadal) + 1 activation load + 2 loop control.
+ * Same products, same `vpadal` order, same reduction.
+ *
+ * 八行体写成一条内联汇编循环：trace 显示编译体 60 条里有 20 条在搬八个权重指针；
+ * 汇编里每条装载都是后索引 `vld1.8 {q}, [r]!`，指针算术并进装载本身，一轮 43 条。 */
+static void body_d6(const int8_t *x, const int8_t *w, uint32_t k, int32_t *out) {
+    int32_t lane[32];
+    int32_t *op = lane;
+    const int8_t *p0 = w;
+    const int8_t *p1 = p0 + k;
+    const int8_t *p2 = p1 + k;
+    const int8_t *p3 = p2 + k;
+    const int8_t *p4 = p3 + k;
+    const int8_t *p5 = p4 + k;
+    const int8_t *p6 = p5 + k;
+    const int8_t *p7 = p6 + k;
+    uint32_t n = k;
+    if ((k % 16U) != 0U) {
+        body_d2(x, w, k, out);
+        return;
+    }
+    __asm__ volatile(
+        "veor q0, q0, q0\n\t"
+        "veor q1, q1, q1\n\t"
+        "veor q2, q2, q2\n\t"
+        "veor q3, q3, q3\n\t"
+        "veor q4, q4, q4\n\t"
+        "veor q5, q5, q5\n\t"
+        "veor q6, q6, q6\n\t"
+        "veor q7, q7, q7\n\t"
+        "1:\n\t"
+        "vld1.8 {d16, d17}, [%[xp]]!\n\t"
+        "vld1.8 {d18, d19}, [%[p0]]!\n\t"
+        "vmull.s8 q10, d16, d18\n\t"
+        "vpadal.s16 q0, q10\n\t"
+        "vmull.s8 q10, d17, d19\n\t"
+        "vpadal.s16 q0, q10\n\t"
+        "vld1.8 {d18, d19}, [%[p1]]!\n\t"
+        "vmull.s8 q10, d16, d18\n\t"
+        "vpadal.s16 q1, q10\n\t"
+        "vmull.s8 q10, d17, d19\n\t"
+        "vpadal.s16 q1, q10\n\t"
+        "vld1.8 {d18, d19}, [%[p2]]!\n\t"
+        "vmull.s8 q10, d16, d18\n\t"
+        "vpadal.s16 q2, q10\n\t"
+        "vmull.s8 q10, d17, d19\n\t"
+        "vpadal.s16 q2, q10\n\t"
+        "vld1.8 {d18, d19}, [%[p3]]!\n\t"
+        "vmull.s8 q10, d16, d18\n\t"
+        "vpadal.s16 q3, q10\n\t"
+        "vmull.s8 q10, d17, d19\n\t"
+        "vpadal.s16 q3, q10\n\t"
+        "vld1.8 {d18, d19}, [%[p4]]!\n\t"
+        "vmull.s8 q10, d16, d18\n\t"
+        "vpadal.s16 q4, q10\n\t"
+        "vmull.s8 q10, d17, d19\n\t"
+        "vpadal.s16 q4, q10\n\t"
+        "vld1.8 {d18, d19}, [%[p5]]!\n\t"
+        "vmull.s8 q10, d16, d18\n\t"
+        "vpadal.s16 q5, q10\n\t"
+        "vmull.s8 q10, d17, d19\n\t"
+        "vpadal.s16 q5, q10\n\t"
+        "vld1.8 {d18, d19}, [%[p6]]!\n\t"
+        "vmull.s8 q10, d16, d18\n\t"
+        "vpadal.s16 q6, q10\n\t"
+        "vmull.s8 q10, d17, d19\n\t"
+        "vpadal.s16 q6, q10\n\t"
+        "vld1.8 {d18, d19}, [%[p7]]!\n\t"
+        "vmull.s8 q10, d16, d18\n\t"
+        "vpadal.s16 q7, q10\n\t"
+        "vmull.s8 q10, d17, d19\n\t"
+        "vpadal.s16 q7, q10\n\t"
+        "subs %[n], %[n], #16\n\t"
+        "bne 1b\n\t"
+        "vst1.32 {q0, q1}, [%[o]]!\n\t"
+        "vst1.32 {q2, q3}, [%[o]]!\n\t"
+        "vst1.32 {q4, q5}, [%[o]]!\n\t"
+        "vst1.32 {q6, q7}, [%[o]]!\n\t"
+        : [xp] "+r"(x), [p0] "+r"(p0), [p1] "+r"(p1), [p2] "+r"(p2), [p3] "+r"(p3),
+          [p4] "+r"(p4), [p5] "+r"(p5), [p6] "+r"(p6), [p7] "+r"(p7), [n] "+r"(n),
+          [o] "+r"(op)
+        :
+        : "q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10", "cc", "memory");
+    out[0] = (lane[0] + lane[1]) + (lane[2] + lane[3]);
+    out[1] = (lane[4] + lane[5]) + (lane[6] + lane[7]);
+    out[2] = (lane[8] + lane[9]) + (lane[10] + lane[11]);
+    out[3] = (lane[12] + lane[13]) + (lane[14] + lane[15]);
+    out[4] = (lane[16] + lane[17]) + (lane[18] + lane[19]);
+    out[5] = (lane[20] + lane[21]) + (lane[22] + lane[23]);
+    out[6] = (lane[24] + lane[25]) + (lane[26] + lane[27]);
+    out[7] = (lane[28] + lane[29]) + (lane[30] + lane[31]);
 }
 
 static double run(unsigned mode, unsigned reps) {
@@ -331,6 +468,47 @@ static double run(unsigned mode, unsigned reps) {
     for (rep = 0U; rep < reps; ++rep) {
         for (p = 0U; p < PIXELS; ++p) {
             const int8_t *x = g_x + (size_t)p * K;
+            if (mode == 8U) {
+                int q, rr;
+                long ref[8];
+                for (rr = 0; rr < 8; ++rr) {
+                    long s = 0;
+                    for (q = 0; q < 16; ++q) s += (long)x[q] * (long)g_w[(size_t)rr * K + q];
+                    ref[rr] = s;
+                }
+                body_d6(x, g_w, 16U, g_out);
+                for (rr = 0; rr < 8; ++rr) {
+                    printf("row%d ref=%ld asm=%d %s\n", rr, ref[rr], g_out[rr],
+                           ref[rr] == (long)g_out[rr] ? "OK" : "MISMATCH");
+                }
+                return 0.0;
+            }
+            if (mode == 7U) {
+                int q;
+                {
+                    int q;
+                    long s = 0;
+                    for (q = 0; q < 16; ++q) s += (long)g_x[q] * (long)g_w[q];
+                    printf("k16 scalar row0: %ld\n", s);
+                }
+                body_d2(x, g_w, 16U, g_out);
+                printf("k16 d2:");
+                for (q = 0; q < 8; ++q) printf(" %d", g_out[q]);
+                printf("\n");
+                body_d6(x, g_w, 16U, g_out);
+                printf("k16 d6:");
+                for (q = 0; q < 8; ++q) printf(" %d", g_out[q]);
+                printf("\n");
+                body_d2(x, g_w, K, g_out);
+                printf("d2:");
+                for (q = 0; q < 8; ++q) printf(" %d", g_out[q]);
+                printf("\n");
+                body_d6(x, g_w, K, g_out);
+                printf("d6:");
+                for (q = 0; q < 8; ++q) printf(" %d", g_out[q]);
+                printf("\n");
+                return 0.0;
+            }
             if (mode == 0U) {
                 for (r = 0U; r < ROWS; r += 4U) {
                     body_d0(x, g_w + (size_t)r * K, K, g_out + r);
@@ -351,9 +529,13 @@ static double run(unsigned mode, unsigned reps) {
                 for (r = 0U; r < ROWS; r += 8U) {
                     body_d4(x, g_w + (size_t)r * K, K, g_out + r);
                 }
-            } else {
+            } else if (mode == 5U) {
                 for (r = 0U; r < ROWS; r += 8U) {
                     body_d5(x, g_wb + (size_t)(r / 8U) * (K / 16U) * 128U, K, g_out + r);
+                }
+            } else {
+                for (r = 0U; r < ROWS; r += 8U) {
+                    body_d6(x, g_w + (size_t)r * K, K, g_out + r);
                 }
             }
             for (r = 0U; r < ROWS; ++r) {

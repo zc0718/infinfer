@@ -26,8 +26,11 @@ instructions per MAC -- batching the eight loads loses (the accumulators leave t
 bank, the failure G-594 recorded), consuming them where they are used wins and shipped (gaps
 G-644). Two later arms price what is left: advancing pointers instead of `(WP)+i` **0.4133**
 (-1.9%, not worth a verification cycle) and block-major weights read off one pointer with
-immediate offsets **0.5157** (+22%, the same register-pressure failure). Identical checksums
-in every arm | the armv7hf toolchain + `qemu-arm -cpu cortex-a7` |
+immediate offsets **0.5157** (+22%, the same register-pressure failure). A sixth arm is the same
+eight-row loop **in inline assembly** -- eight weight pointers in r4-r11, post-indexed loads, 43
+instructions per 128 MACs -- and it measures **0.36495**, checked row by row against a scalar
+reference before it was moved into `src/kernel/arm_neon/dot.c` (gaps G-646). Every arm computes
+the same sum and prints the same checksum | the armv7hf toolchain + `qemu-arm -cpu cortex-a7` |
 | `measure_a7_fc_shape.c` | **candidate shapes for the ARMv7 fp32 dense body**, priced before any of
 them was written into `src/kernel/arm_neon/fc.c`: the shipped row-major body, a pointer-advancing
 rewrite, a four-row block, and 4x4-packed weights read with `vld4q_f32`. Same arithmetic and the
