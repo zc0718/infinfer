@@ -1616,6 +1616,50 @@ def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None, ti
     return elf
 
 
+def board_compilers(board):
+    """The two compilers this board needs, or `SystemExit` naming the one that is missing.
+
+    One helper because the probe and the runner must agree about what "runnable here" means: a
+    second copy of this if/elif would let `--available` say yes while the run says no, which is
+    exactly the kind of check-that-cannot-fail this repository keeps finding.
+
+    一个助手函数，因为探测与运行必须对"这里跑得动吗"给出同一个答案：把这段 if/elif 抄第二份，
+    就会出现探测说可以、运行说不行的情形——正是本仓反复抓到的"不可能失败的检查"。
+
+    Userspace is not an ARM-only shape (`rv64-linux` is a static RV64 Linux ELF), and any RISC-V
+    triplet can appear, bare-metal or Linux. Both distinctions are the same ones the inline code
+    made; they live here now.
+
+    用户态不是 ARM 专有形态（`rv64-linux` 是静态 RV64 Linux ELF），RISC-V 的 triplet 裸机与
+    Linux 都可能出现。这两条区分与原先内联的写法一致，只是现在只有一个出处。
+    """
+    toolchain = board["toolchain"]
+    probe = toolchain["version_probe"]
+    if board.get("mode") == "userspace":
+        if str(toolchain["triplet"]).startswith("riscv"):
+            return None, tool_for("RV_ELF_BIN", "rv-*", f"{toolchain['triplet']}-gcc", probe)
+        return tool_for("ARM_LINUX_BIN", "arm-t*", f"{toolchain['triplet']}-gcc", probe), None
+    if str(toolchain["triplet"]).startswith("riscv"):
+        return None, tool_for("RV_ELF_BIN", "rv-*", f"{toolchain['triplet']}-gcc", probe)
+    return tool_for("ARM_EABI_BIN", "arm-*", "arm-none-eabi-gcc", probe), None
+
+
+def board_runnable(board):
+    """`(True, "")` when this board's compilers and runner are both here, else `(False, why)`."""
+    try:
+        board_compilers(board)
+    except SystemExit as exc:
+        return False, str(exc)
+    runner = board.get("qemu")
+    if board.get("backend", "qemu") != "qemu":
+        if shutil.which("renode") is None:
+            return False, "renode is not on PATH"
+        return True, ""
+    if runner is None or shutil.which(runner) is None:
+        return False, f"{runner} is not on PATH"
+    return True, ""
+
+
 def run_chain(chain, boards, cc, use_variants=True, tier_pin=None, count_instructions=False):
     print(f"[run_kat] === {chain} ({CHAIN_IDS[chain]}) ===", flush=True)
     if chain == "k2m":
@@ -1675,40 +1719,7 @@ def run_chain(chain, boards, cc, use_variants=True, tier_pin=None, count_instruc
             print(f"[run_kat] SKIP {board_name}: {chain} exceeds this board's memory "
                   f"({board.get('chains_why', 'no reason recorded')})", flush=True)
             continue
-        toolchain = board["toolchain"]
-        probe = toolchain["version_probe"]
-        if board.get("mode") == "userspace":
-            # Userspace is not an ARM-only shape: `rv64-linux` is a statically linked RV64
-            # Linux ELF under qemu-user, and its compiler comes from the same house recipe's
-            # Linux package. Before this, every userspace board was resolved with the ARM
-            # glob and the ARM env var, so a RISC-V userspace board failed with "no
-            # riscv64-buildroot-linux-gnu-gcc in the Conan cache" while the binary was there.
-            #
-            # userspace 不是 ARM 专有形态：`rv64-linux` 是 qemu-user 下的静态 RV64 Linux ELF，
-            # 编译器来自同一份 house 配方的 Linux 包。此前每个 userspace 板型都用 ARM 的 glob
-            # 与 ARM 的环境变量解析，于是 RISC-V userspace 板型报“缓存里没有那个 gcc”——
-            # 而二进制就在缓存里。
-            if str(toolchain["triplet"]).startswith("riscv"):
-                gcc_arm, gcc_rv = None, tool_for("RV_ELF_BIN", "rv-*",
-                                                 f"{toolchain['triplet']}-gcc", probe)
-            else:
-                gcc_arm, gcc_rv = tool_for("ARM_LINUX_BIN", "arm-t*",
-                                           f"{toolchain['triplet']}-gcc", probe), None
-        elif str(toolchain["triplet"]).startswith("riscv"):
-            # Any RISC-V triplet, not just the baremetal one: the same house recipe ships a
-            # Linux package (`riscv64-buildroot-linux-gnu`), and a board profile names the
-            # triplet it wants. Hard-coding `riscv-none-elf` here meant every Linux RISC-V
-            # cell fell into the ARM branch and got the ARM compiler -- a wrong-compiler
-            # failure that reads like a broken board (fixed 2026-12-07, S5.5).
-            #
-            # 任何 RISC-V triplet，不只是裸机那个：同一份 house 配方还产一个 Linux 包
-            # （`riscv64-buildroot-linux-gnu`），由板型点名要哪个。这里写死 `riscv-none-elf`
-            # 会让每个 Linux RISC-V 板型落进 ARM 分支、拿到 ARM 编译器——那种错看起来
-            # 像板子坏了（2026-12-07 修，S5.5）。
-            gcc_arm, gcc_rv = None, tool_for("RV_ELF_BIN", "rv-*",
-                                             f'{toolchain["triplet"]}-gcc', probe)
-        else:
-            gcc_arm, gcc_rv = tool_for("ARM_EABI_BIN", "arm-*", "arm-none-eabi-gcc", probe), None
+        gcc_arm, gcc_rv = board_compilers(board)
         for variant in (variants_of(board) if use_variants else [None]):
             cell = board_name if variant is None else f"{board_name}:{variant['id']}"
             try:
@@ -1854,6 +1865,16 @@ def main():
                     help="also print each target's instruction count (two runs, must agree)")
     ap.add_argument("--no-variants", action="store_true",
                     help="skip the per-board compile-option variants")
+    # A probe, because CI has to be able to ask "can this leg run here" without a second copy of
+    # the answer. The exit code is the answer and the reason is printed, so a leg that silently
+    # passes on a fresh runner cannot happen: the caller either gets 0 (run it) or 3 (say why).
+    #
+    # 一个探测，因为 CI 需要在不抄第二份判断的前提下问"这条腿在这里跑得动吗"。退出码是答案、
+    # 理由是打印出来的，所以"在全新 runner 上悄悄通过"不会发生：调用方要么拿到 0（去跑），
+    # 要么拿到 3（并说明原因）。
+    ap.add_argument("--available", action="store_true",
+                    help="report whether the selected boards' compilers and runners are present "
+                         "(exit 0 = runnable, 3 = not)")
     ap.add_argument("--tier", default=None, choices=["scalar", "autovec", "x86", "arm_neon", "arm_m",
                                                         "rvv", "vendor"],
                     help="certify this tier instead of the reference: the checker and target images pin "
@@ -1899,6 +1920,17 @@ def main():
         if skipped:
             print(f"[run_kat] vendor-board track not selected: {', '.join(skipped)} "
                   f"(pass --boards to run it; needs Renode)", flush=True)
+
+    if args.available:
+        worst = 0
+        for board_name in boards:
+            board = load_board(board_name)
+            ok, why = board_runnable(board)
+            print(f"[run_kat] {'OK' if ok else 'UNAVAILABLE'} {board_name}"
+                  f"{'' if ok else ': ' + why}", flush=True)
+            if not ok:
+                worst = 3
+        return worst
 
     all_failures = {}
     for chain in chains:
