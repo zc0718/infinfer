@@ -59,12 +59,32 @@ static void infr_arm_neon_dot_four(const int8_t *x, const int8_t *w, uint32_t el
 
     for (; i + 16U <= element_count; i += 16U) {
         const int8x16_t vx = vld1q_s8(x + i);
-        const int8x8_t lo = vget_low_s8(vx);
-        const int8x8_t hi = vget_high_s8(vx);
         const int8x16_t b0 = vld1q_s8(w + i);
         const int8x16_t b1 = vld1q_s8(w1 + i);
         const int8x16_t b2 = vld1q_s8(w2 + i);
         const int8x16_t b3 = vld1q_s8(w3 + i);
+        /* The high half of a product is `smull2`, one instruction that takes both vectors whole.
+         * Spelling it as `vmull_s8(vget_high_s8(a), vget_high_s8(b))` makes the compiler
+         * materialise each high half first -- five `mov dN, vN.d[1]` per pass on this build --
+         * which is 16% of the pass and produces the same products (gaps G-632). ARMv7 NEON has
+         * no `smull2`, so the 32-bit build keeps the extraction.
+         *
+         * 乘积的高半是用一条 `smull2` 就够的，它直接吃两个完整向量的高八位。写成
+         * `vmull_s8(vget_high_s8(a), vget_high_s8(b))` 会让编译器先各自取高半——本构建上每轮
+         * 五条 `mov dN, vN.d[1]`，占一轮的 16%，而乘积完全相同（gaps G-632）。ARMv7 NEON 没有
+         * `smull2`，所以 32 位构建保留取半写法。 */
+#if defined(__aarch64__)
+        acc0 = vpadalq_s16(acc0, vmull_s8(vget_low_s8(vx), vget_low_s8(b0)));
+        acc0 = vpadalq_s16(acc0, vmull_high_s8(vx, b0));
+        acc1 = vpadalq_s16(acc1, vmull_s8(vget_low_s8(vx), vget_low_s8(b1)));
+        acc1 = vpadalq_s16(acc1, vmull_high_s8(vx, b1));
+        acc2 = vpadalq_s16(acc2, vmull_s8(vget_low_s8(vx), vget_low_s8(b2)));
+        acc2 = vpadalq_s16(acc2, vmull_high_s8(vx, b2));
+        acc3 = vpadalq_s16(acc3, vmull_s8(vget_low_s8(vx), vget_low_s8(b3)));
+        acc3 = vpadalq_s16(acc3, vmull_high_s8(vx, b3));
+#else
+        const int8x8_t lo = vget_low_s8(vx);
+        const int8x8_t hi = vget_high_s8(vx);
         acc0 = vpadalq_s16(acc0, vmull_s8(lo, vget_low_s8(b0)));
         acc0 = vpadalq_s16(acc0, vmull_s8(hi, vget_high_s8(b0)));
         acc1 = vpadalq_s16(acc1, vmull_s8(lo, vget_low_s8(b1)));
@@ -73,6 +93,7 @@ static void infr_arm_neon_dot_four(const int8_t *x, const int8_t *w, uint32_t el
         acc2 = vpadalq_s16(acc2, vmull_s8(hi, vget_high_s8(b2)));
         acc3 = vpadalq_s16(acc3, vmull_s8(lo, vget_low_s8(b3)));
         acc3 = vpadalq_s16(acc3, vmull_s8(hi, vget_high_s8(b3)));
+#endif
     }
     /* Same one-instruction reduction as the dotprod bodies: `addv` exists on every aarch64 core,
      * not just the ones with `sdot`, so the A53 leg -- which runs this body -- collects it too.
