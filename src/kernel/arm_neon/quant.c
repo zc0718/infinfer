@@ -25,6 +25,34 @@
  * 大于 1 的比率的精度），所以左移是饱和的、高位乘在后；其余移位先乘、再把右移按“半远离零”舍入，
  * 那正是 `vrshlq_s32` 收到负数时做的事。两条分支都算出来再选，于是混合移位的逐通道记录不需要按
  * 车道分支。 */
+/* Narrow one int32 to int8 the way the vector path does: saturate, do not wrap.
+ *
+ * `(int8_t)value` is a narrowing conversion, and C leaves the result of an out-of-range narrowing
+ * conversion implementation-defined -- GCC wraps. The vector loop never sees that because
+ * `vqmovn_s32` and `vqmovn_s16` saturate on the way down, but the scalar tail had nothing between
+ * the accumulator and the cast, so a tail element whose scaled value left the int8 range came out
+ * wrapped. That is not a rounding difference: on a convolution whose output-channel count is not a
+ * multiple of eight the last few channels of every pixel were wrong by 255, and the parity chain
+ * caught it at length 1 while the instruction-count harness -- C = 64, a multiple of eight -- could
+ * not (gaps G-633).
+ *
+ * 把一个 int32 收窄成 int8，走与向量路径相同的**饱和**而不是回绕。
+ *
+ * `(int8_t)value` 是窄化转换，C 把越界窄化的结果留为实现定义——GCC 是回绕。向量循环看不到这件事
+ * 是因为 `vqmovn_s32`/`vqmovn_s16` 在往下走时已经饱和；而标量尾巴在累加器与强转之间什么都没有，
+ * 于是缩放后越界的那个元素被回绕掉了。这不是舍入差异：在**输出通道数不是 8 的倍数**的卷积上，
+ * 每个像素的最后几个通道会差 255；一致性链在长度 1 上抓到了它，而指令计数 harness（C=64，8 的
+ * 倍数）抓不到（gaps G-633）。 */
+static int8_t infr_arm_neon_saturate_i8(int32_t value) {
+    if (value < INT8_MIN) {
+        return (int8_t)INT8_MIN;
+    }
+    if (value > INT8_MAX) {
+        return (int8_t)INT8_MAX;
+    }
+    return (int8_t)value;
+}
+
 static int32x4_t infr_arm_neon_requant_lanes(int32x4_t x, int32x4_t mult, int32x4_t shift) {
     const int32x4_t zero = vdupq_n_s32(0);
     const int32x4_t pre = vqshlq_s32(x, shift);
@@ -174,7 +202,7 @@ infr_status infr_arm_neon_requant_i32(const void *const *inputs, void *const *ou
         for (; i < element_count; ++i) {
             const int32_t acc = src[i] + (bias != NULL ? bias[i] : 0);
             const int32x4_t r = infr_arm_neon_requant_lanes(vdupq_n_s32(acc), vdupq_n_s32(mult), vdupq_n_s32(shift));
-            dst[i] = (int8_t)vgetq_lane_s32(vaddq_s32(r, zp), 0);
+            dst[i] = infr_arm_neon_saturate_i8(vgetq_lane_s32(vaddq_s32(r, zp), 0));
         }
         return INFR_OK;
     }
@@ -201,7 +229,7 @@ infr_status infr_arm_neon_requant_i32(const void *const *inputs, void *const *ou
             const int32_t acc = src[i] + (bias != NULL ? bias[i] : 0);
             const int32x4_t r =
                 infr_arm_neon_requant_lanes(vdupq_n_s32(acc), vdupq_n_s32(pair[0]), vdupq_n_s32(pair[1]));
-            dst[i] = (int8_t)vgetq_lane_s32(vaddq_s32(r, zp), 0);
+            dst[i] = infr_arm_neon_saturate_i8(vgetq_lane_s32(vaddq_s32(r, zp), 0));
             pair += 2;
         }
     }

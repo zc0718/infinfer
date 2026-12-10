@@ -228,7 +228,15 @@ static int compare_at(const kat_k3_cell *cell, const infr_kernel_desc *ref, cons
     const void *in_row[2] = {0, 0};
     void *out_ref[1];
     void *out_row[1];
-    infr_quant q;
+    /* Zeroed, not just filled: `fill_quant` writes four fields and a kernel that reads a
+     * fifth would be reading whatever was on the stack -- the same value on both arms only by
+     * luck. Zero is the record a caller gets from `infr_quant_set_requant` for every field it
+     * does not resolve.
+     *
+     * 先清零再填：`fill_quant` 只写四个字段，内核要是读第五个，读到的就是栈上原来的东西——
+     * 两臂恰好读到同一个值纯属运气。零正是调用方从 `infr_quant_set_requant` 那里拿到的、
+     * 每个它没有解析的字段的值。 */
+    infr_quant q = {0};
     infr_status sa;
     infr_status sb;
     unsigned i;
@@ -364,10 +372,26 @@ static int compare_at(const kat_k3_cell *cell, const infr_kernel_desc *ref, cons
 
         {
             /* Every quantised entry point takes the resolved parameters; the rest take NULL. */
-            const infr_quant *qp = (cell->call == KAT_K3_CALL_DOT_Q || cell->call == KAT_K3_CALL_QUANTIZE ||
-                                    cell->call == KAT_K3_CALL_DEQUANTIZE || cell->call == KAT_K3_CALL_REQUANT)
-                                       ? &q
-                                       : 0;
+            /* Every quantised entry point takes the resolved parameters. That includes the
+             * quantised **binary** cell: `add/i8` refuses a NULL record by contract (both bodies
+             * open with "the record is the whole precondition"), so feeding it one made both rows
+             * refuse -- and the chain calls a matching pair of refusals at a non-zero length a
+             * failure, which is how the k3 chain sat red on aarch64 for `add/i8` at every length
+             * (gaps G-634). The unquantised cells still get NULL, and `dot/i8` keeps the NULL it
+             * has always been given: that row reads `channel_count`, and the chain leaves it zero.
+             *
+             * 每个量化入口都接收解析好的参数——包括量化的**二元**格：`add/i8` 按契约拒绝 NULL
+             * 记录（两个体的开头都写着"记录就是全部前提"），于是两行都拒绝，而链把「非零长度上
+             * 成对的拒绝」判为失败——`add/i8` 在 aarch64 上每个长度都红的原因就在这里（gaps
+             * G-633）。未量化的格仍拿 NULL，`dot/i8` 也保持它一直拿的 NULL：那一行会读
+             * `channel_count`，而链把它留成零。 */
+            const int quantised_binary =
+                (cell->call == KAT_K3_CALL_BINARY && cell->quant_kind != INFR_QUANT_NONE) ? 1 : 0;
+            const infr_quant *qp =
+                (cell->call == KAT_K3_CALL_DOT_Q || cell->call == KAT_K3_CALL_QUANTIZE ||
+                 cell->call == KAT_K3_CALL_DEQUANTIZE || cell->call == KAT_K3_CALL_REQUANT || quantised_binary != 0)
+                    ? &q
+                    : 0;
             sa = ref->fn(in_ref, out_ref, n, qp);
             sb = row->fn(in_row, out_row, n, qp);
         }
