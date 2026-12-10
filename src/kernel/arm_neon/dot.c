@@ -200,7 +200,6 @@ infr_arm_neon_dot_eight_dp(const int8_t *x, const int8_t *w, uint32_t element_co
     const int8_t *w6 = w5 + element_count;
     const int8_t *w7 = w6 + element_count;
     uint32_t i = 0U;
-    int32_t t[8];
 
     for (; i + 32U <= element_count; i += 32U) {
         /* Two sixteen-wide steps per pass, so the counter and the branch are paid once per
@@ -238,27 +237,24 @@ infr_arm_neon_dot_eight_dp(const int8_t *x, const int8_t *w, uint32_t element_co
         acc6 = vdotq_s32(acc6, vx, vld1q_s8(w6 + i));
         acc7 = vdotq_s32(acc7, vx, vld1q_s8(w7 + i));
     }
-    t[0] = vaddvq_s32(acc0);
-    t[1] = vaddvq_s32(acc1);
-    t[2] = vaddvq_s32(acc2);
-    t[3] = vaddvq_s32(acc3);
-    t[4] = vaddvq_s32(acc4);
-    t[5] = vaddvq_s32(acc5);
-    t[6] = vaddvq_s32(acc6);
-    t[7] = vaddvq_s32(acc7);
+    out[0] = vaddvq_s32(acc0);
+    out[1] = vaddvq_s32(acc1);
+    out[2] = vaddvq_s32(acc2);
+    out[3] = vaddvq_s32(acc3);
+    out[4] = vaddvq_s32(acc4);
+    out[5] = vaddvq_s32(acc5);
+    out[6] = vaddvq_s32(acc6);
+    out[7] = vaddvq_s32(acc7);
     for (; i < element_count; ++i) {
         const int32_t xk = (int32_t)x[i];
-        t[0] += xk * (int32_t)w0[i];
-        t[1] += xk * (int32_t)w1[i];
-        t[2] += xk * (int32_t)w2[i];
-        t[3] += xk * (int32_t)w3[i];
-        t[4] += xk * (int32_t)w4[i];
-        t[5] += xk * (int32_t)w5[i];
-        t[6] += xk * (int32_t)w6[i];
-        t[7] += xk * (int32_t)w7[i];
-    }
-    for (i = 0U; i < 8U; ++i) {
-        out[i] = t[i];
+        out[0] += xk * (int32_t)w0[i];
+        out[1] += xk * (int32_t)w1[i];
+        out[2] += xk * (int32_t)w2[i];
+        out[3] += xk * (int32_t)w3[i];
+        out[4] += xk * (int32_t)w4[i];
+        out[5] += xk * (int32_t)w5[i];
+        out[6] += xk * (int32_t)w6[i];
+        out[7] += xk * (int32_t)w7[i];
     }
 }
 /* Two windows per weight load: eight weight vectors feed sixteen dot products instead of eight.
@@ -287,7 +283,6 @@ infr_arm_neon_dot_two_x_eight_dp(const int8_t *xa, const int8_t *xb, const int8_
     const int8_t *w5 = w4 + element_count;
     const int8_t *w6 = w5 + element_count;
     const int8_t *w7 = w6 + element_count;
-    int32_t ta[8], tb[8];
     uint32_t i = 0U;
 
     for (; i + 16U <= element_count; i += 16U) {
@@ -318,45 +313,41 @@ infr_arm_neon_dot_two_x_eight_dp(const int8_t *xa, const int8_t *xb, const int8_
         a7 = vdotq_s32(a7, va, v7);
         b7 = vdotq_s32(b7, vb, v7);
     }
-    ta[0] = vaddvq_s32(a0);
-    ta[1] = vaddvq_s32(a1);
-    ta[2] = vaddvq_s32(a2);
-    ta[3] = vaddvq_s32(a3);
-    ta[4] = vaddvq_s32(a4);
-    ta[5] = vaddvq_s32(a5);
-    ta[6] = vaddvq_s32(a6);
-    ta[7] = vaddvq_s32(a7);
-    tb[0] = vaddvq_s32(b0);
-    tb[1] = vaddvq_s32(b1);
-    tb[2] = vaddvq_s32(b2);
-    tb[3] = vaddvq_s32(b3);
-    tb[4] = vaddvq_s32(b4);
-    tb[5] = vaddvq_s32(b5);
-    tb[6] = vaddvq_s32(b6);
-    tb[7] = vaddvq_s32(b7);
+    oa[0] = vaddvq_s32(a0);
+    oa[1] = vaddvq_s32(a1);
+    oa[2] = vaddvq_s32(a2);
+    oa[3] = vaddvq_s32(a3);
+    oa[4] = vaddvq_s32(a4);
+    oa[5] = vaddvq_s32(a5);
+    oa[6] = vaddvq_s32(a6);
+    oa[7] = vaddvq_s32(a7);
+    ob[0] = vaddvq_s32(b0);
+    ob[1] = vaddvq_s32(b1);
+    ob[2] = vaddvq_s32(b2);
+    ob[3] = vaddvq_s32(b3);
+    ob[4] = vaddvq_s32(b4);
+    ob[5] = vaddvq_s32(b5);
+    ob[6] = vaddvq_s32(b6);
+    ob[7] = vaddvq_s32(b7);
     for (; i < element_count; ++i) {
         const int32_t xa_k = (int32_t)xa[i];
         const int32_t xb_k = (int32_t)xb[i];
-        ta[0] += xa_k * (int32_t)w[i];
-        ta[1] += xa_k * (int32_t)w1[i];
-        ta[2] += xa_k * (int32_t)w2[i];
-        ta[3] += xa_k * (int32_t)w3[i];
-        ta[4] += xa_k * (int32_t)w4[i];
-        ta[5] += xa_k * (int32_t)w5[i];
-        ta[6] += xa_k * (int32_t)w6[i];
-        ta[7] += xa_k * (int32_t)w7[i];
-        tb[0] += xb_k * (int32_t)w[i];
-        tb[1] += xb_k * (int32_t)w1[i];
-        tb[2] += xb_k * (int32_t)w2[i];
-        tb[3] += xb_k * (int32_t)w3[i];
-        tb[4] += xb_k * (int32_t)w4[i];
-        tb[5] += xb_k * (int32_t)w5[i];
-        tb[6] += xb_k * (int32_t)w6[i];
-        tb[7] += xb_k * (int32_t)w7[i];
-    }
-    for (i = 0U; i < 8U; ++i) {
-        oa[i] = ta[i];
-        ob[i] = tb[i];
+        oa[0] += xa_k * (int32_t)w[i];
+        oa[1] += xa_k * (int32_t)w1[i];
+        oa[2] += xa_k * (int32_t)w2[i];
+        oa[3] += xa_k * (int32_t)w3[i];
+        oa[4] += xa_k * (int32_t)w4[i];
+        oa[5] += xa_k * (int32_t)w5[i];
+        oa[6] += xa_k * (int32_t)w6[i];
+        oa[7] += xa_k * (int32_t)w7[i];
+        ob[0] += xb_k * (int32_t)w[i];
+        ob[1] += xb_k * (int32_t)w1[i];
+        ob[2] += xb_k * (int32_t)w2[i];
+        ob[3] += xb_k * (int32_t)w3[i];
+        ob[4] += xb_k * (int32_t)w4[i];
+        ob[5] += xb_k * (int32_t)w5[i];
+        ob[6] += xb_k * (int32_t)w6[i];
+        ob[7] += xb_k * (int32_t)w7[i];
     }
 }
 #endif /* aarch64 + attribute */
