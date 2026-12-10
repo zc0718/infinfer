@@ -276,6 +276,18 @@ infr_arm_neon_dot_two_x_eight_dp(const int8_t *xa, const int8_t *xb, const int8_
     int32x4_t a4 = vdupq_n_s32(0), a5 = vdupq_n_s32(0), a6 = vdupq_n_s32(0), a7 = vdupq_n_s32(0);
     int32x4_t b0 = vdupq_n_s32(0), b1 = vdupq_n_s32(0), b2 = vdupq_n_s32(0), b3 = vdupq_n_s32(0);
     int32x4_t b4 = vdupq_n_s32(0), b5 = vdupq_n_s32(0), b6 = vdupq_n_s32(0), b7 = vdupq_n_s32(0);
+    /* Pointers that advance, not offsets recomputed from a counter. Indexing as `w1 + i` makes
+     * the compiler keep a running offset in a register and spend four instructions per pass
+     * (`sub`, `mov`, `add`, `cmp`) on it; advancing the pointers turns all ten loads into
+     * post-indexed ones and the pass drops from 30 instructions to 27 for the 256 MAC it
+     * answers (G-631). Same products, same accumulators, same order.
+     *
+     * 指针推进，而不是用计数重算偏移。写成 `w1 + i` 会让编译器把一个游标寄存器维持着，每轮
+     * 花四条指令（`sub`、`mov`、`add`、`cmp`）在它上面；改成推进之后十次装载全变成后索引
+     * 寻址，一轮从 30 条降到 27 条（它答的是 256 次乘加，G-631）。同样的乘积、同样的累加器、
+     * 同样的次序。 */
+    const int8_t *px = xa;
+    const int8_t *py = xb;
     const int8_t *w1 = w + element_count;
     const int8_t *w2 = w1 + element_count;
     const int8_t *w3 = w2 + element_count;
@@ -283,19 +295,37 @@ infr_arm_neon_dot_two_x_eight_dp(const int8_t *xa, const int8_t *xb, const int8_
     const int8_t *w5 = w4 + element_count;
     const int8_t *w6 = w5 + element_count;
     const int8_t *w7 = w6 + element_count;
+    const int8_t *p0 = w;
+    const int8_t *p1 = w1;
+    const int8_t *p2 = w2;
+    const int8_t *p3 = w3;
+    const int8_t *p4 = w4;
+    const int8_t *p5 = w5;
+    const int8_t *p6 = w6;
+    const int8_t *p7 = w7;
     uint32_t i = 0U;
 
     for (; i + 16U <= element_count; i += 16U) {
-        const int8x16_t va = vld1q_s8(xa + i);
-        const int8x16_t vb = vld1q_s8(xb + i);
-        const int8x16_t v0 = vld1q_s8(w + i);
-        const int8x16_t v1 = vld1q_s8(w1 + i);
-        const int8x16_t v2 = vld1q_s8(w2 + i);
-        const int8x16_t v3 = vld1q_s8(w3 + i);
-        const int8x16_t v4 = vld1q_s8(w4 + i);
-        const int8x16_t v5 = vld1q_s8(w5 + i);
-        const int8x16_t v6 = vld1q_s8(w6 + i);
-        const int8x16_t v7 = vld1q_s8(w7 + i);
+        const int8x16_t va = vld1q_s8(px);
+        const int8x16_t vb = vld1q_s8(py);
+        const int8x16_t v0 = vld1q_s8(p0);
+        const int8x16_t v1 = vld1q_s8(p1);
+        const int8x16_t v2 = vld1q_s8(p2);
+        const int8x16_t v3 = vld1q_s8(p3);
+        const int8x16_t v4 = vld1q_s8(p4);
+        const int8x16_t v5 = vld1q_s8(p5);
+        const int8x16_t v6 = vld1q_s8(p6);
+        const int8x16_t v7 = vld1q_s8(p7);
+        px += 16;
+        py += 16;
+        p0 += 16;
+        p1 += 16;
+        p2 += 16;
+        p3 += 16;
+        p4 += 16;
+        p5 += 16;
+        p6 += 16;
+        p7 += 16;
         a0 = vdotq_s32(a0, va, v0);
         b0 = vdotq_s32(b0, vb, v0);
         a1 = vdotq_s32(a1, va, v1);
@@ -330,24 +360,24 @@ infr_arm_neon_dot_two_x_eight_dp(const int8_t *xa, const int8_t *xb, const int8_
     ob[6] = vaddvq_s32(b6);
     ob[7] = vaddvq_s32(b7);
     for (; i < element_count; ++i) {
-        const int32_t xa_k = (int32_t)xa[i];
-        const int32_t xb_k = (int32_t)xb[i];
-        oa[0] += xa_k * (int32_t)w[i];
-        oa[1] += xa_k * (int32_t)w1[i];
-        oa[2] += xa_k * (int32_t)w2[i];
-        oa[3] += xa_k * (int32_t)w3[i];
-        oa[4] += xa_k * (int32_t)w4[i];
-        oa[5] += xa_k * (int32_t)w5[i];
-        oa[6] += xa_k * (int32_t)w6[i];
-        oa[7] += xa_k * (int32_t)w7[i];
-        ob[0] += xb_k * (int32_t)w[i];
-        ob[1] += xb_k * (int32_t)w1[i];
-        ob[2] += xb_k * (int32_t)w2[i];
-        ob[3] += xb_k * (int32_t)w3[i];
-        ob[4] += xb_k * (int32_t)w4[i];
-        ob[5] += xb_k * (int32_t)w5[i];
-        ob[6] += xb_k * (int32_t)w6[i];
-        ob[7] += xb_k * (int32_t)w7[i];
+        const int32_t xa_k = (int32_t)px[i];
+        const int32_t xb_k = (int32_t)py[i];
+        oa[0] += xa_k * (int32_t)p0[i];
+        oa[1] += xa_k * (int32_t)p1[i];
+        oa[2] += xa_k * (int32_t)p2[i];
+        oa[3] += xa_k * (int32_t)p3[i];
+        oa[4] += xa_k * (int32_t)p4[i];
+        oa[5] += xa_k * (int32_t)p5[i];
+        oa[6] += xa_k * (int32_t)p6[i];
+        oa[7] += xa_k * (int32_t)p7[i];
+        ob[0] += xb_k * (int32_t)p0[i];
+        ob[1] += xb_k * (int32_t)p1[i];
+        ob[2] += xb_k * (int32_t)p2[i];
+        ob[3] += xb_k * (int32_t)p3[i];
+        ob[4] += xb_k * (int32_t)p4[i];
+        ob[5] += xb_k * (int32_t)p5[i];
+        ob[6] += xb_k * (int32_t)p6[i];
+        ob[7] += xb_k * (int32_t)p7[i];
     }
 }
 #endif /* aarch64 + attribute */
