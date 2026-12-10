@@ -16,6 +16,7 @@ user-invocable: true
 |---|------|------|------|
 | 1 | Code quality | local clang-tidy + clang-format (see `het-quality` S4) | no warning (WarningsAsErrors) |
 | 2 | Tests + coverage | `conan create . -s build_type=Debug` (with `activate_code_coverage`) | all pass; every `[coverage] …` line is `ok` against `metadata.coverage.floors.<RUNNER_OS>` |
+| 2b | **Heavy checks**（本机重活：一致性链 / 上板 / 指令计数） | `bash .github/project/qa/heavy.sh`（`--list` 看全部腿；清单的唯一来源是 `toolchains.json:heavy_checks`） | **rc=0**。**rc=3 是「这台机器没有那条腿」**（缺交叉工具链 / qemu / CMSIS-NN 源码），必须**照实写出缺什么**，不许当成通过——`ci.sh` 与在线工作流被 Y5 禁止跑这些，所以发版前是它们唯一的执行时机 |
 | 3 | Docs | `python ./docs/build.py` | no error, en/zh pages |
 | 4 | Audit | `het-audit` (N6) | no blocking issues |
 | 5 | Version | confirm semantic-release will bump as expected (feat→minor/fix→patch/BREAKING→major) | matches plan |
@@ -36,6 +37,8 @@ python3 .github/misc/gates.py board
 python3 .github/misc/gates.py neutral
 # 2) tests + coverage
 conan create . -s build_type=Debug --build=missing
+# 2b) heavy checks (rc=3 = this machine lacks the leg; say which, never treat as pass)
+bash .github/project/qa/heavy.sh
 # 3) docs
 python ./docs/build.py
 # 4) audit → het-audit (N6)
