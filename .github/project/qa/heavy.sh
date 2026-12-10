@@ -49,7 +49,7 @@ RUN_KAT="python3 .github/project/qa/kat/run_kat.py"
 # 这两条 Linux 腿是本工程真正出货的腿，也是任何一台有 Conan 工具链与 qemu-user 的机器都能跑的一
 # 致性腿。Cortex-M 与 RISC-V 板型是各自声明的另外几条腿；要加就加一行，而且该加在这里，不是第二
 # 个脚本里。
-LEG_NAMES="tier-parity"
+LEG_NAMES="tier-parity mcu-parity"
 
 leg_tier_parity() {
     # The probe first: it is the runner's own answer to "can this here", so this file does not
@@ -62,6 +62,24 @@ leg_tier_parity() {
         return 3
     fi
     ${RUN_KAT} --chain k3 --tier arm_neon --boards aarch64-linux armv7hf-linux
+}
+
+leg_mcu_parity() {
+    # The Cortex-M leg. It exists because the fp32 dense body now fuses its
+    # accumulate on FPU M-profile cores (gaps G-649), and a numeric-contract
+    # change that no chain ever runs is exactly the failure this file was
+    # written about. Nine `vfma` instructions and a window instead of bit
+    # equality are only defensible when something checks the answers.
+    #
+    # M 档那条腿。它存在的原因：fp32 稠密体在带 FPU 的 M 档核上改成融合累加
+    # （gaps G-649），而一个没有任何链条跑过的数值契约改动，正是本文件开头写的
+    # 那种失败。
+    if ! ${RUN_KAT} --chain k3 --tier arm_m --boards m4-an386 --available; then
+        echo "[heavy] SKIP mcu-parity: the arm-none-eabi toolchain or qemu-system-arm is not here" >&2
+        echo "[heavy]            (the probe above says which one; nothing was measured)" >&2
+        return 3
+    fi
+    ${RUN_KAT} --chain k3 --tier arm_m --boards m4-an386
 }
 
 case "${1:-}" in
@@ -83,6 +101,10 @@ for name in ${LEG_NAMES}; do
             leg_tier_parity
             rc=$?
             ;;
+        mcu-parity)
+            leg_mcu_parity
+            rc=$?
+            ;;
         *)
             echo "[heavy] ${name}: no leg is wired for this name" >&2
             rc=3
@@ -96,9 +118,14 @@ for name in ${LEG_NAMES}; do
     echo "[heavy] PASS ${name}"
 done
 
-if [ -n "${selected}" ] && [ "${selected}" != "tier-parity" ]; then
-    echo "[heavy] unknown leg '${selected}'; known: ${LEG_NAMES}" >&2
-    status=3
-fi
+case " ${LEG_NAMES} " in
+    *" ${selected} "*) ;;
+    *)
+        if [ -n "${selected}" ]; then
+            echo "[heavy] unknown leg '${selected}'; known: ${LEG_NAMES}" >&2
+            status=3
+        fi
+        ;;
+esac
 
 exit ${status}

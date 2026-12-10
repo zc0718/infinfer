@@ -409,12 +409,10 @@ typedef kat_k0_result kat_result;
 #define KAT_TIER INFR_TIER_SCALAR
 #endif
 
-#if defined(KAT_CHAIN_K2) || defined(KAT_CHAIN_K2M) || defined(KAT_CHAIN_K2I8) || defined(KAT_CHAIN_HELLOI8) || \
-    defined(KAT_CHAIN_LSTMREAL) || defined(KAT_CHAIN_TRANSCONV) || defined(KAT_CHAIN_SVDF) || \
-    defined(KAT_CHAIN_NMS) || defined(KAT_CHAIN_KVDECODE) || defined(KAT_CHAIN_DETECTOR) || \
-    defined(KAT_CHAIN_DETECTOR_I8) || \
-    defined(KAT_CHAIN_K4) || \
-    defined(KAT_CHAIN_K7)
+#if defined(KAT_CHAIN_K2) || defined(KAT_CHAIN_K2M) || defined(KAT_CHAIN_K2I8) || defined(KAT_CHAIN_HELLOI8) ||        \
+    defined(KAT_CHAIN_LSTMREAL) || defined(KAT_CHAIN_TRANSCONV) || defined(KAT_CHAIN_SVDF) ||                          \
+    defined(KAT_CHAIN_NMS) || defined(KAT_CHAIN_KVDECODE) || defined(KAT_CHAIN_DETECTOR) ||                            \
+    defined(KAT_CHAIN_DETECTOR_I8) || defined(KAT_CHAIN_K4) || defined(KAT_CHAIN_K7)
 static int kat_pin_reference_tier(void) { return infr_kernel_set_tier(KAT_TIER) == INFR_OK ? 0 : 1; }
 #else
 /* `k0`/`k1`/`k3` look their kernels up by name and never reach a composed
@@ -583,6 +581,25 @@ void kat_startup_init(void) {
      * 在 0x0C 读到 0、装载 PC=0、以 INVSTATE 死掉，根本到不了处理函数。表本来
      * 就在 0x0 的板子上这一行写的是复位值，所以一条语句覆盖两种形状。 */
     *(volatile unsigned *)0xE000ED08u = (unsigned)_svectors;
+#endif
+
+#if defined(__ARM_FP) && defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
+    /* Enable CP10/CP11 before anything touches a float. A Cortex-M4F refuses
+     * floating-point instructions until the coprocessor is granted, and it
+     * refuses them as a fault, not as a slow path: the hard-float variant of
+     * this board faulted with exit 13 on the first run, and the measurement
+     * bench (`qa/measure/mcu/bench.c`) carries the same six lines for the same
+     * reason. Soft-float builds do not reach here -- `__ARM_FP` is undefined
+     * for them -- so the M0/M3 images are byte-for-byte what they were.
+     *
+     * 碰浮点之前先把 CP10/CP11 打开。Cortex-M4F 在协处理器未被授权前拒绝执行浮
+     * 点指令，而且是**取故障**、不是走慢路径：这张板的硬浮点变体第一次运行就以
+     * exit 13 死在故障上，测量台架（`qa/measure/mcu/bench.c`）出于同样原因也带着
+     * 这六行。soft 构建不会走到这里（`__ARM_FP` 未定义），所以 M0/M3 镜像一个字节
+     * 都没变。 */
+    *(volatile unsigned *)0xE000ED88u |= (unsigned)(0xFU << 20);
+    __asm__ volatile("dsb" : : : "memory");
+    __asm__ volatile("isb" : : : "memory");
 #endif
 
 #if !defined(KAT_SKIP_DATA)
@@ -975,14 +992,14 @@ int kat_check(void) {
          * 以便手工跑镜像。 */
         FILE *report = fopen("kat_report.txt", "w");
         if (report != NULL) {
-            (void)fprintf(report, "count=%u worst=%.6e at=%u tol=%.6e repeat=%u elapsed_ns=%llu\n",
-                          (unsigned)count, worst, (unsigned)worst_at, (double)(KAT_REPORT_TOL),
-                          (unsigned)(KAT_REPEAT_COUNT), kat_elapsed_ns);
+            (void)fprintf(report, "count=%u worst=%.6e at=%u tol=%.6e repeat=%u elapsed_ns=%llu\n", (unsigned)count,
+                          worst, (unsigned)worst_at, (double)(KAT_REPORT_TOL), (unsigned)(KAT_REPEAT_COUNT),
+                          kat_elapsed_ns);
             (void)fclose(report);
         }
         (void)printf("[kat] KAT_REPORT_DIFF count=%u worst=%.6e at=%u tol=%.6e repeat=%u elapsed_ns=%llu\n",
-                     (unsigned)count, worst, (unsigned)worst_at, (double)(KAT_REPORT_TOL),
-                     (unsigned)(KAT_REPEAT_COUNT), kat_elapsed_ns);
+                     (unsigned)count, worst, (unsigned)worst_at, (double)(KAT_REPORT_TOL), (unsigned)(KAT_REPEAT_COUNT),
+                     kat_elapsed_ns);
         return worst <= (double)(KAT_REPORT_TOL) ? 0 : KAT_EXIT_EXPECT;
     }
 #elif defined(KAT_NO_VERIFY)

@@ -34,6 +34,45 @@
  * 一次点积及其累加次序。从入口里拆出来，好让入口用一次调用答多行（`channel_count > 1`），而不必
  * 把这套语句复制一份——下面这些语句就是参考定义本身，一字未改。
  */
+/* Explicit fusion, on the one class of targets where it is both available and
+ * wanted: an M-profile core whose FPU has a fused multiply-accumulate.
+ *
+ * Why explicit and not `-ffp-contract=fast`: the flag would let the compiler
+ * fuse *any* expression it likes, on every target, silently -- and then
+ * "cross-target bitwise equality" becomes a property of the compiler's default
+ * rather than of these kernels (that is the same argument `qa/kat/run_kat.py`
+ * writes down when it pins `-ffp-contract=off` for every compiler). Writing
+ * `fmaf` here fuses **this** accumulation, in **this** body, and leaves every
+ * other tier and every other expression on the two-rounding definition.
+ *
+ * The cost is real and is recorded as a gap (G-649): on an FPU M-profile target
+ * the last bits of an fp32 dot product are no longer the two-rounding answer.
+ * The measured benefit is the reason it was taken: 4.60 -> 3.60 instructions
+ * per MAC on cortex-m4f (8 `vmul` + 8 `vadd` become 8 `vfma` per eight MACs).
+ *
+ * Targets without a fused MAC -- the soft-float M0/M3 builds, x86-64 SSE2, and
+ * every non-M platform -- keep `acc += x * w` unchanged, bit for bit.
+ *
+ * 显式融合，只在一类目标上开：FPU 带融合乘加的 M 档核。
+ *
+ * 为什么用显式 `fmaf` 而不是 `-ffp-contract=fast`：那个开关会让编译器在**每个**
+ * 目标上**静默地**熔掉它愿意熔的任何表达式，于是"跨目标逐位相等"就变成编译器
+ * 默认值的性质、而不是这些内核的性质（`qa/kat/run_kat.py` 给每个编译器钉
+ * `-ffp-contract=off` 时写的正是这条理由）。在这里写 `fmaf` 只熔**这一处**累加、
+ * 只在这个体里，其它档位与其它表达式仍留在两次舍入的定义上。
+ *
+ * 代价是真的，并已记账（G-649）：在带 FPU 的 M 档目标上，fp32 点积的末几位不再
+ * 是两次舍入的答案。换来的是实测 4.60 -> 3.60 条/MAC（八次乘加里 8 `vmul` +
+ * 8 `vadd` 变成 8 `vfma`）。
+ *
+ * 没有融合乘加的目标——soft 的 M0/M3、x86-64 SSE2、以及所有非 M 平台——继续用
+ * `acc += x * w`，逐位不变。 */
+#if defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M') && defined(__ARM_FEATURE_FMA)
+#define INFR_SCALAR_F32_ACC(acc, xv, wv) ((acc) = __builtin_fmaf((xv), (wv), (acc)))
+#else
+#define INFR_SCALAR_F32_ACC(acc, xv, wv) ((acc) += (xv) * (wv))
+#endif
+
 static float infr_scalar_dot_f32(const float *x, const float *w, uint32_t element_count) {
     float acc = 0.0F;
     uint32_t i = 0U;
@@ -54,17 +93,17 @@ static float infr_scalar_dot_f32(const float *x, const float *w, uint32_t elemen
      * MAC 六条指令里有两条是它（实测逐条 6.00 条/MAC，八宽 **4.25**）。它买不到 `VMLA`：本文件顶部
      * 把 `FP_CONTRACT` 钉成 off，把乘法融进累加会改掉参考定义的那个舍入（gaps G-231）。 */
     for (; i + 8U <= element_count; i += 8U) {
-        acc += x[i] * w[i];
-        acc += x[i + 1U] * w[i + 1U];
-        acc += x[i + 2U] * w[i + 2U];
-        acc += x[i + 3U] * w[i + 3U];
-        acc += x[i + 4U] * w[i + 4U];
-        acc += x[i + 5U] * w[i + 5U];
-        acc += x[i + 6U] * w[i + 6U];
-        acc += x[i + 7U] * w[i + 7U];
+        INFR_SCALAR_F32_ACC(acc, x[i], w[i]);
+        INFR_SCALAR_F32_ACC(acc, x[i + 1U], w[i + 1U]);
+        INFR_SCALAR_F32_ACC(acc, x[i + 2U], w[i + 2U]);
+        INFR_SCALAR_F32_ACC(acc, x[i + 3U], w[i + 3U]);
+        INFR_SCALAR_F32_ACC(acc, x[i + 4U], w[i + 4U]);
+        INFR_SCALAR_F32_ACC(acc, x[i + 5U], w[i + 5U]);
+        INFR_SCALAR_F32_ACC(acc, x[i + 6U], w[i + 6U]);
+        INFR_SCALAR_F32_ACC(acc, x[i + 7U], w[i + 7U]);
     }
     for (; i < element_count; ++i) {
-        acc += x[i] * w[i];
+        INFR_SCALAR_F32_ACC(acc, x[i], w[i]);
     }
     return acc;
 }
