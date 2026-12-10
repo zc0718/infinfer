@@ -6,6 +6,23 @@
 
 #include "conv2d_internal.hpp"
 #include "shape_internal.hpp"
+
+/* The gather must stay inlined. `pixel_count` gives it a second call site and GCC then declines to
+ * inline it: measured on 2026-12-10 by differencing the two instruction traces symbol by symbol,
+ * this lambda alone grew by 667,714 instructions (cortex-a53, 3x3, C=64) while everything else
+ * shrank -- pairing on a53 was a net loss for that one reason. Forcing it back in is worth -7.8% on
+ * `cortex-a55` (0.3726 -> 0.3434 instructions per MAC) and -3.9% on `cortex-a53` (0.7425 ->
+ * 0.7134), and the output is bit-identical (checksum -1610340897 on both grounds). gaps G-614.
+ *
+ * gather 必须保持内联。`pixel_count` 给了它第二个调用点，GCC 于是不再内联：2026-12-10 逐符号差分
+ * 实测，仅这个 lambda 就长了 667,714 条指令（cortex-a53，3×3，C=64），其余各项都在缩小——a53 上成对
+ * 净亏的唯一原因就是它。强制内联回来值 **−7.8%**（a55，0.3726 → 0.3434 条/MAC）与 **−3.9%**
+ * （a53，0.7425 → 0.7134），输出逐位相同（两腿校验和均为 −1610340897）。gaps G-614。 */
+#if defined(__GNUC__) || defined(__clang__)
+#define INFR_CONV2D_ALWAYS_INLINE __attribute__((always_inline))
+#else
+#define INFR_CONV2D_ALWAYS_INLINE
+#endif
 // Conan::ImportEnd
 
 /*!
@@ -893,7 +910,7 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
             int8_t* pixel = out + ((static_cast<size_t>(oy) * plan.out_w) + ox) * plan.out_c;
 
             /* One gather, used once or twice; the channel base travels as an argument. */
-            const auto gather_window = [&](int8_t* dst, int32_t bx, uint32_t channel_base) {
+            const auto gather_window = [&](int8_t* dst, int32_t bx, uint32_t channel_base) INFR_CONV2D_ALWAYS_INLINE {
                 const bool interior = (base_y >= 0) && (bx >= 0) &&
                                       (base_y + static_cast<int32_t>(plan.kh) <= static_cast<int32_t>(plan.in_h)) &&
                                       (bx + static_cast<int32_t>(plan.kw) <= static_cast<int32_t>(plan.in_w));
