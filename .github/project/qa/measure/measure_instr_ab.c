@@ -114,10 +114,20 @@ static int measure_i8(unsigned n, unsigned k, unsigned dw, unsigned c, unsigned 
     const unsigned pad = k == 0U ? 0U : (k - 1U) / 2U;
     const size_t in_count = (size_t)n * n * c;
     const size_t w_count = (size_t)out_c * (k == 0U ? 1U : k) * (k == 0U ? 1U : k) * in_per_group;
+    /* The fill loop must cost the same in every arm, or its work lands in the k-difference and gets
+     * attributed to the operator. `k == 0` needs almost no weights, and filling only those made that
+     * arm cheaper by a whole real weight block -- measured at 0.035 instructions per MAC on this
+     * shape, which is 15% of the int8 operator and 7% of the fp32 one (gaps G-624).
+     *
+     * 填充循环在每个臂上必须一样贵，否则它的工作量会落进 k 的差值、被算到算子头上。只给 `k == 0`
+     * 填那点权重会让这个臂白白便宜一整个真实权重块——本形状上实测 0.035 条/MAC，占 int8 的 15%、
+     * fp32 的 7%（gaps G-624）。 */
+    const size_t w_fill = (size_t)out_c * 9U * in_per_group;
+    const size_t w_alloc = w_count > w_fill ? w_count : w_fill;
     const size_t out_count = (size_t)n * n * out_c;
 
     int8_t *in = (int8_t *)calloc(in_count, sizeof(int8_t));
-    int8_t *w = (int8_t *)calloc(w_count, sizeof(int8_t));
+    int8_t *w = (int8_t *)calloc(w_alloc, sizeof(int8_t));
     int8_t *out = (int8_t *)calloc(out_count, sizeof(int8_t));
     int32_t *bias = (int32_t *)calloc(out_c, sizeof(int32_t));
     float *w_scales = (float *)calloc(out_c, sizeof(float));
@@ -128,7 +138,7 @@ static int measure_i8(unsigned n, unsigned k, unsigned dw, unsigned c, unsigned 
     for (size_t i = 0; i < in_count; ++i) {
         in[i] = (int8_t)((int)((i * 37U) % 251U) - 125);
     }
-    for (size_t i = 0; i < w_count; ++i) {
+    for (size_t i = 0; i < w_fill; ++i) {
         w[i] = (int8_t)((int)((i * 53U) % 199U) - 99);
     }
     for (unsigned oc = 0; oc < out_c; ++oc) {
@@ -298,10 +308,20 @@ int main(int argc, char **argv) {
     const unsigned pad = k == 0U ? 0U : (k - 1U) / 2U;
     const size_t in_count = (size_t)n * n * c;
     const size_t w_count = (size_t)out_c * (k == 0U ? 1U : k) * (k == 0U ? 1U : k) * in_per_group;
+    /* The fill loop must cost the same in every arm, or its work lands in the k-difference and gets
+     * attributed to the operator. `k == 0` needs almost no weights, and filling only those made that
+     * arm cheaper by a whole real weight block -- measured at 0.035 instructions per MAC on this
+     * shape, same fixed cost as the int8 harness (gaps G-624).
+     *
+     * 填充循环在每个臂上必须一样贵，否则它的工作量会落进 k 的差值、被算到算子头上。只给 `k == 0`
+     * 填那点权重会让这个臂白白便宜一整个真实权重块——本形状上实测 0.035 条/MAC，占 int8 的 15%、
+     * fp32 的 7%（gaps G-624）。 */
+    const size_t w_fill = (size_t)out_c * 9U * in_per_group;
+    const size_t w_alloc = w_count > w_fill ? w_count : w_fill;
     const size_t out_count = (size_t)n * n * out_c;
 
     float *in = (float *)calloc(in_count, sizeof(float));
-    float *w = (float *)calloc(w_count, sizeof(float));
+    float *w = (float *)calloc(w_alloc, sizeof(float));
     float *out = (float *)calloc(out_count, sizeof(float));
     float *arena = (float *)calloc(1U << 20, 1U);
     if (in == NULL || w == NULL || out == NULL || arena == NULL) {
@@ -310,7 +330,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < in_count; ++i) {
         in[i] = (float)((i * 37U) % 251U) / 251.0F - 0.5F;
     }
-    for (size_t i = 0; i < w_count; ++i) {
+    for (size_t i = 0; i < w_fill; ++i) {
         w[i] = (float)((i * 53U) % 199U) / 199.0F - 0.5F;
     }
 
