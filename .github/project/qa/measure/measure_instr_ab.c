@@ -81,6 +81,7 @@
  *
  * 仍未覆盖：逐元素/池化算子（M0-e）。
  */
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
