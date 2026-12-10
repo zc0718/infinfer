@@ -97,4 +97,78 @@ TEST(KernelParityFcTwoWindows, PairedCallMatchesTwoSingleCalls) {
     EXPECT_EQ(2U * rows, compared);
 }
 
+TEST(KernelParityFcTwoWindows, PackedLayoutMatchesRowMajorBitwise) {
+    EXPECT_EQ(INFR_OK, infr_kernel_register_scalar());
+    const infr_kernel_desc* ref = fc_row(INFR_TIER_SCALAR);
+    ASSERT_NE(nullptr, ref);
+    EXPECT_EQ(INFR_OK, infr_kernel_register_arm_neon());
+    const infr_kernel_desc* row = fc_row(INFR_TIER_ARM_NEON);
+    if (row == nullptr) {
+        GTEST_SKIP() << "this build carries no arm_neon fc row";
+    }
+
+    const std::uint32_t rows = 16U;
+    const std::uint32_t n = 64U;
+    std::vector<float> wa(n, 0.0F);
+    std::vector<float> wb(n, 0.0F);
+    std::vector<float> w(static_cast<std::size_t>(rows) * n, 0.0F);
+    for (std::uint32_t i = 0U; i < n; ++i) {
+        wa[i] = static_cast<float>(static_cast<int>(i % 17U) - 8) * 0.25F;
+        wb[i] = static_cast<float>(static_cast<int>(i % 13U) - 6) * 0.5F;
+    }
+    for (std::uint32_t r = 0U; r < rows; ++r) {
+        for (std::uint32_t k = 0U; k < n; ++k) {
+            w[(static_cast<std::size_t>(r) * n) + k] =
+                static_cast<float>(static_cast<int>((r * 7U + k * 3U) % 19U) - 9) * 0.125F;
+        }
+    }
+
+    /* The 4x4 tile order `vld4q_f32` de-interleaves: four rows' vectors in sixteen consecutive
+     * floats, the exact address the documented layout names. */
+    const std::uint32_t k_tiles = n / 4U;
+    std::vector<float> packed(static_cast<std::size_t>(rows) * n, 0.0F);
+    for (std::uint32_t rb = 0U; rb < rows / 4U; ++rb) {
+        for (std::uint32_t kb = 0U; kb < k_tiles; ++kb) {
+            for (std::uint32_t k = 0U; k < 4U; ++k) {
+                for (std::uint32_t rr = 0U; rr < 4U; ++rr) {
+                    packed[(((static_cast<std::size_t>(rb) * k_tiles) + kb) * 16U) + (k * 4U) + rr] =
+                        w[((static_cast<std::size_t>(rb) * 4U) + rr) * n + (kb * 4U) + k];
+                }
+            }
+        }
+    }
+
+    std::vector<float> windows(2U * n, 0.0F);
+    std::memcpy(windows.data(), wa.data(), n * sizeof(float));
+    std::memcpy(windows.data() + n, wb.data(), n * sizeof(float));
+
+    infr_quant two{};
+    two.kind = INFR_QUANT_NONE;
+    two.channel_count = rows;
+    two.pixel_count = 2U;
+    std::vector<float> plain(2U * rows, 0.0F);
+    const void* plain_inputs[2] = {windows.data(), w.data()};
+    void* plain_out[1] = {plain.data()};
+    ASSERT_EQ(INFR_OK, row->fn(plain_inputs, plain_out, n, &two));
+
+    infr_quant two_packed = two;
+    two_packed.weight_layout = INFR_WEIGHT_K_MAJOR_TILE4;
+    std::vector<float> tiled(2U * rows, 0.0F);
+    const void* tiled_inputs[2] = {windows.data(), packed.data()};
+    void* tiled_out[1] = {tiled.data()};
+    ASSERT_EQ(INFR_OK, row->fn(tiled_inputs, tiled_out, n, &two_packed));
+
+    for (std::size_t i = 0U; i < plain.size(); ++i) {
+        ASSERT_TRUE(same_bits(plain[i], tiled[i])) << "element " << i << " differs";
+    }
+
+    /* A packed call whose shape the body cannot answer exactly is refused rather than guessed at. */
+    infr_quant odd = two_packed;
+    odd.pixel_count = 1U;
+    std::vector<float> small(rows, 0.0F);
+    const void* small_inputs[2] = {windows.data(), packed.data()};
+    void* small_out[1] = {small.data()};
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, row->fn(small_inputs, small_out, n, &odd));
+}
+
 } // namespace

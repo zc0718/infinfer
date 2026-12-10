@@ -415,6 +415,39 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
         }
     }
 
+    /* Packed weights, once per call: the four-row tiles `vld4q_f32` wants, built from the rows the
+     * caller handed us. The pack is O(out_c * window_len) once, against the O(MACs) the packed body
+     * saves -- measured at 0.0012 instructions per MAC for the copy against 0.094 for the loads it
+     * removes (gaps G-621).
+     *
+     * 打包权重，每次调用做一次：把调用方给的行重排成 `vld4q_f32` 想要的四行小块。打包是
+     * O(out_c * window_len) 的一次开销，对的是打包体省下的 O(MACs)——实测拷贝值 0.0012 条/MAC，
+     * 而它去掉的装载值 0.094（gaps G-621）。 */
+    const float* packed_weights = nullptr;
+#if defined(__aarch64__)
+    if ((!fused3x3) && (plan.groups == 1U) && (pair_slots == 2U) && ((plan.out_c % 8U) == 0U) &&
+        ((plan.window_len % 4U) == 0U)) {
+        const size_t packed_floats = static_cast<size_t>(plan.out_c) * plan.window_len;
+        void* packed_raw = nullptr;
+        if (infr_workspace_alloc(workspace, packed_floats * sizeof(float), alignof(float), &packed_raw) == INFR_OK) {
+            auto* packed = static_cast<float*>(packed_raw);
+            const uint32_t k_tiles = plan.window_len / 4U;
+            for (uint32_t rb = 0U; rb < plan.out_c / 4U; ++rb) {
+                for (uint32_t kb = 0U; kb < k_tiles; ++kb) {
+                    float* tile = packed + ((static_cast<size_t>(rb) * k_tiles + kb) * 16U);
+                    for (uint32_t k = 0U; k < 4U; ++k) {
+                        for (uint32_t rr = 0U; rr < 4U; ++rr) {
+                            tile[(k * 4U) + rr] =
+                                weights[(((static_cast<size_t>(rb) * 4U) + rr) * plan.window_len) + (kb * 4U) + k];
+                        }
+                    }
+                }
+            }
+            packed_weights = packed;
+        }
+    }
+#endif
+
     for (uint32_t oy = 0U; oy < plan.out_h; ++oy) {
         const int32_t base_y = static_cast<int32_t>(oy * plan.stride_h) - static_cast<int32_t>(plan.pad_h);
         uint32_t pw = 1U;
@@ -603,13 +636,19 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
                     infr_quant dot_quant{};
                     dot_quant.kind = INFR_QUANT_NONE;
                     dot_quant.channel_count = plan.out_per_group;
+                    /* Packed weights are only valid for a pair: the last column of an odd-width
+                     * output is answered on its own, and it reads the original rows.
+                     *
+                     * 打包权重只对“一对”成立：输出宽度为奇数时最后一列单独作答，它读原始的行。 */
+                    const bool use_packed = (packed_weights != nullptr) && (pw == 2U);
+                    dot_quant.weight_layout = use_packed ? 1U : 0U;
                     /* `pixel_count` is what makes the pair one call: window-major outputs, so the two
                      * pixels' channel blocks land next to each other in `accum`.
                      *
                      * `pixel_count` 正是“一对像素一次调用”的开关：输出按窗口优先，所以两个像素的通道块
                      * 在 `accum` 里紧挨着。 */
                     dot_quant.pixel_count = pw;
-                    const void* dot_inputs[2] = {window, group_weights};
+                    const void* dot_inputs[2] = {window, use_packed ? packed_weights : group_weights};
                     void* dot_output[1] = {accum + first};
                     status = dot->fn(dot_inputs, dot_output, plan.window_len, &dot_quant);
                     if (status != INFR_OK) {

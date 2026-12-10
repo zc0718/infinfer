@@ -152,6 +152,41 @@ typedef enum infr_quant_kind { /* NOLINT(performance-enum-size): these are C ABI
  *            内核签名里没有 shape 的原因。
  * @since 0.1.0
  */
+/**
+ * @brief [en] How the weight rows handed to a kernel are laid out in memory.
+ * @brief [zh] 交给内核的权重行在内存里的布局。
+ * @note [en] The historical reading is `ROW_MAJOR`: `channel_count` rows of `element_count`
+ * elements, which is what every exporter writes and what every cell answered until
+ * 2026-12-10. `K_MAJOR_TILE4` is the packed form: the same rows re-ordered so a pass
+ * reads four rows' vectors with one `vld4q_f32` instead of four scalar-vector loads.
+ *
+ *        Measured on cortex-a55 (G-621): the fp32 paired body spends 32 of its 104
+ * instructions per pass on weight loads, and packing cuts that to 8 -- 0.406 to 0.3125
+ * instructions per MAC. The layout is data, not a build option: the importer names it,
+ * the decoder reads the field, and a body that does not understand a value answers only
+ * `ROW_MAJOR` (the registry and the parity harness keep the two paths equal).
+ *
+ *        `K_MAJOR_TILE4` addresses one 4-row x 4-element tile at a time:
+ * `packed[(row_block * (element_count / 4) + k_block) * 16 + (k * 4 + row_in_block)]`,
+ * which is exactly the interleaving `vld4q_f32` de-interleaves.
+ * @note [zh] 历史读法是 `ROW_MAJOR`：`channel_count` 行、每行 `element_count` 个元素，导出器都这么
+ * 写，2026-12-10 之前的每个格子也只答这一种。`K_MAJOR_TILE4` 是打包形式：同样的行重新排序，
+ * 让一轮用**一条** `vld4q_f32` 而不是四次向量装载把四行取回来。
+ *
+ *        在 cortex-a55 上实测（G-621）：fp32 成对体的每轮 104 条里有 32 条是权重装载，打包把它
+ * 降到 8 条——0.406 → 0.3125 条/MAC。布局是**数据**、不是构建选项：导入器写它、解码器读这个字段，
+ * 不认识某个值的体会只答 `ROW_MAJOR`（注册表与 parity 骨架保证两条路相等）。
+ *
+ *        `K_MAJOR_TILE4` 按 4 行 x 4 元素的小块寻址：
+ * `packed[(row_block * (element_count / 4) + k_block) * 16 + (k * 4 + row_in_block)]`，
+ * 正是 `vld4q_f32` 反交错的那一种。
+ * @since 0.1.0
+ */
+typedef enum infr_weight_layout {
+    INFR_WEIGHT_ROW_MAJOR = 0,    /**< `[row][element]`, the historical reading. */
+    INFR_WEIGHT_K_MAJOR_TILE4 = 1 /**< 4-row x 4-element tiles, `vld4q_f32` order. */
+} infr_weight_layout;
+
 typedef struct infr_quant {
     /**
    * @brief [en] Declared scheme.
@@ -287,6 +322,19 @@ typedef struct infr_quant {
    * @since 0.1.0
    */
     uint32_t pixel_count;
+    /**
+   * @brief [en] Weight layout: `INFR_WEIGHT_ROW_MAJOR` (0) or `INFR_WEIGHT_K_MAJOR_TILE4` (1).
+   * @brief [zh] 权重布局：`INFR_WEIGHT_ROW_MAJOR`（0）或 `INFR_WEIGHT_K_MAJOR_TILE4`（1）。
+   * @note [en] Zero is the historical reading, so a caller that never sets this field keeps the
+   * layout it always had. A cell that does not implement packing must answer it as `ROW_MAJOR`;
+   * the runtime only asks for packing when the cell it found says it understands it (see
+   * `infr_kernel_find_best` and the packed variants in `matrix.yml`).
+   * @note [zh] 零就是历史读法，所以从不写这个字段的调用者保持它一直有的布局。没有实现打包的格子
+   * 必须按 `ROW_MAJOR` 作答；运行时只在找到的格子声明它认识打包时才请求打包（见
+   * `infr_kernel_find_best` 与 `matrix.yml` 里的打包变体）。
+   * @since 0.1.0
+   */
+    uint32_t weight_layout;
 } infr_quant;
 
 /**

@@ -50,4 +50,5 @@ Decisions: `G-76`, `G-565`
 | 10 | `channel_count` | `G-76` | declared channel count; also read by dot as the number of rows one call answers (G-565) | ☐ |
 | 11 | `axis` | `G-76` | the quantised axis, ignored for per-tensor | ☐ |
 | 12 | `pixel_count` | `G-604` | how many activation windows one call covers; 0 and 1 both mean one window, so no existing caller moves. The kernel cell reads it to reuse one weight load across a pair of windows (measured -26.6% per MAC at the kernel), and the signature still carries only lengths, never a shape (INV-3) | ☐ |
+| 13 | `weight_layout` | `G-622` | the memory order of the weight rows: row major (the historical reading, 0) or 4x4 tiles that one vld4q_f32 de-interleaves. It is data rather than a build option -- the importer names it, the decoder reads it -- and a cell that does not implement packing answers only row major. Measured -8.6% on the fp32 operator (0.6016 -> 0.5500 instructions per MAC) because the weight loads in a pass drop from 32 to 8 | ☐ |
 

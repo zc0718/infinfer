@@ -233,6 +233,103 @@ static void infr_arm_neon_fc_one_window(const float *x, const float *w, uint32_t
     }
 }
 
+/* Two windows against eight rows of **packed** weights: four rows' vectors per `vld4q_f32`.
+ *
+ * The row-major body spends 32 of its 104 instructions per pass on weight loads because each row
+ * is `element_count` away from the next. Packed as 4x4 tiles, four rows' vectors sit in sixteen
+ * consecutive floats and `vld4q_f32` de-interleaves them into four registers with one instruction:
+ * the same sixteen `vfmaq` per pass now cost two loads instead of eight, which is 0.406 -> 0.3125
+ * instructions per MAC (measured, gaps G-621).
+ *
+ * The layout is data, not a build flag: `infr_quant::weight_layout` names it, the importer writes
+ * it, and a body that does not understand the value answers `ROW_MAJOR` only.
+ *
+ * Each accumulator still takes one product per four-element tile in ascending order, so the answer
+ * is bit-identical to the row-major body -- which is what the parity case pins.
+ *
+ * 两个窗口对八行**打包**权重：一条 `vld4q_f32` 取回四行。
+ *
+ * 行主序体每一轮 104 条里有 32 条是权重装载，因为相邻两行相差 `element_count`。打成 4x4 小块后，
+ * 四行的向量就落在连续十六个 float 里，`vld4q_f32` 用一条指令把它们反交错进四个寄存器：同样的十六
+ * 条 `vfmaq`，装载从八条降到两条——0.406 → 0.3125 条/MAC（实测，G-621）。
+ *
+ * 布局是**数据**、不是构建开关：`infr_quant::weight_layout` 命名它、导入器写它，不认识该值的体
+ * 只答 `ROW_MAJOR`。
+ *
+ * 每个累加器仍按四元素小块升序吃一个乘积，所以答案与行主序体逐位相同——parity 用例钉的就是这一条。 */
+static void infr_arm_neon_fc_two_x_block8_packed(const float *xa, const float *xb, const float *wlo, const float *whi,
+                                                 uint32_t k_tiles, float *oa, float *ob) {
+    float32x4_t a0 = vdupq_n_f32(0.0F), a1 = vdupq_n_f32(0.0F), a2 = vdupq_n_f32(0.0F);
+    float32x4_t a3 = vdupq_n_f32(0.0F), a4 = vdupq_n_f32(0.0F), a5 = vdupq_n_f32(0.0F);
+    float32x4_t a6 = vdupq_n_f32(0.0F), a7 = vdupq_n_f32(0.0F);
+    float32x4_t b0 = vdupq_n_f32(0.0F), b1 = vdupq_n_f32(0.0F), b2 = vdupq_n_f32(0.0F);
+    float32x4_t b3 = vdupq_n_f32(0.0F), b4 = vdupq_n_f32(0.0F), b5 = vdupq_n_f32(0.0F);
+    float32x4_t b6 = vdupq_n_f32(0.0F), b7 = vdupq_n_f32(0.0F);
+    uint32_t k;
+    float lanes[4];
+    float ta[8];
+    float tb[8];
+
+    for (k = 0U; k < k_tiles; ++k) {
+        const float32x4_t xv = vld1q_f32(xa + (k * 4U));
+        const float32x4_t yv = vld1q_f32(xb + (k * 4U));
+        const float32x4x4_t lo = vld4q_f32(wlo + (k * 16U));
+        const float32x4x4_t hi = vld4q_f32(whi + (k * 16U));
+        a0 = vfmaq_f32(a0, xv, lo.val[0]);
+        b0 = vfmaq_f32(b0, yv, lo.val[0]);
+        a1 = vfmaq_f32(a1, xv, lo.val[1]);
+        b1 = vfmaq_f32(b1, yv, lo.val[1]);
+        a2 = vfmaq_f32(a2, xv, lo.val[2]);
+        b2 = vfmaq_f32(b2, yv, lo.val[2]);
+        a3 = vfmaq_f32(a3, xv, lo.val[3]);
+        b3 = vfmaq_f32(b3, yv, lo.val[3]);
+        a4 = vfmaq_f32(a4, xv, hi.val[0]);
+        b4 = vfmaq_f32(b4, yv, hi.val[0]);
+        a5 = vfmaq_f32(a5, xv, hi.val[1]);
+        b5 = vfmaq_f32(b5, yv, hi.val[1]);
+        a6 = vfmaq_f32(a6, xv, hi.val[2]);
+        b6 = vfmaq_f32(b6, yv, hi.val[2]);
+        a7 = vfmaq_f32(a7, xv, hi.val[3]);
+        b7 = vfmaq_f32(b7, yv, hi.val[3]);
+    }
+    vst1q_f32(lanes, a0);
+    ta[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a1);
+    ta[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a2);
+    ta[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a3);
+    ta[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a4);
+    ta[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a5);
+    ta[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a6);
+    ta[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a7);
+    ta[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b0);
+    tb[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b1);
+    tb[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b2);
+    tb[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b3);
+    tb[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b4);
+    tb[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b5);
+    tb[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b6);
+    tb[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b7);
+    tb[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    for (k = 0U; k < 8U; ++k) {
+        oa[k] = ta[k];
+        ob[k] = tb[k];
+    }
+}
+
 /* Two windows, eight output channels, one weight load per vector for both windows.
  *
  * The single-window body spends 32 of its 68 instructions per pass on weight loads, and those
@@ -487,6 +584,30 @@ infr_status infr_arm_neon_fc_f32(const void *const *inputs, void *const *outputs
      *
      * 成对体没有余数处理：它要整数个十六元素的步长、整数个八行的块。其余调用情形留在单窗口路径上，
      * 也就是这个改动之前它本来就会走到的那个体。 */
+    /* Packed weights take their own path and refuse anything they cannot answer exactly: a fallback
+     * that read the tiled buffer as rows would produce numbers, and wrong numbers are worse than a
+     * refusal.
+     *
+     * 打包权重走自己的路径，并且**拒绝**它答不准的形状：退回按行读那块分块缓冲会算出数字，而错的
+     * 数字比拒绝更糟。 */
+    if (quant != NULL && quant->weight_layout == (uint32_t)INFR_WEIGHT_K_MAJOR_TILE4) {
+        if (pixels < 2U || (pixels % 2U) != 0U || rows < 8U || (rows % 8U) != 0U || (element_count % 4U) != 0U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const uint32_t k_tiles = element_count / 4U;
+        for (p = 0U; p < pixels; p += 2U) {
+            const float *const xb = x + element_count;
+            float *const ob = out + rows;
+            for (r = 0U; r < rows; r += 8U) {
+                const float *const wlo = w + ((size_t)(r / 4U) * k_tiles * 16U);
+                infr_arm_neon_fc_two_x_block8_packed(x, xb, wlo, wlo + ((size_t)k_tiles * 16U), k_tiles, out + r,
+                                                     ob + r);
+            }
+            x = xb + element_count;
+            out = ob + rows;
+        }
+        return INFR_OK;
+    }
     if (pixels >= 2U && rows >= 8U && (element_count % 16U) == 0U) {
         for (p = 0U; p + 2U <= pixels; p += 2U) {
             const float *const xb = x + element_count;

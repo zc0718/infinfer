@@ -62,6 +62,11 @@
           "field": "pixel_count",
           "decision": "G-604",
           "why": "how many activation windows one call covers; 0 and 1 both mean one window, so no existing caller moves. The kernel cell reads it to reuse one weight load across a pair of windows (measured -26.6% per MAC at the kernel), and the signature still carries only lengths, never a shape (INV-3)"
+        },
+        {
+          "field": "weight_layout",
+          "decision": "G-622",
+          "why": "the memory order of the weight rows: row major (the historical reading, 0) or 4x4 tiles that one vld4q_f32 de-interleaves. It is data rather than a build option -- the importer names it, the decoder reads it -- and a cell that does not implement packing answers only row major. Measured -8.6% on the fp32 operator (0.6016 -> 0.5500 instructions per MAC) because the weight loads in a pass drop from 32 to 8"
         }
       ]
     },
