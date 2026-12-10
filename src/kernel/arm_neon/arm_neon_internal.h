@@ -134,6 +134,21 @@ infr_status infr_arm_neon_dequantize_i8(const void *const *inputs, void *const *
                                         const infr_quant *quant);
 
 /**
+ * @brief [en] int8 requantisation, bitwise identical to the reference.
+ * @brief [zh] int8 再量化，与参考实现逐位相同。
+ * @note [en] The cell was `na` while the row was called once per pixel, on the reasoning that a
+ *            vector body would have to restate the double-domain rounding. It does not have to --
+ *            each primitive has exactly one NEON counterpart -- and the scalar version costs 22.1%
+ *            of the convolution's instructions (gaps G-615).
+ * @note [zh] 这一格曾长期记 `na`，理由是本行改为每像素一次调用后“剩下的只有访存”。但向量体并不需要
+ *            重写舍入定义（每个原语恰好有一个 NEON 对应物），而标量体占了卷积 **22.1%** 的指令
+ *            （gaps G-615）。
+ * @since 0.1.0
+ */
+infr_status infr_arm_neon_requant_i32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                      const infr_quant *quant);
+
+/**
  * @brief [en] int16 dot product with an int64 accumulator, bitwise identical to the reference.
  * @brief [zh] int64 累加的 int16 点积，与参考实现逐位相同。
  * @note [en] `vmlal_s16` accumulates in int32 and would wrap where the reference does not, so every

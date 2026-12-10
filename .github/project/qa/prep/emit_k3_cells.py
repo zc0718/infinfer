@@ -66,6 +66,13 @@ MODES = {
     "dot": ("DOT_ACC", "BITWISE"),
     "quantize": ("QUANTIZE", "BITWISE"),
     "dequantize": ("DEQUANTIZE", "BITWISE"),
+    # The other half of a quantized convolution: int32 accumulator and optional bias in, int8 out.
+    # Its verdict is bit equality for the same reason `quantize`'s is -- the rounding *is* the cell,
+    # so a window here would hide a body that rounds differently.
+    #
+    # 量化卷积的另一半：int32 累加器与可选偏置进、int8 出。判据与 `quantize` 同理由地是逐位相等——
+    # 舍入**就是**这一格，留窗口恰好会盖住一个舍入方式不同的体。
+    "requant": ("REQUANT", "BITWISE"),
 }
 # Keys are the matrix's own tokens (`fp32`, not `f32`): a near-miss here is silent -- it makes every
 # cell look unsupported, which reads as "this tier has nothing to compare" rather than as a typo.
@@ -79,6 +86,11 @@ SUPPORTED = {
     ("int8", "none"): "INFR_DTYPE_I8, INFR_QUANT_NONE",
     ("int8", "tensor"): "INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR",
     ("int16", "tensor"): "INFR_DTYPE_I16, INFR_QUANT_PER_TENSOR",
+    # The requantisation cell's input is the raw int32 accumulator, so the matrix's `i32` token has to
+    # be expressible here as well (gaps G-617).
+    #
+    # 再量化格的输入是未经处理的 int32 累加器，所以矩阵里的 `i32` 记号在这里也必须能表达（G-617）。
+    ("i32", "tensor"): "INFR_DTYPE_I32, INFR_QUANT_PER_TENSOR",
 }
 
 

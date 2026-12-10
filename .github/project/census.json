@@ -18,11 +18,11 @@
     "add/int8/tensor/arm_neon": [
       "KernelParityAddNeon/Int8MatchesScalarBitwise"
     ],
-    "add/int8/tensor/x86": [
-      "KernelParityX86/AddInt8MatchesScalarBitwise"
-    ],
     "add/int8/tensor/scalar": [
       "KernelParityAdd/ScalarInt8MatchesWiderIntegerReference"
+    ],
+    "add/int8/tensor/x86": [
+      "KernelParityX86/AddInt8MatchesScalarBitwise"
     ],
     "composed/attention/fp32/none": [
       "GraphBlobMinimind/OneBlobDecodesTheWholeDecoderToTheModelsOwnLogits"
@@ -35,24 +35,6 @@
     ],
     "composed/concat/int8/none": [
       "GraphConcatI8/BytesLandAtTheSameOffsetsAsFloatsWould"
-    ],
-    "composed/transpose_conv/fp32/none": [
-      "GraphTransposeConvNode/MatchesADirectCallWithAndWithoutBias",
-      "GraphTransposeConvNode/AnOutputShapeThatTheParamsDoNotProduceIsRefused",
-      "GraphTransposeConvNode/ParamsTheHelperRefusesAreRefusedAtInit"
-    ],
-    "composed/transpose_conv/int8/tensor": [
-      "GraphTransposeConvNode/Int8DispatchesTheInt8RoutineRatherThanTheFp32One"
-    ],
-    "composed/svdf/fp32/none": [
-      "Svdf/AdvancesItsStateAcrossTwoCalls",
-      "GraphBlobSvdf/AdvancesTheStateItCarriesAsAnOperand"
-    ],
-    "composed/lstm_fused/fp32/none": [
-      "LstmFused/ThreeStepsMatchAnIndependentImplementation",
-      "LstmFused/RefusesTheOptionalFamiliesThisSubsetDoesNotImplement",
-      "LstmFused/RefusesAShapeThatDisagreesOrAWorkspaceThatIsShort",
-      "GraphBlobLstmFused/RunsThroughTheVersionFiveRecord"
     ],
     "composed/conv2d/fp32/none": [
       "GraphConv2d/DenseMatchesDoubleReference"
@@ -75,6 +57,16 @@
     ],
     "composed/lstm/fp32/none": [
       "GraphLstmF32/OneStepMatchesTheReference"
+    ],
+    "composed/lstm_fused/fp32/none": [
+      "LstmFused/ThreeStepsMatchAnIndependentImplementation",
+      "LstmFused/RefusesTheOptionalFamiliesThisSubsetDoesNotImplement",
+      "LstmFused/RefusesAShapeThatDisagreesOrAWorkspaceThatIsShort",
+      "GraphBlobLstmFused/RunsThroughTheVersionFiveRecord"
+    ],
+    "composed/matmul/fp32/none": [
+      "Matmul/NodeMultipliesThroughTheGraph",
+      "GraphBlobMatmul/RunsTheProductInsideTheGraphAndAnswersInTheDeclaredSlot"
     ],
     "composed/max_pool2d/fp32/none": [
       "GraphMaxPool2d/MatchesReferenceWithoutPadding",
@@ -135,11 +127,23 @@
     "composed/softmax/int8/tensor": [
       "GraphSoftmaxInt8/NormalisesContiguousRowsAndPutsTheMassOnTheMaximum"
     ],
+    "composed/svdf/fp32/none": [
+      "Svdf/AdvancesItsStateAcrossTwoCalls",
+      "GraphBlobSvdf/AdvancesTheStateItCarriesAsAnOperand"
+    ],
     "composed/transpose/fp32/none": [
       "GraphTransposeF32/SwappingTheTwoInnerAxesIsExact"
     ],
     "composed/transpose/int8/none": [
       "GraphTransposeI8/TheSamePermutationOnOneByteElements"
+    ],
+    "composed/transpose_conv/fp32/none": [
+      "GraphTransposeConvNode/MatchesADirectCallWithAndWithoutBias",
+      "GraphTransposeConvNode/AnOutputShapeThatTheParamsDoNotProduceIsRefused",
+      "GraphTransposeConvNode/ParamsTheHelperRefusesAreRefusedAtInit"
+    ],
+    "composed/transpose_conv/int8/tensor": [
+      "GraphTransposeConvNode/Int8DispatchesTheInt8RoutineRatherThanTheFp32One"
     ],
     "copy/fp32/none/scalar": [
       "KernelParityCopy/CopiesTheRunExactly",
@@ -186,13 +190,6 @@
     "exp_grad/fp32/none/scalar": [
       "GradExp/MatchesCentralDifference"
     ],
-    "leaky_relu/fp32/none/scalar": [
-      "LeakyReluKernel/MatchesTheTwoNodeLoweringBitForBit",
-      "LeakyReluKernel/ANegativeSlopeActuallyLeaks",
-      "LeakyReluKernel/InPlaceIsSafe",
-      "LeakyReluKernel/ANaNInputStaysNaN",
-      "LeakyReluKernel/AMissingAlphaIsRefused"
-    ],
     "fc/fp32/none/arm_neon": [
       "KernelParityFcNeon/Fp32MatchesScalarWithinAFloatWindow"
     ],
@@ -234,6 +231,13 @@
     ],
     "fc/int8/tensor/x86": [
       "KernelParityX86/FcInt8MatchesScalarBitwise"
+    ],
+    "leaky_relu/fp32/none/scalar": [
+      "LeakyReluKernel/MatchesTheTwoNodeLoweringBitForBit",
+      "LeakyReluKernel/ANegativeSlopeActuallyLeaks",
+      "LeakyReluKernel/InPlaceIsSafe",
+      "LeakyReluKernel/ANaNInputStaysNaN",
+      "LeakyReluKernel/AMissingAlphaIsRefused"
     ],
     "max/fp32/none/arm_neon": [
       "KernelParityMaxNeon/Fp32MatchesScalarBitwise"
@@ -312,6 +316,11 @@
     "relu_grad/fp32/none/scalar": [
       "GradRelu/MatchesCentralDifference"
     ],
+    "requant/i32/tensor/arm_neon": [
+      "KernelParityRequantNeon/NegativeShiftMatchesScalarBitwise",
+      "KernelParityRequantNeon/PositiveShiftMatchesScalarBitwise",
+      "KernelParityRequantNeon/MixedPerChannelPairsMatchScalarBitwise"
+    ],
     "requant/i32/tensor/scalar": [
       "KernelParityRequant/ScalarI32MatchesWrittenRule"
     ],
@@ -335,6 +344,9 @@
     ],
     "shift/fp32/none/scalar": [
       "KernelParityShift/ScalarFp32MatchesDoubleReference"
+    ],
+    "sigmoid/fp32/none/arm_neon": [
+      "KernelParitySigmoidTanh/NeonFp32MatchesScalarWithin1e7"
     ],
     "sigmoid/fp32/none/scalar": [
       "KernelParitySigmoidTanh/ScalarFp32MatchesDoubleReference"
@@ -370,13 +382,6 @@
     ],
     "tanh_grad/fp32/none/scalar": [
       "GradTanh/MatchesCentralDifference"
-    ],
-    "composed/matmul/fp32/none": [
-      "Matmul/NodeMultipliesThroughTheGraph",
-      "GraphBlobMatmul/RunsTheProductInsideTheGraphAndAnswersInTheDeclaredSlot"
-    ],
-    "sigmoid/fp32/none/arm_neon": [
-      "KernelParitySigmoidTanh/NeonFp32MatchesScalarWithin1e7"
     ]
   },
   "schema": 1

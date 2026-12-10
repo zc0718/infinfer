@@ -45,7 +45,14 @@ typedef enum kat_k3_call {
      *
      * 与 DOT_Q 分开而不是给它加标志，因为输出宽度不同：本格的答案就是累加器本身，链要比的是
      * 四字节而不是一字节。 */
-    KAT_K3_CALL_DOT_ACC = 8
+    KAT_K3_CALL_DOT_ACC = 8,
+    /* int32 accumulator in, optional int32 bias, int8 out: `requant`. The input is the widest of any
+     * cell here and the output the narrowest; until this mode existed the chain could not express
+     * `requant/i32/tensor`, which is why that row's vector body was blocked (gaps G-615/G-617).
+     *
+     * int32 累加器进、可选 int32 偏置、int8 出：`requant`。本格输入最宽、输出最窄；这个调用形态不存在
+     * 时本链表达不了 `requant/i32/tensor`，那一行的向量体因此被挡住（gaps G-615/G-617）。 */
+    KAT_K3_CALL_REQUANT = 9
 } kat_k3_call;
 
 /** The verdict for a cell. 一格的判据。 */

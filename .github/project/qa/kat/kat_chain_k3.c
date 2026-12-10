@@ -47,6 +47,12 @@ static int16_t g_sb[K3_MAX];
  * 要比的值比其它任何格的输出都宽。 */
 static int32_t g_ia[K3_MAX];
 static int32_t g_ib[K3_MAX];
+/* `requant` reads an int32 accumulator, so it needs its own input: `g_ia` is `dot`'s answer and the
+ * two cells would overwrite each other's corpus.
+ *
+ * `requant` 读的是 int32 累加器，所以本格要有自己的输入：`g_ia` 是 `dot` 的答案，两者共用会互相覆盖
+ * 语料。 */
+static int32_t g_ra[K3_MAX];
 /* `scale` takes one broadcast factor as its second input, so it has to live somewhere. */
 static float g_factor;
 
@@ -132,6 +138,19 @@ static void build_corpus(void) {
         g_xs[i] = (int16_t)((int32_t)((i * 911u) % 65533u) - 32766);
         g_ws[i] = (int16_t)((int32_t)((i * 131u + 29u) % 65533u) - 32766);
     }
+    /* `requant` reads int32 accumulators, so it needs its own extremes: both ends of the type, where
+     * the Q0.31 multiply and the positive pre-shift saturate, plus a spread wide enough to cross the
+     * int8 clamp in both directions. A corpus of zeros would let both rows agree on a constant.
+     *
+     * `requant` 读 int32 累加器，因此要有自己的极值：类型的两端（Q0.31 乘与正移位在这里饱和），再加上
+     * 一个宽到能双向跨过 int8 钳位的分布。若语料全为零，两行会在一个常数上“一致”。 */
+    g_ra[0] = INT32_MAX;
+    g_ra[1] = INT32_MIN;
+    g_ra[2] = 0;
+    g_ra[3] = -1;
+    for (i = 4; i < K3_MAX; ++i) {
+        g_ra[i] = (int32_t)((i * 7919u) % 400000u) - 200000;
+    }
     g_factor = 1.75f;
 }
 
@@ -171,6 +190,31 @@ static void fill_quant(infr_quant *q, float multiplier) {
     q->requant_multiplier = multiplier;
 }
 
+/* `requant` needs the *resolved* pair, not the ratio: `fill_quant` leaves the Q0.31 multiplier and
+ * the shift at zero, and a zero multiplier maps every element to the zero point -- both rows would
+ * agree on a constant and the chain would compare nothing. The two passes therefore pick one shift
+ * on each side of zero, because `multiply_by_q31` computes the positive-shift case in a different
+ * order (multiply before the high multiply) and a chain that only ever saw one side would not
+ * notice a body that got the other one wrong.
+ *
+ * `requant` 要的是**已解析**的乘子对，不是比率：`fill_quant` 把 Q0.31 乘子与移位留在 0，而乘子为 0
+ * 会把每个元素都映到零点——两行在一个常数上“一致”，链等于什么都没比较。所以两轮分别取零两侧的移位：
+ * `multiply_by_q31` 对正移位走的是另一种运算顺序（先乘后取高位），只看一侧的链发现不了把另一侧
+ * 写错的体。 */
+static void fill_requant(infr_quant *q, unsigned pass) {
+    q->kind = INFR_QUANT_PER_TENSOR;
+    q->scale = 1.0f;
+    q->zero_point = 3;
+    q->requant_multiplier = 1.0f;
+    if (pass == 0u) {
+        q->requant_multiplier_q31 = 1518500249; /* ~0.7071 */
+        q->requant_shift = -3;
+    } else {
+        q->requant_multiplier_q31 = 1073741824; /* 0.5 */
+        q->requant_shift = 2;
+    }
+}
+
 /* Compare one cell at one length. Returns 1 when the two rows agree, 0 when they do not.
  *
  * The conversion cells (quantize, dequantize) do not share their input and output dtype, which is
@@ -204,16 +248,26 @@ static int compare_at(const kat_k3_cell *cell, const infr_kernel_desc *ref, cons
         in_i16 = 0;
         out_i8 = 0;
         out_i16 = 0;
+    } else if (cell->call == KAT_K3_CALL_REQUANT) {
+        /* int32 in, int8 out: the widest input and the narrowest output of any cell here. */
+        in_i8 = 0;
+        in_i16 = 0;
+        out_i8 = 1;
+        out_i16 = 0;
     }
 
     /* Dot products accumulate, so every distinct parameter set is its own comparison. */
-    unsigned passes =
-        (cell->call == KAT_K3_CALL_DOT_Q || cell->call == KAT_K3_CALL_QUANTIZE || cell->call == KAT_K3_CALL_DEQUANTIZE)
-            ? (unsigned)K3_MULT_COUNT
-            : 1u;
+    unsigned passes = (cell->call == KAT_K3_CALL_DOT_Q || cell->call == KAT_K3_CALL_QUANTIZE ||
+                       cell->call == KAT_K3_CALL_DEQUANTIZE || cell->call == KAT_K3_CALL_REQUANT)
+                          ? (unsigned)K3_MULT_COUNT
+                          : 1u;
     unsigned pass;
     for (pass = 0; pass < passes; ++pass) {
-        fill_quant(&q, k3_multiplier_for(cell->dtype, pass));
+        if (cell->call == KAT_K3_CALL_REQUANT) {
+            fill_requant(&q, pass);
+        } else {
+            fill_quant(&q, k3_multiplier_for(cell->dtype, pass));
+        }
 
         switch (cell->call) {
         case KAT_K3_CALL_BINARY:
@@ -270,6 +324,16 @@ static int compare_at(const kat_k3_cell *cell, const infr_kernel_desc *ref, cons
             in_ref[0] = g_xi;
             in_row[0] = g_xi;
             break;
+        case KAT_K3_CALL_REQUANT:
+            /* No bias: the cell is compared with the optional operand absent, which is the shape a
+             * pointwise convolution reaches. A bias would exercise the same add on both rows, so it
+             * would not separate them.
+             *
+             * 不带偏置：本格比较的是“可选操作数缺席”的形状，也就是逐点卷积会走的那一条。带偏置只是
+             * 在两行上各做同一个加法，分不开它们。 */
+            in_ref[0] = g_ra;
+            in_row[0] = g_ra;
+            break;
         default:
             if (in_i8) {
                 in_ref[0] = g_xi;
@@ -301,7 +365,7 @@ static int compare_at(const kat_k3_cell *cell, const infr_kernel_desc *ref, cons
         {
             /* Every quantised entry point takes the resolved parameters; the rest take NULL. */
             const infr_quant *qp = (cell->call == KAT_K3_CALL_DOT_Q || cell->call == KAT_K3_CALL_QUANTIZE ||
-                                    cell->call == KAT_K3_CALL_DEQUANTIZE)
+                                    cell->call == KAT_K3_CALL_DEQUANTIZE || cell->call == KAT_K3_CALL_REQUANT)
                                        ? &q
                                        : 0;
             sa = ref->fn(in_ref, out_ref, n, qp);

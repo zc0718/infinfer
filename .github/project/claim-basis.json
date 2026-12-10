@@ -82,10 +82,10 @@
       "why_it_was_missing": "the tier parity tests under test_package/test/unit are compiled for the target but only run on the host, and the only cross-run path (this KAT) used to compile the scalar sources alone -- so on a target the claim rested on a probe run by hand (gaps G-73)",
       "how": "the k3_tier_parity chain compares the scalar row and the tier row in one process; the cell list is generated from src/kernel/matrix.yml for the tier being built, so the chain cannot claim a cell the matrix does not or skip one it does; a cell the matrix calls done that the tier did not register is a failure (exit 12), and so is a run that compared zero elements",
       "cells": {
-        "arm_neon": 14,
+        "arm_neon": 15,
         "arm_m": 4,
         "rvv": 13,
-        "_cell_comparisons": 77
+        "_cell_comparisons": 81
       },
       "targets": [
         "aarch64-linux:base",

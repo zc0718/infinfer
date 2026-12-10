@@ -5,6 +5,36 @@
 #include "arm_neon_internal.h"
 // Conan::ImportEnd
 
+/* Outside the generated block on purpose: the requantisation body below is the first thing in this
+ * file that names a vector type directly, so the header has to be included here rather than
+ * inherited from a sibling.
+ *
+ * 有意放在生成块之外：本文件里第一个直接写出向量类型的体就是下面的再量化，所以这个头要在这里
+ * 包含，而不是靠兄弟文件带进来。 */
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+
+/* The four primitives of the reference rounding, one lane-parallel statement each. `shift > 0`
+ * multiplies **before** the high multiply (the reference keeps the precision of a ratio above one
+ * that way), so the left shift is saturating and the high multiply follows; every other shift
+ * multiplies first and then rounds a right shift half away from zero, which is what `vrshlq_s32`
+ * does when handed a negative count. Both branches are computed and selected so a per-channel
+ * record with mixed shifts needs no per-lane branching.
+ *
+ * 参考舍入的四个原语，每个一条车道并行语句。`shift > 0` 时“先乘后取高位”（参考实现用这种方式保住
+ * 大于 1 的比率的精度），所以左移是饱和的、高位乘在后；其余移位先乘、再把右移按“半远离零”舍入，
+ * 那正是 `vrshlq_s32` 收到负数时做的事。两条分支都算出来再选，于是混合移位的逐通道记录不需要按
+ * 车道分支。 */
+static int32x4_t infr_arm_neon_requant_lanes(int32x4_t x, int32x4_t mult, int32x4_t shift) {
+    const int32x4_t zero = vdupq_n_s32(0);
+    const int32x4_t pre = vqshlq_s32(x, shift);
+    const int32x4_t hi_pre = vqrdmulhq_s32(pre, mult);
+    const int32x4_t hi_raw = vqrdmulhq_s32(x, mult);
+    const int32x4_t right = vrshlq_s32(hi_raw, vminq_s32(shift, zero));
+    return vbslq_s32(vcgtq_s32(shift, zero), hi_pre, right);
+}
+#endif
+
 /*!
  * @ingroup group_arm_neon
  * @file
@@ -78,6 +108,101 @@ infr_status infr_arm_neon_dequantize_i8(const void *const *inputs, void *const *
         }
         for (; i < element_count; ++i, ++ip, ++op) {
             *op = (float)((int32_t)*ip - zero_point) * scale;
+        }
+    }
+    return INFR_OK;
+}
+
+/**
+ * @brief [en] int8 requantisation: an optional bias, a Q0.31 multiply, a shift, then narrow to int8.
+ * @brief [zh] int8 再量化：可选偏置、一次 Q0.31 乘、一次移位，然后窄化到 int8。
+ * @param inputs [en] `inputs[0]` is the int32 accumulator, `inputs[1]` the optional int32 bias.
+ * @param inputs [zh] `inputs[0]` 是 int32 累加器，`inputs[1]` 是可选的 int32 偏置。
+ * @param outputs [en] `outputs[0]` receives `element_count` int8 values.
+ * @param outputs [zh] `outputs[0]` 接收 `element_count` 个 int8。
+ * @param element_count [en] Element count, one int8 output each.
+ * @param element_count [zh] 元素数，每个元素一个 int8 输出。
+ * @param quant [en] The requantisation record; `requant_pairs` selects per-channel multipliers.
+ * @param quant [zh] 再量化记录；`requant_pairs` 选择逐通道乘子。
+ * @return [en] `INFR_OK`, or `INFR_ERR_INVALID_ARGUMENT` under the same conditions the reference
+ *             rejects.
+ * @return [zh] `INFR_OK`，或在与参考实现相同的条件下返回 `INFR_ERR_INVALID_ARGUMENT`。
+ * @note [en] The per-channel record needs no unpacking: `vld2q_s32` hands back lane j of `val[0]` as
+ *            the multiplier and lane j of `val[1]` as the shift, which is exactly the layout the
+ *            caller wrote.
+ * @note [zh] 逐通道记录不需要解包：`vld2q_s32` 返回的 `val[0]` 第 j 条就是乘子、`val[1]` 第 j 条
+ *            就是移位，正是调用方写下的布局。
+ * @since 0.1.0
+ */
+infr_status infr_arm_neon_requant_i32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                      const infr_quant *quant) {
+    const int32_t *src;
+    const int32_t *bias;
+    int8_t *dst;
+    int32_t mult;
+    int32_t shift;
+    int32x4_t zp;
+    uint32_t i;
+
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (quant == NULL || quant->kind == INFR_QUANT_NONE || !(quant->requant_multiplier > 0.0F)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    src = (const int32_t *)inputs[0];
+    bias = (const int32_t *)inputs[1];
+    dst = (int8_t *)outputs[0];
+    zp = vdupq_n_s32(quant->zero_point);
+
+    if (quant->requant_pairs == NULL) {
+        mult = quant->requant_multiplier_q31;
+        shift = quant->requant_shift;
+        i = 0U;
+        for (; i + 8U <= element_count; i += 8U) {
+            int32x4_t a0 = vld1q_s32(src + i);
+            int32x4_t a1 = vld1q_s32(src + i + 4);
+            if (bias != NULL) {
+                a0 = vaddq_s32(a0, vld1q_s32(bias + i));
+                a1 = vaddq_s32(a1, vld1q_s32(bias + i + 4));
+            }
+            const int32x4_t r0 = infr_arm_neon_requant_lanes(a0, vdupq_n_s32(mult), vdupq_n_s32(shift));
+            const int32x4_t r1 = infr_arm_neon_requant_lanes(a1, vdupq_n_s32(mult), vdupq_n_s32(shift));
+            const int16x8_t s16 = vcombine_s16(vqmovn_s32(vaddq_s32(r0, zp)), vqmovn_s32(vaddq_s32(r1, zp)));
+            vst1_s8(dst + i, vqmovn_s16(s16));
+        }
+        for (; i < element_count; ++i) {
+            const int32_t acc = src[i] + (bias != NULL ? bias[i] : 0);
+            const int32x4_t r = infr_arm_neon_requant_lanes(vdupq_n_s32(acc), vdupq_n_s32(mult), vdupq_n_s32(shift));
+            dst[i] = (int8_t)vgetq_lane_s32(vaddq_s32(r, zp), 0);
+        }
+        return INFR_OK;
+    }
+
+    {
+        const int32_t *pair = quant->requant_pairs;
+        i = 0U;
+        for (; i + 8U <= element_count; i += 8U) {
+            int32x4_t a0 = vld1q_s32(src + i);
+            int32x4_t a1 = vld1q_s32(src + i + 4);
+            if (bias != NULL) {
+                a0 = vaddq_s32(a0, vld1q_s32(bias + i));
+                a1 = vaddq_s32(a1, vld1q_s32(bias + i + 4));
+            }
+            const int32x4x2_t p0 = vld2q_s32(pair);
+            const int32x4x2_t p1 = vld2q_s32(pair + 8);
+            const int32x4_t r0 = infr_arm_neon_requant_lanes(a0, p0.val[0], p0.val[1]);
+            const int32x4_t r1 = infr_arm_neon_requant_lanes(a1, p1.val[0], p1.val[1]);
+            const int16x8_t s16 = vcombine_s16(vqmovn_s32(vaddq_s32(r0, zp)), vqmovn_s32(vaddq_s32(r1, zp)));
+            vst1_s8(dst + i, vqmovn_s16(s16));
+            pair += 16;
+        }
+        for (; i < element_count; ++i) {
+            const int32_t acc = src[i] + (bias != NULL ? bias[i] : 0);
+            const int32x4_t r =
+                infr_arm_neon_requant_lanes(vdupq_n_s32(acc), vdupq_n_s32(pair[0]), vdupq_n_s32(pair[1]));
+            dst[i] = (int8_t)vgetq_lane_s32(vaddq_s32(r, zp), 0);
+            pair += 2;
         }
     }
     return INFR_OK;
