@@ -214,12 +214,243 @@ static void infr_arm_neon_fc_block8(const float *x, const float *w, uint32_t ele
     }
 }
 
+/* One window: `rows` output channels against `rows` contiguous weight rows. The public entry below
+ * decides how many windows a call covers and whether a pair of them can share their weight loads.
+ *
+ * 一个窗口：`rows` 个输出通道对着 `rows` 行连续权重。下面的公开入口决定一次调用覆盖几个窗口，
+ * 以及一对窗口能否共用权重装载。 */
+static void infr_arm_neon_fc_one_window(const float *x, const float *w, uint32_t element_count, uint32_t rows,
+                                        float *out) {
+    uint32_t r;
+
+    for (r = 0U; r + 8U <= rows; r += 8U) {
+        infr_arm_neon_fc_block8(x, w, element_count, out + r);
+        w += 8U * element_count;
+    }
+    for (; r < rows; ++r) {
+        out[r] = infr_arm_neon_dot_f32_row(x, w, element_count);
+        w += element_count;
+    }
+}
+
+/* Two windows, eight output channels, one weight load per vector for both windows.
+ *
+ * The single-window body spends 32 of its 68 instructions per pass on weight loads, and those
+ * weights are the *same* for both windows of a pair -- that is the whole point of asking for two
+ * windows in one call. Ordering is unchanged per accumulator: each of the sixteen accumulators
+ * takes its four products in ascending order inside a pass, exactly as the single-window body does,
+ * so every window's answer is bit-identical to the one it would get on its own.
+ *
+ * Registers: sixteen accumulators, eight window vectors (four per window) and one weight vector in
+ * hand at a time -- 25 of the thirty-two available, which is why the k loop stays four wide here
+ * instead of the eight-wide shape the int8 body uses.
+ *
+ * `element_count` must be a multiple of sixteen and `rows` a multiple of eight: the caller keeps
+ * every other shape on the single-window path, so this body has no remainder and no branch in it.
+ *
+ * 两个窗口、八个输出通道，一条权重向量供两个窗口共用。
+ *
+ * 单窗口体每一轮 68 条指令里有 32 条是权重装载，而一对窗口的权重**完全相同**——这正是“一次调用
+ * 要两个窗口”的全部理由。每个累加器的次序不变：十六个累加器各自在一轮之内按升序吃四个乘积，与
+ * 单窗口体完全一致，所以每个窗口的答案都与它单独算时逐位相同。
+ *
+ * 寄存器：十六个累加器、八个窗口向量（每窗口四个）、手上一条权重向量——三十二个里占二十五个，
+ * 所以这里的 k 循环只展开四宽，而不是 int8 体那种八宽。
+ *
+ * `element_count` 必须是十六的倍数、`rows` 必须是八的倍数：其余形状由调用方留在单窗口路径上，
+ * 于是这个体里既没有余数也没有分支。 */
+static void infr_arm_neon_fc_two_x_block8(const float *xa, const float *xb, const float *w, uint32_t element_count,
+                                          float *oa, float *ob) {
+    float32x4_t a0 = vdupq_n_f32(0.0F), a1 = vdupq_n_f32(0.0F), a2 = vdupq_n_f32(0.0F);
+    float32x4_t a3 = vdupq_n_f32(0.0F), a4 = vdupq_n_f32(0.0F), a5 = vdupq_n_f32(0.0F);
+    float32x4_t a6 = vdupq_n_f32(0.0F), a7 = vdupq_n_f32(0.0F);
+    float32x4_t b0 = vdupq_n_f32(0.0F), b1 = vdupq_n_f32(0.0F), b2 = vdupq_n_f32(0.0F);
+    float32x4_t b3 = vdupq_n_f32(0.0F), b4 = vdupq_n_f32(0.0F), b5 = vdupq_n_f32(0.0F);
+    float32x4_t b6 = vdupq_n_f32(0.0F), b7 = vdupq_n_f32(0.0F);
+    const float *w0 = w;
+    const float *w1 = w0 + element_count;
+    const float *w2 = w1 + element_count;
+    const float *w3 = w2 + element_count;
+    const float *w4 = w3 + element_count;
+    const float *w5 = w4 + element_count;
+    const float *w6 = w5 + element_count;
+    const float *w7 = w6 + element_count;
+    const float *xp = xa;
+    const float *yp = xb;
+    uint32_t i = 0U;
+    float lanes[4];
+    float ta[8];
+    float tb[8];
+
+    for (; i + 16U <= element_count;
+         i += 16U, xp += 16, yp += 16, w0 += 16, w1 += 16, w2 += 16, w3 += 16, w4 += 16, w5 += 16, w6 += 16, w7 += 16) {
+        const float32x4_t x0 = vld1q_f32(xp);
+        const float32x4_t x1 = vld1q_f32(xp + 4);
+        const float32x4_t x2 = vld1q_f32(xp + 8);
+        const float32x4_t x3 = vld1q_f32(xp + 12);
+        const float32x4_t y0 = vld1q_f32(yp);
+        const float32x4_t y1 = vld1q_f32(yp + 4);
+        const float32x4_t y2 = vld1q_f32(yp + 8);
+        const float32x4_t y3 = vld1q_f32(yp + 12);
+        {
+            const float32x4_t c0 = vld1q_f32(w0);
+            const float32x4_t c1 = vld1q_f32(w0 + 4);
+            const float32x4_t c2 = vld1q_f32(w0 + 8);
+            const float32x4_t c3 = vld1q_f32(w0 + 12);
+            a0 = vfmaq_f32(a0, x0, c0);
+            a0 = vfmaq_f32(a0, x1, c1);
+            a0 = vfmaq_f32(a0, x2, c2);
+            a0 = vfmaq_f32(a0, x3, c3);
+            b0 = vfmaq_f32(b0, y0, c0);
+            b0 = vfmaq_f32(b0, y1, c1);
+            b0 = vfmaq_f32(b0, y2, c2);
+            b0 = vfmaq_f32(b0, y3, c3);
+        }
+        {
+            const float32x4_t c0 = vld1q_f32(w1);
+            const float32x4_t c1 = vld1q_f32(w1 + 4);
+            const float32x4_t c2 = vld1q_f32(w1 + 8);
+            const float32x4_t c3 = vld1q_f32(w1 + 12);
+            a1 = vfmaq_f32(a1, x0, c0);
+            a1 = vfmaq_f32(a1, x1, c1);
+            a1 = vfmaq_f32(a1, x2, c2);
+            a1 = vfmaq_f32(a1, x3, c3);
+            b1 = vfmaq_f32(b1, y0, c0);
+            b1 = vfmaq_f32(b1, y1, c1);
+            b1 = vfmaq_f32(b1, y2, c2);
+            b1 = vfmaq_f32(b1, y3, c3);
+        }
+        {
+            const float32x4_t c0 = vld1q_f32(w2);
+            const float32x4_t c1 = vld1q_f32(w2 + 4);
+            const float32x4_t c2 = vld1q_f32(w2 + 8);
+            const float32x4_t c3 = vld1q_f32(w2 + 12);
+            a2 = vfmaq_f32(a2, x0, c0);
+            a2 = vfmaq_f32(a2, x1, c1);
+            a2 = vfmaq_f32(a2, x2, c2);
+            a2 = vfmaq_f32(a2, x3, c3);
+            b2 = vfmaq_f32(b2, y0, c0);
+            b2 = vfmaq_f32(b2, y1, c1);
+            b2 = vfmaq_f32(b2, y2, c2);
+            b2 = vfmaq_f32(b2, y3, c3);
+        }
+        {
+            const float32x4_t c0 = vld1q_f32(w3);
+            const float32x4_t c1 = vld1q_f32(w3 + 4);
+            const float32x4_t c2 = vld1q_f32(w3 + 8);
+            const float32x4_t c3 = vld1q_f32(w3 + 12);
+            a3 = vfmaq_f32(a3, x0, c0);
+            a3 = vfmaq_f32(a3, x1, c1);
+            a3 = vfmaq_f32(a3, x2, c2);
+            a3 = vfmaq_f32(a3, x3, c3);
+            b3 = vfmaq_f32(b3, y0, c0);
+            b3 = vfmaq_f32(b3, y1, c1);
+            b3 = vfmaq_f32(b3, y2, c2);
+            b3 = vfmaq_f32(b3, y3, c3);
+        }
+        {
+            const float32x4_t c0 = vld1q_f32(w4);
+            const float32x4_t c1 = vld1q_f32(w4 + 4);
+            const float32x4_t c2 = vld1q_f32(w4 + 8);
+            const float32x4_t c3 = vld1q_f32(w4 + 12);
+            a4 = vfmaq_f32(a4, x0, c0);
+            a4 = vfmaq_f32(a4, x1, c1);
+            a4 = vfmaq_f32(a4, x2, c2);
+            a4 = vfmaq_f32(a4, x3, c3);
+            b4 = vfmaq_f32(b4, y0, c0);
+            b4 = vfmaq_f32(b4, y1, c1);
+            b4 = vfmaq_f32(b4, y2, c2);
+            b4 = vfmaq_f32(b4, y3, c3);
+        }
+        {
+            const float32x4_t c0 = vld1q_f32(w5);
+            const float32x4_t c1 = vld1q_f32(w5 + 4);
+            const float32x4_t c2 = vld1q_f32(w5 + 8);
+            const float32x4_t c3 = vld1q_f32(w5 + 12);
+            a5 = vfmaq_f32(a5, x0, c0);
+            a5 = vfmaq_f32(a5, x1, c1);
+            a5 = vfmaq_f32(a5, x2, c2);
+            a5 = vfmaq_f32(a5, x3, c3);
+            b5 = vfmaq_f32(b5, y0, c0);
+            b5 = vfmaq_f32(b5, y1, c1);
+            b5 = vfmaq_f32(b5, y2, c2);
+            b5 = vfmaq_f32(b5, y3, c3);
+        }
+        {
+            const float32x4_t c0 = vld1q_f32(w6);
+            const float32x4_t c1 = vld1q_f32(w6 + 4);
+            const float32x4_t c2 = vld1q_f32(w6 + 8);
+            const float32x4_t c3 = vld1q_f32(w6 + 12);
+            a6 = vfmaq_f32(a6, x0, c0);
+            a6 = vfmaq_f32(a6, x1, c1);
+            a6 = vfmaq_f32(a6, x2, c2);
+            a6 = vfmaq_f32(a6, x3, c3);
+            b6 = vfmaq_f32(b6, y0, c0);
+            b6 = vfmaq_f32(b6, y1, c1);
+            b6 = vfmaq_f32(b6, y2, c2);
+            b6 = vfmaq_f32(b6, y3, c3);
+        }
+        {
+            const float32x4_t c0 = vld1q_f32(w7);
+            const float32x4_t c1 = vld1q_f32(w7 + 4);
+            const float32x4_t c2 = vld1q_f32(w7 + 8);
+            const float32x4_t c3 = vld1q_f32(w7 + 12);
+            a7 = vfmaq_f32(a7, x0, c0);
+            a7 = vfmaq_f32(a7, x1, c1);
+            a7 = vfmaq_f32(a7, x2, c2);
+            a7 = vfmaq_f32(a7, x3, c3);
+            b7 = vfmaq_f32(b7, y0, c0);
+            b7 = vfmaq_f32(b7, y1, c1);
+            b7 = vfmaq_f32(b7, y2, c2);
+            b7 = vfmaq_f32(b7, y3, c3);
+        }
+    }
+    vst1q_f32(lanes, a0);
+    ta[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a1);
+    ta[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a2);
+    ta[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a3);
+    ta[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a4);
+    ta[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a5);
+    ta[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a6);
+    ta[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a7);
+    ta[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b0);
+    tb[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b1);
+    tb[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b2);
+    tb[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b3);
+    tb[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b4);
+    tb[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b5);
+    tb[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b6);
+    tb[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, b7);
+    tb[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    for (i = 0U; i < 8U; ++i) {
+        oa[i] = ta[i];
+        ob[i] = tb[i];
+    }
+}
+
 infr_status infr_arm_neon_fc_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                  const infr_quant *quant) {
     const float *x;
     const float *w;
     float *out;
     uint32_t rows;
+    uint32_t pixels;
+    uint32_t p;
     uint32_t r;
 
     if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
@@ -231,24 +462,60 @@ infr_status infr_arm_neon_fc_f32(const void *const *inputs, void *const *outputs
      * 行数走 `channel_count`，与 int8 体的读法相同：一次调用答多少输出通道由调用者指定，权重是
      * 同样多的连续行。`0` 与 `1` 都是一行，所以现存调用者的行为不变。 */
     rows = (quant != NULL && quant->channel_count > 1U) ? quant->channel_count : 1U;
+    /* `pixel_count` windows in one call, window-major on the output side; one window is the
+     * historical reading. A pair goes through the body that loads each weight vector once for both
+     * windows, everything else through the one-window path unchanged.
+     *
+     * 一次调用 `pixel_count` 个窗口，输出按窗口优先；一个窗口就是历史读法。成对时走“一条权重向量
+     * 供两个窗口共用”的体，其余情况原样走单窗口路径。 */
+    pixels = (quant != NULL && quant->pixel_count > 1U) ? quant->pixel_count : 1U;
     out = (float *)outputs[0];
     x = (const float *)inputs[0];
     w = (const float *)inputs[1];
 
     if (element_count == 0U) {
         /* Same zero-length reduction as the reference: every requested output is 0. */
-        for (r = 0U; r < rows; ++r) {
+        for (r = 0U; r < rows * pixels; ++r) {
             out[r] = 0.0F;
         }
         return INFR_OK;
     }
-    for (r = 0U; r + 8U <= rows; r += 8U) {
-        infr_arm_neon_fc_block8(x, w, element_count, out + r);
-        w += 8U * element_count;
+#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+    /* The paired body has no remainder: it needs a whole number of sixteen-element passes and of
+     * eight-row blocks. Every other caller keeps the single-window path, which is the same body it
+     * would have reached before this existed.
+     *
+     * 成对体没有余数处理：它要整数个十六元素的步长、整数个八行的块。其余调用情形留在单窗口路径上，
+     * 也就是这个改动之前它本来就会走到的那个体。 */
+    if (pixels >= 2U && rows >= 8U && (element_count % 16U) == 0U) {
+        for (p = 0U; p + 2U <= pixels; p += 2U) {
+            const float *const xb = x + element_count;
+            const float *wp = w;
+            float *const ob = out + rows;
+            r = 0U;
+            for (; r + 8U <= rows; r += 8U) {
+                infr_arm_neon_fc_two_x_block8(x, xb, wp, element_count, out + r, ob + r);
+                wp += 8U * element_count;
+            }
+            if (r < rows) {
+                infr_arm_neon_fc_one_window(x, wp, element_count, rows - r, out + r);
+                infr_arm_neon_fc_one_window(xb, wp, element_count, rows - r, ob + r);
+            }
+            x = xb + element_count;
+            out = ob + rows;
+        }
+        for (; p < pixels; ++p) {
+            infr_arm_neon_fc_one_window(x, w, element_count, rows, out);
+            x += element_count;
+            out += rows;
+        }
+        return INFR_OK;
     }
-    for (; r < rows; ++r) {
-        out[r] = infr_arm_neon_dot_f32_row(x, w, element_count);
-        w += element_count;
+#endif
+    for (p = 0U; p < pixels; ++p) {
+        infr_arm_neon_fc_one_window(x, w, element_count, rows, out);
+        x += element_count;
+        out += rows;
     }
     return INFR_OK;
 }

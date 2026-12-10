@@ -335,11 +335,35 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
    * 融合路径要 gather 每个输出通道一个窗口，所以需要 `out_channels * 9` 个
    * float， 而逐通道路径只要一个窗口。 */
     const bool fused3x3 = (plan.kh == 3U) && (plan.kw == 3U) && (plan.in_per_group == 1U) && (dwconv != nullptr);
-    const size_t window_floats = fused3x3 ? (static_cast<size_t>(plan.out_c) * 9U) : plan.window_len;
+    /* A pair of pixels along x is answered by ONE `fc` call when the whole channel set is one group
+     * and the shape fits the paired body: `window_len` a whole number of sixteen-element passes and
+     * at least eight rows. The two windows then sit next to each other in the buffer, the
+     * accumulators are window-major, and each weight vector is loaded once for both -- which is the
+     * whole point, since the single-window body spends 47% of a pass on weight loads.
+     *
+     * 当整组通道就是全部输出通道、且形状合得上成对体时，沿 x 相邻的两个像素由**一次** `fc` 调用答完：
+     * `window_len` 得是十六的整数倍、行数至少八。此时两个窗口在缓冲里相邻、累加器按窗口优先，
+     * 一条权重向量只装载一次供两者共用——这就是全部目的（单窗口体每一轮有 47% 是权重装载）。 */
+#if defined(__aarch64__)
+    const uint32_t pair_slots = (!fused3x3 && plan.groups == 1U && plan.out_w >= 2U && (plan.window_len % 16U) == 0U &&
+                                 plan.out_per_group >= 8U)
+                                    ? 2U
+                                    : 1U;
+#else
+    /* The pair is an AArch64-only implementation, so the 32-bit build must not ask for it: the body
+     * is compiled out there and asking anyway would leave the second window uncomputed -- the
+     * defect G-609 found in the int8 path's stale object. This is a build fact, not a second rule.
+     *
+     * 成对是 **AArch64 专属**实现，32 位构建不能请求它：那里的体被编译掉了，请求它就会让第二个
+     * 窗口没人算——正是 G-609 在 int8 路径旧对象上发现的缺陷。这是构建事实，不是第二条规则。 */
+    const uint32_t pair_slots = 1U;
+#endif
+    const size_t window_floats =
+        fused3x3 ? (static_cast<size_t>(plan.out_c) * 9U) : plan.window_len * static_cast<size_t>(pair_slots);
     status = infr_workspace_alloc(workspace, window_floats * sizeof(float), alignof(float), &window_raw);
     if (status == INFR_OK) {
-        status =
-            infr_workspace_alloc(workspace, static_cast<size_t>(plan.out_c) * sizeof(float), alignof(float), &acc_raw);
+        status = infr_workspace_alloc(workspace, static_cast<size_t>(pair_slots) * plan.out_c * sizeof(float),
+                                      alignof(float), &acc_raw);
     }
     if (status != INFR_OK) {
         (void)infr_workspace_release(workspace, mark);
@@ -354,7 +378,8 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
 
     for (uint32_t oy = 0U; oy < plan.out_h; ++oy) {
         const int32_t base_y = static_cast<int32_t>(oy * plan.stride_h) - static_cast<int32_t>(plan.pad_h);
-        for (uint32_t ox = 0U; ox < plan.out_w; ++ox) {
+        uint32_t pw = 1U;
+        for (uint32_t ox = 0U; ox < plan.out_w; ox += pw) {
             const int32_t base_x = static_cast<int32_t>(ox * plan.stride_w) - static_cast<int32_t>(plan.pad_w);
 
             /* Whether this whole window lies inside the input. Computed once per pixel and
@@ -371,6 +396,17 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
             const bool interior = (base_y >= 0) && (base_x >= 0) &&
                                   (base_y + static_cast<int32_t>(plan.kh) <= static_cast<int32_t>(plan.in_h)) &&
                                   (base_x + static_cast<int32_t>(plan.kw) <= static_cast<int32_t>(plan.in_w));
+            /* The second window of a pair has its own bounds answer: pairing is only used when both
+             * are interior, so the bulk-move gather applies to each of them unchanged.
+             *
+             * 一对里的第二个窗口有自己的越界答案：只有两个都在内部时才成对，于是批量移动的 gather
+             * 对两者都原样成立。 */
+            const int32_t base_x2 = base_x + static_cast<int32_t>(plan.stride_w);
+            const bool interior2 = (base_y >= 0) && (base_x2 >= 0) &&
+                                   (base_y + static_cast<int32_t>(plan.kh) <= static_cast<int32_t>(plan.in_h)) &&
+                                   (base_x2 + static_cast<int32_t>(plan.kw) <= static_cast<int32_t>(plan.in_w));
+            const bool paired = (pair_slots == 2U) && (ox + 1U < plan.out_w) && interior && interior2;
+            pw = paired ? 2U : 1U;
 
             if (fused3x3) {
                 /* Depthwise: every channel owns its own window, so gather them all and
@@ -438,7 +474,24 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
                 /* Gather this group's window once, then feed every output channel of
          * the group from it: the gather is the only shape-dependent work. */
                 const uint32_t channel_base = group * plan.in_per_group;
-                if (interior) {
+                if (paired) {
+                    /* One group, both windows interior: a whole window row is one contiguous run in
+                     * the input, so each window is three bulk moves -- the same ones the
+                     * single-window path makes, done twice.
+                     *
+                     * 只有一组、两个窗口都在内部：一整行窗口在输入里是连续的一段，所以每个窗口就是三次
+                     * 批量移动——与单窗口路径相同的那三次，做两遍。 */
+                    const size_t row_elems = static_cast<size_t>(plan.kw) * plan.in_c;
+                    for (uint32_t which = 0U; which < 2U; ++which) {
+                        float* dst = window + (static_cast<size_t>(which) * plan.window_len);
+                        const int32_t bx = base_x + (static_cast<int32_t>(which) * static_cast<int32_t>(plan.stride_w));
+                        for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
+                            const float* row = in + (((static_cast<size_t>(base_y) + ky) * plan.in_w + bx) * plan.in_c);
+                            std::memcpy(dst + (static_cast<size_t>(ky) * row_elems), row,
+                                        row_elems * sizeof(float)); /* DevSkim: ignore DS121708 */
+                        }
+                    }
+                } else if (interior) {
                     /* The bounds test costs four compares per tap, and it does not depend on the
            * channel, so the compiler hoists it out of the channel loop -- but it is still
            * `kh * kw` tests per output element, which on a C=4 layer is comparable to the work
@@ -511,6 +564,12 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
                     infr_quant dot_quant{};
                     dot_quant.kind = INFR_QUANT_NONE;
                     dot_quant.channel_count = plan.out_per_group;
+                    /* `pixel_count` is what makes the pair one call: window-major outputs, so the two
+                     * pixels' channel blocks land next to each other in `accum`.
+                     *
+                     * `pixel_count` 正是“一对像素一次调用”的开关：输出按窗口优先，所以两个像素的通道块
+                     * 在 `accum` 里紧挨着。 */
+                    dot_quant.pixel_count = pw;
                     const void* dot_inputs[2] = {window, group_weights};
                     void* dot_output[1] = {accum + first};
                     status = dot->fn(dot_inputs, dot_output, plan.window_len, &dot_quant);
@@ -521,18 +580,22 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
                 }
             }
 
-            float* pixel = out + ((static_cast<size_t>(oy) * plan.out_w) + ox) * plan.out_c;
-            if (bias != nullptr) {
-                const void* add_inputs[2] = {accum, bias};
-                void* add_output[1] = {pixel};
-                status = sum_vec->fn(add_inputs, add_output, plan.out_c, nullptr);
-                if (status != INFR_OK) {
-                    (void)infr_workspace_release(workspace, mark);
-                    return status;
-                }
-            } else {
-                for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
-                    pixel[oc] = accum[oc];
+            /* The epilogue runs once per window: the pair shares its `fc` call, not its output. */
+            for (uint32_t pp = 0U; pp < pw; ++pp) {
+                float* pixel = out + ((static_cast<size_t>(oy) * plan.out_w) + ox + pp) * plan.out_c;
+                const float* accum_pp = accum + (static_cast<size_t>(pp) * plan.out_c);
+                if (bias != nullptr) {
+                    const void* add_inputs[2] = {accum_pp, bias};
+                    void* add_output[1] = {pixel};
+                    status = sum_vec->fn(add_inputs, add_output, plan.out_c, nullptr);
+                    if (status != INFR_OK) {
+                        (void)infr_workspace_release(workspace, mark);
+                        return status;
+                    }
+                } else {
+                    for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
+                        pixel[oc] = accum_pp[oc];
+                    }
                 }
             }
         }
