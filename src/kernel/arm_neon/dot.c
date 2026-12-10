@@ -215,6 +215,91 @@ static void infr_arm_neon_dot_four(const int8_t *x, const int8_t *w, uint32_t el
     out[3] = t3;
 }
 
+#if !defined(__aarch64__)
+/* Eight rows per pass on a 32-bit build, each weight vector consumed as soon as
+ * it arrives.
+ *
+ * The four-row body answers 64 MACs per pass with five loads; eight rows answer
+ * 128 with nine, so the activation load and the pass's own bookkeeping are paid
+ * once instead of twice. The first attempt at this (`measure_a7_dot_i8_shape.c`,
+ * body D1) brought all eight weight vectors in first and measured 0.4996 -- the
+ * eight live loads push the accumulators out of the register bank, the same
+ * failure G-594 recorded for the fp32 block. Loading each vector where it is
+ * used measures 0.4215 against the four-row body's 0.4470 (gaps G-644), so this
+ * body is the second shape, not the first.
+ *
+ * Every accumulator still folds the same int16 products in the same sequence, so
+ * the sums are bit-identical to eight four-row passes.
+ *
+ * 32 位构建上八行一轮，每条权重向量取来即用。
+ *
+ * 四行体一轮五条装载答 64 次乘加；八行是九条答 128 次，于是激活装载与这一轮自
+ * 己的簿记从付两次变成付一次。第一版（原型里的 D1）先把八条权重全取进来，实测
+ * 0.4996——八条同时活着会把累加器挤出寄存器堆，正是 G-594 在 fp32 块上记过一次
+ * 的失败。改为"取来即用"后实测 0.4215，四行体是 0.4470（gaps G-644），所以这里
+ * 写的是第二种形状，不是第一种。
+ *
+ * 每个累加器仍按同样次序吃同样的 int16 乘积，所以和与"八次四行"逐位相同。 */
+static void infr_arm_neon_dot_eight32(const int8_t *x, const int8_t *w, uint32_t element_count, int32_t *out) {
+    int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0);
+    int32x4_t a3 = vdupq_n_s32(0), a4 = vdupq_n_s32(0), a5 = vdupq_n_s32(0);
+    int32x4_t a6 = vdupq_n_s32(0), a7 = vdupq_n_s32(0);
+    const int8_t *w1 = w + element_count;
+    const int8_t *w2 = w1 + element_count;
+    const int8_t *w3 = w2 + element_count;
+    const int8_t *w4 = w3 + element_count;
+    const int8_t *w5 = w4 + element_count;
+    const int8_t *w6 = w5 + element_count;
+    const int8_t *w7 = w6 + element_count;
+    uint32_t i;
+    int32_t lanes[4];
+    int32_t t[8];
+
+    for (i = 0U; i + 16U <= element_count; i += 16U) {
+        const int8x16_t vx = vld1q_s8(x + i);
+        const int8x8_t lo = vget_low_s8(vx);
+        const int8x8_t hi = vget_high_s8(vx);
+#define INFR_ROW8(ACC, WP)                                                                                             \
+    do {                                                                                                               \
+        const int8x16_t b = vld1q_s8((WP) + i);                                                                        \
+        ACC = vpadalq_s16(ACC, vmull_s8(lo, vget_low_s8(b)));                                                          \
+        ACC = vpadalq_s16(ACC, vmull_s8(hi, vget_high_s8(b)));                                                         \
+    } while (0)
+        INFR_ROW8(a0, w);
+        INFR_ROW8(a1, w1);
+        INFR_ROW8(a2, w2);
+        INFR_ROW8(a3, w3);
+        INFR_ROW8(a4, w4);
+        INFR_ROW8(a5, w5);
+        INFR_ROW8(a6, w6);
+        INFR_ROW8(a7, w7);
+#undef INFR_ROW8
+    }
+    /* The same portable reduction `infr_arm_neon_dot_four` uses: ARMv7 NEON has
+     * no horizontal add, so the lanes land in memory and are folded pairwise.
+     * 与 `_four` 同一条可移植归约。 */
+    vst1q_s32(lanes, a0);
+    t[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, a1);
+    t[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, a2);
+    t[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, a3);
+    t[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, a4);
+    t[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, a5);
+    t[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, a6);
+    t[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_s32(lanes, a7);
+    t[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    for (i = 0U; i < 8U; ++i) {
+        out[i] = t[i];
+    }
+}
+#endif /* !__aarch64__ */
+
 #if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
 /* The dot-product extension does sixteen multiply-accumulates in ONE instruction (`sdot`), where
  * the body above needs two (`vmull_s8` + `vpadalq_s16`) per sixteen. Four blocked rows therefore
@@ -591,6 +676,21 @@ static void infr_arm_neon_dot_one_window(const int8_t *x, const int8_t *w, uint3
         for (r = 0U; r + 8U <= rows; r += 8U) {
             infr_arm_neon_dot_eight_block(x, w, element_count, out + r);
             w += 8U * element_count;
+        }
+#else
+        /* The 32-bit eight-row body has no scalar tail, so it is used only when
+         * the element count is a whole number of sixteen-element passes; every
+         * other shape keeps the four-row path unchanged.
+         * 32 位的八行体没有标量尾巴，所以只在元素数是十六的整数倍时用它；其它
+         * 形状原样走四行路径。`r` 必须在 `if` **之前**归零：条件不成立时那一行
+         * `for (r = 0U; ...)` 根本不执行，后面的四行循环就会从一个未初始化的行
+         * 号开始（k3 链当场在 `dot/int8` 长度 1 上抓到，G-644）。 */
+        r = 0U;
+        if ((element_count % 16U) == 0U) {
+            for (r = 0U; r + 8U <= rows; r += 8U) {
+                infr_arm_neon_dot_eight32(x, w, element_count, out + r);
+                w += 8U * element_count;
+            }
         }
 #endif
         for (; r + 4U <= rows; r += 4U) {
