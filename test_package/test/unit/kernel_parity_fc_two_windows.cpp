@@ -162,13 +162,34 @@ TEST(KernelParityFcTwoWindows, PackedLayoutMatchesRowMajorBitwise) {
         ASSERT_TRUE(same_bits(plain[i], tiled[i])) << "element " << i << " differs";
     }
 
-    /* A packed call whose shape the body cannot answer exactly is refused rather than guessed at. */
+    /* A packed call whose shape the body cannot answer exactly is refused rather than guessed at.
+     *
+     * Which shapes those are is a **property of the build**: the AArch64 body is the two-window
+     * one and has no single-window packed pass, while the 32-bit body is a single-window one --
+     * there the pair cannot be expressed, so `pixel_count` 1 is exactly what it answers (gaps
+     * G-643). Asserting one architecture's refusal on the other would be a test that lies about
+     * the contract. */
     infr_quant odd = two_packed;
     odd.pixel_count = 1U;
     std::vector<float> small(rows, 0.0F);
     const void* small_inputs[2] = {windows.data(), packed.data()};
     void* small_out[1] = {small.data()};
+#if defined(__aarch64__)
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, row->fn(small_inputs, small_out, n, &odd));
+#else
+    /* Single window against packed rows: the same answers as the row-major call, bit for bit. */
+    ASSERT_EQ(INFR_OK, row->fn(small_inputs, small_out, n, &odd));
+    infr_quant one{};
+    one.kind = INFR_QUANT_NONE;
+    one.channel_count = rows;
+    std::vector<float> plain_one(rows, 0.0F);
+    const void* one_inputs[2] = {windows.data(), w.data()};
+    void* one_out[1] = {plain_one.data()};
+    ASSERT_EQ(INFR_OK, row->fn(one_inputs, one_out, n, &one));
+    for (std::size_t i = 0U; i < plain_one.size(); ++i) {
+        ASSERT_TRUE(same_bits(plain_one[i], small[i])) << "element " << i << " differs";
+    }
+#endif
 }
 
 } // namespace

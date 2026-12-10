@@ -219,6 +219,84 @@ static void infr_arm_neon_fc_block8(const float *x, const float *w, uint32_t ele
  *
  * 一个窗口：`rows` 个输出通道对着 `rows` 行连续权重。下面的公开入口决定一次调用覆盖几个窗口，
  * 以及一对窗口能否共用权重装载。 */
+#if !defined(__aarch64__)
+/* One window against eight rows of **packed** weights.
+ *
+ * Same arithmetic as `infr_arm_neon_fc_block8`, different address work. The
+ * row-major body spends 32 `vld1` per pass on weights because each row sits
+ * `element_count` away from the next; on AArch64 that is answered by pairing
+ * two windows, but a 32-bit build has sixteen vector registers and no room for
+ * sixteen accumulators, so the pair was measured to lose there (G-638). What is
+ * left is the load count itself: packed as 4-row x 4-element tiles, one
+ * `vld4q_f32` de-interleaves four rows, so the same 32 vectors cost eight loads
+ * (sixteen instructions on AArch32, where a 128-bit VLD4 is two).
+ *
+ * Measured in `qa/measure/measure_a7_fc_shape.c` before it was written here:
+ * 0.871 -> 0.583 instructions per MAC for the block (gaps G-643). The products
+ * and their order are untouched -- every accumulator still takes the same tile
+ * in ascending k -- so the answer is bit-identical to the row-major body, which
+ * is what the parity case pins.
+ *
+ * 一个窗口对八行**打包**权重。
+ *
+ * 与 `infr_arm_neon_fc_block8` 同一份算术，不同的地址工作。行主序体每一轮要为
+ * 权重花 32 条 `vld1`，因为相邻两行相差 `element_count`；AArch64 上用「成对」
+ * 解决，而 32 位构建只有十六个向量寄存器、放不下十六个累加器，成对在那里实测
+ * 是亏的（G-638）。剩下的是装载次数本身：按 4 行 x 4 元素打成小块后，一条
+ * `vld4q_f32` 反交错出四行，同样的 32 个向量只要 8 条装载（AArch32 上 128 位
+ * VLD4 是两条指令，所以十六条）。
+ *
+ * 写进这里之前在 `qa/measure/measure_a7_fc_shape.c` 里量过：块级 0.871 ->
+ * 0.583 条/MAC（gaps G-643）。乘积与次序不变——每个累加器仍按 k 升序吃同样的
+ * 小块——所以答案与行主序体逐位相同，这正是 parity 用例钉住的那一条。 */
+static void infr_arm_neon_fc_block8_packed(const float *x, const float *wp, uint32_t k_tiles, float *out) {
+    float32x4_t a0 = vdupq_n_f32(0.0F), a1 = vdupq_n_f32(0.0F), a2 = vdupq_n_f32(0.0F);
+    float32x4_t a3 = vdupq_n_f32(0.0F), a4 = vdupq_n_f32(0.0F), a5 = vdupq_n_f32(0.0F);
+    float32x4_t a6 = vdupq_n_f32(0.0F), a7 = vdupq_n_f32(0.0F);
+    const float *lo = wp;
+    const float *hi = wp + ((size_t)k_tiles * 16U);
+    uint32_t tile;
+    float lanes[4];
+    float t[8];
+
+    for (tile = 0U; tile < k_tiles; ++tile, x += 4, lo += 16, hi += 16) {
+        const float32x4_t vx = vld1q_f32(x);
+        const float32x4x4_t lv = vld4q_f32(lo);
+        const float32x4x4_t hv = vld4q_f32(hi);
+        a0 = vfmaq_f32(a0, vx, lv.val[0]);
+        a1 = vfmaq_f32(a1, vx, lv.val[1]);
+        a2 = vfmaq_f32(a2, vx, lv.val[2]);
+        a3 = vfmaq_f32(a3, vx, lv.val[3]);
+        a4 = vfmaq_f32(a4, vx, hv.val[0]);
+        a5 = vfmaq_f32(a5, vx, hv.val[1]);
+        a6 = vfmaq_f32(a6, vx, hv.val[2]);
+        a7 = vfmaq_f32(a7, vx, hv.val[3]);
+    }
+    /* Same reduction, lane for lane, as the row-major body: `(0+1)+(2+3)` per
+     * accumulator, so a pair of "the same number added differently" cannot
+     * creep in. 与行主序体逐车道相同的归约。 */
+    vst1q_f32(lanes, a0);
+    t[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a1);
+    t[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a2);
+    t[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a3);
+    t[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a4);
+    t[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a5);
+    t[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a6);
+    t[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, a7);
+    t[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    for (tile = 0U; tile < 8U; ++tile) {
+        out[tile] = t[tile];
+    }
+}
+#endif /* !__aarch64__ */
+
 static void infr_arm_neon_fc_one_window(const float *x, const float *w, uint32_t element_count, uint32_t rows,
                                         float *out) {
     uint32_t r;
@@ -596,6 +674,33 @@ infr_status infr_arm_neon_fc_f32(const void *const *inputs, void *const *outputs
         }
         return INFR_OK;
     }
+#if !defined(__aarch64__)
+    /* Packed weights on a 32-bit build: one window at a time, eight rows per
+     * pass. `rows` and `element_count` have to fit exactly or the call is
+     * refused -- reading a tiled buffer as rows would produce numbers, and
+     * wrong numbers are worse than a refusal (the same rule the AArch64 branch
+     * below states).
+     *
+     * 32 位构建上的打包权重：一次一个窗口，每轮八行。行数与元素数必须正好合得
+     * 上，否则拒答——把分块缓冲当作行来读会算出数字，而错的数字比拒绝更糟
+     * （与下面 AArch64 分支同一条规则）。 */
+    if (quant != NULL && quant->weight_layout == (uint32_t)INFR_WEIGHT_K_MAJOR_TILE4) {
+        if ((rows % 8U) != 0U || (element_count % 4U) != 0U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const uint32_t k_tiles = element_count / 4U;
+        for (p = 0U; p < pixels; ++p) {
+            const float *wlo = w;
+            for (r = 0U; r < rows; r += 8U) {
+                infr_arm_neon_fc_block8_packed(x, wlo, k_tiles, out + r);
+                wlo += (size_t)2U * k_tiles * 16U;
+            }
+            x += element_count;
+            out += rows;
+        }
+        return INFR_OK;
+    }
+#endif
 #if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
     /* The paired body has no remainder: it needs a whole number of sixteen-element passes and of
      * eight-row blocks. Every other caller keeps the single-window path, which is the same body it

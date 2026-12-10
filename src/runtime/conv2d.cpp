@@ -447,6 +447,60 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
         }
     }
 #endif
+#if defined(__ARM_NEON) && !defined(__aarch64__)
+    /* The 32-bit NEON tier reads the same tiles, one window per call (there is
+     * no pair there: sixteen vector registers cannot hold sixteen
+     * accumulators, measured G-638). The tier check matters: a caller that
+     * forced the scalar row must not be handed a tiled buffer, because reading
+     * it as rows would answer wrong numbers rather than fail.
+     *
+     * 32 位 NEON 档读同一套小块，一次一个窗口（那里没有成对：十六个向量寄存器
+     * 放不下十六个累加器，实测 G-638）。这里的档位判断是关键：强制选了标量行的
+     * 调用者绝不能拿到分块缓冲——把它当行读会算出错的数字，而不是失败。 */
+    if ((!fused3x3) && (plan.groups == 1U) && ((plan.out_c % 8U) == 0U) && ((plan.window_len % 4U) == 0U) &&
+        (dot->tier == INFR_TIER_ARM_NEON)) {
+        const size_t packed_floats = static_cast<size_t>(plan.out_c) * plan.window_len;
+        void* packed_raw = nullptr;
+        if (infr_workspace_alloc(workspace, packed_floats * sizeof(float), alignof(float), &packed_raw) == INFR_OK) {
+            auto* packed = static_cast<float*>(packed_raw);
+            const uint32_t k_tiles = plan.window_len / 4U;
+            /* Row pointers hoisted out of the tile loop and the sixteen-element tile written as a
+             * flat 4x4: the index expression form costs **twelve** instructions per float on this
+             * target (measured 0.036 instructions per MAC for the pack, G-643), which is a tenth of
+             * what the packed body saves. Same permutation, three instructions per float.
+             *
+             * 行指针提到小块循环之外、十六个元素的块写成平铺的 4x4：下标表达式那种写法在这个
+             * 目标上每个 float 要**十二条**指令（实测打包占 0.036 条/MAC，G-643），是打包体省下
+             * 的十分之一。同一个置换，每个 float 三条。 */
+            for (uint32_t rb = 0U; rb < plan.out_c / 4U; ++rb) {
+                const float* r0 = weights + (static_cast<size_t>(rb) * 4U) * plan.window_len;
+                const float* r1 = r0 + plan.window_len;
+                const float* r2 = r1 + plan.window_len;
+                const float* r3 = r2 + plan.window_len;
+                float* tile = packed + (static_cast<size_t>(rb) * k_tiles * 16U);
+                for (uint32_t kb = 0U; kb < k_tiles; ++kb, r0 += 4U, r1 += 4U, r2 += 4U, r3 += 4U, tile += 16U) {
+                    tile[0] = r0[0];
+                    tile[1] = r1[0];
+                    tile[2] = r2[0];
+                    tile[3] = r3[0];
+                    tile[4] = r0[1];
+                    tile[5] = r1[1];
+                    tile[6] = r2[1];
+                    tile[7] = r3[1];
+                    tile[8] = r0[2];
+                    tile[9] = r1[2];
+                    tile[10] = r2[2];
+                    tile[11] = r3[2];
+                    tile[12] = r0[3];
+                    tile[13] = r1[3];
+                    tile[14] = r2[3];
+                    tile[15] = r3[3];
+                }
+            }
+            packed_weights = packed;
+        }
+    }
+#endif
 
     for (uint32_t oy = 0U; oy < plan.out_h; ++oy) {
         const int32_t base_y = static_cast<int32_t>(oy * plan.stride_h) - static_cast<int32_t>(plan.pad_h);
@@ -640,7 +694,13 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
                      * output is answered on its own, and it reads the original rows.
                      *
                      * 打包权重只对“一对”成立：输出宽度为奇数时最后一列单独作答，它读原始的行。 */
+#if defined(__aarch64__)
                     const bool use_packed = (packed_weights != nullptr) && (pw == 2U);
+#else
+                    /* One window per call there, so the pair condition does not
+                     * apply -- the buffer's presence is the whole condition. */
+                    const bool use_packed = (packed_weights != nullptr);
+#endif
                     dot_quant.weight_layout = use_packed ? 1U : 0U;
                     /* `pixel_count` is what makes the pair one call: window-major outputs, so the two
                      * pixels' channel blocks land next to each other in `accum`.
