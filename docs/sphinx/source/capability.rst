@@ -97,9 +97,9 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - —
    * - …
-   * - …
+   * - ✅
    * - —
-   * - …
+   * - ✅
    * - —
    * - DIV
    * - Div
@@ -133,9 +133,9 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - —
    * - —
+   * - ✅
    * - —
-   * - —
-   * - —
+   * - ✅
    * - —
    * - —
    * - —
@@ -193,12 +193,24 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - —
    * - …
-   * - …
+   * - ✅
    * - —
-   * - …
+   * - ✅
    * - —
    * - LEAKY_RELU
    * - LeakyRelu
+   * - **no test named yet**
+   * - ``lut``
+   * - int8 / tensor
+   * - ✅
+   * - —
+   * - …
+   * - …
+   * - —
+   * - …
+   * - —
+   * - —
+   * - —
    * - **no test named yet**
    * - ``max``
    * - fp32 / none
@@ -217,9 +229,9 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - —
    * - …
-   * - …
+   * - ✅
    * - —
-   * - …
+   * - ✅
    * - —
    * - REDUCE_MAX
    * - ReduceMax
@@ -229,9 +241,9 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - —
    * - …
-   * - …
+   * - ✅
    * - —
-   * - …
+   * - ✅
    * - —
    * - MAXIMUM
    * - Max
@@ -241,9 +253,9 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - —
    * - …
-   * - …
+   * - ✅
    * - —
-   * - …
+   * - ✅
    * - —
    * - MINIMUM
    * - Min
@@ -337,9 +349,9 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - —
    * - —
+   * - ✅
    * - —
-   * - —
-   * - —
+   * - ✅
    * - —
    * - —
    * - —
@@ -373,9 +385,9 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - —
    * - —
+   * - ✅
    * - —
-   * - —
-   * - —
+   * - ✅
    * - —
    * - —
    * - —
@@ -421,9 +433,9 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - —
    * - …
-   * - …
+   * - ✅
    * - —
-   * - …
+   * - ✅
    * - —
    * - SUB
    * - Sub
@@ -457,9 +469,9 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - ✅
    * - —
    * - —
+   * - ✅
    * - —
-   * - —
-   * - —
+   * - ✅
    * - —
    * - —
    * - —
@@ -526,6 +538,12 @@ Composed operators
    * - —
    * - —
    * - minimind
+   * - ``hard_swish``
+   * - ``shift``, ``relu``, ``minimum``, ``scale``, ``mul``
+   * - fp32/none
+   * - —
+   * - HardSwish
+   * - GraphHardSwish/MatchesTheDefinition
    * - ``layer_norm``
    * - ``copy``, ``sum``, ``shift``, ``mul``, ``rsqrt``, ``scale``, ``add``
    * - fp32/none
@@ -580,6 +598,18 @@ Composed operators
    * - PAD, PADV2
    * - Pad
    * - GraphPad/MatchesAnIndependentReference
+   * - ``relu6``
+   * - ``relu``, ``minimum``
+   * - fp32/none
+   * - —
+   * - Clip
+   * - GraphRelu6/MatchesTheDefinition
+   * - ``reshape``
+   * - —
+   * - fp32/none
+   * - —
+   * - —
+   * - graph_reshape_view
    * - ``resize``
    * - ``copy``
    * - fp32/none, int8/none
@@ -643,8 +673,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 28 · ``todo`` 2 · ``no-grad`` 24
-(30 kernels + 24 composed operators).
+**Now**: ``done`` 28 · ``todo`` 4 · ``no-grad`` 26
+(31 kernels + 27 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -694,6 +724,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - kernel
    * - todo
    * - —
+   * - ``lut``
+   * - kernel
+   * - no-grad
+   * - the table is a step function: its derivative is zero between entries and undefined at them, so there is no body to register and nothing a training step could mo
    * - ``max``
    * - kernel
    * - no-grad
@@ -798,6 +832,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - composed
    * - done
    * - ``ComposedGrad/EmbeddingIsDifferentiableAsAnAccumulatingScatter``
+   * - ``hard_swish``
+   * - composed
+   * - todo
+   * - —
    * - ``layer_norm``
    * - composed
    * - done
@@ -834,6 +872,14 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - composed
    * - done
    * - ``ComposedGrad/PadIsDifferentiableAsACropOfDy``
+   * - ``relu6``
+   * - composed
+   * - todo
+   * - —
+   * - ``reshape``
+   * - composed
+   * - no-grad
+   * - the output is the input's own bytes, so a reverse pass would only have to pass the gradient straight through -- and a GRAD graph is refused by init instead of p
    * - ``resize``
    * - composed
    * - no-grad

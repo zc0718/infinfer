@@ -78,8 +78,8 @@ Do this project's own models fit a graph?
 
 Each row is a blob this repository ships a fixture for, decoded with the writer's own node
 reader -- so the operator set is what the artifact contains, not what a chain is described as
-containing. Of **37** blobs, **29** can be built as a graph at all, and
-**6** can be trained. That is the boundary the table above measures on a corpus of
+containing. Of **38** blobs, **36** can be built as a graph at all, and
+**8** can be trained. That is the boundary the table above measures on a corpus of
 someone else's models, stated on our own.
 
 .. list-table::
@@ -197,10 +197,15 @@ someone else's models, stated on our own.
      - yes
      - ``conv2d``, ``fc``
    * - ``kvdecode``
-     - no
+     - yes
      - no
      - no
      - ``attention``, ``attention_cache``, ``concat``
+   * - ``leaky_relu``
+     - yes
+     - no
+     - no
+     - ``leaky_relu``
    * - ``lstm_fused``
      - yes
      - no
@@ -217,27 +222,27 @@ someone else's models, stated on our own.
      - no
      - ``matmul``
    * - ``minimind_blob``
-     - no
-     - no
-     - no
+     - yes
+     - yes
+     - yes
      - ``add``, ``attention``, ``embedding``, ``fc``, ``mul``, ``rms_norm``, ``rope``, ``transpose``
    * - ``minimind_blob_nano``
-     - no
-     - no
-     - no
+     - yes
+     - yes
+     - yes
      - ``add``, ``attention``, ``embedding``, ``fc``, ``mul``, ``rms_norm``, ``rope``, ``transpose``
    * - ``minimind_decode``
-     - no
+     - yes
      - no
      - no
      - ``add``, ``attention_cache``, ``concat``, ``embedding``, ``fc``, ``mul``, ``rms_norm``, ``rope``, ``transpose``
    * - ``minimind_decode_nano``
-     - no
+     - yes
      - no
      - no
      - ``add``, ``attention_cache``, ``concat``, ``embedding``, ``fc``, ``mul``, ``rms_norm``, ``rope``, ``transpose``
    * - ``minimind_q8``
-     - no
+     - yes
      - no
      - no
      - ``add``, ``attention``, ``dequantize``, ``embedding``, ``fc``, ``mul``, ``rms_norm``, ``rope``, ``transpose``
