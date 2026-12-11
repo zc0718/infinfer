@@ -530,6 +530,15 @@ PYBIND11_MODULE(infinfer_python, m) {
      * 内部，失败时给出的是一句关于 `pip install onnx` 的说明，而不是调用方从未要求过的模块抛出的
      * ImportError。 */
     m.def(
+        "infr_to_onnx",
+        [](const std::string &source, const std::string &target) {
+            py::module_ converter = py::module_::import("infinfer_import");
+            return converter.attr("infr_to_onnx")(source, target);
+        },
+        py::arg("source"), py::arg("target"),
+        "Export an .infr image back to ONNX; returns the bytes written");
+
+    m.def(
         "tflite_check",
         [](const std::string &source) {
             py::module_ converter = py::module_::import("infinfer_import");

@@ -244,10 +244,52 @@ def check_onnx_import():
           f"the image it wrote decodes as v{version}, {nodes} node(s), {slots} slot(s)")
 
 
+def check_onnx_round_trip():
+    """`onnx -> infr -> onnx`, judged by numbers rather than by file shape.
+
+    The exported model is run next to the original under onnxruntime and the two outputs are
+    compared. That is the only check that can catch the mistake this export makes possible: a blob
+    stores 4-D tensors NHWC and filters `[out, kh, kw, in]`, ONNX wants NCHW and `[out, in, kh, kw]`,
+    and getting that transposition wrong changes no shape and no file size -- only the numbers.
+    """
+    try:
+        import numpy as np
+        import onnx
+        import onnxruntime as ort
+        from onnx import TensorProto, helper
+    except ImportError:
+        check(True, "round trip: skipped, onnx/onnxruntime are not installed here")
+        return
+
+    import tempfile
+    from pathlib import Path
+
+    work = Path(tempfile.mkdtemp(prefix="infr-rt-"))
+    src, blob, back = work / "m.onnx", work / "m.infr", work / "back.onnx"
+    x = helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 5, 8, 8])
+    y = helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 2, 8, 8])
+    w = helper.make_tensor("w", TensorProto.FLOAT, [2, 5, 3, 3],
+                           (np.arange(90, dtype=np.float32) * 0.01 - 0.45).tobytes(), raw=True)
+    graph = helper.make_graph([helper.make_node("Conv", ["x", "w"], ["y"], pads=[1, 1, 1, 1])],
+                              "m", [x], [y], [w])
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)]), str(src))
+
+    infr.onnx_to_infr(str(src), str(blob))
+    infr.infr_to_onnx(str(blob), str(back))
+
+    sample = np.random.RandomState(7).randn(1, 5, 8, 8).astype(np.float32)
+    before = ort.InferenceSession(str(src)).run(None, {"x": sample})[0]
+    after = ort.InferenceSession(str(back)).run(None, {"x": sample})[0]
+    delta = float(np.abs(before - after).max())
+    check(before.shape == after.shape and delta == 0.0,
+          f"round trip: onnx -> infr -> onnx reproduces the output exactly (max |diff| {delta:g})")
+
+
 def main():
     check_onnx_import()
     status_ok(infr.kernel_init(), "kernel_init")
     status_ok(infr.kernel_register_grad(), "kernel_register_grad")
+    check_onnx_round_trip()
     test_forward_matches_a_third_implementation()
     test_slots_are_views_not_copies()
     test_one_sgd_step_matches_the_closed_form()
