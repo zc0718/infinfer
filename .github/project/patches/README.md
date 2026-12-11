@@ -1,6 +1,6 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=b20acd8f…`, which answers **eleven**
+> **Revision.** This document describes the patch as of `md5=d312ba6b…`, which answers **eleven**
 > rounds of upstream review. Round 5 settled `libm` as a platform default and derived the component
 > edges from `metadata.json`; **round 6** (`07aaa0a4…`, then `46f94928…` after round 7) is a correctness pass over that work and it
 > changed four things: the orchestrator step now **falls back** to the template's own check when a
@@ -13,6 +13,19 @@
 > documentation obligation, not a code change: the workflow now reads a repository variable, which
 > upstream must define. Round 5 had also withdrawn the `tolerance_budget` raise -- the budget went
 > back to **8**. Round 4 rewrote the `CMakeLists.txt` hunk; rounds 1-3 are in §8.1/§8.4/§8.5.
+> **Round 12 (`md5=d312ba6b…`, 2026-12-11).** The patch was **re-derived** from `v0.3.11` file by
+> file (`diff -u` upstream vs tree for every tolerated path) instead of hand-edited, so every hunk's
+> line numbers moved; that is the only reason this revision exists. Two decisions rode along.
+> **One: the rule stopped naming this project's package.** The `CMakeLists.txt` hunk used to install
+> `api/infinfer_import` by name; it now installs **every `*.py` under `api/`** beside the module when
+> `enable_python_bindings` is on, keeping the relative directory. A template cannot carry a
+> downstream's package name, and a companion package that ships without its `.py` half is a module
+> the caller cannot use. **Two: no new tolerance.** A pending attempt had added
+> `test_package/CMakeLists.txt` as a tenth tolerated path (raising `tolerance_budget` 9 → 10) to put
+> one directory on the python consumer's `PYTHONPATH`; that line now lives in
+> `test_package/test/python/test_python_bindings.py`, which the template does not own, so the entry
+> is gone and the budget stays **9**.
+>
 > **Round 8 (withdrawn text kept for the record, `md5=f40e3cf9…`)** added one hunk and raised the
 > budget **8 → 9**, and the two facts were one decision: the Security job's ETL header install
 > indexed `[0]` of the requirements it filtered, so a project whose `conandata.yml` names no `etl/`

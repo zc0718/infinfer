@@ -568,19 +568,22 @@ else()  # general package
       COMPONENT python_bindings
     )
 
-    # The importer is Python beside the module, not C++ inside it: it needs `onnx`, and a module that
-    # linked that would make every consumer of an `.infr` pay for a file format they never read. It
-    # ships with the same component, in the same directory, so `import infinfer_python as infr` and
-    # `infr.onnx_to_infr(...)` work without the caller setting a path.
+    # A python companion package, if the project has one, ships with the bindings: the metadata knob
+    # says the module belongs in the deliverable, and a module whose `.py` half is missing from the
+    # package is a module the caller cannot use. The rule names **no** package -- every `.py` under
+    # `api/` is installed beside the module with its relative directory kept -- so a downstream
+    # decides its own layout and this file stays the template's, not one project's.
     #
-    # 导入器是模块**旁边的 Python**，而不是模块**里面的 C++**：它需要 `onnx`，而链了它的模块会让每个
-    # `.infr` 消费者为一个他永远不读的文件格式付钱。它随同一个 component、装到同一个目录，于是
-    # `import infinfer_python as infr` 之后 `infr.onnx_to_infr(...)` 直接可用，调用方不必设路径。
-    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/api/infinfer_import"
-      DESTINATION lib
-      COMPONENT python_bindings
-      FILES_MATCHING PATTERN "*.py"
-    )
+    # 如果项目有 **Python 伴随包**，它随绑定一起发：metadata 里的开关说模块属于交付物，而少了
+    # `.py` 那一半的模块是调用方用不了的模块。这条规则**不点名任何包**——`api/` 下每个 `.py`
+    # 按相对目录装到模块旁边——于是下游自己决定布局，而这个文件保持模板身份而不是某一个项目的。
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/api")
+      install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/api/"
+        DESTINATION lib
+        COMPONENT python_bindings
+        FILES_MATCHING PATTERN "*.py"
+      )
+    endif()
 
     message(STATUS "Python module '${PYTHON_MODULE_NAME}' will be built")
   else()

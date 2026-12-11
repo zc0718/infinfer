@@ -1,3 +1,38 @@
+--- a/.github/workflows/ci-orchestrator.yml
++++ b/.github/workflows/ci-orchestrator.yml
+@@ -34,7 +34,18 @@
+         uses: actions/checkout@v7
+ 
+       - name: Compare scaffold files with the pinned release
+-        run: python3 .github/misc/scaffold_check.py
++        # A project that ships its own gate gets it; a stock tree keeps the template's check. The
++        # fallback is what makes this step safe in both trees -- pointing it unconditionally at a
++        # project-owned file would break every consumer of the template.
++        #
++        # 自带门禁的项目用自己的；素树继续用模板的检查。正是这个回退让本步骤在两种树里都成立——
++        # 无条件指向项目自有文件会让模板的每一个使用者都坏掉。
++        run: |
++          if [ -f .github/project/scaffold_gate.py ]; then
++            python3 .github/project/scaffold_gate.py
++          else
++            python3 .github/misc/scaffold_check.py
++          fi
+ 
+   # Step 1: Call the metadata controller to analyze metadata.json
+   controller:
+--- a/.github/workflows/hetai-package-matrix.yml
++++ b/.github/workflows/hetai-package-matrix.yml
+@@ -24,7 +24,9 @@
+   contents: read
+   actions: write
+ env:
+-  HETAI_PLAN_ROOT: /home/fcpp/WorkProject/Plan
++  # Supplied by the self-hosted environment (repository variable), never a literal
++  # path: hard-coding one author's home directory is an identity leak.
++  HETAI_PLAN_ROOT: ${{ vars.HETAI_PLAN_ROOT }}
+   BUILD_REGISTRY_API_URL: ${{ vars.BUILD_REGISTRY_API_URL }}
+   CONAN_REMOTE_URL: ${{ vars.CONAN_REMOTE_URL }}
+   HETAI_RUN_KEY: ${{ format('{0}-attempt-{1}', github.run_id, github.run_attempt) }}
 --- a/test_package/conanfile.py
 +++ b/test_package/conanfile.py
 @@ -16,14 +16,85 @@
@@ -360,10 +395,11 @@
  
          if cross_building(self) and self.settings.os == "baremetal":  # cross build to MCU
              tc.variables["CMAKE_TRY_COMPILE_TARGET_TYPE"] = "STATIC_LIBRARY"
-@@ -290,6 +422,15 @@
+@@ -289,6 +421,15 @@
+         _common, _c, _cpp, _infra = [self.meta.get('dependencies').get(_) for _ in ['common', 'c', 'cpp', 'infra']]
          _c = {k: v if k not in _common.keys() else list(set(v).union(set(_common.get(k)))) for k, v in _c.items()}
          _cpp = {k: v if k not in _common.keys() else list(set(v).union(set(_common.get(k)))) for k, v in _cpp.items()}
- 
++
 +        # An optional dependency joins the bucket it names only while its option is on. It is
 +        # declared in `optional_dependencies` and nowhere in `dependencies`, so turning the
 +        # option off needs no removal step: the entry was never there.
@@ -372,10 +408,9 @@
 +                continue
 +            _bucket = {'c': _c, 'cpp': _cpp}.get(str(_spec.get('bucket') or 'c'), _c)
 +            _bucket[_name] = list(_spec.get('targets') or [])
-+
+ 
          if cross_building(self) and self.settings.os == 'baremetal':
              _whitelist = self._baremetal_whitelist()
-             _c, _cpp, _common, _infra = [{k: v for k, v in z.items() if k.lower() in _whitelist}
 @@ -314,7 +455,19 @@
                  "a header-only package has no component libraries")
          _normalized = {}
@@ -572,10 +607,11 @@
          "floors": {
            "type": "object",
            "description": "Keyed by the runner's OS name as GitHub reports it (Linux, macOS, Windows).",
-@@ -86,6 +120,15 @@
+@@ -85,6 +119,15 @@
+       "type": "object",
        "description": "Extra edges between the generated components, as {\"<name>_c\": [\"<name>_cpp\"]}; the recipe validates the names.",
        "additionalProperties": { "type": "array", "items": { "type": "string", "minLength": 1 } }
-     },
++    },
 +    "system_libs": {
 +      "type": "object",
 +      "description": "System libraries to link, per component. One entry answers both 'which platform' (the selector) and 'which names' (the array), so a project never states a platform fact in a build file and the template never decides for the project. Selectors: all | unix | linux | macos | windows | baremetal. Absent means no extra system libraries, so a project that does not use libm does not get one. Names are the platform's own linker spelling (m, pthread, dl, ws2_32) without the -l prefix; the template links exactly what is named here.",
@@ -584,10 +620,9 @@
 +        "c": { "$ref": "#/definitions/systemLibSelectors" },
 +        "cpp": { "$ref": "#/definitions/systemLibSelectors" }
 +      }
-+    },
+     },
      "graphviz_bin": { "type": "string" },
      "doc_languages": { "type": "array", "items": { "type": "string" } },
-     "doc_versions": { "type": "array", "items": { "type": "string" } },
 @@ -154,6 +197,24 @@
      }
    ],
@@ -723,41 +758,6 @@
            if not base_tus:
                print(f'::warning::{base} reports no file under {TU_ROOTS}, so the unit check was vacuous')
  
---- a/.github/workflows/ci-orchestrator.yml
-+++ b/.github/workflows/ci-orchestrator.yml
-@@ -34,7 +34,18 @@
-         uses: actions/checkout@v7
- 
-       - name: Compare scaffold files with the pinned release
--        run: python3 .github/misc/scaffold_check.py
-+        # A project that ships its own gate gets it; a stock tree keeps the template's check. The
-+        # fallback is what makes this step safe in both trees -- pointing it unconditionally at a
-+        # project-owned file would break every consumer of the template.
-+        #
-+        # 自带门禁的项目用自己的；素树继续用模板的检查。正是这个回退让本步骤在两种树里都成立——
-+        # 无条件指向项目自有文件会让模板的每一个使用者都坏掉。
-+        run: |
-+          if [ -f .github/project/scaffold_gate.py ]; then
-+            python3 .github/project/scaffold_gate.py
-+          else
-+            python3 .github/misc/scaffold_check.py
-+          fi
- 
-   # Step 1: Call the metadata controller to analyze metadata.json
-   controller:
---- a/.github/workflows/hetai-package-matrix.yml
-+++ b/.github/workflows/hetai-package-matrix.yml
-@@ -24,7 +24,9 @@
-   contents: read
-   actions: write
- env:
--  HETAI_PLAN_ROOT: /home/fcpp/WorkProject/Plan
-+  # Supplied by the self-hosted environment (repository variable), never a literal
-+  # path: hard-coding one author's home directory is an identity leak.
-+  HETAI_PLAN_ROOT: ${{ vars.HETAI_PLAN_ROOT }}
-   BUILD_REGISTRY_API_URL: ${{ vars.BUILD_REGISTRY_API_URL }}
-   CONAN_REMOTE_URL: ${{ vars.CONAN_REMOTE_URL }}
-   HETAI_RUN_KEY: ${{ format('{0}-attempt-{1}', github.run_id, github.run_attempt) }}
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -117,6 +117,107 @@
@@ -868,19 +868,19 @@
  if(IS_HEADER AND ENABLE_PYBIND)
    message(FATAL_ERROR "enable_python_bindings needs compiled sources; header-only (is_header=true) has none")
  endif()
-@@ -133,6 +234,12 @@
+@@ -132,6 +233,12 @@
+ 
    # the only thing a header-only package can enforce on its consumers is the standard
    target_compile_features(${LIB_NAME} INTERFACE cxx_std_${BUILD_CPPSTD})
- 
++
 +  # A header-only package has no component libraries, so both buckets land on the interface target.
 +  # It is the same data and the same selectors; only the target that carries the link line differs.
 +  if(HET_SYS_C_LIBS OR HET_SYS_CPP_LIBS)
 +    target_link_libraries(${LIB_NAME} INTERFACE ${HET_SYS_C_LIBS} ${HET_SYS_CPP_LIBS})
 +  endif()
-+
+ 
    # A header-only package ships no TU, so one probe TU per public header proves it compiles for this toolchain.
    set(HEADER_PROBE_DIR "${CMAKE_CURRENT_BINARY_DIR}/header_probe")
-   file(MAKE_DIRECTORY "${HEADER_PROBE_DIR}")
 @@ -225,6 +332,82 @@
        endforeach()
    endif()
@@ -964,6 +964,30 @@
    target_link_libraries(${LIB_NAME} INTERFACE ${LIB_NAME}_c ${LIB_NAME}_cpp)
  
    if(WIN32)
+@@ -385,6 +568,23 @@
+       COMPONENT python_bindings
+     )
+ 
++    # A python companion package, if the project has one, ships with the bindings: the metadata knob
++    # says the module belongs in the deliverable, and a module whose `.py` half is missing from the
++    # package is a module the caller cannot use. The rule names **no** package -- every `.py` under
++    # `api/` is installed beside the module with its relative directory kept -- so a downstream
++    # decides its own layout and this file stays the template's, not one project's.
++    #
++    # 如果项目有 **Python 伴随包**，它随绑定一起发：metadata 里的开关说模块属于交付物，而少了
++    # `.py` 那一半的模块是调用方用不了的模块。这条规则**不点名任何包**——`api/` 下每个 `.py`
++    # 按相对目录装到模块旁边——于是下游自己决定布局，而这个文件保持模板身份而不是某一个项目的。
++    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/api")
++      install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/api/"
++        DESTINATION lib
++        COMPONENT python_bindings
++        FILES_MATCHING PATTERN "*.py"
++      )
++    endif()
++
+     message(STATUS "Python module '${PYTHON_MODULE_NAME}' will be built")
+   else()
+     message(STATUS "Python bindings disabled")
 --- a/.github/workflows/security-linters.yml
 +++ b/.github/workflows/security-linters.yml
 @@ -36,7 +36,9 @@

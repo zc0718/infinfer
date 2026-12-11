@@ -25,6 +25,7 @@ pointed at the built module.
 """
 
 import math
+import pathlib
 import sys
 
 try:
@@ -32,6 +33,19 @@ try:
 except ImportError:  # pragma: no cover - the message is the point
     print("[python] numpy is required by the consumer: python3 -m pip install numpy", file=sys.stderr)
     raise SystemExit(2)
+
+# The conversion entry points are a lazy trampoline into the python package that ships **beside** the
+# module (`api/`), not inside it: the importer needs `onnx`, and a C++ module that linked it would
+# make every consumer of an `.infr` pay for a file format they never read. The package goes on the
+# path here rather than in the CTest environment, because that environment line belongs to the
+# template's own `test_package/CMakeLists.txt` and this file does not -- a fork that lives in a file
+# the template does not own costs the scaffold contract nothing.
+#
+# 转换入口是对**模块旁边**那个 Python 包（`api/`）的惰性跳板，而不是模块内部：导入器需要 `onnx`，
+# 而链了它的 C++ 模块会让每个 `.infr` 消费者为一个他永远不读的文件格式付钱。这个包在**本文件里**
+# 上路径，而不是在 CTest 的环境变量里，因为那一行属于模板自己的 `test_package/CMakeLists.txt`，
+# 而这个文件不属于模板——一份放在模板不拥有的文件里的分叉，对 scaffold 契约不花任何代价。
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "api"))
 
 import infinfer_python as infr
 

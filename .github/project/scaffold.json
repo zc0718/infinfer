@@ -134,8 +134,8 @@
     },
     {
       "path": "CMakeLists.txt",
-      "why": "the template writes the interface list by hand -- `_c` then `_cpp` -- which is a second copy of a fact `metadata.json:component_requires` already states and `conanfile.py:package_info()` already honours, and the copy drifted: with `_c` first the Python module's link line put the C archive ahead of the C++ one and left `undefined symbol: infr_backend_fc_i8` in a **shared** object, which links fine and fails on import (measured: 366 executable tests green, `python_bindings` red). The fork walks the map with `LENGTH`/`MEMBER` and declares each edge as a target dependency, so metadata is the only place an edge is written; upstream's own interface line is left byte-identical and the hunk is purely additive (measured: 43 added lines, 0 removed)",
-      "exit": "drop the entry when the upstream template derives its component edges from metadata.json; if upstream instead only writes `_cpp PUBLIC _c` by hand, the hunk can shrink to one line but the second copy of the fact -- the one that drifted -- remains",
+      "why": "a python companion package has to ship with the bindings: `enable_python_bindings` in metadata.json says the module is part of the deliverable, and a module whose `.py` half is missing from the package is a module the caller cannot use. Upstream installs only the compiled module, so the fork adds one guarded `install(DIRECTORY api/ ... FILES_MATCHING PATTERN \"*.py\")` beside it. It names **no** package -- every `.py` under `api/` goes to `lib/` with its relative directory kept -- so a downstream decides its own layout and the rule stays a template rule (measured: 7 added lines, 0 removed, and the built package carries `lib/infinfer_import/*.py`)",
+      "exit": "drop the entry when upstream ships a downstream `api/**/*.py` companion package with its python bindings component",
       "patch": ".github/project/patches/scaffold-forks.patch"
     },
     {
