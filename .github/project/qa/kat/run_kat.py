@@ -373,6 +373,20 @@ INCLUDES = [
     str(ROOT / "test_package" / "test" / "unit"),
 ]
 FP_FLAGS = ["-ffp-contract=off"]
+
+# The scalar row of every chain is the **reference** the other tiers are judged against, so the
+# compiler must not vectorise it. An auto-vectorised reduction groups the sum differently from one
+# compiler (and one optimisation level) to the next, which turns the window from "the tier's own
+# rounding" into "whichever grouping this build happened to emit". Measured 2026-12-11 (gaps
+# G-655): `fc/fp32` in k3 disagreed at n=8 on `rv64-virt` while **the same image passed on Renode**
+# and an independent harness reproduced both rows within 1.4e-7 at all twelve corpus lengths -- the
+# side that moved was the reference, not the tier body.
+#
+# 每条链的标量行是其他档位被比较时的**参照**，所以编译器不能向量化它。自动向量化的归约会按编译器
+# （与优化档）不同而不同地分组求和，窗口就从“档位自己的舍入”变成“这次构建碰巧发的是哪种分组”。
+# 2026-12-11 实测（gaps G-655）：`fc/fp32` 在 n=8 上 `rv64-virt` 报不一致，而**同一张镜像在 Renode
+# 上是 PASS**，且独立骨架在十二个长度上都把两行复现在 1.4e-7 内——动的那一侧是参照，不是档位体。
+SCALAR_REF_FLAGS = ["-fno-tree-vectorize"]
 # A KAT image should contain what it calls and nothing else. Without this the
 # link pulls whole library objects in: the k0 image was 3.4 KB of intent and
 # 11.4 KB of mostly-unreached C library, and on one target model the extra code
@@ -568,8 +582,12 @@ def objects_for(chain, cc, cxx, out_dir, extra_flags, opt="-O2", tier=None, extr
     objects = []
     for src in sources(chain, tier, extra_sources):
         obj = out_dir / f"{chain}_{pathlib.Path(src).parent.name}_{pathlib.Path(src).stem}.o"
+        # `src/kernel/scalar/*` is the chain's reference; see `SCALAR_REF_FLAGS` for why it is
+        # pinned.
+        # `src/kernel/scalar/*` 是链的参照；钉住它的理由见 `SCALAR_REF_FLAGS`。
+        ref_flags = SCALAR_REF_FLAGS if pathlib.Path(src).parent.name == "scalar" else []
         run([cc, opt, "-std=c11", *CHAIN_FLAGS[chain], *extra_flags, *FP_FLAGS, *TRIM_FLAGS,
-             *INCLUDES, "-c", src, "-o", obj])
+             *ref_flags, *INCLUDES, "-c", src, "-o", obj])
         objects.append(obj)
     cpp_extra = []
     if chain in CHAINS_NEEDING_CPP:

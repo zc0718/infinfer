@@ -15,5 +15,18 @@
   "hardware_ref": [
     "rv-scalar"
   ],
+  "tier": {
+    "name": "rvv",
+    "claims": [
+      "base"
+    ],
+    "march": "rv32gcv",
+    "mabi": "ilp32d",
+    "qemu_args": [
+      "-cpu",
+      "rv32,v=true,vext_spec=v1.0"
+    ],
+    "why": "the rvv tier's twelve cells need the V extension on both sides, and RV32 is a separate XLEN: the same source compiles with -march=rv32gcv -mabi=ilp32d, and QEMU executes it once the image grants the vector unit (mstatus.VS), which kat_startup_init now does. Measured 2026-12-11: without that grant a bare `vsetvli` traps, which is what made this leg look unsupported"
+  },
   "notes": "Load at 0x80000000, -mcmodel=medany; exit by writing 0x5555 to 0x100000."
 }
