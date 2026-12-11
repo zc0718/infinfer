@@ -28,15 +28,34 @@ import pathlib
 import struct
 import sys
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
+_HERE = pathlib.Path(__file__).resolve().parent
+ROOT = _HERE.parents[1]
 VENDOR = ROOT / "workspace" / "referential_repos" / "tflite-micro" / "tensorflow" / "lite" / "micro"
-sys.path.insert(0, str(VENDOR / "python"))
+
+# Two places to find the schema, in the order that makes the package work anywhere:
+#
+#   1. **beside this file**, which is where it is installed. It is a generated file (from TFLite's
+#      `schema.fbs`, Apache-2.0) and it ships with the `python_bindings` component so a `.tflite`
+#      reader keeps working from an installed package and not only from a source tree;
+#   2. the vendored checkout under `workspace/`, which is **not** in the repository and not in any
+#      package -- useful while developing against a fresh copy of tflite-micro.
+#
+# 两个找 schema 的地方，顺序是"让安装好的包在哪里都能用"：
+
+#   1. **本文件旁边**，也就是它被安装的位置。它是一个生成文件（来自 TFLite 的 `schema.fbs`，
+#      Apache-2.0），随 `python_bindings` 组件发货，于是 `.tflite` 读器在安装包里也能用，而不只是在
+#      源码树里；
+#   2. `workspace/` 下那份 vendored 检出——它**不在**仓库里、也不在任何包里，对着一份新的
+#      tflite-micro 开发时才有用。
+for _candidate in (_HERE, VENDOR / "python"):
+    if _candidate.is_dir() and str(_candidate) not in sys.path:
+        sys.path.insert(0, str(_candidate))
 
 
 def _schema():
-    """The vendored schema, imported lazily so a host without it skips rather than fails.
+    """The schema, imported lazily so a host without it skips rather than fails.
 
-    随仓的 schema，延迟导入：没有它的机器跳过而不是失败。"""
+    schema 延迟导入：没有它的机器跳过而不是失败。"""
     import schema_py_generated as schema  # noqa: E402
 
     return schema
