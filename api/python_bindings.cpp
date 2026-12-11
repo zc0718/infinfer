@@ -116,6 +116,20 @@ void require(infr_status status) {
     }
 }
 
+
+/* Turn a status into an exception that also names the **stage**. Every step of loading can answer
+ * INVALID_ARGUMENT, and "somewhere in the loader" is not a diagnosis; the stage is what makes the
+ * next run informative.
+ *
+ * 把状态变成异常，并带上**阶段名**。加载的每一步都可能答 INVALID_ARGUMENT，而"加载器某处"不是
+ * 诊断；有了阶段名，下一次运行才有信息量。
+ */
+void stage(const char *what, infr_status status) {
+    if (status != INFR_OK) {
+        throw std::runtime_error(std::string("infinfer: ") + what + " -> " + status_name(status));
+    }
+}
+
 class Graph {
 public:
     Graph(py::sequence slots, py::sequence nodes, const std::string& mode, std::size_t workspace_bytes,
@@ -287,6 +301,17 @@ public:
         if (activation_bytes == 0U) {
             activation_bytes = 64U;
         }
+        /* Both legs get headroom. Each slot is allocated at `alignof(float)` and the request is
+         * rounded up by the allocator, so summing payload sizes is a *lower* bound -- and a leg
+         * that is one rounding short leaves that slot with no storage at all, which surfaces as a
+         * refused constant copy rather than as a size error. 4 KiB covers the rounding of any graph
+         * small enough to fit the slot table.
+         *
+         * 两条腿都留余量。每个槽按 `alignof(float)` 分配、请求还会被分配器向上取整，所以"载荷求和"
+         * 是个**下界**——腿只差一次取整，那个槽就完全没有存储，而症状表现为"常量拷贝被拒"而不是
+         * 大小错误。4 KiB 足够覆盖任何装得进槽表的图的取整。 */
+        activation_bytes += 4096U;
+        persistent_bytes += 4096U;
 
         store->slots.resize(blob.slot_count);
         for (std::uint32_t i = 0U; i < blob.slot_count; ++i) {
@@ -344,7 +369,8 @@ public:
         auto graph = std::make_unique<Graph>(store, mode, activation_bytes, persistent_bytes + parameter_bytes);
         const std::int32_t copied = infr_blob_graph_constants(&blob, graph->graph());
         if (copied < 0) {
-            throw std::runtime_error(status_name(static_cast<infr_status>(copied)));
+            throw std::runtime_error(std::string("infinfer: constants -> ") +
+                                     status_name(static_cast<infr_status>(copied)));
         }
         graph->seal();
         return graph;
@@ -394,18 +420,22 @@ public:
         const bool retains = parsed != INFR_GRAPH_EVAL;
         const bool persists = state_bytes > 0U;
         if (retains) {
-            check(infr_activation_init(&activation, store_->retain.data(), store_->retain.size()));
+            stage("activation leg",
+                  infr_activation_init(&activation, store_->retain.data(), store_->retain.size()));
         } else {
-            check(infr_workspace_init(&workspace, store_->scratch.data(), store_->scratch.size()));
+            stage("workspace leg",
+                  infr_workspace_init(&workspace, store_->scratch.data(), store_->scratch.size()));
         }
         if (persists) {
-            check(infr_state_init(&state, store_->persist.data(), store_->persist.size()));
+            stage("state leg", infr_state_init(&state, store_->persist.data(), store_->persist.size()));
         }
-        check(infr_graph_init(&graph_, parsed, store_->slots.data(),
-                              static_cast<std::uint32_t>(store_->slots.size()), store_->nodes.data(),
-                              static_cast<std::uint32_t>(store_->nodes.size()),
-                              retains ? nullptr : &workspace, retains ? &activation : nullptr,
-                              persists ? &state : nullptr));
+        stage("graph init", infr_graph_init(&graph_, parsed, store_->slots.data(),
+                                           static_cast<std::uint32_t>(store_->slots.size()),
+                                           store_->nodes.data(),
+                                           static_cast<std::uint32_t>(store_->nodes.size()),
+                                           retains ? nullptr : &workspace,
+                                           retains ? &activation : nullptr,
+                                           persists ? &state : nullptr));
         workspace_ = workspace;
         activation_ = activation;
         state_ = state;

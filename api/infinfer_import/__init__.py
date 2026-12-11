@@ -23,6 +23,21 @@ _HERE = pathlib.Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+# NOT SHIPPED, and deliberately not stubbed: `infr_to_tflite`.
+#
+# The other five conversions exist; this one does not, and it would be a lie to expose the name. Its
+# blocker is concrete rather than vague: this repository carries the TFLite *schema as a reader*
+# (the generated Python module in the vendored checkout) and nothing that *writes* a flatbuffer, so
+# exporting means either generating the writer half of the schema or depending on TensorFlow -- and
+# either one has to be followed by the same numeric proof `infr_to_onnx` now has (export, run both
+# sides, compare). Until that proof exists the honest status is "long-term, experimental".
+#
+# **没有发货，也刻意不留桩：`infr_to_tflite`。** 另外五个转换都有，这一个没有，而挂上这个名字就是
+# 说谎。它的拦路石是具体的而不是含糊的：本仓只带 TFLite **schema 的读侧**（vendored 检出里那个
+# 生成的 Python 模块），没有任何**写** flatbuffer 的东西，所以导出一侧要么生成 schema 的写半，要么
+# 依赖 TensorFlow——而无论哪条路，之后都得补上和 `infr_to_onnx` 同样的数值证明（导出、两侧都跑、
+# 比数）。在那条证明存在之前，诚实的状态就是"远期、实验性质"。
+
 __all__ = ["infr_to_onnx", "onnx_check", "onnx_to_infr", "tflite_check", "tflite_to_infr"]
 
 
