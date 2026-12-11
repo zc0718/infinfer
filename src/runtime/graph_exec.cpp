@@ -110,6 +110,81 @@ bool is_declaration(const char* op) {
     return (op != nullptr) && ((strcmp(op, "input") == 0) || (strcmp(op, "output") == 0));
 }
 
+/**
+ * @brief [en] `true` when every axis boundary of `to` is also one of `from`.
+ * @brief [zh] 当 `to` 的每条轴边界都同时是 `from` 的边界时返回 `true`。
+ * @note [en] Extents of 1 are skipped while building the edges: a leading `[1,...]` adds a
+ *           boundary at 1 that both shapes share and neither can violate, and keeping it would
+ *           reject `[2,3] -> [1,6]` -- the case that says the rule works. The boundaries are the
+ *           **cumulative products** of the extents, so the question is
+ *           "can `to` be read off `from` by grouping axes", never "can the bytes be reinterpreted"
+ *           -- on a contiguous buffer they always can, which is why this had to be written down as
+ *           a policy instead of being derived.
+ * @note [zh] 边界是各轴长度的**累积乘积**，所以问的是"`to` 能不能靠把 `from` 的轴分组读出来"，
+ *           而不是"这批字节能不能被重新解释"——在连续缓冲上它们永远可以，这也是这条规则只能写成
+ *           策略、无法推导出来的原因。
+ * @since 0.1.0
+ */
+bool boundaries_align(const infr_shape& from, const infr_shape& to) {
+    uint32_t from_edges[INFR_TENSOR_MAX_RANK] = {};
+    uint32_t to_edges[INFR_TENSOR_MAX_RANK] = {};
+    uint32_t from_count = 0U;
+    uint32_t to_count = 0U;
+    uint32_t edge = 1U;
+    for (uint32_t d = 0U; d < from.rank; ++d) {
+        edge *= from.dims[d];
+        if (edge != 1U) {
+            from_edges[from_count++] = edge;
+        }
+    }
+    edge = 1U;
+    for (uint32_t d = 0U; d < to.rank; ++d) {
+        edge *= to.dims[d];
+        if (edge != 1U) {
+            to_edges[to_count++] = edge;
+        }
+    }
+    /* The final edge is the element count, which the caller has already compared, so it is skipped:
+     * what is being asked is whether the **intermediate** edges are shared.
+     *
+     * 最后一条边界就是元素个数，调用方已经比过了，所以跳过：这里问的是**中间**边界是否共享。 */
+    for (uint32_t t = 0U; (t + 1U) < to_count; ++t) {
+        bool found = false;
+        for (uint32_t f = 0U; (f + 1U) < from_count; ++f) {
+            if (from_edges[f] == to_edges[t]) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief [en] The slot a `reshape` node's output views, or `UINT32_MAX` when no node reshapes into
+ *            `slot`.
+ * @brief [zh] 某个 `reshape` 节点的输出所视图的那个槽；没有节点 reshape 进 `slot` 时返回
+ *            `UINT32_MAX`。
+ * @note [en] A slot has at most one writer, so at most one node can answer here -- the same rule
+ *           `infr_graph_init` already enforces elsewhere.
+ * @note [zh] 一个槽最多一个写入者，所以最多一个节点会在这里作答——与 `infr_graph_init` 在别处已经
+ *           执行的规则相同。
+ * @since 0.1.0
+ */
+uint32_t reshape_source_of(const infr_graph_node* nodes, uint32_t node_count, uint32_t slot) {
+    for (uint32_t n = 0U; n < node_count; ++n) {
+        const infr_graph_node& node = nodes[n];
+        if (same_name(node.op, "reshape") && node.output_count == 1U && node.outputs[0] == slot &&
+            node.input_count == 1U) {
+            return node.inputs[0];
+        }
+    }
+    return UINT32_MAX;
+}
+
 infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_graph_slot* slots, uint32_t slot_count,
                             const infr_graph_node* nodes, uint32_t node_count, infr_workspace* workspace,
                             infr_activation_region* activation, infr_state_region* state) {
@@ -466,6 +541,59 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
             const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
             const infr_shape y_shape = slot_shape(slots[out]);
             if (slot_dtype(slots[out]) != INFR_DTYPE_I32 || y_shape.rank != 1U || y_shape.dims[0] != x_shape.rank) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        } else if (same_name(node.op, "reshape")) {
+            /* A **view**: the same bytes under another shape, so the only thing to refuse is a
+             * reshape that would have to move data to be true. On a contiguous buffer every
+             * same-count reshape keeps the flat element order, which means the shape rule cannot be
+             * derived from the memory -- it is a **policy**, and the policy here is that a new axis
+             * boundary may only fall where an old one already fell. `[2,3] -> [1,6]` passes;
+             * `[2,3] -> [3,2]` does not, and that is the case the plan named: a caller who wanted a
+             * transpose gets a refusal instead of a silent reinterpretation it would read as the
+             * transpose it did not get.
+             *
+             * 一个**视图**：同一批字节换一个形状，于是唯一要拒的是"必须搬数据才能成立"的 reshape。
+             * 在连续缓冲上，任何等元素个数的 reshape 都保持扁平元素序，所以这条形状规则**推导不出**
+             * 内存里的事实——它是一条**策略**：新轴的边界只能落在旧边界已经落过的位置。
+             * `[2,3] -> [1,6]` 通过，`[2,3] -> [3,2]` 不通过——那正是计划点名的情形：想要转置的
+             * 调用方拿到的是拒绝，而不是一个会被它当成转置去读的静默重解释。
+             *
+             * A split (`[6] -> [2,3]`) is refused by the same rule, deliberately rather than by
+             * oversight: what this row accepts is "group the axes, do not cut them", the set a reader
+             * can verify from the two shapes alone. Widening it to admit splits is a decision with a
+             * named trigger -- the first decoder that needs a head split as a node
+             * (`[B,T,3H] -> [B,T,3,H]`) -- and today every attention routine takes the head count in
+             * its parameters, so no such model exists yet.
+             *
+             * 拆分（`[6] -> [2,3]`）被同一条规则拒掉，是有意而不是疏漏：本行接受的是"把轴分组、
+             * 不去切开"的那一族 reshape，也正是读者只看两个形状就能验证的那一族。放宽到允许拆分是
+             * 一个带具名触发条件的决定——第一个需要把按头拆分做成节点的解码器（`[B,T,3H] -> [B,T,3,H]`）
+             * ——而今天每个 attention 例程都把头数放在自己的参数里，所以这样的模型还不存在。 */
+            if (node.input_count != 1U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            /* A training graph cannot carry a view: the reverse pass would have to write the
+             * output's gradient into the input's buffer, and no row says it does. Refusing is
+             * honest; inventing a copy so GRAD works would put two operators under one name.
+             *
+             * 训练图带不了视图：反向趟得把输出的梯度写进输入的缓冲，而没有任何一行说它这么做。拒绝是
+             * 诚实的；造一份拷贝让 GRAD 能跑，只会让 `reshape` 一个名字底下住两个算子。 */
+            if (retains) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            /* A parameter slot owns bytes on the persist leg; a view owns nothing. Saying so here
+             * keeps `is_parameter` equal to what the budget report means by it.
+             *
+             * 参数槽拥有持久腿上的字节；视图什么也不拥有。在这里说出来，`is_parameter` 才继续等于
+             * 预算报告里那个意思。 */
+            if (slots[out].is_parameter != 0U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape view_in = slot_shape(slots[node.inputs[0]]);
+            const infr_shape view_out = slot_shape(slots[out]);
+            if ((slot_dtype(slots[out]) != slot_dtype(slots[node.inputs[0]])) ||
+                (view_out.elem_count != view_in.elem_count) || !boundaries_align(view_in, view_out)) {
                 return INFR_ERR_INVALID_ARGUMENT;
             }
         } else if (same_name(node.op, "pack")) {
@@ -993,6 +1121,17 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
    * 只有在整张图被确认合法之后才分配。参数进持久腿，其余按模式进对应的腿；梯度单独占缓冲，因为
    * `exp`/`sigmoid`/`tanh` 的反向体读的是 `y`——原地覆盖会毁掉它们需要的值。 */
     for (uint32_t s = 0U; s < slot_count; ++s) {
+        /* A `reshape` output owns nothing: its bytes are the input's. Skipping the allocation is
+         * the difference between a view and a copy at the only place the difference is observable
+         * -- the budget. The pointer is filled in by the second pass below, because the source slot
+         * may have a higher id than the view it feeds.
+         *
+         * `reshape` 的输出什么也不拥有：它的字节就是输入的。跳过这次分配，正是"视图"与"拷贝"
+         * 在唯一能被观察到的地方——预算——上的差别。指针由下面的第二趟填，因为源槽的 id 可能比它
+         * 喂的那个视图更大。 */
+        if (reshape_source_of(nodes, node_count, s) != UINT32_MAX) {
+            continue;
+        }
         /* Sized by the slot's own element width. Before this line every slot got four bytes per
          * element, which for an int8 activation is a 4x over-allocation: harmless on a host and the
          * difference between fitting and not on a 128 KiB part.
@@ -1031,6 +1170,17 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
             return status;
         }
         graph->scratch_count = widest;
+    }
+    /* Second pass: a view points at its source. After the first pass every owning slot has its
+     * buffer, so the order of the two slot ids no longer matters.
+     *
+     * 第二趟：视图指向它的源。第一趟之后每个"拥有字节"的槽都有缓冲了，于是两个槽 id 的先后
+     * 顺序不再影响结果。 */
+    for (uint32_t s = 0U; s < slot_count; ++s) {
+        const uint32_t source = reshape_source_of(nodes, node_count, s);
+        if (source != UINT32_MAX) {
+            graph->data[s] = graph->data[source];
+        }
     }
     return INFR_OK;
 }
@@ -1578,6 +1728,18 @@ infr_status infr_graph_forward(infr_graph* graph) {
             if (unrolled != INFR_OK) {
                 return unrolled;
             }
+            continue;
+        }
+        if (same_name(node.op, "reshape")) {
+            /* Nothing to compute, and that is the operator: init already pointed this slot at its
+       * source's buffer and the shape lives in the slot table, so a pass over a view would be a
+       * pass that copies it to itself. A `continue` here is what keeps the view free -- one byte
+       * moved per forward would make it a copy with extra steps.
+       *
+       * 没有东西要算，而这正是这个算子：init 已经把这个槽指向它源的缓冲，形状又住在槽表里，
+       * 所以对视图走一遍只会是把它拷给自己。这里的 `continue` 正是让视图保持免费的东西——每次
+       * forward 搬一个字节，就等于一次绕远路的拷贝。
+       */
             continue;
         }
         if (same_name(node.op, "shape")) {

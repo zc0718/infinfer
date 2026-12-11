@@ -1308,6 +1308,42 @@ composed:
       the output is integer data about a tensor, not a value computed from it, so there is no
       derivative to form: an extent does not move when a sample does
     # 输出是关于一个张量的整数数据，不是从它算出来的值，所以没有导数可形成：采样值变，轴长不变。
+  # The second row that composes nothing, and the second spelling of `output:` for it. `shape` emits
+  # **metadata about** a tensor (`output: index`); this one emits **the same tensor under another
+  # shape** (`output: view`). Neither needs a kernel -- a `reshape` body would have to carry a shape
+  # in a signature the kernel contract keeps free of shapes -- and neither needs a routine: init
+  # points the output slot at the input's buffer and skips its allocation, so a forward pass has
+  # nothing to do but not copy it.
+  #
+  # Both front ends drop an element-count-preserving reshape on the floor, and that is why the two
+  # framework lists are empty: a blob is slot-addressed and reads every extent from the slot table,
+  # so the shape a `.tflite`/ONNX `Reshape` carries is already expressed by the slot it feeds. The
+  # node exists for a **graph builder** working through the C API, where the same bytes under two
+  # shapes is a thing you can only say by declaring two slots and paying for both.
+  #
+  # 第二条什么都不组合的行，也是 `output:` 的第二种拼法。`shape` 产出**关于**张量的元数据
+  # （`output: index`），这一条产出**同一个张量换一种形状**（`output: view`）。两条都不需要内核
+  # ——一个 `reshape` 体只能把形状塞进内核契约刻意不放形状的签名里——也都不需要例程：init 把输出槽
+  # 指向输入的缓冲并跳过它的分配，于是前向除了"不要拷它"没有别的事可做。
+  #
+  # 两个前端都会把"保持元素个数"的 reshape 直接丢掉，这也是两个框架列表为空的原因：blob 按槽寻址、
+  # 所有尺寸从槽表读，于是 `.tflite`/ONNX `Reshape` 携带的形状已经由它喂的那个槽表达了。节点存在的
+  # 意义在**图构造方**那一侧——用 C API 时，"同一批字节按两个形状看"只有声明两个槽、为两份都付钱
+  # 才说得出口。
+  reshape:
+    tflite: []
+    onnx: []
+    uses: []
+    output: view
+    kat: graph_reshape_view
+    node: true
+    dtype_quant: [[fp32, none]]
+    grad: no-grad
+    grad_why: >-
+      the output is the input's own bytes, so a reverse pass would only have to pass the gradient
+      straight through -- and a GRAD graph is refused by init instead of pretending that pass exists
+    # 输出就是输入自己的字节，所以反向趟只需把梯度原样传回去——而 init 直接拒绝 GRAD 图，
+    # 而不是假装那一趟存在。
   mean:
     tflite: [MEAN]
     onnx: [{op: ReduceMean}]

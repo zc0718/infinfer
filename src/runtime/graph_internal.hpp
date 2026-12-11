@@ -407,6 +407,28 @@ inline constexpr op_row kOps[] = {
      /*arity_min=*/0U,
      /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false, /*outputs=*/1U,
      /*index_output=*/true},
+    /* `reshape` is the second row that assembles nothing, and its nothing is a
+     * different one: `shape` produces **metadata about** a tensor, `reshape`
+     * produces **the same tensor under another shape**. No bytes move, none are
+     * allocated (init points the output slot at the input's buffer and skips
+     * its allocation, which is where a view differs from a copy in the only
+     * place anyone can see it -- the budget), so there is no kernel to call and
+     * no routine to compose. What init does check is the thing a view cannot do
+     * silently: a shape whose axis boundaries fall where the input's never did
+     * would have to reorder elements to be true, and that is refused rather
+     * than papered over.
+     *
+     * `reshape`
+     * 是第二条什么都不组合的行，而它的"什么都不"是另一种：`shape` 产出**关于**一个张量的
+     * 元数据，`reshape` 产出**同一个张量换一种形状**。没有字节移动、也没有字节被分配（init 把
+     * 输出槽指向输入的缓冲并跳过它的分配，视图与拷贝的差别正是体现在这唯一能被看见的地方——
+     * 预算），所以没有内核可调、也没有例程可组合。init 检查的是视图没法静默做到的那件事：
+     * 一条轴边界落在输入从未落过的位置上的形状，要成立就得重排元素——这种形状被拒绝而不是被
+     * 糊过去。 */
+    {"reshape", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true,
+     /*arity_min=*/0U,
+     /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false, /*outputs=*/1U,
+     /*index_output=*/false},
     /* `lstm_fused` takes **fifteen** operands, and that is the whole reason it
      * could not be a node before: its twelve weights are separate tensors
      * (`infr_lstm_fused_weights` holds twelve pointers), and a node's `inputs`

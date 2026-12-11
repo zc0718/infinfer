@@ -124,6 +124,9 @@
     "composed/shape/fp32/none": [
       "GraphShapeNode/TheExtentsComeOutAsInt32"
     ],
+    "composed/reshape/fp32/none": [
+      "GraphReshapeView/MatchesTheDefinition"
+    ],
     "composed/slice/fp32/none": [
       "GraphSliceF32/ChannelCutKeepsThePixelOrder"
     ],

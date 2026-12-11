@@ -44,8 +44,11 @@ anything -- which is why PLAN P1.2 makes the two files mutually accountable:
      that declares `output: index` produces **metadata about a tensor** rather
      than a value computed from one, so it assembles nothing and may name no
      kernel -- the reason such an operator exists at all is that the kernel
-     contract deliberately does not carry shapes. The exemption is the declared
-     field, not an empty list: any other row with `uses: []` is still red.
+     contract deliberately does not carry shapes. `output: view` is the second
+     no-composition token: the row produces **the same tensor under another
+     shape**, so it moves no bytes and needs no body either. The exemption is
+     the declared field, not an empty list: any other row with `uses: []` is
+     still red.
   R8 every test name in a census entry is a real GTest id in `test_package/test/`
      (`Suite/Name`, parsed from `TEST`/`TEST_F`/`TEST_P`). R5 only asked whether a
      cell had a name; this asks whether the name is real. When the rule was added
@@ -182,11 +185,11 @@ def check_composed(composed, kernel_names, claims, problems):
             problems.append(f"matrix: composed '{name}' is missing {', '.join(missing)}")
             continue
         uses = entry["uses"]
-        metadata_output = entry.get("output") == "index"
-        if not isinstance(uses, list) or (not uses and not metadata_output):
+        assembles_nothing = entry.get("output") in ("index", "view")
+        if not isinstance(uses, list) or (not uses and not assembles_nothing):
             problems.append(
                 f"matrix: composed '{name}' uses must be a non-empty list of kernel names "
-                "(only a row declaring output: index may name none)"
+                "(only a row declaring output: index or output: view may name none)"
             )
         elif uses:
             for used in uses:
@@ -1349,6 +1352,17 @@ def selftest():
             },
             good_census,
             "uses must be a non-empty list of kernel names",
+        ),
+        (
+            # R7, the second token: a **view** moves no bytes either, so it is the other
+            # declared field that may name no kernel. Built from `mutate_composed` like the
+            # `grad` fixtures so it has no opinion about which operators the real tree
+            # composes today, and it is the positive twin of the fixture above -- widening R7
+            # must not quietly accept a value-producing row.
+            "R7 a view output may name no kernel",
+            mutate_composed(uses=[], output="view", kat="pending", grad="todo"),
+            composed_census,
+            None,
         ),
         (
             "R7 blank kat",
