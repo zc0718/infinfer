@@ -369,10 +369,20 @@ PYBIND11_MODULE(infinfer_python, m) {
              * `copy_constants`。 */
             std::size_t activation_bytes = 0;
             std::size_t state_bytes = 0;
+            std::size_t parameter_bytes = 0;
             for (std::uint32_t i = 0; i < blob.slot_count; ++i) {
                 infr_blob_slot slot{};
                 require(infr_blob_graph_slot(&blob, i, &slot));
                 if (slot.byte_len != 0U) {
+                    /* A slot with a payload is a parameter, and a graph that owns parameters with
+                     * no persist leg is refused -- `infr_graph_init` answers INVALID_ARGUMENT, which
+                     * is exactly what loading every real model did before this counter existed.
+                     * The persist leg has to be at least as large as the parameters it holds.
+                     *
+                     * 有载荷的槽就是参数，而有参数却没有持久腿的图会被拒绝——`infr_graph_init` 答
+                     * INVALID_ARGUMENT，这正是这个计数器出现之前、加载每一个真实模型时的现象。
+                     * 持久腿至少要装得下它持有的参数。 */
+                    parameter_bytes += slot.byte_len;
                     continue;
                 }
                 std::size_t elements = 1U;
@@ -465,6 +475,9 @@ PYBIND11_MODULE(infinfer_python, m) {
              * 同一个字节数同时喂给两条腿：`Graph` 的构造函数在 `EVAL` 下接工作区腿、在训练模式下
              * 接激活腿，而两者只有一个会被初始化——所以另一格填 0 无害，而**被用到的那一格**填 0
              * 会让 `infr_workspace_init` 拒掉整张图。两份都传同一个和，加载器就不必猜模式。 */
+            if (parameter_bytes > 0U) {
+                state_bytes += parameter_bytes;
+            }
             auto loaded = std::make_unique<Graph>(slot_list, node_list, mode, activation_bytes,
                                                   activation_bytes, state_bytes);
             loaded->load_constants(bytes);

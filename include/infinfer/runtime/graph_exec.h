@@ -130,14 +130,38 @@ typedef enum infr_graph_mode { /* NOLINT(performance-enum-size): C ABI enum in a
  * 用同样的方式回答过同一个问题。
  * @since 0.1.0
  */
-#define INFR_GRAPH_MAX_SLOTS 16U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+/*
+ * The default is a size that admits a **real** model, not a test graph. At 16 the executor could
+ * hold a fixture and refused every imported network: `detector.blob` alone declares 65 slots, so
+ * `infr_graph_init` answered INVALID_ARGUMENT and the whole "run the file you wrote" path stopped
+ * there. A build that must keep the object small defines its own -- the cost is three arrays of
+ * eight or nine bytes per slot, so 256 costs about 2 KiB per graph object and 16 costs 144 B.
+ *
+ * 默认值取的是**真实模型**放得下的规模，而不是夹具的规模。取 16 时执行器装得下一张测试图，却拒收
+ * 每一个导入来的网络：光 `detector.blob` 就声明了 65 个槽，于是 `infr_graph_init` 答
+ * INVALID_ARGUMENT，"跑你自己写出来的文件"这条路就断在这里。需要把对象压小的构建自己定义——
+ * 代价是每槽三个数组、八九个字节，所以 256 大约每个图对象 2 KiB，16 是 144 B。
+ */
+#ifndef INFR_GRAPH_MAX_SLOTS
+#define INFR_GRAPH_MAX_SLOTS 256U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+#endif
 
 /**
  * @brief [en] Upper bound on nodes per graph, so the object needs no heap.
  * @brief [zh] 每张图的节点数上限，使该对象不需要堆。
  * @since 0.1.0
  */
-#define INFR_GRAPH_MAX_NODES 16U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+/*
+ * Same argument as `INFR_GRAPH_MAX_SLOTS`: 16 admits a fixture and refuses every imported network
+ * (`detector.blob` has 50 nodes), and the node array is supplied by the caller, so the only cost
+ * here is the cap itself. A build that must stay small defines its own.
+ *
+ * 与 `INFR_GRAPH_MAX_SLOTS` 同一个道理：16 装得下夹具、拒收每一个导入来的网络（`detector.blob`
+ * 有 50 个节点），而节点数组是调用方给的，所以这里的代价只有这个上限本身。需要小对象的构建自己定义。
+ */
+#ifndef INFR_GRAPH_MAX_NODES
+#define INFR_GRAPH_MAX_NODES 256U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+#endif
 
 /**
  * @brief [en] One slot: an element count and whether it holds a parameter.
