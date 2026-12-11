@@ -42,6 +42,8 @@ packed body **in assembly** (three post-indexed pointers, 15 instructions per 32
 **0.49676**, every row checked against a scalar reference, and shipped (gaps G-647) | the armv7hf
 toolchain from the Conan cache + `qemu-arm -cpu cortex-a7` |
 | `measure_instr_ab.c` | **instructions per call and per MAC**, scalar vs this build's vector tier, on a target ISA under qemu (no silicon; ADR-008); `dw` adds the depthwise shape and `dt`/`wq`/`dc` add int8, the weight scheme and the dense channel count | the ARM toolchain from the Conan cache + `qemu-arm` |
+| `measure_elem_ab.c` + `run_elem_ab.sh` | **逐元素/超越函数行**（M0-e）：`exp`/`tanh`/`rsqrt`/`sub`/`maximum`/`minimum`/`div`/`leaky_relu`/`shift`/`copy`/`dwconv3x3` 与 int8 侧的同一批，按 `1 次 vs 4 次取差/3` 给条/元素；`i8:<name>` 选 int8 行 | 交叉工具链 + `qemu-aarch64` / `qemu-arm` / `qemu-riscv64` |
+| `measure_int4_decode.c` | **C2（int4 权重）的解码增量**：int8 / int4 / fp32 三个体同一骨架、同一校验和，用来给 PLAN-G7-BATCH §7 的 R-b 判据供数（实测 +24.5%） | 同上 |
 | `op_census.py` | which ONNX operators real exported models need, checked against `matrix.yml` | `torch`, `torchvision`, `onnx`, `pyyaml` |
 
 ## Running them
