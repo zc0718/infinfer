@@ -180,8 +180,16 @@ if(TRIGGER_TESTS)
           message(STATUS "[test] pybind11 module found: running the python consumer under ${PY_CONSUMER_INTERPRETER}")
           add_test(NAME python_bindings
                    COMMAND ${PY_CONSUMER_INTERPRETER} "${CMAKE_CURRENT_SOURCE_DIR}/test/python/test_python_bindings.py")
+          # The conversion entry points are a lazy trampoline into `python/infinfer_import`, which
+          # ships beside the module rather than inside it: the importer needs `onnx`, and a C++
+          # module that linked it would make every `.infr` consumer pay for a file format they never
+          # read. Both directories are on the path so the consumer can exercise that route.
+          #
+          # 转换入口是对 `python/infinfer_import` 的惰性跳板，那个包随模块一起发货、但不塞进模块：
+          # 导入器需要 `onnx`，而一个链了它的 C++ 模块会让每个 `.infr` 消费者为一个他永远不读的
+          # 文件格式付钱。两个目录都在路径上，消费者才能走那条路。
           set_tests_properties(python_bindings PROPERTIES
-                               ENVIRONMENT "PYTHONPATH=${PY_CONSUMER_MODULE_DIR}")
+                               ENVIRONMENT "PYTHONPATH=${PY_CONSUMER_MODULE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../python")
         endif()
       else()
         message(STATUS "[test] no pybind11 module in the package: python consumer skipped")

@@ -187,7 +187,65 @@ def test_the_adaptation_loop_converges():
     check(result["final_loss"] < result["initial_loss"] / 4.0, "the adaptation loop converged")
 
 
+def check_onnx_import():
+    """The conversion entry points exist on the module and refuse honestly.
+
+    The importer itself needs `onnx`, which is **not** a dependency of this library -- so this check
+    asserts the two things that must hold either way: the names are there, and when the dependency
+    is missing the message says what to install. When `onnx` happens to be present it does the round
+    trip as well, because a trampoline that only raises is a name, not a capability.
+    """
+    check(hasattr(infr, "onnx_check") and hasattr(infr, "onnx_to_infr"),
+          "onnx_check/onnx_to_infr are on the module")
+    try:
+        import onnx  # noqa: F401
+    except ImportError:
+        try:
+            infr.onnx_check("nothing.onnx")
+            check(False, "onnx_check without onnx should have raised")
+        except RuntimeError as error:
+            check("pip install onnx" in str(error),
+                  f"without onnx the message says what to install ({error})")
+        return
+
+    import tempfile
+    import numpy as np
+    from onnx import TensorProto, helper
+
+    work = tempfile.mkdtemp(prefix="infr-onnx-")
+    src = f"{work}/probe.onnx"
+    dst = f"{work}/probe.infr"
+    x = helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 3, 8, 8])
+    y = helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 2, 8, 8])
+    w = helper.make_tensor("w", TensorProto.FLOAT, [2, 3, 3, 3],
+                           (np.arange(54, dtype=np.float32) * 0.01).tobytes(), raw=True)
+    graph = helper.make_graph([helper.make_node("Conv", ["x", "w"], ["y"], pads=[1, 1, 1, 1])],
+                              "probe", [x], [y], [w])
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)]), src)
+    check(infr.onnx_check(src) == [], "onnx_check accepts a Conv the library implements")
+    written = infr.onnx_to_infr(src, dst)
+    check(written > 0 and written == len(open(dst, "rb").read()),
+          f"onnx_to_infr wrote {written} B")
+    # `inspect` decodes the image with the C reader the library ships, so this asserts something
+    # about the file rather than about the writer agreeing with itself. `load` is deliberately not
+    # used here: putting a whole graph's constants into the executable's legs is a separate open
+    # item, and a conversion test should not depend on it.
+    #
+    # `inspect` 用库自带的 C 读取器解码，所以这条断言说的是文件，而不是"写器跟自己一致"。这里刻意
+    # 不用 `load`：把整张图的常量放进执行器的腿是另一个未结项，转换测试不该依赖它。
+    version, nodes, slots = infr.inspect(dst)
+    # A Conv with a weight initialiser is two records, not one: the graph needs an `input` node to
+    # say where it starts. Expecting one node here was wrong, and the assertion said so by printing
+    # what it actually found instead of just failing.
+    #
+    # 带权重初始值的 Conv 是**两条**记录而不是一条：图需要一个 `input` 节点说明它从哪里开始。这里
+    # 期望一个节点是错的，而断言是把实际找到的东西打印出来，而不是只报一个失败。
+    check((version, nodes) == (2, 2) and slots >= 3,
+          f"the image it wrote decodes as v{version}, {nodes} node(s), {slots} slot(s)")
+
+
 def main():
+    check_onnx_import()
     status_ok(infr.kernel_init(), "kernel_init")
     status_ok(infr.kernel_register_grad(), "kernel_register_grad")
     test_forward_matches_a_third_implementation()

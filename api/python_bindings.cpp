@@ -473,6 +473,49 @@ PYBIND11_MODULE(infinfer_python, m) {
         py::arg("path"), py::arg("mode") = "EVAL",
         "Open an .infr image and build the graph it describes, constants included");
 
+    /* Model conversion, as a **lazy** trampoline into the pure-Python package.
+     *
+     * The importer needs `onnx`; this library does not. Linking that dependency into a C++ module
+     * would make every consumer of an `.infr` pay for a file format they never read, so the import
+     * happens inside the call and the failure is a sentence about `pip install onnx` rather than an
+     * ImportError from a module the caller never asked for.
+     *
+     * 模型转换，是对纯 Python 包的**惰性**跳板。导入器需要 `onnx`，本库不需要。把那个依赖链进一个
+     * C++ 模块，会让每个 `.infr` 的消费者为一个他永远不读的文件格式付钱，所以 import 发生在调用
+     * 内部，失败时给出的是一句关于 `pip install onnx` 的说明，而不是调用方从未要求过的模块抛出的
+     * ImportError。 */
+    m.def(
+        "inspect",
+        [](const std::string &path) {
+            std::ifstream stream(path, std::ios::binary);
+            if (!stream.good()) {
+                throw pybind11::value_error("cannot open " + path);
+            }
+            const std::string bytes((std::istreambuf_iterator<char>(stream)),
+                                    std::istreambuf_iterator<char>());
+            infr_blob_graph blob{};
+            require(infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
+            return py::make_tuple(blob.version, blob.node_count, blob.slot_count);
+        },
+        py::arg("path"),
+        "What an .infr image says it holds: (version, node count, slot count)");
+
+    m.def(
+        "onnx_check",
+        [](const std::string &source) {
+            py::module_ converter = py::module_::import("infinfer_import");
+            return converter.attr("onnx_check")(source);
+        },
+        py::arg("source"), "What an .onnx model would be refused for; an empty list means it fits");
+    m.def(
+        "onnx_to_infr",
+        [](const std::string &source, const std::string &target) {
+            py::module_ converter = py::module_::import("infinfer_import");
+            return converter.attr("onnx_to_infr")(source, target);
+        },
+        py::arg("source"), py::arg("target"),
+        "Convert an .onnx model into an .infr image; returns the bytes written");
+
     py::class_<Graph>(m, "Graph",
                       "One graph over three legs. Slots and nodes are lists of dicts; the arrays are "
                       "zero-copy views, so a numpy write is a write into the leg itself.")
