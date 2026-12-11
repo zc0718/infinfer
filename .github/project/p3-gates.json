@@ -335,6 +335,13 @@
       "what": "R3's coverage number C is generated from matrix.yml + backend.h + the guards in src/backend/*.c + cases.json, and ci.sh compares the note byte for byte: a hand-written second list cannot survive, a claimed capability the header no longer declares is red, and the two rules that decide a cell (dtype must match, guard must be live in the shipped option) are each a red-proofed selftest case"
     },
     {
+      "id": "stack",
+      "from": "project",
+      "status": "covered",
+      "by": "stack_gate.py",
+      "what": "every translation unit under src/ is compiled with -fstack-usage at -O2 and no frame exceeds the measured per-function or per-TU limit"
+    },
+    {
       "id": "blob-vocabulary",
       "from": "project",
       "status": "covered",
