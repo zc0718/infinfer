@@ -407,9 +407,9 @@ def check_loader_kinds():
     def vi(name, shape):
         return helper.make_tensor_value_info(name, TensorProto.FLOAT, shape)
 
-    def model(nodes, inputs, outputs, inits=()):
+    def model(nodes, inputs, outputs, inits=(), opset=13):
         return helper.make_model(helper.make_graph(nodes, "m", inputs, outputs, list(inits)),
-                                 opset_imports=[helper.make_opsetid("", 13)])
+                                 opset_imports=[helper.make_opsetid("", opset)])
 
     def run(name, build, reference, nchw=(1, 3, 8, 8)):
         """Import, load, run, and compare in NHWC -- the layout the image declares."""
@@ -555,6 +555,51 @@ def check_loader_kinds():
         return model([helper.make_node("Pad", ["x", "p"], ["y"])],
                      [vi("x", [1, 3, 8, 8])], [vi("y", [1, 3, 11, 11])], [p])
     run("Pad", pad, lambda x: np.pad(x, ((0, 0), (1, 2), (2, 1), (0, 0))))
+
+    # --- the fused activations, which the loader has to build out of existing kernels -----------
+    # `infr_activation_*` has bodies for every activation the image can name, but a *graph node*
+    # can only name a **kernel**, and the registry has no row for `relu6`, `hard_swish`,
+    # `hard_sigmoid`, `silu` or `relu_n1_to_1`. So a loaded node's activation becomes a short
+    # chain (`relu6` is `min(max(x, 0), 6)`), and each case here checks the composition against
+    # the definition rather than against itself.
+    # 融合激活：`infr_activation_*` 对映像能点名的每一种激活都有本体，但**图节点**只能点名
+    # **内核**，而注册表里没有 `relu6`、`hard_swish`、`hard_sigmoid`、`silu`、`relu_n1_to_1` 的行。
+    # 所以加载出来的节点的激活变成一条短链（`relu6` 就是 `min(max(x, 0), 6)`），这里每个用例都用
+    # 定义而不是用它自己去核对这条链。
+    def hard_sigmoid(values):
+        return np.clip(values / 6.0 + 0.5, 0.0, 1.0)
+
+    def charged(kind, opset=13, extra=()):
+        def build():
+            w = numpy_helper.from_array(weights, "w")
+            low = numpy_helper.from_array(np.float32(0.0), "low")
+            high = numpy_helper.from_array(np.float32(6.0), "high")
+            nodes = [helper.make_node("Conv", ["x", "w"], ["c"], pads=[1, 1, 1, 1])]
+            if kind == "Clip":
+                nodes.append(helper.make_node("Clip", ["c", "low", "high"], ["y"]))
+            elif kind == "silu":
+                nodes.append(helper.make_node("Sigmoid", ["c"], ["s"]))
+                nodes.append(helper.make_node("Mul", ["c", "s"], ["y"]))
+            elif kind == "HardSigmoid":
+                # ONNX's default is `alpha = 0.2`, a different function; the importer accepts only
+                # `1/6, 0.5`, which is `relu6(x + 3) / 6`. Spelled out so the fixture says which
+                # function it means.
+                # ONNX 的默认值是 `alpha = 0.2`，那是另一个函数；导入器只接受 `1/6, 0.5`，也就是
+                # `relu6(x + 3) / 6`。写出来，夹具才说清它指的是哪个函数。
+                nodes.append(helper.make_node("HardSigmoid", ["c"], ["y"], alpha=1.0 / 6.0, beta=0.5))
+            else:
+                nodes.append(helper.make_node(kind, ["c"], ["y"]))
+            return model(nodes, [vi("x", [1, 3, 8, 8])], [vi("y", [1, 2, 8, 8])],
+                         [w, low, high] + list(extra), opset=opset)
+        return build
+
+    run("Relu", charged("Relu"), lambda x: np.maximum(convolve(x, ohwi), 0.0))
+    run("Relu6", charged("Clip"), lambda x: np.clip(convolve(x, ohwi), 0.0, 6.0))
+    run("HardSigmoid", charged("HardSigmoid"), lambda x: hard_sigmoid(convolve(x, ohwi)))
+    run("HardSwish", charged("HardSwish", opset=14),
+        lambda x: convolve(x, ohwi) * hard_sigmoid(convolve(x, ohwi)))
+    run("silu", charged("silu"),
+        lambda x: convolve(x, ohwi) / (1.0 + np.exp(-convolve(x, ohwi))))
 
 
 def main():

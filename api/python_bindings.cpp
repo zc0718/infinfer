@@ -27,6 +27,7 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <deque>
@@ -115,6 +116,15 @@ struct Storage {
      * graph is initialised.
      * 用 deque，因为 `infr_graph_node::params` 是裸指针，在建图期间不得搬动。 */
     std::deque<ParamBlock> params;
+    /*! [en] Constants the loader had to invent to express an activation the registry has no
+     *        kernel for -- `relu6` is `min(max(x, 0), 6)`, so it needs a slot holding 6.
+     *  [zh] 为表达注册表没有内核的激活而由加载器自造的常量——`relu6` 就是 `min(max(x, 0), 6)`，
+     *        所以需要一个装着 6 的槽。 */
+    struct SyntheticConstant {
+        std::uint32_t slot;
+        float value;
+    };
+    std::vector<SyntheticConstant> constants;
     std::vector<unsigned char> retain;
     std::vector<unsigned char> persist;
     std::vector<unsigned char> scratch;
@@ -354,45 +364,107 @@ public:
         }
         persistent_bytes = (persistent_bytes * 4U) + (1U << 20U);
 
-        /*! [en] The kernel that can stand in for a node's fused activation, or null when it has
-         *        none. Throws rather than dropping it.
-         *  [zh] 能顶替节点融合激活的那个内核；节点不融合时为空。**抛出**，而不是丢掉。 */
-        const auto activation_kernel = [](const infr_blob_node &node) -> const char * {
-            if (node.act == nullptr || std::strcmp(node.act, "none") == 0) {
-                return nullptr;
-            }
-            /* The three the registry has a kernel row for. The blob can name six more
-             * (`relu6`, `relu_n1_to_1`, `hard_swish`, `hard_sigmoid`, `silu`, `sign_bit`); their
-             * bodies live behind `infr_activation_*` and have no row, so a graph node cannot name
-             * them. Saying so is the whole point: before this check existed the loader ignored
-             * `act` entirely and returned a number belonging to a different network -- a
-             * convolution followed by Relu came back with the convolution's negative values.
-             *
-             * 注册表里有内核行的三个。blob 还能点名另外六个（`relu6`、`relu_n1_to_1`、
-             * `hard_swish`、`hard_sigmoid`、`silu`、`sign_bit`）；它们的本体在 `infr_activation_*`
-             * 后面、没有行，所以图节点点不了名。说出这件事正是重点：这条检查存在之前，加载器完全
-             * 忽略了 `act`，返回一个属于另一张网络的数字——一个接 Relu 的卷积拿回来的是卷积自己的
-             * 负值。 */
-            if (std::strcmp(node.act, "relu") == 0 || std::strcmp(node.act, "tanh") == 0 ||
-                std::strcmp(node.act, "sigmoid") == 0) {
-                return node.act;
-            }
-            throw std::runtime_error(std::string("infinfer: node '") + node.op +
-                                     "' asks for the fused activation '" + node.act +
-                                     "', and the kernel registry has no row for it");
+        /*! [en] What it takes to express a node's fused activation. Everything the image can
+         *        name is either a kernel the registry already has, or a short chain of ones it
+         *        has; `sign_bit` is neither and is refused.
+         *  [zh] 表达一个节点的融合激活需要什么。映像能点名的，要么是注册表已有的内核，要么是
+         *        几个已有内核组成的短链；`sign_bit` 两者都不是，拒绝。 */
+        struct ActivationPlan {
+            std::uint32_t nodes;
+            std::uint32_t scratch; /* slots the chain writes through, constants excluded */
+            std::uint32_t constants;
+            bool supported;
         };
+        const auto activation_plan = [](const char *act) -> ActivationPlan {
+            if (act == nullptr || std::strcmp(act, "none") == 0) {
+                return {0U, 0U, 0U, true};
+            }
+            if (std::strcmp(act, "relu") == 0 || std::strcmp(act, "tanh") == 0 ||
+                std::strcmp(act, "sigmoid") == 0) {
+                return {1U, 0U, 0U, true}; /* one node, named straight at the kernel */
+            }
+            if (std::strcmp(act, "silu") == 0) {
+                return {2U, 1U, 0U, true}; /* x * sigmoid(x) */
+            }
+            if (std::strcmp(act, "relu6") == 0 || std::strcmp(act, "relu_n1_to_1") == 0) {
+                return {2U, 1U, 2U, true}; /* min(max(x, low), high) */
+            }
+            if (std::strcmp(act, "hard_sigmoid") == 0) {
+                return {4U, 3U, 4U, true}; /* clip(x/6 + 0.5, 0, 1) */
+            }
+            if (std::strcmp(act, "hard_swish") == 0) {
+                return {5U, 4U, 4U, true}; /* x * clip(x/6 + 0.5, 0, 1) */
+            }
+            return {0U, 0U, 0U, false};
+        };
+        const auto activation_name = [](const infr_blob_node &node) { return node.act == nullptr ? "none" : node.act; };
 
-        /* One blob node may become two rows. Counted first so the tables are sized once, and so a
-         * refusal lands before anything is allocated.
-         * 一个 blob 节点可能变成两行。先数一遍：表只定一次尺寸，拒绝也落在任何分配之前。 */
+        /* The image carries a fused activation as a node **attribute** (`conv2d` with `act =
+         * relu`), and `infr_graph_node` has no field for one -- so an activated node becomes a
+         * chain: the producer writes a slot the image does not name, and the chain writes the one
+         * it does. Writing both into one slot would be "a slot written twice", which
+         * `infr_graph_init` refuses.
+         *
+         * Everything the chain needs is built from kernels that already exist. The alternative --
+         * refusing `relu6`, `silu`, `hard_swish` and `hard_sigmoid` because there is no kernel row
+         * for them -- made every MobileNet-shaped model unloadable, and the alternative this
+         * loader had before *that* was worse still: it ignored `act` and returned numbers from a
+         * different network (a convolution followed by Relu came back negative).
+         *
+         * 映像把融合激活当成节点的**属性**（`conv2d` 带 `act = relu`），而 `infr_graph_node` 没有
+         * 这一格——所以带激活的节点变成一条链：产出者写一个映像没有点名的槽，链写它点名的那一个。
+         * 两个都写同一个槽会构成"槽被写了两次"，`infr_graph_init` 正是因此拒绝。
+         *
+         * 链需要的一切都由已有的内核拼成。另一条路——因为注册表没有它们的行而拒绝 `relu6`、
+         * `silu`、`hard_swish`、`hard_sigmoid`——会让每一种 MobileNet 形状的模型都装不进来；而
+         * 这个加载器在那之前的那条路更糟：它忽略 `act`、返回另一张网络的数字（接了 Relu 的卷积
+         * 拿回来的是负值）。 */
         std::uint32_t split_count = 0U;
+        std::uint32_t extra_slots = 0U;
+        std::uint32_t extra_constants = 0U;
+        std::size_t extra_persist_bytes = 0U;
+        std::size_t extra_activation_bytes = 0U;
         for (std::uint32_t i = 0U; i < blob.node_count; ++i) {
             infr_blob_node node{};
             require(infr_blob_graph_node(&blob, i, &node));
-            split_count += activation_kernel(node) != nullptr ? 1U : 0U;
+            const ActivationPlan plan = activation_plan(activation_name(node));
+            if (!plan.supported) {
+                throw std::runtime_error(std::string("infinfer: node '") + node.op +
+                                         "' asks for the fused activation '" + activation_name(node) +
+                                         "', which is neither a kernel nor a chain of them");
+            }
+            if (plan.nodes == 0U) {
+                continue;
+            }
+            if (node.output_count != 1U) {
+                throw std::runtime_error(std::string("infinfer: node '") + node.op +
+                                         "' carries an activation and " + std::to_string(node.output_count) +
+                                         " outputs");
+            }
+            infr_blob_slot out{};
+            require(infr_blob_graph_slot(&blob, node.outputs[0], &out));
+            std::size_t elements = 1U;
+            for (std::uint32_t axis = 0U; axis < out.rank; ++axis) {
+                elements *= out.dims[axis];
+            }
+            split_count += plan.nodes;
+            /* One more slot than the chain needs: the producer writes a slot the image does not
+             * name, and the chain reads that one.
+             * 比链本身多一个槽：产出者写一个映像没有点名的槽，链读的就是它。 */
+            extra_slots += 1U + plan.scratch + plan.constants;
+            extra_constants += plan.constants;
+            extra_persist_bytes += plan.constants * elements * sizeof(float);
+            extra_activation_bytes += (1U + plan.scratch) * elements * sizeof(float);
         }
 
-        store->slots.resize(blob.slot_count + split_count);
+        /* The invented slots are the loader's own, so they have to be paid for out of the same
+         * two legs: a constant is a parameter (persist), a scratch is an activation (workspace).
+         * 自造的槽是加载器自己的，所以要在同样两条腿上付账：常量是参数（持久腿），临时槽是激活
+         * （工作区）。 */
+        persistent_bytes += extra_persist_bytes;
+        activation_bytes += extra_activation_bytes;
+
+        store->slots.resize(blob.slot_count + extra_slots);
         for (std::uint32_t i = 0U; i < blob.slot_count; ++i) {
             infr_blob_slot slot{};
             require(infr_blob_graph_slot(&blob, i, &slot));
@@ -425,32 +497,70 @@ public:
 
         std::uint32_t next_scratch = blob.slot_count;
         store->nodes.reserve(blob.node_count + split_count);
+        /*! [en] One more row, reading `inputs` and writing `outputs` (this version: one output).
+         *  [zh] 再加一行，读 `inputs`、写 `outputs`（本版本只有一个输出）。 */
+        const auto add_row = [&store](const char *op_name, std::initializer_list<std::uint32_t> inputs,
+                                      std::uint32_t output) {
+            auto block = std::make_unique<std::uint32_t[]>(inputs.size() + 1U);
+            std::size_t at = 0U;
+            for (std::uint32_t id : inputs) {
+                block[at++] = id;
+            }
+            block[at] = output;
+            store->op_names.emplace_back(op_name);
+            infr_graph_node row{};
+            row.op = store->op_names.back().c_str();
+            row.inputs = block.get();
+            row.input_count = static_cast<std::uint32_t>(inputs.size());
+            row.outputs = block.get() + inputs.size();
+            row.output_count = 1U;
+            store->nodes.push_back(row);
+            store->edges.push_back(std::move(block));
+        };
+        /*! [en] A workspace slot shaped like `like`.
+         *  [zh] 一个与 `like` 同形的临时槽。 */
+        const auto spare_slot = [&store, &next_scratch](std::uint32_t like) {
+            const std::uint32_t id = next_scratch++;
+            store->slots[id] = store->slots[like];
+            store->slots[id].is_parameter = 0U;
+            return id;
+        };
+        /*! [en] A constant slot shaped like `like`, filled with `value` after init.
+         *  [zh] 一个与 `like` 同形的常量槽，init 之后填 `value`。
+         *
+         * @note [en] Full size, not one element, because `maximum`/`minimum` require both operands
+         *            to have the same element count (only `scale`/`shift` read a scalar). The
+         *            price is real and it is **permanent**: a `relu6` costs two tensors' worth of
+         *            persist leg. Expressing the clamp with `scale`/`shift`/`relu` instead would
+         *            trade that for six scratch slots, i.e. six tensors of *workspace*, which is
+         *            worse for the peak a microcontroller has to fit. The fix that removes both is
+         *            a kernel row for `relu6` -- `src/kernel/scalar/activation.c` already has the
+         *            body -- and that is matrix work, not loader work.
+         * @note [zh] 全尺寸而不是一个元素，因为 `maximum`/`minimum` 要求两侧元素数相等（只有
+         *            `scale`/`shift` 读标量）。代价真实且**永久**：一个 `relu6` 要吃掉两个张量
+         *            大小的持久腿。改用 `scale`/`shift`/`relu` 表达夹取，换来的是六个临时槽，
+         *            即六个张量大小的**工作区**，对单片机要装下的峰值更糟。两面都能去掉的办法是
+         *            给 `relu6` 一条内核行——`src/kernel/scalar/activation.c` 里本体已经写好了
+         *            ——那属于矩阵工作，不属于加载器。
+         */
+        const auto constant_slot = [&store, &next_scratch](std::uint32_t like, float value) {
+            const std::uint32_t id = next_scratch++;
+            store->slots[id] = store->slots[like];
+            store->slots[id].is_parameter = 1U;
+            store->constants.push_back({id, value});
+            return id;
+        };
         for (std::uint32_t i = 0U; i < blob.node_count; ++i) {
             infr_blob_node node{};
             require(infr_blob_graph_node(&blob, i, &node));
-            const char *activation = activation_kernel(node);
+            const std::uint32_t plan_nodes = activation_plan(activation_name(node)).nodes;
             auto block = std::make_unique<std::uint32_t[]>(node.input_count + node.output_count);
             std::memcpy(block.get(), node.inputs, node.input_count * sizeof(std::uint32_t));
             std::memcpy(block.get() + node.input_count, node.outputs,
                         node.output_count * sizeof(std::uint32_t));
             std::uint32_t scratch = 0U;
-            if (activation != nullptr) {
-                if (node.output_count != 1U) {
-                    throw std::runtime_error(std::string("infinfer: node '") + node.op +
-                                             "' carries an activation and " +
-                                             std::to_string(node.output_count) + " outputs");
-                }
-                /* The producer writes a slot the image does not name; the activation then writes
-                 * the slot it does. Writing both into one slot would be "a slot written twice",
-                 * which `infr_graph_init` refuses -- and in-place activation is not in the graph
-                 * ABI for that reason.
-                 *
-                 * 产出者写一个映像没有点名的槽，激活再写它点名的那一个。两个都写同一个槽会构成
-                 * "槽被写了两次"，`infr_graph_init` 正是因此拒绝——图 ABI 里没有就地激活。 */
-                scratch = next_scratch++;
-                infr_graph_slot &spare = store->slots[scratch];
-                spare = store->slots[node.outputs[0]];
-                spare.is_parameter = 0U; /* a workspace slot, not another copy of the constant */
+            if (plan_nodes != 0U) {
+                scratch = spare_slot(node.outputs[0]);
                 block[node.input_count] = scratch;
             }
 
@@ -626,20 +736,64 @@ public:
             store->nodes.push_back(row);
             store->edges.push_back(std::move(block));
 
-            if (activation != nullptr) {
-                auto act_block = std::make_unique<std::uint32_t[]>(2U);
-                act_block[0] = scratch;
-                act_block[1] = node.outputs[0];
-                store->op_names.emplace_back(activation);
-                infr_graph_node act{};
-                act.op = store->op_names.back().c_str();
-                act.inputs = act_block.get();
-                act.input_count = 1U;
-                act.outputs = act_block.get() + 1;
-                act.output_count = 1U;
-                store->nodes.push_back(act);
-                store->edges.push_back(std::move(act_block));
+            if (plan_nodes != 0U) {
+                /* The chain, in the formulas the importer guarantees it accepted: `relu6` is
+                 * `Clip(0, 6)`, `hard_sigmoid` is `alpha = 1/6, beta = 0.5`, `hard_swish` is
+                 * `x * hard_sigmoid(x)` and `silu` is `x * sigmoid(x)`. Composed from kernels the
+                 * registry already carries, so nothing here needs a matrix row of its own.
+                 *
+                 * 这条链用的公式正是导入器保证它接受的那些：`relu6` 是 `Clip(0, 6)`，
+                 * `hard_sigmoid` 是 `alpha = 1/6, beta = 0.5`，`hard_swish` 是
+                 * `x * hard_sigmoid(x)`、`silu` 是 `x * sigmoid(x)`。全部由注册表已经带着的内核
+                 * 组成，所以这里没有一行需要自己的矩阵格。 */
+                const char *act = activation_name(node);
+                const std::uint32_t target = node.outputs[0];
+                if (std::strcmp(act, "relu") == 0 || std::strcmp(act, "tanh") == 0 ||
+                    std::strcmp(act, "sigmoid") == 0) {
+                    add_row(act, {scratch}, target);
+                } else if (std::strcmp(act, "silu") == 0) {
+                    const std::uint32_t gate = spare_slot(scratch);
+                    add_row("sigmoid", {scratch}, gate);
+                    add_row("mul", {scratch, gate}, target);
+                } else if ((std::strcmp(act, "relu6") == 0) || (std::strcmp(act, "relu_n1_to_1") == 0)) {
+                    const bool six = std::strcmp(act, "relu6") == 0;
+                    const std::uint32_t low = constant_slot(scratch, six ? 0.0F : -1.0F);
+                    const std::uint32_t high = constant_slot(scratch, six ? 6.0F : 1.0F);
+                    const std::uint32_t held = spare_slot(scratch);
+                    add_row("maximum", {scratch, low}, held);
+                    add_row("minimum", {held, high}, target);
+                } else {
+                    /* `hard_sigmoid` and `hard_swish` share four steps; `hard_swish` multiplies
+                     * the gate by the input it came from.
+                     * `hard_sigmoid` 与 `hard_swish` 共用四步；后者再拿输入乘这道门。 */
+                    const std::uint32_t sixth = constant_slot(scratch, 1.0F / 6.0F);
+                    const std::uint32_t half = constant_slot(scratch, 0.5F);
+                    const std::uint32_t low = constant_slot(scratch, 0.0F);
+                    const std::uint32_t high = constant_slot(scratch, 1.0F);
+                    const std::uint32_t scaled = spare_slot(scratch);
+                    const std::uint32_t shifted = spare_slot(scratch);
+                    const std::uint32_t held = spare_slot(scratch);
+                    const std::uint32_t gate = std::strcmp(act, "hard_swish") == 0 ? spare_slot(scratch) : target;
+                    add_row("mul", {scratch, sixth}, scaled);
+                    add_row("add", {scaled, half}, shifted);
+                    add_row("maximum", {shifted, low}, held);
+                    add_row("minimum", {held, high}, gate);
+                    if (std::strcmp(act, "hard_swish") == 0) {
+                        add_row("mul", {scratch, gate}, target);
+                    }
+                }
             }
+        }
+
+        /* The plan and the chain have to agree about how many slots each activation costs, or the
+         * tables are sized wrong in a way nothing downstream would report. Cheap to check, so it
+         * is checked.
+         * 计划与链对每种激活占多少槽必须一致，否则表的尺寸就是错的，而下游没有任何东西会报这件事。
+         * 检查很便宜，所以检查。
+         */
+        if ((next_scratch != blob.slot_count + extra_slots) ||
+            (store->constants.size() != extra_constants)) {
+            throw std::runtime_error("infinfer: the activation plan and its lowering disagree");
         }
 
         store->scratch.assign(activation_bytes, 0U);
@@ -651,6 +805,18 @@ public:
         if (copied < 0) {
             throw std::runtime_error(std::string("infinfer: constants -> ") +
                                      status_name(static_cast<infr_status>(copied)));
+        }
+        /* The invented constants land here, in the same window the image's own constants use --
+         * after the persist leg exists and **before** it is sealed. Sealing is what makes the
+         * region read-only, so a write afterwards would be refused or lost.
+         * 自造的常量落在与映像自带常量同一个窗口里——持久腿已经存在、且**尚未**封存。封存正是让区域
+         * 变成只读的那一步，其后的写入会被拒或丢失。 */
+        for (const Storage::SyntheticConstant &constant : store->constants) {
+            auto *values = static_cast<float *>(infr_graph_slot_data(graph->graph(), constant.slot));
+            if (values == nullptr) {
+                throw std::runtime_error("infinfer: an invented constant slot has no storage");
+            }
+            std::fill(values, values + store->slots[constant.slot].elem_count, constant.value);
         }
         graph->seal();
         return graph;
