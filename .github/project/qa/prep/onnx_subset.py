@@ -18,7 +18,7 @@ import runpy
 import sys
 
 _REPO = pathlib.Path(__file__).resolve().parents[4]
-_CODE = _REPO / "python" / "infinfer_import"
+_CODE = _REPO / "api" / "infinfer_import"
 _TARGET = _CODE / "onnx_subset.py"
 
 # The QA scripts put their own directory at the front of `sys.path` and then say `import blobfmt`,

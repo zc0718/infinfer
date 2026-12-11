@@ -568,6 +568,20 @@ else()  # general package
       COMPONENT python_bindings
     )
 
+    # The importer is Python beside the module, not C++ inside it: it needs `onnx`, and a module that
+    # linked that would make every consumer of an `.infr` pay for a file format they never read. It
+    # ships with the same component, in the same directory, so `import infinfer_python as infr` and
+    # `infr.onnx_to_infr(...)` work without the caller setting a path.
+    #
+    # 导入器是模块**旁边的 Python**，而不是模块**里面的 C++**：它需要 `onnx`，而链了它的模块会让每个
+    # `.infr` 消费者为一个他永远不读的文件格式付钱。它随同一个 component、装到同一个目录，于是
+    # `import infinfer_python as infr` 之后 `infr.onnx_to_infr(...)` 直接可用，调用方不必设路径。
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/api/infinfer_import"
+      DESTINATION lib
+      COMPONENT python_bindings
+      FILES_MATCHING PATTERN "*.py"
+    )
+
     message(STATUS "Python module '${PYTHON_MODULE_NAME}' will be built")
   else()
     message(STATUS "Python bindings disabled")

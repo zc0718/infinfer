@@ -189,7 +189,7 @@ if(TRIGGER_TESTS)
           # 导入器需要 `onnx`，而一个链了它的 C++ 模块会让每个 `.infr` 消费者为一个他永远不读的
           # 文件格式付钱。两个目录都在路径上，消费者才能走那条路。
           set_tests_properties(python_bindings PROPERTIES
-                               ENVIRONMENT "PYTHONPATH=${PY_CONSUMER_MODULE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../python")
+                               ENVIRONMENT "PYTHONPATH=${PY_CONSUMER_MODULE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../api")
         endif()
       else()
         message(STATUS "[test] no pybind11 module in the package: python consumer skipped")
