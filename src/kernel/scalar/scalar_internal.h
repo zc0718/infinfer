@@ -199,6 +199,26 @@ infr_status infr_scalar_sub_i8(const void *const *inputs, void *const *outputs, 
                                const infr_quant *quant);
 
 /**
+ * @brief [en] Int8 lookup table: `y[i] = table[(uint8_t)x[i]]`, 256 entries, one byte each.
+ * @brief [zh] int8 查表：`y[i] = table[(uint8_t)x[i]]`，256 项、每项一个字节。
+ * @note [en] The table is `inputs[1]` and holds **quantised bytes**, so nothing is requantised here:
+ *            the table's contents are the answer, which is the whole reason a table can be generated
+ *            offline by a script that knows the calibration range. An int8 domain has exactly 256
+ *            values, so the size is the dtype's and not a parameter -- which is also what keeps a
+ *            shape out of a kernel signature.
+ * @note [zh] 表是 `inputs[1]`，装的是**量化后的字节**，所以这里不做任何再量化：表的内容就是答案，
+ *            〜这也正是表可以由一个知道标定区间的脚本离线生成的全部原因。int8 的定义域恰好 256 个
+ *            〜值，所以这个尺寸属于 dtype 而不是参数——这也正是内核签名里不必出现形状的原因。
+ * @note [en] Output may alias the input: a lookup table is the one operator where an in-place pass
+ *            is exactly as correct, because every output byte is read before anything is written.
+ * @note [zh] 输出可以与输入同一缓冲区：查表是唯一一个就地跑同样正确的算子，因为每个输出字节都在
+ *           〜写入任何东西之前就已经读出。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_lut_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                               const infr_quant *quant);
+
+/**
  * @brief [en] Elementwise binary multiply over `element_count` floats.
  * @brief [zh] 对 `element_count` 个 float 做逐元素二元乘法。
  * @since 0.1.0

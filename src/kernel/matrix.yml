@@ -389,6 +389,38 @@ kernels:
     # 定义。与 `add` 同一安排——它的反向同样不是自己的内核。
     grad: done
     grad_tests: [GradSub/MatchesCentralDifference]
+  # A 256-entry int8 lookup table. The operator exists because a calibator can turn any monotone
+  # float function into 256 bytes offline and then pay one load per element on the target -- no
+  # exp, no division, no branch. The size is the **dtype's**, not a parameter: an int8 domain has
+  # exactly 256 values, so the kernel signature still carries no shape.
+  #
+  # Neither framework row claims it: ONNX has no lookup operator an importer could translate a
+  # calibrated activation into, and TFLite's own LUT op is produced by its converter rather than by
+  # a model author. The node exists for a builder that has the table.
+  #
+  # 一张 256 项 int8 查表。算子存在的理由是：标定能把任何单调浮点函数离线变成 256 个字节，然后在目标
+  # 上每个元素付一次读——不调 exp、不除、不分支。尺寸属于 **dtype** 而不是参数：int8 定义域恰好
+  # 256 个值，所以内核签名里仍然不出现形状。
+  #
+  # 两个框架行都不认领它：ONNX 没有哪个查表算子能让导入器把一条标定过的激活翻译过来，而 TFLite 自己
+  # 的 LUT 算子由它的转换器产生、不由模型作者写。节点服务于手里有那张表的构造方。
+  lut:
+    tflite: []
+    onnx: []
+    dtype_quant: [[int8, tensor]]
+    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: todo, arm_m: na, rvv: todo, vendor: na }
+    # A table is a step function, so its derivative is zero almost everywhere and undefined at the
+    # steps; there is nothing to register and nothing a caller could train through.
+    #
+    # 查表是一个阶梯函数，所以它的导数几乎处处为零、在台阶处无定义；没有东西可以注册，也没有调用方
+    # 能训过它。
+    grad: no-grad
+    grad_why: >-
+      the table is a step function: its derivative is zero between entries and undefined at them,
+      so there is no body to register and nothing a training step could move
+    # 表是阶梯函数：项与项之间为零、在项上无定义，所以没有体可注册、也没有训练步能移动的东西。
+    node: true
+
   maximum:
     tflite: [MAXIMUM]
     onnx: [{op: Max}]

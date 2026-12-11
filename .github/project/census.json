@@ -314,6 +314,10 @@
       "KernelParityElemental/MinimumMatchesDoubleReference",
       "KernelParityElemental/MinimumPropagatesNaN"
     ],
+    "lut/int8/tensor/scalar": [
+      "LutKernel/MatchesTheGeneratedTable",
+      "LutKernel/TheIndexIsUnsigned"
+    ],
     "mul/fp32/none/arm_neon": [
       "KernelParityMulNeon/Fp32MatchesScalarBitwise"
     ],

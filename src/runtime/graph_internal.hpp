@@ -403,6 +403,15 @@ inline constexpr op_row kOps[] = {
      * `params`——它报告的一切都在操作数自己的槽里；而与 `embedding` 的
      * 下标操作数一样，它是"一节点一 dtype"唯一撑不住的地方，那正是
      * `index_output` 记下的事。 */
+    /* `lut` is a kernel row, not a composed one: the whole operator is one body that reads a
+     * 256-entry table and writes the byte it found. What the graph contributes is the check the
+     * kernel cannot make -- that operand two **is** those 256 bytes -- which is why the row carries
+     * arity 2 and nothing else: no parameters, no rounding, no workspace.
+     *
+     * `lut` 是内核行而不是组合行：整个算子就是一个读 256 项表、写下它找到的那个字节的体。图贡献的是
+     * 内核做不了的那个检查——第二个操作数**就是**那 256 个字节——这也是这一行只需要元数 2 的原因：
+     * 没有参数、没有舍入、没有工作区。 */
+    {"lut", nullptr, false, 2U, /*mixed_dtype=*/false, /*composed=*/false},
     {"shape", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true,
      /*arity_min=*/0U,
      /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false, /*outputs=*/1U,

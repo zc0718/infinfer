@@ -35,6 +35,7 @@
 | add | kernel row | 矩阵：fp32/none:done/int8/tensor:na |
 | div | kernel row | 矩阵：na |
 | leaky_relu | kernel row | 矩阵：na |
+| lut | kernel row | 矩阵：na |
 | maximum | kernel row | 矩阵：na |
 | minimum | kernel row | 矩阵：na |
 | mul | kernel row | 矩阵：done |
@@ -81,6 +82,7 @@
 | add | kernel row | 矩阵：fp32/none:done/int8/tensor:na |
 | div | kernel row | 矩阵：na |
 | leaky_relu | kernel row | 矩阵：na |
+| lut | kernel row | 矩阵：na |
 | maximum | kernel row | 矩阵：na |
 | minimum | kernel row | 矩阵：na |
 | mul | kernel row | 矩阵：done |

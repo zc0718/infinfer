@@ -1,0 +1,13 @@
+{
+  "name": "lut",
+  "what": "a 256-entry int8 tanh table and the mapping it computes over the whole domain",
+  "table": "table.i8 (256 bytes, index = unsigned byte value)",
+  "input": "input.i8 (256 bytes, every value in [-128, 127])",
+  "expect": "expect.i8 (256 bytes, table[input as uint8])",
+  "input_scale": 32.0,
+  "generated_by": ".github/project/qa/prep/emit_lut_table.py",
+  "python": {
+    "numpy": "1.26.4",
+    "math": "math"
+  }
+}

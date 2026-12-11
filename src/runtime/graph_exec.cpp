@@ -543,6 +543,36 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
             if (slot_dtype(slots[out]) != INFR_DTYPE_I32 || y_shape.rank != 1U || y_shape.dims[0] != x_shape.rank) {
                 return INFR_ERR_INVALID_ARGUMENT;
             }
+        } else if (same_name(node.op, "lut")) {
+            /* A lookup table is `y[i] = table[x[i]]`, and the graph's job is the part the kernel
+             * cannot see: that the second operand **is** a 256-entry table and not just some other
+             * tensor of the same dtype. The count is the dtype's, not a parameter -- an int8 domain
+             * has exactly 256 values -- so what init checks is that the slot carries exactly those
+             * 256 bytes and nothing else.
+             *
+             * A table that is longer is refused as well as one that is shorter: a 512-byte slot
+             * would mean the caller is passing something else (two tables, or a table plus its
+             * inverse) and the kernel would silently use the first half.
+             *
+             * 查表就是 `y[i] = table[x[i]]`，而图负责的是内核看不见的那部分：第二个操作数**确实**
+             * 是一张 256 项的表，而不是另一个同 dtype 的张量。这个数目属于 dtype 而不是参数——int8
+             * 定义域恰好 256 个值——所以 init 检查的是该槽恰好装着 256 字节、不多不少。
+             *
+             * 比需要的长与比需要的短一样被拒：一个 512 字节的槽意味着调用方传的是别的东西（两张表、
+             * 或者一张表加它的逆），而内核会静静地只用前一半。 */
+            if (node.input_count != 2U || node.params != nullptr) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if ((slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_I8) ||
+                (slot_dtype(slots[node.inputs[1]]) != INFR_DTYPE_I8) || (slot_dtype(slots[out]) != INFR_DTYPE_I8)) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            if (slots[node.inputs[1]].elem_count != 256U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (slots[out].elem_count != slots[node.inputs[0]].elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
         } else if (same_name(node.op, "reshape")) {
             /* A **view**: the same bytes under another shape, so the only thing to refuse is a
              * reshape that would have to move data to be true. On a contiguous buffer every
