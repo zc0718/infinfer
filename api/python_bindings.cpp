@@ -30,6 +30,9 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
 #include <memory>
 #include <string>
 #include <vector>
@@ -99,6 +102,20 @@ struct Storage {
     std::vector<unsigned char> scratch;
 };
 
+/* Module-level functions have no `Graph` instance, so `Graph::check` is out of reach there; this is
+ * the same idea as a free function. Two spellings of "turn a status into an exception" is one too
+ * many, but the alternative -- making every module-level call pass a Graph it does not have -- is
+ * worse.
+ *
+ * 模块级函数没有 `Graph` 实例，够不着 `Graph::check`；这个自由函数就是同一件事的另一种写法。
+ * "把状态变成异常"写两遍已经多了一套，但另一条路——让每个模块级调用都传一个它没有的 Graph——
+ * 更糟。 */
+void require(infr_status status) {
+    if (status != INFR_OK) {
+        throw std::runtime_error(status_name(status));
+    }
+}
+
 class Graph {
 public:
     Graph(py::sequence slots, py::sequence nodes, const std::string& mode, std::size_t workspace_bytes,
@@ -120,6 +137,34 @@ public:
             row.cols = entry.contains("cols") ? py::cast<std::uint32_t>(entry["cols"]) : row.elem_count;
             row.is_parameter =
                 entry.contains("is_parameter") ? py::cast<std::uint32_t>(entry["is_parameter"]) : 0U;
+            /* dtype, quantisation and shape are optional so that the four-key spelling this
+             * module shipped with keeps working -- but they are read when present, because a slot
+             * built from a blob is only faithful if its int8 payload is still called int8. A
+             * loader that dropped these three would silently feed quantised weights to a
+             * floating-point kernel, which answers plausible garbage.
+             *
+             * dtype、量化与形状是可选的，好让本模块原有的四键写法继续成立——但**给了就读**，
+             * 因为从一个 blob 建出来的槽只有把 int8 载荷仍然叫 int8 才算忠实。丢掉这三样的加载器
+             * 会把量化权重喂给浮点内核，而它答出来的是看起来很合理的垃圾。 */
+            if (entry.contains("dtype")) {
+                row.dtype = static_cast<infr_dtype>(py::cast<int>(entry["dtype"]));
+            }
+            if (entry.contains("quant")) {
+                const py::dict quant = py::cast<py::dict>(entry["quant"]);
+                row.quant.kind =
+                    static_cast<infr_quant_kind>(py::cast<int>(quant["kind"]));
+                row.quant.scale = py::cast<float>(quant["scale"]);
+                row.quant.zero_point = py::cast<std::int32_t>(quant["zero_point"]);
+            }
+            if (entry.contains("shape")) {
+                const py::dict shape = py::cast<py::dict>(entry["shape"]);
+                row.shape.rank = py::cast<std::uint8_t>(shape["rank"]);
+                row.shape.elem_count = py::cast<std::uint32_t>(shape["elem_count"]);
+                const auto dims = py::cast<std::vector<std::uint32_t>>(shape["dims"]);
+                for (std::size_t axis = 0; (axis < dims.size()) && (axis < INFR_TENSOR_MAX_RANK); ++axis) {
+                    row.shape.dims[axis] = dims[axis];
+                }
+            }
             slots_.push_back(row);
         }
         auto& nodes_ = store_->nodes;
@@ -188,6 +233,29 @@ public:
      *
      * C 的枚举不是注册过的 Python 类型，而给它注册一个等于给 C API 已定义的码再发明一套拼写；
      * `int` 加 `status_name` 保持单一词汇。直接返回枚举会让第一个被打开的构建在第一次调用就失败。 */
+    /* The loader is the one caller that needs the object itself rather than a view: it puts a
+     * blob's payloads where `infr_graph_slot_data` points, and that call wants `infr_graph *`.
+     * 加载器是唯一需要对象本身、而不是视图的调用方：它要把 blob 的载荷放到
+     * `infr_graph_slot_data` 指的位置，而那个调用要的是 `infr_graph *`。 */
+    infr_graph *graph() { return &graph_; }
+    const Storage &storage() const { return *store_; }
+
+    /* Put a blob's payloads where `infr_graph_slot_data` points. Returns how many slots were
+     * filled, or throws -- a partial copy would leave the graph reading zeros, and zeros are a
+     * perfectly valid tensor, so silence here is the one failure mode worth an exception.
+     *
+     * 把 blob 的载荷放到 `infr_graph_slot_data` 指的位置。返回填了几个槽，或者抛异常——只拷一半
+     * 会让图读到零，而零是完全合法的张量，所以这里"沉默"正是最该抛异常的那种失败。 */
+    std::int32_t load_constants(const std::string &image) {
+        infr_blob_graph blob{};
+        require(infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob));
+        const std::int32_t copied = infr_blob_graph_constants(&blob, &graph_);
+        if (copied < 0) {
+            throw std::runtime_error(status_name(static_cast<infr_status>(copied)));
+        }
+        return copied;
+    }
+
     int forward() { return static_cast<int>(infr_graph_forward(&graph_)); }
     int backward() { return static_cast<int>(infr_graph_backward(&graph_)); }
     int step(float learning_rate) { return static_cast<int>(infr_graph_step(&graph_, learning_rate)); }
@@ -279,17 +347,155 @@ PYBIND11_MODULE(infinfer_python, m) {
         "status_name", [](int status) { return status_name(static_cast<infr_status>(status)); }, py::arg("status"),
         "A status code as a searchable name");
 
+    m.def(
+        "load",
+        [](const std::string &path, const std::string &mode) -> std::unique_ptr<Graph> {
+            std::ifstream stream(path, std::ios::binary);
+            if (!stream.good()) {
+                throw pybind11::value_error("cannot open " + path);
+            }
+            const std::string bytes((std::istreambuf_iterator<char>(stream)),
+                                    std::istreambuf_iterator<char>());
+            infr_blob_graph blob{};
+            require(infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
+
+            /* Legs are sized from the blob rather than guessed: a slot with no payload is written
+             * by the graph, so the bytes those slots need are exactly the activation/workspace
+             * high-water mark, and the slots flagged persistent are the state. A caller in a tight
+             * memory budget can still build a `Graph` by hand and use `copy_constants`.
+             *
+             * 腿按 blob 自己的信息定尺而不是猜：没有载荷的槽由图写入，于是这些槽需要的字节正好是
+             * 激活/工作区的高水位；带持久标志的槽就是状态。内存紧的调用方仍可手搭 `Graph` 再用
+             * `copy_constants`。 */
+            std::size_t activation_bytes = 0;
+            std::size_t state_bytes = 0;
+            for (std::uint32_t i = 0; i < blob.slot_count; ++i) {
+                infr_blob_slot slot{};
+                require(infr_blob_graph_slot(&blob, i, &slot));
+                if (slot.byte_len != 0U) {
+                    continue;
+                }
+                std::size_t elements = 1U;
+                for (std::uint32_t axis = 0; axis < slot.rank; ++axis) {
+                    elements *= slot.dims[axis];
+                }
+                const std::size_t width = slot.dtype == INFR_DTYPE_I8 ? 1U : 4U;
+                if ((slot.flags & 1U) != 0U) {
+                    state_bytes += elements * width;
+                } else {
+                    activation_bytes += elements * width;
+                }
+            }
+            if (activation_bytes == 0U) {
+                activation_bytes = 64U;
+            }
+
+            py::list slot_list;
+            for (std::uint32_t i = 0; i < blob.slot_count; ++i) {
+                infr_blob_slot slot{};
+                require(infr_blob_graph_slot(&blob, i, &slot));
+                /* Per-channel scales cannot travel through `infr_quant`: that record has a kind, a
+                 * scale and a zero point, and no table. Refusing here rather than dropping the
+                 * kind is the difference between "this image needs a path we do not have" and a
+                 * graph that runs with one scale for a tensor that was quantised per row -- which
+                 * answers plausible garbage. The C API does carry the table
+                 * (`infr_blob_slot::channel_scales`), so a caller with that path can use it.
+                 *
+                 * 逐通道 scale 走不了 `infr_quant`：那条记录只有种类、一个 scale 和一个零点，没有表。
+                 * 在这里拒绝、而不是把种类丢掉，区别在于"这张映像需要一条我们还给不出的路径"和
+                 * "一个按行量化的张量用同一个 scale 跑起来"——后者答出来的是看起来很合理的垃圾。
+                 * C API 那边带着表（`infr_blob_slot::channel_scales`），有那条路径的调用方可以用。 */
+                if (slot.quant_kind == INFR_QUANT_PER_CHANNEL) {
+                    throw std::runtime_error(
+                        "infinfer: slot '" + std::string(slot.name) +
+                        "' is quantised per channel, and the graph ABI has no channel table; "
+                        "use the C API (infr_blob_graph_slot) for this image");
+                }
+                py::dict entry;
+                std::size_t elements = 1U;
+                py::list dims;
+                for (std::uint32_t axis = 0; axis < slot.rank; ++axis) {
+                    elements *= slot.dims[axis];
+                    dims.append(slot.dims[axis]);
+                }
+                entry["name"] = py::str(slot.name);
+                entry["elem_count"] = elements;
+                entry["rows"] = slot.rank >= 2U ? slot.dims[0] : 1U;
+                entry["cols"] = slot.rank >= 2U ? slot.dims[1] : elements;
+                entry["is_parameter"] = slot.byte_len == 0U ? 0U : 1U;
+                entry["dtype"] = static_cast<int>(slot.dtype);
+                py::dict quant;
+                quant["kind"] = static_cast<int>(slot.quant_kind);
+                quant["scale"] = slot.scale;
+                quant["zero_point"] = slot.zero_point;
+                entry["quant"] = quant;
+                py::dict shape;
+                shape["rank"] = slot.rank;
+                shape["elem_count"] = elements;
+                shape["dims"] = dims;
+                entry["shape"] = shape;
+                slot_list.append(entry);
+            }
+
+            py::list node_list;
+            for (std::uint32_t i = 0; i < blob.node_count; ++i) {
+                infr_blob_node node{};
+                require(infr_blob_graph_node(&blob, i, &node));
+                py::dict entry;
+                entry["op"] = py::str(node.op);
+                py::list ins;
+                for (std::uint32_t k = 0; k < node.input_count; ++k) {
+                    ins.append(node.inputs[k]);
+                }
+                py::list outs;
+                for (std::uint32_t k = 0; k < node.output_count; ++k) {
+                    outs.append(node.outputs[k]);
+                }
+                entry["inputs"] = ins;
+                entry["outputs"] = outs;
+                node_list.append(entry);
+            }
+
+            /* The same byte count feeds **both** leg sizes: `Graph`'s constructor wires the
+             * workspace leg for `EVAL` and the activation leg for the training modes, and only one
+             * of them is initialised -- so a zero in the other slot is harmless, while a zero in
+             * the one that *is* used makes `infr_workspace_init` refuse the graph. Passing the
+             * sum to both is how a loader stays mode-agnostic without guessing.
+             *
+             * 同一个字节数同时喂给两条腿：`Graph` 的构造函数在 `EVAL` 下接工作区腿、在训练模式下
+             * 接激活腿，而两者只有一个会被初始化——所以另一格填 0 无害，而**被用到的那一格**填 0
+             * 会让 `infr_workspace_init` 拒掉整张图。两份都传同一个和，加载器就不必猜模式。 */
+            auto loaded = std::make_unique<Graph>(slot_list, node_list, mode, activation_bytes,
+                                                  activation_bytes, state_bytes);
+            loaded->load_constants(bytes);
+            return loaded;
+        },
+        py::arg("path"), py::arg("mode") = "EVAL",
+        "Open an .infr image and build the graph it describes, constants included");
+
     py::class_<Graph>(m, "Graph",
                       "One graph over three legs. Slots and nodes are lists of dicts; the arrays are "
                       "zero-copy views, so a numpy write is a write into the leg itself.")
         .def(py::init<py::sequence, py::sequence, const std::string&, std::size_t, std::size_t, std::size_t>(),
              py::arg("slots"), py::arg("nodes"), py::arg("mode") = "STEP", py::arg("workspace_bytes") = 0,
              py::arg("activation_bytes") = 0, py::arg("state_bytes") = 0)
+        .def("copy_constants", [](Graph &self, const py::bytes &image) {
+            const std::string bytes = image;
+            return self.load_constants(bytes);
+        }, py::arg("image"), "Copy every constant of a blob image into this graph's slots")
         .def("forward", &Graph::forward)
         .def("backward", &Graph::backward)
         .def("step", &Graph::step, py::arg("learning_rate"))
         .def("slot", &Graph::slot, py::arg("index"))
         .def("grad", &Graph::grad, py::arg("index"))
         .def("legs", &Graph::legs)
+        .def_property_readonly(
+            "slot_count",
+            [](const Graph &self) { return static_cast<std::uint32_t>(self.storage().slots.size()); },
+            "How many slots the graph has, so a loader's caller can check what it got")
+        .def_property_readonly(
+            "node_count",
+            [](const Graph &self) { return static_cast<std::uint32_t>(self.storage().nodes.size()); },
+            "How many nodes the graph has")
         .def_property_readonly("mode", &Graph::mode);
 }
