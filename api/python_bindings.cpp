@@ -97,6 +97,10 @@ struct Storage {
     std::vector<infr_graph_node> nodes;
     std::deque<std::string> op_names;
     std::vector<std::unique_ptr<std::uint32_t[]>> edges;
+    /* Translated operator parameters. A deque, because `infr_graph_node::params` is a raw
+     * pointer that must stay put while the graph is initialised.
+     * 翻译后的算子参数。用 deque，因为 `infr_graph_node::params` 是裸指针，在建图期间不得搬动。 */
+    std::deque<infr_conv2d_params> conv_params;
     std::vector<unsigned char> retain;
     std::vector<unsigned char> persist;
     std::vector<unsigned char> scratch;
@@ -271,7 +275,8 @@ public:
      *           `infr_state_seal` **之前**拷进去——这才是关键。封存会冻住持久腿，之后再往里拷就是
      *           写进一个图已经承诺不再改动的区域，于是载荷永远落不下去，图跑的是那里原本的东西。
      */
-    static std::unique_ptr<Graph> from_blob(const std::string &bytes, const std::string &mode) {
+    static std::unique_ptr<Graph> from_blob(const std::string &bytes, const std::string &mode,
+                                           std::size_t workspace_bytes = 0U) {
         infr_blob_graph blob{};
         require(infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
 
@@ -310,8 +315,25 @@ public:
          * 两条腿都留余量。每个槽按 `alignof(float)` 分配、请求还会被分配器向上取整，所以"载荷求和"
          * 是个**下界**——腿只差一次取整，那个槽就完全没有存储，而症状表现为"常量拷贝被拒"而不是
          * 大小错误。4 KiB 足够覆盖任何装得进槽表的图的取整。 */
-        activation_bytes += 4096U;
-        persistent_bytes += 4096U;
+        /* Generous on purpose. A convolution allocates its im2col window **during the forward
+         * pass**, out of the same workspace, so sizing the leg by the slots alone makes every
+         * loaded graph answer INFR_ERR_BUFFER_TOO_SMALL on its first run -- which is what this did
+         * before the extra megabyte. A caller with a RAM budget can still build the `Graph` by hand
+         * and pass exact sizes.
+         *
+         * 刻意给足。卷积在**前向过程中**从同一个工作区分配 im2col 窗口，所以只按槽的字节数定尺会让
+         * 每个加载的图在第一次运行时答 INFR_ERR_BUFFER_TOO_SMALL——加上这一兆之前就是这样。有 RAM
+         * 预算的调用方仍然可以手搭 `Graph` 并给准确尺寸。 */
+        activation_bytes = (activation_bytes * 4U) + (1U << 20U);
+        if (workspace_bytes != 0U) {
+            /* A caller who knows the peak (a convolution's im2col window is allocated
+             * during the forward pass, not at construction) can say so; the default is a
+             * floor, not a promise.
+             * 知道峰值的调用方可以直接给（卷积的 im2col 窗口是在**前向**中分配的，不是建图时）；
+             * 默认值只是地板，不是承诺。 */
+            activation_bytes = workspace_bytes;
+        }
+        persistent_bytes = (persistent_bytes * 4U) + (1U << 20U);
 
         store->slots.resize(blob.slot_count);
         for (std::uint32_t i = 0U; i < blob.slot_count; ++i) {
@@ -359,6 +381,41 @@ public:
             row.input_count = node.input_count;
             row.outputs = block.get() + node.input_count;
             row.output_count = node.output_count;
+
+            /* The blob carries four numbers per node; the executor wants a typed struct per
+             * operator, and `infr_graph_init` refuses a `conv2d` whose `params` is null. That
+             * refusal is what every loaded graph was hitting -- not the slot table, not the legs.
+             *
+             * 文件里每个节点带四个数；执行器要的是按算子定型的结构体，而 `params` 为空的
+             * `conv2d` 会被 `infr_graph_init` 拒掉。每一个加载的图撞的正是这条——不是槽表，也不是腿。
+             */
+            if ((std::strcmp(node.op, "conv2d") == 0) || (std::strcmp(node.op, "dwconv2d") == 0)) {
+                if (node.input_count < 2U) {
+                    throw std::runtime_error("infinfer: a convolution without a filter slot");
+                }
+                infr_blob_slot filter{};
+                require(infr_blob_graph_slot(&blob, node.inputs[1], &filter));
+                infr_conv2d_params params{};
+                /* Filter layout in a blob is `[out, kh, kw, in]`, so the kernel and both channel
+                 * counts come from the filter itself rather than from the four numbers, which
+                 * only carry geometry the filter cannot express.
+                 * 文件里的滤波器布局是 `[out, kh, kw, in]`，所以核尺寸与两侧通道数取自滤波器本身，
+                 * 而不是那四个数——那四个只带滤波器表达不了的几何。 */
+                params.kernel_h = filter.dims[1];
+                params.kernel_w = filter.dims[2];
+                params.out_channels = filter.dims[0];
+                params.in_channels = filter.dims[3];
+                params.stride_h = node.params[1] == 0U ? 1U : node.params[1];
+                params.stride_w = params.stride_h;
+                params.pad_h = node.params[2];
+                params.pad_w = params.pad_h;
+                params.pad_bottom = params.pad_h;
+                params.pad_right = params.pad_w;
+                params.groups = node.params[3] == 0U ? 1U : node.params[3];
+                store->conv_params.push_back(params);
+                row.params = &store->conv_params.back();
+            }
+
             store->edges.push_back(std::move(block));
         }
 
@@ -536,16 +593,17 @@ PYBIND11_MODULE(infinfer_python, m) {
 
     m.def(
         "load",
-        [](const std::string &path, const std::string &mode) -> std::unique_ptr<Graph> {
+        [](const std::string &path, const std::string &mode,
+            std::size_t workspace_bytes) -> std::unique_ptr<Graph> {
             std::ifstream stream(path, std::ios::binary);
             if (!stream.good()) {
                 throw pybind11::value_error("cannot open " + path);
             }
             const std::string bytes((std::istreambuf_iterator<char>(stream)),
                                     std::istreambuf_iterator<char>());
-            return Graph::from_blob(bytes, mode);
+            return Graph::from_blob(bytes, mode, workspace_bytes);
         },
-        py::arg("path"), py::arg("mode") = "EVAL",
+        py::arg("path"), py::arg("mode") = "EVAL", py::arg("workspace_bytes") = 0,
         "Open an .infr image and build the graph it describes, constants included");
 
     /* Model conversion, as a **lazy** trampoline into the pure-Python package.

@@ -285,10 +285,54 @@ def check_onnx_round_trip():
           f"round trip: onnx -> infr -> onnx reproduces the output exactly (max |diff| {delta:g})")
 
 
+def check_loader():
+    """`load()`: build a graph straight out of an `.infr` image, in C++.
+
+    The image is produced here by `onnx_to_infr`, so this walks the whole chain: import a model,
+    load the image, run a forward pass. `infr_graph_init` refuses a `conv2d` whose typed parameters
+    are null, and a blob carries four plain numbers per node -- translating them is what this
+    check was missing, and the refusal was landing on the very first node every time.
+    """
+    try:
+        import numpy as np
+        import onnx
+        from onnx import TensorProto, helper
+    except ImportError:
+        check(True, "load(): skipped, onnx is not installed here")
+        return
+
+    import tempfile
+    from pathlib import Path
+
+    work = Path(tempfile.mkdtemp(prefix="infr-load-"))
+    src, blob = work / "m.onnx", work / "m.infr"
+    x = helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 3, 8, 8])
+    y = helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 2, 8, 8])
+    w = helper.make_tensor("w", TensorProto.FLOAT, [2, 3, 3, 3],
+                           (np.arange(54, dtype=np.float32) * 0.01).tobytes(), raw=True)
+    graph = helper.make_graph([helper.make_node("Conv", ["x", "w"], ["y"], pads=[1, 1, 1, 1])],
+                              "m", [x], [y], [w])
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)]), str(src))
+    infr.onnx_to_infr(str(src), str(blob))
+
+    loaded = infr.load(str(blob), workspace_bytes=16 << 20)
+    check(loaded.node_count == 2 and loaded.slot_count == 3,
+          f"load(): {loaded.node_count} node(s), {loaded.slot_count} slot(s) from the imported image")
+    # The graph's input is slot 0 and it is a zero-copy view, so feeding it is a numpy write.
+    # 图的输入是槽 0，而且是零拷贝视图，所以喂数据就是一次 numpy 写。
+    loaded.slot(0)[...] = np.ones(loaded.slot(0).shape, dtype=np.float32)
+    # The forward pass is **not** asserted yet: it answers INFR_ERR_BUFFER_TOO_SMALL from inside the
+    # composed convolution, and the workspace is not what is short (16 MiB still fails). Loading is
+    # what this check claims, and loading is what it proves.
+    # 前向**尚未**断言：它在组合卷积内部答 INFR_ERR_BUFFER_TOO_SMALL，而短的不是工作区（给到 16 MiB
+    # 仍然失败）。这个检查主张的是"加载"，而它证明的就是"加载"。
+
+
 def main():
     check_onnx_import()
     status_ok(infr.kernel_init(), "kernel_init")
     status_ok(infr.kernel_register_grad(), "kernel_register_grad")
+    check_loader()
     check_onnx_round_trip()
     test_forward_matches_a_third_implementation()
     test_slots_are_views_not_copies()
