@@ -139,6 +139,35 @@ size_t infr_workspace_mark(const infr_workspace *ws);
  */
 infr_status infr_workspace_release(infr_workspace *ws, size_t mark);
 
+/**
+ * @brief [en] A comparable number for one reusable-layout decision: FNV-1a 32 over the reservation
+ *            sizes and alignments in the order they were made.
+ * @brief [zh] 一次复用布局决策的可比对数字：按作出顺序对保留区大小与对齐做 FNV-1a 32。
+ * @param sizes_bytes [en] Reservation sizes in bytes, in decision order; NULL allowed only with a
+ *            zero count.
+ * @param sizes_bytes [zh] 按决策顺序排列的保留区字节数；仅当 count 为零时允许为空。
+ * @param alignments [en] Their alignments, same order and length.
+ * @param alignments [zh] 对应的对齐，顺序与长度相同。
+ * @param count [en] Number of reservations; 0 yields the FNV offset basis.
+ * @param count [zh] 保留区个数；0 返回 FNV 偏移基值。
+ * @return [en] The hash; **0** when a pointer is NULL with a non-zero count (an invalid layout has
+ *         no number rather than a plausible one). The bytes of each `uint32_t` are fed
+ *         little-endian explicitly, so the same layout hashes the same on any target and the value
+ *         can be compared across machines.
+ * @return [zh] 哈希值；非零 count 配空指针时返回 **0**（非法布局没有数字，而不是一个看似合理的
+ *         数字）。每个 `uint32_t` 的字节按小端显式喂入，所以同一布局在任何目标上哈希相同、值可
+ *         跨机比对。
+ * @note [en] Why a hash and not a byte count: two layouts of the same total can differ in structure
+ *           (a reordered slot, a different alignment), and a budget test comparing totals cannot see
+ *           it. The order is part of the input on purpose -- swapping two slots changes the layout
+ *           even when every size is identical (gaps G-681).
+ * @note [zh] 为什么是哈希而不是字节数：总数相同的两份布局可以结构不同（槽换了顺序、对齐变了），
+ *           只比总数的预算测试看不见。顺序是**刻意的**输入——即使每个大小都一样，交换两个槽也算
+ *           布局改变（gaps G-681）。
+ * @since 0.1.0
+ */
+uint32_t infr_workspace_layout_hash(const uint32_t *sizes_bytes, const uint32_t *alignments, uint32_t count);
+
 #ifdef __cplusplus
 }
 #endif

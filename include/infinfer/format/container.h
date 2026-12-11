@@ -42,10 +42,15 @@ extern "C" {
  * @brief [en] Section types the v0 container defines; `flags` bit 0 marks a section required.
  * @brief [zh] v0 容器定义的段类型；`flags` 的第 0 位表示该段是必需段。
  * @note [en] Only `GRAPH` is mandatory today: the metadata, arena-budget, state and checksum
- *           sections are carried when the writer has them, and an unknown type is skipped unless it
- *           is marked required.
- * @note [zh] 今天只有 `GRAPH` 是必需的：元数据、arena 预算、状态与校验和三类段由写入方按需携带；
- *           未知类型只要没标必需就跳过。
+ *           sections are carried when the writer has them. Every type this reader has not been
+ *           taught is **refused** (INFR_ERR_UNSUPPORTED), required or not -- skipping an unknown
+ *           optional section would let a file that grew a meaning-changing section be read as a
+ *           success. A new section therefore bumps the container version, which this reader
+ *           refuses by version (gaps G-681).
+ * @note [zh] 今天只有 `GRAPH` 是必需的：元数据、arena 预算、状态与校验和三类段由写入方按需携带。
+ *           本读取器没学过的**每一种**类型都拒绝（INFR_ERR_UNSUPPORTED），无论是否标了必需——
+ *           跳过未知的可选段会让一个长出语义相关新段的文件被读成成功。所以新段必须抬容器版本，
+ *           由版本检查拒绝（gaps G-681）。
  * @since 0.1.0
  */
 typedef enum infr_section_type { /* NOLINT(performance-enum-size): C ABI enum and the header must parse as
@@ -191,11 +196,11 @@ typedef struct infr_container {
  * @param why [zh] 可选。接收第一个未通过检查的静态说明串，成功时为 NULL。静态串，既不分配也不
  *                 持有任何东西。
  * @return [en] `INFR_OK`; `INFR_ERR_INVALID_ARGUMENT` for a null argument or a table that does not
- *         describe ranges inside the file; `INFR_ERR_UNSUPPORTED` for a magic, container version
- *         or required section this reader does not implement; `INFR_ERR_BUFFER_TOO_SMALL` when the
+ *         describe ranges inside the file; `INFR_ERR_UNSUPPORTED` for a magic, container version,
+ *         section type or required section this reader does not implement; `INFR_ERR_BUFFER_TOO_SMALL` when the
  *         buffer ends before the sections it declares.
  * @return [zh] `INFR_OK`；空参数或段表描述的区间不在文件内时 `INFR_ERR_INVALID_ARGUMENT`；魔数、
- *         容器版本或必需段本读取器不实现时 `INFR_ERR_UNSUPPORTED`；缓冲区在其声明的段之前就
+ *         容器版本、段类型或必需段本读取器不实现时 `INFR_ERR_UNSUPPORTED`；缓冲区在其声明的段之前就
  *         结束时 `INFR_ERR_BUFFER_TOO_SMALL`。
  * @note [en] `why` exists because `infr_status` has five values and this reader has a dozen ways to
  *            refuse. A test that can only assert "it refused" cannot tell a fixed rule from a

@@ -82,3 +82,35 @@ infr_status infr_workspace_release(infr_workspace* ws, size_t mark) {
     ws->used_bytes = mark;
     return INFR_OK;
 }
+
+/**
+ * @brief [en] FNV-1a 32 over the layout's (size, alignment) pairs in decision order.
+ * @brief [zh] 按决策顺序对布局的（大小，对齐）对做 FNV-1a 32。
+ * @since 0.1.0
+ */
+uint32_t infr_workspace_layout_hash(const uint32_t* sizes_bytes, const uint32_t* alignments, uint32_t count) {
+    /* One algorithm, spelled once: FNV-1a with the FNV-32 constants. The bytes of each value are
+     * fed little-endian by hand rather than by hashing the `uint32_t` in place, because the
+     * in-place form hashes the host's byte order and the number would stop being comparable across
+     * machines -- which is the only thing a layout hash is for (gaps G-681).
+     *
+     * 一条算法、一处拼写：用 FNV-32 常数的 FNV-1a。每个值的字节按小端手工喂入，而不是就地哈希
+     * `uint32_t`——就地形式哈希的是宿主的字节序，数字就不再可跨机比对，而布局哈希的全部意义正是
+     * 跨机比对（gaps G-681）。 */
+    constexpr uint32_t kOffsetBasis = 2166136261U;
+    constexpr uint32_t kPrime = 16777619U;
+    if (count != 0U && (sizes_bytes == nullptr || alignments == nullptr)) {
+        return 0U;
+    }
+    uint32_t hash = kOffsetBasis;
+    for (uint32_t i = 0U; i < count; ++i) {
+        const uint32_t values[2] = {sizes_bytes[i], alignments[i]};
+        for (const uint32_t value : values) {
+            for (uint32_t byte = 0U; byte < 4U; ++byte) {
+                hash ^= (value >> (byte * 8U)) & 0xFFU;
+                hash *= kPrime;
+            }
+        }
+    }
+    return hash;
+}

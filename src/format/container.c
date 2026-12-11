@@ -264,14 +264,31 @@ infr_status infr_container_open(infr_container *out, const void *bytes, uint32_t
             graph_seen = 1;
             continue;
         }
+        if (type < (uint32_t)INFR_SECTION_META || type > (uint32_t)INFR_SECTION_CHECKSUM) {
+            /* Every type this reader has not been taught is refused, required or not. Skipping an
+             * unknown *optional* section looks like forward compatibility and is the opposite: a
+             * v0 file that grew a meaning-changing section would be read by a v0 reader that
+             * reports success for a document it did not honour. The three readers in the tree
+             * (container, blob graph, KAT reader) already refuse unknown operator codes for the
+             * same reason, and the container is the outermost one -- a new section therefore
+             * bumps the container version, which this reader refuses by version (gaps G-681).
+             *
+             * 本读取器没学过的**每一种**类型都拒绝，无论是否标了必需。跳过未知的**可选**段看起来
+             * 像前向兼容，实际正相反：一个长出了语义相关新段的 v0 文件会被 v0 读取器读成一个
+             * 它并未遵守却报成功的文档。树里的三个读取器（容器、blob 图、KAT 读取器）本来
+             * 就出于同一理由拒绝未知算子码，而容器是最外面的一层——所以新段必须抬容器版本，
+             * 由版本检查拒绝（gaps G-681）。 */
+            return refuse(why, "unknown section type", INFR_ERR_UNSUPPORTED);
+        }
         if ((flags & SECTION_FLAG_REQUIRED) != 0U && type != (uint32_t)INFR_SECTION_META &&
             type != (uint32_t)INFR_SECTION_CHECKSUM) {
-            /* Unknown *optional* sections are skipped by design; an unknown **required** one means
-             * the file asks for something this reader does not do, and skipping it would be a
-             * reader reporting success for a document it did not honour.
+            /* Of the types this reader knows, the ones it does not *use* may still be optional;
+             * an unknown **required** one means the file asks for something this reader does not
+             * do, and skipping it would be a reader reporting success for a document it did not
+             * honour.
              *
-             * 未知的**可选**段按设计跳过；未知的**必需**段意味着文件要求本读取器做一件它不做的事
-             * ——跳过它就是对一个自己没遵守的文档报成功。 */
+             * 在本读取器认识的类型里，它不**使用**的那些仍可以是可选的；一个未知的**必需**段
+             * 意味着文件要求本读取器做一件它不做的事——跳过它就是对一个自己没遵守的文档报成功。 */
             return refuse(why, "unknown required section", INFR_ERR_UNSUPPORTED);
         }
     }
