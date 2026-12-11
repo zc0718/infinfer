@@ -2,9 +2,13 @@ Reading a `.infr` file: a quick start
 =====================================
 
 This page is for someone who has a `.infr` file and wants to know what to do with
-it. It gives the shape of the format, the two ways to consume the library, and --
-because it would be dishonest to leave it out -- the one step that has no public
-function today and has to be written on the consumer's side.
+it. It gives the shape of the format, the two ways to consume the library, and the
+three things that decide whether it fits: which operator names a graph can carry,
+what the slot header says, and where the RAM goes.
+
+Everything below runs against the installed package, with no QA tree on the include
+path: the decoder (`infr_blob_graph_*`, `include/infinfer/format/blob_graph.h`) and
+the Python loader (`infinfer_python.load`) are part of the library.
 
 Two ways to consume the library
 -------------------------------
