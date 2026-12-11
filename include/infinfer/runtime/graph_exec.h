@@ -495,6 +495,37 @@ void *infr_graph_grad_data(const infr_graph *graph, uint32_t slot);
 infr_status infr_graph_forward(infr_graph *graph);
 
 /**
+ * @brief [en] Advance the graph `n_tokens` times, stopping at the first failure.
+ * @brief [zh] 把图推进 `n_tokens` 次，遇到第一次失败就停。
+ * @param graph [en] Graph to run; must not be null.
+ * @param graph [zh] 要执行的图；不得为空。
+ * @param n_tokens [en] How many passes to run; `0` runs none.
+ * @param n_tokens [zh] 要跑几遍；`0` 一遍也不跑。
+ * @return [en] `INFR_OK` when every pass succeeded, `0` included; otherwise the first status
+ *         `infr_graph_forward` answered.
+ * @return [zh] 每一遍都成功时 `INFR_OK`（含 `0` 遍）；否则是 `infr_graph_forward` 第一次答的那
+ *         个状态。
+ * @note [en] This is a driver, not a second execution model: every pass is exactly
+ *           `infr_graph_forward`, in the same order, with the same dispatch. The count is a
+ *           **repetition count**, not a length the graph knows about -- nothing here reads which token
+ *           it is on, because the graph has no such notion. A caller whose input changes per token
+ *           fills the slots and calls `infr_graph_forward` itself; this exists so the loop's rules
+ *           (first failure stops, no pass after a failure, a partial run is never reported as `INFR_OK`)
+ *           live in one place instead of in every caller.
+ * @note [zh] 这是**驱动**，不是第二种执行模型：每一遍就是 `infr_graph_forward`，顺序相同、派发相同。
+ *           这个计数是**重复次数**，不是图知道的长度——这里不读“现在第几个 token”，因为图里没有
+ *           这个概念。输入逐 token 变化的调用方自己填槽、自己调 `infr_graph_forward`；本函数存在的
+ *           意义是让循环的规则（第一次失败就停、失败后不再跑、部分跑过的结果绝不报 `INFR_OK`）只住在
+ *           一处，而不是每个调用方各写一遍。
+ * @note [en] `n_tokens == 0` answers `INFR_OK` without touching the graph: a zero-length run is a
+ *           no-op, not an error, and it must not cost an empty pass over the nodes.
+ * @note [zh] `n_tokens == 0` 直接答 `INFR_OK` 且不碰图：零长度运行是空操作而不是错误，也不该
+ *           为此空跑一遍节点。
+ * @since 0.1.0
+ */
+infr_status infr_graph_advance(infr_graph *graph, uint32_t n_tokens);
+
+/**
  * @brief [en] One SGD step over the **trainable** parameter slots: `p -=
  * learning_rate * grad[p]`.
  * @brief [zh] 对**可训**参数槽走一步 SGD：`p -= learning_rate * grad[p]`。

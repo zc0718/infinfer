@@ -1887,3 +1887,26 @@ infr_status infr_graph_forward(infr_graph* graph) {
     }
     return INFR_OK;
 }
+
+infr_status infr_graph_advance(infr_graph* graph, uint32_t n_tokens) {
+    if (graph == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* One pass per repetition, and the loop is the whole function: the driver adds a stop rule, not
+     * an execution model. A zero count leaves the graph untouched -- not even an empty pass, because
+     * "run nothing" should not cost a walk over the node list.
+     *
+     * 每次重复一遍，而循环就是整个函数：这个驱动加的是停止规则，不是第二种执行模型。计数为零时
+     * 完全不碰图——连一次空跑都不做，因为"什么都不跑"不该花一次节点表遍历的代价。 */
+    for (uint32_t token = 0U; token < n_tokens; ++token) {
+        const infr_status status = infr_graph_forward(graph);
+        if (status != INFR_OK) {
+            /* The first failure is the answer: a caller told `INFR_OK` after a partial run would
+             * read slots that half a graph produced.
+             *
+             * 第一次失败就是答案：部分跑过之后还告诉调用方 `INFR_OK`，它会去读半张图产出的槽。 */
+            return status;
+        }
+    }
+    return INFR_OK;
+}
