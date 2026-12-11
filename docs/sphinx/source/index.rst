@@ -62,6 +62,7 @@ For detailed settings in project-level meta, conan recipe, or cmake file, see:
    Which toolchains may build this <guides/toolchain-scope>
    Building without Conan <guides/building-without-conan>
    How a tflite model maps onto these operators <guides/operator-mapping>
+   Reading a .infr file <guides/infr-quickstart>
    Performance (measured) <performance>
    Scope and boundaries <scope>
    Capability showcase <showcase/index>
