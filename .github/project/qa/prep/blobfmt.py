@@ -369,6 +369,62 @@ def short_name(name: str) -> str:
 # 任何东西改变含义。
 SLOT_FLAG_PERSISTENT = 1
 
+# Bit 1 means **the payload is already in `K_MAJOR_TILE4` order** -- the layout `infr_weight_layout`
+# names and the ARM fp32 dense body reads with `vld4q_f32`. Writing it at import time is the whole
+# point of P5.1: the runtime currently packs a copy on every call (0.036 instructions per MAC,
+# gaps G-643), and a blob that says the order up front lets the executor skip that copy. A body
+# that does not know the flag answers `ROW_MAJOR`, which is why the flag must live beside the
+# layout enum rather than in a tool-private table.
+#
+# 位 1 表示**载荷已经是 `K_MAJOR_TILE4` 顺序**——`infr_weight_layout` 命名的、ARM fp32 稠密体用
+# `vld4q_f32` 读的那种。导入期就写好它正是 P5.1 的全部意义：运行时现在每次调用都打一份拷贝
+# （0.036 条/MAC，gaps G-643），而一个把顺序写在前面的 blob 能让执行器跳过那次拷贝。不认识该位
+# 的体只答 `ROW_MAJOR`，这也正是这个位必须和布局枚举放在一起、而不是放进工具私有表里的原因。
+SLOT_FLAG_WEIGHT_TILE4 = 2
+
+
+def tile4_pack(weights, rows: int, k: int) -> bytes:
+    """Repack `[rows][k]` row-major fp32 into `K_MAJOR_TILE4` order.
+
+    The order is the one `src/runtime/conv2d.cpp` writes at runtime and `src/kernel/arm_neon/fc.c`
+    reads: tile `(rb, kb)` holds four rows by four elements, and inside a tile the float at
+    `k*4 + rr` is row `rb*4 + rr`, element `kb*4 + k`. Both `rows` and `k` must be multiples of
+    four -- the body's condition, so a blob that does not satisfy it must not carry the flag.
+
+    顺序就是 `src/runtime/conv2d.cpp` 运行期写、`src/kernel/arm_neon/fc.c` 读的那一种：块
+    `(rb, kb)` 装四行乘四元素，块内第 `k*4 + rr` 个 float 是第 `rb*4 + rr` 行的第
+    `kb*4 + k` 个元素。`rows` 与 `k` 都必须是四的倍数——那是体的条件，不满足的 blob 不许带这个位。
+    """
+    if rows % 4 or k % 4:
+        raise SystemExit(f"blobfmt: tile4 needs rows and k to be multiples of 4, got {rows}x{k}")
+    if len(weights) != rows * k:
+        raise SystemExit(f"blobfmt: tile4 got {len(weights)} weights for {rows}x{k}")
+    out = [0.0] * (rows * k)
+    k_tiles = k // 4
+    for rb in range(rows // 4):
+        for kb in range(k_tiles):
+            base = (rb * k_tiles + kb) * 16
+            for kk in range(4):
+                for rr in range(4):
+                    out[base + kk * 4 + rr] = weights[(rb * 4 + rr) * k + kb * 4 + kk]
+    return struct.pack("<%df" % len(out), *out)
+
+
+def tile4_unpack(packed: bytes, rows: int, k: int) -> list:
+    """The inverse of `tile4_pack`; used by the selftest to prove the two agree."""
+    if len(packed) != rows * k * 4:
+        raise SystemExit("blobfmt: tile4_unpack size mismatch")
+    vals = list(struct.unpack("<%df" % (rows * k), packed))
+    out = [0.0] * (rows * k)
+    k_tiles = k // 4
+    for rb in range(rows // 4):
+        for kb in range(k_tiles):
+            base = (rb * k_tiles + kb) * 16
+            for kk in range(4):
+                for rr in range(4):
+                    out[(rb * 4 + rr) * k + kb * 4 + kk] = vals[base + kk * 4 + rr]
+    return out
+
 
 def slot(name: str, dims, payload: bytes, dtype: int = DTYPE_F32, quant=None,
          version: int = VERSION_V2, flags: int = 0) -> bytes:
