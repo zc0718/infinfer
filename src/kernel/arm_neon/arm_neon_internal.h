@@ -59,11 +59,158 @@ infr_status infr_arm_neon_relu_f32(const void *const *inputs, void *const *outpu
 infr_status infr_arm_neon_sigmoid_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                       const infr_quant *quant);
 
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+
+/**
+ * @brief [en] `2^x` on four lanes, the shared core of `exp`, `tanh` and `sigmoid`.
+ * @brief [zh] 四车道的 `2^x`，`exp`、`tanh`、`sigmoid` 共用的核。
+ * @note [en] Split out because three rows need the same polynomial and a second copy is a second
+ *            place for the coefficients to drift. It is `static inline` on purpose: as an external
+ *            function it was a real call per four lanes, which measured 12.76 instructions per
+ *            element for `exp` against the 7 this file is worth (a55, 2026-12-11). The caller owns
+ *            the range: `x` must already be clamped so that `round(x)` lands in [-126, 127], which
+ *            is what keeps the exponent field in the normal range.
+ * @note [zh] 单独抽出来是因为三行需要同一个多项式，而第二份拷贝就是第二处系数漂移的地方。
+ *            这里刻意用 `static inline`：它做成外部函数时每四个车道就是一次真实调用，`exp`
+ *            因此实测 12.76 条/元素，而这个文件值 7 条（a55，2026-12-11）。区间由调用者负责：
+ *            传进来之前 `x` 必须已被夹到 `round(x)` 落在 [-126, 127]，这正是指数域留在规格化
+ *            区的原因。
+ * @since 0.1.0
+ */
+static inline float32x4_t infr_arm_neon_exp2_core(float32x4_t x, float32x4_t k_hi, float32x4_t k_lo) {
+    const float32x4_t one = vdupq_n_f32(1.0F);
+    /* 2^r on r in [-0.5, 0.5] by its Maclaurin series in (ln2)^k/k!. **Degree nine, not the six the
+     * sigmoid row stops at**: six terms leave a truncation error of (ln2)^7/7! * 0.5^7 = 1.2e-7
+     * absolute, i.e. **1.98e-7 relative** at r = -0.5 (measured on the host, 2026-12-11) -- and
+     * `exp` has no reciprocal to attenuate it the way `sigmoid` does, so six terms put this row
+     * at 1.2e-6 relative end to end. Three more terms cost 0.75 instruction per element and take
+     * the truncation to (ln2)^10/10! * 0.5^10 = 1.2e-10.
+     * 在 r ∈ [-0.5, 0.5] 上用 (ln2)^k/k! 的 Maclaurin 级数算 2^r。**九次而不是 sigmoid 行停在
+     * 的六次**：六项的截断误差是 (ln2)^7/7! * 0.5^7 = 1.2e-7 绝对，即 r = -0.5 处
+     * **1.98e-7 相对**（2026-12-11 在宿主机上实测）——而 `exp` 没有 `sigmoid` 那样衰减误差的
+     * 倒数，所以六项把这一行整体拖到 1.2e-6 相对。再多三项每元素多 0.75 条指令，截断误差降到
+     * (ln2)^10/10! * 0.5^10 = 1.2e-10。 */
+    const float32x4_t c9 = vdupq_n_f32(9.106921646765584e-07F);
+    const float32x4_t c8 = vdupq_n_f32(1.3215486790144309e-06F);
+    const float32x4_t c7 = vdupq_n_f32(1.5252733804059841e-05F);
+    const float32x4_t c6 = vdupq_n_f32(0.00015403530393381606F);
+    const float32x4_t c5 = vdupq_n_f32(0.0013333558146428443F);
+    const float32x4_t c4 = vdupq_n_f32(0.009618129107628477F);
+    const float32x4_t c3 = vdupq_n_f32(0.05550410866482158F);
+    const float32x4_t c2 = vdupq_n_f32(0.2402265069591007F);
+    const float32x4_t c1 = vdupq_n_f32(0.6931471805599453F);
+    /* Round to nearest even without a rounding instruction: adding 1.5*2^23 rounds the sum to an
+     * integer in the low mantissa bits and subtracting the constant back leaves that integer. It
+     * is the spelling aarch64 and 32-bit NEON share (32-bit NEON's float-to-int truncates, and
+     * `vrndnq_f32` is ARMv8-only). Exact for |y| < 2^22; the callers clamp far below that.
+     *
+     * 不用取整指令做就近取偶：加 1.5*2^23 让 FPU 把和舍入成低位尾数上的整数，再减回同一常数
+     * 就剩那个整数。这是 aarch64 与 32 位 NEON 共有的拼写（后者浮点转整数是截断，而
+     * `vrndnq_f32` 只有 ARMv8 有）。|y| < 2^22 时精确，调用者夹得远低于此。 */
+    const float32x4_t magic = vdupq_n_f32(12582912.0F);
+
+    /* `y = x * k` rounds twice: once in the product, once in `round`. At |y| ~ 114 (the top of
+     * `exp`'s range) one ulp of `y` is 7.6e-6, and that error lands directly in `r`, i.e. as
+     * **2.6e-6 relative** in the result -- measured 2026-12-11, thirty times the polynomial's own
+     * error. `err` recovers what the product rounded away, and `r` becomes the exact reduced
+     * argument to within 1e-9.
+     *
+     * `y = x * k` 舍入两次：乘积一次、`round` 一次。在 |y| ~ 114（`exp` 范围顶端）一个 ulp
+     * 就是 7.6e-6，这个误差直接落进 `r`，也就是结果上的 **2.6e-6 相对误差**——2026-12-11 实测，
+     * 是多项式自身误差的三十倍。`err` 把乘积舍掉的那部分找回来，`r` 因此精确到 1e-9。
+     */
+    const float32x4_t y = vmulq_f32(x, k_hi);
+    /* Two corrections, not one. `fma(x, k_hi, -y)` recovers what the **product** rounded away;
+     * `x * k_lo` restores the part of the constant that the float `k_hi` dropped. The second one
+     * is the bigger of the two and was missing from the first spelling: at x = 88.4 it is
+     * `127.5 * 2e-8 * ln2` = **1.7e-6 relative**, which is exactly the error that spelling
+     * measured (2026-12-11). A single `log2(e)` constant cannot be more accurate than its own
+     * rounding, so the pair is the only way to use it at this range.
+     *
+     * 两次修正而不是一次。`fma(x, k_hi, -y)` 找回**乘积**舍掉的部分；`x * k_lo` 找回 float
+     * `k_hi` 丢掉的那截常数。后者更大，而最初的写法没有它：x = 88.4 处它是
+     * `127.5 * 2e-8 * ln2` = **1.7e-6 相对**，正是那种写法实测到的误差（2026-12-11）。
+     * 单个 `log2(e)` 常数不可能比它自己的舍入更准，所以在这个范围上只有成对使用才行。 */
+    const float32x4_t err = vfmaq_f32(vfmaq_f32(vnegq_f32(y), x, k_hi), x, k_lo);
+    const float32x4_t n = vsubq_f32(vaddq_f32(y, magic), magic);
+    /* The exponent field tops out at 127, but `exp` is still finite up to `y = 128`. Fold the top
+     * half-step into the mantissa instead of saturating: for `y` in (127.5, 128] the reduction
+     * keeps `n = 127`, `r` lands in (0.5, 1], and the mantissa is doubled once. Without the fold
+     * the clamp had to stop at 88.0 and the row answered `exp(88.0)` for every input up to 88.72 --
+     * a factor of two low at the top of the float range.
+     *
+     * 指数域最大到 127，而 `exp` 在 `y = 128` 处仍然有穷。把顶部那半步折进尾数而不是饱和：
+     * `y ∈ (127.5, 128]` 时归约取 `n = 127`、`r` 落到 (0.5, 1]，再把尾数加倍一次。没有这个
+     * 折叠，夹取只能停在 88.0，于是 88.0 到 88.72 之间的输入都返回 `exp(88.0)`——在 float 范围
+     * 顶端低了一倍。 */
+    const float32x4_t n_hi = vminq_f32(n, vdupq_n_f32(127.0F));
+    const float32x4_t r_raw = vaddq_f32(vsubq_f32(y, n_hi), err);
+    const uint32x4_t fold = vcgtq_f32(r_raw, vdupq_n_f32(0.5F));
+    const float32x4_t r = vbslq_f32(fold, vsubq_f32(r_raw, one), r_raw);
+    float32x4_t p = c9;
+    p = vmlaq_f32(c8, p, r);
+    p = vmlaq_f32(c7, p, r);
+    p = vmlaq_f32(c6, p, r);
+    p = vmlaq_f32(c5, p, r);
+    p = vmlaq_f32(c4, p, r);
+    p = vmlaq_f32(c3, p, r);
+    p = vmlaq_f32(c2, p, r);
+    p = vmlaq_f32(c1, p, r);
+    p = vmlaq_f32(one, p, r);
+    /* 2^n by writing the exponent field: with n in [-126, 127] the biased exponent stays in the
+     * normal range and this multiply is exact.
+     * 2^n 直接写指数域：n 在 [-126, 127] 内时偏置指数仍规格化，这次乘法是精确的。 */
+    /* The folded factor of two is applied in the mantissa, not in the exponent field: `127 + 127`
+     * would make the biased exponent 255, which is `+inf`, and the whole top of the float range
+     * would answer `inf` (that is exactly what the first spelling of this fold did, measured at
+     * x = 88.67). Doubling `p` keeps the field at 254 and lets IEEE rounding decide the one value
+     * at the very boundary.
+     *
+     * 折出来的那个二倍乘在尾数上而不是指数域里：`127 + 127` 会让偏置指数变成 255，那正是
+     * `+inf`，整个 float 顶端都答 `inf`（第一次那样写时实测就发生在 x = 88.67）。把 `p` 加倍
+     * 则指数域停在 254，边界上唯一那个值交给 IEEE 舍入去决定。 */
+    p = vbslq_f32(fold, vaddq_f32(p, p), p);
+    const int32x4_t biased = vaddq_s32(vcvtq_s32_f32(n_hi), vdupq_n_s32(127));
+    return vmulq_f32(p, vreinterpretq_f32_s32(vshlq_n_s32(biased, 23)));
+}
+#endif /* __ARM_NEON */
+
+infr_status infr_arm_neon_exp_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                  const infr_quant *quant);
+
+infr_status infr_arm_neon_tanh_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                   const infr_quant *quant);
+
+infr_status infr_arm_neon_rsqrt_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                    const infr_quant *quant);
+
+infr_status infr_arm_neon_maximum_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                      const infr_quant *quant);
+
+infr_status infr_arm_neon_minimum_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                      const infr_quant *quant);
+
+infr_status infr_arm_neon_div_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                  const infr_quant *quant);
+
+infr_status infr_arm_neon_sub_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                  const infr_quant *quant);
+
+infr_status infr_arm_neon_shift_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                    const infr_quant *quant);
+
+infr_status infr_arm_neon_leaky_relu_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                         const infr_quant *quant);
+
 /**
  * @brief [en] fp32 maximum over four lanes: first occurrence wins, NaN declined, empty refused.
  * @brief [zh] 四车道 fp32 最大值：首次出现者胜、NaN 不被选中、空集拒绝。
  * @since 0.1.0
  */
+infr_status infr_arm_neon_max_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);
+
 infr_status infr_arm_neon_max_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                   const infr_quant *quant);
 

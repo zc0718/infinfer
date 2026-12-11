@@ -87,6 +87,24 @@ static int bits_equal(float a, float b) {
  * 累加类格的相对窗口。本链运行的目标上实测最差为 fc 1.024e-06、sum 1.756e-06（gaps G-57/G-60），
  * 4e-06 在它们之上，而不是"调到能过"的数。以 1.0 兜底，避免在极小值上退化成绝对零判据。 */
 static int within_window(float a, float b) {
+    /* A relative window says nothing about infinity or NaN: `|inf - inf|` is NaN, and
+     * `NaN <= x` is false, so a cell that legitimately answers `inf` (rsqrt at zero) would be
+     * reported as a disagreement with itself. For non-finite values the only honest verdict is
+     * bit equality -- which is also what both rows produce here (`+inf`, and the canonical
+     * quiet NaN for negative inputs).
+     *
+     * 相对窗口对无穷与 NaN 什么也没说：`|inf - inf|` 是 NaN，而 `NaN <= x` 为假，于是
+     * 一个合法地回答 `inf` 的格（零点的 rsqrt）会被报成"与自己不一致"。非有限值上唯一
+     * 诚实的判据是逐位相等——两行在这里也正是这么答的（`+inf`，负输入给规范静默 NaN）。 */
+    /* `isfinite` is out: the chain links without libm on purpose (the images are already as
+     * small as the linker can make them). `v - v == 0` is true for every finite value and false
+     * for both infinity and NaN, which is exactly the predicate needed.
+     *
+     * 不用 `isfinite`：本链刻意不链接 libm（镜像已经压到链接器能压的最小）。`v - v == 0`
+     * 对每个有限值为真、对无穷与 NaN 都为假，正是需要的判据。 */
+    if (!(a - a == 0.0f) || !(b - b == 0.0f)) {
+        return bits_equal(a, b);
+    }
     float d = a > b ? a - b : b - a;
     float m = a > b ? a : b;
     if (m < 0.0f) {

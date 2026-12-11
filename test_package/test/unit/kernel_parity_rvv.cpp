@@ -1,6 +1,8 @@
 // Conan::ImportStart
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <climits>
 #include <cstdint>
 #include <vector>
@@ -72,7 +74,7 @@ constexpr const char* kNoVector = "no RISC-V Vector in this build: the rvv row i
 
 const std::uint32_t kLengths[] = {0U, 1U, 3U, 4U, 5U, 7U, 16U, 17U, 64U, 257U};
 
-}  // namespace
+} // namespace
 
 TEST(KernelParityRvv, AddFp32MatchesScalarBitwise) {
     Pair pair = {};
@@ -99,8 +101,7 @@ TEST(KernelParityRvv, AddFp32MatchesScalarBitwise) {
         ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
         ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
         for (std::uint32_t i = 0; i < n; ++i) {
-            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i]))
-                << "element " << i << " of " << n;
+            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i])) << "element " << i << " of " << n;
         }
     }
 }
@@ -130,8 +131,7 @@ TEST(KernelParityRvv, MulFp32MatchesScalarBitwise) {
         ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
         ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
         for (std::uint32_t i = 0; i < n; ++i) {
-            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i]))
-                << "element " << i << " of " << n;
+            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i])) << "element " << i << " of " << n;
         }
     }
 }
@@ -195,8 +195,7 @@ TEST(KernelParityRvv, ReluFp32MatchesScalarBitwise) {
         ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
         ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
         for (std::uint32_t i = 0; i < n; ++i) {
-            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i]))
-                << "element " << i << " of " << n;
+            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i])) << "element " << i << " of " << n;
         }
     }
 }
@@ -283,10 +282,8 @@ TEST(KernelParityRvv, SumFp32WithinTheFloatWindow) {
 TEST(KernelParityRvv, ReluInt8MatchesScalarBitwise) {
     EXPECT_EQ(INFR_OK, infr_kernel_register_scalar());
     EXPECT_EQ(INFR_OK, infr_kernel_register_rvv());
-    const infr_kernel_desc* scalar =
-        infr_kernel_find("relu", INFR_DTYPE_I8, INFR_QUANT_NONE, INFR_TIER_SCALAR);
-    const infr_kernel_desc* row =
-        infr_kernel_find("relu", INFR_DTYPE_I8, INFR_QUANT_NONE, INFR_TIER_RVV);
+    const infr_kernel_desc* scalar = infr_kernel_find("relu", INFR_DTYPE_I8, INFR_QUANT_NONE, INFR_TIER_SCALAR);
+    const infr_kernel_desc* row = infr_kernel_find("relu", INFR_DTYPE_I8, INFR_QUANT_NONE, INFR_TIER_RVV);
     ASSERT_NE(nullptr, scalar) << "relu/int8/none/scalar is not registered";
     if (row == nullptr) {
         GTEST_SKIP() << kNoVector;
@@ -315,8 +312,7 @@ TEST(KernelParityRvv, ReluInt8MatchesScalarBitwise) {
         ASSERT_EQ(INFR_OK, scalar->fn(inputs, want_out, n, nullptr));
         ASSERT_EQ(INFR_OK, row->fn(inputs, got_out, n, nullptr));
         for (std::uint32_t i = 0; i < n; ++i) {
-            EXPECT_EQ(static_cast<int>(want[i]), static_cast<int>(got[i]))
-                << "element " << i << " of " << n;
+            EXPECT_EQ(static_cast<int>(want[i]), static_cast<int>(got[i])) << "element " << i << " of " << n;
         }
     }
 
@@ -340,8 +336,7 @@ TEST(KernelParityRvv, QuantizeFp32MatchesScalarBitwise) {
     EXPECT_EQ(INFR_OK, infr_kernel_register_rvv());
     const infr_kernel_desc* scalar =
         infr_kernel_find("quantize", INFR_DTYPE_F32, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
-    const infr_kernel_desc* row =
-        infr_kernel_find("quantize", INFR_DTYPE_F32, INFR_QUANT_PER_TENSOR, INFR_TIER_RVV);
+    const infr_kernel_desc* row = infr_kernel_find("quantize", INFR_DTYPE_F32, INFR_QUANT_PER_TENSOR, INFR_TIER_RVV);
     ASSERT_NE(nullptr, scalar) << "quantize/fp32/tensor/scalar is not registered";
     if (row == nullptr) {
         GTEST_SKIP() << kNoVector;
@@ -358,7 +353,7 @@ TEST(KernelParityRvv, QuantizeFp32MatchesScalarBitwise) {
     x[0] = 0.5F;
     x[1] = -0.5F;
     x[2] = 1.5F;
-    x[3] = 254.0F;  /* beyond the int8 range after scaling: the clamp must agree too */
+    x[3] = 254.0F; /* beyond the int8 range after scaling: the clamp must agree too */
 
     const float scales[] = {1.0F, 0.5F, 0.0078125F};
     const void* inputs[1] = {x.data()};
@@ -392,8 +387,7 @@ TEST(KernelParityRvv, DequantizeInt8MatchesScalarBitwise) {
     EXPECT_EQ(INFR_OK, infr_kernel_register_rvv());
     const infr_kernel_desc* scalar =
         infr_kernel_find("dequantize", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
-    const infr_kernel_desc* row =
-        infr_kernel_find("dequantize", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_RVV);
+    const infr_kernel_desc* row = infr_kernel_find("dequantize", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_RVV);
     ASSERT_NE(nullptr, scalar) << "dequantize/int8/tensor/scalar is not registered";
     if (row == nullptr) {
         GTEST_SKIP() << kNoVector;
@@ -446,10 +440,8 @@ TEST(KernelParityRvv, DequantizeInt8MatchesScalarBitwise) {
 TEST(KernelParityRvv, FcInt16MatchesScalarBitwise) {
     EXPECT_EQ(INFR_OK, infr_kernel_register_scalar());
     EXPECT_EQ(INFR_OK, infr_kernel_register_rvv());
-    const infr_kernel_desc* scalar =
-        infr_kernel_find("fc", INFR_DTYPE_I16, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
-    const infr_kernel_desc* row =
-        infr_kernel_find("fc", INFR_DTYPE_I16, INFR_QUANT_PER_TENSOR, INFR_TIER_RVV);
+    const infr_kernel_desc* scalar = infr_kernel_find("fc", INFR_DTYPE_I16, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
+    const infr_kernel_desc* row = infr_kernel_find("fc", INFR_DTYPE_I16, INFR_QUANT_PER_TENSOR, INFR_TIER_RVV);
     ASSERT_NE(nullptr, scalar) << "fc/int16/tensor/scalar is not registered";
     if (row == nullptr) {
         GTEST_SKIP() << kNoVector;
@@ -499,10 +491,8 @@ TEST(KernelParityRvv, FcInt16MatchesScalarBitwise) {
 TEST(KernelParityRvv, FcInt8MatchesScalarBitwise) {
     EXPECT_EQ(INFR_OK, infr_kernel_register_scalar());
     EXPECT_EQ(INFR_OK, infr_kernel_register_rvv());
-    const infr_kernel_desc* scalar =
-        infr_kernel_find("fc", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
-    const infr_kernel_desc* row =
-        infr_kernel_find("fc", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_RVV);
+    const infr_kernel_desc* scalar = infr_kernel_find("fc", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
+    const infr_kernel_desc* row = infr_kernel_find("fc", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_RVV);
     ASSERT_NE(nullptr, scalar) << "fc/int8/tensor/scalar is not registered";
     if (row == nullptr) {
         GTEST_SKIP() << kNoVector;
@@ -526,7 +516,8 @@ TEST(KernelParityRvv, FcInt8MatchesScalarBitwise) {
     quant.kind = INFR_QUANT_PER_TENSOR;
     quant.scale = 1.0F;
     quant.zero_point = 3;
-    quant.requant_multiplier = 1.0e-3F; /* the corpus accumulates to ~1e5, so 1e-3 keeps the result in range while staying sensitive */
+    quant.requant_multiplier =
+        1.0e-3F; /* the corpus accumulates to ~1e5, so 1e-3 keeps the result in range while staying sensitive */
     const void* inputs[2] = {x.data(), w.data()};
     for (std::uint32_t n : lengths) {
         std::int8_t want = 0;
@@ -542,4 +533,323 @@ TEST(KernelParityRvv, FcInt8MatchesScalarBitwise) {
     void* out_ptr[1] = {&out};
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, row->fn(inputs, out_ptr, 4U, nullptr));
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, scalar->fn(inputs, out_ptr, 4U, nullptr));
+}
+
+/*!
+ * @ingroup group_rvv
+ * @brief [en] The 2026-12-11 G7a batch on the RVV tier: `sub`, `maximum`, `minimum`, `div` are one
+ *        IEEE operation per element (bitwise), and `shift`/`leaky_relu` take one broadcast scalar
+ *        (also exact per lane).
+ * @brief [zh] 2026-12-11 的 G7a 批次在 RVV 档上：`sub`、`maximum`、`minimum`、`div` 每元素一次
+ *        IEEE 运算（逐位），`shift` 与 `leaky_relu` 带一个广播标量（同样逐车道精确）。
+ */
+TEST(KernelParityRvv, SubFp32MatchesScalarBitwise) {
+    Pair pair = {};
+    if (!resolve_pair("sub", &pair)) {
+        GTEST_SKIP() << kNoVector;
+    }
+    std::vector<float> a;
+    std::vector<float> b;
+    fill_corpus(a, b);
+    a[0] = std::numeric_limits<float>::infinity(); /* inf - inf must be NaN */
+    b[0] = std::numeric_limits<float>::infinity();
+    a[1] = -0.0F; /* -0.0 - 0.0 must be -0.0, sign included */
+    b[1] = 0.0F;
+
+    for (std::uint32_t n : kLengths) {
+        std::vector<float> want(n == 0U ? 1U : n, 0.0F);
+        std::vector<float> got(n == 0U ? 1U : n, 0.0F);
+        const void* inputs[2] = {a.data(), b.data()};
+        void* want_out[1] = {want.data()};
+        void* got_out[1] = {got.data()};
+        ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
+        ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
+        for (std::uint32_t i = 0; i < n; ++i) {
+            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i])) << "element " << i << " of " << n;
+        }
+    }
+}
+
+TEST(KernelParityRvv, MaximumFp32MatchesScalarBitwise) {
+    Pair pair = {};
+    if (!resolve_pair("maximum", &pair)) {
+        GTEST_SKIP() << kNoVector;
+    }
+    std::vector<float> a;
+    std::vector<float> b;
+    fill_corpus(a, b);
+    a[0] = std::numeric_limits<float>::infinity();
+    b[0] = -std::numeric_limits<float>::infinity();
+    a[1] = -0.0F; /* max(-0.0, +0.0) is +0.0 in the reference; the sign is visible in the bits */
+    b[1] = 0.0F;
+
+    for (std::uint32_t n : kLengths) {
+        std::vector<float> want(n == 0U ? 1U : n, 0.0F);
+        std::vector<float> got(n == 0U ? 1U : n, 0.0F);
+        const void* inputs[2] = {a.data(), b.data()};
+        void* want_out[1] = {want.data()};
+        void* got_out[1] = {got.data()};
+        ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
+        ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
+        for (std::uint32_t i = 0; i < n; ++i) {
+            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i])) << "element " << i << " of " << n;
+        }
+    }
+}
+
+TEST(KernelParityRvv, MinimumFp32MatchesScalarBitwise) {
+    Pair pair = {};
+    if (!resolve_pair("minimum", &pair)) {
+        GTEST_SKIP() << kNoVector;
+    }
+    std::vector<float> a;
+    std::vector<float> b;
+    fill_corpus(a, b);
+    a[0] = std::numeric_limits<float>::infinity();
+    b[0] = -std::numeric_limits<float>::infinity();
+    a[1] = 0.0F; /* min(+0.0, -0.0) is -0.0 in the reference */
+    b[1] = -0.0F;
+
+    for (std::uint32_t n : kLengths) {
+        std::vector<float> want(n == 0U ? 1U : n, 0.0F);
+        std::vector<float> got(n == 0U ? 1U : n, 0.0F);
+        const void* inputs[2] = {a.data(), b.data()};
+        void* want_out[1] = {want.data()};
+        void* got_out[1] = {got.data()};
+        ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
+        ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
+        for (std::uint32_t i = 0; i < n; ++i) {
+            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i])) << "element " << i << " of " << n;
+        }
+    }
+}
+
+/*!
+ * @brief [en] NaN propagation is its own case: `vfmax`/`vfmin` answer the non-NaN operand by
+ *        design, so a body that forgot the masks would pass every finite case above.
+ * @brief [zh] NaN 传播单独一条：`vfmax`/`vfmin` 按定义返回非 NaN 的操作数，忘了掩码的体会通过
+ *        上面所有有限值的用例。
+ */
+TEST(KernelParityRvv, MaximumAndMinimumPropagateNaN) {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float a[5] = {nan, 1.0F, 2.0F, nan, -3.0F};
+    const float b[5] = {1.0F, nan, 2.0F, nan, -4.0F};
+
+    for (const char* name : {"maximum", "minimum"}) {
+        Pair pair = {};
+        if (!resolve_pair(name, &pair)) {
+            GTEST_SKIP() << kNoVector;
+        }
+        float got[5] = {0.0F, 0.0F, 0.0F, 0.0F, 0.0F};
+        float want[5] = {0.0F, 0.0F, 0.0F, 0.0F, 0.0F};
+        const void* inputs[2] = {a, b};
+        void* got_out[1] = {got};
+        void* want_out[1] = {want};
+        ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, 5U, nullptr));
+        ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, 5U, nullptr));
+        for (std::uint32_t i = 0; i < 5U; ++i) {
+            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i])) << name << " element " << i;
+        }
+        EXPECT_TRUE(std::isnan(got[0]));
+        EXPECT_TRUE(std::isnan(got[1]));
+        EXPECT_TRUE(std::isnan(got[3]));
+    }
+}
+
+TEST(KernelParityRvv, DivFp32MatchesScalarBitwise) {
+    Pair pair = {};
+    if (!resolve_pair("div", &pair)) {
+        GTEST_SKIP() << kNoVector;
+    }
+    std::vector<float> a;
+    std::vector<float> b;
+    fill_corpus(a, b);
+    a[0] = 1.0F; /* 1/0 is +inf, and the sign of the zero decides its sign */
+    b[0] = 0.0F;
+    a[1] = 1.0F;
+    b[1] = -0.0F; /* 1/-0 is -inf */
+    a[2] = 0.0F;
+    b[2] = 0.0F; /* 0/0 is NaN */
+
+    for (std::uint32_t n : kLengths) {
+        std::vector<float> want(n == 0U ? 1U : n, 0.0F);
+        std::vector<float> got(n == 0U ? 1U : n, 0.0F);
+        const void* inputs[2] = {a.data(), b.data()};
+        void* want_out[1] = {want.data()};
+        void* got_out[1] = {got.data()};
+        ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
+        ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
+        for (std::uint32_t i = 0; i < n; ++i) {
+            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i])) << "element " << i << " of " << n;
+        }
+    }
+}
+
+TEST(KernelParityRvv, ShiftFp32MatchesScalarBitwise) {
+    Pair pair = {};
+    if (!resolve_pair("shift", &pair)) {
+        GTEST_SKIP() << kNoVector;
+    }
+    std::vector<float> a;
+    std::vector<float> b;
+    fill_corpus(a, b);
+
+    const float offsets[] = {2.5F, 0.0F, -1.0F};
+    for (float offset : offsets) {
+        for (std::uint32_t n : kLengths) {
+            std::vector<float> want(n == 0U ? 1U : n, 0.0F);
+            std::vector<float> got(n == 0U ? 1U : n, 0.0F);
+            const void* inputs[2] = {a.data(), &offset};
+            void* want_out[1] = {want.data()};
+            void* got_out[1] = {got.data()};
+            ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
+            ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
+            for (std::uint32_t i = 0; i < n; ++i) {
+                EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i]))
+                    << "element " << i << " of " << n << " with offset " << offset;
+            }
+        }
+    }
+}
+
+TEST(KernelParityRvv, LeakyReluFp32MatchesScalarBitwise) {
+    Pair pair = {};
+    if (!resolve_pair("leaky_relu", &pair)) {
+        GTEST_SKIP() << kNoVector;
+    }
+    std::vector<float> a;
+    std::vector<float> b;
+    fill_corpus(a, b);
+    a[0] = -0.0F; /* -0.0 >= 0 is true, so the row must keep -0.0 rather than alpha * -0.0 */
+    const float alphas[] = {0.125F, 0.0F, -2.0F};
+    for (float alpha : alphas) {
+        for (std::uint32_t n : kLengths) {
+            std::vector<float> want(n == 0U ? 1U : n, 0.0F);
+            std::vector<float> got(n == 0U ? 1U : n, 0.0F);
+            const void* inputs[2] = {a.data(), &alpha};
+            void* want_out[1] = {want.data()};
+            void* got_out[1] = {got.data()};
+            ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
+            ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
+            for (std::uint32_t i = 0; i < n; ++i) {
+                EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i]))
+                    << "element " << i << " of " << n << " with alpha " << alpha;
+            }
+        }
+    }
+}
+
+/*!
+ * @ingroup group_rvv
+ * @brief [en] The three transcendental rows plus int8 max: `exp` and `tanh` are approximations
+ *        (they carry the ARM row's degree-nine polynomial), `rsqrt` is exact because `vfsqrt` and
+ *        `vfrdiv` are both correctly rounded, and `max` is an integer reduction.
+ * @brief [zh] 三条超越函数行加 int8 的最大值：`exp` 与 `tanh` 是近似（用的是 ARM 行的九次
+ *        多项式），`rsqrt` 是精确的（`vfsqrt` 与 `vfrdiv` 都正确舍入），`max` 是整数归约。
+ */
+TEST(KernelParityRvv, ExpFp32MatchesScalarWithinWindow) {
+    Pair pair = {};
+    if (!resolve_pair("exp", &pair)) {
+        GTEST_SKIP() << kNoVector;
+    }
+    std::vector<float> a;
+    std::vector<float> b;
+    fill_corpus(a, b);
+
+    std::vector<float> want(kMaxLength, 0.0F);
+    std::vector<float> got(kMaxLength, 0.0F);
+    const void* inputs[1] = {a.data()};
+    void* want_out[1] = {want.data()};
+    void* got_out[1] = {got.data()};
+    ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, kMaxLength, nullptr));
+    ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, kMaxLength, nullptr));
+    for (std::uint32_t i = 0; i < kMaxLength; ++i) {
+        /* Relative window, 2e-7: the same gate the ARM cell declares, and both sides are float
+         * `exp` implementations that differ in how the reduced argument is formed.
+         * 相对窗口 2e-7：与 ARM 格声明的门限一致，两边都是 float 的 `exp`，差别在归约参数的
+         * 形成方式。 */
+        EXPECT_NEAR(want[i], got[i], 2e-7F * std::max(1.0F, std::fabs(want[i]))) << "element " << i;
+    }
+}
+
+TEST(KernelParityRvv, TanhFp32MatchesScalarWithinWindow) {
+    Pair pair = {};
+    if (!resolve_pair("tanh", &pair)) {
+        GTEST_SKIP() << kNoVector;
+    }
+    std::vector<float> a;
+    std::vector<float> b;
+    fill_corpus(a, b);
+    a[0] = 30.0F; /* saturated tail: the row answers 1 where the scalar answers 1 - 2e-26 */
+    a[1] = -30.0F;
+
+    std::vector<float> want(kMaxLength, 0.0F);
+    std::vector<float> got(kMaxLength, 0.0F);
+    const void* inputs[1] = {a.data()};
+    void* want_out[1] = {want.data()};
+    void* got_out[1] = {got.data()};
+    ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, kMaxLength, nullptr));
+    ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, kMaxLength, nullptr));
+    for (std::uint32_t i = 0; i < kMaxLength; ++i) {
+        /* Absolute window, 2e-7: one ulp of 1.0 is 1.19e-7, so a saturated row and `tanhf`
+         * differ by exactly that much and no window below it can pass.
+         * 绝对窗口 2e-7：1.0 的一个 ulp 是 1.19e-7，饱和行与 `tanhf` 的差正是这个量，比它更
+         * 小的窗口过不了。 */
+        EXPECT_NEAR(want[i], got[i], 2e-7F) << "element " << i;
+    }
+}
+
+TEST(KernelParityRvv, RsqrtFp32MatchesScalarBitwise) {
+    Pair pair = {};
+    if (!resolve_pair("rsqrt", &pair)) {
+        GTEST_SKIP() << kNoVector;
+    }
+    std::vector<float> a;
+    std::vector<float> b;
+    fill_corpus(a, b);
+    for (float& v : a) {
+        v = std::fabs(v) + 0.125F; /* positive domain, zero excluded: 1/0 is inf on both sides */
+    }
+    a[0] = 1.0e-30F;
+
+    for (std::uint32_t n : kLengths) {
+        std::vector<float> want(n == 0U ? 1U : n, 0.0F);
+        std::vector<float> got(n == 0U ? 1U : n, 0.0F);
+        const void* inputs[1] = {a.data()};
+        void* want_out[1] = {want.data()};
+        void* got_out[1] = {got.data()};
+        ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
+        ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
+        for (std::uint32_t i = 0; i < n; ++i) {
+            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i])) << "element " << i << " of " << n;
+        }
+    }
+}
+
+TEST(KernelParityRvv, MaxInt8MatchesScalarBitwise) {
+    EXPECT_EQ(INFR_OK, infr_kernel_register_scalar());
+    EXPECT_EQ(INFR_OK, infr_kernel_register_rvv());
+    const infr_kernel_desc* scalar = infr_kernel_find("max", INFR_DTYPE_I8, INFR_QUANT_NONE, INFR_TIER_SCALAR);
+    const infr_kernel_desc* rvv = infr_kernel_find("max", INFR_DTYPE_I8, INFR_QUANT_NONE, INFR_TIER_RVV);
+    ASSERT_NE(nullptr, scalar);
+    if (rvv == nullptr) {
+        GTEST_SKIP() << kNoVector;
+    }
+    const std::uint32_t lengths[] = {1U, 2U, 31U, 32U, 33U, 63U, 257U};
+    std::vector<std::int8_t> in(kMaxLength);
+    for (std::size_t i = 0; i < in.size(); ++i) {
+        in[i] = static_cast<std::int8_t>(static_cast<int>((i * 37U) % 251U) - 125);
+    }
+    in[3] = INT8_MIN;
+    in[40] = INT8_MAX;
+    for (std::uint32_t n : lengths) {
+        std::int8_t want = 0;
+        std::int8_t got = 0;
+        const void* inputs[1] = {in.data()};
+        void* want_out[1] = {&want};
+        void* got_out[1] = {&got};
+        ASSERT_EQ(INFR_OK, scalar->fn(inputs, want_out, n, nullptr));
+        ASSERT_EQ(INFR_OK, rvv->fn(inputs, got_out, n, nullptr));
+        EXPECT_EQ(want, got) << "length " << n;
+    }
 }

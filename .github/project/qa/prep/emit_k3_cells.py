@@ -50,6 +50,24 @@ MODES = {
     # `sigmoid` 是本档唯一一条近似的行（多项式 `exp`），所以也是唯一一条判窗口而不是逐位相等的
     # 一元格——与 parity 骨架对它用的判据相同（绝对 1e-7）。
     "sigmoid": ("UNARY", "WINDOW"),
+    # The G7a batch (2026-12-11): the binary rows are one IEEE op per element, so bit equality;
+    # `leaky_relu` and `shift` take one broadcast scalar the way `scale` does (SCALE), and both are
+    # exact per lane, so also bit equality. The three transcendental rows are approximations and
+    # take the relative window, which is 4e-6 -- thirty times the worst measured error of `exp`
+    # (1.07e-7 relative) and comfortably above `tanh`'s one-ulp-of-one (1.19e-7).
+    # G7a 这一批（2026-12-11）：二元行每元素一次 IEEE 运算，逐位相等；`leaky_relu` 与 `shift`
+    # 与 `scale` 一样带一个广播标量（SCALE），且逐车道精确，同样逐位相等。三条超越函数行是近似，
+    # 用相对窗口；窗口 4e-6 是 `exp` 实测最差误差（1.07e-7 相对）的三十倍，也宽于 `tanh` 的
+    # "1 的 1 个 ulp"（1.19e-7）。
+    "sub": ("BINARY", "BITWISE"),
+    "maximum": ("BINARY", "BITWISE"),
+    "minimum": ("BINARY", "BITWISE"),
+    "div": ("BINARY", "BITWISE"),
+    "leaky_relu": ("SCALE", "BITWISE"),
+    "shift": ("SCALE", "BITWISE"),
+    "exp": ("UNARY", "WINDOW"),
+    "tanh": ("UNARY", "WINDOW"),
+    "rsqrt": ("UNARY", "WINDOW"),
     "scale": ("SCALE", "BITWISE"),
     "max": ("REDUCE", "BITWISE"),
     "sum": ("REDUCE", "WINDOW"),

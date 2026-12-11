@@ -377,9 +377,9 @@ kernels:
       scalar: done
       autovec: na
       x86: { fp32/none: todo, int8/tensor: todo }
-      arm_neon: { fp32/none: todo, int8/tensor: todo }
+      arm_neon: { fp32/none: done, int8/tensor: todo }
       arm_m: na
-      rvv: { fp32/none: todo, int8/tensor: todo }
+      rvv: { fp32/none: done, int8/tensor: todo }
       vendor: na
     # Reversed by the training unit, not by a registered body: `d/da = +1`, `d/db = -1`, which is a
     # sign and not an arithmetic definition. Same arrangement as `add`, whose reverse is also not a
@@ -393,7 +393,7 @@ kernels:
     tflite: [MAXIMUM]
     onnx: [{op: Max}]
     dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: todo, arm_m: na, rvv: todo, vendor: na }
+    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: done, arm_m: na, rvv: done, vendor: na }
     # The gradient is `dy` on whichever operand the forward chose, so it is a masked copy of `dy`
     # rather than a new arithmetic: the training unit holds both operands and the mask is the
     # forward's own predicate. A tie goes to `inputs[0]`, the side the output's value came from.
@@ -406,7 +406,7 @@ kernels:
     tflite: [MINIMUM]
     onnx: [{op: Min}]
     dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: todo, arm_m: na, rvv: todo, vendor: na }
+    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: done, arm_m: na, rvv: done, vendor: na }
     # Same mask as `maximum`, with the comparison flipped; the tie still goes to `inputs[0]`.
     #
     # 与 `maximum` 同一张掩码、比较方向相反；平局同样归 `inputs[0]`。
@@ -416,7 +416,7 @@ kernels:
     tflite: [DIV]
     onnx: [{op: Div}]
     dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: todo, arm_m: na, rvv: todo, vendor: na }
+    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: done, arm_m: na, rvv: done, vendor: na }
     # The quotient rule is **asymmetric** -- `d/da = 1/b` against `d/db = -a/b^2` -- so one body with
     # one output cannot express both sides, and this row stays without a kernel for the same reason
     # `mul`'s two partials could not share one call. The training unit has `a`, `b` and `dy`.
@@ -451,7 +451,7 @@ kernels:
     #
     # `alpha` 取自 `inputs[1][0]`，不是体内的参数：`infr_act_f32_fn` 是 `(in, out, n)`，给它加第四个
     # 参数会改动每一档里每一个激活体的签名。与 `scale` 的因子同一种安排。
-    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: todo, arm_m: na, rvv: todo, vendor: na }
+    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: done, arm_m: na, rvv: done, vendor: na }
     # No reverse yet: the partial is `dy * (x >= 0 ? 1 : alpha)`, which needs `x`, `alpha` and `dy`
     # -- three operands where a reverse body takes two, the same reason the B1 rows reverse in the
     # training unit instead. Left `todo` rather than claimed.
@@ -539,7 +539,7 @@ kernels:
     tflite: []
     onnx: []
     dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: done, arm_m: na, rvv: done }
     grad: done
     grad_tests: [GradExp/MatchesCentralDifference]
   exp_grad:
@@ -558,7 +558,7 @@ kernels:
     tflite: []
     onnx: []
     dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: done, arm_m: na, rvv: done }
     grad: done
     grad_tests: [GradShift/MatchesCentralDifference]
   # The G-328 cell: int8 softmax is **row-wise** and owns its own 256-entry fixed-point `exp`
@@ -604,7 +604,7 @@ kernels:
     tflite: []
     onnx: []
     dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: done, arm_m: na, rvv: done }
     grad: done
     grad_tests: [GradRsqrt/MatchesCentralDifference]
   rsqrt_grad:
@@ -642,7 +642,7 @@ kernels:
     tflite: []
     onnx: []
     dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: done, arm_m: na, rvv: done }
     grad: done
     grad_tests: [GradTanh/MatchesCentralDifference]
   tanh_grad:
@@ -703,9 +703,9 @@ kernels:
       scalar: done
       autovec: na
       x86: { fp32/none: done, int8/none: todo }
-      arm_neon: { fp32/none: done, int8/none: todo }
+      arm_neon: { fp32/none: done, int8/none: done }
       arm_m: na
-      rvv: { fp32/none: done, int8/none: todo }
+      rvv: { fp32/none: done, int8/none: done }
     grad: no-grad
     grad_why: >-
       this reduce-max returns the value, not the index, so a subgradient has no target to

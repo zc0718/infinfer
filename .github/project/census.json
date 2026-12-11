@@ -161,6 +161,12 @@
     "dequantize/int8/tensor/scalar": [
       "KernelParityQuant/ScalarDequantizeMatchesDefinition"
     ],
+    "div/fp32/none/arm_neon": [
+      "KernelParityG7a/DivFp32MatchesScalarBitwise"
+    ],
+    "div/fp32/none/rvv": [
+      "KernelParityRvv/DivFp32MatchesScalarBitwise"
+    ],
     "div/fp32/none/scalar": [
       "KernelParityElemental/DivMatchesDoubleReference",
       "KernelParityElemental/DivHasIeeeEdges"
@@ -183,6 +189,12 @@
     "dwconv3x3/fp32/none/scalar": [
       "KernelParityDwconv3x3/ScalarFp32MatchesDoubleReference",
       "KernelParityDwconv3x3/RefusesAMissingPointer"
+    ],
+    "exp/fp32/none/arm_neon": [
+      "KernelParityG7a/ExpFp32MatchesDoubleReference"
+    ],
+    "exp/fp32/none/rvv": [
+      "KernelParityRvv/ExpFp32MatchesScalarWithinWindow"
     ],
     "exp/fp32/none/scalar": [
       "KernelParityExp/ScalarFp32MatchesDoubleReference"
@@ -232,6 +244,12 @@
     "fc/int8/tensor/x86": [
       "KernelParityX86/FcInt8MatchesScalarBitwise"
     ],
+    "leaky_relu/fp32/none/arm_neon": [
+      "KernelParityG7a/LeakyReluFp32MatchesScalarBitwise"
+    ],
+    "leaky_relu/fp32/none/rvv": [
+      "KernelParityRvv/LeakyReluFp32MatchesScalarBitwise"
+    ],
     "leaky_relu/fp32/none/scalar": [
       "LeakyReluKernel/MatchesTheTwoNodeLoweringBitForBit",
       "LeakyReluKernel/ANegativeSlopeActuallyLeaks",
@@ -251,12 +269,34 @@
     "max/fp32/none/x86": [
       "KernelParityX86/MaxFp32MatchesScalarBitwise"
     ],
+    "max/int8/none/arm_neon": [
+      "KernelParityG7a/MaxInt8MatchesScalarBitwise"
+    ],
+    "max/int8/none/rvv": [
+      "KernelParityRvv/MaxInt8MatchesScalarBitwise"
+    ],
     "max/int8/none/scalar": [
       "KernelParityMax/ScalarInt8KeepsTheOrdering"
+    ],
+    "maximum/fp32/none/arm_neon": [
+      "KernelParityG7a/MaximumFp32MatchesScalarBitwise",
+      "KernelParityG7a/MaximumAndMinimumPropagateNaN"
+    ],
+    "maximum/fp32/none/rvv": [
+      "KernelParityRvv/MaximumFp32MatchesScalarBitwise",
+      "KernelParityRvv/MaximumAndMinimumPropagateNaN"
     ],
     "maximum/fp32/none/scalar": [
       "KernelParityElemental/MaximumMatchesDoubleReference",
       "KernelParityElemental/MaximumPropagatesNaN"
+    ],
+    "minimum/fp32/none/arm_neon": [
+      "KernelParityG7a/MinimumFp32MatchesScalarBitwise",
+      "KernelParityG7a/MaximumAndMinimumPropagateNaN"
+    ],
+    "minimum/fp32/none/rvv": [
+      "KernelParityRvv/MinimumFp32MatchesScalarBitwise",
+      "KernelParityRvv/MaximumAndMinimumPropagateNaN"
     ],
     "minimum/fp32/none/scalar": [
       "KernelParityElemental/MinimumMatchesDoubleReference",
@@ -324,6 +364,12 @@
     "requant/i32/tensor/scalar": [
       "KernelParityRequant/ScalarI32MatchesWrittenRule"
     ],
+    "rsqrt/fp32/none/arm_neon": [
+      "KernelParityG7a/RsqrtFp32MatchesDoubleReference"
+    ],
+    "rsqrt/fp32/none/rvv": [
+      "KernelParityRvv/RsqrtFp32MatchesScalarBitwise"
+    ],
     "rsqrt/fp32/none/scalar": [
       "KernelParityRsqrt/ScalarFp32MatchesDoubleReference"
     ],
@@ -342,6 +388,12 @@
     "scale/fp32/none/x86": [
       "KernelParityX86/ScaleFp32MatchesScalarBitwise"
     ],
+    "shift/fp32/none/arm_neon": [
+      "KernelParityG7a/ShiftFp32MatchesScalarBitwise"
+    ],
+    "shift/fp32/none/rvv": [
+      "KernelParityRvv/ShiftFp32MatchesScalarBitwise"
+    ],
     "shift/fp32/none/scalar": [
       "KernelParityShift/ScalarFp32MatchesDoubleReference"
     ],
@@ -357,6 +409,12 @@
     "softmax_row/int8/tensor/scalar": [
       "KernelParitySoftmaxRow/Int8MatchesReferenceBitwise",
       "KernelParitySoftmaxRow/Int8PutsTheMassOnTheMaximum"
+    ],
+    "sub/fp32/none/arm_neon": [
+      "KernelParityG7a/SubFp32MatchesScalarBitwise"
+    ],
+    "sub/fp32/none/rvv": [
+      "KernelParityRvv/SubFp32MatchesScalarBitwise"
     ],
     "sub/fp32/none/scalar": [
       "KernelParityElemental/SubMatchesDoubleReference",
@@ -376,6 +434,12 @@
     ],
     "sum/fp32/none/x86": [
       "KernelParityX86/SumFp32WithinTheFloatWindow"
+    ],
+    "tanh/fp32/none/arm_neon": [
+      "KernelParityG7a/TanhFp32MatchesDoubleReference"
+    ],
+    "tanh/fp32/none/rvv": [
+      "KernelParityRvv/TanhFp32MatchesScalarWithinWindow"
     ],
     "tanh/fp32/none/scalar": [
       "KernelParitySigmoidTanh/ScalarFp32MatchesDoubleReference"

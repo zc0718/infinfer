@@ -84,6 +84,28 @@ infr_status infr_rvv_mul_f32(const void *const *inputs, void *const *outputs, ui
  * @brief [zh] 按 `inputs[1][0]` 的 fp32 广播乘法，逐位相同。
  * @since 0.1.0
  */
+infr_status infr_rvv_exp_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant);
+infr_status infr_rvv_tanh_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                              const infr_quant *quant);
+infr_status infr_rvv_rsqrt_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                               const infr_quant *quant);
+infr_status infr_rvv_max_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                            const infr_quant *quant);
+
+infr_status infr_rvv_sub_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant);
+infr_status infr_rvv_maximum_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);
+infr_status infr_rvv_minimum_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);
+infr_status infr_rvv_div_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant);
+infr_status infr_rvv_shift_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                               const infr_quant *quant);
+infr_status infr_rvv_leaky_relu_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                    const infr_quant *quant);
+
 infr_status infr_rvv_scale_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                const infr_quant *quant);
 
