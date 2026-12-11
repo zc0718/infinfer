@@ -1348,7 +1348,7 @@ infr_status infr_graph_forward(infr_graph* graph) {
             /* The two MobileNetV3 activations, composed **here** out of registered kernels rather
              * than re-derived in this file: `relu6 = minimum(relu(x), 6)` and
              * `hard_swish = x * scale(minimum(relu(shift(x, +3)), 6), 1/6)`. Every numeric step is
-             * a call to a body the matrix declares, so INV-2 still has one definition per
+             * a call to a body the matrix declares, so one definition per operator stays the rule,
              * operation, and a faster `minimum` or `mul` speeds this node up without a line
              * changing here.
              *
@@ -1359,7 +1359,7 @@ infr_status infr_graph_forward(infr_graph* graph) {
              *
              * 两个 MobileNetV3 激活，在**这里**由已注册内核拼成，而不是在本文件里再推导一遍：
              * `relu6 = minimum(relu(x), 6)`、`hard_swish = x * scale(minimum(relu(shift(x, +3)), 6), 1/6)`。
-             * 每一步数值都是一次对矩阵声明的体的调用，所以 INV-2 仍是"每个算子一个定义"，而更快的
+             * 每一步数值都是一次对矩阵声明的体的调用，所以"每个算子一个定义"仍是规则，而更快的
              * `minimum` 或 `mul` 会让这个节点自动变快、这里一行不用改。
              *
              * `minimum` 没有标量形式（G-679），所以 6.0 的夹取向量在调用期间物化在工作区里、随后

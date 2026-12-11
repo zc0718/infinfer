@@ -82,11 +82,11 @@ typedef enum infr_section_type { /* NOLINT(performance-enum-size): C ABI enum an
      * @note [en] A payload whose first eight bytes are `INFRSEQ` and a NUL names the file a
      *            **sequence** model (the marker `infr_container_kind` reads). The marker is a
      *            payload convention inside an existing section rather than a new section type, so
-     *            the wire layout is unchanged and a v0 reader that treats `PLAN` as a hint ignores
+     *            the wire layout is unchanged and a v0 reader that treats the plan as a hint ignores
      *            it exactly as before (gaps G-686).
      * @note [zh] 载荷前八个字节为 `INFRSEQ` 加 NUL，则把文件标记为**序列**模型（这正是
      *            `infr_container_kind` 读的标记）。标记是**既有段内的载荷约定**而不是新段类型，
-     *            所以 wire 布局不变，把 `PLAN` 当提示的 v0 读取器与从前一样忽略它（gaps G-686）。
+     *            所以 wire 布局不变，把 plan 当提示的 v0 读取器与从前一样忽略它（gaps G-686）。
      */
                                  INFR_SECTION_PLAN = 4,
                                  /**
@@ -268,13 +268,13 @@ uint32_t infr_container_crc32(const void *data, uint32_t len);
 /**
  * @brief [en] What kind of model a container carries, derived from which sections it holds.
  * @brief [zh] 容器携带的模型种类，由它持有哪几条段推导。
- * @note [en] The derivation follows IE's `ie_model_kind()` discipline (PLAN-IE-ABSORB §2 N1): the
- *           `GRAPH` section means a graph model, a `PLAN` payload carrying the `INFRSEQ` marker
+ * @note [en] The derivation follows IE's `ie_model_kind()` discipline of the same discipline IE uses: the
+ *           `GRAPH` section means a graph model, a `INFR_SEQ_MARKER` payload
  *           means a sequence model, and **both together are refused** -- a file that claims two
  *           execution models has no meaning to a reader, and guessing which one wins is how a
  *           decoder runs the wrong half.
- * @note [zh] 推导遵循 IE `ie_model_kind()` 的纪律（PLAN-IE-ABSORB §2 N1）：`GRAPH` 段意味着图
- *           模型、带 `INFRSEQ` 标记的 `PLAN` 载荷意味着序列模型，而**两者同时存在则拒绝**——
+ * @note [zh] 推导遵循 IE `ie_model_kind()` 的纪律（与 IE 同一纪律）：`GRAPH` 段意味着图
+ *           模型、带 `INFR_SEQ_MARKER` 标记的载荷意味着序列模型，而**两者同时存在则拒绝**——
  *           一份文件声称两种执行模型，对读取器就没有意义，而猜哪一个胜出正是把解码器跑错一半的
  *           方式。
  * @since 0.1.0
@@ -283,17 +283,17 @@ typedef enum infr_model_kind {
     /** @brief [en] The container carries a graph (`GRAPH` section). @brief [zh] 容器携带一张图
      * （`GRAPH` 段）。 */
     INFR_MODEL_KIND_GRAPH = 0,
-    /** @brief [en] The container carries a sequence model (`PLAN` with the `INFRSEQ` marker).
-     * @brief [zh] 容器携带序列模型（带 `INFRSEQ` 标记的 `PLAN` 段）。 */
+    /** @brief [en] The container carries a sequence model (the `INFR_SEQ_MARKER` payload).
+     * @brief [zh] 容器携带序列模型（带 `INFR_SEQ_MARKER` 标记的载荷）。 */
     INFR_MODEL_KIND_SEQUENCE = 1
 } infr_model_kind;
 
 /**
- * @brief [en] The eight payload bytes that mark a `PLAN` section as belonging to a sequence model.
- * @brief [zh] 把 `PLAN` 段标记为属于序列模型的八个载荷字节。
- * @note [en] A `PLAN` payload **shorter** than eight bytes cannot carry the marker and is read as
+ * @brief [en] The eight payload bytes that mark a plan section as belonging to a sequence model.
+ * @brief [zh] 把 plan 段标记为属于序列模型的八个载荷字节。
+ * @note [en] A plan payload **shorter** than eight bytes cannot carry the marker and is read as
  *           a hint-only plan, which is what every plan written before this marker was.
- * @note [zh] 短于八个字节的 `PLAN` 载荷装不下标记，按纯提示的 plan 读——这正是本标记出现之前
+ * @note [zh] 短于八个字节的 plan 载荷装不下标记，按纯提示的 plan 读——这正是本标记出现之前
  *           写下的每一个 plan 的样子。
  * @since 0.1.0
  */

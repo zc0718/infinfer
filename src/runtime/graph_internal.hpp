@@ -640,12 +640,12 @@ mute node to describe it;
     {"relu6", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
     {"hard_swish", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
     /* P1-7: the three structured operators a decoder needs. They were C APIs with matrix rows and
-     * no node, so a graph could not name them -- the superset audit in PLAN-IE-ABSORB §3.5 found
+     * no node, so a graph could not name them -- the superset audit found
      * that `minimind` only ran through the test-side interpreter. The node adds dispatch, not
      * arithmetic: the routines themselves are unchanged (gaps G-685).
      *
      * P1-7：解码器需要的三个结构化算子。它们一直是带矩阵行的 C API、却没有节点，于是图点不了名
-     * ——PLAN-IE-ABSORB §3.5 的超集对账发现 `minimind` 只靠测试侧解释器在跑。节点加的是分派，
+     * ——超集对账发现 `minimind` 只靠测试侧解释器在跑。节点加的是分派，
      * 不是算术：例程本身一字未改（gaps G-685）。 */
     {"rms_norm", nullptr, false, 2U, /*mixed_dtype=*/false, /*composed=*/true},
     {"attention", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true},

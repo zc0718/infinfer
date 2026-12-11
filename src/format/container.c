@@ -347,11 +347,11 @@ infr_status infr_container_kind(const infr_container *container, infr_model_kind
     if ((container == NULL) || (kind == NULL)) {
         return refuse(why, "null argument", INFR_ERR_INVALID_ARGUMENT);
     }
-    /* The `PLAN` section is a hint, so its payload is the only place a sequence marker may live
+    /* The plan section is a hint, so its payload is the only place a sequence marker may live
      * without changing the wire layout. A plan shorter than the marker is a hints-only plan: no
      * marker, no sequence.
      *
-     * `PLAN` 段是提示，所以序列标记只能住在它的载荷里而不改动 wire 布局。短于标记长度的
+     * plan 段是提示，所以序列标记只能住在它的载荷里而不改动 wire 布局。短于标记长度的
      * plan 就是纯提示的 plan：没有标记，也就不是序列。 */
     if (infr_container_find_section(container, INFR_SECTION_PLAN, &plan) == INFR_OK) {
         is_sequence = (plan.size >= 8U) && (memcmp(plan.data, INFR_SEQ_MARKER, 7U) == 0) && (plan.data[7] == 0U);
