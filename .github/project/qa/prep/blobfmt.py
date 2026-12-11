@@ -651,9 +651,22 @@ def walk_slots(data: bytes):
             raise SystemExit(f"blobfmt: slot {name} rank {rank} exceeds 4")
         if byte_len != 0 and byte_len != count * ELEM_SIZE[dtype]:
             raise SystemExit(f"blobfmt: slot {name} byte_len disagrees with its dims")
+        # `flags` is reported **twice on purpose**: under `quant`, because that is where it lives
+        # on disk (the first of the three reserved bytes after the quant kind), and at the top
+        # level, because `slot()` takes it as an argument of its own. A caller that reads only one
+        # of the two shapes gets 0 for the other -- which is how a read-modify-write silently
+        # cleared `SLOT_FLAG_PERSISTENT` and dropped a stateful graph's cross-call buffer (G-671).
+        # Two names for one byte is a wart; a wart you can read from either side is worth more
+        # than a wart that only answers on the side you did not look at.
+        #
+        # `flags` **故意报两遍**：一遍在 `quant` 下（它在磁盘上的位置），一遍在顶层（因为
+        # `slot()` 把它当自己的参数收）。只读其中一种形状的调用方会在另一种上拿到 0——这正是
+        # 一次读-改-写悄悄清掉 `SLOT_FLAG_PERSISTENT`、丢掉有状态图缓冲的原因（G-671）。
+        # 一个字节两个名字是个瑕疵；但"两边都能读到"的瑕疵，比"只有你没看的那边才答对"的瑕疵
+        # 值钱。
         slots.append({"name": name, "dtype": dtype, "rank": rank, "dims": dims,
                       "byte_len": byte_len, "payload": payload_at, "count": count,
-                      "quant": quant})
+                      "quant": quant, "flags": quant.get("flags", 0)})
     if offset != len(data):
         raise SystemExit("blobfmt: trailing bytes after the last slot")
     return version, node_count, slot_count, slots
