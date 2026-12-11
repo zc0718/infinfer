@@ -53,19 +53,41 @@ optional quantisation record, and a payload. Run it with:
                         nodes, node_count, &workspace, &activation, &state);
    st = infr_graph_forward(&g);
 
-Where the gap is
----------------
+Reading the graph
+-----------------
 
-``infr_graph_init`` takes ``infr_graph_slot[]`` and ``infr_graph_node[]``, and
-**there is no public function that turns the graph section into those two
-arrays.** The reference reader is ``.github/project/qa/kat/blob_graph.c`` (with
-its C++ twin at ``test_package/test/unit/blob_graph.hpp``), and a consumer
-either vendors that reader or writes the equivalent: walk the node records, then
-walk the slot headers, and hand the result to ``infr_graph_init``.
+`infinfer/format/blob_graph.h` turns the graph section into records, and then into the two arrays
+`infr_graph_init` wants:
 
-This is a real gap rather than a bug, and it is worth knowing before you plan a
-product around the format: the container is a stable public API, the graph
-*decoder* is reference code in the QA tree.
+.. code-block:: c
+
+   #include "infinfer/format/blob_graph.h"
+
+   infr_blob_graph blob;
+   infr_status st = infr_blob_graph_open(image_bytes, byte_len, &blob);   /* container or bare graph */
+   uint32_t refs_needed = infr_blob_graph_ref_capacity(&blob);
+
+   infr_graph_slot slots[BL_MAX];
+   infr_graph_node nodes[BL_MAX];
+   uint32_t refs[REF_MAX];
+   st = infr_blob_graph_to_runtime(&blob, slots, nodes, refs, refs_needed);
+
+   st = infr_graph_init(&g, INFR_GRAPH_EVAL, slots, blob.slot_count,
+                        nodes, blob.node_count, &workspace, &activation, &state);
+   int32_t constants = infr_blob_graph_constants(&blob, &g);   /* the step that costs RAM */
+   st = infr_graph_forward(&g);
+
+Individual records are available too, when you want to inspect rather than run:
+`infr_blob_graph_slot(blob, i, &slot)` hands back the name, dtype, dims, quantisation record and a
+**borrowed** pointer to the payload inside your image; `infr_blob_graph_node(blob, i, &node)` hands
+back the kernel name, the fused activation and the operand ids; `infr_blob_graph_slot_index(blob,
+"name", &i)` finds a slot by its short name.
+
+Constants are copied, not referenced. `infr_graph_slot` has no data pointer -- `infr_graph_init`
+allocates every slot's storage from the legs, and `infr_graph_slot_data(graph, i)` is where the
+bytes go. That is why `infr_blob_graph_constants` exists as a separate call instead of something
+hidden inside `infr_graph_init`: the RAM cost equals the parameter size, and a caller on a
+microcontroller should see that cost in their own code rather than discover it in a map file.
 
 What the slot header carries
 ----------------------------

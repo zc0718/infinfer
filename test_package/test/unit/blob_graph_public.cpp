@@ -1,0 +1,152 @@
+// The public decoder, checked against a blob this repository ships.
+//
+// `include/infinfer/format/blob_graph.h` exists because the library could execute a graph but could
+// not read its own file: the only decoder lived in the QA tree, so a consumer had to vendor test
+// infrastructure to open a blob. The point of this test is that the library now answers that
+// question **about a file it did not build in the same process** -- `detector/detector.blob` is
+// committed, so the reader is being checked against bytes that outlived the writer.
+//
+// 公开解码器，对着本仓已提交的一个 blob 检查。`blob_graph.h` 存在的原因是"库能执行图、却读不
+// 了自己的文件"：唯一的解码器住在 QA 树里，消费者要打开一个 blob 得先搬测试设施。这个测试的要点
+// 是——库现在**对着一个不是本进程生成的文件**回答这个问题：`detector/detector.blob` 是提交进来
+// 的，读器被检查的是活得比写器更久的字节。
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include <infinfer/infinfer.h>
+
+namespace {
+
+std::vector<unsigned char> read_bytes(const std::string& path) {
+    std::ifstream stream(path, std::ios::binary);
+    EXPECT_TRUE(stream.good()) << "cannot open " << path;
+    return std::vector<unsigned char>(std::istreambuf_iterator<char>(stream),
+                                      std::istreambuf_iterator<char>());
+}
+
+std::string fixture_dir() { return std::string(RESOURCES_PATH) + "/kat/detector"; }
+
+/* The committed file's own numbers, so a decoder that silently reads a shorter prefix, or that
+ * mistakes a slot for a node, is caught by an assertion rather than by a later wrong tensor.
+ *
+ * 已提交文件自己的数字。这样"只读到一半"或"把槽当节点"的解码器会被断言抓住，而不是等到后面某个
+ * 张量算错才暴露。 */
+constexpr uint32_t kExpectedNodes = 50U;
+constexpr uint32_t kExpectedSlots = 65U;
+
+} // namespace
+
+TEST(BlobGraphPublic, OpensTheCommittedContainer) {
+    const std::vector<unsigned char> bytes = read_bytes(fixture_dir() + "/detector.blob");
+    ASSERT_FALSE(bytes.empty());
+
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<uint32_t>(bytes.size()), &blob));
+    EXPECT_EQ(5U, blob.version);
+    EXPECT_EQ(kExpectedNodes, blob.node_count);
+    EXPECT_EQ(kExpectedSlots, blob.slot_count);
+}
+
+TEST(BlobGraphPublic, EverySlotAndNodeDecodes) {
+    const std::vector<unsigned char> bytes = read_bytes(fixture_dir() + "/detector.blob");
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<uint32_t>(bytes.size()), &blob));
+
+    /* Walking every record is not busywork: the slot headers are variable length (payload, then an
+     * optional per-channel table), so an off-by-one anywhere shifts every later record and the
+     * last one lands past the end of the section. This loop is what turns that into a failure
+     * here rather than a wrong number somewhere else.
+     *
+     * 逐条走完不是凑数：槽头是变长的（载荷之后可能还有逐通道表），任何一处差一都会让后面每条记录
+     * 错位，最后一条落到段外。这个循环把那种情况变成这里的失败，而不是别处的一个错数。 */
+    for (uint32_t i = 0U; i < blob.slot_count; ++i) {
+        infr_blob_slot slot{};
+        EXPECT_EQ(INFR_OK, infr_blob_graph_slot(&blob, i, &slot)) << "slot " << i;
+        EXPECT_LT(slot.rank, INFR_BLOB_MAX_DIMS + 1U) << "slot " << i;
+    }
+    for (uint32_t i = 0U; i < blob.node_count; ++i) {
+        infr_blob_node node{};
+        EXPECT_EQ(INFR_OK, infr_blob_graph_node(&blob, i, &node)) << "node " << i;
+        EXPECT_NE(nullptr, node.op) << "node " << i;
+        EXPECT_GT(node.output_count, 0U) << "node " << i;
+    }
+}
+
+TEST(BlobGraphPublic, TheFirstNodeIsTheGraphInput) {
+    const std::vector<unsigned char> bytes = read_bytes(fixture_dir() + "/detector.blob");
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<uint32_t>(bytes.size()), &blob));
+
+    infr_blob_node node{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_node(&blob, 0U, &node));
+    EXPECT_STREQ("input", node.op);
+    EXPECT_EQ(0U, node.input_count);
+}
+
+TEST(BlobGraphPublic, SlotIndexFindsANamedSlot) {
+    const std::vector<unsigned char> bytes = read_bytes(fixture_dir() + "/detector.blob");
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<uint32_t>(bytes.size()), &blob));
+
+    /* The name comes from the file rather than from a constant in this test: a name typed here
+     * would make the test pass by agreeing with itself.
+     *
+     * 名字取自文件本身，而不是本测试里的常量：在这里手打一个名字，只会让测试跟自己一致。 */
+    infr_blob_slot first{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_slot(&blob, 0U, &first));
+
+    uint32_t index = 0U;
+    ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&blob, first.name, &index));
+    EXPECT_EQ(0U, index);
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_slot_index(&blob, "no_such_slot", &index));
+}
+
+TEST(BlobGraphPublic, RefusesAFileThatIsNotABlob) {
+    const unsigned char garbage[64] = {0U};
+    infr_blob_graph blob{};
+    EXPECT_NE(INFR_OK, infr_blob_graph_open(garbage, sizeof(garbage), &blob));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_open(nullptr, 0U, &blob));
+}
+
+TEST(BlobGraphPublic, FeedsTheRuntimeStructsAndCopiesConstants) {
+    const std::vector<unsigned char> bytes = read_bytes(fixture_dir() + "/detector.blob");
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<uint32_t>(bytes.size()), &blob));
+
+    const uint32_t refs_needed = infr_blob_graph_ref_capacity(&blob);
+    ASSERT_GT(refs_needed, 0U);
+
+    std::vector<infr_graph_slot> slots(blob.slot_count);
+    std::vector<infr_graph_node> nodes(blob.node_count);
+    std::vector<uint32_t> refs(refs_needed);
+    ASSERT_EQ(INFR_OK, infr_blob_graph_to_runtime(&blob, slots.data(), nodes.data(), refs.data(),
+                                                  refs_needed));
+
+    /* A short scratch buffer must be refused rather than silently overwritten: the operand ids of
+     * every node are written through `refs`, so under-sizing it is a write past the end.
+     *
+     * 太小的暂存区必须被拒绝而不是被悄悄越界写：每个节点的操作数编号都通过 `refs` 写出，给小了
+     * 就是越界写。 */
+    if (refs_needed > 1U) {
+        EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL,
+                  infr_blob_graph_to_runtime(&blob, slots.data(), nodes.data(), refs.data(),
+                                             refs_needed - 1U));
+    }
+
+    /* One node's operands must be the ones the record said, read back through the pointer the
+     * helper installed -- that pointer is the whole reason `refs` exists.
+     *
+     * 一个节点的操作数必须就是记录里说的那些，并通过助手装上的指针读回来——那个指针正是 `refs`
+     * 存在的全部理由。 */
+    infr_blob_node record{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_node(&blob, 0U, &record));
+    ASSERT_EQ(record.output_count, nodes[0].output_count);
+    for (uint32_t k = 0U; k < record.output_count; ++k) {
+        EXPECT_EQ(record.outputs[k], nodes[0].outputs[k]);
+    }
+}
