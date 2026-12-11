@@ -46,6 +46,7 @@ DEFAULT_STRUCTS = {
     "infr_quant": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
     "infr_container_section": ROOT / "include" / "infinfer" / "format" / "container.h",
     "infr_container_input": ROOT / "include" / "infinfer" / "format" / "container.h",
+    "infr_kv_cache": ROOT / "include" / "infinfer" / "runtime" / "kv_cache.h",
 }
 
 

@@ -7,6 +7,7 @@
 #include <infinfer/runtime/backend.h>
 #include <infinfer/runtime/graph.h>
 #include <infinfer/runtime/graph_exec.h>
+#include <infinfer/runtime/kv_cache.h>
 #include <infinfer/runtime/state.h>
 #include <infinfer/runtime/tensor.h>
 #include <infinfer/runtime/workspace.h>

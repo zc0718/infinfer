@@ -34,6 +34,19 @@ Decisions: `G-76`, `G-565`
 | 3 | `data` | `G-316` | payload start inside the caller's buffer; zero copy | ☐ |
 | 4 | `size` | `G-316` | payload length in bytes | ☐ |
 
+## `infr_kv_cache`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `base` | `G-687` | caller-owned bytes; nothing here allocates | ☐ |
+| 2 | `bytes` | `G-687` | capacity the shape needs, kept across reset | ☐ |
+| 3 | `layers` | `G-687` | L axis of [L][2][Hkv][S][D] | ☐ |
+| 4 | `kv_heads` | `G-687` | Hkv: KV heads under GQA, not query heads | ☐ |
+| 5 | `head_dim` | `G-687` | D axis | ☐ |
+| 6 | `max_seq` | `G-687` | S axis: token slots, the capacity reset keeps | ☐ |
+| 7 | `elem_size` | `G-687` | 1 = int8, 4 = fp32; 2 waits for P2-1 | ☐ |
+| 8 | `length` | `G-687` | tokens appended; zero after init and reset | ☐ |
+
 ## `infr_quant`
 
 | # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |

@@ -117,6 +117,50 @@
           "why": "payload length the writer copies"
         }
       ]
+    },
+    "infr_kv_cache": {
+      "fields": [
+        {
+          "field": "base",
+          "decision": "G-687",
+          "why": "caller-owned bytes; nothing here allocates"
+        },
+        {
+          "field": "bytes",
+          "decision": "G-687",
+          "why": "capacity the shape needs, kept across reset"
+        },
+        {
+          "field": "layers",
+          "decision": "G-687",
+          "why": "L axis of [L][2][Hkv][S][D]"
+        },
+        {
+          "field": "kv_heads",
+          "decision": "G-687",
+          "why": "Hkv: KV heads under GQA, not query heads"
+        },
+        {
+          "field": "head_dim",
+          "decision": "G-687",
+          "why": "D axis"
+        },
+        {
+          "field": "max_seq",
+          "decision": "G-687",
+          "why": "S axis: token slots, the capacity reset keeps"
+        },
+        {
+          "field": "elem_size",
+          "decision": "G-687",
+          "why": "1 = int8, 4 = fp32; 2 waits for P2-1"
+        },
+        {
+          "field": "length",
+          "decision": "G-687",
+          "why": "tokens appended; zero after init and reset"
+        }
+      ]
     }
   },
   "kernel_signature": "const void *const *inputs, void *const *outputs, uint32_t element_count, const infr_quant *quant",
