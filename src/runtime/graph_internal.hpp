@@ -77,9 +77,7 @@ namespace infr_detail {
  * == 0U`，而那正是 "一次迁移"变成"永久歧义"的方式。
  * @since 0.1.0
  */
-inline infr_dtype slot_dtype(const infr_graph_slot &slot) {
-  return slot.dtype == 0 ? INFR_DTYPE_F32 : slot.dtype;
-}
+inline infr_dtype slot_dtype(const infr_graph_slot& slot) { return slot.dtype == 0 ? INFR_DTYPE_F32 : slot.dtype; }
 
 /**
  * @brief [en] The slot's quantisation kind, forced to `NONE` for a float slot.
@@ -91,8 +89,8 @@ inline infr_dtype slot_dtype(const infr_graph_slot &slot) {
  * 去挑一个量化内核，正是这个 函数要让它不可能发生的那种失败。
  * @since 0.1.0
  */
-inline infr_quant_kind slot_quant(const infr_graph_slot &slot) {
-  return slot_dtype(slot) == INFR_DTYPE_F32 ? INFR_QUANT_NONE : slot.quant.kind;
+inline infr_quant_kind slot_quant(const infr_graph_slot& slot) {
+    return slot_dtype(slot) == INFR_DTYPE_F32 ? INFR_QUANT_NONE : slot.quant.kind;
 }
 
 /**
@@ -108,19 +106,19 @@ inline infr_quant_kind slot_quant(const infr_graph_slot &slot) {
  * 维既让元素数保持正确，又给了算子一个可用的秩。
  * @since 0.1.0
  */
-inline infr_shape slot_shape(const infr_graph_slot &slot) {
-  if (slot.shape.rank != 0U) {
-    return slot.shape;
-  }
-  infr_shape shape{};
-  if (slot.rows != 0U && slot.cols != 0U) {
-    uint32_t dims[2] = {slot.rows, slot.cols};
-    (void)infr_shape_init(&shape, 2U, dims);
+inline infr_shape slot_shape(const infr_graph_slot& slot) {
+    if (slot.shape.rank != 0U) {
+        return slot.shape;
+    }
+    infr_shape shape{};
+    if (slot.rows != 0U && slot.cols != 0U) {
+        uint32_t dims[2] = {slot.rows, slot.cols};
+        (void)infr_shape_init(&shape, 2U, dims);
+        return shape;
+    }
+    uint32_t dims[1] = {slot.elem_count};
+    (void)infr_shape_init(&shape, 1U, dims);
     return shape;
-  }
-  uint32_t dims[1] = {slot.elem_count};
-  (void)infr_shape_init(&shape, 1U, dims);
-  return shape;
 }
 
 /**
@@ -143,12 +141,12 @@ inline infr_shape slot_shape(const infr_graph_slot &slot) {
  * 报"未注册"——是为了让"本对象能对几个算子求导" 这个数字诚实。
  */
 struct op_row {
-  const char *op;
-  const char *grad_op; /* nullptr: computed by the training unit */
-  bool reads_output;   /* true: the reverse body reads the node's output (y),
+    const char* op;
+    const char* grad_op; /* nullptr: computed by the training unit */
+    bool reads_output;   /* true: the reverse body reads the node's output (y),
                       false its input (z) */
-  uint32_t arity;      /* input slots */
-  /* A boundary operator: its input and output slots may be **different
+    uint32_t arity;      /* input slots */
+    /* A boundary operator: its input and output slots may be **different
    * dtypes**, and the kernel it dispatches to is keyed by the *input* dtype
    * (the registry instantiates `quantize` on f32 and `dequantize` on i8). Every
    * other operator keeps one dtype per node -- an int8 body casts its pointers
@@ -161,8 +159,8 @@ struct op_row {
    * 实例化在 f32 上、`dequantize` 在 i8 上）。其余算子仍是一节点一 dtype——int8
    * 内核体直接强转指针，于是表外的混合节点会产出静默的垃圾。所以这是一个表单元
    * 而不是使用点上的字符串比较（ADR-010/ADR-011）。 */
-  bool mixed_dtype = false;
-  /* A **composed** row: its forward is a routine the graph calls itself
+    bool mixed_dtype = false;
+    /* A **composed** row: its forward is a routine the graph calls itself
    * (`infr_slice_f32` and friends) rather than a body it looks up in the
    * registry. Such a row exists so `init` can accept the node at all -- it
    * refuses any name it cannot find here -- and so the training unit can say
@@ -172,8 +170,8 @@ struct op_row {
    * 之类），不是它去注册表里查的 体。这一行存在的理由是让 `init`
    * 能接受这个节点（它拒绝任何在这里找不到的名字），也让训练单元
    * 能说出**为什么**拒绝反向，而不是在一个空体查询上失败。 */
-  bool composed = false;
-  /* The **fewest** input slots the node may have; 0 means "exactly `arity`".
+    bool composed = false;
+    /* The **fewest** input slots the node may have; 0 means "exactly `arity`".
    * Only an operator with an optional operand needs this, and `conv2d` is the
    * first: its bias may be absent, and demanding a zero-filled bias slot so
    * that one number can equal another would spend memory on a 128 KiB part to
@@ -183,8 +181,8 @@ struct op_row {
    * `arity`"。只有带可选操作数的算子需要它，而 `conv2d` 是
    * 第一个：偏置可以缺席，而为了"一个数与另一个数相等"去要求一个填零的偏置槽，会在
    * 128 KiB 的片子上 为一条校验规则花掉内存。 */
-  uint32_t arity_min = 0;
-  /* The input slot that carries **indices** rather than data, or `UINT32_MAX`
+    uint32_t arity_min = 0;
+    /* The input slot that carries **indices** rather than data, or `UINT32_MAX`
    * for none. An embedding's second operand is a list of token ids: it is int32
    * while the rest of the node is f32, so it is the one place where "one dtype
    * per node" cannot hold and still describe the operator. The exemption is a
@@ -206,8 +204,8 @@ struct op_row {
    * 注意这一格**没有**说的事：它没说那个操作数必须是
    * int32。那是算子自己的校验，它返回 `INVALID_ARGUMENT`（调用方搭错了）而不是
    * `UNSUPPORTED`（这个版本表达不了）。 */
-  uint32_t index_operand = UINT32_MAX;
-  /* A composed row whose reverse the **training unit** computes. Without this
+    uint32_t index_operand = UINT32_MAX;
+    /* A composed row whose reverse the **training unit** computes. Without this
    * cell the unit would have to name the operators it can reverse, and that
    * list grows with every composed row that gains a reverse -- which is exactly
    * the name comparison this table exists to avoid. `false` therefore means
@@ -219,8 +217,8 @@ struct op_row {
    * `false` 的意思是
    * "这一行是反向可以挂上去的位置，不是反向本身"：训练单元带着理由拒绝它，而不是报"漏了注册"。
    */
-  bool reverse_in_unit = false;
-  /* How many output slots this row declares; 1 for everything but `svdf`. The
+    bool reverse_in_unit = false;
+    /* How many output slots this row declares; 1 for everything but `svdf`. The
    * graph refuses `node.output_count != row->outputs`, so a row that says 1
    * keeps exactly the refusal it always had, and a row that says 2 accepts a
    * second slot **and nothing else changes**: every existing row reads 1 here,
@@ -241,8 +239,8 @@ struct op_row {
    * 把激活写进 `output`、
    * **然后**才在 `state`
    * 里移位延迟线，所以两者不能是同一个槽——别名会把输出毁掉。 */
-  uint32_t outputs = 1U;
-  /* A row whose **output** is an index-typed slot rather than a computed
+    uint32_t outputs = 1U;
+    /* A row whose **output** is an index-typed slot rather than a computed
    * tensor: `shape` writes dims as int32, which is data about the tensor rather
    * than a value from it. Same reasoning as `index_operand` and the same shape
    * of exception -- the cell says "this row's dtype rule has one exemption",
@@ -253,8 +251,8 @@ struct op_row {
    * 相同，例外的形状也相同——这一格说的是"这一行的 dtype
    * 规则有一处豁免"，而豁免的槽必须是什么类型由算子自己的校验说。
    */
-  bool index_output = false;
-  /* The input slot that carries an **int32 accumulator** rather than a
+    bool index_output = false;
+    /* The input slot that carries an **int32 accumulator** rather than a
    * quantised sample: the bias of an int8 convolution. It is the third shape of
    * the same exception -- `index_operand` says "this operand selects a row",
    * `index_output` says "this output is data *about* the tensor", and this one
@@ -279,7 +277,7 @@ struct op_row {
    * dtype"规则把每个操作数都比到输出的 dtype 上，而 int8 输出配 int32
    * 偏置正是它拒绝的情形。
    */
-  uint32_t i32_operand = UINT32_MAX;
+    uint32_t i32_operand = UINT32_MAX;
 };
 
 inline constexpr op_row kOps[] = {
@@ -639,6 +637,19 @@ mute node to describe it;
      * 安排。在这一行之前，点名它的 blob 会被 `infr_graph_init`
      * 拒绝，于是算子存在、产品却够不到它 （gaps G-683）。 */
     {"leaky_relu", nullptr, false, 2U},
+    {"relu6", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
+    {"hard_swish", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
+    /* P1-7: the three structured operators a decoder needs. They were C APIs with matrix rows and
+     * no node, so a graph could not name them -- the superset audit in PLAN-IE-ABSORB §3.5 found
+     * that `minimind` only ran through the test-side interpreter. The node adds dispatch, not
+     * arithmetic: the routines themselves are unchanged (gaps G-685).
+     *
+     * P1-7：解码器需要的三个结构化算子。它们一直是带矩阵行的 C API、却没有节点，于是图点不了名
+     * ——PLAN-IE-ABSORB §3.5 的超集对账发现 `minimind` 只靠测试侧解释器在跑。节点加的是分派，
+     * 不是算术：例程本身一字未改（gaps G-685）。 */
+    {"rms_norm", nullptr, false, 2U, /*mixed_dtype=*/false, /*composed=*/true},
+    {"attention", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true},
+    {"attention_cache", nullptr, false, 5U, /*mixed_dtype=*/false, /*composed=*/true},
     {"add", nullptr, false, 2U},
     {"shift", nullptr, false, 2U},
     {"scale", nullptr, false, 2U},
@@ -662,15 +673,15 @@ mute node to describe it;
  * @return [zh] 两者非空且相等时为真。
  * @since 0.1.0
  */
-inline bool same_name(const char *a, const char *b) {
-  if (a == nullptr || b == nullptr) {
-    return false;
-  }
-  while (*a != '\0' && *a == *b) {
-    ++a;
-    ++b;
-  }
-  return *a == '\0' && *b == '\0';
+inline bool same_name(const char* a, const char* b) {
+    if (a == nullptr || b == nullptr) {
+        return false;
+    }
+    while (*a != '\0' && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == '\0' && *b == '\0';
 }
 
 /**
@@ -679,13 +690,13 @@ inline bool same_name(const char *a, const char *b) {
  * @brief [zh] 按算子名取行；名字不在表里时为空。
  * @since 0.1.0
  */
-inline const op_row *find_op(const char *op) {
-  for (const op_row &row : kOps) {
-    if (same_name(row.op, op)) {
-      return &row;
+inline const op_row* find_op(const char* op) {
+    for (const op_row& row : kOps) {
+        if (same_name(row.op, op)) {
+            return &row;
+        }
     }
-  }
-  return nullptr;
+    return nullptr;
 }
 
 /**
@@ -693,16 +704,14 @@ inline const op_row *find_op(const char *op) {
  * @brief [zh] 把槽缓冲读成 float。
  * @since 0.1.0
  */
-inline float *as_floats(void *p) { return static_cast<float *>(p); }
+inline float* as_floats(void* p) { return static_cast<float*>(p); }
 
 /**
  * @brief [en] A slot buffer read as read-only floats.
  * @brief [zh] 把槽缓冲读成只读 float。
  * @since 0.1.0
  */
-inline const float *as_cfloats(const void *p) {
-  return static_cast<const float *>(p);
-}
+inline const float* as_cfloats(const void* p) { return static_cast<const float*>(p); }
 
 } // namespace infr_detail
 

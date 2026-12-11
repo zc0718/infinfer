@@ -25,10 +25,12 @@
       "KernelParityX86/AddInt8MatchesScalarBitwise"
     ],
     "composed/attention/fp32/none": [
-      "GraphBlobMinimind/OneBlobDecodesTheWholeDecoderToTheModelsOwnLogits"
+      "GraphBlobMinimind/OneBlobDecodesTheWholeDecoderToTheModelsOwnLogits",
+      "GraphBlobMinimindExecutor/MatchesTheInterpreterBitForBit"
     ],
     "composed/attention_cache/fp32/none": [
-      "GraphBlobMinimind/DecodeStepsOverACacheEqualThePassTheyPrefix"
+      "GraphBlobMinimind/DecodeStepsOverACacheEqualThePassTheyPrefix",
+      "GraphBlobKvDecodeExecutor/MatchesTheInterpreterBitForBit"
     ],
     "composed/concat/fp32/none": [
       "GraphConcatF32/ChannelsLandOnTheirOwnStride"
@@ -107,10 +109,17 @@
       "GraphResizeNode/Int8MovesBytesAndDoesNotTouchThem"
     ],
     "composed/rms_norm/fp32/none": [
-      "GraphBlobMinimind/EveryBlockIntermediateNamesWhereTheBlobPathDisagrees"
+      "GraphBlobMinimind/EveryBlockIntermediateNamesWhereTheBlobPathDisagrees",
+      "GraphBlobMinimindExecutor/MatchesTheInterpreterBitForBit"
     ],
     "composed/rope/fp32/none": [
       "GraphBlobMinimind/OneBlobDecodesTheWholeDecoderToTheModelsOwnLogits"
+    ],
+    "composed/relu6/fp32/none": [
+      "GraphRelu6/MatchesTheDefinition"
+    ],
+    "composed/hard_swish/fp32/none": [
+      "GraphHardSwish/MatchesTheDefinition"
     ],
     "composed/shape/fp32/none": [
       "GraphShapeNode/TheExtentsComeOutAsInt32"

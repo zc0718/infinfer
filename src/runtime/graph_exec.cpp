@@ -633,6 +633,88 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
             }
+        } else if (same_name(node.op, "relu6") || same_name(node.op, "hard_swish")) {
+            /* Both are shape-preserving fp32 activations built from registered kernels, so the
+             * validation is the same comparison twice: one input, one output, identical extents.
+             * The dtype gate is `UNSUPPORTED` rather than `INVALID_ARGUMENT` because the matrix
+             * row declares fp32 only -- the graph asked for a combination this build does not
+             * have, not for a malformed one.
+             *
+             * 两者都是保持形状的 fp32 激活、由已注册内核拼成，所以校验是同一次比较写两遍：
+             * 一个输入、一个输出、形状相同。dtype 门回答 `UNSUPPORTED` 而不是 `INVALID_ARGUMENT`，
+             * 因为矩阵行只声明了 fp32——图要的是一个本构建没有的组合，不是一个写错的组合。 */
+            if (node.input_count != 1U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (y_shape.rank != x_shape.rank || y_shape.elem_count != x_shape.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < x_shape.rank; ++a) {
+                if (y_shape.dims[a] != x_shape.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
+        } else if (same_name(node.op, "rms_norm")) {
+            /* P1-7: the three structured operators a decoder needs had C APIs and matrix rows but
+             * no node, so `minimind` could only run through the test-side interpreter. The
+             * geometry checks here are the cheapest ones the C API would repeat anyway -- the
+             * operator validates the last axis against the weight and refuses a bad one before
+             * touching memory, which is the rule every composed row follows.
+             *
+             * P1-7：解码器需要的三个结构化算子一直有 C API 和矩阵行、却没有节点，于是 `minimind`
+             * 只能靠测试侧解释器跑。这里的几何校验是 C API 反正也会重复的最便宜那几条——算子自己
+             * 会在碰内存之前把末轴与权重对一遍，这是每条组合行都遵守的规则。 */
+            if (node.params == nullptr || node.input_count != 2U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+            const infr_shape y_shape = slot_shape(slots[out]);
+            if (y_shape.rank != x_shape.rank || y_shape.elem_count != x_shape.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < x_shape.rank; ++a) {
+                if (y_shape.dims[a] != x_shape.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
+        } else if (same_name(node.op, "attention")) {
+            if (node.params == nullptr || node.input_count != 3U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            for (uint32_t i = 0U; i < 3U; ++i) {
+                if (slot_shape(slots[node.inputs[i]]).rank != 3U) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
+            if (slot_shape(slots[out]).rank != 3U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        } else if (same_name(node.op, "attention_cache")) {
+            if (node.params == nullptr || node.input_count != 5U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            for (uint32_t i = 0U; i < 5U; ++i) {
+                if (slot_shape(slots[node.inputs[i]]).rank != 3U) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
+            if (slot_shape(slots[out]).rank != 3U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
         } else if (same_name(node.op, "conv2d") || same_name(node.op, "dwconv2d")) {
             /* The expected shape comes from `infr_conv2d_output_shape`, not from a stride/"halo"
              * formula written again here: a second copy of that arithmetic is a second definition, and
@@ -1259,6 +1341,149 @@ infr_status infr_graph_forward(infr_graph* graph) {
                 &input_view, static_cast<const infr_softmax_params*>(node.params), &output_view, scratch);
             if (normalised != INFR_OK) {
                 return normalised;
+            }
+            continue;
+        }
+        if (same_name(node.op, "relu6") || same_name(node.op, "hard_swish")) {
+            /* The two MobileNetV3 activations, composed **here** out of registered kernels rather
+             * than re-derived in this file: `relu6 = minimum(relu(x), 6)` and
+             * `hard_swish = x * scale(minimum(relu(shift(x, +3)), 6), 1/6)`. Every numeric step is
+             * a call to a body the matrix declares, so INV-2 still has one definition per
+             * operation, and a faster `minimum` or `mul` speeds this node up without a line
+             * changing here.
+             *
+             * `minimum` has no scalar form (G-679), so the 6.0 clamp vector is materialised in
+             * workspace for the duration of the call and handed back. `hard_swish` also needs an
+             * n-element scratch for the sigmoid factor; both allocations are visible in the
+             * documented workspace requirement of this operator.
+             *
+             * 两个 MobileNetV3 激活，在**这里**由已注册内核拼成，而不是在本文件里再推导一遍：
+             * `relu6 = minimum(relu(x), 6)`、`hard_swish = x * scale(minimum(relu(shift(x, +3)), 6), 1/6)`。
+             * 每一步数值都是一次对矩阵声明的体的调用，所以 INV-2 仍是"每个算子一个定义"，而更快的
+             * `minimum` 或 `mul` 会让这个节点自动变快、这里一行不用改。
+             *
+             * `minimum` 没有标量形式（G-679），所以 6.0 的夹取向量在调用期间物化在工作区里、随后
+             * 归还。`hard_swish` 另需一块 n 元素的 sigmoid 临时区；两笔分配都写在该算子文档化的
+             * 工作区需求里。 */
+            const bool hard = same_name(node.op, "hard_swish");
+            const infr_kernel_desc* relu_body = find_body("relu", INFR_DTYPE_F32, INFR_QUANT_NONE);
+            const infr_kernel_desc* min_body = find_body("minimum", INFR_DTYPE_F32, INFR_QUANT_NONE);
+            const infr_kernel_desc* shift_body = hard ? find_body("shift", INFR_DTYPE_F32, INFR_QUANT_NONE) : nullptr;
+            const infr_kernel_desc* scale_body = hard ? find_body("scale", INFR_DTYPE_F32, INFR_QUANT_NONE) : nullptr;
+            const infr_kernel_desc* mul_body = hard ? find_body("mul", INFR_DTYPE_F32, INFR_QUANT_NONE) : nullptr;
+            if (relu_body == nullptr || min_body == nullptr ||
+                (hard && (shift_body == nullptr || scale_body == nullptr || mul_body == nullptr))) {
+                return INFR_ERR_NOT_IMPLEMENTED;
+            }
+            const uint32_t n = out_slot.elem_count;
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch = graph->workspace;
+            if (scratch == nullptr) {
+                (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
+                scratch = &empty_workspace;
+            }
+            const size_t activ_mark = infr_workspace_mark(scratch);
+            void* six_raw = nullptr;
+            void* factor_raw = nullptr;
+            infr_status active =
+                infr_workspace_alloc(scratch, static_cast<size_t>(n) * sizeof(float), alignof(float), &six_raw);
+            if (active == INFR_OK && hard) {
+                active =
+                    infr_workspace_alloc(scratch, static_cast<size_t>(n) * sizeof(float), alignof(float), &factor_raw);
+            }
+            if (active != INFR_OK) {
+                (void)infr_workspace_release(scratch, activ_mark);
+                return active;
+            }
+            auto* six = static_cast<float*>(six_raw);
+            for (uint32_t i = 0U; i < n; ++i) {
+                six[i] = 6.0F;
+            }
+            const float* x = as_floats(graph->data[node.inputs[0]]);
+            float* y = as_floats(graph->data[out]);
+            if (hard) {
+                auto* factor = static_cast<float*>(factor_raw);
+                const float three = 3.0F;
+                const float sixth = 1.0F / 6.0F;
+                const void* shift_in[2] = {x, &three};
+                void* shift_out[1] = {factor};
+                active = shift_body->fn(shift_in, shift_out, n, nullptr);
+                if (active == INFR_OK) {
+                    const void* relu_in[2] = {factor, nullptr};
+                    void* relu_out[1] = {factor};
+                    active = relu_body->fn(relu_in, relu_out, n, nullptr);
+                }
+                if (active == INFR_OK) {
+                    const void* min_in[2] = {factor, six};
+                    void* min_out[1] = {factor};
+                    active = min_body->fn(min_in, min_out, n, nullptr);
+                }
+                if (active == INFR_OK) {
+                    const void* scale_in[2] = {factor, &sixth};
+                    void* scale_out[1] = {factor};
+                    active = scale_body->fn(scale_in, scale_out, n, nullptr);
+                }
+                if (active == INFR_OK) {
+                    const void* mul_in[2] = {x, factor};
+                    void* mul_out[1] = {y};
+                    active = mul_body->fn(mul_in, mul_out, n, nullptr);
+                }
+            } else {
+                const void* relu_in[2] = {x, nullptr};
+                void* relu_out[1] = {y};
+                active = relu_body->fn(relu_in, relu_out, n, nullptr);
+                if (active == INFR_OK) {
+                    const void* min_in[2] = {y, six};
+                    void* min_out[1] = {y};
+                    active = min_body->fn(min_in, min_out, n, nullptr);
+                }
+            }
+            const infr_status activ_released = infr_workspace_release(scratch, activ_mark);
+            const infr_status activ_final = active == INFR_OK ? activ_released : active;
+            if (activ_final != INFR_OK) {
+                return activ_final;
+            }
+            continue;
+        }
+        if (same_name(node.op, "rms_norm") || same_name(node.op, "attention") ||
+            same_name(node.op, "attention_cache")) {
+            /* The structured operators call their C routines through tensor views, exactly the way
+             * `softmax` does: the geometry lives in the slots, the parameters were attached by the
+             * reader, and the workspace story is the same borrow-and-return. Building the views
+             * here rather than passing raw pointers is what keeps quantisation records and shapes
+             * attached to the operands (G-678's lesson about half-translated loaders).
+             *
+             * 三个结构化算子与 `softmax` 完全一样地经张量视图调用自己的 C 例程：几何在槽里、参数由
+             * 读取器附上、工作区同样是借了必还。在这里构造视图而不是传裸指针，是让量化记录与形状
+             * 始终跟着操作数（G-678 关于"只翻译了一半的加载器"的教训）。 */
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch = graph->workspace;
+            if (scratch == nullptr) {
+                (void)infr_workspace_init(&empty_workspace, nullptr, 0U);
+                scratch = &empty_workspace;
+            }
+            infr_tensor output_view = slot_view(out_slot, graph->data[out]);
+            infr_tensor first = slot_view(graph->slots[node.inputs[0]], graph->data[node.inputs[0]]);
+            infr_tensor second = slot_view(graph->slots[node.inputs[1]], graph->data[node.inputs[1]]);
+            infr_status structured = INFR_OK;
+            if (same_name(node.op, "rms_norm")) {
+                structured = infr_rms_norm_f32(&first, &second, static_cast<const infr_rms_norm_params*>(node.params),
+                                               &output_view, scratch);
+            } else if (same_name(node.op, "attention")) {
+                infr_tensor third = slot_view(graph->slots[node.inputs[2]], graph->data[node.inputs[2]]);
+                structured =
+                    infr_attention_f32(&first, &second, &third, static_cast<const infr_attention_params*>(node.params),
+                                       &output_view, scratch);
+            } else {
+                infr_tensor third = slot_view(graph->slots[node.inputs[2]], graph->data[node.inputs[2]]);
+                infr_tensor key_cache = slot_view(graph->slots[node.inputs[3]], graph->data[node.inputs[3]]);
+                infr_tensor value_cache = slot_view(graph->slots[node.inputs[4]], graph->data[node.inputs[4]]);
+                structured = infr_attention_cache_f32(&first, &second, &third, &key_cache, &value_cache,
+                                                      static_cast<const infr_attention_cache_params*>(node.params),
+                                                      &output_view, scratch);
+            }
+            if (structured != INFR_OK) {
+                return structured;
             }
             continue;
         }

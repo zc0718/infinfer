@@ -1492,6 +1492,7 @@ composed:
     onnx: []
     uses: [copy, sum, mul, rsqrt, scale, add]
     kat: minimind
+    node: true
     dtype_quant: [[fp32, none]]
     grad: done
     grad_tests: [ComposedGrad/RmsNormIsDifferentiableAsItsOwnArithmetic]
@@ -1509,6 +1510,7 @@ composed:
     onnx: []
     uses: [fc, max, shift, exp, sum, scale, div, add, copy]
     kat: minimind
+    node: true
     dtype_quant: [[fp32, none]]
     grad: done
     grad_tests: [ComposedGrad/AttentionIsDifferentiableThroughTheSoftmaxShift]
@@ -1517,6 +1519,7 @@ composed:
     onnx: []
     uses: [fc, max, shift, exp, sum, scale, div, add, copy]
     kat: minimind
+    node: true
     dtype_quant: [[fp32, none]]
     grad: done
     grad_tests: [ComposedGrad/AttentionCacheBacksGradientIntoTheKeys]
@@ -1600,6 +1603,45 @@ composed:
     # 一个），所以写"没有梯度"会是一句关于数学的假话，而不是关于"建了什么"的陈述。没建的理由
     # 是反向会累加到**两个**操作数上——两种形状、两条规则——而当前范围里还没有需要它的东西。
     # `todo` 会被报告为待办且不让门禁变红，正是一个已知缺口应有的状态。
+    grad: todo
+
+  # P1-4 (`PLAN-IE-ABSORB-2026-12-11`): the two MobileNetV3 activations the census kept naming.
+  # Neither is a kernel: `relu6` is `min(relu(x), 6)` and `hard_swish` is `x * clip(x / 6 + 0.5, 0,
+  # 1)`, so both are spelled from kernels this matrix already carries -- and a graph can **name**
+  # them now, instead of the importer's `mul(x, ones)` + `act = relu6` workaround (G-679).
+  #
+  # The ONNX front end is the only model door that can express them: `Clip` with static bounds
+  # `(0, 6)` and `HardSwish` are what the importer's activation table translates, which is why
+  # `tflite: []` -- TFLite's front end only ever spells them as a fused activation on a producer.
+  #
+  # `grad: todo`, not `no-grad`: the derivative exists (relu6 is a masked identity, hard_swish is a
+  # product of two differentiable pieces), so claiming "no gradient" would be a lie about
+  # mathematics instead of a statement about what is built.
+  #
+  # P1-4：census 一直在点名的两个 MobileNetV3 激活。两者都不是内核：`relu6` 是 `min(relu(x), 6)`、
+  # `hard_swish` 是 `x * clip(x / 6 + 0.5, 0, 1)`，所以都由本矩阵已有的内核拼出——而且图现在可以
+  # **点名**它们，而不再靠导入器的 `mul(x, ones)` + `act = relu6` 绕法（G-679）。
+  #
+  # 只有 ONNX 前端的模型入口能表达它们：`Clip`（静态边界 `(0, 6)`）与 `HardSwish` 正是导入器
+  # 激活表翻译的两项，所以 `tflite: []`——TFLite 前端只会把它们写成生产者上的融合激活。
+  #
+  # `grad: todo` 而不是 `no-grad`：导数存在（relu6 是带掩码的恒等、hard_swish 是两个可微部分的
+  # 乘积），写"没有梯度"会是关于数学的假话，而不是关于"建了什么"的陈述。
+  relu6:
+    tflite: []
+    onnx: [{op: Clip, where: "the static (0, 6) form only"}]
+    uses: [relu, minimum]
+    kat: GraphRelu6/MatchesTheDefinition
+    node: true
+    dtype_quant: [[fp32, none]]
+    grad: todo
+  hard_swish:
+    tflite: []
+    onnx: [{op: HardSwish}]
+    uses: [shift, relu, minimum, scale, mul]
+    kat: GraphHardSwish/MatchesTheDefinition
+    node: true
+    dtype_quant: [[fp32, none]]
     grad: todo
 
 # Capabilities are the question a **reader** asks ("can it run this kind of model?"); a cell is what
