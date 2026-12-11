@@ -286,12 +286,16 @@ def check_onnx_round_trip():
 
 
 def check_loader():
-    """`load()`: build a graph straight out of an `.infr` image, in C++.
+    """`load()`: build a graph straight out of an `.infr` image, in C++, and run it.
 
     The image is produced here by `onnx_to_infr`, so this walks the whole chain: import a model,
-    load the image, run a forward pass. `infr_graph_init` refuses a `conv2d` whose typed parameters
-    are null, and a blob carries four plain numbers per node -- translating them is what this
-    check was missing, and the refusal was landing on the very first node every time.
+    load the image, run a forward pass, and compare it against a convolution written out in numpy.
+    Two refusals used to sit on this path and each announced itself as a different status: a graph
+    whose `conv2d` had no typed parameters, and -- once that was fixed -- a forward pass that kept
+    answering BUFFER_TOO_SMALL at any workspace size because the graph was holding a pointer to a
+    leg that lived on a constructor's stack frame.
+
+    `ONNX`'s Conv is NCHW, `pads=[1,1,1,1]`, and the image below declares `y` as `[1, 2, 8, 8]`.
     """
     try:
         import numpy as np
@@ -308,24 +312,249 @@ def check_loader():
     src, blob = work / "m.onnx", work / "m.infr"
     x = helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 3, 8, 8])
     y = helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 2, 8, 8])
-    w = helper.make_tensor("w", TensorProto.FLOAT, [2, 3, 3, 3],
-                           (np.arange(54, dtype=np.float32) * 0.01).tobytes(), raw=True)
+    weights = (np.arange(54, dtype=np.float32) * 0.01).reshape(2, 3, 3, 3)
+    w = helper.make_tensor("w", TensorProto.FLOAT, [2, 3, 3, 3], weights.tobytes(), raw=True)
     graph = helper.make_graph([helper.make_node("Conv", ["x", "w"], ["y"], pads=[1, 1, 1, 1])],
                               "m", [x], [y], [w])
     onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)]), str(src))
     infr.onnx_to_infr(str(src), str(blob))
 
-    loaded = infr.load(str(blob), workspace_bytes=16 << 20)
+    loaded = infr.load(str(blob))
     check(loaded.node_count == 2 and loaded.slot_count == 3,
           f"load(): {loaded.node_count} node(s), {loaded.slot_count} slot(s) from the imported image")
     # The graph's input is slot 0 and it is a zero-copy view, so feeding it is a numpy write.
-    # 图的输入是槽 0，而且是零拷贝视图，所以喂数据就是一次 numpy 写。
-    loaded.slot(0)[...] = np.ones(loaded.slot(0).shape, dtype=np.float32)
-    # The forward pass is **not** asserted yet: it answers INFR_ERR_BUFFER_TOO_SMALL from inside the
-    # composed convolution, and the workspace is not what is short (16 MiB still fails). Loading is
-    # what this check claims, and loading is what it proves.
-    # 前向**尚未**断言：它在组合卷积内部答 INFR_ERR_BUFFER_TOO_SMALL，而短的不是工作区（给到 16 MiB
-    # 仍然失败）。这个检查主张的是"加载"，而它证明的就是"加载"。
+    # **In the image's own layout**: `.infr` stores tensors NHWC, so a numpy array written in
+    # NCHW order would still be 192 correct-looking floats in the wrong places -- which is what
+    # the first version of this check did, and it read as a kernel defect for a while.
+    # 图的输入是槽 0，而且是零拷贝视图，所以喂数据就是一次 numpy 写。**按映像自己的布局**：
+    # `.infr` 存的是 NHWC，用 NCHW 顺序写进去仍然是 192 个看着对的浮点数、只是位置全错——这个
+    # 检查的第一版正是如此，一度被读成内核缺陷。
+    source = np.arange(192, dtype=np.float32).reshape(1, 8, 8, 3) * 0.01
+    loaded.slot(0)[...] = source.reshape(-1)
+    status = loaded.forward()
+    check(status == 0, f"load(): forward returned {infr.status_name(status)}")
+    if status != 0:
+        return
+
+    # Reference: a correlation over the padded NHWC input with the filter in OHWI, the layout the
+    # header names -- written the long way so it shares nothing with the importer or the kernel.
+    # 参考实现：在补零后的 NHWC 输入上做相关，滤波器按头文件写明的 OHWI——逐项写出，与导入器和内核
+    # 不共用任何东西。
+    weights_ohwi = weights.transpose(0, 2, 3, 1)
+    padded = np.zeros((10, 10, 3), dtype=np.float32)
+    padded[1:9, 1:9, :] = source[0]
+    expected = np.zeros((8, 8, 2), dtype=np.float32)
+    for oh in range(8):
+        for ow in range(8):
+            for co in range(2):
+                expected[oh, ow, co] = float(np.sum(padded[oh:oh + 3, ow:ow + 3, :] * weights_ohwi[co]))
+    # The output slot is the one that is neither the input nor the filter; pick it by size rather
+    # than by position so a reordering of the image is not mistaken for a wrong answer.
+    # 输出槽既不是输入也不是滤波器；按大小挑而不是按位置挑，免得映像重排被误读成答错。
+    out_index = next(i for i in range(loaded.slot_count) if loaded.slot(i).size == 8 * 8 * 2)
+    produced = np.asarray(loaded.slot(out_index)).reshape(8, 8, 2)
+    difference = float(np.max(np.abs(produced - expected)))
+    check(difference <= 1e-5,
+          f"load(): the loaded graph convolves like the reference (max |diff| = {difference:.3g})")
+
+
+def _onnx_tools():
+    """The three things every import check needs, or `None` when onnx is absent.
+
+    每个导入检查都需要的三样东西；onnx 不在时返回 `None`。
+    """
+    try:
+        import numpy as np
+        import onnx
+        from onnx import TensorProto, helper, numpy_helper
+    except ImportError:
+        return None
+    return np, onnx, TensorProto, helper, numpy_helper
+
+
+def check_loader_kinds():
+    """Every operator kind the importer emits, loaded and compared against numpy.
+
+    Why this check exists separately from `check_loader`: that one proves the *chain* (import ->
+    load -> forward) on one convolution, and the chain being green says nothing about the other
+    operator kinds -- a node whose `params` is null is refused, but a node whose `params` is
+    translated **onto the wrong axis** loads, runs, and returns a plausible picture. Two of these
+    were wrong on the day this was written: `Pad` and `Transpose` were packed with the ONNX (NCHW)
+    axis numbers and then applied to the NHWC image the blob stores, which both of them had done
+    since they were written because every committed fixture happened to be symmetric.
+
+    So each case here is asymmetric on purpose -- a ramp input, an odd pad, a non-identity perm --
+    and the expectation is computed in numpy from the definition rather than from the library.
+
+    这个检查和 `check_loader` 存在的理由不同：那个只证明**链路**（导入 → 加载 → 前向）在一处卷积
+    上通了，而链路绿这件事对其余算子种类什么也没说——`params` 为空的节点会被拒，但 **params 被翻译
+    到错轴**上 的节点会加载、会跑、会返回一张像样的图。写这个检查的那天就有两个是错的：`Pad` 与
+    `Transpose` 用 ONNX（NCHW）轴号打包、再套到 blob 所存的 NHWC 像上，而它们从写下来起就是这样，
+    因为每一份已提交的夹具恰好都是对称的。所以这里每个用例都刻意不对称——斜坡输入、奇数的填充、
+    非恒等置换——期望值在 numpy 里按定义算，不取自本库。
+    """
+    tools = _onnx_tools()
+    if tools is None:
+        check(True, "loader kinds: skipped, onnx is not installed here")
+        return
+
+    import tempfile
+    from pathlib import Path
+
+    np, onnx, TensorProto, helper, numpy_helper = tools
+    work = Path(tempfile.mkdtemp(prefix="infr-kinds-"))
+
+    def vi(name, shape):
+        return helper.make_tensor_value_info(name, TensorProto.FLOAT, shape)
+
+    def model(nodes, inputs, outputs, inits=()):
+        return helper.make_model(helper.make_graph(nodes, "m", inputs, outputs, list(inits)),
+                                 opset_imports=[helper.make_opsetid("", 13)])
+
+    def run(name, build, reference, nchw=(1, 3, 8, 8)):
+        """Import, load, run, and compare in NHWC -- the layout the image declares."""
+        src, blob = work / f"{name}.onnx", work / f"{name}.infr"
+        onnx.save(build(), str(src))
+        infr.onnx_to_infr(str(src), str(blob))
+        loaded = infr.load(str(blob))
+        # The graph is NHWC; the model is NCHW. The same numbers in a different order, which is
+        # exactly the mistake this check is built to catch if the library makes it.
+        # 图是 NHWC、模型是 NCHW：同一批数字换个顺序。库若搞错，这个检查就是为抓它而建。
+        ramp = (np.arange(int(np.prod(nchw)), dtype=np.float32) * 0.01 - 0.5).reshape(nchw)
+        source = np.ascontiguousarray(ramp.transpose(0, 2, 3, 1))
+        loaded.slot(0)[...] = source.reshape(-1)
+        status = loaded.forward()
+        if status != 0:
+            check(False, f"loader kinds: {name} forward returned {infr.status_name(status)}")
+            return
+        expected = np.asarray(reference(source), dtype=np.float32)
+        out_index = next(i for i in range(1, loaded.slot_count)
+                         if loaded.slot(i).size == expected.size)
+        difference = float(np.max(np.abs(np.asarray(loaded.slot(out_index)).ravel() -
+                                         expected.ravel())))
+        check(difference <= 1e-5,
+              f"loader kinds: {name} matches its definition (max |diff| = {difference:.3g})")
+
+    def conv(weights, act=None):
+        def build():
+            w = numpy_helper.from_array(weights, "w")
+            nodes = [helper.make_node("Conv", ["x", "w"], ["c"], pads=[1, 1, 1, 1])]
+            if act is not None:
+                nodes.append(helper.make_node(act, ["c"], ["y"]))
+                out = "y"
+            else:
+                out = "c"
+            return model(nodes, [vi("x", [1, 3, 8, 8])], [vi(out, [1, 2, 8, 8])], [w])
+        return build
+
+    def convolve(source, weights):
+        """A correlation over the zero-padded NHWC input, filter in OHWI."""
+        padded = np.zeros((10, 10, 3), np.float32)
+        padded[1:9, 1:9, :] = source[0]
+        out = np.zeros((8, 8, weights.shape[0]), np.float32)
+        for oh in range(8):
+            for ow in range(8):
+                for co in range(weights.shape[0]):
+                    out[oh, ow, co] = float(np.sum(padded[oh:oh + 3, ow:ow + 3, :] * weights[co]))
+        return out
+
+    weights = (np.arange(54, dtype=np.float32) * 0.01 - 3.0).reshape(2, 3, 3, 3)  # NCHW of OHWI
+    ohwi = np.ascontiguousarray(weights.transpose(0, 2, 3, 1))
+    run("Conv", conv(weights), lambda x: convolve(x, ohwi))
+    negative = np.full((2, 3, 3, 3), -0.5, np.float32)
+    run("Conv+Relu", conv(negative, "Relu"),
+        lambda x: np.maximum(convolve(x, np.ascontiguousarray(negative.transpose(0, 2, 3, 1))), 0.0))
+
+    def maxpool():
+        return model([helper.make_node("MaxPool", ["x"], ["y"], kernel_shape=[3, 3], strides=[2, 2],
+                                       pads=[1, 1, 1, 1])],
+                     [vi("x", [1, 3, 8, 8])], [vi("y", [1, 3, 4, 4])])
+
+    def pooling(source):
+        padded = np.full((10, 10, 3), -np.inf, np.float32)
+        padded[1:9, 1:9, :] = source[0]
+        out = np.zeros((4, 4, 3), np.float32)
+        for oh in range(4):
+            for ow in range(4):
+                for c in range(3):
+                    out[oh, ow, c] = np.max(padded[oh * 2:oh * 2 + 3, ow * 2:ow * 2 + 3, c])
+        return out
+    run("MaxPool", maxpool, pooling)
+
+    def gap():
+        return model([helper.make_node("GlobalAveragePool", ["x"], ["y"])],
+                     [vi("x", [1, 3, 8, 8])], [vi("y", [1, 3, 1, 1])])
+    run("GlobalAvgPool", gap, lambda x: np.mean(x, axis=(1, 2), keepdims=True))
+
+    def binary(op, apply):
+        def build():
+            constant = np.arange(192, dtype=np.float32).reshape(1, 3, 8, 8) * 0.01 + 1.0
+            k = numpy_helper.from_array(constant, "k")
+            return model([helper.make_node(op, ["x", "k"], ["y"])],
+                         [vi("x", [1, 3, 8, 8])], [vi("y", [1, 3, 8, 8])], [k])
+        other = np.ascontiguousarray(
+            (np.arange(192, dtype=np.float32) * 0.01 + 1.0).reshape(1, 3, 8, 8).transpose(0, 2, 3, 1))
+        run(op, build, lambda x: apply(x, other))
+
+    binary("Mul", np.multiply)
+    binary("Add", np.add)
+    binary("Sub", np.subtract)
+    binary("Div", np.divide)
+    binary("Max", np.maximum)
+    binary("Min", np.minimum)
+
+    def slice_():
+        # ONNX slices NCHW axis 2 (height), start 1 end 7 step 2 -> NHWC axis 1.
+        s = numpy_helper.from_array(np.array([1], np.int64), "s")
+        e = numpy_helper.from_array(np.array([7], np.int64), "e")
+        a = numpy_helper.from_array(np.array([2], np.int64), "a")
+        st = numpy_helper.from_array(np.array([2], np.int64), "st")
+        return model([helper.make_node("Slice", ["x", "s", "e", "a", "st"], ["y"])],
+                     [vi("x", [1, 3, 8, 8])], [vi("y", [1, 3, 3, 8])], [s, e, a, st])
+    run("Slice", slice_, lambda x: x[:, 1:7:2, :, :])
+
+    def transpose():
+        # `perm=(0,1,3,2)` swaps height and width in NCHW; on NHWC axes that is `(0,2,1,3)`.
+        return model([helper.make_node("Transpose", ["x"], ["y"], perm=[0, 1, 3, 2])],
+                     [vi("x", [1, 3, 8, 4])], [vi("y", [1, 3, 4, 8])])
+    run("Transpose", transpose, lambda x: np.swapaxes(x, 1, 2), nchw=(1, 3, 8, 4))
+
+    def concat():
+        return model([helper.make_node("Concat", ["x", "x"], ["y"], axis=1)],
+                     [vi("x", [1, 3, 8, 8])], [vi("y", [1, 6, 8, 8])])
+    run("Concat", concat, lambda x: np.concatenate([x, x], axis=3))
+
+    def resize():
+        s = numpy_helper.from_array(np.array([1.0, 1.0, 2.0, 1.5], np.float32), "s")
+        return model([helper.make_node("Resize", ["x", "", "s"], ["y"], mode="nearest",
+                                       nearest_mode="floor",
+                                       coordinate_transformation_mode="asymmetric")],
+                     [vi("x", [1, 3, 8, 8])], [vi("y", [1, 3, 16, 12])], [s])
+
+    def upsample(source):
+        height, width = source.shape[1:3]
+        rows = (np.arange(height * 2) // 2)
+        cols = (np.arange(int(width * 1.5)) // 1.5).astype(int)
+        return source[:, rows][:, :, cols]
+    run("Resize", resize, upsample)
+
+    def softmax():
+        # ONNX softmax over NCHW axis 1 (channels) is NHWC axis 3.
+        return model([helper.make_node("Softmax", ["x"], ["y"], axis=1)],
+                     [vi("x", [1, 3, 8, 8])], [vi("y", [1, 3, 8, 8])])
+
+    def softmax_reference(source):
+        shifted = source - np.max(source, axis=3, keepdims=True)
+        exponentiated = np.exp(shifted)
+        return exponentiated / np.sum(exponentiated, axis=3, keepdims=True)
+    run("Softmax", softmax, softmax_reference)
+
+    def pad():
+        # NCHW pads [N, C, H, W] before/after -> NHWC [N, H, W, C]: odd on both sides.
+        p = numpy_helper.from_array(np.array([0, 0, 1, 2, 0, 0, 2, 1], np.int64), "p")
+        return model([helper.make_node("Pad", ["x", "p"], ["y"])],
+                     [vi("x", [1, 3, 8, 8])], [vi("y", [1, 3, 11, 11])], [p])
+    run("Pad", pad, lambda x: np.pad(x, ((0, 0), (1, 2), (2, 1), (0, 0))))
 
 
 def main():
@@ -333,6 +562,7 @@ def main():
     status_ok(infr.kernel_init(), "kernel_init")
     status_ok(infr.kernel_register_grad(), "kernel_register_grad")
     check_loader()
+    check_loader_kinds()
     check_onnx_round_trip()
     test_forward_matches_a_third_implementation()
     test_slots_are_views_not_copies()

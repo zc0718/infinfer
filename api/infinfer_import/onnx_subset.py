@@ -484,6 +484,29 @@ def nchw_axis_to_nhwc(axis, rank):
     return (0, 3, 1, 2)[axis]
 
 
+def nchw_perm_to_nhwc(perm, rank):
+    """The same permutation, spelled on the NHWC axes of the tensor the blob stores.
+
+    A transpose names its permutation in the **NCHW** axes ONNX uses; the tensor in hand is the
+    NHWC image, so both the permutation and the extents it produces have to be re-expressed. The
+    element count is unchanged either way, which is why applying the raw perm to NHWC dims is
+    invisible to every shape check -- it silently transposes the channel axis instead of the one
+    the model asked for (found on 2026-12-11 by a `perm=(0,1,3,2)` fixture compared against ONNX
+    Runtime: 0.74 of absolute disagreement on a tensor whose maximum is 1.9).
+
+    同一个置换，按 blob 所存张量的 NHWC 轴重写。转置按 ONNX 使用的 **NCHW** 轴命名置换，而手里
+    的张量是 NHWC 像，所以置换与它产生的尺寸都要重新表达。两种写法元素个数都不变，这正是把原始
+    perm 用在 NHWC 尺寸上对任何形状检查都不可见的原因——它会静默地转置通道轴，而不是模型要的那
+    条（2026-12-11 由一个 `perm=(0,1,3,2)` 夹具与 ONNX Runtime 对比发现：最大值为 1.9 的张量上
+    相差 0.74）。
+    """
+    to_nhwc = [nchw_axis_to_nhwc(axis, rank) for axis in range(rank)]
+    from_nhwc = [0] * rank
+    for nchw_axis, nhwc_axis in enumerate(to_nhwc):
+        from_nhwc[nhwc_axis] = nchw_axis
+    return [to_nhwc[perm[from_nhwc[nhwc_axis]]] for nhwc_axis in range(rank)]
+
+
 def nchw_to_nhwc_payload(array):
     """A rank-4 NCHW array as the contiguous NHWC bytes a blob slot wants.
 
@@ -857,6 +880,14 @@ def translate(model):
                     shape_of[node.output[0]] = list(src_shape)
                     layout_declared.add(node.output[0])
                     continue
+                # The perm indexes the **NCHW** axes ONNX names, and the tensor in hand is the
+                # NHWC image: the permutation has to be re-expressed on NHWC axes before it is
+                # packed, or it transposes the channel axis instead of the one the model asked
+                # for -- with the element count unchanged, so no shape check can see it.
+                # perm 索引的是 ONNX 命名的 **NCHW** 轴，而手里的张量是 NHWC 像：必须先把置换按
+                # NHWC 轴重新表达再打包，否则转置的是通道轴而不是模型要的那一条——而元素个数不变，
+                # 任何形状检查都看不见。
+                perm = nchw_perm_to_nhwc(perm, rank)
                 out_dims = [src_shape[axis] for axis in perm]
                 packed = 0
                 for axis, value in enumerate(perm):
@@ -900,9 +931,24 @@ def translate(model):
                 raise Unsupported(f"{label}: only a zero fill is expressible -- the record has no "
                                   "value field, and folding a constant into the pad would change "
                                   "which side of the operator owns it")
-            packed = tuple(((pads[a] & 0xFFFF) << 16) | (pads[rank + a] & 0xFFFF)
+            # ONNX names the axes of the **NCHW** tensor and the blob stores the NHWC image, so
+            # both the packed pairs and the declared extents have to be moved onto NHWC axes.
+            # Applying them in NCHW order is invisible while every pad is symmetric -- which is
+            # what the committed fixtures happened to be -- and shifts the halo by one axis as
+            # soon as one is not (found 2026-12-11 against ONNX Runtime).
+            #
+            # ONNX 的轴号指 **NCHW** 张量，而 blob 存的是 NHWC 像，所以打包的对与声明的尺寸都要搬到
+            # NHWC 轴上。每一条填充都对称时按 NCHW 顺序处理是不可见的——既有的夹具恰好都是这样——
+            # 而一旦有一条不对称，整个 halo 就偏了一个轴（2026-12-11 对照 ONNX Runtime 发现）。
+            before = [0] * rank
+            after = [0] * rank
+            for axis in range(rank):
+                nhwc = nchw_axis_to_nhwc(axis, rank)
+                before[nhwc] = pads[axis]
+                after[nhwc] = pads[rank + axis]
+            packed = tuple(((before[a] & 0xFFFF) << 16) | (after[a] & 0xFFFF)
                            for a in range(min(rank, 4)))
-            out_dims = [src_shape[a] + pads[a] + pads[rank + a] for a in range(rank)]
+            out_dims = [src_shape[a] + before[a] + after[a] for a in range(rank)]
             declare(node.output[0], out_dims, b"")
             shape_of[node.output[0]] = out_dims
             nodes.append({"op": "pad", "in": src, "out": node.output[0],

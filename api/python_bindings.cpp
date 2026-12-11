@@ -97,10 +97,24 @@ struct Storage {
     std::vector<infr_graph_node> nodes;
     std::deque<std::string> op_names;
     std::vector<std::unique_ptr<std::uint32_t[]>> edges;
-    /* Translated operator parameters. A deque, because `infr_graph_node::params` is a raw
-     * pointer that must stay put while the graph is initialised.
-     * 翻译后的算子参数。用 deque，因为 `infr_graph_node::params` 是裸指针，在建图期间不得搬动。 */
-    std::deque<infr_conv2d_params> conv_params;
+    /*! [en] Translated operator parameters: one block per node that needs one.
+     *  [zh] 翻译后的算子参数：每个需要的节点一块。 */
+    struct ParamBlock {
+        infr_conv2d_params conv{};
+        infr_pool_params pool{};
+        infr_transpose_params transpose{};
+        infr_slice_params slice{};
+        infr_pad_params pad{};
+        infr_softmax_params softmax{};
+        infr_concat_params concat{};
+        infr_resize_params resize{};
+        infr_conv_transpose_params conv_transpose{};
+        infr_matmul_params matmul{};
+    };
+    /* A deque, because `infr_graph_node::params` is a raw pointer that must stay put while the
+     * graph is initialised.
+     * 用 deque，因为 `infr_graph_node::params` 是裸指针，在建图期间不得搬动。 */
+    std::deque<ParamBlock> params;
     std::vector<unsigned char> retain;
     std::vector<unsigned char> persist;
     std::vector<unsigned char> scratch;
@@ -212,9 +226,6 @@ public:
             nodes_.push_back(row);
         }
         const infr_graph_mode parsed = parse_mode(mode);
-        infr_workspace workspace{};
-        infr_activation_region activation{};
-        infr_state_region state{};
         const bool retains = parsed != INFR_GRAPH_EVAL;
         /* The persist leg is a property of having parameters, not of the mode: a frozen encoder is
          * an `EVAL` graph **with** parameters, and a graph that owns parameters without a persist
@@ -225,23 +236,31 @@ public:
          * 而有参数却没有持久腿的图会被拒绝。只在训练模式里接持久腿，让本模块搭的第一张 encoder
          * 在 init 就吃到 INVALID_ARGUMENT。 */
         const bool persists = state_bytes > 0U;
+        /* The legs are initialised **in place**, as members, because `infr_graph_init` keeps the
+         * pointer it is handed (`graph->workspace = workspace;`) rather than copying the region.
+         * Handing it a local and copying into the member afterwards left the graph pointing at a
+         * dead stack frame: the sizes were right and every allocation still failed, which is why
+         * raising the workspace to 16 MiB changed nothing.
+         *
+         * 腿**就地**初始化成成员，因为 `infr_graph_init` 保存的是传给它的指针
+         * （`graph->workspace = workspace;`），而不是拷贝区域。交给它一个局部变量、事后再拷进成员，
+         * 图就指向了一个已经死掉的栈帧：尺寸是对的，而每次分配仍然失败——这正是把工作区加到 16 MiB
+         * 也没变化的原因。 */
         if (retains) {
-            check(infr_activation_init(&activation, retain_.data(), retain_.size()));
+            check(infr_activation_init(&activation_, retain_.data(), retain_.size()));
         } else {
-            check(infr_workspace_init(&workspace, scratch_.data(), scratch_.size()));
+            check(infr_workspace_init(&workspace_, scratch_.data(), scratch_.size()));
         }
         if (persists) {
-            check(infr_state_init(&state, persist_.data(), persist_.size()));
+            check(infr_state_init(&state_, persist_.data(), persist_.size()));
         }
         check(infr_graph_init(&graph_, parsed, slots_.data(), static_cast<std::uint32_t>(slots_.size()),
-                              nodes_.data(), static_cast<std::uint32_t>(nodes_.size()), retains ? nullptr : &workspace,
-                              retains ? &activation : nullptr, persists ? &state : nullptr));
+                              nodes_.data(), static_cast<std::uint32_t>(nodes_.size()),
+                              retains ? nullptr : &workspace_, retains ? &activation_ : nullptr,
+                              persists ? &state_ : nullptr));
         if (persists) {
-            check(infr_state_seal(&state));
+            check(infr_state_seal(&state_));
         }
-        workspace_ = workspace;
-        activation_ = activation;
-        state_ = state;
         mode_ = mode;
     }
 
@@ -335,7 +354,45 @@ public:
         }
         persistent_bytes = (persistent_bytes * 4U) + (1U << 20U);
 
-        store->slots.resize(blob.slot_count);
+        /*! [en] The kernel that can stand in for a node's fused activation, or null when it has
+         *        none. Throws rather than dropping it.
+         *  [zh] 能顶替节点融合激活的那个内核；节点不融合时为空。**抛出**，而不是丢掉。 */
+        const auto activation_kernel = [](const infr_blob_node &node) -> const char * {
+            if (node.act == nullptr || std::strcmp(node.act, "none") == 0) {
+                return nullptr;
+            }
+            /* The three the registry has a kernel row for. The blob can name six more
+             * (`relu6`, `relu_n1_to_1`, `hard_swish`, `hard_sigmoid`, `silu`, `sign_bit`); their
+             * bodies live behind `infr_activation_*` and have no row, so a graph node cannot name
+             * them. Saying so is the whole point: before this check existed the loader ignored
+             * `act` entirely and returned a number belonging to a different network -- a
+             * convolution followed by Relu came back with the convolution's negative values.
+             *
+             * 注册表里有内核行的三个。blob 还能点名另外六个（`relu6`、`relu_n1_to_1`、
+             * `hard_swish`、`hard_sigmoid`、`silu`、`sign_bit`）；它们的本体在 `infr_activation_*`
+             * 后面、没有行，所以图节点点不了名。说出这件事正是重点：这条检查存在之前，加载器完全
+             * 忽略了 `act`，返回一个属于另一张网络的数字——一个接 Relu 的卷积拿回来的是卷积自己的
+             * 负值。 */
+            if (std::strcmp(node.act, "relu") == 0 || std::strcmp(node.act, "tanh") == 0 ||
+                std::strcmp(node.act, "sigmoid") == 0) {
+                return node.act;
+            }
+            throw std::runtime_error(std::string("infinfer: node '") + node.op +
+                                     "' asks for the fused activation '" + node.act +
+                                     "', and the kernel registry has no row for it");
+        };
+
+        /* One blob node may become two rows. Counted first so the tables are sized once, and so a
+         * refusal lands before anything is allocated.
+         * 一个 blob 节点可能变成两行。先数一遍：表只定一次尺寸，拒绝也落在任何分配之前。 */
+        std::uint32_t split_count = 0U;
+        for (std::uint32_t i = 0U; i < blob.node_count; ++i) {
+            infr_blob_node node{};
+            require(infr_blob_graph_node(&blob, i, &node));
+            split_count += activation_kernel(node) != nullptr ? 1U : 0U;
+        }
+
+        store->slots.resize(blob.slot_count + split_count);
         for (std::uint32_t i = 0U; i < blob.slot_count; ++i) {
             infr_blob_slot slot{};
             require(infr_blob_graph_slot(&blob, i, &slot));
@@ -366,57 +423,223 @@ public:
             row.quant.zero_point = slot.zero_point;
         }
 
-        store->nodes.resize(blob.node_count);
+        std::uint32_t next_scratch = blob.slot_count;
+        store->nodes.reserve(blob.node_count + split_count);
         for (std::uint32_t i = 0U; i < blob.node_count; ++i) {
             infr_blob_node node{};
             require(infr_blob_graph_node(&blob, i, &node));
+            const char *activation = activation_kernel(node);
             auto block = std::make_unique<std::uint32_t[]>(node.input_count + node.output_count);
             std::memcpy(block.get(), node.inputs, node.input_count * sizeof(std::uint32_t));
             std::memcpy(block.get() + node.input_count, node.outputs,
                         node.output_count * sizeof(std::uint32_t));
-            store->op_names.emplace_back(node.op);
-            infr_graph_node &row = store->nodes[i];
+            std::uint32_t scratch = 0U;
+            if (activation != nullptr) {
+                if (node.output_count != 1U) {
+                    throw std::runtime_error(std::string("infinfer: node '") + node.op +
+                                             "' carries an activation and " +
+                                             std::to_string(node.output_count) + " outputs");
+                }
+                /* The producer writes a slot the image does not name; the activation then writes
+                 * the slot it does. Writing both into one slot would be "a slot written twice",
+                 * which `infr_graph_init` refuses -- and in-place activation is not in the graph
+                 * ABI for that reason.
+                 *
+                 * 产出者写一个映像没有点名的槽，激活再写它点名的那一个。两个都写同一个槽会构成
+                 * "槽被写了两次"，`infr_graph_init` 正是因此拒绝——图 ABI 里没有就地激活。 */
+                scratch = next_scratch++;
+                infr_graph_slot &spare = store->slots[scratch];
+                spare = store->slots[node.outputs[0]];
+                spare.is_parameter = 0U; /* a workspace slot, not another copy of the constant */
+                block[node.input_count] = scratch;
+            }
+
+            /* `mean_hw` is the image's spelling of the executor's `mean`: the node reduces the two
+             * spatial axes of an NHWC tensor, which is exactly what `mean` does. Renaming here
+             * keeps one vocabulary in the executor rather than adding an alias branch there.
+             *
+             * `mean_hw` 是映像对执行器 `mean` 的拼法：这个节点归约 NHWC 张量的两个空间轴，正是
+             * `mean` 做的事。在这里改名，执行器里就只有一个词汇，而不是多一条别名分支。 */
+            const char *op = node.op;
+            if (std::strcmp(op, "mean_hw") == 0) {
+                op = "mean";
+            }
+            store->op_names.emplace_back(op);
+            infr_graph_node row{};
             row.op = store->op_names.back().c_str();
             row.inputs = block.get();
             row.input_count = node.input_count;
             row.outputs = block.get() + node.input_count;
             row.output_count = node.output_count;
 
-            /* The blob carries four numbers per node; the executor wants a typed struct per
-             * operator, and `infr_graph_init` refuses a `conv2d` whose `params` is null. That
-             * refusal is what every loaded graph was hitting -- not the slot table, not the legs.
+            /* The image stores four numbers per node; the executor wants a typed struct per
+             * operator, and `infr_graph_init` refuses a node whose `params` is null for every
+             * operator that has one. Translating them is the whole job of this function: a blob is
+             * a *transcript* of a graph, and the four words are the operator's own geometry in the
+             * one encoding both importers agree on (see `onnx_subset.py`'s `"p"` fields).
              *
-             * 文件里每个节点带四个数；执行器要的是按算子定型的结构体，而 `params` 为空的
-             * `conv2d` 会被 `infr_graph_init` 拒掉。每一个加载的图撞的正是这条——不是槽表，也不是腿。
-             */
-            if ((std::strcmp(node.op, "conv2d") == 0) || (std::strcmp(node.op, "dwconv2d") == 0)) {
+             * 映像每个节点存四个数；执行器要的是按算子定型的结构体，而凡是有参数的算子，
+             * `infr_graph_init` 都会拒掉 `params` 为空的节点。翻译它们就是本函数的全部工作：blob 是
+             * 一张图的**誊本**，那四个词是算子自己的几何，用的两个导入器都同意的唯一一种编码
+             * （见 `onnx_subset.py` 的 `"p"` 字段）。 */
+            const auto block_for = [&store]() -> Storage::ParamBlock & {
+                store->params.emplace_back();
+                return store->params.back();
+            };
+            const infr_graph_slot &source_slot = store->slots[node.inputs[0]];
+            if ((std::strcmp(op, "conv2d") == 0) || (std::strcmp(op, "dwconv2d") == 0)) {
                 if (node.input_count < 2U) {
                     throw std::runtime_error("infinfer: a convolution without a filter slot");
                 }
                 infr_blob_slot filter{};
                 require(infr_blob_graph_slot(&blob, node.inputs[1], &filter));
-                infr_conv2d_params params{};
-                /* Filter layout in a blob is `[out, kh, kw, in]`, so the kernel and both channel
-                 * counts come from the filter itself rather than from the four numbers, which
-                 * only carry geometry the filter cannot express.
-                 * 文件里的滤波器布局是 `[out, kh, kw, in]`，所以核尺寸与两侧通道数取自滤波器本身，
-                 * 而不是那四个数——那四个只带滤波器表达不了的几何。 */
-                params.kernel_h = filter.dims[1];
-                params.kernel_w = filter.dims[2];
-                params.out_channels = filter.dims[0];
-                params.in_channels = filter.dims[3];
-                params.stride_h = node.params[1] == 0U ? 1U : node.params[1];
-                params.stride_w = params.stride_h;
-                params.pad_h = node.params[2];
-                params.pad_w = params.pad_h;
-                params.pad_bottom = params.pad_h;
-                params.pad_right = params.pad_w;
-                params.groups = node.params[3] == 0U ? 1U : node.params[3];
-                store->conv_params.push_back(params);
-                row.params = &store->conv_params.back();
+                /* Filter layout in an image is `[out, kh, kw, in]` (OHWI), so the kernel and both
+                 * channel counts come from the filter itself rather than from the four numbers,
+                 * which only carry geometry the filter cannot express.
+                 * 映像里的滤波器布局是 `[out, kh, kw, in]`（OHWI），所以核尺寸与两侧通道数取自
+                 * 滤波器本身，而不是那四个数——那四个只带滤波器表达不了的几何。 */
+                Storage::ParamBlock &params = block_for();
+                params.conv.kernel_h = filter.dims[1];
+                params.conv.kernel_w = filter.dims[2];
+                params.conv.out_channels = filter.dims[0];
+                params.conv.in_channels = filter.dims[3];
+                params.conv.stride_h = node.params[1] == 0U ? 1U : node.params[1];
+                params.conv.stride_w = params.conv.stride_h;
+                params.conv.pad_h = node.params[2];
+                params.conv.pad_w = params.conv.pad_h;
+                params.conv.pad_bottom = params.conv.pad_h;
+                params.conv.pad_right = params.conv.pad_w;
+                params.conv.groups = node.params[3] == 0U ? 1U : node.params[3];
+                row.params = &params.conv;
+            } else if (std::strcmp(op, "max_pool2d") == 0) {
+                /* `p = (kernel, stride, pad, 0)`, symmetric in both axes: the importer refuses a
+                 * pooling window whose padding differs between sides.
+                 * `p = (核, 步长, 填充, 0)`，两个轴都对称：导入器会拒绝两侧填充不同的池化窗。 */
+                Storage::ParamBlock &params = block_for();
+                params.pool.kernel_h = node.params[0];
+                params.pool.kernel_w = node.params[0];
+                params.pool.stride_h = node.params[1] == 0U ? 1U : node.params[1];
+                params.pool.stride_w = params.pool.stride_h;
+                params.pool.pad_h = node.params[2];
+                params.pool.pad_w = node.params[2];
+                params.pool.channels = source_slot.shape.dims[3];
+                row.params = &params.pool;
+            } else if (std::strcmp(op, "softmax") == 0) {
+                Storage::ParamBlock &params = block_for();
+                params.softmax.axis = node.params[0];
+                row.params = &params.softmax;
+            } else if (std::strcmp(op, "concat") == 0) {
+                /* The importer lowers an n-way concatenation into `n - 1` binary nodes, so the
+                 * count is the node's own arity -- reading it from the four words would be a
+                 * second definition of a fact the record already carries.
+                 * 导入器把 n 路拼接降成 `n - 1` 个二元节点，所以数量就是节点自己的元数——从四个词里
+                 * 再读一遍等于给记录已经带着的事实写第二个定义。 */
+                Storage::ParamBlock &params = block_for();
+                params.concat.axis = node.params[0];
+                params.concat.input_count = node.input_count;
+                row.params = &params.concat;
+            } else if (std::strcmp(op, "transpose") == 0) {
+                /* `p = (rank, packed, 0, 0)` with three bits per axis, least significant first:
+                 * the rank ceiling is 4, so one word carries any permutation of any tensor here.
+                 * `p = (秩, 打包, 0, 0)`，每轴三位、低位在前：秩上限是 4，一个词就装得下这里任何
+                 * 张量的任何置换。 */
+                Storage::ParamBlock &params = block_for();
+                params.transpose.rank = node.params[0];
+                for (std::uint32_t axis = 0U;
+                     axis < params.transpose.rank && axis < INFR_TENSOR_MAX_RANK; ++axis) {
+                    params.transpose.perm[axis] = (node.params[1] >> (3U * axis)) & 0x7U;
+                }
+                row.params = &params.transpose;
+            } else if (std::strcmp(op, "slice") == 0) {
+                /* `p = (axis, start, end, step)` with step 0 meaning 1, and the importer emits one
+                 * node per axis -- which is why a single-axis struct is the right shape here.
+                 * `p = (轴, 起, 止, 步长)`，步长 0 表示 1；导入器每个轴发一个节点——单轴结构体在这里
+                 * 因此正好。 */
+                Storage::ParamBlock &params = block_for();
+                params.slice.axis_count = 1U;
+                params.slice.axis[0] = node.params[0];
+                params.slice.start[0] = node.params[1];
+                params.slice.end[0] = node.params[2];
+                params.slice.step[0] = node.params[3] == 0U ? 1 : node.params[3];
+                row.params = &params.slice;
+            } else if (std::strcmp(op, "pad") == 0) {
+                /* `p[axis] = (before << 16) | after`, one word per axis. The rank is the input's,
+                 * because the record has no room for it and does not need to: a pad node's output
+                 * has its input's rank.
+                 * `p[轴] = (前 << 16) | 后`，每轴一个词。秩取输入的——记录没有地方装它，也不需要：
+                 * 填充节点的输出与输入同秩。 */
+                Storage::ParamBlock &params = block_for();
+                params.pad.rank = source_slot.shape.rank;
+                for (std::uint32_t axis = 0U; axis < params.pad.rank && axis < INFR_TENSOR_MAX_RANK; ++axis) {
+                    params.pad.before[axis] = node.params[axis] >> 16;
+                    params.pad.after[axis] = node.params[axis] & 0xFFFFU;
+                }
+                params.pad.value = 0.0F; /* the importer refuses a non-zero fill */
+                row.params = &params.pad;
+            } else if (std::strcmp(op, "resize") == 0) {
+                /* `p = (0, packed, 0, 0)` with eight bits per axis in NHWC order, so the rank is
+                 * the input's again; `nearest` is the only mode the record can express.
+                 * `p = (0, 打包, 0, 0)`，每轴八位、NHWC 顺序，所以秩同样取输入的；`nearest` 是记录
+                 * 唯一能表达的模式。 */
+                Storage::ParamBlock &params = block_for();
+                params.resize.rank = source_slot.shape.rank;
+                for (std::uint32_t axis = 0U; axis < params.resize.rank && axis < INFR_TENSOR_MAX_RANK; ++axis) {
+                    params.resize.out_dims[axis] = static_cast<std::int64_t>((node.params[1] >> (8U * axis)) & 0xFFU);
+                }
+                params.resize.mode = INFR_RESIZE_NEAREST;
+                row.params = &params.resize;
+            } else if (std::strcmp(op, "transpose_conv") == 0) {
+                if (node.input_count < 2U) {
+                    throw std::runtime_error("infinfer: a transposed convolution without a filter slot");
+                }
+                infr_blob_slot filter{};
+                require(infr_blob_graph_slot(&blob, node.inputs[1], &filter));
+                /* Four words, two 16-bit halves each: kernel, stride, top/bottom, left/right.
+                 * Both channel counts come from the filter (`[out, kh, kw, in]`), as for `conv2d`.
+                 * 四个词、每个两半 16 位：核、步长、上下、左右。两侧通道数取自滤波器
+                 * （`[out, kh, kw, in]`），与 `conv2d` 相同。 */
+                Storage::ParamBlock &params = block_for();
+                params.conv_transpose.kernel_h = node.params[0] >> 16;
+                params.conv_transpose.kernel_w = node.params[0] & 0xFFFFU;
+                params.conv_transpose.stride_h = node.params[1] >> 16;
+                params.conv_transpose.stride_w = node.params[1] & 0xFFFFU;
+                params.conv_transpose.pad_top = node.params[2] >> 16;
+                params.conv_transpose.pad_bottom = node.params[2] & 0xFFFFU;
+                params.conv_transpose.pad_left = node.params[3] >> 16;
+                params.conv_transpose.pad_right = node.params[3] & 0xFFFFU;
+                params.conv_transpose.out_channels = filter.dims[0];
+                params.conv_transpose.in_channels = filter.dims[3];
+                row.params = &params.conv_transpose;
+            } else if (std::strcmp(op, "matmul") == 0) {
+                /* `p = (m, k, n, transpose_b)` -- the order the image stores it, which is not the
+                 * struct's order; swapping them would make a square matmul look correct.
+                 * `p = (m, k, n, transpose_b)`——映像的存法，不是结构体的顺序；交换两者会让方阵乘法
+                 * 看起来正确。 */
+                Storage::ParamBlock &params = block_for();
+                params.matmul.m = node.params[0];
+                params.matmul.k = node.params[1];
+                params.matmul.n = node.params[2];
+                params.matmul.transpose_b = node.params[3];
+                row.params = &params.matmul;
             }
 
+            store->nodes.push_back(row);
             store->edges.push_back(std::move(block));
+
+            if (activation != nullptr) {
+                auto act_block = std::make_unique<std::uint32_t[]>(2U);
+                act_block[0] = scratch;
+                act_block[1] = node.outputs[0];
+                store->op_names.emplace_back(activation);
+                infr_graph_node act{};
+                act.op = store->op_names.back().c_str();
+                act.inputs = act_block.get();
+                act.input_count = 1U;
+                act.outputs = act_block.get() + 1;
+                act.output_count = 1U;
+                store->nodes.push_back(act);
+                store->edges.push_back(std::move(act_block));
+            }
         }
 
         store->scratch.assign(activation_bytes, 0U);
@@ -471,31 +694,30 @@ public:
           std::size_t state_bytes)
         : store_(std::move(store)) {
         const infr_graph_mode parsed = parse_mode(mode);
-        infr_workspace workspace{};
-        infr_activation_region activation{};
-        infr_state_region state{};
         const bool retains = parsed != INFR_GRAPH_EVAL;
         const bool persists = state_bytes > 0U;
+        /* In place, not on the stack: `infr_graph_init` keeps the pointer. See the public
+         * constructor for the measurement that named this.
+         *
+         * 就地初始化，而不是放在栈上：`infr_graph_init` 保存的是指针。量出这件事的过程写在公开
+         * 构造函数那里。 */
         if (retains) {
             stage("activation leg",
-                  infr_activation_init(&activation, store_->retain.data(), store_->retain.size()));
+                  infr_activation_init(&activation_, store_->retain.data(), store_->retain.size()));
         } else {
             stage("workspace leg",
-                  infr_workspace_init(&workspace, store_->scratch.data(), store_->scratch.size()));
+                  infr_workspace_init(&workspace_, store_->scratch.data(), store_->scratch.size()));
         }
         if (persists) {
-            stage("state leg", infr_state_init(&state, store_->persist.data(), store_->persist.size()));
+            stage("state leg", infr_state_init(&state_, store_->persist.data(), store_->persist.size()));
         }
         stage("graph init", infr_graph_init(&graph_, parsed, store_->slots.data(),
                                            static_cast<std::uint32_t>(store_->slots.size()),
                                            store_->nodes.data(),
                                            static_cast<std::uint32_t>(store_->nodes.size()),
-                                           retains ? nullptr : &workspace,
-                                           retains ? &activation : nullptr,
-                                           persists ? &state : nullptr));
-        workspace_ = workspace;
-        activation_ = activation;
-        state_ = state;
+                                           retains ? nullptr : &workspace_,
+                                           retains ? &activation_ : nullptr,
+                                           persists ? &state_ : nullptr));
         mode_ = mode;
         (void)workspace_bytes;
     }

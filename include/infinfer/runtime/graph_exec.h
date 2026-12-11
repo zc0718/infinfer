@@ -410,14 +410,30 @@ typedef struct infr_graph {
  * @param node_count [en] Nodes in use, 1..`INFR_GRAPH_MAX_NODES`.
  * @param node_count [zh] 使用的节点数，1..`INFR_GRAPH_MAX_NODES`。
  * @param workspace [en] Reusable leg; required by `EVAL`, may be null
- * otherwise.
- * @param workspace [zh] 复用腿；`EVAL` 必需，其余模式可为空。
+ * otherwise. **The region must outlive the graph**: what is kept is the pointer, not a copy.
+ * @param workspace [zh] 复用腿；`EVAL` 必需，其余模式可为空。**区域必须比图活得久**：保存的是
+ *        指针，不是副本。
  * @param activation [en] Retain leg; required by `GRAD`/`STEP`, may be null
- * otherwise.
- * @param activation [zh] 保留腿；`GRAD`/`STEP` 必需，其余模式可为空。
+ * otherwise. Must outlive the graph, same as `workspace`.
+ * @param activation [zh] 保留腿；`GRAD`/`STEP` 必需，其余模式可为空。与 `workspace` 一样，必须
+ *        比图活得久。
  * @param state [en] Persist leg; required when any slot is a parameter, may be
- * null otherwise.
- * @param state [zh] 持久腿；有参数槽时必需，否则可为空。
+ * null otherwise. Must outlive the graph, same as `workspace`.
+ * @param state [zh] 持久腿；有参数槽时必需，否则可为空。与 `workspace` 一样，必须比图活得久。
+ * @note [en] Why the legs are borrowed rather than copied: `infr_workspace_alloc` moves a cursor
+ * inside the region on every forward pass, so the graph has to see the **caller's** bytes; a copy
+ * would make every allocation invisible to the caller's own accounting. The price is that a leg
+ * declared on a stack frame and returned from is a dangling pointer, and the symptom is not a
+ * crash: sizes read as zero and every operator answers `INFR_ERR_BUFFER_TOO_SMALL` no matter how
+ * much memory the caller passed. Measured on 2026-12-11 in the Python binding, which handed init
+ * locals and copied them into members afterwards -- raising the workspace to 16 MiB changed
+ * nothing, because the executor was reading a dead frame.
+ * @note [zh] 为什么腿是**借的**而不是拷贝的：`infr_workspace_alloc` 每次前向都会在区域内移动
+ * 游标，所以图必须看到**调用方那些字节**；拷一份会让每次分配都对调用方自己的账目不可见。代价是
+ * 在栈帧上声明一条腿再返回就是悬空指针，而症状不是崩溃：尺寸读成零，任何算子都答
+ * `INFR_ERR_BUFFER_TOO_SMALL`，无论调用方给了多少内存。2026-12-11 在 Python 绑定里量到：它把
+ * 局部变量交给 init、事后再拷进成员——把工作区加到 16 MiB 也没有变化，因为执行器读的是一个已经
+ * 死掉的栈帧。
  * @return [en] `INFR_OK`; `INFR_ERR_INVALID_ARGUMENT` for a null/out-of-range
  * table, a node that reads a slot no earlier node wrote, a slot written twice,
  * a mode whose leg is missing, or a node whose input and output element counts
