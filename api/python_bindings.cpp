@@ -233,11 +233,129 @@ public:
      *
      * C 的枚举不是注册过的 Python 类型，而给它注册一个等于给 C API 已定义的码再发明一套拼写；
      * `int` 加 `status_name` 保持单一词汇。直接返回枚举会让第一个被打开的构建在第一次调用就失败。 */
+    /*!
+     * @brief [en] Build a graph straight from an `.infr` image, in C++, in the one order that works.
+     * @brief [zh] 直接从一个 `.infr` 映像在 C++ 里建图，用**唯一可行的那个顺序**。
+     * @since 0.1.0
+     *
+     * @note [en] Three things this does that the Python-side assembly could not:
+     *
+     *          1. the slot table is filled from `infr_blob_slot` **field by field**, so an int8
+     *             payload stays int8 and a per-channel image is refused instead of being flattened
+     *             into one scale;
+     *          2. a slot whose dims multiply to zero borrows its element count from the payload,
+     *             because `infr_graph_init` refuses a zero-element slot and the dims alone cannot
+     *             tell "unwritten" from "empty";
+     *          3. the constants are copied **before** `infr_state_seal`, which is the whole point.
+     *             Sealing freezes the persist leg; copying into it afterwards writes into a region
+     *             the graph has already promised not to change, so the payloads never land and the
+     *             graph runs on whatever was there.
+     *
+     * @note [zh] 三件 Python 侧拼装做不到的事：① 槽表逐字段从 `infr_blob_slot` 填，于是 int8 载荷仍
+     *           然是 int8、逐通道映像被拒绝而不是被压成一个 scale；② 维度相乘为 0 的槽从载荷借元素
+     *           数，因为 `infr_graph_init` 拒收零元素槽，而光看维度分不清"没写"与"空"；③ 常量在
+     *           `infr_state_seal` **之前**拷进去——这才是关键。封存会冻住持久腿，之后再往里拷就是
+     *           写进一个图已经承诺不再改动的区域，于是载荷永远落不下去，图跑的是那里原本的东西。
+     */
+    static std::unique_ptr<Graph> from_blob(const std::string &bytes, const std::string &mode) {
+        infr_blob_graph blob{};
+        require(infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
+
+        auto store = std::make_shared<Storage>();
+        std::size_t activation_bytes = 0U;
+        std::size_t persistent_bytes = 0U;
+        std::size_t parameter_bytes = 0U;
+        for (std::uint32_t i = 0U; i < blob.slot_count; ++i) {
+            infr_blob_slot slot{};
+            require(infr_blob_graph_slot(&blob, i, &slot));
+            std::size_t elements = 1U;
+            for (std::uint32_t axis = 0U; axis < slot.rank; ++axis) {
+                elements *= slot.dims[axis];
+            }
+            if (elements == 0U) {
+                elements = slot.byte_len == 0U ? 1U : slot.byte_len;
+            }
+            const std::size_t bytes_per_element = slot.dtype == INFR_DTYPE_I8 ? 1U : 4U;
+            if (slot.byte_len != 0U) {
+                parameter_bytes += slot.byte_len;
+            } else if ((slot.flags & 1U) != 0U) {
+                persistent_bytes += elements * bytes_per_element;
+            } else {
+                activation_bytes += elements * bytes_per_element;
+            }
+        }
+        if (activation_bytes == 0U) {
+            activation_bytes = 64U;
+        }
+
+        store->slots.resize(blob.slot_count);
+        for (std::uint32_t i = 0U; i < blob.slot_count; ++i) {
+            infr_blob_slot slot{};
+            require(infr_blob_graph_slot(&blob, i, &slot));
+            if (slot.quant_kind == INFR_QUANT_PER_CHANNEL) {
+                throw std::runtime_error(
+                    "infinfer: slot '" + std::string(slot.name) +
+                    "' is quantised per channel, and the graph ABI has no channel table; use the C "
+                    "API (infr_blob_graph_slot) for this image");
+            }
+            infr_graph_slot &row = store->slots[i];
+            std::size_t elements = 1U;
+            for (std::uint32_t axis = 0U; axis < slot.rank; ++axis) {
+                elements *= slot.dims[axis];
+                row.shape.dims[axis] = slot.dims[axis];
+            }
+            if (elements == 0U) {
+                elements = slot.byte_len == 0U ? 1U : slot.byte_len;
+            }
+            row.shape.rank = static_cast<std::uint8_t>(slot.rank);
+            row.shape.elem_count = static_cast<std::uint32_t>(elements);
+            row.elem_count = static_cast<std::uint32_t>(elements);
+            row.rows = slot.rank >= 2U ? slot.dims[0] : 1U;
+            row.cols = slot.rank >= 2U ? slot.dims[1] : static_cast<std::uint32_t>(elements);
+            row.is_parameter = slot.byte_len == 0U ? 0U : 1U;
+            row.dtype = slot.dtype;
+            row.quant.kind = slot.quant_kind;
+            row.quant.scale = slot.scale;
+            row.quant.zero_point = slot.zero_point;
+        }
+
+        store->nodes.resize(blob.node_count);
+        for (std::uint32_t i = 0U; i < blob.node_count; ++i) {
+            infr_blob_node node{};
+            require(infr_blob_graph_node(&blob, i, &node));
+            auto block = std::make_unique<std::uint32_t[]>(node.input_count + node.output_count);
+            std::memcpy(block.get(), node.inputs, node.input_count * sizeof(std::uint32_t));
+            std::memcpy(block.get() + node.input_count, node.outputs,
+                        node.output_count * sizeof(std::uint32_t));
+            store->op_names.emplace_back(node.op);
+            infr_graph_node &row = store->nodes[i];
+            row.op = store->op_names.back().c_str();
+            row.inputs = block.get();
+            row.input_count = node.input_count;
+            row.outputs = block.get() + node.input_count;
+            row.output_count = node.output_count;
+            store->edges.push_back(std::move(block));
+        }
+
+        store->scratch.assign(activation_bytes, 0U);
+        store->retain.assign(activation_bytes, 0U);
+        store->persist.assign(persistent_bytes + parameter_bytes, 0U);
+
+        auto graph = std::make_unique<Graph>(store, mode, activation_bytes, persistent_bytes + parameter_bytes);
+        const std::int32_t copied = infr_blob_graph_constants(&blob, graph->graph());
+        if (copied < 0) {
+            throw std::runtime_error(status_name(static_cast<infr_status>(copied)));
+        }
+        graph->seal();
+        return graph;
+    }
+
     /* The loader is the one caller that needs the object itself rather than a view: it puts a
      * blob's payloads where `infr_graph_slot_data` points, and that call wants `infr_graph *`.
      * 加载器是唯一需要对象本身、而不是视图的调用方：它要把 blob 的载荷放到
      * `infr_graph_slot_data` 指的位置，而那个调用要的是 `infr_graph *`。 */
     infr_graph *graph() { return &graph_; }
+    void seal() { require(infr_state_seal(&state_)); }
     const Storage &storage() const { return *store_; }
 
     /* Put a blob's payloads where `infr_graph_slot_data` points. Returns how many slots were
@@ -254,6 +372,45 @@ public:
             throw std::runtime_error(status_name(static_cast<infr_status>(copied)));
         }
         return copied;
+    }
+
+    /*!
+     * @brief [en] Initialise from an already-built table, and **do not seal**.
+     * @brief [zh] 用已经建好的表初始化，且**不封存**。
+     *
+     * @note [en] Sealing is deferred to the caller because the loader has one more write to do --
+     *            the constants -- and the persist leg refuses writes once sealed. The public
+     *            constructor has no such write, so it seals immediately.
+     * @note [zh] 封存交给调用方，因为加载器还有一次写要做——常量——而持久腿一旦封存就拒绝写入。
+     *           公开构造函数没有这次写，所以它立刻封存。
+     */
+    Graph(std::shared_ptr<Storage> store, const std::string &mode, std::size_t workspace_bytes,
+          std::size_t state_bytes)
+        : store_(std::move(store)) {
+        const infr_graph_mode parsed = parse_mode(mode);
+        infr_workspace workspace{};
+        infr_activation_region activation{};
+        infr_state_region state{};
+        const bool retains = parsed != INFR_GRAPH_EVAL;
+        const bool persists = state_bytes > 0U;
+        if (retains) {
+            check(infr_activation_init(&activation, store_->retain.data(), store_->retain.size()));
+        } else {
+            check(infr_workspace_init(&workspace, store_->scratch.data(), store_->scratch.size()));
+        }
+        if (persists) {
+            check(infr_state_init(&state, store_->persist.data(), store_->persist.size()));
+        }
+        check(infr_graph_init(&graph_, parsed, store_->slots.data(),
+                              static_cast<std::uint32_t>(store_->slots.size()), store_->nodes.data(),
+                              static_cast<std::uint32_t>(store_->nodes.size()),
+                              retains ? nullptr : &workspace, retains ? &activation : nullptr,
+                              persists ? &state : nullptr));
+        workspace_ = workspace;
+        activation_ = activation;
+        state_ = state;
+        mode_ = mode;
+        (void)workspace_bytes;
     }
 
     int forward() { return static_cast<int>(infr_graph_forward(&graph_)); }
@@ -356,143 +513,7 @@ PYBIND11_MODULE(infinfer_python, m) {
             }
             const std::string bytes((std::istreambuf_iterator<char>(stream)),
                                     std::istreambuf_iterator<char>());
-            infr_blob_graph blob{};
-            require(infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
-
-            /* Legs are sized from the blob rather than guessed: a slot with no payload is written
-             * by the graph, so the bytes those slots need are exactly the activation/workspace
-             * high-water mark, and the slots flagged persistent are the state. A caller in a tight
-             * memory budget can still build a `Graph` by hand and use `copy_constants`.
-             *
-             * 腿按 blob 自己的信息定尺而不是猜：没有载荷的槽由图写入，于是这些槽需要的字节正好是
-             * 激活/工作区的高水位；带持久标志的槽就是状态。内存紧的调用方仍可手搭 `Graph` 再用
-             * `copy_constants`。 */
-            std::size_t activation_bytes = 0;
-            std::size_t state_bytes = 0;
-            std::size_t parameter_bytes = 0;
-            for (std::uint32_t i = 0; i < blob.slot_count; ++i) {
-                infr_blob_slot slot{};
-                require(infr_blob_graph_slot(&blob, i, &slot));
-                if (slot.byte_len != 0U) {
-                    /* A slot with a payload is a parameter, and a graph that owns parameters with
-                     * no persist leg is refused -- `infr_graph_init` answers INVALID_ARGUMENT, which
-                     * is exactly what loading every real model did before this counter existed.
-                     * The persist leg has to be at least as large as the parameters it holds.
-                     *
-                     * 有载荷的槽就是参数，而有参数却没有持久腿的图会被拒绝——`infr_graph_init` 答
-                     * INVALID_ARGUMENT，这正是这个计数器出现之前、加载每一个真实模型时的现象。
-                     * 持久腿至少要装得下它持有的参数。 */
-                    parameter_bytes += slot.byte_len;
-                    continue;
-                }
-                std::size_t elements = 1U;
-                for (std::uint32_t axis = 0; axis < slot.rank; ++axis) {
-                    elements *= slot.dims[axis];
-                }
-                const std::size_t width = slot.dtype == INFR_DTYPE_I8 ? 1U : 4U;
-                if ((slot.flags & 1U) != 0U) {
-                    state_bytes += elements * width;
-                } else {
-                    activation_bytes += elements * width;
-                }
-            }
-            if (activation_bytes == 0U) {
-                activation_bytes = 64U;
-            }
-
-            py::list slot_list;
-            for (std::uint32_t i = 0; i < blob.slot_count; ++i) {
-                infr_blob_slot slot{};
-                require(infr_blob_graph_slot(&blob, i, &slot));
-                /* Per-channel scales cannot travel through `infr_quant`: that record has a kind, a
-                 * scale and a zero point, and no table. Refusing here rather than dropping the
-                 * kind is the difference between "this image needs a path we do not have" and a
-                 * graph that runs with one scale for a tensor that was quantised per row -- which
-                 * answers plausible garbage. The C API does carry the table
-                 * (`infr_blob_slot::channel_scales`), so a caller with that path can use it.
-                 *
-                 * 逐通道 scale 走不了 `infr_quant`：那条记录只有种类、一个 scale 和一个零点，没有表。
-                 * 在这里拒绝、而不是把种类丢掉，区别在于"这张映像需要一条我们还给不出的路径"和
-                 * "一个按行量化的张量用同一个 scale 跑起来"——后者答出来的是看起来很合理的垃圾。
-                 * C API 那边带着表（`infr_blob_slot::channel_scales`），有那条路径的调用方可以用。 */
-                if (slot.quant_kind == INFR_QUANT_PER_CHANNEL) {
-                    throw std::runtime_error(
-                        "infinfer: slot '" + std::string(slot.name) +
-                        "' is quantised per channel, and the graph ABI has no channel table; "
-                        "use the C API (infr_blob_graph_slot) for this image");
-                }
-                py::dict entry;
-                std::size_t elements = 1U;
-                py::list dims;
-                for (std::uint32_t axis = 0; axis < slot.rank; ++axis) {
-                    elements *= slot.dims[axis];
-                    dims.append(slot.dims[axis]);
-                }
-                /* A rank with a zero in it multiplies to zero, and `infr_graph_init` refuses a slot
-                 * whose element count is zero -- so such a slot has to borrow its size from the
-                 * payload instead. That is the difference between "the dims were not written" and
-                 * "this slot is empty", and the file cannot tell them apart by the dims alone.
-                 *
-                 * 某一维为 0 会让乘积为 0，而 `infr_graph_init` 拒收元素数为零的槽——所以这种槽
-                 * 必须从载荷借一个大小。这是"维度没写"与"这个槽是空的"之间的区别，而文件光看维度
-                 * 分不出这两件事。 */
-                if (elements == 0U) {
-                    elements = slot.byte_len == 0U ? 1U : slot.byte_len;
-                }
-                entry["name"] = py::str(slot.name);
-                entry["elem_count"] = elements;
-                entry["rows"] = slot.rank >= 2U ? slot.dims[0] : 1U;
-                entry["cols"] = slot.rank >= 2U ? slot.dims[1] : elements;
-                entry["is_parameter"] = slot.byte_len == 0U ? 0U : 1U;
-                entry["dtype"] = static_cast<int>(slot.dtype);
-                py::dict quant;
-                quant["kind"] = static_cast<int>(slot.quant_kind);
-                quant["scale"] = slot.scale;
-                quant["zero_point"] = slot.zero_point;
-                entry["quant"] = quant;
-                py::dict shape;
-                shape["rank"] = slot.rank;
-                shape["elem_count"] = elements;
-                shape["dims"] = dims;
-                entry["shape"] = shape;
-                slot_list.append(entry);
-            }
-
-            py::list node_list;
-            for (std::uint32_t i = 0; i < blob.node_count; ++i) {
-                infr_blob_node node{};
-                require(infr_blob_graph_node(&blob, i, &node));
-                py::dict entry;
-                entry["op"] = py::str(node.op);
-                py::list ins;
-                for (std::uint32_t k = 0; k < node.input_count; ++k) {
-                    ins.append(node.inputs[k]);
-                }
-                py::list outs;
-                for (std::uint32_t k = 0; k < node.output_count; ++k) {
-                    outs.append(node.outputs[k]);
-                }
-                entry["inputs"] = ins;
-                entry["outputs"] = outs;
-                node_list.append(entry);
-            }
-
-            /* The same byte count feeds **both** leg sizes: `Graph`'s constructor wires the
-             * workspace leg for `EVAL` and the activation leg for the training modes, and only one
-             * of them is initialised -- so a zero in the other slot is harmless, while a zero in
-             * the one that *is* used makes `infr_workspace_init` refuse the graph. Passing the
-             * sum to both is how a loader stays mode-agnostic without guessing.
-             *
-             * 同一个字节数同时喂给两条腿：`Graph` 的构造函数在 `EVAL` 下接工作区腿、在训练模式下
-             * 接激活腿，而两者只有一个会被初始化——所以另一格填 0 无害，而**被用到的那一格**填 0
-             * 会让 `infr_workspace_init` 拒掉整张图。两份都传同一个和，加载器就不必猜模式。 */
-            if (parameter_bytes > 0U) {
-                state_bytes += parameter_bytes;
-            }
-            auto loaded = std::make_unique<Graph>(slot_list, node_list, mode, activation_bytes,
-                                                  activation_bytes, state_bytes);
-            loaded->load_constants(bytes);
-            return loaded;
+            return Graph::from_blob(bytes, mode);
         },
         py::arg("path"), py::arg("mode") = "EVAL",
         "Open an .infr image and build the graph it describes, constants included");

@@ -7,16 +7,20 @@
   "license": "Apache-2.0",
   "description": "A portable C11/C++17 compute-graph runtime for embedded inference and on-device adaptation",
   "authors": [
-    "Chen Zhang <chen2.zhang@szhittech.com>"
+    "Chen Zhang <chen2.zhang@szhittech.com>",
+    "Guangfeng Tang <guangfeng.tang@szhittech.com>"
   ],
   "maintainers": [
-    "Chen Zhang <chen2.zhang@szhittech.com>"
+    "Guangfeng Tang <guangfeng.tang@szhittech.com>"
   ],
   "topics": [
     "inference",
     "embedded",
     "tinyml",
     "quantization",
+    "graph",
+    "edge-adaptation",
+    "large-language-models",
     "library"
   ],
   "url": "https://github.com/HeT-FTI/infinfer.git",
