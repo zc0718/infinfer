@@ -13,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -73,7 +74,15 @@ TEST(BlobGraphPublic, EverySlotAndNodeDecodes) {
         infr_blob_node node{};
         EXPECT_EQ(INFR_OK, infr_blob_graph_node(&blob, i, &node)) << "node " << i;
         EXPECT_NE(nullptr, node.op) << "node " << i;
-        EXPECT_GT(node.output_count, 0U) << "node " << i;
+        /* `output` is the one operator that declares the graph's answer without producing a
+         * tensor, so it is the one node whose `outputs` list is empty. Asserting every node
+         * produces something makes this test fail on a graph that is perfectly well formed --
+         * which is how this line was found.
+         *
+         * `output` 是唯一"只声明图的答案、不产出张量"的算子，所以它是唯一 `outputs` 为空的节点。
+         * 断言每个节点都产出东西，会让这个测试在一张完全合法的图上失败——这一行就是这么被发现的。 */
+        const bool declares_only = std::strcmp(node.op, "output") == 0;
+        EXPECT_TRUE(declares_only || node.output_count > 0U) << "node " << i;
     }
 }
 
