@@ -160,8 +160,22 @@ infr_status infr_conv2d_output_shape(const infr_conv2d_params *params, const inf
  * @param params [zh] 几何参数；`in_channels`/`out_channels` 必须与张量一致。
  * @param output [en] Rank-4 NHWC output whose shape must already equal `infr_conv2d_output_shape`; the data is overwritten.
  * @param output [zh] 4 维 NHWC 输出，其形状必须已等于 `infr_conv2d_output_shape`；数据会被覆盖。
- * @param workspace [en] Scratch source; rewound before returning, on every path.
- * @param workspace [zh] 临时空间来源；任何返回路径上都会先回退。
+ * @param workspace [en] Scratch source; rewound before returning, on every path. The requirement
+ *            is `windows * (max(kernel_h * kernel_w * in_channels/groups, out_channels *
+ *            kernel_h * kernel_w) + out_channels)` floats, where `windows` is **2** on a build
+ *            whose `infr_kernel_pairs_windows()` answers non-zero for a pairable shape
+ *            (`groups == 1`, at least two output columns, a window length that is a multiple of
+ *            16 and at least eight output channels per group) and **1** everywhere else. The
+ *            halo-staging copy and the packed-weight tiles are opportunistic: when they do not
+ *            fit, the operator falls back to the border-checked gather and row-major weights
+ *            with bit-identical output (gaps G-680).
+ * @param workspace [zh] 临时空间来源；任何返回路径上都会先回退。需求为
+ *            `windows * (max(kernel_h * kernel_w * in_channels/groups, out_channels *
+ *            kernel_h * kernel_w) + out_channels)` 个 float，其中 `windows` 在
+ *            `infr_kernel_pairs_windows()` 对可成对形状（`groups == 1`、至少两列输出、窗口长度
+ *            为 16 的整数倍、每组至少八个输出通道）回答非零的构建上为 **2**，其余一律为 **1**。
+ *            边框暂存与打包权重小块是**机会性**的：放不下时算子退回带边界检查的 gather 与行主序
+ *            权重，输出逐位相同（gaps G-680）。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, mismatched shapes,
  *         or a filter larger than the padded input; INFR_ERR_UNSUPPORTED for a dtype,
  *         quantisation or grouping outside the stated subset;
@@ -217,17 +231,23 @@ infr_status infr_conv2d_f32(const infr_tensor *input, const infr_tensor *filter,
  * @param output [zh] 4 维 NHWC int8 输出，其形状必须已等于 `infr_conv2d_output_shape`；按张量
  *            量化，零点可以任意。
  * @param workspace [en] Scratch source; rewound before returning, on every path. Needs
- *            `kernel_h * kernel_w * in_channels/groups` **bytes** for the window plus
- *            `out_channels * 4` bytes for the pixel's accumulators. A per-channel filter needs a
- *            further `out_channels * 12` bytes for its requantisation multipliers, which are
- *            resolved once per call rather than once per output element (measured, gaps G-518).
- *            The accumulator buffer exists so the requantisation can be one call over a whole
- *            pixel instead of one call per channel: a call costs more than the arithmetic it
- *            performs (measured, gaps G-121).
+ *            `windows * kernel_h * kernel_w * in_channels/groups` **bytes** for the windows plus
+ *            `windows * out_channels * 4` bytes for the pixel's accumulators, where `windows` is
+ *            2 on a build whose `infr_kernel_pairs_windows()` answers non-zero and 1 otherwise. A
+ *            non-zero input zero point needs a further `out_channels * 4` bytes for the
+ *            correction, and a per-channel filter a further `out_channels * 20` bytes (the
+ *            resolved pairs plus the flattened form the kernel reads). The halo-staging copy is
+ *            opportunistic (gaps G-680). The accumulator buffer exists so the requantisation can
+ *            be one call over a whole pixel instead of one call per channel: a call costs more
+ *            than the arithmetic it performs (measured, gaps G-121).
  * @param workspace [zh] 临时空间来源；任何返回路径上都会先回退。需要
- *            `kernel_h * kernel_w * in_channels/groups` 个**字节**装窗口，另加
- *            `out_channels * 4` 字节装一个像素的累加器。第二块缓冲区是为了让再量化能按整像素调用一次、
- *            而不是每通道一次：一次调用的成本高于它执行的算术（实测，gaps G-121）。
+ *            `windows * kernel_h * kernel_w * in_channels/groups` 个**字节**装窗口，另加
+ *            `windows * out_channels * 4` 字节装一个像素的累加器；`windows` 在
+ *            `infr_kernel_pairs_windows()` 回答非零的构建上为 2，否则为 1。输入零点非零时另需
+ *            `out_channels * 4` 字节装校正量；逐通道滤波器另需 `out_channels * 20` 字节（解析出的
+ *            乘子对，加上内核读取的摊平形式）。边框暂存是机会性的（gaps G-680）。第二块缓冲区是为了
+ *            让再量化能按整像素调用一次、而不是每通道一次：一次调用的成本高于它执行的算术（实测，
+ *            gaps G-121）。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, mismatched shapes, a
  *         non-positive scale, or a filter larger than the padded input; INFR_ERR_UNSUPPORTED for a
  *         dtype, quantisation scheme or grouping outside the stated subset;
