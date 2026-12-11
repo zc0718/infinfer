@@ -337,6 +337,52 @@ infr_status infr_container_find_section(const infr_container *container, uint32_
  * ---------------------------------------------------------------------------------------------- */
 #define CONTAINER_ALIGN 8U
 
+infr_status infr_container_kind(const infr_container *container, infr_model_kind *kind, const char **why) {
+    infr_container_section plan;
+    int is_sequence;
+
+    if (why != NULL) {
+        *why = NULL;
+    }
+    if ((container == NULL) || (kind == NULL)) {
+        return refuse(why, "null argument", INFR_ERR_INVALID_ARGUMENT);
+    }
+    /* The `PLAN` section is a hint, so its payload is the only place a sequence marker may live
+     * without changing the wire layout. A plan shorter than the marker is a hints-only plan: no
+     * marker, no sequence.
+     *
+     * `PLAN` 段是提示，所以序列标记只能住在它的载荷里而不改动 wire 布局。短于标记长度的
+     * plan 就是纯提示的 plan：没有标记，也就不是序列。 */
+    if (infr_container_find_section(container, INFR_SECTION_PLAN, &plan) == INFR_OK) {
+        is_sequence = (plan.size >= 8U) && (memcmp(plan.data, INFR_SEQ_MARKER, 7U) == 0) && (plan.data[7] == 0U);
+    } else {
+        is_sequence = 0;
+    }
+    if ((container->graph != NULL) && is_sequence) {
+        /* Refusing beats ranking: a file that names two execution models is a writer bug, and a
+         * reader that silently prefers one of them runs half a decoder.
+         *
+         * 拒绝胜过排序：点名两种执行模型的文件是写入方的 bug，而静默偏袒其一的读取器只会跑
+         * 半个解码器。 */
+        *kind = INFR_MODEL_KIND_GRAPH;
+        return refuse(why, "both graph and sequence sections", INFR_ERR_UNSUPPORTED);
+    }
+    if (container->graph != NULL) {
+        *kind = INFR_MODEL_KIND_GRAPH;
+        return INFR_OK;
+    }
+    if (is_sequence) {
+        *kind = INFR_MODEL_KIND_SEQUENCE;
+        return INFR_OK;
+    }
+    /* Nothing to run: `infr_container_open` refuses this today, so reaching it means a container
+     * was assembled some other way. Say "neither" instead of inventing a kind.
+     *
+     * 没有可跑的东西：今天 `infr_container_open` 就会拒掉这种情况，能走到这里说明容器是另
+     * 一条路拼出来的。说“都不是”，而不是编一个种类。 */
+    return refuse(why, "neither a graph nor a sequence section", INFR_ERR_INVALID_ARGUMENT);
+}
+
 static uint32_t align8(uint32_t v) { return (v + (CONTAINER_ALIGN - 1U)) & ~(CONTAINER_ALIGN - 1U); }
 
 uint32_t infr_container_required(const infr_container_input *sections, uint32_t count) {

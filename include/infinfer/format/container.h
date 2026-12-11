@@ -79,6 +79,14 @@ typedef enum infr_section_type { /* NOLINT(performance-enum-size): C ABI enum an
      * @brief [zh] arena 预算与 profile id；运行期可以重算的提示。
      * @note [en] The section is a **hint**: a runtime that recomputes the budgets is conforming.
      * @note [zh] 本段是**提示**：重算预算的运行期同样合规。
+     * @note [en] A payload whose first eight bytes are `INFRSEQ` and a NUL names the file a
+     *            **sequence** model (the marker `infr_container_kind` reads). The marker is a
+     *            payload convention inside an existing section rather than a new section type, so
+     *            the wire layout is unchanged and a v0 reader that treats `PLAN` as a hint ignores
+     *            it exactly as before (gaps G-686).
+     * @note [zh] 载荷前八个字节为 `INFRSEQ` 加 NUL，则把文件标记为**序列**模型（这正是
+     *            `infr_container_kind` 读的标记）。标记是**既有段内的载荷约定**而不是新段类型，
+     *            所以 wire 布局不变，把 `PLAN` 当提示的 v0 读取器与从前一样忽略它（gaps G-686）。
      */
                                  INFR_SECTION_PLAN = 4,
                                  /**
@@ -256,6 +264,65 @@ infr_status infr_container_find_section(const infr_container *container, uint32_
  * @since 0.1.0
  */
 uint32_t infr_container_crc32(const void *data, uint32_t len);
+
+/**
+ * @brief [en] What kind of model a container carries, derived from which sections it holds.
+ * @brief [zh] 容器携带的模型种类，由它持有哪几条段推导。
+ * @note [en] The derivation follows IE's `ie_model_kind()` discipline (PLAN-IE-ABSORB §2 N1): the
+ *           `GRAPH` section means a graph model, a `PLAN` payload carrying the `INFRSEQ` marker
+ *           means a sequence model, and **both together are refused** -- a file that claims two
+ *           execution models has no meaning to a reader, and guessing which one wins is how a
+ *           decoder runs the wrong half.
+ * @note [zh] 推导遵循 IE `ie_model_kind()` 的纪律（PLAN-IE-ABSORB §2 N1）：`GRAPH` 段意味着图
+ *           模型、带 `INFRSEQ` 标记的 `PLAN` 载荷意味着序列模型，而**两者同时存在则拒绝**——
+ *           一份文件声称两种执行模型，对读取器就没有意义，而猜哪一个胜出正是把解码器跑错一半的
+ *           方式。
+ * @since 0.1.0
+ */
+typedef enum infr_model_kind {
+    /** @brief [en] The container carries a graph (`GRAPH` section). @brief [zh] 容器携带一张图
+     * （`GRAPH` 段）。 */
+    INFR_MODEL_KIND_GRAPH = 0,
+    /** @brief [en] The container carries a sequence model (`PLAN` with the `INFRSEQ` marker).
+     * @brief [zh] 容器携带序列模型（带 `INFRSEQ` 标记的 `PLAN` 段）。 */
+    INFR_MODEL_KIND_SEQUENCE = 1
+} infr_model_kind;
+
+/**
+ * @brief [en] The eight payload bytes that mark a `PLAN` section as belonging to a sequence model.
+ * @brief [zh] 把 `PLAN` 段标记为属于序列模型的八个载荷字节。
+ * @note [en] A `PLAN` payload **shorter** than eight bytes cannot carry the marker and is read as
+ *           a hint-only plan, which is what every plan written before this marker was.
+ * @note [zh] 短于八个字节的 `PLAN` 载荷装不下标记，按纯提示的 plan 读——这正是本标记出现之前
+ *           写下的每一个 plan 的样子。
+ * @since 0.1.0
+ */
+#define INFR_SEQ_MARKER "INFRSEQ" /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+
+/**
+ * @brief [en] Classify an opened container by the sections it carries.
+ * @brief [zh] 按容器携带的段给它分类。
+ * @param container [en] An opened container.
+ * @param container [zh] 打开后的容器。
+ * @param kind [en] Receives the kind; untouched on failure.
+ * @param kind [zh] 接收种类；失败时不改动。
+ * @param why [en] Optional static reason, as in `infr_container_open`.
+ * @param why [zh] 可选的静态理由，同 `infr_container_open`。
+ * @return [en] `INFR_OK` with `kind` set; `INFR_ERR_UNSUPPORTED` when **both** the graph and the
+ *         sequence marker are present ("a file cannot be two models"); `INFR_ERR_INVALID_ARGUMENT`
+ *         for a null argument or a container with neither marker.
+ * @return [zh] `INFR_OK` 并写好 `kind`；图与序列标记**同时存在**时 `INFR_ERR_UNSUPPORTED`
+ *         （“一份文件不能是两种模型”）；空参数或两种标记都没有时 `INFR_ERR_INVALID_ARGUMENT`。
+ * @note [en] The `SEQUENCE` arm is not reachable through `infr_container_open` yet: v0 makes
+ *           `GRAPH` mandatory, so a sequence-only file is refused as "no GRAPH section" before a
+ *           caller can ask. The arm exists so the classification rule -- including "both present
+ *           is invalid" -- lives in one place; P1-3b changes only which section is mandatory.
+ * @note [zh] `SEQUENCE` 这一支现在还不能经 `infr_container_open` 到达：v0 把 `GRAPH` 定为必需，
+ *           于是纯序列文件在调用方提问之前就被 "no GRAPH section" 拒掉。该分支存在的意义是让
+ *           分类规则（包括“两者同在即非法”）只住在一处；P1-3b 只需改“哪段是必需的”。
+ * @since 0.1.0
+ */
+infr_status infr_container_kind(const infr_container *container, infr_model_kind *kind, const char **why);
 
 /**
  * @brief [en] One section as the writer should lay it out.
