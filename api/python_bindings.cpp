@@ -428,6 +428,17 @@ PYBIND11_MODULE(infinfer_python, m) {
                     elements *= slot.dims[axis];
                     dims.append(slot.dims[axis]);
                 }
+                /* A rank with a zero in it multiplies to zero, and `infr_graph_init` refuses a slot
+                 * whose element count is zero -- so such a slot has to borrow its size from the
+                 * payload instead. That is the difference between "the dims were not written" and
+                 * "this slot is empty", and the file cannot tell them apart by the dims alone.
+                 *
+                 * 某一维为 0 会让乘积为 0，而 `infr_graph_init` 拒收元素数为零的槽——所以这种槽
+                 * 必须从载荷借一个大小。这是"维度没写"与"这个槽是空的"之间的区别，而文件光看维度
+                 * 分不出这两件事。 */
+                if (elements == 0U) {
+                    elements = slot.byte_len == 0U ? 1U : slot.byte_len;
+                }
                 entry["name"] = py::str(slot.name);
                 entry["elem_count"] = elements;
                 entry["rows"] = slot.rank >= 2U ? slot.dims[0] : 1U;
@@ -497,6 +508,22 @@ PYBIND11_MODULE(infinfer_python, m) {
      * C++ 模块，会让每个 `.infr` 的消费者为一个他永远不读的文件格式付钱，所以 import 发生在调用
      * 内部，失败时给出的是一句关于 `pip install onnx` 的说明，而不是调用方从未要求过的模块抛出的
      * ImportError。 */
+    m.def(
+        "tflite_check",
+        [](const std::string &source) {
+            py::module_ converter = py::module_::import("infinfer_import");
+            return converter.attr("tflite_check")(source);
+        },
+        py::arg("source"), "What a .tflite model would be refused for; an empty list means it fits");
+    m.def(
+        "tflite_to_infr",
+        [](const std::string &source, const std::string &target) {
+            py::module_ converter = py::module_::import("infinfer_import");
+            return converter.attr("tflite_to_infr")(source, target);
+        },
+        py::arg("source"), py::arg("target"),
+        "Convert a .tflite model into an .infr image; returns the bytes written");
+
     m.def(
         "inspect",
         [](const std::string &path) {

@@ -23,7 +23,7 @@ _HERE = pathlib.Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-__all__ = ["onnx_check", "onnx_to_infr"]
+__all__ = ["onnx_check", "onnx_to_infr", "tflite_check", "tflite_to_infr"]
 
 
 def _require_onnx():
@@ -75,6 +75,68 @@ def onnx_to_infr(source, target):
         graph = onnx_subset.translate(model)
     except onnx_subset.Unsupported as refused:
         raise RuntimeError(f"infinfer: {refused}") from refused
+    image = blobfmt.container_from_graph(graph)
+    pathlib.Path(target).write_bytes(image)
+    return len(image)
+
+
+def _require_flatbuffers():
+    """The vendored TFLite schema needs `flatbuffers`, which is not a dependency of this library."""
+    try:
+        import flatbuffers  # noqa: F401
+    except ImportError as error:  # pragma: no cover - the message is the point
+        raise RuntimeError(
+            "flatbuffers is needed to read a .tflite file and is not a dependency of this library: "
+            "install it with `pip install flatbuffers`"
+        ) from error
+
+
+def _load_tflite(source):
+    """The vendored schema is the reader; it is imported lazily so a host without it skips."""
+    _require_flatbuffers()
+    import tflite_subset
+
+    try:
+        schema = tflite_subset._schema()  # noqa: SLF001 - the module's own loader, by design
+    except ImportError as error:
+        raise RuntimeError(
+            "the .tflite reader needs the TFLite schema, which lives in the vendored checkout at "
+            "`workspace/referential_repos/tflite-micro` and is not shipped with this package; "
+            "point INFINER_TFLITE_SCHEMA at a directory holding `schema_py_generated.py`"
+        ) from error
+    return schema, schema.ModelT.InitFromObj(
+        schema.Model.GetRootAsModel(bytearray(pathlib.Path(source).read_bytes()), 0))
+
+
+def tflite_check(source):
+    """What a `.tflite` model would be refused for. An empty list means it fits.
+
+    This was on the leftovers list for too long on an assumption -- that reading a flatbuffer needs
+    TensorFlow. It does not: the schema is vendored in `workspace/referential_repos/tflite-micro`
+    and needs only `flatbuffers`, and `tflite_subset` has translated `.tflite` into this library's
+    blob for months. The assumption was never checked, which is the whole of the reason.
+
+    这条在 leftrover 上挂得太久，理由是一个**没有验证过的假设**——读 flatbuffer 需要 TensorFlow。
+    不需要：schema 就 vendor 在 `workspace/referential_repos/tflite-micro` 里，只依赖
+    `flatbuffers`，而 `tflite_subset` 把 `.tflite` 翻成本库的 blob 已经做了几个月。
+    """
+    import tflite_subset
+
+    _schema, model = _load_tflite(source)
+    return tflite_subset.check(model)
+
+
+def tflite_to_infr(source, target):
+    """Convert a `.tflite` model into an `.infr` image. Returns the bytes written."""
+    import blobfmt
+    import tflite_subset
+
+    schema, model = _load_tflite(source)
+    problems = tflite_subset.check(model)
+    if problems:
+        name, reason = problems[0]
+        raise RuntimeError(f"infinfer: {name}: {reason}")
+    graph = tflite_subset.translate(model)
     image = blobfmt.container_from_graph(graph)
     pathlib.Path(target).write_bytes(image)
     return len(image)
