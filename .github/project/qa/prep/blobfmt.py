@@ -37,6 +37,17 @@ sys.modules.pop("blobfmt", None)
 _real = importlib.import_module("blobfmt")
 sys.modules["blobfmt"] = _real
 
+# The entry this shim dropped is **put back**: the QA scripts that reach this file did it by naming
+# their own directory, and the very next line of those scripts is usually `import emit_…` -- a
+# sibling module that lives in that directory. Leaving it out made every such script die on
+# `ModuleNotFoundError` the moment this shim started existing, and the failure looked like a missing
+# file next to a file that was right there.
+#
+# 这个 shim 摘掉的那条路径要**放回去**：够到本文件的 QA 脚本正是靠点名自己的目录来 import 的，
+# 而那些脚本的下一行通常就是 `import emit_…`——住在那个目录里的兄弟模块。不还回去，那些脚本在本 shim
+# 出现的那一刻起全部死于 `ModuleNotFoundError`，而错误看起来像是"文件不见了"，尽管它就躺在旁边。
+sys.path.insert(0, _HERE)
+
 globals().update({name: value for name, value in vars(_real).items() if not name.startswith("__")})
 __doc__ = _real.__doc__
 
