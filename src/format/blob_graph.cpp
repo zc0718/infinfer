@@ -100,6 +100,7 @@ constexpr OpRow kOps[] = {
     {30U, "quantize"},
     {31U, "dequantize"},
     {32U, "matmul"},
+    {33U, "leaky_relu"},
 };
 
 constexpr uint32_t kOpCount = sizeof(kOps) / sizeof(kOps[0]);

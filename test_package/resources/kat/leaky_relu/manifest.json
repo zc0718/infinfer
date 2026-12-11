@@ -1,0 +1,8 @@
+{
+  "graph": "leaky_relu",
+  "blob_version": 5,
+  "blob_bytes": 460,
+  "elements": 16,
+  "alpha": 0.125,
+  "note": "bitwise comparison is exact: alpha is 2**-3, a pure exponent shift"
+}

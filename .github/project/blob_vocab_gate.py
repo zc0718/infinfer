@@ -46,7 +46,13 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-PREP = ROOT / ".github" / "project" / "qa" / "prep"
+# The writer now lives with the library; `qa/prep/blobfmt.py` is a re-export shim kept so the dozens
+# of QA scripts that say `import blobfmt` keep working. The gate reads the **real** module: reading
+# the shim found no `OP` table at all, which is how this gate sat red without anyone noticing.
+#
+# 写出器现在随库走；`qa/prep/blobfmt.py` 是给几十个 `import blobfmt` 的 QA 脚本保留的再导出
+# shim。门禁读**真模块**：读 shim 会找不到 `OP` 表——这个门禁就是这样红了却没人发现。
+WRITER = ROOT / "api" / "infinfer_import" / "blobfmt.py"
 C_READER = ROOT / ".github" / "project" / "qa" / "kat" / "blob_graph.c"
 CPP_READER = ROOT / "test_package" / "test" / "unit" / "blob_graph.hpp"
 
@@ -61,12 +67,17 @@ ABSENT = {
         "MATMUL": "this reader has no rank-2 slot form to bind `a` and `b` to, and the `fc` row it "
                   "would compose is already reachable through the `fc` node; a blob carrying it is "
                   "refused by name instead of being mis-run",
+        "LEAKY_RELU": "the target executor reaches `leaky_relu` through the composed graph path this "
+                      "reader does not run; a blob carrying it is refused by name instead of being "
+                      "mis-run",
     },
     "cpp": {
         "DIV": "no committed host fixture drives a `div` node through this reader; the C reader "
                "has the arm",
         "MAXIMUM": "same: `maximum` reaches the target through the C reader and has no host arm",
         "MINIMUM": "same: `minimum` reaches the target through the C reader and has no host arm",
+        "LEAKY_RELU": "host fixtures for this op run the graph executor (the product path P1-5 "
+                      "makes reachable), not this test-side interpreter",
     },
 }
 
@@ -135,7 +146,7 @@ def cpp_arms(text: str) -> set:
 
 def check(source_root: pathlib.Path = ROOT) -> list:
     problems = []
-    prep = source_root / ".github" / "project" / "qa" / "prep" / "blobfmt.py"
+    prep = source_root / "api" / "infinfer_import" / "blobfmt.py"
     c_reader = source_root / ".github" / "project" / "qa" / "kat" / "blob_graph.c"
     cpp_reader = source_root / "test_package" / "test" / "unit" / "blob_graph.hpp"
 
@@ -178,7 +189,7 @@ def selftest() -> int:
     failures = []
     with tempfile.TemporaryDirectory() as scratch:
         root = pathlib.Path(scratch)
-        for rel in (".github/project/qa/prep/blobfmt.py", ".github/project/qa/kat/blob_graph.c",
+        for rel in ("api/infinfer_import/blobfmt.py", ".github/project/qa/kat/blob_graph.c",
                     "test_package/test/unit/blob_graph.hpp"):
             target = root / rel
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -231,7 +242,7 @@ def main() -> int:
         print(f"[blob-vocab] {len(problems)} problem(s): the format's vocabulary is spelled more than "
               "once, or a reader's dispatch disagrees with it")
         return 1
-    reference = python_table((PREP / "blobfmt.py").read_text(encoding="utf-8"))
+    reference = python_table((WRITER).read_text(encoding="utf-8"))
     absent = sum(len(entry) for entry in ABSENT.values())
     print(f"[blob-vocab] OK (2 check(s): {len(reference)} op code(s) in three tables, dispatch covers "
           f"them with {absent} named absence(s))")

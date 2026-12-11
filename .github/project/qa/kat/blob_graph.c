@@ -151,6 +151,15 @@
  * 的秩 2 槽形态，而它要组合的 `fc` 行已经可以经由 `fc` 节点到达。带这个码的 blob 会**按名**被
  * 拒绝（`KAT_BLOB_ERR_OP`）而不是跑错，而 `blob_vocab_gate.py` 让这个缺席有名字，常量不会被忘掉。 */
 #define KAT_BLOB_OP_MATMUL 32U
+/* The code exists and the **arm does not**: the target executor reaches `leaky_relu` through the
+ * composed graph path this reader does not run (it only binds the fused node kinds its chains
+ * ask for), so a blob carrying the code is refused **by name** (`KAT_BLOB_ERR_OP`) rather than
+ * mis-run, and `blob_vocab_gate.py` keeps the absence named.
+ *
+ * 码在、**分支不在**：目标端执行器走的是本读取器不跑的组合图路径（它只绑自己的链点名过的融合
+ * 节点种类），所以带这个码的 blob 会**按名**被拒绝（`KAT_BLOB_ERR_OP`）而不是跑错，
+ * `blob_vocab_gate.py` 让这个缺席有名字。 */
+#define KAT_BLOB_OP_LEAKY_RELU 33U
 /* The arm is compiled in only when a chain asks for it, the same rule the LSTM arm follows and for
  * the same reason: the MobileNet image already sits against a 32 KiB window, and a reader that
  * cannot run a node has to say so (`KAT_BLOB_ERR_OP`) rather than carry the code anyway.

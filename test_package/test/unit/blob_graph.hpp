@@ -182,6 +182,14 @@ constexpr std::uint8_t kOpDequantize = 31;
  * `fc` 表达不了的那个秩 2 乘积：`inputs = [a, b]`、`outputs = [out]`、`p[0]` 是 `transpose_b`。
  * C 读取器带着这个码并按名拒绝使用它的 blob；本读取器跑它，因为宿主夹具正是判定组合的地方。 */
 constexpr std::uint8_t kOpMatmul = 32;
+/* Leaky ReLU as a node: `inputs = [x, alpha]`. The code is carried here so the vocabulary has one
+ * spelling; this interpreter has no arm and says so, because host fixtures for this op run the
+ * graph executor -- the product path P1-5 exists to make reachable -- rather than this helper.
+ *
+ * 作为节点的 leaky ReLU：`inputs = [x, alpha]`。码放在这里是为了词表只有一种拼法；本解释器没有
+ * 分支并且明说，因为本算子的宿主夹具走的是图执行器——P1-5 要让可达的正是产品路径——而不是这个
+ * 测试侧助手。 */
+constexpr std::uint8_t kOpLeakyRelu = 33;
 
 inline std::uint32_t perm_of(std::uint32_t packed, std::uint32_t axis) { return (packed >> (3U * axis)) & 0x7U; }
 

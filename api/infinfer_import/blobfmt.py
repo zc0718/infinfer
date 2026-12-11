@@ -322,6 +322,17 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # 是因为穿过改秩 `Reshape` 的操作数在槽里仍带着生产者的秩，而乘积是唯一知道它要什么形状的地方——
       # 与 `conv2d` 自带核尺寸和步长同一个理由。
       "matmul": 32,
+      # Leaky ReLU as a **node**: `inputs = [x, alpha]`, `outputs = [y]`, no parameters. The
+      # slope travels as a single-element operand rather than as an attribute, because the
+      # kernel contract carries it as `inputs[1]` (a fourth argument to `infr_act_f32_fn` would
+      # change every activation body in every tier to serve one operator). Appended like every
+      # code above it: a blob without this op keeps its old meaning.
+      #
+      # 作为**节点**的 leaky ReLU：`inputs = [x, alpha]`、`outputs = [y]`、无参数。斜率作为单元素
+      # 操作数旅行而不是属性，因为内核契约就是把它当 `inputs[1]` 收的（给 `infr_act_f32_fn` 加
+      # 第四个参数会为了一个算子改动每一档里每一个激活体）。与上面每个码一样是追加：不带这个算子
+      # 的 blob 保留旧含义。
+      "leaky_relu": 33,
       }
 # The node's fused-activation attribute. `silu` is a **spelling** of `sigmoid` followed by `mul`, not a
 # fourth logistic curve: it is here because a detector node's activation is an attribute, and a graph
