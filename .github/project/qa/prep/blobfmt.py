@@ -705,6 +705,134 @@ def nodes(data: bytes):
     return decoded
 
 
+def rebuild(data: bytes, transform=None) -> bytes:
+    """Re-emit a blob from what `walk_slots` and `nodes` decoded.
+
+    The two decoders were write-only in one direction until now: `walk_slots` and `nodes` hand back
+    slot records and node tuples, while `build` wants `(name, dims, payload, dtype, quant, flags)`
+    and nodes as **dicts naming their operands**. So "read a blob, change a slot, write it again"
+    had no library path, which is why every emitter in `qa/prep` reconstructs its graph from the
+    original model instead of editing a blob.
+
+    Three translations happen here and nowhere else:
+
+    * slot payloads are sliced out of `data` at the offsets `walk_slots` reported, because the
+      format keeps payload offsets implicit -- they are found by walking, so a writer has to put
+      them back in that same order;
+    * a node's operand references come back from `nodes` as **slot indices** while `encode_node`
+      wants **slot names**, so the index is mapped through the slot order (the order is the
+      contract: `build` builds `index_of` from the spec list);
+    * the activation code comes back as an integer and has to be spelled again.
+
+    `transform(slot_dict, payload) -> (payload, dtype, quant)` is called per slot and defaults to
+    the identity, which is how the round trip is proven: `rebuild(data)` must return `data` byte
+    for byte, and `selftest` asserts exactly that before anything is allowed to lean on it.
+
+    `transform` 按槽调用，默认恒等——往返就是这样被证明的：`rebuild(data)` 必须逐字节返回
+    `data`，`selftest` 在任何东西敢依赖它之前先断言这一条。
+    """
+    version, _node_count, _slot_count, slots = walk_slots(data)
+    act_name = {code: name for name, code in ACT.items()}
+    index_to_name = [item["name"] for item in slots]
+
+    specs, outgoing = [], []
+    for item in slots:
+        payload = data[item["payload"]:item["payload"] + item["byte_len"]]
+        dtype, quant = item["dtype"], item.get("quant")
+        # The flags byte is carried inside the quantisation record, not beside it: `slot` takes it
+        # as its own argument while `walk_slots` reports it under `quant`, so reading it from the
+        # slot dict silently answers 0 -- which is how a read-modify-write used to clear
+        # `SLOT_FLAG_PERSISTENT` and drop a stateful graph's cross-call buffer. Four of the
+        # committed blobs (kvdecode, svdf, minimind_decode, minimind_decode_nano) differ by one to
+        # four bytes for exactly this reason, and they are the stateful ones.
+        #
+        # 标志字节装在量化记录里，不在槽字典旁边：`slot` 把它当自己的参数收，`walk_slots` 把它
+        # 报在 `quant` 下。从槽字典读只会得到 0——一次读-改-写就这样清掉
+        # `SLOT_FLAG_PERSISTENT`，把一个有状态图的跨调用缓冲丢掉。四个已提交的 blob
+        # （kvdecode、svdf、minimind_decode、minimind_decode_nano）正是为这个差 1–4 字节，
+        # 它们也恰好都是有状态的那些。
+        flags = (quant or {}).get("flags", 0) or 0
+        if transform is not None:
+            payload, dtype, quant = transform(item, payload)
+        if version == VERSION_V2:
+            # A v2 slot header has no room for any of the three, so they are forced back to the
+            # defaults rather than passed through -- otherwise `slot` refuses the very blobs it
+            # just decoded, and a `transform` that changed a dtype would be silently ignored
+            # instead of impossible.
+            #
+            # v2 的槽头放不下这三样，所以强制回到默认值；否则 `slot` 会拒收它刚解出来的 blob，
+            # 而一个改了 dtype 的 `transform` 会变成"被悄悄忽略"而不是"根本做不到"。
+            dtype, quant, flags = DTYPE_F32, None, 0
+        specs.append((item["name"], item["dims"][:item["rank"]], payload, dtype, quant, flags))
+        outgoing.append(item["name"])
+
+    # `nodes` hands the operator back as its **code**, not its name (it resolves the name only to
+    # validate the operand counts), so the code is mapped here rather than at every call site.
+    # `nodes` 把算子交回的是**编码**而不是名字（它只在检查操作数个数时把名字解出来），所以
+    # 就在这里换回名字，而不是让每个调用点各换一次。
+    op_name = {code: name for name, code in OP.items()}
+    decoded = []
+    for op, act, inputs, outputs, params in nodes(data):
+        spell = {"op": op if isinstance(op, str) else op_name[op],
+                 "act": act_name.get(act, "none"),
+                 "p": tuple(params)}
+        if version in (VERSION_V4, VERSION_V5):
+            spell["inputs"] = [index_to_name[ref] for ref in inputs]
+            spell["outputs"] = [index_to_name[ref] for ref in outputs]
+        else:
+            # v2/v3 nodes have **no operand list**: they have four named fields, and `encode_node`
+            # reads only those names for these versions. Handing it `inputs`/`outputs` leaves all
+            # four as "absent" and silently writes NO_SLOT into every operand -- the round trip
+            # then has the right length and the wrong references, which is exactly the kind of
+            # failure this selftest exists to catch.
+            #
+            # v2/v3 节点**没有操作数列表**：它们是四个具名字段，`encode_node` 在这些版本上只读那
+            # 几个名字。把 `inputs`/`outputs` 交给它就是让四个字段全部"缺席"、于是每个操作数都
+            # 被悄悄写成 NO_SLOT——往返的长度对、引用全错，正是这个自检要抓的那种失败。
+            names = [index_to_name[ref] for ref in inputs]
+            spell["in"] = names[0] if names else None
+            spell["w"] = names[1] if len(names) > 1 else None
+            spell["b"] = names[2] if len(names) > 2 else None
+            spell["out"] = index_to_name[outputs[0]] if outputs else None
+        decoded.append(spell)
+    return build(specs, decoded, version=version)
+
+
+def rebuild_check() -> int:
+    """`rebuild` on a file whose bytes we know must give those bytes back.
+
+    A round trip that is merely self-consistent proves nothing -- a writer and a reader can share
+    the same misunderstanding. So the check is against the committed blobs themselves: for every
+    `.blob` under `test_package/resources/kat`, `rebuild(read(path)) == read(path)`.
+
+    自洽的往返什么也证明不了——写器和读器可以共享同一个误解。所以检查对着已提交的 blob 本身。
+    """
+    root = pathlib.Path(__file__).resolve().parents[4] / "test_package" / "resources" / "kat"
+    if not root.is_dir():
+        return 0
+    seen = same = 0
+    failures = 0
+    for path in sorted(root.rglob("*.blob")):
+        original = path.read_bytes()
+        seen += 1
+        try:
+            again = rebuild(original)
+        except SystemExit as exc:
+            print(f"[blobfmt:selftest] FAIL rebuild {path.name}: {exc}")
+            failures += 1
+            continue
+        if again == original:
+            same += 1
+        else:
+            print(f"[blobfmt:selftest] FAIL rebuild {path.relative_to(root)} is not byte-identical "
+                  f"({len(original)} -> {len(again)} B)")
+            failures += 1
+    if failures:
+        return failures
+    print(f"[blobfmt:selftest] PASS rebuild round trip {same}/{seen} byte-identical")
+    return 0
+
+
 def parse_constants(data: bytes) -> dict:
     """The constant fp32 slots of a blob, as `{name: (float, ...)}`.
 
@@ -1102,6 +1230,14 @@ def container_selftest() -> int:
         else:
             print(f"[blobfmt:selftest] PASS producer round-trip ({len(produced)} B from a "
                   f"{len(graph)} B graph)")
+
+    # The read-modify-write path is checked against every committed blob, not against a fixture
+    # this file built itself: a writer and a reader can share the same misunderstanding, and that
+    # is the only failure mode this check is worth having.
+    #
+    # 读-改-写这条路径对着每个已提交的 blob 检查，而不是对着本文件自己造的夹具：写器和读器可以
+    # 共享同一个误解，而那正是这个检查值得存在的唯一理由。
+    failures += rebuild_check()
 
     if failures:
         print(f"[blobfmt:selftest] FAIL ({failures} problem(s))")
