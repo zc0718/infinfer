@@ -5,6 +5,7 @@
 // Conan::ImportEnd
 
 #include <cstddef>
+#include <cstring>
 #include <cstdint>
 
 #include "graph_internal.hpp"
@@ -89,6 +90,26 @@ infr_tensor slot_view(const infr_graph_slot& slot, void* data) {
  * @brief [zh] 把图绑定到各表，并从各条腿分配全部缓冲。
  * @since 0.1.0
  */
+/*!
+ * @brief [en] A node that **declares** something about the graph rather than computing.
+ * @brief [zh] **声明**图的一件事、而不是做计算的节点。
+ * @since 0.1.0
+ *
+ * @note [en] `input` and `output` are records in a blob, not kernels: a blob has to say where the
+ *            graph starts and which slot is the answer, and it says so with nodes. They are not in
+ *            the operator table because there is nothing to dispatch -- so every loop below has to
+ *            skip them explicitly. Without that, `find_op` answers null on the **first** node of
+ *            every imported model and the whole graph is refused with UNSUPPORTED, which is
+ *            precisely how loading a committed `.blob` failed.
+ * @note [zh] `input` 与 `output` 是 blob 里的**记录**而不是内核：blob 必须说明图从哪开始、哪个槽是
+ *           答案，而它用节点来说。它们不在算子表里，因为没有东西可派发——所以下面每个循环都必须显式
+ *           跳过它们。不这么做，`find_op` 会在每一个导入模型的**第一个**节点上答 null，整张图被
+ *           UNSUPPORTED 拒掉——加载一个已提交 `.blob` 时失败的原因正是这个。
+ */
+bool is_declaration(const char* op) {
+    return (op != nullptr) && ((strcmp(op, "input") == 0) || (strcmp(op, "output") == 0));
+}
+
 infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_graph_slot* slots, uint32_t slot_count,
                             const infr_graph_node* nodes, uint32_t node_count, infr_workspace* workspace,
                             infr_activation_region* activation, infr_state_region* state) {
@@ -162,6 +183,14 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
     }
     for (uint32_t n = 0U; n < node_count; ++n) {
         const infr_graph_node& node = nodes[n];
+        if (is_declaration(node.op)) {
+            /* A declaration has no operator to check and no arithmetic to type-check; its slot
+             * stays a graph input or a declared answer, which is what `producer == -1` already
+             * means below.
+             * 声明既没有算子可查、也没有算术要定类型；它占的槽保持"图输入"或"被声明的答案"，
+             * 而那正是下面 `producer == -1` 已经表达的意思。 */
+            continue;
+        }
         const op_row* row = find_op(node.op);
         if (row == nullptr || node.inputs == nullptr || node.outputs == nullptr) {
             return INFR_ERR_UNSUPPORTED;
@@ -312,6 +341,9 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
     }
     for (uint32_t n = 0U; n < node_count; ++n) {
         const infr_graph_node& node = nodes[n];
+        if (is_declaration(node.op)) {
+            continue;
+        }
         const op_row* row = find_op(node.op);
         const uint32_t out = node.outputs[0];
         for (uint32_t i = 0U; i < node.input_count; ++i) {
@@ -959,6 +991,11 @@ infr_status infr_graph_forward(infr_graph* graph) {
     }
     for (uint32_t n = 0U; n < graph->node_count; ++n) {
         const infr_graph_node& node = graph->nodes[n];
+        if (is_declaration(node.op)) {
+            /* Nothing to compute, and `find_op` would answer null for it -- see `is_declaration`.
+             * 没有东西要算，而 `find_op` 会对它答 null——见 `is_declaration`。 */
+            continue;
+        }
         const uint32_t out = node.outputs[0];
 
         /* One dtype per node, taken from the **output** slot: a kernel is instantiated to produce
