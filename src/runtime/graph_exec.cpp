@@ -90,7 +90,7 @@ infr_tensor slot_view(const infr_graph_slot& slot, void* data) {
  * @brief [zh] 把图绑定到各表，并从各条腿分配全部缓冲。
  * @since 0.1.0
  */
-/*!
+/**
  * @brief [en] A node that **declares** something about the graph rather than computing.
  * @brief [zh] **声明**图的一件事、而不是做计算的节点。
  * @since 0.1.0

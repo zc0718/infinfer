@@ -14,155 +14,288 @@
     "can honestly offer -- 'a table gaining a column is a small change' is not a fact about a tree."
   ],
   "expect": {
-    "basis": { "R": 7, "M": 4, "N": 4, "pure": "46.7", "with_change": "73.3", "new": "26.7" },
-    "worktree": { "R": 15, "M": 0, "N": 0, "pure": "100.0", "with_change": "100.0", "new": "0.0" }
+    "basis": {
+      "R": 7,
+      "M": 4,
+      "N": 4,
+      "pure": "46.7",
+      "with_change": "73.3",
+      "new": "26.7"
+    },
+    "worktree": {
+      "R": 15,
+      "M": 0,
+      "N": 0,
+      "pure": "100.0",
+      "with_change": "100.0",
+      "new": "0.0"
+    }
   },
   "units": [
     {
       "id": "u01",
       "what": "int8 槽头（v3：dtype + quant 记录）",
       "probes": [
-        { "weight": "artifact", "file": ".github/project/qa/kat/blob_graph.c", "test": "count",
-          "matching": "KAT_BLOB_SLOT_V3", "at_least": 1,
-          "says": "目标读取器认得 v3 槽头" },
-        { "weight": "artifact", "file": "src/runtime/graph_exec.cpp", "test": "count",
-          "matching": "quant_kind", "at_least": 1,
-          "says": "运行时的槽带着量化记录" }
+        {
+          "weight": "artifact",
+          "file": ".github/project/qa/kat/blob_graph.c",
+          "test": "count",
+          "matching": "KAT_BLOB_SLOT_V3",
+          "at_least": 1,
+          "says": "目标读取器认得 v3 槽头"
+        },
+        {
+          "weight": "artifact",
+          "file": "src/runtime/graph_exec.cpp",
+          "test": "count",
+          "matching": "quant_kind",
+          "at_least": 1,
+          "says": "运行时的槽带着量化记录"
+        }
       ]
     },
     {
       "id": "u02",
       "what": "per-channel 权重记录",
       "probes": [
-        { "weight": "artifact", "file": ".github/project/qa/prep/blobfmt.py", "test": "count",
-          "matching": "channel_scale_count", "at_least": 1,
-          "says": "写出器在槽头之后写逐通道 scale 表（M7 的产物里有 22 个这样的槽）" }
+        {
+          "weight": "artifact",
+          "file": "include/infinfer/kernel/kernel.h",
+          "test": "count",
+          "matching": "channel_scales",
+          "at_least": 1,
+          "says": "槽的量化记录带一张逐通道 scale 表（写它的人搬过家，读它的结构没搬）"
+        }
       ]
     },
     {
       "id": "u03",
       "what": "int8 `fc` + 再量化尾部",
       "probes": [
-        { "weight": "artifact", "file": ".github/project/census.json", "test": "count",
-          "matching": "\"fc/int8/tensor/(scalar|arm_neon|arm_m|rvv)\"", "at_least": 1,
-          "says": "普查格里已有被判过的 (fc,int8,tensor)" }
+        {
+          "weight": "artifact",
+          "file": ".github/project/census.json",
+          "test": "count",
+          "matching": "\"fc/int8/tensor/(scalar|arm_neon|arm_m|rvv)\"",
+          "at_least": 1,
+          "says": "普查格里已有被判过的 (fc,int8,tensor)"
+        }
       ]
     },
     {
       "id": "u04",
       "what": "`quantize`/`dequantize`/`requant` 算术",
       "probes": [
-        { "weight": "artifact", "file": ".github/project/census.json", "test": "has",
-          "has": "\"quantize/fp32/tensor/scalar\"", "says": "quantize 的算术有格" },
-        { "weight": "artifact", "file": ".github/project/census.json", "test": "has",
-          "has": "\"dequantize/int8/tensor/scalar\"", "says": "dequantize 的算术有格" }
+        {
+          "weight": "artifact",
+          "file": ".github/project/census.json",
+          "test": "has",
+          "has": "\"quantize/fp32/tensor/scalar\"",
+          "says": "quantize 的算术有格"
+        },
+        {
+          "weight": "artifact",
+          "file": ".github/project/census.json",
+          "test": "has",
+          "has": "\"dequantize/int8/tensor/scalar\"",
+          "says": "dequantize 的算术有格"
+        }
       ]
     },
     {
       "id": "u05",
       "what": "KAT 链 + 板型 + QEMU/Renode 两腿",
       "probes": [
-        { "weight": "artifact", "file": ".github/project/qa/kat/run_kat.py", "test": "count",
-          "matching": "^    \"[a-z0-9_]+\": \\[", "at_least": 22,
-          "says": "链表里至少 22 条链（M8 之后是 23）" }
+        {
+          "weight": "artifact",
+          "file": ".github/project/qa/kat/run_kat.py",
+          "test": "count",
+          "matching": "^    \"[a-z0-9_]+\": \\[",
+          "at_least": 22,
+          "says": "链表里至少 22 条链（M8 之后是 23）"
+        }
       ]
     },
     {
       "id": "u06",
       "what": "逐级 reference 的夹具方法",
       "probes": [
-        { "weight": "artifact", "file": "test_package/resources/kat/minimind_nano/manifest.tsv",
-          "test": "count", "matching": "\treference\t", "at_least": 18,
-          "says": "nano 夹具自带逐级 reference（实测 20 行，计划写的是 18）" }
+        {
+          "weight": "artifact",
+          "file": "test_package/resources/kat/minimind_nano/manifest.tsv",
+          "test": "count",
+          "matching": "\treference\t",
+          "at_least": 18,
+          "says": "nano 夹具自带逐级 reference（实测 20 行，计划写的是 18）"
+        }
       ]
     },
     {
       "id": "u07",
       "what": "门禁组",
       "probes": [
-        { "weight": "artifact", "file": ".github/project/census_gate.py" },
-        { "weight": "artifact", "file": ".github/project/registry_gate.py" },
-        { "weight": "artifact", "file": ".github/project/vendor_gate.py" },
-        { "weight": "artifact", "file": ".github/project/coverage_gate.py" },
-        { "weight": "artifact", "file": ".github/project/claim_gate.py" },
-        { "weight": "artifact", "file": ".github/project/procdocs_gate.py" },
-        { "weight": "artifact", "file": ".github/project/docannot_gate.py" }
+        {
+          "weight": "artifact",
+          "file": ".github/project/census_gate.py"
+        },
+        {
+          "weight": "artifact",
+          "file": ".github/project/registry_gate.py"
+        },
+        {
+          "weight": "artifact",
+          "file": ".github/project/vendor_gate.py"
+        },
+        {
+          "weight": "artifact",
+          "file": ".github/project/coverage_gate.py"
+        },
+        {
+          "weight": "artifact",
+          "file": ".github/project/claim_gate.py"
+        },
+        {
+          "weight": "artifact",
+          "file": ".github/project/procdocs_gate.py"
+        },
+        {
+          "weight": "artifact",
+          "file": ".github/project/docannot_gate.py"
+        }
       ]
     },
     {
       "id": "u08",
       "what": "宿主 int8 读取器（§13.3 写「+5 臂：22–26」；A1 裁定后实际是 +1 条 `dequantize` 臂）",
       "probes": [
-        { "weight": "artifact", "file": "test_package/test/unit/blob_graph.hpp", "test": "count",
-          "matching": "kOp", "at_least": 10, "says": "读取器本身按算子分派" },
-        { "weight": "target", "file": "test_package/test/unit/blob_graph.hpp", "test": "count",
-          "matching": "kOpDequantize", "at_least": 1,
-          "says": "边界算子 `dequantize` 的臂（基准上一条也没有）" }
+        {
+          "weight": "artifact",
+          "file": "test_package/test/unit/blob_graph.hpp",
+          "test": "count",
+          "matching": "kOp",
+          "at_least": 10,
+          "says": "读取器本身按算子分派"
+        },
+        {
+          "weight": "target",
+          "file": "test_package/test/unit/blob_graph.hpp",
+          "test": "count",
+          "matching": "kOpDequantize",
+          "at_least": 1,
+          "says": "边界算子 `dequantize` 的臂（基准上一条也没有）"
+        }
       ]
     },
     {
       "id": "u09",
       "what": "目标 int8 读取器（同上）",
       "probes": [
-        { "weight": "artifact", "file": ".github/project/qa/kat/blob_graph.c", "test": "count",
-          "matching": "KAT_BLOB_OP_[A-Z_]+", "at_least": 10, "says": "读取器本身按算子分派" },
-        { "weight": "target", "file": ".github/project/qa/kat/blob_graph.c", "test": "count",
-          "matching": "KAT_BLOB_OP_DEQUANTIZE", "at_least": 2,
-          "says": "码 + 臂各一处（基准上都没有）" }
+        {
+          "weight": "artifact",
+          "file": ".github/project/qa/kat/blob_graph.c",
+          "test": "count",
+          "matching": "KAT_BLOB_OP_[A-Z_]+",
+          "at_least": 10,
+          "says": "读取器本身按算子分派"
+        },
+        {
+          "weight": "target",
+          "file": ".github/project/qa/kat/blob_graph.c",
+          "test": "count",
+          "matching": "KAT_BLOB_OP_DEQUANTIZE",
+          "at_least": 2,
+          "says": "码 + 臂各一处（基准上都没有）"
+        }
       ]
     },
     {
       "id": "u10",
       "what": "capability/showcase 生成链（+dtype 列）",
       "probes": [
-        { "weight": "artifact", "file": ".github/project/docs/capability_surface.py" },
-        { "weight": "target", "file": "docs/sphinx/source/capability.rst", "test": "count",
-          "matching": "Composed operators[\\s\\S]*?- dtype / quant", "at_least": 1,
-          "says": "composed 表的 dtype 列（基准上 kernel 表已有此列、composed 表 5 列无此列——所以探针必须从 composed 段起算，否则会误判成 R）" }
+        {
+          "weight": "artifact",
+          "file": ".github/project/docs/capability_surface.py"
+        },
+        {
+          "weight": "target",
+          "file": "docs/sphinx/source/capability.rst",
+          "test": "count",
+          "matching": "Composed operators[\\s\\S]*?- dtype / quant",
+          "at_least": 1,
+          "says": "composed 表的 dtype 列（基准上 kernel 表已有此列、composed 表 5 列无此列——所以探针必须从 composed 段起算，否则会误判成 R）"
+        }
       ]
     },
     {
       "id": "u11",
       "what": "claim 机制（+1 条）",
       "probes": [
-        { "weight": "artifact", "file": ".github/project/claim-basis.json" },
-        { "weight": "artifact", "file": ".github/project/claim_gate.py" },
-        { "weight": "target", "file": ".github/project/claim-basis.json", "test": "json_length",
-          "path": "claims", "at_least": 13, "says": "基准 12 条，第 13 条就是 int8 那一条" }
+        {
+          "weight": "artifact",
+          "file": ".github/project/claim-basis.json"
+        },
+        {
+          "weight": "artifact",
+          "file": ".github/project/claim_gate.py"
+        },
+        {
+          "weight": "target",
+          "file": ".github/project/claim-basis.json",
+          "test": "json_length",
+          "path": "claims",
+          "at_least": 13,
+          "says": "基准 12 条，第 13 条就是 int8 那一条"
+        }
       ]
     },
     {
       "id": "u12",
       "what": "混合 dtype 的图契约",
       "probes": [
-        { "weight": "artifact", "file": "src/runtime/graph_exec.cpp", "test": "count",
-          "matching": "mixed_dtype", "at_least": 1,
-          "says": "「一个节点一种 dtype」的例外载体；基准上全树 0 处" }
+        {
+          "weight": "artifact",
+          "file": "src/runtime/graph_exec.cpp",
+          "test": "count",
+          "matching": "mixed_dtype",
+          "at_least": 1,
+          "says": "「一个节点一种 dtype」的例外载体；基准上全树 0 处"
+        }
       ]
     },
     {
       "id": "u13",
       "what": "composed 行的 dtype 声明",
       "probes": [
-        { "weight": "artifact", "file": "src/kernel/matrix.yml", "test": "count",
-          "matching": "^composed:[\\s\\S]*?dtype_quant", "at_least": 1,
-          "says": "composed 段里出现 dtype_quant；基准上 18 行全无（kernel 段的 29 处不算）" }
+        {
+          "weight": "artifact",
+          "file": "src/kernel/matrix.yml",
+          "test": "count",
+          "matching": "^composed:[\\s\\S]*?dtype_quant",
+          "at_least": 1,
+          "says": "composed 段里出现 dtype_quant；基准上 18 行全无（kernel 段的 29 处不算）"
+        }
       ]
     },
     {
       "id": "u14",
       "what": "训练权重 + 量化脚本",
       "probes": [
-        { "weight": "artifact", "file": ".github/project/qa/prep/int8_llm/mm_a1_trained.py",
-          "says": "训练权重上的测量载体；基准上目录不存在" }
+        {
+          "weight": "artifact",
+          "file": ".github/project/qa/prep/int8_llm/mm_a1_trained.py",
+          "says": "训练权重上的测量载体；基准上目录不存在"
+        }
       ]
     },
     {
       "id": "u15",
       "what": "int8 LLM 的判据口径（top-1 / relL2 正式化）",
       "probes": [
-        { "weight": "artifact", "file": "test_package/test/unit/graph_blob_minimind_q8.cpp",
-          "says": "把两条尺子写成回归闸的用例；基准上不存在" }
+        {
+          "weight": "artifact",
+          "file": "test_package/test/unit/graph_blob_minimind_q8.cpp",
+          "says": "把两条尺子写成回归闸的用例；基准上不存在"
+        }
       ]
     }
   ]

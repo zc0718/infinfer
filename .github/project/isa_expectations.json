@@ -102,6 +102,12 @@
       }
     },
     "expect": {
+      "src/kernel/arm_m/dot.c": {
+        "tier": "arm_m",
+        "min_packed": 1,
+        "measured": 0,
+        "what": "int8 dot via SMLAD into one int32 register"
+      },
       "src/kernel/arm_m/fc.c": {
         "tier": "arm_m",
         "min_packed": 1,
@@ -120,6 +126,24 @@
         "measured": 3,
         "what": "fp32 add, 4 lanes"
       },
+      "src/kernel/arm_neon/div.c": {
+        "tier": "arm_neon",
+        "min_packed": 1,
+        "measured": 3,
+        "what": "NEON fp32 quotient, one vector per iteration"
+      },
+      "src/kernel/arm_neon/dot.c": {
+        "tier": "arm_neon",
+        "min_packed": 1,
+        "measured": 0,
+        "what": "int8 dot via vmull_s8 + vpadalq_s16 into int32 lanes"
+      },
+      "src/kernel/arm_neon/exp.c": {
+        "tier": "arm_neon",
+        "min_packed": 1,
+        "measured": 143,
+        "what": "NEON fp32 natural exponential, polynomial per lane"
+      },
       "src/kernel/arm_neon/fc.c": {
         "tier": "arm_neon",
         "min_packed": 1,
@@ -137,6 +161,30 @@
         "min_packed": 1,
         "measured": 13,
         "what": "int8 dot: vmull_s8 + vpadalq_s16, int32 accumulate"
+      },
+      "src/kernel/arm_neon/leaky_relu.c": {
+        "tier": "arm_neon",
+        "min_packed": 1,
+        "measured": 13,
+        "what": "NEON fp32 leaky rectifier, vector select on the sign"
+      },
+      "src/kernel/arm_neon/max_i8.c": {
+        "tier": "arm_neon",
+        "min_packed": 1,
+        "measured": 18,
+        "what": "NEON int8 row maximum, one vector reduce"
+      },
+      "src/kernel/arm_neon/maximum.c": {
+        "tier": "arm_neon",
+        "min_packed": 1,
+        "measured": 19,
+        "what": "NEON fp32 elementwise maximum"
+      },
+      "src/kernel/arm_neon/minimum.c": {
+        "tier": "arm_neon",
+        "min_packed": 1,
+        "measured": 19,
+        "what": "NEON fp32 elementwise minimum"
       },
       "src/kernel/arm_neon/mul.c": {
         "tier": "arm_neon",
@@ -168,11 +216,35 @@
         "measured": 4,
         "what": "int8 relu via vmaxq_s8"
       },
+      "src/kernel/arm_neon/rsqrt.c": {
+        "tier": "arm_neon",
+        "min_packed": 1,
+        "measured": 37,
+        "what": "NEON fp32 reciprocal square root, one estimate plus a Newton step"
+      },
       "src/kernel/arm_neon/scale.c": {
         "tier": "arm_neon",
         "min_packed": 1,
         "measured": 4,
         "what": "broadcast multiply"
+      },
+      "src/kernel/arm_neon/shift.c": {
+        "tier": "arm_neon",
+        "min_packed": 1,
+        "measured": 4,
+        "what": "NEON fp32 running shift (add a scalar), carried in a vector accumulator"
+      },
+      "src/kernel/arm_neon/sigmoid.c": {
+        "tier": "arm_neon",
+        "min_packed": 1,
+        "measured": 12,
+        "what": "fp32 logistic sigmoid: polynomial exp (fma chain) + division"
+      },
+      "src/kernel/arm_neon/sub.c": {
+        "tier": "arm_neon",
+        "min_packed": 1,
+        "measured": 3,
+        "what": "NEON fp32 elementwise difference"
       },
       "src/kernel/arm_neon/sum.c": {
         "tier": "arm_neon",
@@ -180,11 +252,35 @@
         "measured": 9,
         "what": "sum with four partial accumulators"
       },
+      "src/kernel/arm_neon/tanh.c": {
+        "tier": "arm_neon",
+        "min_packed": 1,
+        "measured": 158,
+        "what": "NEON fp32 hyperbolic tangent, polynomial per lane"
+      },
       "src/kernel/rvv/add.c": {
         "tier": "rvv",
         "min_packed": 1,
         "measured": 9,
         "what": "fp32 add, vsetvli-striped"
+      },
+      "src/kernel/rvv/div.c": {
+        "tier": "rvv",
+        "min_packed": 1,
+        "measured": 18,
+        "what": "RVV fp32 quotient, one vector per iteration"
+      },
+      "src/kernel/rvv/dot.c": {
+        "tier": "rvv",
+        "min_packed": 1,
+        "measured": 0,
+        "what": "int8 dot via vsext + vwmacc into int32 lanes"
+      },
+      "src/kernel/rvv/exp.c": {
+        "tier": "rvv",
+        "min_packed": 1,
+        "measured": 76,
+        "what": "RVV fp32 natural exponential, polynomial per lane"
       },
       "src/kernel/rvv/fc.c": {
         "tier": "rvv",
@@ -203,6 +299,30 @@
         "min_packed": 1,
         "measured": 16,
         "what": "int8 dot: e8m1 -> e16m2 then vwmacc into int32"
+      },
+      "src/kernel/rvv/leaky_relu.c": {
+        "tier": "rvv",
+        "min_packed": 1,
+        "measured": 34,
+        "what": "RVV fp32 leaky rectifier, vector select on the sign"
+      },
+      "src/kernel/rvv/max_i8.c": {
+        "tier": "rvv",
+        "min_packed": 1,
+        "measured": 11,
+        "what": "RVV int8 row maximum, one vector reduce"
+      },
+      "src/kernel/rvv/maximum.c": {
+        "tier": "rvv",
+        "min_packed": 1,
+        "measured": 50,
+        "what": "RVV fp32 elementwise maximum"
+      },
+      "src/kernel/rvv/minimum.c": {
+        "tier": "rvv",
+        "min_packed": 1,
+        "measured": 50,
+        "what": "RVV fp32 elementwise minimum"
       },
       "src/kernel/rvv/mul.c": {
         "tier": "rvv",
@@ -234,11 +354,29 @@
         "measured": 7,
         "what": "int8 relu via vmax_vx_i8m1"
       },
+      "src/kernel/rvv/rsqrt.c": {
+        "tier": "rvv",
+        "min_packed": 1,
+        "measured": 16,
+        "what": "RVV fp32 reciprocal square root, one estimate plus a Newton step"
+      },
       "src/kernel/rvv/scale.c": {
         "tier": "rvv",
         "min_packed": 1,
         "measured": 7,
         "what": "broadcast multiply"
+      },
+      "src/kernel/rvv/shift.c": {
+        "tier": "rvv",
+        "min_packed": 1,
+        "measured": 14,
+        "what": "RVV fp32 running shift (add a scalar), carried in a vector accumulator"
+      },
+      "src/kernel/rvv/sub.c": {
+        "tier": "rvv",
+        "min_packed": 1,
+        "measured": 18,
+        "what": "RVV fp32 elementwise difference"
       },
       "src/kernel/rvv/sum.c": {
         "tier": "rvv",
@@ -246,11 +384,23 @@
         "measured": 12,
         "what": "sum with a vector accumulator"
       },
+      "src/kernel/rvv/tanh.c": {
+        "tier": "rvv",
+        "min_packed": 1,
+        "measured": 90,
+        "what": "RVV fp32 hyperbolic tangent, polynomial per lane"
+      },
       "src/kernel/x86/add.c": {
         "tier": "x86",
         "min_packed": 1,
         "measured": 10,
         "what": "fp32 add, 4 lanes"
+      },
+      "src/kernel/x86/dot.c": {
+        "tier": "x86",
+        "min_packed": 1,
+        "measured": 0,
+        "what": "int8 dot via pmaddwd into int32 lanes (the accumulator half of a quantized conv)"
       },
       "src/kernel/x86/fc.c": {
         "tier": "x86",
@@ -305,36 +455,6 @@
         "min_packed": 1,
         "measured": 14,
         "what": "sum with lane fold"
-      },
-      "src/kernel/x86/dot.c": {
-        "tier": "x86",
-        "min_packed": 1,
-        "measured": 0,
-        "what": "int8 dot via pmaddwd into int32 lanes (the accumulator half of a quantized conv)"
-      },
-      "src/kernel/arm_neon/dot.c": {
-        "tier": "arm_neon",
-        "min_packed": 1,
-        "measured": 0,
-        "what": "int8 dot via vmull_s8 + vpadalq_s16 into int32 lanes"
-      },
-      "src/kernel/arm_m/dot.c": {
-        "tier": "arm_m",
-        "min_packed": 1,
-        "measured": 0,
-        "what": "int8 dot via SMLAD into one int32 register"
-      },
-      "src/kernel/rvv/dot.c": {
-        "tier": "rvv",
-        "min_packed": 1,
-        "measured": 0,
-        "what": "int8 dot via vsext + vwmacc into int32 lanes"
-      },
-      "src/kernel/arm_neon/sigmoid.c": {
-        "tier": "arm_neon",
-        "min_packed": 1,
-        "measured": 12,
-        "what": "fp32 logistic sigmoid: polynomial exp (fma chain) + division"
       }
     },
     "excluded": {

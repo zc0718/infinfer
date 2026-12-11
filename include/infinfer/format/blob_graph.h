@@ -209,11 +209,16 @@ infr_status infr_blob_graph_slot_index(const infr_blob_graph *blob, const char *
  * @brief [zh] 把整张图直接解成 `infr_graph_init` 要的那两个数组。
  * @since 0.1.0
  * @param blob [en] A graph opened by `infr_blob_graph_open`.
+ * @param blob [zh] 由 `infr_blob_graph_open` 打开的图。
  * @param slots [en] Caller's array, `slot_count` entries.
+ * @param slots [zh] 调用方的数组，`slot_count` 项。
  * @param nodes [en] Caller's array, `node_count` entries.
+ * @param nodes [zh] 调用方的数组，`node_count` 项。
  * @param refs [en] Scratch for every node's operand ids: at least
  *        `infr_blob_graph_ref_capacity` entries.
+ * @param refs [zh] 装每个节点操作数编号的临时区：至少 `infr_blob_graph_ref_capacity` 项。
  * @param refs_capacity [en] Entries available in `refs`.
+ * @param refs_capacity [zh] `refs` 里可用的项数。
  * @return INFR_OK, or `INFR_ERR_INVALID_ARGUMENT` when a capacity is short.
  *
  * @note [en] The slots come back with `dtype` and `quant` filled and **no data**: `infr_graph_init`
