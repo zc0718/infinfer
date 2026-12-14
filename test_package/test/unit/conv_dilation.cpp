@@ -48,7 +48,7 @@ TEST(ConvDilation, GeometryUsesTheEffectiveKernel) {
     EXPECT_EQ(1U, out_shape.dims[3]);
 }
 
-TEST(ConvDilation, ADilatedWindowIsRefusedNotGuessd) {
+TEST(ConvDilation, ADilatedWindowIsRefusedNotGuessed) {
     /* The gather does not match the definition yet, so the operator must say so. A number here
      * would be the defect, not the feature.
      *
