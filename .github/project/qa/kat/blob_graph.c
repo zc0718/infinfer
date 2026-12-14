@@ -179,6 +179,14 @@
  * **产品**执行器——但这个词必须在这里拼出来：词表门禁比较三张表，缺在任何一张里的算子
  * 都是格式并不真的拥有的词。 */
 #define KAT_BLOB_OP_DEQUANTIZE_I4 35U
+/* Two equal halves along one axis, with two outputs. This reader binds the fused node kinds its
+ * chains ask for and none of them splits, so the arm is not here -- but the word has to be spelled
+ * out: the vocabulary gate compares the three tables, and an op missing from one of them is a word
+ * the format does not actually have.
+ *
+ * 沿一条轴切成两个相等的半，两个输出。本读取器只绑定它的链要的融合节点种类，没有一条会切分，所以
+ * 分支不在这里——但这个词必须拼出来：词表门禁比较三张表，缺在任何一张里的算子都是格式并不真的拥有的词。 */
+#define KAT_BLOB_OP_SPLIT 36U
 /* The arm is compiled in only when a chain asks for it, the same rule the LSTM arm follows and for
  * the same reason: the MobileNet image already sits against a 32 KiB window, and a reader that
  * cannot run a node has to say so (`KAT_BLOB_ERR_OP`) rather than carry the code anyway.

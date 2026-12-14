@@ -480,6 +480,13 @@
       "KernelFcI4/RefusesTheArgumentsItCannotCheck",
       "GraphFcI4/TheNodeRunsTheFusedDotAndAgreesWithThePacking",
       "GraphFcI4/TheGraphRefusesAScaleTableThatDoesNotDivideTheWeights"
+    ],
+    "composed/split/fp32/none": [
+      "GraphSplit/HalvingTheChannelAxisGivesTheEvenAndOddChannels",
+      "GraphSplit/HalvingASpatialAxisGivesTwoContiguousRuns"
+    ],
+    "composed/split/int8/none": [
+      "GraphSplit/HalvingTheChannelAxisGivesTheEvenAndOddChannels"
     ]
   },
   "schema": 1

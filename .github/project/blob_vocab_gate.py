@@ -73,6 +73,8 @@ ABSENT = {
         "LUT": "a lookup table is a node the composed graph path runs, and this reader binds only "
                "the fused node kinds its chains ask for; a blob carrying it is refused by name "
                "instead of being mis-run",
+        "SPLIT": "a two-output node: none of this reader's chains splits, and its node loop carries "
+                 "one output; a blob carrying one is refused by name instead of being mis-run",
     },
     "cpp": {
         "DIV": "no committed host fixture drives a `div` node through this reader; the C reader "
@@ -85,6 +87,8 @@ ABSENT = {
                "(the path a customer has), not this test-side interpreter",
         "DEQUANTIZE_I4": "same: this interpreter plans its arena in floats and has no four-bit "
                          "slot form; the committed fixture runs the product executor",
+        "SPLIT": "same: no committed host fixture splits, and this interpreter's node loop carries "
+                 "one output; the unit test drives the product executor instead",
     },
 }
 

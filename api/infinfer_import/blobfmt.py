@@ -367,6 +367,15 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # 成同一张图。上面那些是客户的 blob 可以点名的词表；这一个被一份夹具点名，而那份
       # 夹具的**全部意义**就是四比特打包，所以它是一个格式词、而不是 `dequantize` 的参数。
       "dequantize_i4": 35,
+      # Two equal halves along one axis: `p = (axis, 0, 0, 0)`, two outputs. Appended last for the
+      # same reason every code above was: a blob written before this line must keep decoding to the
+      # same graph. Two and not N because the shape that needs it -- YOLOv8's C2f block -- splits the
+      # channel axis in half and concatenates the halves back together.
+      #
+      # 沿一条轴切成两个相等的半：`p = (axis, 0, 0, 0)`，两个输出。接在最后追加，理由与上面每个码
+      # 相同：这一行之前写出的 blob 必须仍解成同一张图。两路而不是 N 路，因为需要它的那个形状
+      # ——YOLOv8 的 C2f 块——就是把通道轴对半切开、再把两半拼回去。
+      "split": 36,
       }
 # The node's fused-activation attribute. `silu` is a **spelling** of `sigmoid` followed by `mul`, not a
 # fourth logistic curve: it is here because a detector node's activation is an attribute, and a graph

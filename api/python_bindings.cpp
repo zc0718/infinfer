@@ -111,6 +111,7 @@ struct Storage {
         infr_resize_params resize{};
         infr_conv_transpose_params conv_transpose{};
         infr_matmul_params matmul{};
+        infr_split_params split{};
     };
     /* A deque, because `infr_graph_node::params` is a raw pointer that must stay put while the
      * graph is initialised.
@@ -708,8 +709,15 @@ public:
                 }
                 params.pad.value = 0.0F; /* the importer refuses a non-zero fill */
                 row.params = &params.pad;
-            } else if (std::strcmp(op, "resize") == 0) {
-                /* `p = (mode, packed, 0, 0)` with eight bits per axis in NHWC order, so the rank is
+            } else if (std::strcmp(op, "split") == 0) {
+                /* `p = (axis, 0, 0, 0)`, in the layout the graph uses (NHWC), and two outputs the
+                 * record already lists.
+                 *
+                 * `p = (轴, 0, 0, 0)`，用图自己那套布局（NHWC），两个输出记录里已经列好。 */
+                Storage::ParamBlock &params = block_for();
+                params.split.axis = node.params[0];
+                row.params = &params.split;
+            } else if (std::strcmp(op, "resize") == 0) {                /* `p = (mode, packed, 0, 0)` with eight bits per axis in NHWC order, so the rank is
                  * the input's again. The mode word is 0 for nearest and 1 for linear: the record
                  * always had the word, and until bilinear existed only one value could occur.
                  * `p = (模式, 打包, 0, 0)`，每轴八位、NHWC 顺序，所以秩同样取输入的。模式词 0 是最近邻、

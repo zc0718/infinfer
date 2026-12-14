@@ -77,7 +77,7 @@ PASSTHROUGH = {"Flatten", "Reshape", "Identity"}
 # 另一个的参数在 ONNX 里是属性（`Softmax` → `p[0]`）。它们同样是被翻译的，所以必须进 census 读作
 # "导入器服务这个算子"的集合——漏掉它们会让 R13a 把一个已服务的算子报成未服务，是反方向的同一类错。
 SPECIAL = {"LeakyRelu", "Softmax", "Pad", "Transpose", "Concat", "LayerNormalization", "Resize",
-           "Slice", "ConvTranspose", "MatMul"}
+           "Slice", "ConvTranspose", "MatMul", "Split"}
 # ONNX op_type -> the blob activation name (a `blobfmt.ACT` key).
 ACTIVATIONS = {
     "Relu": "relu",
@@ -1319,6 +1319,47 @@ def translate(model):
             nodes.append({"op": "resize", "in": src, "out": node.output[0],
                           "p": (1 if mode == "linear" else 0, packed, 0, 0)})
             shape_of[node.output[0]] = nhwc
+            continue
+
+        if kind == "Split":
+            # Two equal halves along one axis, and nothing else. That is the shape YOLOv8's C2f
+            # block asks for (it halves the channel axis and concatenates the halves back), and it
+            # is the only split whose output count `infr_graph_node` can carry -- `outputs` is a
+            # row cell, so a graph operator's answer width is fixed in the table rather than in the
+            # node. An unequal split is refused with its own message instead of being rounded to
+            # halves.
+            #
+            # 两条轴上的两个相等的半，别的都不接受。那正是 YOLOv8 的 C2f 块要的形状（把通道轴对半切开、
+            # 再把两半拼回去），也是 `infr_graph_node` 唯一能携带输出个数的切分——`outputs` 是表里的一格，
+            # 于是一个图算子的答案宽度钉在表里而不是节点里。不相等的切分会被单独报出来，而不是被四舍五入
+            # 成两半。
+            src = edge(node.input[0])
+            src_shape = shape_of.get(src)
+            if not src_shape or len(src_shape) != 4:
+                raise Unsupported(f"{label}: only rank-4 NHWC splits are translated")
+            attrs = _attrs(node)
+            axis = int(attrs["axis"].i) if "axis" in attrs else 0
+            nhwc_axis = nchw_axis_to_nhwc(axis, 4)
+            if len(node.output) != 2:
+                raise Unsupported(f"{label}: {len(node.output)} outputs; the runtime operator "
+                                  "produces two equal halves")
+            if len(node.input) > 1 and node.input[1]:
+                sizes = shapes.get(node.input[1])
+                halves = [int(v) for v in sizes] if sizes is not None else None
+                if halves is None or len(halves) != 2 or halves[0] != halves[1]:
+                    raise Unsupported(f"{label}: an explicit `split` input must name two equal "
+                                      "halves; the runtime operator has no unequal form")
+            extent = src_shape[nhwc_axis]
+            if extent % 2 != 0:
+                raise Unsupported(f"{label}: axis {nhwc_axis} has extent {extent}, which does not "
+                                  "halve")
+            for half in range(2):
+                out_shape = list(src_shape)
+                out_shape[nhwc_axis] = extent // 2
+                shape_of[node.output[half]] = out_shape
+                declare(node.output[half], out_shape, b"")
+            nodes.append({"op": "split", "inputs": [src], "outputs": list(node.output),
+                          "p": (nhwc_axis, 0, 0, 0)})
             continue
 
         if kind == "Slice":

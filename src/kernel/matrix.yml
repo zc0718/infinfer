@@ -1095,6 +1095,37 @@ composed:
     landing: []
     landing_why: >-
       a layout primitive used by `conv2d`
+  split:
+    # Two equal halves along one axis. `uses: [copy]` is the honest assembly: each half is a run of
+    # strided copies out of the same input, and nothing is compared or combined on the way.
+    #
+    # 沿一条轴切成两个相等的半。`uses: [copy]` 是诚实的组装：每一半都是从同一个输入上按步长拷出来的
+    # 若干段，途中既不比较也不合并。
+    tflite: []
+    # The .tflite front end writes the same thing as `SPLIT` (with `num_splits`) or `SPLIT_V` (axis
+    # as an input); neither is read yet, and the operator is named in `tflite_subset.DEFERRED` with
+    # that reason rather than claimed here.
+    #
+    # .tflite 前端把同一件事写成 `SPLIT`（带 `num_splits`）或 `SPLIT_V`（轴作为输入）；两者都还没读，
+    # 算子以那条理由记在 `tflite_subset.DEFERRED` 里，而不是在这里被声称。
+    onnx: [{op: Split, where: "two equal halves along one axis"}]
+    uses: [copy]
+    # No KAT chain of its own: the node is judged by a graph-level unit test that compares both
+    # halves against a direct copy, and `pending` is the matrix's word for "no committed fixture
+    # path", which is not the same as an empty claim.
+    #
+    # 没有自己的 KAT 链：这个节点由图层单元测试判定（两半都与直接拷贝对照），而 `pending` 是矩阵里
+    # "没有已提交的夹具路径"那个词，它不等于一个空主张。
+    kat: pending
+    dtype_quant: [[fp32, none], [int8, none]]
+    grad: no-grad
+    grad_why: >-
+      the reverse of a split is a concat, and `concat` has no reverse either: attributing a gradient
+      through a layout operator means routing each half's gradient back to the slice it came from,
+      which is a scatter the training unit does not have. Declaring `todo` here would put a reverse
+      on a work list nobody has scheduled.
+    landing:
+      - {model: yolo-detector, role: neck, status: planned, gap: split}
   slice:
     tflite: [SLICE, STRIDED_SLICE]
     onnx: [{op: Slice}]

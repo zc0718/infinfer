@@ -514,6 +514,15 @@ inline constexpr op_row kOps[] = {
     {"svdf", nullptr, false, 5U, /*mixed_dtype=*/false, /*composed=*/true,
      /*arity_min=*/4U,
      /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false, /*outputs=*/2U},
+    /* Two equal halves along one axis, with two outputs. The second row in the table that writes
+     * more than one slot (the first is `svdf`), and the second whose operand count is fixed at one:
+     * there is nothing to concatenate and nothing to add, only an extent to halve.
+     *
+     * 沿一条轴切成两个相等的半，两个输出。表里第二个写多个槽的行（第一个是 `svdf`），也是第二个操作数
+     * 固定为一个的行：没有要拼接的东西、没有要加的东西，只有一条要减半的长度。 */
+    {"split", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true,
+     /*arity_min=*/0U,
+     /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false, /*outputs=*/2U},
     /* `pad` is the second composed row a node can name. It needs no workspace,
      * so unlike `slice` it borrows nothing from the graph -- the only thing it
      * needs that a kernel cannot supply is the rank, and that is what

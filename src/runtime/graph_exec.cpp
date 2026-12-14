@@ -539,6 +539,32 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
             if (retains) {
                 return INFR_ERR_UNSUPPORTED;
             }
+        } else if (same_name(node.op, "split")) {
+            /* Two outputs, one operand, and an even axis: the geometry is the whole check, because
+             * the arithmetic is a copy and a copy cannot be wrong once the halves are right.
+             *
+             * 两个输出、一个操作数、一条偶数长度的轴：几何就是全部检查，因为算术是拷贝，而只要两半
+             * 分对了，拷贝不会错。 */
+            if (node.params == nullptr || node.input_count != 1U || node.output_count != 2U || retains) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const auto& split = *static_cast<const infr_split_params*>(node.params);
+            const infr_graph_slot& whole = slots[node.inputs[0]];
+            if (split.axis >= whole.shape.rank || (whole.shape.dims[split.axis] % 2U) != 0U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t half = 0U; half < 2U; ++half) {
+                const infr_graph_slot& part = slots[node.outputs[half]];
+                if (part.shape.rank != whole.shape.rank) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+                for (uint32_t axis = 0U; axis < whole.shape.rank; ++axis) {
+                    const uint32_t want = axis == split.axis ? whole.shape.dims[axis] / 2U : whole.shape.dims[axis];
+                    if (part.shape.dims[axis] != want) {
+                        return INFR_ERR_INVALID_ARGUMENT;
+                    }
+                }
+            }
         } else if (same_name(node.op, "lstm_fused")) {
             /* Fifteen operands and one output, so the validation is the **output's** geometry: the
              * routine cross-checks every weight against `params` on its first line, and repeating
@@ -1899,6 +1925,42 @@ infr_status infr_graph_forward(infr_graph* graph) {
                 infr_pad_f32(&input_view, static_cast<const infr_pad_params*>(node.params), &output_view);
             if (padded != INFR_OK) {
                 return padded;
+            }
+            continue;
+        }
+        if (same_name(node.op, "split")) {
+            /* The two halves are copied run by run along the split axis. The node is a *layout*
+             * operator, so the fast path is the one that copies whole inner runs: with an NHWC
+             * tensor split on the channel axis the runs are one element, and on any axis the count
+             * of runs is the extent before it times the (halved) extent after it. Written that way
+             * rather than as one `copy` per half because the two halves are interleaved once the
+             * split axis is not the outermost one.
+             *
+             * 两半沿切分轴按段拷贝。这个节点是**布局**算子，所以快路径就是整段拷贝：在 NHWC 张量上按
+             * 通道轴切时段长为一，而在任何轴上，段数都是它前面的长度乘上（减半后的）后面的长度。
+             * 之所以这样写而不是“每半一次 copy”，是因为切分轴一旦不是最外层，两半就是交错的。 */
+            const auto& split = *static_cast<const infr_split_params*>(node.params);
+            const infr_graph_slot& whole = graph->slots[node.inputs[0]];
+            const auto* source = static_cast<const unsigned char*>(graph->data[node.inputs[0]]);
+            uint32_t before = 1U;
+            for (uint32_t axis = 0U; axis < split.axis; ++axis) {
+                before *= whole.shape.dims[axis];
+            }
+            const uint32_t half = whole.shape.dims[split.axis] / 2U;
+            uint32_t after = 1U;
+            for (uint32_t axis = split.axis + 1U; axis < whole.shape.rank; ++axis) {
+                after *= whole.shape.dims[axis];
+            }
+            const size_t bytes = graph->slots[node.inputs[0]].dtype == INFR_DTYPE_I8 ? 1U : sizeof(float);
+            for (uint32_t out_index = 0U; out_index < 2U; ++out_index) {
+                auto* target = static_cast<unsigned char*>(graph->data[node.outputs[out_index]]);
+                for (uint32_t outer = 0U; outer < before; ++outer) {
+                    const size_t from = ((static_cast<size_t>(outer) * whole.shape.dims[split.axis]) +
+                                         (static_cast<size_t>(out_index) * half)) *
+                                        after;
+                    const size_t to = (static_cast<size_t>(outer) * half * after);
+                    std::memcpy(target + (to * bytes), source + (from * bytes), half * after * bytes);
+                }
             }
             continue;
         }

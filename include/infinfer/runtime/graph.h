@@ -699,6 +699,27 @@ infr_status infr_transpose_f32(const infr_tensor *input, const infr_transpose_pa
                                infr_workspace *workspace);
 
 /**
+ * @brief [en] Which axis to cut in two equal halves.
+ * @brief [zh] 把哪一条轴切成两个相等的半。
+ * @note [en] Two outputs and not N: the shape this operator exists for is YOLOv8's C2f block, which
+ *            halves the channel axis and concatenates the halves back together. A general N-way
+ *            split would need a variable output count, which `infr_graph_node` does not carry for
+ *            any operator but `svdf`'s fixed two.
+ * @note [zh] 两个输出而不是 N 个：这个算子存在的理由是 YOLOv8 的 C2f 块——把通道轴对半切开、再把
+ *            两半拼回去。通用的 N 路切分需要一个可变的输出个数，而 `infr_graph_node` 除 `svdf` 固定
+ *            的两个之外并不携带这种东西。
+ * @since 0.1.0
+ */
+typedef struct infr_split_params {
+    /**
+     * @brief [en] Axis to halve; its extent must be even and both halves go to `outputs[0]` and
+     *        `outputs[1]` in that order.
+     * @brief [zh] 要对半切的轴；它的长度必须是偶数，两半按顺序写进 `outputs[0]` 与 `outputs[1]`。
+     */
+    uint32_t axis;
+} infr_split_params;
+
+/**
  * @brief [en] Which axes to cut, and where.
  * @brief [zh] 切哪几条轴，切在哪里。
  * @since 0.1.0

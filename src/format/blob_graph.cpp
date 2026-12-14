@@ -116,6 +116,13 @@ constexpr OpRow kOps[] = {
      * 的参数，理由与 `lut` 是一个词相同：含义住在参数记录里的节点，无法被一个不共享写
      * 入器约定的执行器读取，而这个算子的全部主张正是"打包在文件里看得见"。 */
     {35U, "dequantize_i4"},
+    /* Two equal halves along one axis, appended for the same reason the code above it was: an image
+     * written before this line has to keep decoding to the same graph. The shape that needs it is
+     * YOLOv8's C2f block, which splits the channel axis in half and concatenates the halves back.
+     *
+     * 沿一条轴切成两个相等的半，追加的理由与上面那个码相同：这一行之前写出的映像必须仍解成同一
+     * 张图。需要它的形状是 YOLOv8 的 C2f 块——把通道轴对半切开、再把两半拼回去。 */
+    {36U, "split"},
 };
 
 constexpr uint32_t kOpCount = sizeof(kOps) / sizeof(kOps[0]);

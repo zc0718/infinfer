@@ -670,6 +670,12 @@ Composed operators
    * - SOFTMAX
    * - Softmax
    * - k5_composed
+   * - ``split``
+   * - ``copy``
+   * - fp32/none, int8/none
+   * - —
+   * - Split
+   * - pending
    * - ``svdf``
    * - ``fc``, ``mul``, ``add``
    * - fp32/none
@@ -697,8 +703,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 32 · ``todo`` 0 · ``no-grad`` 28
-(33 kernels + 27 composed operators).
+**Now**: ``done`` 32 · ``todo`` 0 · ``no-grad`` 29
+(33 kernels + 28 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -936,6 +942,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - composed
    * - done
    * - ``ComposedGrad/SoftmaxIsDifferentiableAsExpSumRsqrtMulScale``
+   * - ``split``
+   * - composed
+   * - no-grad
+   * - the reverse of a split is a concat, and `concat` has no reverse either: attributing a gradient through a layout operator means routing each half's gradient back
    * - ``svdf``
    * - composed
    * - no-grad

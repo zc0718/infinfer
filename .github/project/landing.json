@@ -10,7 +10,18 @@
         "Howard et al., Searching for MobileNetV3 (2019)",
         "claims mbv3-real-model-numerics / mbv3-resolution-arena"
       ],
-      "pattern": ["conv2d", "dwconv2d", "relu6", "hard_swish", "mean", "fc", "add", "mul", "sigmoid", "scale"]
+      "pattern": [
+        "conv2d",
+        "dwconv2d",
+        "relu6",
+        "hard_swish",
+        "mean",
+        "fc",
+        "add",
+        "mul",
+        "sigmoid",
+        "scale"
+      ]
     },
     {
       "id": "micro-speech",
@@ -21,7 +32,13 @@
         "TFLite Micro micro_speech example (18.8 KB, 4 operators)",
         "claim micro-speech-real-model"
       ],
-      "pattern": ["conv2d", "dwconv2d", "relu", "fc", "softmax"]
+      "pattern": [
+        "conv2d",
+        "dwconv2d",
+        "relu",
+        "fc",
+        "softmax"
+      ]
     },
     {
       "id": "mobilenetv3-tail-finetune",
@@ -30,9 +47,19 @@
       "why": "the only model that proves the reverse pass on real weights -- twelve target cells, 288 B persisted, 752 B retained",
       "sources": [
         "claim on-device-adaptation / python-adaptation-loop",
-        "PLAN §6.3 (the twelve target cells)"
+        "PLAN \u00a76.3 (the twelve target cells)"
       ],
-      "pattern": ["conv2d", "dwconv2d", "relu6", "hard_swish", "mean", "fc", "add", "mul", "sigmoid"]
+      "pattern": [
+        "conv2d",
+        "dwconv2d",
+        "relu6",
+        "hard_swish",
+        "mean",
+        "fc",
+        "add",
+        "mul",
+        "sigmoid"
+      ]
     },
     {
       "id": "minimind-decode",
@@ -43,7 +70,17 @@
         "minimind / Qwen-style decoder architecture (rms_norm + rope + grouped-query attention)",
         "fixtures minimind_blob, minimind_nano, minimind_tiny, minimind_decode, minimind_q8, kvdecode"
       ],
-      "pattern": ["attention", "attention_cache", "layer_norm", "rms_norm", "rope", "embedding", "matmul", "fc", "softmax"]
+      "pattern": [
+        "attention",
+        "attention_cache",
+        "layer_norm",
+        "rms_norm",
+        "rope",
+        "embedding",
+        "matmul",
+        "fc",
+        "softmax"
+      ]
     },
     {
       "id": "yolo-detector",
@@ -54,19 +91,37 @@
         "Ultralytics YOLOv5 architecture (Focus = Slice + Concat; the 62-node detector.onnx fixture is this shape)",
         "Ultralytics YOLOv8/v11 architecture (C2f splits the channel axis, so v8+ additionally needs Split)"
       ],
-      "pattern": ["conv2d", "max_pool2d", "slice", "concat", "resize", "sigmoid", "mul", "softmax", "sub", "transpose", "split"]
+      "pattern": [
+        "conv2d",
+        "max_pool2d",
+        "slice",
+        "concat",
+        "resize",
+        "sigmoid",
+        "mul",
+        "softmax",
+        "sub",
+        "transpose",
+        "split"
+      ]
     },
     {
       "id": "segmentation",
       "name": "segmentation family (YOLO-seg / DeepLab shape)",
       "status": "planned",
-      "why": "the family dilation was paid for — runtime since A-1, the image since the v6 reader fix, and the decoder's bilinear upsample since this pass (2.384e-07 against ONNX Runtime) — so nothing in this family's op pattern is waiting any more",
+      "why": "the family dilation was paid for \u2014 runtime since A-1, the image since the v6 reader fix, and the decoder's bilinear upsample since this pass (2.384e-07 against ONNX Runtime) \u2014 so nothing in this family's op pattern is waiting any more",
       "sources": [
         "Chen et al., Encoder-Decoder with Atrous Separable Convolution for Semantic Image Segmentation (DeepLabV3+, 2018)",
         "YOLO-seg proto tail: 1x1 conv + transpose conv + crop",
         "fixtures seg_head, seg_mask, transconv"
       ],
-      "pattern": ["conv2d", "transpose_conv", "concat", "resize", "matmul"]
+      "pattern": [
+        "conv2d",
+        "transpose_conv",
+        "concat",
+        "resize",
+        "matmul"
+      ]
     },
     {
       "id": "sequence-models",
@@ -78,7 +133,14 @@
         "k6_lstm expected values come from ONNX Runtime, per that chain's own comment",
         "fixtures lstm_real, lstm_fused, svdf"
       ],
-      "pattern": ["lstm", "lstm_fused", "svdf", "fc", "sigmoid", "tanh"]
+      "pattern": [
+        "lstm",
+        "lstm_fused",
+        "svdf",
+        "fc",
+        "sigmoid",
+        "tanh"
+      ]
     },
     {
       "id": "resnet",
@@ -90,7 +152,14 @@
         "onnx/models resnet18-v1-7.onnx (Apache-2.0) -- 20 Conv + 20 BatchNormalization + 17 Relu + 8 Add + MaxPool + GlobalAveragePool + Flatten + Gemm, every one of them a row this matrix already has, with the normalization folded away by the importer",
         "onnx_subset._fold_batch_norm (A-2, 51fd31c)"
       ],
-      "pattern": ["conv2d", "relu", "add", "max_pool2d", "mean", "fc"]
+      "pattern": [
+        "conv2d",
+        "relu",
+        "add",
+        "max_pool2d",
+        "mean",
+        "fc"
+      ]
     },
     {
       "id": "keyword-spotting",
@@ -103,7 +172,20 @@
         "Tang & Lin, Deep Residual Learning for Small-Footprint Keyword Spotting (2018) -- residual conv blocks + global average pooling",
         "CRNN hybrids: convolutional front end + recurrent layer, matching the TFLite sequence op specs"
       ],
-      "pattern": ["conv2d", "dwconv2d", "relu", "relu6", "max_pool2d", "mean", "fc", "softmax", "add", "lstm", "sigmoid", "tanh"]
+      "pattern": [
+        "conv2d",
+        "dwconv2d",
+        "relu",
+        "relu6",
+        "max_pool2d",
+        "mean",
+        "fc",
+        "softmax",
+        "add",
+        "lstm",
+        "sigmoid",
+        "tanh"
+      ]
     }
   ],
   "gaps": [
@@ -119,7 +201,7 @@
       "model": "segmentation",
       "row": "conv2d",
       "state": "paid",
-      "paid_by": "the importer writes a v6 record when any node is spaced, and `src/format/blob_graph.cpp` — the library's own reader — sized versions 4 and 5 only, so a v6 image decoded at the 36-byte v2 stride and every offset was wrong; fixed here, measured on a real dilated conv by reading the output NHWC->NCHW: max |diff| vs ONNX Runtime = 1.907e-06 (dilation 1: 2.861e-06). `test_package/resources/kat/conv_dilation/conv_dilation_v6.blob` (1232 B) keeps the reader honest"
+      "paid_by": "the importer writes a v6 record when any node is spaced, and `src/format/blob_graph.cpp` \u2014 the library's own reader \u2014 sized versions 4 and 5 only, so a v6 image decoded at the 36-byte v2 stride and every offset was wrong; fixed here, measured on a real dilated conv by reading the output NHWC->NCHW: max |diff| vs ONNX Runtime = 1.907e-06 (dilation 1: 2.861e-06). `test_package/resources/kat/conv_dilation/conv_dilation_v6.blob` (1232 B) keeps the reader honest"
     },
     {
       "id": "bn-fold",
@@ -145,10 +227,9 @@
     {
       "id": "split",
       "model": "yolo-detector",
-      "row": null,
-      "state": "pending",
-      "rank": 1,
-      "why": "decided, not deferred again: yolo-detector's v8+ branch is in scope (C2f splits the channel axis and there is no v8 without it). There is no row yet because a row would claim SPLIT/SPLIT_V to the .tflite front end and Split to ONNX, and neither importer reads any of them -- paying means the row, two importer branches and a fixture, in that order"
+      "row": "split",
+      "state": "paid",
+      "paid_by": "a two-output composed row (`p = (axis, 0, 0, 0)`), the blob word 36 the writer and the library's reader both name, the ONNX `Split` translation (two equal halves, NHWC axis), and the loader's params. Measured ONNX -> image -> forward against ONNX Runtime: both halves and a Split+Concat C2f shape are bit-exact (max |diff| 0.000e+00)"
     },
     {
       "id": "cast-gather-decode",

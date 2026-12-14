@@ -199,6 +199,13 @@ constexpr std::uint8_t kOpLut = 34;
 // 每組一个 scale 的四比特打包权重，由产品执行器解成 f32。在此拼出名字，好让词表门禁
 // 在三张表里都看到这个词；本测试侧解释器不跑那条组合路径。
 constexpr std::uint8_t kOpDequantizeI4 = 35;
+// Two equal halves along one axis, with two outputs. Named here for the same reason the code above
+// it is: the vocabulary gate wants the word in all three tables. This interpreter's node loop
+// carries one output, so a blob that splits is refused by name rather than mis-run.
+//
+// 沿一条轴切成两个相等的半，两个输出。在这里拼出名字，理由与上面那个码相同：词表门禁要求三张表
+// 都有这个词。本解释器的节点循环只带一个输出，所以会切分的 blob 是按名字拒绝，而不是被误跑。
+constexpr std::uint8_t kOpSplit = 36;
 
 inline std::uint32_t perm_of(std::uint32_t packed, std::uint32_t axis) { return (packed >> (3U * axis)) & 0x7U; }
 
