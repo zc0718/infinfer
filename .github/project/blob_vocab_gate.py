@@ -70,6 +70,9 @@ ABSENT = {
         "LEAKY_RELU": "the target executor reaches `leaky_relu` through the composed graph path this "
                       "reader does not run; a blob carrying it is refused by name instead of being "
                       "mis-run",
+        "LUT": "a lookup table is a node the composed graph path runs, and this reader binds only "
+               "the fused node kinds its chains ask for; a blob carrying it is refused by name "
+               "instead of being mis-run",
     },
     "cpp": {
         "DIV": "no committed host fixture drives a `div` node through this reader; the C reader "
@@ -78,6 +81,8 @@ ABSENT = {
         "MINIMUM": "same: `minimum` reaches the target through the C reader and has no host arm",
         "LEAKY_RELU": "host fixtures for this op run the graph executor (the product path P1-5 "
                       "makes reachable), not this test-side interpreter",
+        "LUT": "same: the committed fixture for this op runs the product decoder and executor "
+               "(the path a customer has), not this test-side interpreter",
     },
 }
 

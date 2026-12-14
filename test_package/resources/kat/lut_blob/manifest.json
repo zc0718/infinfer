@@ -1,0 +1,9 @@
+{
+  "graph": "lut",
+  "blob_version": 5,
+  "blob_bytes": 712,
+  "elements": 256,
+  "table_entries": 256,
+  "input_scale": 32.0,
+  "note": "expect[i] = table[input[i] as uint8]; the table is quantised round-half-away"
+}

@@ -333,6 +333,12 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # 第四个参数会为了一个算子改动每一档里每一个激活体）。与上面每个码一样是追加：不带这个算子
       # 的 blob 保留旧含义。
       "leaky_relu": 33,
+      # A 256-entry byte table indexed by the unsigned value of an int8 element: the op the
+      # `lut` kernel implements, and the one a calibated activation is folded into offline.
+      #
+      # 一张按 int8 元素的无符号值索引的 256 项字节表：`lut` 内核实现的算子，也是标定过的激活
+      # 离线折成的那个东西。
+      "lut": 34,
       }
 # The node's fused-activation attribute. `silu` is a **spelling** of `sigmoid` followed by `mul`, not a
 # fourth logistic curve: it is here because a detector node's activation is an attribute, and a graph

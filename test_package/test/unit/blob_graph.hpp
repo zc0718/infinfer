@@ -190,6 +190,8 @@ constexpr std::uint8_t kOpMatmul = 32;
  * 分支并且明说，因为本算子的宿主夹具走的是图执行器——P1-5 要让可达的正是产品路径——而不是这个
  * 测试侧助手。 */
 constexpr std::uint8_t kOpLeakyRelu = 33;
+// A 256-entry byte table indexed by an int8 element's unsigned value.
+constexpr std::uint8_t kOpLut = 34;
 
 inline std::uint32_t perm_of(std::uint32_t packed, std::uint32_t axis) { return (packed >> (3U * axis)) & 0x7U; }
 

@@ -160,6 +160,15 @@
  * 节点种类），所以带这个码的 blob 会**按名**被拒绝（`KAT_BLOB_ERR_OP`）而不是跑错，
  * `blob_vocab_gate.py` 让这个缺席有名字。 */
 #define KAT_BLOB_OP_LEAKY_RELU 33U
+/* The code exists and the **arm does not**: a lookup table is a node the composed graph path runs,
+ * and this reader binds only the fused node kinds its chains ask for. A blob carrying it is refused
+ * **by name** (`KAT_BLOB_ERR_OP`) rather than mis-run, and `blob_vocab_gate.py` keeps the absence
+ * named so the constant cannot be forgotten.
+ *
+ * 码在、**分支不在**：查表是组合图路径跑的节点，而本读取器只绑自己的链点名过的融合节点种类。
+ * 带这个码的 blob 会**按名**被拒绝（`KAT_BLOB_ERR_OP`）而不是跑错，`blob_vocab_gate.py` 让
+ * 这个缺席有名字，常量不会被忘掉。 */
+#define KAT_BLOB_OP_LUT 34U
 /* The arm is compiled in only when a chain asks for it, the same rule the LSTM arm follows and for
  * the same reason: the MobileNet image already sits against a 32 KiB window, and a reader that
  * cannot run a node has to say so (`KAT_BLOB_ERR_OP`) rather than carry the code anyway.
