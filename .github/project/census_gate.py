@@ -308,6 +308,14 @@ def check_grad(name, entry, problems, section="kernel"):
 LANDING_GAP_STATES = ("paid", "pending", "conditional", "held", "refused")
 
 
+def all_rows_in(data):
+    """Every row name in the matrix, kernel and composed alike."""
+    names = set()
+    for section in ("kernels", "composed"):
+        names.update((data.get(section) or {}).keys())
+    return names
+
+
 def _landing_ledger(root):
     """Read what `check_landing` judges against: the roster, the claims, the runnable chains, the queue.
 
@@ -326,10 +334,12 @@ def _landing_ledger(root):
             claims[entry.get("id")] = entry
     roster = []
     gaps = []
+    models = []
     if roster_path.is_file():
         ledger = _json.loads(roster_path.read_text(encoding="utf-8"))
-        roster = [(m.get("id"), m.get("status")) for m in (ledger.get("models") or [])]
+        models = [m for m in (ledger.get("models") or []) if isinstance(m, dict)]
         gaps = ledger.get("gaps") or []
+    roster = [(m.get("id"), m.get("status")) for m in models]
     chains = set()
     if kat_path.is_file():
         text = kat_path.read_text(encoding="utf-8")
@@ -337,7 +347,7 @@ def _landing_ledger(root):
         if len(block) == 2:
             for name, _ident in re.findall(r'"([a-z0-9_]+)":\s*"([a-z0-9_]+)"', block[1].split("\n}", 1)[0]):
                 chains.add(_ident)
-    return {"claims": claims, "roster": roster, "chains": chains, "gaps": gaps}
+    return {"claims": claims, "roster": roster, "models": models, "chains": chains, "gaps": gaps}
 
 
 def check_landing(data, root, problems, ledger=None):
@@ -378,6 +388,13 @@ def check_landing(data, root, problems, ledger=None):
     roster = ledger.get("roster") or []
     chains = ledger.get("chains") or set()
     gaps = ledger.get("gaps") or []
+    models = [m for m in (ledger.get("models") or []) if isinstance(m, dict)]
+    if models:
+        # One source: the roster's ids and statuses come from the model records themselves, so a
+        # caller cannot pass a shorthand list and skip the provenance rules by omission.
+        # 只有一个来源：名册的 id 与状态取自模型记录本身，于是调用方无法用一份简写列表、靠遗漏跳过
+        # 溯源规则。
+        roster = [(m.get("id"), m.get("status")) for m in models]
 
     referenced = set()
     planned_referenced = set()
@@ -495,12 +512,70 @@ def check_landing(data, root, problems, ledger=None):
                 f"a roster entry nothing waits for is decoration too"
             )
 
+    # R16e: a roster entry has to say **why it is registered** and **where the shape was read
+    # from**. "We heard of this family" and "we read its published architecture" are different
+    # claims, and without the second one `planned` is indistinguishable from a wish -- the same
+    # distinction R16a draws for rows and R9a draws for `grad`.
+    # R16e：名册条目必须说清**为什么登记它**与**形状是从哪里读来的**。"听说过这个族"与"读过它的公开
+    # 架构"是两个不同的主张，没有后者，`planned` 与愿望无从区分——与 R16a 对行、R9a 对 `grad` 同一个
+    # 区分。
+    for model in models:
+        model_id = model.get("id")
+        if not (isinstance(model.get("why"), str) and model.get("why").strip()):
+            problems.append(
+                f"landing: roster model '{model_id}' carries no `why` -- what would make it proven, "
+                f"and why is it registered before that?"
+            )
+        sources = model.get("sources")
+        if not (
+            isinstance(sources, list)
+            and sources
+            and all(isinstance(s, str) and s.strip() for s in sources)
+        ):
+            problems.append(
+                f"landing: roster model '{model_id}' carries no `sources` -- a shape read from "
+                f"nowhere is a shape somebody imagined"
+            )
+
+    # R16f: the pattern a model needs must be **loadable today**, or the debt must be a ranked gap.
+    # This is the rule that answers "can this library accept that family as it stands", and it is
+    # the reason a family cannot be registered with an operator nobody owns.
+    # R16f：一个模型需要的算子必须**今天就能装**，否则欠账必须是一条带名次的缺口。这条规则回答
+    # "本库现在能不能接这个族"，也是"登记一个没人拥有的算子"不可能通过的原因。
+    row_names = set(all_rows_in(data))
+    for model in models:
+        model_id = model.get("id")
+        pattern = model.get("pattern")
+        if not (isinstance(pattern, list) and pattern):
+            problems.append(
+                f"landing: roster model '{model_id}' names no `pattern` -- the operator set its "
+                f"architecture needs is the thing this rule can check"
+            )
+            continue
+        for op in pattern:
+            if not isinstance(op, str) or not op.strip():
+                problems.append(f"landing: roster model '{model_id}' has an empty pattern entry")
+                continue
+            if op in row_names:
+                continue
+            gap = gap_by_id.get(op)
+            if gap is not None and gap.get("state") == "pending":
+                continue
+            if gap is not None:
+                problems.append(
+                    f"landing: roster model '{model_id}' needs '{op}', and the gap that carries it "
+                    f"is '{gap.get('state')}' -- only a pending gap can stand for a missing row"
+                )
+                continue
+            problems.append(
+                f"landing: roster model '{model_id}' needs '{op}', which is neither a row in the "
+                f"matrix nor a pending gap -- the family cannot be loaded and nobody is paying"
+            )
+
     # R16d: the queue. Every rule here exists because a ranked list decays into a wish list the
     # moment one of these stops being true.
     # R16d：队列。这里的每条规则都因为下面任何一条失效时，排名清单会退化成愿望清单。
-    all_rows = set()
-    for section in ("kernels", "composed"):
-        all_rows.update((data.get(section) or {}).keys())
+    all_rows = all_rows_in(data)
     ranks = {}
     for gap_id, gap in sorted(gap_by_id.items()):
         state = gap.get("state")
@@ -1411,7 +1486,22 @@ def selftest():
     # 调用方无法靠忘记它来跳过 R16。
     fixture_ledger = {
         "claims": {"fixture-claim": {"chains": ["k1"]}},
-        "roster": [("LM-1", "proven"), ("LM-2", "planned")],
+        "models": [
+            {
+                "id": "LM-1",
+                "status": "proven",
+                "why": "the fixture's proven half",
+                "sources": ["fixture spec"],
+                "pattern": ["relu"],
+            },
+            {
+                "id": "LM-2",
+                "status": "planned",
+                "why": "the fixture's planned half",
+                "sources": ["fixture spec"],
+                "pattern": ["relu"],
+            },
+        ],
         "chains": {"k1"},
         "gaps": [
             {"id": "paid-one", "model": "LM-1", "row": "relu", "state": "paid", "paid_by": "fixture receipt"},
@@ -1904,9 +1994,14 @@ def selftest():
                 "fc/int8/tensor/arm_m": ["kernel_parity/fc_arm_m_int8"],
             },
         }
+        # The per-pair fixtures replace `kernels` with `fc` alone, so R16f would report that the
+        # models need a `relu` row this fixture does not have -- a fact about the fixture's shape,
+        # not about the rule under test. The pattern follows the row that is there.
+        # per-pair 夹具把 `kernels` 换成只有 `fc`，于是 R16f 会报"模型需要一个本夹具没有的 `relu`
+        # 行"——那是夹具形状的事实，不是被测规则的事实。模式跟着存在的那一行走。
         per_pair_ledger = {
             "claims": fixture_ledger["claims"],
-            "roster": fixture_ledger["roster"],
+            "models": [{**model, "pattern": ["fc"]} for model in fixture_ledger["models"]],
             "chains": fixture_ledger["chains"],
             "gaps": [{**gap, "row": None} for gap in fixture_ledger["gaps"]],
         }
@@ -1983,7 +2078,7 @@ def selftest():
     base_entries = json.loads(json.dumps(good_matrix["kernels"]["relu"]["landing"]))
     base_gaps = json.loads(json.dumps(fixture_ledger["gaps"]))
 
-    def landing_case(entries=None, gaps=None, roster=None, claims=None, why=None):
+    def landing_case(entries=None, gaps=None, models=None, claims=None, why=None):
         data = json.loads(json.dumps(good_matrix))
         row = data["kernels"]["relu"]
         if entries is not None:
@@ -1997,12 +2092,17 @@ def selftest():
             found,
             ledger={
                 "claims": fixture_ledger["claims"] if claims is None else claims,
-                "roster": fixture_ledger["roster"] if roster is None else roster,
+                "models": fixture_ledger["models"] if models is None else models,
                 "chains": fixture_ledger["chains"],
                 "gaps": base_gaps if gaps is None else gaps,
             },
         )
         return found
+
+    def model_with(**changes):
+        out = json.loads(json.dumps(fixture_ledger["models"]))
+        out[0].update(changes)
+        return out
 
     def entries_with(**changes):
         out = json.loads(json.dumps(base_entries))
@@ -2022,7 +2122,12 @@ def selftest():
     )
     expect(
         "R16a a landing-less row with a reason is green",
-        landing_case(entries=[], gaps=[], roster=[], why="nothing in this fixture's roster needs it"),
+        landing_case(
+            entries=[],
+            gaps=[],
+            models=[],
+            why="nothing in this fixture's roster needs it",
+        ),
         None,
     )
     expect(
@@ -2045,13 +2150,42 @@ def selftest():
     )
     expect(
         "R16c a roster model nobody proves",
-        landing_case(roster=[("LM-1", "proven"), ("LM-2", "planned"), ("LM-9", "proven")]),
+        landing_case(models=fixture_ledger["models"] + [
+            {"id": "LM-9", "status": "proven", "why": "x", "sources": ["x"], "pattern": ["relu"]}
+        ]),
         "is listed as `proven` but no row claims it",
     )
     expect(
         "R16c a roster model nothing waits for",
-        landing_case(roster=[("LM-1", "proven"), ("LM-2", "planned"), ("LM-9", "planned")]),
+        landing_case(models=fixture_ledger["models"] + [
+            {"id": "LM-9", "status": "planned", "why": "x", "sources": ["x"], "pattern": ["relu"]}
+        ]),
         "is listed as `planned` and no row names it",
+    )
+    expect(
+        "R16e a roster entry with no sources",
+        landing_case(models=model_with(sources=[])),
+        "carries no `sources`",
+    )
+    expect(
+        "R16e a roster entry with no reason",
+        landing_case(models=model_with(why="  ")),
+        "carries no `why`",
+    )
+    expect(
+        "R16f a pattern naming an operator nobody owns",
+        landing_case(models=model_with(pattern=["relu", "imaginary_op"])),
+        "which is neither a row in the matrix nor a pending gap",
+    )
+    expect(
+        "R16f a pattern relying on a gap that is not being paid",
+        landing_case(models=model_with(pattern=["relu", "paid-one"])),
+        "only a pending gap can stand for a missing row",
+    )
+    expect(
+        "R16f a pattern served by a pending gap is green",
+        landing_case(models=model_with(pattern=["relu", "waiting-one"])),
+        None,
     )
     expect(
         "R16d a queued gap with no position",

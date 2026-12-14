@@ -72,6 +72,7 @@ kernels:
       # A-2 付清 BN 折叠后 LM-8 才进名册：带着未折叠 `BatchNormalization` 的 ResNet 导出现在可达，
       # 而它向本行要的东西本行已经是了。还没有任何导出被跑过——这正是 `planned` 的意思。
       - {model: LM-8, role: backbone, status: planned, gap: bn-fold}
+      - {model: LM-9, role: backbone, status: planned}
   relu_grad:
     tflite: []
     onnx: []
@@ -179,6 +180,7 @@ kernels:
       - {model: LM-4, role: backbone, status: planned}
       - {model: LM-7, role: backbone, status: planned}
       - {model: LM-8, role: head, status: planned, gap: bn-fold}
+      - {model: LM-9, role: head, status: planned}
   dot:
     tflite: []
     onnx: []
@@ -415,6 +417,7 @@ kernels:
       - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
       - {model: LM-5, role: backbone, status: planned}
       - {model: LM-8, role: backbone, status: planned, gap: bn-fold}
+      - {model: LM-9, role: backbone, status: planned}
   mul:
     tflite: [MUL]
     onnx: [{op: Mul, where: "both operands are tensors of the same shape"}]
@@ -801,6 +804,7 @@ kernels:
       - {model: LM-4, role: backbone, status: planned}
       - {model: LM-5, role: backbone, status: planned}
       - {model: LM-7, role: backbone, status: planned}
+      - {model: LM-9, role: backbone, status: planned}
   sigmoid_grad:
     tflite: []
     onnx: []
@@ -824,6 +828,7 @@ kernels:
     grad_tests: [GradTanh/MatchesCentralDifference]
     landing:
       - {model: LM-7, role: backbone, status: planned}
+      - {model: LM-9, role: backbone, status: planned}
   tanh_grad:
     tflite: []
     onnx: []
@@ -1184,6 +1189,7 @@ composed:
       - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
       - {model: LM-4, role: backbone, status: planned}
       - {model: LM-5, role: backbone, status: planned}
+      - {model: LM-9, role: head, status: planned}
   svdf:
     tflite: [SVDF]
     onnx: []
@@ -1373,6 +1379,7 @@ composed:
       # （A-3）。
       - {model: LM-6, role: head, status: planned, gap: conv-dilation-blob}
       - {model: LM-8, role: backbone, status: planned, gap: bn-fold}
+      - {model: LM-9, role: backbone, status: planned}
   dwconv2d:
     tflite: [DEPTHWISE_CONV_2D]
     onnx: [{op: Conv, where: "group == in_channels"}]
@@ -1414,6 +1421,7 @@ composed:
       - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
       - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
       - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: LM-9, role: backbone, status: planned}
   transpose_conv:
     tflite: [TRANSPOSE_CONV]
     # Both front ends now emit it. The ONNX column used to be an explicit empty list with the reason
@@ -1526,6 +1534,7 @@ composed:
     landing:
       - {model: LM-5, role: backbone, status: planned}
       - {model: LM-8, role: backbone, status: planned, gap: bn-fold}
+      - {model: LM-9, role: backbone, status: planned}
   shape:
     tflite: [SHAPE]
     # Empty on purpose, and the gate that says so is right to ask: `onnx_subset` neither translates
@@ -1673,6 +1682,7 @@ composed:
       - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
       - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
       - {model: LM-8, role: backbone, status: planned, gap: bn-fold}
+      - {model: LM-9, role: backbone, status: planned}
   lstm_fused:
     tflite: [UNIDIRECTIONAL_SEQUENCE_LSTM]
     onnx: []
@@ -1776,6 +1786,13 @@ composed:
   #
     landing:
       - {model: LM-7, role: backbone, status: planned}
+      # LM-9 is the CRNN half of the always-on speech family: its recurrent layer is this row. The
+      # one thing it does not cover is a GRU cell, whose gate count differs -- no registered shape
+      # needs one yet, so there is no gap for it either.
+      #
+      # LM-9 是常开语音族里的 CRNN 那一半：它的循环层就是本行。本行不覆盖的只有 GRU 单元
+      # （门数不同）——还没有任何已登记的形状需要它，所以也还没有为它开缺口。
+      - {model: LM-9, role: backbone, status: planned}
   embedding:
     tflite: []
     onnx: []
@@ -1972,6 +1989,7 @@ composed:
     landing:
       - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
       - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: LM-9, role: backbone, status: planned}
   hard_swish:
     tflite: []
     onnx: [{op: HardSwish}]

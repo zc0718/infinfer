@@ -1,45 +1,108 @@
 {
-  "schema": 2,
+  "schema": 3,
   "models": [
     {
       "id": "LM-1",
       "name": "MobileNetV3-Small 0.5x (timm) classification",
-      "status": "proven"
+      "status": "proven",
+      "why": "the only classification model with two claims behind it (numerics and the arena across seven resolutions), so a change that bends convolution, activation or pooling shows up here first",
+      "sources": [
+        "Howard et al., Searching for MobileNetV3 (2019)",
+        "claims mbv3-real-model-numerics / mbv3-resolution-arena"
+      ],
+      "pattern": ["conv2d", "dwconv2d", "relu6", "hard_swish", "mean", "fc", "add", "mul", "sigmoid", "scale"]
     },
     {
       "id": "LM-2",
       "name": "micro_speech (KWS, int8)",
-      "status": "proven"
+      "status": "proven",
+      "why": "the only fully int8 graph in the roster: quantization, requantization and the int8 dispatch path are judged here and nowhere else",
+      "sources": [
+        "TFLite Micro micro_speech example (18.8 KB, 4 operators)",
+        "claim micro-speech-real-model"
+      ],
+      "pattern": ["conv2d", "dwconv2d", "relu", "fc", "softmax"]
     },
     {
       "id": "LM-3",
       "name": "MobileNetV3 tail fine-tune (on-device adaptation)",
-      "status": "proven"
+      "status": "proven",
+      "why": "the only model that proves the reverse pass on real weights -- twelve target cells, 288 B persisted, 752 B retained",
+      "sources": [
+        "claim on-device-adaptation / python-adaptation-loop",
+        "PLAN §6.3 (the twelve target cells)"
+      ],
+      "pattern": ["conv2d", "dwconv2d", "relu6", "hard_swish", "mean", "fc", "add", "mul", "sigmoid"]
     },
     {
       "id": "LM-4",
       "name": "minimind (LLM decode)",
-      "status": "planned"
+      "status": "planned",
+      "why": "a decode loop is the one shape that needs attention, rope and the KV cache together; every fixture for them exists, no real export does",
+      "sources": [
+        "minimind / Qwen-style decoder architecture (rms_norm + rope + grouped-query attention)",
+        "fixtures minimind_blob, minimind_nano, minimind_tiny, minimind_decode, minimind_q8, kvdecode"
+      ],
+      "pattern": ["attention", "attention_cache", "layer_norm", "rms_norm", "rope", "embedding", "matmul", "fc", "softmax"]
     },
     {
       "id": "LM-5",
       "name": "detector family (YOLOv5/v11 shape)",
-      "status": "planned"
+      "status": "planned",
+      "why": "the only family whose head decode must stay outside the graph -- which is why nms is a fixture and a refused gap rather than a row",
+      "sources": [
+        "Ultralytics YOLOv5 architecture (Focus = Slice + Concat; the 62-node detector.onnx fixture is this shape)",
+        "Ultralytics YOLOv8/v11 architecture (C2f splits the channel axis, so v8+ additionally needs Split)"
+      ],
+      "pattern": ["conv2d", "max_pool2d", "slice", "concat", "resize", "sigmoid", "mul", "softmax", "sub", "transpose", "split"]
     },
     {
       "id": "LM-6",
       "name": "segmentation family (YOLO-seg / DeepLab shape)",
-      "status": "planned"
+      "status": "planned",
+      "why": "the family dilation was paid for, and the only one whose remaining gap is a format field rather than an algorithm",
+      "sources": [
+        "Chen et al., Encoder-Decoder with Atrous Separable Convolution for Semantic Image Segmentation (DeepLabV3+, 2018)",
+        "YOLO-seg proto tail: 1x1 conv + transpose conv + crop",
+        "fixtures seg_head, seg_mask, transconv"
+      ],
+      "pattern": ["conv2d", "transpose_conv", "concat", "resize", "matmul"]
     },
     {
       "id": "LM-7",
       "name": "sequence models (LSTM/GRU/SVDF)",
-      "status": "planned"
+      "status": "planned",
+      "why": "every operator is proven one at a time by fixtures; what is missing is a real export, not an operator",
+      "sources": [
+        "TFLite UNIDIRECTIONAL_SEQUENCE_LSTM and SVDF operator specifications",
+        "k6_lstm expected values come from ONNX Runtime, per that chain's own comment",
+        "fixtures lstm_real, lstm_fused, svdf"
+      ],
+      "pattern": ["lstm", "lstm_fused", "svdf", "fc", "sigmoid", "tanh"]
     },
     {
       "id": "LM-8",
       "name": "ResNet family (residual classification)",
-      "status": "planned"
+      "status": "planned",
+      "why": "reachable only because BatchNormalization folding landed (A-2); nothing has been exported yet, which is what planned means",
+      "sources": [
+        "He et al., Deep Residual Learning for Image Recognition (2016)",
+        "onnx_subset._fold_batch_norm (A-2, 51fd31c)"
+      ],
+      "pattern": ["conv2d", "relu", "add", "max_pool2d", "mean", "fc"]
+    },
+    {
+      "id": "LM-9",
+      "name": "always-on speech trigger family (DS-CNN / VGG / CRNN shapes)",
+      "status": "planned",
+      "why": "the speech family the roster was missing: micro_speech is a demo shape, while the deployed always-on detectors are deeper depthwise-separable nets, VGG-style conv stacks, or conv + recurrent hybrids. Read from their published architectures, not from weights -- nothing has been exported yet",
+      "sources": [
+        "Zhang et al., Hello Edge: Keyword Spotting on Microcontrollers (2017) -- DS-CNN: depthwise separable convs, ReLU, global average pooling, FC, softmax",
+        "Sainath & Parada, Convolutional Neural Networks for Small-footprint Keyword Spotting (2015) -- VGG-style conv stack + max pooling",
+        "Tang & Lin, Deep Residual Learning for Small-Footprint Keyword Spotting (2018) -- residual conv blocks + global average pooling",
+        "CRNN hybrids: convolutional front end + recurrent layer, matching the TFLite sequence op specs"
+      ],
+      "pattern": ["conv2d", "dwconv2d", "relu", "relu6", "max_pool2d", "mean", "fc", "softmax", "add", "lstm", "sigmoid", "tanh"]
     }
   ],
   "gaps": [
@@ -77,15 +140,16 @@
       "id": "avg-pool-local",
       "model": null,
       "row": null,
-      "state": "held",
-      "why": "LM-2 is proven without it, and it is the only speech model in the roster: the family it would unlock has no named member, so paying now would put a row on the books for a model nobody has asked for"
+      "state": "refused",
+      "why": "answered by the pattern check instead of by waiting: the always-on speech shapes (DS-CNN, VGG-style, ResNet-KWS, CRNN hybrids) pool globally or take a max, never through a window -- `mean` already serves the global case, so paying for the windowed one would be paying for a shape no registered model has"
     },
     {
       "id": "split",
       "model": "LM-5",
       "row": null,
-      "state": "conditional",
-      "why": "only if LM-5 decides to eat v8+/C2f; the row does not exist yet, so there is nothing to rank -- paying for it before that decision is paying for a shape nobody has asked to run"
+      "state": "pending",
+      "rank": 3,
+      "why": "decided, not deferred again: LM-5's v8+ branch is in scope (C2f splits the channel axis and there is no v8 without it). There is no row yet because a row would claim SPLIT/SPLIT_V to the .tflite front end and Split to ONNX, and neither importer reads any of them -- paying means the row, two importer branches and a fixture, in that order"
     },
     {
       "id": "cast-gather-decode",
