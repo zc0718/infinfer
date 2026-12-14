@@ -124,6 +124,25 @@ typedef struct infr_conv2d_params {
      * @brief [zh] 右侧补零；为 0 表示与 `pad_w` 相同。
      */
     uint32_t pad_right;
+    /**
+     * @brief [en] Vertical spacing between filter taps; 0 or 1 means a dense window.
+     * @brief [zh] 滤波器抽头之间的纵向间隔；0 或 1 表示稠密窗口。
+     * @note [en] Last in the struct on purpose, like `pad_bottom`/`pad_right` before it: a
+     *            caller that lists the earlier fields positionally still means what it meant.
+     *            A value above 1 changes the geometry to the **effective** kernel
+     *            `(kernel_h - 1) * dilation_h + 1`; the gather refuses it until it learns to
+     *            step, which is a refusal rather than a wrong window.
+     * @note [zh] 与前面的 `pad_bottom`/`pad_right` 一样刻意放在结构体末尾：按位置列出前面字段
+     *           的调用者，语义仍然是原来的。大于 1 的值把几何换成**有效核**
+     *           `(kernel_h - 1) * dilation_h + 1`；采集路径在学会跳步之前会拒绝它——是拒绝，
+     *           不是算错窗口。
+     */
+    uint32_t dilation_h;
+    /**
+     * @brief [en] Horizontal spacing between filter taps; 0 or 1 means a dense window.
+     * @brief [zh] 滤波器抽头之间的横向间隔；0 或 1 表示稠密窗口。
+     */
+    uint32_t dilation_w;
 } infr_conv2d_params;
 
 /**

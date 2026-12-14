@@ -85,6 +85,22 @@ infr_status build_conv_plan(const infr_tensor* input, const infr_tensor* filter,
     plan->pad_right = params->pad_right != 0U ? params->pad_right : params->pad_w;
     plan->groups = params->groups;
     plan->input_zero_point = input->quant.zero_point;
+    /* A zero means "dense", which is what every caller before this field existed meant; refusing
+     * a zero outright would break those callers over a field they never wrote.
+     *
+     * 0 表示"稠密"，这正是这个字段存在之前所有调用者的意思；直接拒绝 0 会伤到那些从没写过
+     * 这个字段的调用者。 */
+    plan->dilation_h = params->dilation_h != 0U ? params->dilation_h : 1U;
+    plan->dilation_w = params->dilation_w != 0U ? params->dilation_w : 1U;
+    /* The gather still reads one tap per unit step, so a dilated window is *refused* rather than
+     * answered with the wrong pixels. The geometry below is already written against the
+     * effective kernel, so the only work left when the gather lands is the loop itself.
+     *
+     * 采集路径仍按单位步长取抽头，所以扩张窗口今天是**拒绝**，不是拿错像素作答。下面的几何
+     * 已经按有效核算好，等采集落地时只剩循环本身。 */
+    if (plan->dilation_h != 1U || plan->dilation_w != 1U) {
+        return INFR_ERR_UNSUPPORTED;
+    }
 
     if (params->in_channels != plan->in_c || params->out_channels != plan->out_c) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -110,13 +126,19 @@ infr_status build_conv_plan(const infr_tensor* input, const infr_tensor* filter,
 
     uint32_t derived_h = 0U;
     uint32_t derived_w = 0U;
+    /* The effective kernel, not the filter extent: a dilated window reaches `(k - 1) * d + 1`
+     * pixels, and the output shape is defined by that reach.
+     *
+     * 用有效核而不是滤波器长度：扩张窗口覆盖 `(k - 1) * d + 1` 个像素，输出形状由这个跨度
+     * 定义。 */
+    const uint32_t eff_h = ((plan->kh - 1U) * plan->dilation_h) + 1U;
+    const uint32_t eff_w = ((plan->kw - 1U) * plan->dilation_w) + 1U;
     infr_status status =
-        infr_detail::out_extent_asym(plan->in_h, plan->kh, plan->pad_h, plan->pad_bottom, plan->stride_h, &derived_h);
+        infr_detail::out_extent_asym(plan->in_h, eff_h, plan->pad_h, plan->pad_bottom, plan->stride_h, &derived_h);
     if (status != INFR_OK) {
         return status;
     }
-    status =
-        infr_detail::out_extent_asym(plan->in_w, plan->kw, plan->pad_w, plan->pad_right, plan->stride_w, &derived_w);
+    status = infr_detail::out_extent_asym(plan->in_w, eff_w, plan->pad_w, plan->pad_right, plan->stride_w, &derived_w);
     if (status != INFR_OK) {
         return status;
     }
@@ -214,13 +236,15 @@ infr_status infr_conv2d_output_shape(const infr_conv2d_params* params, const inf
     }
     uint32_t out_h = 0U;
     uint32_t out_w = 0U;
-    infr_status status = infr_detail::out_extent_asym(input_shape->dims[1], params->kernel_h, params->pad_h,
-                                                      params->pad_bottom != 0U ? params->pad_bottom : params->pad_h,
-                                                      params->stride_h, &out_h);
+    const uint32_t dil_h = params->dilation_h != 0U ? params->dilation_h : 1U;
+    const uint32_t dil_w = params->dilation_w != 0U ? params->dilation_w : 1U;
+    infr_status status = infr_detail::out_extent_asym(
+        input_shape->dims[1], ((params->kernel_h - 1U) * dil_h) + 1U, params->pad_h,
+        params->pad_bottom != 0U ? params->pad_bottom : params->pad_h, params->stride_h, &out_h);
     if (status != INFR_OK) {
         return status;
     }
-    status = infr_detail::out_extent_asym(input_shape->dims[2], params->kernel_w, params->pad_w,
+    status = infr_detail::out_extent_asym(input_shape->dims[2], ((params->kernel_w - 1U) * dil_w) + 1U, params->pad_w,
                                           params->pad_right != 0U ? params->pad_right : params->pad_w, params->stride_w,
                                           &out_w);
     if (status != INFR_OK) {

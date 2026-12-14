@@ -52,6 +52,13 @@ struct conv_plan {
     uint32_t pad_w;
     uint32_t pad_bottom;
     uint32_t pad_right;
+    /* The spacing between taps. 1 is a dense window; anything larger is a dilated one, and the
+     * geometry has to use the **effective** kernel `(k - 1) * d + 1` rather than `k`.
+     *
+     * 抽头之间的间隔。1 是稠密窗口，更大的值就是扩张窗口，几何必须用**有效核**
+     * `(k - 1) * d + 1` 而不是 `k`。 */
+    uint32_t dilation_h;
+    uint32_t dilation_w;
     uint32_t groups;
     uint32_t in_per_group;
     uint32_t out_per_group;
