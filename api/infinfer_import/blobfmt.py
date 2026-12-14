@@ -102,7 +102,14 @@ REF_MAX = 10
 # 之外的另一种做法是把这个算子写成组合子图，而子图表达不了带状态的循环；一个说不出"循环"的格式
 # 也就不能声称服务序列模型。v2/v3/v4 继续可读，而既有夹具正是这几个版本，于是老路径自带回归。
 VERSION_V5 = 5
-NODE_SIZE_V5 = 84  # 4-byte header, sixteen 32-bit references, four parameters
+# v6 is v5's record plus the two words a dilated convolution needs: same reference width,
+# eight bytes longer. The version says what the file contains, not what wrote it.
+#
+# v6 就是 v5 的记录多两个词（扩张卷积用）：引用宽度相同、长八个字节。版本说的是文件里有
+# 什么，不是谁写的。
+VERSION_V6 = 6
+NODE_SIZE_V5 = 84
+NODE_SIZE_V6 = 92  # v5's 84 B plus `dilation_h` and `dilation_w`  # 4-byte header, sixteen 32-bit references, four parameters
 REF_MAX_V5 = 16
 DTYPE_F32 = 1
 DTYPE_I8 = 2
@@ -512,8 +519,13 @@ def encode_node(index_of, node, version: int = VERSION_V2) -> bytes:
         name = node.get(key)
         return NO_SLOT if name is None else index_of[name]
 
-    if version in (VERSION_V4, VERSION_V5):
-        limit = REF_MAX_V5 if version == VERSION_V5 else REF_MAX
+    if version in (VERSION_V4, VERSION_V5, VERSION_V6):
+        # `>=` and not `==`: v6 has v5's sixteen references. Spelling it as equality is what gave
+        # v6 ten of them in the first attempt -- a 68-byte record no reader size matched.
+        #
+        # 用 `>=` 而不是 `==`：v6 与 v5 同样是十六个引用。写成相等正是第一次尝试里给了 v6 十个
+        # 引用的原因——68 字节的记录，任何读者的尺寸都对不上。
+        limit = REF_MAX_V5 if version >= VERSION_V5 else REF_MAX
         inputs = list(node.get("inputs", ()))
         outputs = list(node.get("outputs", ()))
         # Remembered before the upward translation below, because "one spelling per node" can only
@@ -571,9 +583,11 @@ def encode_node(index_of, node, version: int = VERSION_V2) -> bytes:
                 raise SystemExit(f"blobfmt: v{version} node {node.get('op')} uses the v2/v3 `{old_key}` spelling")
         refs = [index_of[name] for name in inputs] + [index_of[name] for name in outputs]
         refs += [NO_SLOT] * (limit - len(refs))
+        tail = struct.pack("<4I", *node.get("p", (0, 0, 0, 0)))
+        if version == VERSION_V6:
+            tail += struct.pack("<2I", *node.get("dil", (1, 1)))
         return (struct.pack("<BBBB", OP[node["op"]], ACT[node.get("act", "none")], len(inputs), len(outputs)) +
-                struct.pack(f"<{limit}I", *refs) +
-                struct.pack("<4I", *node.get("p", (0, 0, 0, 0))))
+                struct.pack(f"<{limit}I", *refs) + tail)
 
     return (struct.pack("<BBH", OP[node["op"]], ACT[node.get("act", "none")], 0) +
             struct.pack("<IIII", ref("in"), ref("out"), ref("w"), ref("b")) +
@@ -617,13 +631,15 @@ def walk_slots(data: bytes):
     if len(data) < HEADER_SIZE or data[:8] != MAGIC:
         raise SystemExit("blobfmt: not an INFRKAT blob")
     version, node_count, slot_count, reserved = struct.unpack_from("<IIII", data, 8)
-    if version not in (VERSION_V2, VERSION, VERSION_V4, VERSION_V5):
+    if version not in (VERSION_V2, VERSION, VERSION_V4, VERSION_V5, VERSION_V6):
         raise SystemExit(f"blobfmt: unsupported version {version} (this reader is "
                          f"v{VERSION_V2}, v{VERSION}, v{VERSION_V4} or v{VERSION_V5})")
     if reserved != 0:
         raise SystemExit("blobfmt: header reserved field is not zero")
     header = SLOT_HEADER_SIZE if version == VERSION_V2 else SLOT_HEADER_SIZE_V3
-    node_stride = NODE_SIZE_V5 if version == VERSION_V5 else (NODE_SIZE_V4 if version == VERSION_V4 else NODE_SIZE)
+    node_stride = (NODE_SIZE_V6 if version == VERSION_V6 else
+                   NODE_SIZE_V5 if version == VERSION_V5 else
+                   NODE_SIZE_V4 if version == VERSION_V4 else NODE_SIZE)
     offset = HEADER_SIZE
     if offset + node_count * node_stride > len(data):
         raise SystemExit("blobfmt: node table runs past the end of the blob")

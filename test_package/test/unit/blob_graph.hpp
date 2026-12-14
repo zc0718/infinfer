@@ -248,6 +248,9 @@ struct Node {
     std::uint8_t out_count = 0;
     std::uint32_t refs[kRefMax] = {};
     std::uint32_t p[4] = {0, 0, 0, 0};
+    /* v6 only: the tap spacing; 1 means the file never said. */
+    std::uint32_t dil_h = 1U;
+    std::uint32_t dil_w = 1U;
 };
 
 // The four v2/v3 names, derived rather than stored: `in` is the first input, `w` and `b` the second
@@ -427,9 +430,7 @@ inline std::size_t slot_floats(const Slot& slot) {
  *
  * 槽载荷的每元素字节数。fp32 执行器的 arena 是按 **float** 规划的，所以只有直接读槽字节的地方
  * 才需要它——常量映像，以及边界算子两侧，而边界算子的全部工作就是改变宽度。 */
-inline std::size_t slot_bytes_per_element(const Slot& slot) {
-    return slot.dtype == kDtypeI8 ? 1U : sizeof(float);
-}
+inline std::size_t slot_bytes_per_element(const Slot& slot) { return slot.dtype == kDtypeI8 ? 1U : sizeof(float); }
 
 inline bool same_dims(const Slot& slot, const infr_shape& shape) {
     if (slot.rank != shape.rank) {
@@ -461,14 +462,14 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
         return false;
     }
     out->version = detail::read_u32(bytes.data() + 8);
-    if (out->version != 2 && out->version != 4 && out->version != 5) {
+    if (out->version != 2 && out->version != 4 && out->version != 5 && out->version != 6) {
         *err = "unsupported blob version " + std::to_string(out->version) +
                " (this reader is v2, v4 or v5; v3 is the int8 path with its own reader)";
         return false;
     }
     const bool variadic = out->version >= 4;
     const std::uint32_t limit = out->version >= 5 ? kRefMax : kRefMaxV4;
-    const std::size_t node_stride = out->version >= 5 ? 84U : (variadic ? 60U : 36U);
+    const std::size_t node_stride = out->version >= 6 ? 92U : (out->version >= 5 ? 84U : (variadic ? 60U : 36U));
     const std::size_t slot_stride = variadic ? 60U : 44U;
     const std::uint32_t node_count = detail::read_u32(bytes.data() + 12);
     const std::uint32_t slot_count = detail::read_u32(bytes.data() + 16);
@@ -501,8 +502,7 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
             // `output` 是镜像的那一个：它点名哪些槽是答案、自己不产出槽，所以它是唯一 `out_count`
             // 允许为 0 的节点（G-304）。
             const bool result_less_output = node.op == kOpOutput && node.out_count == 0;
-            if ((!operand_less_input && node.in_count == 0) ||
-                (node.out_count == 0 && !result_less_output) ||
+            if ((!operand_less_input && node.in_count == 0) || (node.out_count == 0 && !result_less_output) ||
                 static_cast<std::uint32_t>(node.in_count) + node.out_count > limit) {
                 *err = "node " + std::to_string(i) + " declares " + std::to_string(node.in_count) + " in / " +
                        std::to_string(node.out_count) + " out";
@@ -526,6 +526,10 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
             }
             for (std::uint32_t k = 0; k < 4; ++k) {
                 node.p[k] = detail::read_u32(p + 4 + (4U * limit) + (4U * k));
+            }
+            if (out->version >= 6) {
+                node.dil_h = detail::read_u32(p + 4U + (4U * limit) + 16U);
+                node.dil_w = detail::read_u32(p + 4U + (4U * limit) + 20U);
             }
             offset += node_stride;
             continue;
@@ -601,8 +605,7 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
          * 每个数值操作数都是 F32，另加嵌入的**索引**通道可以用 I32：两者都是四字节，所以下面所有尺寸
          * 计算不变；而 `bind()` 仍拒绝把 int32 槽当张量绑——这次放宽只到达那个不是张量的操作数。 */
         if (slot.dtype != kDtypeF32 && slot.dtype != kDtypeI32 && slot.dtype != kDtypeI8) {
-            *err = "slot " + slot.name + " dtype " + std::to_string(slot.dtype) +
-                   " is none of F32, I8 or I32";
+            *err = "slot " + slot.name + " dtype " + std::to_string(slot.dtype) + " is none of F32, I8 or I32";
             return false;
         }
         /* An int8 slot is only ever a **constant image** here. This executor plans its arena in
@@ -614,16 +617,14 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
          * 缓冲区得有 int8 运行器那种按字节规划的 arena；按名字拒绝是诚实的，而 q8 解码器只需
          * 要另一半（静态 int8 权重、fp32 激活）。 */
         if (slot.dtype == kDtypeI8 && slot.byte_len == 0) {
-            *err = "slot " + slot.name +
-                   " is a runtime int8 buffer; this reader's arena is planned in floats";
+            *err = "slot " + slot.name + " is a runtime int8 buffer; this reader's arena is planned in floats";
             return false;
         }
         if (slot.rank > 4) {
             *err = "slot " + slot.name + " rank " + std::to_string(slot.rank) + " exceeds 4";
             return false;
         }
-        if (slot.byte_len != 0 &&
-            slot.byte_len != detail::slot_floats(slot) * detail::slot_bytes_per_element(slot)) {
+        if (slot.byte_len != 0 && slot.byte_len != detail::slot_floats(slot) * detail::slot_bytes_per_element(slot)) {
             *err = "slot " + slot.name + " byte_len disagrees with its declared dims";
             return false;
         }
@@ -833,8 +834,7 @@ inline std::uint32_t output_slot(const Blob& blob) {
 
 // Declared here (at `infrb` scope) so the prefix helper inside `detail` can call it; the
 // definition is further down, next to the runner itself.
-inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace* workspace,
-                std::string* err);
+inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace* workspace, std::string* err);
 
 namespace detail {
 
@@ -1070,7 +1070,8 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
              * 规划（`parse()` 里写明的拒绝）。q8 解码器只需要另一个方向。 */
             const Slot& x_slot = blob.slots[in_of(node)];
             if (x_slot.dtype != kDtypeI8 || x_slot.byte_len == 0U) {
-                *err = where + ": dequantize reads an int8 constant, and slot " + x_slot.name + " is "
+                *err = where + ": dequantize reads an int8 constant, and slot " + x_slot.name +
+                       " is "
                        "neither";
                 return false;
             }
@@ -1083,8 +1084,7 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
                 *err = where + ": a boundary node's two slots must hold the same number of elements";
                 return false;
             }
-            const auto* codes =
-                reinterpret_cast<const std::int8_t*>(blob.bytes.data() + x_slot.payload);
+            const auto* codes = reinterpret_cast<const std::int8_t*>(blob.bytes.data() + x_slot.payload);
             auto* floats = static_cast<float*>(out_t.data);
             infr_quant one{};
             one.kind = INFR_QUANT_PER_TENSOR;
@@ -1102,16 +1102,14 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             if (x_slot.quant_kind == 2U) {
                 const std::uint32_t channels = x_slot.rank == 0U ? 0U : x_slot.dims[0];
                 if (channels == 0U || x_slot.scale_count != channels || (n % channels) != 0U) {
-                    *err = where + ": slot " + x_slot.name + " declares " +
-                           std::to_string(x_slot.scale_count) + " scale(s) for " +
-                           std::to_string(channels) + " channel(s)";
+                    *err = where + ": slot " + x_slot.name + " declares " + std::to_string(x_slot.scale_count) +
+                           " scale(s) for " + std::to_string(channels) + " channel(s)";
                     return false;
                 }
                 const std::size_t slice = n / channels;
                 for (std::uint32_t channel = 0U; channel < channels && status == INFR_OK; ++channel) {
                     infr_quant slice_quant = one;
-                    std::memcpy(&slice_quant.scale,
-                                blob.bytes.data() + x_slot.scales_at + (sizeof(float) * channel),
+                    std::memcpy(&slice_quant.scale, blob.bytes.data() + x_slot.scales_at + (sizeof(float) * channel),
                                 sizeof(slice_quant.scale));
                     status = infr_dequantize_i8(codes + (channel * slice), floats + (channel * slice),
                                                 static_cast<std::uint32_t>(slice), &slice_quant);
@@ -1142,6 +1140,8 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             params.in_channels = in_t.shape.dims[3];
             params.out_channels = w_slot.dims[0];
             params.groups = node.p[3];
+            params.dilation_h = node.dil_h;
+            params.dilation_w = node.dil_w;
             if (w_slot.dims[1] != node.p[0] || w_slot.dims[2] != node.p[0] ||
                 w_slot.dims[3] != params.in_channels / params.groups) {
                 *err = where + ": filter dims are not [oc, kernel, kernel, in/groups]";
@@ -1235,8 +1235,7 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
              * `INFR_ERR_INVALID_ARGUMENT`，看起来像形状不对而不是指针不对。q8 夹具是第一张权重
              * 不全在常量映像里的图。 */
             const float* w_data = detail::slot_data(blob, arena, w_of(node));
-            const float* b_data =
-                b_of(node) == kNoSlot ? nullptr : detail::slot_data(blob, arena, b_of(node));
+            const float* b_data = b_of(node) == kNoSlot ? nullptr : detail::slot_data(blob, arena, b_of(node));
             for (std::size_t row = 0U; row < rows; ++row) {
                 const float* row_in = in_data + (row * w_slot.dims[1]);
                 float* row_out = out_data + (row * w_slot.dims[0]);
@@ -2109,8 +2108,7 @@ inline bool apply_i8_activation(std::uint8_t act, std::int8_t* data, std::size_t
 // 槽——权重与偏置是常量，住在 blob 自己的映像里。
 inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8_t* input, std::size_t input_len,
                    std::int8_t* out, std::size_t out_bytes, std::vector<unsigned char>* arena,
-                   infr_workspace* workspace, std::string* err,
-                   std::vector<std::size_t>* slot_offsets = nullptr) {
+                   infr_workspace* workspace, std::string* err, std::vector<std::size_t>* slot_offsets = nullptr) {
     I8Blob blob;
     if (!detail::parse_i8(blob_bytes, &blob, err)) {
         return false;
@@ -2126,11 +2124,10 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         if (node.op == kOpOutput) {
             continue; /* a declaration computes nothing */
         }
-        if (node.op != kOpConv2d && node.op != kOpFc && node.op != kOpTransposeConv &&
-            node.op != kOpConcat && node.op != kOpMaxPool2d && node.op != kOpSlice &&
-            node.op != kOpTranspose && node.op != kOpResize && node.op != kOpAdd && node.op != kOpSub &&
-            node.op != kOpSoftmax && node.op != kOpActivation && node.op != kOpPad &&
-            node.op != kOpMul && node.op != kOpQuantize && node.op != kOpDequantize) {
+        if (node.op != kOpConv2d && node.op != kOpFc && node.op != kOpTransposeConv && node.op != kOpConcat &&
+            node.op != kOpMaxPool2d && node.op != kOpSlice && node.op != kOpTranspose && node.op != kOpResize &&
+            node.op != kOpAdd && node.op != kOpSub && node.op != kOpSoftmax && node.op != kOpActivation &&
+            node.op != kOpPad && node.op != kOpMul && node.op != kOpQuantize && node.op != kOpDequantize) {
             *err = "this reader runs conv2d/fc/transpose_conv plus the byte-moving structural "
                    "operators (concat, max_pool2d, slice); node " +
                    std::to_string(i) + " has op " + std::to_string(node.op);
@@ -2324,8 +2321,8 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
                     return const_cast<std::int8_t*>(input);
                 }
                 if (blob.slots[slot].byte_len != 0) {
-                    return reinterpret_cast<std::int8_t*>(const_cast<unsigned char*>(blob.bytes.data() +
-                                                                                        blob.slots[slot].payload));
+                    return reinterpret_cast<std::int8_t*>(
+                        const_cast<unsigned char*>(blob.bytes.data() + blob.slots[slot].payload));
                 }
                 return reinterpret_cast<std::int8_t*>(arena->data() + at[slot]);
             };
@@ -2400,8 +2397,8 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
                     return const_cast<std::int8_t*>(input);
                 }
                 if (blob.slots[slot].byte_len != 0) {
-                    return reinterpret_cast<std::int8_t*>(const_cast<unsigned char*>(blob.bytes.data() +
-                                                                                        blob.slots[slot].payload));
+                    return reinterpret_cast<std::int8_t*>(
+                        const_cast<unsigned char*>(blob.bytes.data() + blob.slots[slot].payload));
                 }
                 return reinterpret_cast<std::int8_t*>(arena->data() + at[slot]);
             };
@@ -2439,15 +2436,13 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
                 const auto* requant_a = static_cast<const std::int8_t*>(a_tensor.data);
                 const auto* requant_b = static_cast<const std::int8_t*>(b_tensor.data);
                 auto* requant_y = static_cast<std::int8_t*>(y_tensor.data);
-                const infr_status requant = node->op == kOpAdd
-                                               ? infr_add_i8_requant(requant_a, requant_b, requant_y,
-                                                                    static_cast<std::uint32_t>(element_count(y_slot)),
-                                                                    &a_tensor.quant, &b_tensor.quant,
-                                                                    &y_tensor.quant)
-                                               : infr_sub_i8_requant(requant_a, requant_b, requant_y,
-                                                                    static_cast<std::uint32_t>(element_count(y_slot)),
-                                                                    &a_tensor.quant, &b_tensor.quant,
-                                                                    &y_tensor.quant);
+                const infr_status requant =
+                    node->op == kOpAdd ? infr_add_i8_requant(requant_a, requant_b, requant_y,
+                                                             static_cast<std::uint32_t>(element_count(y_slot)),
+                                                             &a_tensor.quant, &b_tensor.quant, &y_tensor.quant)
+                                       : infr_sub_i8_requant(requant_a, requant_b, requant_y,
+                                                             static_cast<std::uint32_t>(element_count(y_slot)),
+                                                             &a_tensor.quant, &b_tensor.quant, &y_tensor.quant);
                 if (requant != INFR_OK) {
                     *err = (node->op == kOpAdd ? "infr_add_i8_requant: " : "infr_sub_i8_requant: ") +
                            std::string(infr_status_str(requant));
@@ -2475,8 +2470,8 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
              * 一个「完全均匀的 softmax」，也就是说错误在下一步才现形，而不是当场崩掉。 */
             const void* inputs[2] = {a_tensor.data, b_tensor.data};
             void* outputs[1] = {y_tensor.data};
-            const infr_status status = body->fn(inputs, outputs, static_cast<std::uint32_t>(element_count(y_slot)),
-                                                &y_tensor.quant);
+            const infr_status status =
+                body->fn(inputs, outputs, static_cast<std::uint32_t>(element_count(y_slot)), &y_tensor.quant);
             if (status != INFR_OK) {
                 *err = std::string(name) + ": " + std::string(infr_status_str(status));
                 return false;
@@ -2496,8 +2491,7 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             const I8Slot& a_slot = blob.slots[node->in_slot];
             const I8Slot& b_slot = blob.slots[node->w_slot];
             const I8Slot& y_slot = blob.slots[node->out_slot];
-            if (element_count(a_slot) != element_count(b_slot) ||
-                element_count(a_slot) != element_count(y_slot)) {
+            if (element_count(a_slot) != element_count(b_slot) || element_count(a_slot) != element_count(y_slot)) {
                 *err = "a multiply over int8 needs three equal element counts";
                 return false;
             }
@@ -2506,8 +2500,8 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
                     return const_cast<std::int8_t*>(input);
                 }
                 if (blob.slots[slot].byte_len != 0) {
-                    return reinterpret_cast<std::int8_t*>(const_cast<unsigned char*>(blob.bytes.data() +
-                                                                                        blob.slots[slot].payload));
+                    return reinterpret_cast<std::int8_t*>(
+                        const_cast<unsigned char*>(blob.bytes.data() + blob.slots[slot].payload));
                 }
                 return reinterpret_cast<std::int8_t*>(arena->data() + at[slot]);
             };
@@ -2519,11 +2513,10 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             apply_quant(a_slot, blob.bytes, &a_scales, &a_quant);
             apply_quant(b_slot, blob.bytes, &b_scales, &b_quant);
             apply_quant(y_slot, blob.bytes, nullptr, &y_quant);
-            const infr_status status = infr_mul_i8_requant(mul_bytes(node->in_slot), mul_bytes(node->w_slot),
-                                                   reinterpret_cast<std::int8_t*>(arena->data() +
-                                                                                  at[node->out_slot]),
-                                                   static_cast<std::uint32_t>(element_count(y_slot)),
-                                                   &a_quant, &b_quant, &y_quant);
+            const infr_status status =
+                infr_mul_i8_requant(mul_bytes(node->in_slot), mul_bytes(node->w_slot),
+                                    reinterpret_cast<std::int8_t*>(arena->data() + at[node->out_slot]),
+                                    static_cast<std::uint32_t>(element_count(y_slot)), &a_quant, &b_quant, &y_quant);
             if (status != INFR_OK) {
                 *err = "infr_mul_i8_requant: " + std::string(infr_status_str(status));
                 return false;
@@ -2551,7 +2544,8 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             }
             const I8Slot& record = node->op == kOpQuantize ? y_slot : x_slot;
             if (record.quant_kind == 0U) {
-                *err = "slot " + record.name + " carries no quantisation record, so a boundary node "
+                *err = "slot " + record.name +
+                       " carries no quantisation record, so a boundary node "
                        "has no scale to work with";
                 return false;
             }
@@ -2630,17 +2624,15 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
                     status = run_slice(channel, slice, &one);
                 }
             } else if (node->op == kOpQuantize) {
-                status = infr_quantize_i8(reinterpret_cast<const float*>(x_bytes),
-                                          reinterpret_cast<std::int8_t*>(y_bytes),
-                                          static_cast<std::uint32_t>(n), &quant);
+                status =
+                    infr_quantize_i8(reinterpret_cast<const float*>(x_bytes), reinterpret_cast<std::int8_t*>(y_bytes),
+                                     static_cast<std::uint32_t>(n), &quant);
             } else {
                 status = infr_dequantize_i8(reinterpret_cast<const std::int8_t*>(x_bytes),
-                                            reinterpret_cast<float*>(y_bytes),
-                                            static_cast<std::uint32_t>(n), &quant);
+                                            reinterpret_cast<float*>(y_bytes), static_cast<std::uint32_t>(n), &quant);
             }
             if (status != INFR_OK) {
-                *err = std::string("boundary node ") +
-                       (node->op == kOpQuantize ? "quantize: " : "dequantize: ") +
+                *err = std::string("boundary node ") + (node->op == kOpQuantize ? "quantize: " : "dequantize: ") +
                        infr_status_str(status);
                 return false;
             }
@@ -2672,14 +2664,13 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             void* x_data = node->in_slot == input_slot_index
                                ? static_cast<void*>(const_cast<std::int8_t*>(input))
                                : (blob.slots[node->in_slot].byte_len != 0
-                                      ? static_cast<void*>(const_cast<unsigned char*>(blob.bytes.data() +
-                                                                                      blob.slots[node->in_slot].payload))
+                                      ? static_cast<void*>(const_cast<unsigned char*>(
+                                            blob.bytes.data() + blob.slots[node->in_slot].payload))
                                       : static_cast<void*>(arena->data() + at[node->in_slot]));
             infr_tensor x_tensor{};
             infr_tensor y_tensor{};
             if (infr_tensor_init(&x_tensor, x_data, INFR_DTYPE_I8, &x_shape) != INFR_OK ||
-                infr_tensor_init(&y_tensor, arena->data() + at[node->out_slot], INFR_DTYPE_I8, &y_shape) !=
-                    INFR_OK) {
+                infr_tensor_init(&y_tensor, arena->data() + at[node->out_slot], INFR_DTYPE_I8, &y_shape) != INFR_OK) {
                 *err = "infr_tensor_init rejected a slot";
                 return false;
             }
@@ -2739,8 +2730,7 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
             continue;
         }
 
-        if (node->op == kOpMaxPool2d || node->op == kOpSlice || node->op == kOpTranspose ||
-            node->op == kOpResize) {
+        if (node->op == kOpMaxPool2d || node->op == kOpSlice || node->op == kOpTranspose || node->op == kOpResize) {
             /* Both are single-input byte moves: the operators themselves are dtype-driven since
              * G-336/G-332, so the reader's whole job is to hand them int8 tensors carrying the
              * slots' own quantisation records. `max_pool2d` and `slice` share a branch because
@@ -2818,8 +2808,8 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
                 }
             } else {
                 if (node->p[0] != 0U) {
-                    *err = "resize mode " + std::to_string(node->p[0]) +
-                           " is not in the node vocabulary (nearest only)";
+                    *err =
+                        "resize mode " + std::to_string(node->p[0]) + " is not in the node vocabulary (nearest only)";
                     return false;
                 }
                 infr_resize_params params{};
@@ -3045,15 +3035,14 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         params.out_channels = out_slot.dims[3];
         params.groups = node->p[3] != 0U ? node->p[3] : 1U;
 
-        const infr_status status =
-            infr_conv2d_i8(&in_tensor, &w_tensor, bias.empty() ? nullptr : bias.data(), &params, &out_tensor,
-                           workspace);
+        const infr_status status = infr_conv2d_i8(&in_tensor, &w_tensor, bias.empty() ? nullptr : bias.data(), &params,
+                                                  &out_tensor, workspace);
         if (status != INFR_OK) {
             *err = std::string("infr_conv2d_i8: ") + infr_status_str(status);
             return false;
         }
-        if (!apply_i8_activation(node->act, static_cast<std::int8_t*>(out_data), count[node->out_slot],
-                                 out_slot.scale, out_slot.zero_point, err)) {
+        if (!apply_i8_activation(node->act, static_cast<std::int8_t*>(out_data), count[node->out_slot], out_slot.scale,
+                                 out_slot.zero_point, err)) {
             return false;
         }
     }
