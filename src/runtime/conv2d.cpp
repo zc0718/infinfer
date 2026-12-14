@@ -99,6 +99,17 @@ infr_status build_conv_plan(const infr_tensor* input, const infr_tensor* filter,
      * 采集路径仍按单位步长取抽头，所以扩张窗口今天是**拒绝**，不是拿错像素作答。下面的几何
      * 已经按有效核算好，等采集落地时只剩循环本身。 */
     plan->dense_window = ((plan->dilation_h == 1U) && (plan->dilation_w == 1U)) ? 1U : 0U;
+    /* `conv_dilation.cpp` compares a dilated window against a definition written out independently
+     * and it **fails**: the stepped frame gather and the extent agree, so the pixels do not. Until
+     * that is found, a dilated window is refused rather than answered -- the geometry above stays
+     * correct so the refusal is the only thing a caller can observe.
+     *
+     * `conv_dilation.cpp` 把扩张窗口与独立写出的定义对比，结果是**红**：范围与几何一致，像素
+     * 不一致。在找到成因之前，扩张窗口一律拒绝而不是作答——上面的几何保持正确，于是调用方能
+     * 观察到的只有这条拒绝。 */
+    if (plan->dense_window == 0U) {
+        return INFR_ERR_UNSUPPORTED;
+    }
 
     if (params->in_channels != plan->in_c || params->out_channels != plan->out_c) {
         return INFR_ERR_INVALID_ARGUMENT;
