@@ -705,6 +705,13 @@ mute node to describe it;
      * 缺的只是"一个节点的输入与输出允许不同类型"这件事本身。 */
     {"quantize", nullptr, false, 1U, true},
     {"dequantize", nullptr, false, 1U, true},
+    /* Two operands: the packed payload and one float per group. The group size is **derived**
+     * from the two extents rather than carried in a parameter, so a record and a table that
+     * disagree about how many groups there are is a shape error and not a silent misread.
+     *
+     * 两个操作数：打包载荷与每组一个 float。组大小由两个范围**推出**而不是放在参数里，于是
+     * "记录与表对组数各说各话"是一条形状错误，而不是静默误读。 */
+    {"dequantize_i4", nullptr, false, 2U, true},
 };
 
 /**

@@ -905,6 +905,29 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
             if (slot_shape(slots[out]).rank != 3U) {
                 return INFR_ERR_INVALID_ARGUMENT;
             }
+        } else if (same_name(node.op, "dequantize_i4")) {
+            /* The one check a body cannot make: an array carries no length, so "the table is
+             * `ceil(n / groups)` long" is answerable here and nowhere else.
+             *
+             * 实体做不了的那条检查：数组不带长度，所以"表长是 `ceil(n / groups)`"只能在这里
+             * 回答。 */
+            if (node.input_count != 2U || node.output_count != 1U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape packed_shape = slot_shape(slots[node.inputs[0]]);
+            const infr_shape table_shape = slot_shape(slots[node.inputs[1]]);
+            const infr_shape out_shape = slot_shape(slots[out]);
+            if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_I8 ||
+                slot_dtype(slots[node.inputs[1]]) != INFR_DTYPE_F32 || slot_dtype(slots[out]) != INFR_DTYPE_F32) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (table_shape.elem_count == 0U || table_shape.elem_count > out_shape.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if ((out_shape.elem_count % table_shape.elem_count) != 0U ||
+                (packed_shape.elem_count * 2U) != out_shape.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
         } else if (same_name(node.op, "conv2d") || same_name(node.op, "dwconv2d")) {
             /* The expected shape comes from `infr_conv2d_output_shape`, not from a stride/"halo"
              * formula written again here: a second copy of that arithmetic is a second definition, and
@@ -1418,6 +1441,31 @@ infr_status infr_graph_forward(infr_graph* graph) {
                 infr_concat_f32(views, static_cast<const infr_concat_params*>(node.params), &output_view, scratch);
             if (joined != INFR_OK) {
                 return joined;
+            }
+            continue;
+        }
+        if (same_name(node.op, "dequantize_i4")) {
+            /* The extents say everything: `n` is the decoded count and the table's extent is the
+             * group count, so the group size is their quotient -- the same number `init` already
+             * checked divides evenly.
+             *
+             * 范围说明了一切：`n` 是解码后的个数、表的大小是组数，于是组大小是它们的商——
+             * `init` 已经查过它能整除。 */
+            const uint32_t n = static_cast<uint32_t>(slot_shape(graph->slots[node.outputs[0]]).elem_count);
+            const uint32_t groups = static_cast<uint32_t>(slot_shape(graph->slots[node.inputs[1]]).elem_count);
+            infr_quant quant{};
+            quant.kind = INFR_QUANT_PER_GROUP;
+            quant.channel_count = n / groups;
+            quant.channel_scales = static_cast<const float*>(graph->data[node.inputs[1]]);
+            const infr_kernel_desc* body = infr_kernel_find_best("dequantize_i4", INFR_DTYPE_I8, INFR_QUANT_PER_GROUP);
+            if (body == nullptr || body->fn == nullptr) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            const void* inputs_one[1] = {graph->data[node.inputs[0]]};
+            void* outputs_one[1] = {graph->data[node.outputs[0]]};
+            const infr_status decoded = body->fn(inputs_one, outputs_one, n, &quant);
+            if (decoded != INFR_OK) {
+                return decoded;
             }
             continue;
         }
