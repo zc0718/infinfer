@@ -84,6 +84,8 @@ infr_status infr_scalar_quantize_f32(const void *const *inputs, void *const *out
  */
 infr_status infr_scalar_dequantize_i4_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                          const infr_quant *quant);
+infr_status infr_scalar_fc_i4_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);
 
 /**
  * @brief [en] Registry-shaped int8-to-fp32 dequantize: `outputs[0]` gets `(q -

@@ -473,6 +473,11 @@
       "DequantizeI4Node/TheGraphRefusesWhatItCannotDecode",
       "GraphBlobFcI4Group/DecodesThePackedWeightsAndMultipliesThem",
       "GraphBlobFcI4Group/ThePayloadIsPackedAndCarriesItsOwnTerms"
+    ],
+    "fc_i4/int8/tensor/scalar": [
+      "KernelFcI4/TheFusedDotAgreesWithDecodingFirst",
+      "KernelFcI4/TheGroupAxisIsLoadBearing",
+      "KernelFcI4/RefusesTheArgumentsItCannotCheck"
     ]
   },
   "schema": 1

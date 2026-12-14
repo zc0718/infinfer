@@ -273,6 +273,31 @@ kernels:
       four-bit code is the same straight-through decision, made once at the graph layer rather
       than once per body
     kat: pending
+  fc_i4:
+    tflite: []
+    onnx: []
+    # The same pair as `dequantize_i4`: the payload is a packed int8 slot whose scale table lives in
+    # the quantisation record, so the registry key is (int8, per-group) for both. What differs is the
+    # arithmetic -- this row multiplies as it unpacks instead of materialising the matrix first.
+    #
+    # 与 `dequantize_i4` 同一对：载荷是打包的 int8 槽、scale 表住在量化记录里，所以两者的注册键都是
+    # (int8, 逐组)。不同的是算术——这一行边解包边相乘，而不是先把矩阵物化出来。
+    dtype_quant:
+      - [int8, tensor]
+    tiers:
+      scalar: done
+      autovec: na
+      x86: na
+      arm_neon: na
+      arm_m: na
+      rvv: na
+    grad: no-grad
+    grad_why: >-
+      measured before paying: the fused dot exists because decoding first is 20x the int8 row at
+      batch 1 and its floor is the fp32 dot at any batch (G-713/G-716). A reverse of it would be a
+      straight-through estimator on four-bit codes -- the same graph-layer decision `dequantize`
+      records, not a per-body one -- so nothing here is trainable until that decision is made.
+    kat: pending
   dequantize:
     tflite: [DEQUANTIZE]
     onnx: [{op: DequantizeLinear}]

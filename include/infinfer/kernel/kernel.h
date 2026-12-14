@@ -841,6 +841,41 @@ infr_status infr_dequantize_i8(const int8_t *in, float *out, uint32_t n, const i
 infr_status infr_dequantize_i4(const uint8_t *in, float *out, uint32_t n, const infr_quant *quant);
 
 /**
+ * @brief [en] **Fused** four-bit dot: `y = sum_k x[k] * ((code[k] - 8) * scale[k / group])`, with the
+ *        nibbles unpacked inside the loop.
+ * @brief [zh] **融合**的四比特点积：`y = sum_k x[k] * ((code[k] - 8) * scale[k / group])`，半字节在
+ *        循环内部解包。
+ * @param x [en] `k` fp32 activation values.
+ * @param x [zh] `k` 个 fp32 激活值。
+ * @param packed [en] `k / 2` bytes, two unsigned nibbles each, low half first.
+ * @param packed [zh] `k / 2` 个字节，每字节两个无符号半字节，低半字节在前。
+ * @param scales [en] `k / group` group scales.
+ * @param scales [zh] `k / group` 个组 scale。
+ * @param k [en] Number of terms; must be even and a multiple of `group`.
+ * @param k [zh] 项数；必须是偶数且能被 `group` 整除。
+ * @param group [en] Values per group scale.
+ * @param group [zh] 每个组 scale 覆盖的值的个数。
+ * @param y [en] Receives the dot product.
+ * @param y [zh] 接收点积结果。
+ * @return [en] `INFR_OK`; `INFR_ERR_INVALID_ARGUMENT` for a null argument, a zero `k` or `group`, or
+ *         a `k` that `group` does not divide.
+ * @return [zh] `INFR_OK`；空参数、`k` 或 `group` 为零、或 `k` 不能被 `group` 整除时返回
+ *         `INFR_ERR_INVALID_ARGUMENT`。
+ * @note [en] Why this exists beside `infr_dequantize_i4`: decoding into a float matrix first costs
+ *        `14/B + 1.52` instructions per MAC, whose floor is the fp32 dot itself and therefore never
+ *        beats the int8 row. Unpacking inside the dot is the shape measured at +24.5% over int8, and
+ *        this is that shape. The price of choosing it is that the weights must be re-unpacked for
+ *        every activation row -- which is why the materialised form is kept rather than removed.
+ * @note [zh] 为什么它与 `infr_dequantize_i4` 并列：先解成 float 矩阵的代价是 `14/B + 1.52` 条/MAC，
+ *        下确界就是 fp32 点积本身，于是永远赢不了 int8 行。把解包放进点积里，才是量到"比 int8 多
+ *        24.5%"的那个形状，也就是这个例程。选它的代价是每行激活都要重新解一遍权重——这也是物化那条
+ *        路被保留而不是删掉的原因。
+ * @since 0.1.0
+ */
+infr_status infr_fc_i4group_f32(const float *x, const uint8_t *packed, const float *scales, uint32_t k, uint32_t group,
+                                float *y);
+
+/**
  * @brief [en] A kernel body: arrays of input/output pointers plus an element
  * count.
  * @brief [zh] 内核主体：输入/输出指针数组加元素个数。
