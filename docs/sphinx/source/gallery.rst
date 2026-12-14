@@ -305,10 +305,10 @@ _resnet-block-numerics
    :class: gallery-card
 
    * - gate
-     - ``resnet_block``
+     - ``model_block``
    * - evidence
      - commit ``456f3cf``, recorded 2026-12-14 on zc Linux, CPU
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
    * - reproduce
-     - ``python3 .github/project/resnet_block_gate.py (needs onnx, onnxruntime and the built infinfer_python; --selftest requires the comparison to reject a perturbed weight)``
+     - ``python3 .github/project/model_block_gate.py (needs onnx, onnxruntime and the built infinfer_python; --selftest requires the comparison to reject a perturbed weight)``

@@ -367,19 +367,19 @@
     {
       "id": "resnet-block-numerics",
       "claim": "a ResNet block (conv+BN, conv+BN, residual add, relu, global average pool, flatten, biased Gemm) goes from ONNX through onnx_subset.check, onnx_to_infr and the graph executor and reproduces ONNX Runtime's logits, and the comparison is shown to reject a perturbed weight",
-      "gate": "resnet_block",
+      "gate": "model_block",
       "local_only": true,
       "commit": "456f3cf",
       "host": "zc Linux, CPU",
       "date": "2026-12-14",
       "proof": {
-        "script": ".github/project/resnet_block_gate.py",
+        "script": ".github/project/model_block_gate.py",
         "positive": "max |diff| vs ONNX Runtime = 3.576e-07 (7 nodes, image v2 / 6 records / 12 slots)",
         "selftest": "--selftest perturbs one convolution weight: 1.718e+00, so the comparison rejects it"
       },
-      "why_not_a_chain": "the model that taught this is onnx/models' resnet18-v1-7 (45 MB) and its image is 46 MB; committing either would put vendor weights or their bytes in the tree. The block is therefore built from a fixed seed by the proof script itself, which is re-runnable without a fixture",
+      "why_not_a_chain": "the model that taught this is onnx/models' resnet18-v1-7 (45 MB) and its image is 46 MB; committing either would put vendor weights or their bytes in the tree. The block is therefore built from a fixed seed by the proof script itself, which is re-runnable without a fixture; the gate keeps two further builders (a DS-CNN keyword spotter and a DeepLab-shaped head) as reproducers for two defects rather than as evidence, and they join the registry when those are fixed",
       "level": 2,
-      "reproduce": "python3 .github/project/resnet_block_gate.py (needs onnx, onnxruntime and the built infinfer_python; --selftest requires the comparison to reject a perturbed weight)"
+      "reproduce": "python3 .github/project/model_block_gate.py (needs onnx, onnxruntime and the built infinfer_python; --selftest requires the comparison to reject a perturbed weight)"
     }
   ],
   "levels": {

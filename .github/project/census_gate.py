@@ -2295,7 +2295,7 @@ def selftest():
     )
     expect(
         "R16b proven with a proof script ci.sh runs is green",
-        landing_case(entries=entries_with(proof=".github/project/resnet_block_gate.py")),
+        landing_case(entries=entries_with(proof=".github/project/model_block_gate.py")),
         None,
     )
     expect(

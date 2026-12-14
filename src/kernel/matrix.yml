@@ -1434,7 +1434,7 @@ composed:
       # 45 MB 的 resnet18-v1-7 读数留在台账里作为佐证、而不是证据：CI 跑不了那么大的模型，而这棵树拒绝
       # 自己重跑不了的证明。
       - {model: resnet, role: backbone, status: proven, claim: resnet-block-numerics,
-         proof: .github/project/resnet_block_gate.py}
+         proof: .github/project/model_block_gate.py}
       - {model: keyword-spotting, role: backbone, status: planned}
   dwconv2d:
     tflite: [DEPTHWISE_CONV_2D]
