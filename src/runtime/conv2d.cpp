@@ -99,17 +99,6 @@ infr_status build_conv_plan(const infr_tensor* input, const infr_tensor* filter,
      * 采集路径仍按单位步长取抽头，所以扩张窗口今天是**拒绝**，不是拿错像素作答。下面的几何
      * 已经按有效核算好，等采集落地时只剩循环本身。 */
     plan->dense_window = ((plan->dilation_h == 1U) && (plan->dilation_w == 1U)) ? 1U : 0U;
-    /* `conv_dilation.cpp` compares a dilated window against a definition written out independently
-     * and it **fails**: the stepped frame gather and the extent agree, so the pixels do not. Until
-     * that is found, a dilated window is refused rather than answered -- the geometry above stays
-     * correct so the refusal is the only thing a caller can observe.
-     *
-     * `conv_dilation.cpp` 把扩张窗口与独立写出的定义对比，结果是**红**：范围与几何一致，像素
-     * 不一致。在找到成因之前，扩张窗口一律拒绝而不是作答——上面的几何保持正确，于是调用方能
-     * 观察到的只有这条拒绝。 */
-    if (plan->dense_window == 0U) {
-        return INFR_ERR_UNSUPPORTED;
-    }
 
     if (params->in_channels != plan->in_c || params->out_channels != plan->out_c) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -367,7 +356,14 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
    *
    * 融合路径要 gather 每个输出通道一个窗口，所以需要 `out_channels * 9` 个
    * float， 而逐通道路径只要一个窗口。 */
-    const bool fused3x3 = (plan.kh == 3U) && (plan.kw == 3U) && (plan.in_per_group == 1U) && (dwconv != nullptr);
+    /* `in_per_group == 1` is true for a one-channel dense layer too, so this path answered a dense
+     * window over a *dilated* extent until `dense_window` joined the condition: the extent was
+     * right and the pixels were not, which is what `conv_dilation.cpp` caught.
+     *
+     * 单通道的稠密层同样满足 `in_per_group == 1`，所以这条路径曾经在**扩张**范围上答出一个稠密
+     * 窗口：范围对、像素错，正是 `conv_dilation.cpp` 抓到的那个样子。 */
+    const bool fused3x3 = (plan.kh == 3U) && (plan.kw == 3U) && (plan.in_per_group == 1U) &&
+                          (plan.dense_window != 0U) && (dwconv != nullptr);
     /* A pair of pixels along x is answered by ONE `fc` call when the whole channel set is one group
      * and the shape fits the paired body: `window_len` a whole number of sixteen-element passes and
      * at least eight rows. The two windows then sit next to each other in the buffer, the
