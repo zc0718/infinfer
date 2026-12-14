@@ -141,6 +141,24 @@ typedef struct infr_blob_node {
      * @brief [zh] 最多四个算子参数，按文件里的存法。
      */
     uint32_t params[4];
+    /**
+     * @brief [en] The two words v6 appends: a convolution's dilation. `1` for every image written
+     *        before v6, which is what the reader fills in -- not `0`, because a zero dilation
+     *        would tell the gather that a filter reads one element.
+     *
+     * A v6 image could be *written* from the day the importer learned `dilations`; what kept the
+     * operator out of reach was this reader: `infr_blob_graph_node` sized versions 4 and 5 and
+     * let 6 fall through to the 36-byte v2 record, so every offset in a v6 image was wrong.
+     * @brief [zh] v6 追加的两个词：卷积的扩张。v6 之前的映像都是 `1`——读取器填的就是 `1`，不是
+     *        `0`，因为扩张为零等于告诉采集“滤波器只读一个元素”。
+     *
+     * v6 映像从导入器学会 `dilations` 那天起就**写得出来**；让算子够不着的正是这个读取器：
+     * `infr_blob_graph_node` 只为版本 4 和 5 算了记录尺寸，让 6 落回 36 字节的 v2 记录，于是
+     * v6 映像里的每一个偏移都是错的。
+     * @since 0.1.0
+     */
+    uint32_t dilation_h;
+    uint32_t dilation_w;
 } infr_blob_node;
 
 /**

@@ -636,6 +636,12 @@ public:
                 params.conv.pad_bottom = params.conv.pad_h;
                 params.conv.pad_right = params.conv.pad_w;
                 params.conv.groups = node.params[3] == 0U ? 1U : node.params[3];
+                /* A v6 image carries the dilation the four numbers cannot express; an older one
+                 * reports 1 and 1, which is what an undilated convolution is.
+                 *
+                 * v6 映像带着那四个数表达不了的扩张；更旧的映像报 1 和 1，而那就是无扩张卷积。 */
+                params.conv.dilation_h = node.dilation_h;
+                params.conv.dilation_w = node.dilation_w;
                 row.params = &params.conv;
             } else if (std::strcmp(op, "max_pool2d") == 0) {
                 /* `p = (kernel, stride, pad, 0)`, symmetric in both axes: the importer refuses a

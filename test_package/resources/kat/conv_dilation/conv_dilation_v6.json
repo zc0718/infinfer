@@ -1,0 +1,10 @@
+{
+  "what": "One 3x3 convolution with dilation 2, pad 2, 3 input channels, 4 output channels, 8x8 input. The only image in this tree whose node records are the v6 width (92 B) and whose convolution carries a dilation.",
+  "why": "v6 could be written from the day the ONNX importer learned `dilations`, and the library's own reader never learned the width: `infr_blob_graph_node` sized versions 4 and 5 and let 6 fall through to the 36-byte v2 record, so every offset in a v6 image was wrong. This file is the bytes that keep `src/format/blob_graph.cpp` honest, because the QA reader used by the KAT chains had known v6 all along.",
+  "producer": "infinfer_python.onnx_to_infr() over a one-node ONNX Conv(dilations=[2,2], pads=[2,2,2,2]); the ONNX model is 1148 B and is spelled out in the commit that added this file",
+  "generated": "2026-12-14",
+  "version": 6,
+  "nodes": 3,
+  "slots": 4,
+  "reference": "ONNX Runtime on the same weights and input agrees with the library to 1.9e-06 after the output is read NHWC->NCHW"
+}

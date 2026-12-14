@@ -60,7 +60,7 @@
       "id": "segmentation",
       "name": "segmentation family (YOLO-seg / DeepLab shape)",
       "status": "planned",
-      "why": "the family dilation was paid for, and the only one whose remaining gap is a format field rather than an algorithm",
+      "why": "the family dilation was paid for — runtime since A-1, and since this pass the image carries it too (v6 read back with 1.907e-06 against ONNX Runtime) — so what this family still waits on is the bilinear branch, nothing else",
       "sources": [
         "Chen et al., Encoder-Decoder with Atrous Separable Convolution for Semantic Image Segmentation (DeepLabV3+, 2018)",
         "YOLO-seg proto tail: 1x1 conv + transpose conv + crop",
@@ -118,9 +118,8 @@
       "id": "conv-dilation-blob",
       "model": "segmentation",
       "row": "conv2d",
-      "state": "pending",
-      "rank": 1,
-      "why": "the runtime computes dilation since A-1, but a blob node still cannot carry it (v6, A-3): until the record has the two fields, a real DeepLab export cannot reach the path that was just paid for"
+      "state": "paid",
+      "paid_by": "the importer writes a v6 record when any node is spaced, and `src/format/blob_graph.cpp` — the library's own reader — sized versions 4 and 5 only, so a v6 image decoded at the 36-byte v2 stride and every offset was wrong; fixed here, measured on a real dilated conv by reading the output NHWC->NCHW: max |diff| vs ONNX Runtime = 1.907e-06 (dilation 1: 2.861e-06). `test_package/resources/kat/conv_dilation/conv_dilation_v6.blob` (1232 B) keeps the reader honest"
     },
     {
       "id": "bn-fold",
@@ -134,7 +133,7 @@
       "model": "segmentation",
       "row": "resize",
       "state": "pending",
-      "rank": 2,
+      "rank": 1,
       "why": "DeepLab / any FPN-shaped decoder upsamples bilinearly; the row serves nearest-neighbour only, so the segmentation family still waits on a window arithmetic the library already knows how to do"
     },
     {
@@ -149,7 +148,7 @@
       "model": "yolo-detector",
       "row": null,
       "state": "pending",
-      "rank": 3,
+      "rank": 2,
       "why": "decided, not deferred again: yolo-detector's v8+ branch is in scope (C2f splits the channel axis and there is no v8 without it). There is no row yet because a row would claim SPLIT/SPLIT_V to the .tflite front end and Split to ONNX, and neither importer reads any of them -- paying means the row, two importer branches and a fixture, in that order"
     },
     {

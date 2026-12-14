@@ -242,6 +242,8 @@ infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, in
         node_size = kNodeSizeV4;
     } else if (blob->version == 5U) {
         node_size = kNodeSizeV5;
+    } else if (blob->version == 6U) {
+        node_size = kNodeSizeV6;
     }
     uint64_t at = kHeaderSize + (static_cast<uint64_t>(blob->node_count) * node_size);
     for (uint32_t i = 0U; i < index; ++i) {
@@ -340,6 +342,14 @@ infr_status infr_blob_graph_node(const infr_blob_graph* blob, uint32_t index, in
     } else if (blob->version == 5U) {
         node_size = kNodeSizeV5;
         ref_max = kRefMaxV5;
+    } else if (blob->version == 6U) {
+        /* v6 is v5 plus two words, so the reference limit is v5's sixteen -- not v2's ten. Sizing
+         * only the version check and leaving 6 out is what made every offset in a v6 image wrong.
+         *
+         * v6 就是 v5 多两个词，所以引用上限是 v5 的十六——不是 v2 的十。只写版本检查、把 6 落下，
+         * 正是 v6 映像里每个偏移都错的原因。 */
+        node_size = kNodeSizeV6;
+        ref_max = kRefMaxV5;
     }
     const uint8_t* at = blob->graph + kHeaderSize + (static_cast<uint64_t>(index) * node_size);
     memset(out, 0, sizeof(*out));
@@ -394,6 +404,18 @@ infr_status infr_blob_graph_node(const infr_blob_graph* blob, uint32_t index, in
         for (uint32_t i = 0U; i < 4U; ++i) {
             out->params[i] = read_u32(at + 20U + (i * 4U));
         }
+    }
+    /* The two words v6 appends. Older images get `1`, never `0`: a zero dilation would tell the
+     * gather a filter reads a single element, which is a silent wrong answer rather than a missing
+     * feature.
+     *
+     * v6 追加的两个词。旧映像是 `1`、不是 `0`：扩张为零会告诉采集“滤波器只读一个元素”，那是
+     * 静默的错误答案，而不是少了某个功能。 */
+    out->dilation_h = 1U;
+    out->dilation_w = 1U;
+    if (blob->version >= 6U) {
+        out->dilation_h = read_u32(at + 84U);
+        out->dilation_w = read_u32(at + 88U);
     }
     return INFR_OK;
 }

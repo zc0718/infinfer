@@ -159,3 +159,58 @@ TEST(BlobGraphPublic, FeedsTheRuntimeStructsAndCopiesConstants) {
         EXPECT_EQ(record.outputs[k], nodes[0].outputs[k]);
     }
 }
+
+/* A v6 image: the width v6 could be *written* at from the day the importer learned `dilations`,
+ * and the one the library's own reader never learned. `infr_blob_graph_node` sized versions 4 and
+ * 5 and let 6 fall through to the 36-byte v2 record, so every offset in a v6 image was wrong --
+ * and nothing noticed, because the reader the KAT chains use (the QA tree's `blob_graph.hpp`) had
+ * known v6 all along. Two readers, one of them updated: the drift this case exists to stop.
+ *
+ * The image is 1232 bytes: one `input` declaration and one 3x3 convolution with dilation 2. The
+ * assertion that matters is not the byte count but the two words at offset 84 and 88 -- they are
+ * the whole reason v6 exists.
+ *
+ * v6 映像：从导入器学会 `dilations` 那天起就**写得出来**的宽度，也是库自己的读器一直没学会的那个。
+ * `infr_blob_graph_node` 只为版本 4 和 5 算了记录尺寸，让 6 落回 36 字节的 v2 记录，于是 v6 映像里
+ * 每个偏移都错——而且没人发现，因为 KAT 链用的读器（QA 树的 `blob_graph.hpp`）一直认得 v6。两个读器、
+ * 只更新了一个：这个用例就是用来拦住这种漂移的。
+ *
+ * 映像 1232 字节：一条 `input` 声明加一个扩张为 2 的 3×3 卷积。真正要断言的不是字节数，而是偏移 84
+ * 与 88 处的两个词——它们正是 v6 存在的全部理由。
+ */
+TEST(BlobGraphPublic, AV6ImageReportsTheDilationItsRecordCarries) {
+    const std::string path = std::string(RESOURCES_PATH) + "/kat/conv_dilation/conv_dilation_v6.blob";
+    const std::vector<unsigned char> bytes = read_bytes(path);
+    ASSERT_FALSE(bytes.empty());
+
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<uint32_t>(bytes.size()), &blob));
+    EXPECT_EQ(6U, blob.version);
+    ASSERT_EQ(3U, blob.node_count);
+
+    /* The declaration carries no dilation of its own, and the reader must answer `1` rather than
+     * `0`: a zero dilation tells the gather a filter reads one element, which is a wrong answer
+     * that looks like a working graph.
+     *
+     * 声明节点自己没有扩张，而读器必须回答 `1` 而不是 `0`：扩张为零会告诉采集"滤波器只读一个元素"，
+     * 那是一个看起来像正常图的错误答案。 */
+    infr_blob_node declaration{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_node(&blob, 0U, &declaration));
+    EXPECT_EQ(1U, declaration.dilation_h);
+    EXPECT_EQ(1U, declaration.dilation_w);
+
+    infr_blob_node conv{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_node(&blob, 1U, &conv));
+    ASSERT_STREQ("conv2d", conv.op);
+    EXPECT_EQ(2U, conv.dilation_h);
+    EXPECT_EQ(2U, conv.dilation_w);
+    /* The geometry the four words carry is unaffected by the width of the record: kh, stride, pad,
+     * groups. Reading them at the wrong offset is exactly what the version table used to do.
+     *
+     * 四个参数词携带的几何与记录宽度无关：核、步长、填充、分组。在错误的偏移上读它们，正是那张版本表
+     * 以前做的事。 */
+    EXPECT_EQ(3U, conv.params[0]);
+    EXPECT_EQ(1U, conv.params[1]);
+    EXPECT_EQ(2U, conv.params[2]);
+    EXPECT_EQ(1U, conv.params[3]);
+}
