@@ -63,6 +63,15 @@ static float group_scale[ROWS * K / GROUP];
 #ifndef REPS
 #define REPS 1
 #endif
+/* How many activation rows share one decoded matrix. The shipped graph decodes **once** and then
+ * runs `fc` per row, so this is the knob that decides whether the decode is amortised -- and the
+ * reason the reading has to be taken at more than one value of it.
+ *
+ * 多少行激活共用一份解出来的矩阵。出货图**只解一次**，然后按行跑 `fc`，所以这个旋钮决定解码是否被
+ * 摊薄——也正是读数必须在不止一个取值上取的原因。 */
+#ifndef BATCH
+#define BATCH 1
+#endif
 
 /* mode 0: int8 weights, one row at a time, sixteen elements per pass. */
 static void run_i8(void) {
@@ -161,15 +170,24 @@ static void decode_i4(void) {
 
 static void run_i4_then_f32(void) {
     uint32_t r;
+    uint32_t b;
     decode_i4();
-    for (r = 0; r < ROWS; ++r) {
-        const float *wp = wdec + (size_t)r * K;
-        float32x4_t acc = vdupq_n_f32(0.0F);
-        uint32_t i = 0U;
-        for (; i + 4U <= K; i += 4U) {
-            acc = vmlaq_f32(acc, vld1q_f32(xf + i), vld1q_f32(wp + i));
+    /* The same decoded matrix serves `BATCH` activation rows: decoding once and reusing is what the
+     * graph does (one `dequantize_i4` node, then `fc` per row), so this loop is the shape the plan
+     * proposes to amortise.
+     *
+     * 同一份解出来的矩阵服务 `BATCH` 行激活：解一次、反复用，正是图做的事（一个 `dequantize_i4`
+     * 节点，然后按行 `fc`），所以这个循环就是计划想摊薄的那个形状。 */
+    for (b = 0U; b < BATCH; ++b) {
+        for (r = 0; r < ROWS; ++r) {
+            const float *wp = wdec + (size_t)r * K;
+            float32x4_t acc = vdupq_n_f32(0.0F);
+            uint32_t i = 0U;
+            for (; i + 4U <= K; i += 4U) {
+                acc = vmlaq_f32(acc, vld1q_f32(xf + i), vld1q_f32(wp + i));
+            }
+            out[r] = out[r] + (int32_t)vaddvq_f32(acc);
         }
-        out[r] = (int32_t)vaddvq_f32(acc);
     }
 }
 
