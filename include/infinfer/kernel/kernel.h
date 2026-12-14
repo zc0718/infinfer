@@ -136,7 +136,19 @@ typedef enum infr_quant_kind { /* NOLINT(performance-enum-size): these are C ABI
    * @brief [en] One scale/zero point per channel.
    * @brief [zh] 每个通道各一组 scale/zero point。
    */
-                               INFR_QUANT_PER_CHANNEL = 2
+                               INFR_QUANT_PER_CHANNEL = 2,
+                               /**
+                                * @brief [en] One scale per **group** of weights along the dot
+                                *            axis; 4-bit weights are what needs it, because one
+                                *            scale per output channel is too coarse for four bits.
+                                * @brief [zh] 沿点积轴每**一组**权重一个 scale；4 位权重需要它，
+                                *            因为四位上每输出通道一个 scale 太粗。
+                                * @note [en] `channel_count` carries the group size, the same way
+                                *           `dot` carries its row count there.
+                                * @note [zh] 组大小由 `channel_count` 携带，与 `dot` 在同一个
+                                *           字段里携带行数是同一种做法。
+                                */
+                               INFR_QUANT_PER_GROUP = 3
 } infr_quant_kind;
 
 /**
@@ -806,6 +818,27 @@ infr_status infr_quantize_i8(const float *in, int8_t *out, uint32_t n, const inf
  * @since 0.1.0
  */
 infr_status infr_dequantize_i8(const int8_t *in, float *out, uint32_t n, const infr_quant *quant);
+
+/**
+ * @brief [en] Decode packed 4-bit weights into floats, one scale per group.
+ * @brief [zh] 把打包的 4 位权重解码成 float，每组一个 scale。
+ * @param in [en] Packed nibbles; element `i` is the low nibble of byte `i / 2` when `i` is
+ *               even and the high nibble when it is odd, minus the 8 that makes the range
+ *               symmetric.
+ * @param in [zh] 打包的半字节；元素 `i` 在 `i` 为偶数时是字节 `i / 2` 的低半字节、为奇数时是
+ *               高半字节，再减掉使之对称的 8。
+ * @param out [en] `n` floats.
+ * @param out [zh] `n` 个 float。
+ * @param n [en] Number of **decoded** values, i.e. twice the byte count of `in`.
+ * @param n [zh] **解码后**的元素个数，即 `in` 字节数的两倍。
+ * @param quant [en] `kind` must be `INFR_QUANT_PER_GROUP`; `channel_count` is the group size
+ *               and `channel_scales` holds `ceil(n / group_size)` entries.
+ * @param quant [zh] `kind` 必须是 `INFR_QUANT_PER_GROUP`；`channel_count` 是组大小，
+ *               `channel_scales` 有 `ceil(n / group_size)` 项。
+ * @return INFR_OK on success; INFR_ERR_* otherwise.
+ * @since 0.1.0
+ */
+infr_status infr_dequantize_i4(const uint8_t *in, float *out, uint32_t n, const infr_quant *quant);
 
 /**
  * @brief [en] A kernel body: arrays of input/output pointers plus an element
