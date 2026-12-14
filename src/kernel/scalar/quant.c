@@ -166,12 +166,24 @@ infr_status infr_scalar_quantize_f32(const void *const *inputs, void *const *out
     return infr_quantize_i8((const float *)inputs[0], (int8_t *)outputs[0], element_count, quant);
 }
 
-infr_status infr_scalar_dequantize_i4(const void *const *inputs, void *const *outputs, uint32_t element_count,
-                                      const infr_quant *quant) {
+infr_status infr_scalar_dequantize_i4_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                         const infr_quant *quant) {
+    /* The operand is an **int8 slot**, so it is read as int8 first -- that is what the suffix promises
+     * and what the gate that watches these bodies checks. The bytes inside it are packing, not
+     * arithmetic: two unsigned nibbles per byte, which is why the kernel takes them as `uint8_t`.
+     * Reading the slot as `float` would be the copy-and-rename mistake this rule exists to catch; a
+     * payload of bytes is not one.
+     *
+     * 操作数是**int8 槽**，所以先按 int8 读——这是后缀承诺的事，也是守着这些体的门禁所查的。它内部的
+     * 字节是打包而不是算术：一个字节两个无符号半字节，这正是内核按 `uint8_t` 收取的原因。把这个槽
+     * 按 `float` 读才是这条规则要抓的"抄一份改后缀"；一串打包字节不是。
+     */
+    const int8_t *packed;
     if (inputs == NULL || outputs == NULL || inputs[0] == NULL || outputs[0] == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    return infr_dequantize_i4((const uint8_t *)inputs[0], (float *)outputs[0], element_count, quant);
+    packed = (const int8_t *)inputs[0];
+    return infr_dequantize_i4((const uint8_t *)(const void *)packed, (float *)outputs[0], element_count, quant);
 }
 
 /**

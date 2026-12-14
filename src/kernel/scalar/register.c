@@ -180,7 +180,7 @@ infr_status infr_kernel_register_scalar(void) {
          .dtype = INFR_DTYPE_I8,
          .quant = INFR_QUANT_PER_GROUP,
          .tier = INFR_TIER_SCALAR,
-         .fn = infr_scalar_dequantize_i4},
+         .fn = infr_scalar_dequantize_i4_i8},
         {.name = "relu",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,

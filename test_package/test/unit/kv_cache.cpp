@@ -5,7 +5,9 @@
 
 #include <gtest/gtest.h>
 
+#include <infinfer/runtime/graph.h>
 #include <infinfer/runtime/kv_cache.h>
+#include <infinfer/runtime/workspace.h>
 // Conan::ImportEnd
 
 /*!
@@ -200,11 +202,13 @@ TEST(KvCache, InitNamesItsRefusals) {
     std::vector<std::uint8_t> buffer(64U, 0U);
     infr_kv_cache cache{};
 
-    /* fp16 is a schedule question, and the answer is "not yet" (P2-1), not "your
-   * typo".
+    /* fp16 used to be a schedule question -- the answer was "not yet", not "your typo". It is a
+   * region now, because the two conversion routines give a reader floats, so the only sizes left
+   * are the three the format has and 3 is a typo after all.
    *
-   * fp16 是排期问题，答案是"还没有"（P2-1），不是"你打错了"。 */
-    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_kv_cache_init(&cache, buffer.data(), buffer.size(), 1U, 1U, 2U, 4U, 2U));
+   * fp16 曾经是排期问题——答案是"还没有"，不是"你打错了"。现在它是一块区域，因为那两个转换例程
+   * 能给出 float，于是只剩格式真正拥有的三个尺寸，而 3 终究是笔误。 */
+    EXPECT_EQ(INFR_OK, infr_kv_cache_init(&cache, buffer.data(), buffer.size(), 1U, 1U, 2U, 4U, 2U));
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_kv_cache_init(&cache, buffer.data(), buffer.size(), 1U, 1U, 2U, 4U, 3U));
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_kv_cache_init(&cache, buffer.data(), buffer.size(), 0U, 1U, 2U, 4U, 4U));
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_kv_cache_init(&cache, buffer.data(), buffer.size(), 1U, 1U, 2U, 0U, 4U));
@@ -234,4 +238,145 @@ TEST(KvCache, InitNamesItsRefusals) {
     EXPECT_EQ(nullptr, infr_kv_cache_k(&empty, 0U, 0U));
     EXPECT_EQ(nullptr, infr_kv_cache_v(&empty, 0U, 0U));
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_kv_cache_reset(nullptr));
+}
+
+TEST(KvCache, Fp16IsHalfTheBytesAndThePlaneRoundTrips) {
+    /* fp16 is a **storage** decision: the region is half the bytes and the numbers read back
+     * unchanged for every value a half can hold. The bit patterns are checked against the canonical
+     * encodings, so a converter that agreed with itself would still be caught.
+     *
+     * fp16 是**存储**决定：区域只有一半字节，而一个半精度能表示的值读回来一字不差。位模式对的是
+     * 规范编码，于是"与自己一致"的转换器照样会被抓住。 */
+    const std::uint32_t fp32_bytes = infr_kv_cache_bytes(1U, 1U, 4U, 2U, 4U);
+    const std::uint32_t fp16_bytes = infr_kv_cache_bytes(1U, 1U, 4U, 2U, 2U);
+    EXPECT_EQ(64U, fp32_bytes) << "1 layer * 2 planes * 1 head * 2 slots * 4 dims * 4 bytes";
+    EXPECT_EQ(fp32_bytes / 2U, fp16_bytes);
+
+    std::vector<std::uint8_t> storage(fp16_bytes, 0U);
+    infr_kv_cache cache{};
+    ASSERT_EQ(INFR_OK, infr_kv_cache_init(&cache, storage.data(), storage.size(), 1U, 1U, 4U, 2U, 2U));
+    EXPECT_EQ(2U, cache.elem_size);
+
+    const std::vector<float> values{1.0F, -2.0F, 0.5F, 3.25F, 0.0F, -0.0F, 65504.0F, -1.5F};
+    ASSERT_EQ(8U, values.size());
+    ASSERT_EQ(INFR_OK, infr_kv_cache_plane_store_f32(&cache, infr_kv_cache_k(&cache, 0U, 0U), values.data()));
+
+    const auto* halves = static_cast<const std::uint16_t*>(infr_kv_cache_k(&cache, 0U, 0U));
+    ASSERT_NE(nullptr, halves);
+    EXPECT_EQ(0x3C00U, halves[0]) << "1.0";
+    EXPECT_EQ(0xC000U, halves[1]) << "-2.0";
+    EXPECT_EQ(0x3800U, halves[2]) << "0.5";
+    EXPECT_EQ(0x4280U, halves[3]) << "3.25";
+    EXPECT_EQ(0x0000U, halves[4]) << "+0.0";
+    EXPECT_EQ(0x8000U, halves[5]) << "-0.0";
+    EXPECT_EQ(0x7BFFU, halves[6]) << "the largest finite half";
+    EXPECT_EQ(0xBE00U, halves[7]) << "-1.5";
+
+    std::vector<float> back(values.size(), 0.0F);
+    ASSERT_EQ(INFR_OK, infr_kv_cache_plane_load_f32(&cache, infr_kv_cache_k(&cache, 0U, 0U), back.data()));
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        EXPECT_EQ(values[i], back[i]) << "element " << i;
+    }
+}
+
+TEST(KvCache, AThirdElementSizeIsARefusalNotAScheduleQuestion) {
+    /* `elem_size` 2 used to answer UNSUPPORTED because nothing could read the region. It can now, so
+     * the only sizes left are the three the format has -- and 3 is a typo, not a plan.
+     *
+     * `elem_size` 为 2 曾经答 UNSUPPORTED，因为没人能读那块区域。现在能读了，于是只剩格式真正拥有的
+     * 三个尺寸——而 3 是笔误，不是计划。 */
+    EXPECT_EQ(0U, infr_kv_cache_bytes(1U, 1U, 4U, 2U, 3U));
+    std::vector<std::uint8_t> storage(64U, 0U);
+    infr_kv_cache cache{};
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              infr_kv_cache_init(&cache, storage.data(), storage.size(), 1U, 1U, 4U, 2U, 3U));
+
+    /* An int8 region takes neither conversion: its bytes are quantised against a scale the region
+     * does not carry, so both routines refuse rather than reinterpret.
+     *
+     * int8 区两种转换都不接：它的字节按一个本区域不携带的 scale 量化，于是两个例程都拒绝，而不是
+     * 重新解释。 */
+    infr_kv_cache quantised{};
+    ASSERT_EQ(INFR_OK, infr_kv_cache_init(&quantised, storage.data(), storage.size(), 1U, 1U, 4U, 2U, 1U));
+    const std::vector<float> values(8, 0.5F);
+    std::vector<float> back(8, 0.0F);
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED,
+              infr_kv_cache_plane_store_f32(&quantised, infr_kv_cache_k(&quantised, 0U, 0U), values.data()));
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED,
+              infr_kv_cache_plane_load_f32(&quantised, infr_kv_cache_k(&quantised, 0U, 0U), back.data()));
+}
+
+TEST(KvCache, AttentionOverFp16StoredKeysAgreesWithFp32StoredOnes) {
+    /* The whole point of fp16 KV: attention is unchanged because the routine is handed floats. This
+     * case builds the same K/V twice -- once stored as fp32, once as fp16 and read back -- and holds
+     * the two answers to `1e-3`. That tolerance is the fixture's, not the format's: every value here
+     * is exactly representable as a half, so the only difference the two paths can show is one the
+     * test would have to invent.
+     *
+     * fp16 KV 的全部要义：attention 不变，因为例程拿到的是 float。本用例把同一份 K/V 建两次——一次按
+     * fp32 存、一次按 fp16 存再读回——并把两个答案扣在 `1e-3` 内。那个容差属于夹具而不属于格式：
+     * 这里每个值都能被半精度精确表示，所以两条路能出现的差别只可能是用例自己编出来的。 */
+    const std::uint32_t heads = 2U;
+    const std::uint32_t positions = 2U;
+    const std::uint32_t dim = 4U;
+    const std::vector<float> q{1.0F,  0.0F,   0.5F,  -1.0F, 0.25F, 1.0F, -0.5F, 2.0F,
+                               0.75F, -0.25F, 1.25F, 0.5F,  -1.5F, 0.5F, 0.0F,  1.0F};
+    std::vector<float> k(positions * dim);
+    std::vector<float> v(positions * dim);
+    for (std::uint32_t i = 0; i < positions * dim; ++i) {
+        k[i] = static_cast<float>(static_cast<int>(i % 5U) - 2) * 0.5F;
+        v[i] = static_cast<float>(static_cast<int>(i % 3U) - 1) * 0.25F;
+    }
+
+    infr_attention_params params{};
+    params.heads = heads;
+    params.scale = 0.5F;
+    params.causal = 0U;
+
+    infr_shape q_shape{};
+    infr_shape kv_shape{};
+    const std::uint32_t q_dims[3] = {heads, positions, dim};
+    const std::uint32_t kv_dims[3] = {1U, positions, dim};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&q_shape, 3U, q_dims));
+    ASSERT_EQ(INFR_OK, infr_shape_init(&kv_shape, 3U, kv_dims));
+
+    /* One helper per storage size: the fp32 cache hands its plane back as it is, the fp16 one goes
+     * through the conversion, and everything downstream is the same code.
+     *
+     * 每个存储尺寸一个助手：fp32 缓存把平面原样交回，fp16 那份经过转换，而下游是同一条代码。 */
+    const auto run_with = [&](std::uint32_t elem_size) {
+        std::vector<std::uint8_t> storage(infr_kv_cache_bytes(1U, 1U, dim, positions, elem_size), 0U);
+        infr_kv_cache cache{};
+        EXPECT_EQ(INFR_OK,
+                  infr_kv_cache_init(&cache, storage.data(), storage.size(), 1U, 1U, dim, positions, elem_size));
+        EXPECT_EQ(INFR_OK, infr_kv_cache_plane_store_f32(&cache, infr_kv_cache_k(&cache, 0U, 0U), k.data()));
+        EXPECT_EQ(INFR_OK, infr_kv_cache_plane_store_f32(&cache, infr_kv_cache_v(&cache, 0U, 0U), v.data()));
+        std::vector<float> k_read(k.size(), 0.0F);
+        std::vector<float> v_read(v.size(), 0.0F);
+        EXPECT_EQ(INFR_OK, infr_kv_cache_plane_load_f32(&cache, infr_kv_cache_k(&cache, 0U, 0U), k_read.data()));
+        EXPECT_EQ(INFR_OK, infr_kv_cache_plane_load_f32(&cache, infr_kv_cache_v(&cache, 0U, 0U), v_read.data()));
+
+        std::vector<float> out(q.size(), 0.0F);
+        std::vector<float> q_copy(q);
+        infr_tensor q_t{};
+        infr_tensor k_t{};
+        infr_tensor v_t{};
+        infr_tensor out_t{};
+        EXPECT_EQ(INFR_OK, infr_tensor_init(&q_t, q_copy.data(), INFR_DTYPE_F32, &q_shape));
+        EXPECT_EQ(INFR_OK, infr_tensor_init(&k_t, k_read.data(), INFR_DTYPE_F32, &kv_shape));
+        EXPECT_EQ(INFR_OK, infr_tensor_init(&v_t, v_read.data(), INFR_DTYPE_F32, &kv_shape));
+        EXPECT_EQ(INFR_OK, infr_tensor_init(&out_t, out.data(), INFR_DTYPE_F32, &q_shape));
+        alignas(8) std::uint8_t workspace_bytes[128] = {};
+        infr_workspace workspace{};
+        EXPECT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+        EXPECT_EQ(INFR_OK, infr_attention_f32(&q_t, &k_t, &v_t, &params, &out_t, &workspace));
+        return out;
+    };
+
+    const std::vector<float> as_fp32 = run_with(4U);
+    const std::vector<float> as_fp16 = run_with(2U);
+    ASSERT_EQ(as_fp32.size(), as_fp16.size());
+    for (std::size_t i = 0; i < as_fp32.size(); ++i) {
+        EXPECT_NEAR(as_fp32[i], as_fp16[i], 1e-3F) << "element " << i;
+    }
 }

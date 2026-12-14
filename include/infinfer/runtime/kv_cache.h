@@ -107,8 +107,8 @@ typedef struct infr_kv_cache {
  * @param head_dim [zh] 每个头的维度。
  * @param max_seq [en] Token slots.
  * @param max_seq [zh] token 槽数。
- * @param elem_size [en] 1 (int8) or 4 (fp32).
- * @param elem_size [zh] 1（int8）或 4（fp32）。
+ * @param elem_size [en] 1 (int8), 2 (fp16) or 4 (fp32).
+ * @param elem_size [zh] 1（int8）、2（fp16）或 4（fp32）。
  * @return [en] `layers * 2 * kv_heads * max_seq * head_dim * elem_size`, or `0` for a zero axis,
  *         an unsupported `elem_size`, or a product that does not fit in 32 bits.
  * @return [zh] `layers * 2 * kv_heads * max_seq * head_dim * elem_size`；任一轴为 0、`elem_size`
@@ -140,18 +140,13 @@ uint32_t infr_kv_cache_bytes(uint32_t layers, uint32_t kv_heads, uint32_t head_d
  * @param head_dim [zh] 每个头的维度。
  * @param max_seq [en] Token slots.
  * @param max_seq [zh] token 槽数。
- * @param elem_size [en] 1 (int8) or 4 (fp32).
- * @param elem_size [zh] 1（int8）或 4（fp32）。
- * @return [en] `INFR_OK`; `INFR_ERR_INVALID_ARGUMENT` for a null pointer or a zero axis;
- *         `INFR_ERR_UNSUPPORTED` for `elem_size` 2 (fp16 waits for P2-1); `INFR_ERR_BUFFER_TOO_SMALL`
- *         when `bytes` is under what the shape needs.
- * @return [zh] `INFR_OK`；空指针或零轴返回 `INFR_ERR_INVALID_ARGUMENT`；`elem_size` 为 2（fp16
- *         等 P2-1）返回 `INFR_ERR_UNSUPPORTED`；`bytes` 小于该形状所需时返回
- *         `INFR_ERR_BUFFER_TOO_SMALL`。
- * @note [en] The length starts at `0` and the buffer is **not** zeroed here: init answers "can this
- *           region exist", and a caller that wanted zeros says so by calling `infr_kv_cache_reset`.
- * @note [zh] 长度从 `0` 开始，而且这里**不**清零缓冲区：init 回答的是"这块区域能不能存在"，
- *           想要全零的调用方自己调 `infr_kv_cache_reset`。
+ * @param elem_size [en] 1 (int8), 2 (fp16) or 4 (fp32).
+ * @param elem_size [zh] 1（int8）、2（fp16）或 4（fp32）。
+ * @return [en] `INFR_OK`; `INFR_ERR_INVALID_ARGUMENT` for a null pointer, a zero axis or an
+ *         `elem_size` that is not 1, 2 or 4; `INFR_ERR_BUFFER_TOO_SMALL` when `bytes` is under
+ *         what the shape needs.
+ * @return [zh] `INFR_OK`；空指针、零轴、或 `elem_size` 不是 1/2/4 时返回 `INFR_ERR_INVALID_ARGUMENT`；
+ *         `bytes` 小于该形状所需时返回 `INFR_ERR_BUFFER_TOO_SMALL`。
  * @since 0.1.0
  */
 infr_status infr_kv_cache_init(infr_kv_cache *cache, void *base, size_t bytes, uint32_t layers, uint32_t kv_heads,
@@ -204,6 +199,52 @@ void *infr_kv_cache_v(const infr_kv_cache *cache, uint32_t layer, uint32_t head)
  * @since 0.1.0
  */
 infr_status infr_kv_cache_reset(infr_kv_cache *cache);
+
+/**
+ * @brief [en] Write one plane (`infr_kv_cache_k` or `infr_kv_cache_v`) from floats, in the region's
+ *        own element size.
+ * @brief [zh] 按区域自己的元素尺寸，把一块平面（`infr_kv_cache_k` 或 `infr_kv_cache_v`）从 float 写入。
+ * @param cache [en] An initialised region.
+ * @param cache [zh] 已初始化的区域。
+ * @param plane [en] A plane pointer from `infr_kv_cache_k`/`v`.
+ * @param plane [zh] 来自 `infr_kv_cache_k`/`v` 的平面指针。
+ * @param values [en] `max_seq * head_dim` floats, the plane's whole extent.
+ * @param values [zh] `max_seq * head_dim` 个 float，即该平面的整个范围。
+ * @return [en] `INFR_OK`; `INFR_ERR_INVALID_ARGUMENT` for a null argument;
+ *         `INFR_ERR_UNSUPPORTED` for an int8 region -- those bytes are quantised against a scale the
+ *         region does not carry, so writing floats into it would be a silently different number.
+ * @return [zh] `INFR_OK`；空参数返回 `INFR_ERR_INVALID_ARGUMENT`；int8 区返回
+ *         `INFR_ERR_UNSUPPORTED`——那些字节是按一个区域并不携带的 scale 量化的，把 float 写进去就是
+ *         一个悄悄不同的数。
+ * @note [en] fp16 is stored round-to-nearest-even with denormals flushed: a KV activation below
+ *        `6.1e-5` is below the noise the model was trained in, and supporting denormals would put a
+ *        branch in the decode's inner loop for an exponent range nothing reads.
+ * @note [zh] fp16 按就近偶数舍入存储，非规格化数刷成零：低于 `6.1e-5` 的 KV 激活低于模型训练时的
+ *        噪声，而支持非规格化数要在解码内层循环里为一个没人读的指数区间加分支。
+ * @since 0.1.0
+ */
+infr_status infr_kv_cache_plane_store_f32(const infr_kv_cache *cache, void *plane, const float *values);
+
+/**
+ * @brief [en] Read one plane back as floats, converting fp16 to fp32 exactly.
+ * @brief [zh] 把一块平面按 float 读回，fp16 精确转成 fp32。
+ * @param cache [en] An initialised region.
+ * @param cache [zh] 已初始化的区域。
+ * @param plane [en] A plane pointer from `infr_kv_cache_k`/`v`.
+ * @param plane [zh] 来自 `infr_kv_cache_k`/`v` 的平面指针。
+ * @param values [en] Receives `max_seq * head_dim` floats.
+ * @param values [zh] 接收 `max_seq * head_dim` 个 float。
+ * @return [en] `INFR_OK`; `INFR_ERR_INVALID_ARGUMENT` for a null argument;
+ *         `INFR_ERR_UNSUPPORTED` for an int8 region (same reason as the store routine).
+ * @return [zh] `INFR_OK`；空参数返回 `INFR_ERR_INVALID_ARGUMENT`；int8 区返回
+ *         `INFR_ERR_UNSUPPORTED`（理由同写入例程）。
+ * @note [en] This is what keeps attention in fp32: the routine is handed floats, so every accumulate
+ *        it does is fp32 whatever the cache stores. Storage is a size decision; arithmetic is not.
+ * @note [zh] 这就是 attention 保持在 fp32 的方式：例程拿到的是 float，于是它做的每次累加都是 fp32，
+ *        无论缓存存的是什么。存储是尺寸决定，算术不是。
+ * @since 0.1.0
+ */
+infr_status infr_kv_cache_plane_load_f32(const infr_kv_cache *cache, const void *plane, float *values);
 
 #ifdef __cplusplus
 } /* extern "C" */
