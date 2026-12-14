@@ -843,6 +843,38 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
             }
+        } else if (same_name(node.op, "layer_norm")) {
+            /* Same shape of check as `rms_norm`'s, plus the one this operator has and that one does
+             * not: `axis` has to name a real axis. A `layer_norm` whose `axis` is past the rank would
+             * normalise nothing and return its input unchanged -- a graph that runs and is silently an
+             * identity -- and the routine only says so after the graph was already declared well
+             * formed, which is the wrong moment to find out.
+             *
+             * 与 `rms_norm` 同形的检查，加上这个算子有、那个没有的一条：`axis` 必须点名一条真实存在
+             * 的轴。`axis` 越过秩的 `layer_norm` 什么也不归一化、原样返回输入——一张能跑、却默默变成
+             * 恒等变换的图——而例程要等图已经被宣布合法之后才说这件事，那不是发现它的时机。 */
+            if (node.params == nullptr || node.input_count < 2U || node.input_count > 3U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const infr_shape ln_shape = slot_shape(slots[node.inputs[0]]);
+            const auto* ln_params = static_cast<const infr_layer_norm_params*>(node.params);
+            if (ln_params->axis >= ln_shape.rank) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t i = 0U; i < node.input_count; ++i) {
+                if (slot_dtype(slots[node.inputs[i]]) != INFR_DTYPE_F32) {
+                    return INFR_ERR_UNSUPPORTED;
+                }
+            }
+            const infr_shape ln_out = slot_shape(slots[out]);
+            if (ln_out.rank != ln_shape.rank || ln_out.elem_count != ln_shape.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < ln_shape.rank; ++a) {
+                if (ln_out.dims[a] != ln_shape.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
         } else if (same_name(node.op, "attention")) {
             if (node.params == nullptr || node.input_count != 3U) {
                 return INFR_ERR_INVALID_ARGUMENT;
@@ -1625,7 +1657,7 @@ infr_status infr_graph_forward(infr_graph* graph) {
             }
             continue;
         }
-        if (same_name(node.op, "rms_norm") || same_name(node.op, "attention") ||
+        if (same_name(node.op, "rms_norm") || same_name(node.op, "layer_norm") || same_name(node.op, "attention") ||
             same_name(node.op, "attention_cache")) {
             /* The structured operators call their C routines through tensor views, exactly the way
              * `softmax` does: the geometry lives in the slots, the parameters were attached by the
@@ -1649,6 +1681,27 @@ infr_status infr_graph_forward(infr_graph* graph) {
             if (same_name(node.op, "rms_norm")) {
                 structured = infr_rms_norm_f32(&first, &second, static_cast<const infr_rms_norm_params*>(node.params),
                                                &output_view, scratch);
+            } else if (same_name(node.op, "layer_norm")) {
+                /* Three operands mean `(input, scale, bias)`; two mean the bias is absent, which the
+                 * routine spells as a null tensor rather than as a second flag. Passing the null on
+                 * is what keeps the node and the C API one contract instead of two.
+                 *
+                 * 三个操作数是 `(input, scale, bias)`；两个表示没有 bias，而例程用"空张量"而不是
+                 * 第二个布尔量来表达这件事。把这个空值原样传下去，节点与 C API 才是一份契约而不是两份。 */
+                infr_tensor third{};
+                const infr_tensor* bias_view = nullptr;
+                if (node.input_count == 3U) {
+                    third = slot_view(graph->slots[node.inputs[2]], graph->data[node.inputs[2]]);
+                    bias_view = &third;
+                }
+                /* No workspace: normalising the trailing axes keeps every block contiguous, so the
+                 * routine copies the block into the output and transforms it in place -- its signature
+                 * says so by not taking one.
+                 *
+                 * 不需要工作区：在末尾那些轴上归一化让每块都连续，于是例程把块拷进输出后就地变换
+                 * ——它的签名里没有这个参数，说的就是这件事。 */
+                structured = infr_layer_norm_f32(&first, &second, bias_view,
+                                                 static_cast<const infr_layer_norm_params*>(node.params), &output_view);
             } else if (same_name(node.op, "attention")) {
                 infr_tensor third = slot_view(graph->slots[node.inputs[2]], graph->data[node.inputs[2]]);
                 structured =

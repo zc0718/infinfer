@@ -55,7 +55,8 @@
       "GraphBlobMinimind/OneBlobDecodesTheWholeDecoderToTheModelsOwnLogits"
     ],
     "composed/layer_norm/fp32/none": [
-      "GraphLayerNormF32/NormalisesTheLastAxisWithoutAffine"
+      "GraphLayerNormF32/NormalisesTheLastAxisWithoutAffine",
+      "GraphLayerNormNode/MatchesTheRoutineWithScaleAndBias"
     ],
     "composed/lstm/fp32/none": [
       "GraphLstmF32/OneStepMatchesTheReference"

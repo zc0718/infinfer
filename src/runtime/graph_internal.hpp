@@ -679,6 +679,16 @@ mute node to describe it;
      * ——超集对账发现 `minimind` 只靠测试侧解释器在跑。节点加的是分派，
      * 不是算术：例程本身一字未改（gaps G-685）。 */
     {"rms_norm", nullptr, false, 2U, /*mixed_dtype=*/false, /*composed=*/true},
+    /* `layer_norm` is `rms_norm`'s sibling with the mean subtracted, and the difference that matters
+     * to the node table is its **optional** second weight: the routine takes `(input, scale?, bias?)`,
+     * so the arity is a range -- two operands are "input and scale", three add the bias, and there is
+     * no spelling for "bias without scale" because the C API has none either.
+     *
+     * `layer_norm` 是 `rms_norm` 的兄弟，只多减了一个均值；对节点表有意义的差别是它**可选**的第二
+     * 份权重：例程吃 `(input, scale?, bias?)`，所以元数是一个区间——两个操作数是"输入与 scale"，
+     * 三个再加上 bias，而没有"只有 bias 没有 scale"的拼法，因为 C API 也没有。 */
+    {"layer_norm", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true,
+     /*arity_min=*/2U},
     {"attention", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true},
     {"attention_cache", nullptr, false, 5U, /*mixed_dtype=*/false, /*composed=*/true},
     {"add", nullptr, false, 2U},

@@ -1055,6 +1055,14 @@ composed:
     onnx: [{op: LayerNormalization}]
     uses: [copy, sum, shift, mul, rsqrt, scale, add]
     kat: k5_composed
+    # A node as of 2026-12-14, for the reason `rms_norm` became one: the operator was in the matrix
+    # and reachable from C, and a graph could not name it. Its second weight is optional, so the row
+    # is the one composed entry whose arity is a range rather than a number.
+    #
+    # 自 2026-12-14 起也是节点，理由与 `rms_norm` 当初一样：算子早就在矩阵里、从 C 也能调到，
+    # 而图点不了它的名。它的第二份权重可选，所以这一行是唯一一条元数是一个区间而不是一个数的
+    # 组合行。
+    node: true
     dtype_quant: [[fp32, none]]
     grad: done
     grad_tests: [ComposedGrad/LayerNormIsDifferentiableAsItsOwnArithmetic]
