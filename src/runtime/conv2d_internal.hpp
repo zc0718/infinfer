@@ -59,6 +59,10 @@ struct conv_plan {
      * `(k - 1) * d + 1` 而不是 `k`。 */
     uint32_t dilation_h;
     uint32_t dilation_w;
+    /* 1 when both dilations are 1: every bulk-move path is exact only at unit spacing.
+     *
+     * 两个 dilation 都为 1 时是 1：所有批量移动的路径只在单位间隔下精确。 */
+    uint32_t dense_window;
     uint32_t groups;
     uint32_t in_per_group;
     uint32_t out_per_group;

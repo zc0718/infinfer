@@ -98,9 +98,7 @@ infr_status build_conv_plan(const infr_tensor* input, const infr_tensor* filter,
      *
      * 采集路径仍按单位步长取抽头，所以扩张窗口今天是**拒绝**，不是拿错像素作答。下面的几何
      * 已经按有效核算好，等采集落地时只剩循环本身。 */
-    if (plan->dilation_h != 1U || plan->dilation_w != 1U) {
-        return INFR_ERR_UNSUPPORTED;
-    }
+    plan->dense_window = ((plan->dilation_h == 1U) && (plan->dilation_w == 1U)) ? 1U : 0U;
 
     if (params->in_channels != plan->in_c || params->out_channels != plan->out_c) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -416,7 +414,7 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
     const float* src = in;
     const uint32_t pad_rows = plan.pad_h + plan.pad_bottom;
     const uint32_t pad_cols = plan.pad_w + plan.pad_right;
-    if (((pad_rows != 0U) || (pad_cols != 0U)) && plan.in_c != 0U) {
+    if (((pad_rows != 0U) || (pad_cols != 0U)) && plan.in_c != 0U && (plan.dense_window != 0U)) {
         const uint32_t sh = plan.in_h + pad_rows;
         const uint32_t sw = plan.in_w + pad_cols;
         const size_t stage_floats = static_cast<size_t>(sh) * sw * plan.in_c;
@@ -543,7 +541,7 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
              * （下面）与逐分组窗口（再往下）——稠密卷积走的是后者。内部像素碰不到边界，于是完全
              * 跳过越界判断；只有边框像素保留它，而每个通道平面上这类像素是 O(in_h + in_w) 个，
              * 不是 O(in_h*in_w)。 */
-            const bool interior = (base_y >= 0) && (base_x >= 0) &&
+            const bool interior = (plan.dense_window != 0U) && (base_y >= 0) && (base_x >= 0) &&
                                   (base_y + static_cast<int32_t>(plan.kh) <= static_cast<int32_t>(plan.in_h)) &&
                                   (base_x + static_cast<int32_t>(plan.kw) <= static_cast<int32_t>(plan.in_w));
             /* The second window of a pair has its own bounds answer: pairing is only used when both
@@ -552,7 +550,7 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
              * 一对里的第二个窗口有自己的越界答案：只有两个都在内部时才成对，于是批量移动的 gather
              * 对两者都原样成立。 */
             const int32_t base_x2 = base_x + static_cast<int32_t>(plan.stride_w);
-            const bool interior2 = (base_y >= 0) && (base_x2 >= 0) &&
+            const bool interior2 = (plan.dense_window != 0U) && (base_y >= 0) && (base_x2 >= 0) &&
                                    (base_y + static_cast<int32_t>(plan.kh) <= static_cast<int32_t>(plan.in_h)) &&
                                    (base_x2 + static_cast<int32_t>(plan.kw) <= static_cast<int32_t>(plan.in_w));
             const bool paired = (pair_slots == 2U) && (ox + 1U < plan.out_w) && interior && interior2;
@@ -687,8 +685,8 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
                 } else {
                     for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
                         for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
-                            const int32_t iy = base_y + static_cast<int32_t>(ky);
-                            const int32_t ix = base_x + static_cast<int32_t>(kx);
+                            const int32_t iy = base_y + static_cast<int32_t>(ky * plan.dilation_h);
+                            const int32_t ix = base_x + static_cast<int32_t>(kx * plan.dilation_w);
                             const uint32_t slot = ((ky * plan.kw) + kx) * plan.in_per_group;
                             for (uint32_t ci = 0U; ci < plan.in_per_group; ++ci) {
                                 window[slot + ci] = gather_one(in, plan, channel_base + ci, iy, ix);
@@ -975,7 +973,7 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
     const int8_t* src = in;
     const uint32_t pad_rows = plan.pad_h + plan.pad_bottom;
     const uint32_t pad_cols = plan.pad_w + plan.pad_right;
-    if (((pad_rows != 0U) || (pad_cols != 0U)) && plan.in_c != 0U) {
+    if (((pad_rows != 0U) || (pad_cols != 0U)) && plan.in_c != 0U && (plan.dense_window != 0U)) {
         const uint32_t sh = plan.in_h + pad_rows;
         const uint32_t sw = plan.in_w + pad_cols;
         const size_t stage_bytes = static_cast<size_t>(sh) * sw * plan.in_c;
@@ -1178,8 +1176,8 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
          * 成对是不是本构建里更好的那一种实现，由**库**的规则回答；运行时只提供形状条件。两种实现
          * 都留在构建里，输出逐位相同。 */
 #if defined(__aarch64__)
-        const bool can_pair = (plan.groups == 1U) && (plan.out_per_group == plan.out_c) && (plan.out_w >= 2U) &&
-                              (infr_kernel_pairs_windows() != 0);
+        const bool can_pair = (plan.dense_window != 0U) && (plan.groups == 1U) && (plan.out_per_group == plan.out_c) &&
+                              (plan.out_w >= 2U) && (infr_kernel_pairs_windows() != 0);
 #else
         /* The rule lives in the library and answers 0 on this build; saying so *here* as well is
          * what lets the compiler emit exactly the pre-pairing loop. A runtime false still leaves
@@ -1203,7 +1201,7 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
 
             /* One gather, used once or twice; the channel base travels as an argument. */
             const auto gather_window = [&](int8_t* dst, int32_t bx, uint32_t channel_base) INFR_CONV2D_ALWAYS_INLINE {
-                const bool interior = (base_y >= 0) && (bx >= 0) &&
+                const bool interior = (plan.dense_window != 0U) && (base_y >= 0) && (bx >= 0) &&
                                       (base_y + static_cast<int32_t>(plan.kh) <= static_cast<int32_t>(plan.in_h)) &&
                                       (bx + static_cast<int32_t>(plan.kw) <= static_cast<int32_t>(plan.in_w));
                 if (interior && plan.groups == 1U) {
