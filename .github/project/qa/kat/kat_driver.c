@@ -71,6 +71,9 @@
 #if defined(KAT_CHAIN_K3)
 #include "kat_chain_k3.h"
 #endif
+#if defined(KAT_CHAIN_FCI4)
+#include "kat_chain_fci4.h"
+#endif
 #if defined(KAT_CHAIN_K4)
 #include "kat_chain_k4.h"
 #endif
@@ -246,6 +249,16 @@ typedef kat_k2m_result kat_result;
 #define kat_run kat_k2m_run
 #define kat_expect_len kat_k2m_expect_len
 #define kat_expect kat_k2m_expect
+#elif defined(KAT_CHAIN_FCI4)
+/* Self-comparing: the answer is a float dot product, so a driver-side `memcmp` would hold this
+ * target's rounding to the host's. The chain applies the fixture's `1e-4` rule instead, which is
+ * twenty times below the smallest step a four-bit code can move a weight.
+ *
+ * 自比对：答案是浮点点积，驱动侧的 `memcmp` 会把本目标的舍入绑到宿主上。链改用夹具那条 `1e-4`
+ * 规则，而它比四比特码能挪动权重的最小一步低二十倍。 */
+#define KAT_SELFCOMPARING 1
+typedef kat_fci4_result kat_result;
+#define kat_run kat_fci4_run
 #elif defined(KAT_CHAIN_K4)
 typedef kat_k4_result kat_result;
 #define kat_run kat_k4_run

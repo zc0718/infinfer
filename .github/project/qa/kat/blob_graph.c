@@ -1001,6 +1001,54 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                 status = infr_dequantize_i8(codes, floats, n, &one);
             }
 #endif
+        } else if (node->op == KAT_BLOB_OP_DEQUANTIZE_I4) {
+            /* Four bits per value, one scale per group: the packing a weight-heavy decoder ships
+             * with, decoded here **by this reader's own arithmetic** rather than by
+             * `infr_dequantize_i4`. A chain that called the product kernel would agree with the
+             * library by construction, and the whole point of a second implementation is that it
+             * does not.
+             *
+             * The group size is a quotient -- the decoded extent divided by the table's length --
+             * and the offset lives here, not in the record, the same two decisions the kernel
+             * documents. Nibble order is low first, which is the order `measure_int4_decode.c`
+             * priced.
+             *
+             * 每个值四比特、每组一个 scale：权重占主体的解码器所携带的打包，在这里由**本读取器自己的
+             * 算术**解出，而不是调 `infr_dequantize_i4`。调用产品内核的链在构造上就会与本库一致，而
+             * 第二份实现的要义正是不一致。
+             *
+             * 组大小是两个范围的商——解码后的个数除以表长——偏移住在这里而不在记录里，这两条与内核
+             * 写下的相同。半字节顺序是低在前，也就是 `measure_int4_decode.c` 定过价的顺序。 */
+            const kat_blob_slot *packed = &slots[in_idx];
+            const kat_blob_slot *table = &slots[w_idx];
+            const uint8_t *codes;
+            const float *scales;
+            float *floats;
+            uint32_t n = slot_floats(out_slot);
+            uint32_t groups = slot_floats(table);
+            uint32_t per_group;
+            uint32_t i;
+            if (packed->dtype != KAT_BLOB_DTYPE_I8 || packed->quant_kind != 3U || packed->byte_len == 0U ||
+                (2U * packed->byte_len) != n) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            if (table->dtype != KAT_BLOB_DTYPE_F32 || groups == 0U || table->byte_len != (4U * groups) ||
+                (n % groups) != 0U) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            per_group = n / groups;
+            codes = codes_of(bytes, packed);
+            scales = constant_of(bytes, table);
+            floats = arena + out_slot->arena;
+            if (codes == NULL || scales == NULL || floats == NULL) {
+                return KAT_BLOB_ERR_SLOT;
+            }
+            for (i = 0U; i < n; ++i) {
+                const uint32_t shift = (i & 1U) != 0U ? 4U : 0U;
+                const int32_t code = (int32_t)((codes[i / 2U] >> shift) & 0x0FU) - 8;
+                floats[i] = (float)code * scales[i / per_group];
+            }
+            status = INFR_OK;
         } else if (node->op == KAT_BLOB_OP_FC) {
             const kat_blob_slot *w_slot = &slots[w_idx];
             const infr_kernel_desc *fc;
