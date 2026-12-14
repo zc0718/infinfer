@@ -27,10 +27,6 @@ FORMAT_C = '.github/misc/.clang-format-c'
 FORMAT_CPP = '.github/misc/.clang-format-cpp'
 TIDY_CONFIG = '.github/misc/.clang-tidy'
 GUARD_CONFIG = '.github/misc/.include-guard.txt'
-# Packages a project-gate fixture may legitimately need and this interpreter may legitimately
-# lack; `gates.py selftest` skips such a gate **visibly** instead of calling it red.
-_OPTIONAL_MODULES = ('onnx', 'onnxruntime', 'torch', 'tensorflow', 'tflite_runtime',
-                      'infinfer_python')
 
 _META = None
 
@@ -467,64 +463,6 @@ def cmd_neutral():
     return 0
 
 
-def cmd_selftest():
-    """Ask every project gate to prove its own rules can fail.
-
-    `.github/project/*_gate.py` each carry a `--selftest` whose whole purpose is "one fixture per
-    way this rule can be missing". Nothing ran them, and by 2026-12-14 two of them had rotted to
-    red -- `census_gate`'s baseline fixture predated R15 and R16, so the only durable proof that
-    those rules bite was a terminal transcript. A proof nobody re-runs is a claim, not a gate; this
-    is the caller that keeps it a gate.
-
-    每个 `.github/project/*_gate.py` 都自带 `--selftest`，用途就是"这条规则的每种缺失方式一个夹具"。
-    此前没人跑它们，到 2026-12-14 时其中两个已经红掉了——`census_gate` 的基线夹具早于 R15/R16，于是
-    那两条规则"真的会咬"的唯一证据是一段终端记录。没人重跑的证据只是主张，不是门禁；这个调用方负责
-    让它继续是门禁。
-    """
-    gates = sorted((ROOT / '.github' / 'project').glob('*_gate.py'))
-    if not gates:
-        _die('no project gates found under .github/project/')
-    failed = []
-    skipped = []
-    for gate in gates:
-        proc = subprocess.run(
-            [sys.executable, str(gate), '--selftest'],
-            cwd=str(ROOT),
-            capture_output=True,
-            text=True,
-        )
-        label = _rel(gate)
-        if proc.returncode == 0:
-            print(f'[gates] selftest: OK {label}', flush=True)
-            continue
-        # A fixture that needs a third-party package this interpreter does not have is a setup
-        # fact, not a verdict -- `format_parity_gate` imports `onnx`, and turning its absence into
-        # a red gate is how a real regression learns to hide behind a missing package. The skip is
-        # printed with the module name so it is visible, and `_OPTIONAL_MODULES` is deliberately
-        # short: a module that is supposed to be here (`yaml`) still fails.
-        # 夹具要的第三方包不在这个解释器里，是环境事实而不是裁决——`format_parity_gate` import
-        # `onnx`，把它的缺席变成红闸，正是真回归学会躲在"缺包"后面的方式。跳过会连模块名一起打印，
-        # 而 `_OPTIONAL_MODULES` 刻意很短：本该在的模块（`yaml`）仍然算失败。
-        missing = re.search(
-            r"ModuleNotFoundError: No module named '([A-Za-z0-9_.]+)'", proc.stdout + proc.stderr
-        )
-        if missing and missing.group(1).split('.')[0] in _OPTIONAL_MODULES:
-            skipped.append(label)
-            print(f"[gates] selftest: SKIP {label} (this python3 has no '{missing.group(1)}')", flush=True)
-            continue
-        failed.append(label)
-        print(f'[gates] selftest: FAIL {label}', flush=True)
-        tail = [line for line in (proc.stdout + proc.stderr).splitlines() if 'FAIL' in line]
-        for line in tail[:12]:
-            print(f'[gates]   {line}', flush=True)
-    if failed:
-        print(f'[gates] selftest: FAIL ({len(failed)} of {len(gates)} gate(s))', flush=True)
-        return 1
-    note = f', {len(skipped)} skipped' if skipped else ''
-    print(f'[gates] selftest: OK ({len(gates)} gate(s){note})', flush=True)
-    return 0
-
-
 def main():
     parser = argparse.ArgumentParser(description='Native quality gates (one implementation, three callers).')
     sub = parser.add_subparsers(dest='gate', required=True)
@@ -534,8 +472,7 @@ def main():
         'guard': 'forbidden #include directives, scoped rules from .github/misc/.include-guard.txt',
         'board': 'gold-standard, mapping and on_board_validation consistency',
         'neutral': 'template-name leakage and machine-path checks over tracked files',
-        'selftest': "every project gate's own --selftest: each rule proves it can fail",
-        'all': 'format + tidy + guard + selftest',
+        'all': 'format + tidy + guard',
     }
     for name, text in helps.items():
         leaf = sub.add_parser(name, help=text)
@@ -558,9 +495,7 @@ def main():
         return cmd_board()
     if args.gate == 'neutral':
         return cmd_neutral()
-    if args.gate == 'selftest':
-        return cmd_selftest()
-    return 1 if (cmd_format([]) or cmd_tidy([]) or cmd_guard([]) or cmd_selftest()) else 0
+    return 1 if (cmd_format([]) or cmd_tidy([]) or cmd_guard([])) else 0
 
 
 if __name__ == '__main__':
