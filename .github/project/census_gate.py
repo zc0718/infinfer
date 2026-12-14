@@ -288,6 +288,21 @@ def check_grad(name, entry, problems, section="kernel"):
             f"matrix: {section} '{name}' lists grad_tests while grad is '{grad}' -- a test named "
             f"for an unfinished claim is decoration"
         )
+    if grad == "todo":
+        # R15: a TODO with no named scenario cannot be graded. The ruler this project pays rows with
+        # is "how many named scenarios does this unlock", and `todo` is the one token that promises a
+        # future payment -- so it has to say which scenario is waiting, or it is the same as `none`
+        # with better manners.
+        #
+        # R15：没有点名场景的 TODO 无法被判分。本项目给行付款用的尺是"它解锁了几个具名场景"，而
+        # `todo` 是唯一一个承诺**将来**付款的标记——所以它必须说出在等哪个场景，否则它就是措辞更好
+        # 看的 `none`。
+        unlock = entry.get("grad_unlocks")
+        if not (isinstance(unlock, str) and unlock.strip()):
+            problems.append(
+                f"matrix: {section} '{name}' claims grad: todo without a grad_unlocks -- "
+                f"which scenario is this row waiting for?"
+            )
 
 
 def check_grad_evidence(data, tests, problems):

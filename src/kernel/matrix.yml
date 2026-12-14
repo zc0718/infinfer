@@ -534,6 +534,10 @@ kernels:
     # 反向还没有：偏导是 `dy * (x >= 0 ? 1 : alpha)`，需要 `x`、`alpha` 与 `dy` 三样，而反向体只收
     # 两样——与 B1 那几行改在训练单元里求逆的理由相同。记 `todo` 而不是认领。
     grad: todo
+    grad_unlocks: >-
+      S2 (YOLOv5 detection head, dorsal and neck): the hidden-layer activation of the detector family.
+      Unlike the two MobileNet activations this one needs a body of its own, because it is a kernel row
+      rather than a composition
   # The fused depthwise window. It exists because expressing a depthwise convolution
   # as one `fc` per output element made the **call** the dominant cost: 18.6 ns of
   # fixed cost against 36.7 ns total, i.e. half the time was the call (gaps G-129).
@@ -1723,6 +1727,10 @@ composed:
     # 是反向会累加到**两个**操作数上——两种形状、两条规则——而当前范围里还没有需要它的东西。
     # `todo` 会被报告为待办且不让门禁变红，正是一个已知缺口应有的状态。
     grad: todo
+    grad_unlocks: >-
+      S2-seg (the segmentation head's `masks @ protos`, and attention's `QK^T`): its reverse is two
+      `fc` calls, both of which already claim `done`, so what is missing is the geometry of
+      `transpose_b` rather than arithmetic
 
   # P1-4 (`PLAN-IE-ABSORB-2026-12-11`): the two MobileNetV3 activations the census kept naming.
   # Neither is a kernel: `relu6` is `min(relu(x), 6)` and `hard_swish` is `x * clip(x / 6 + 0.5, 0,
@@ -1754,6 +1762,10 @@ composed:
     node: true
     dtype_quant: [[fp32, none]]
     grad: todo
+    grad_unlocks: >-
+      S1 (MobileNetV3 classification head, the ``tail closure`` of LM-1/LM-3): it is the activation of
+      every MobileNetV2/V3 block, so a frozen encoder with a trainable head cannot pass through it
+      without a gradient here
   hard_swish:
     tflite: []
     onnx: [{op: HardSwish}]
@@ -1762,6 +1774,9 @@ composed:
     node: true
     dtype_quant: [[fp32, none]]
     grad: todo
+    grad_unlocks: >-
+      S1, the other half of it: MobileNetV3's block activation. Every step of the composition already
+      has a gradient body, so this row's reverse is a composition and not a new kernel
 
 # Capabilities are the question a **reader** asks ("can it run this kind of model?"); a cell is what
 # this library builds. A row here names the cells it stands on, and the generator refuses a row whose
