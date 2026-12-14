@@ -1732,8 +1732,13 @@ composed:
     # 一个），所以写"没有梯度"会是一句关于数学的假话，而不是关于"建了什么"的陈述。没建的理由
     # 是反向会累加到**两个**操作数上——两种形状、两条规则——而当前范围里还没有需要它的东西。
     # `todo` 会被报告为待办且不让门禁变红，正是一个已知缺口应有的状态。
-    grad: todo
-    grad_unlocks: >-
+    grad: done
+    grad_tests: [GradMatmul/MatchesTheDoubleReferenceInBothTransposeCases]
+    grad_why: >-
+      S2-seg (the segmentation head's `masks @ protos`) and attention's `QK^T`. The reverse is
+      `dA = G * B'` and `dB = A^T * G`; the two cases `transpose_b` selects are written out
+      separately because a shared index helper wrong in the same way for both would pass both
+
       S2-seg (the segmentation head's `masks @ protos`, and attention's `QK^T`): its reverse is two
       `fc` calls, both of which already claim `done`, so what is missing is the geometry of
       `transpose_b` rather than arithmetic

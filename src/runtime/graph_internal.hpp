@@ -686,9 +686,17 @@ mute node to describe it;
      *
      * `reverse_in_unit` 故意是 `false`：`matmul` 目前没有反向体（矩阵里 `grad:
      * todo`），所以 训练单元应当报"不可微"，而不是去查一个空体。
+     *
+     * `reverse_in_unit` is **true** now: the reverse is `dA = G * B'` and `dB = A^T * G`, written out
+     * per `transpose_b` in the training unit, and `GradMatmul` checks both settings against a double
+     * reference. It was false while the row claimed `grad: todo`, and the cell is what changed.
+     *
+     * `reverse_in_unit` 现在是 **true**：反向是 `dA = G * B'`、`dB = A^T * G`，在训练单元里按
+     * `transpose_b` 分别写出，而 `GradMatmul` 对两种取值都拿双精度参照校验。它在这一行还是
+     * `grad: todo` 时是 false——变的是这一格。
      */
     {"matmul", nullptr, false, 2U, /*mixed_dtype=*/false, /*composed=*/true,
-     /*arity_min=*/0U, /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false},
+     /*arity_min=*/0U, /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
     /* `leaky_relu` is a kernel with its own matrix row
      * (`src/kernel/scalar/leaky_relu.c`), so the node adds nothing but a name:
      * the generic dispatch hands `inputs[0]` and `inputs[1]` to the registered

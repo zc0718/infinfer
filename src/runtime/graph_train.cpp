@@ -619,6 +619,88 @@ infr_status infr_graph_backward(infr_graph* graph) {
             }
             continue;
         }
+        if (same_name(node.op, "matmul")) {
+            /* `dA = G * B'` and `dB = A^T * G`, with `B'` standing for `B` or its transpose -- which
+             * is the only thing `transpose_b` changes and the only thing a reverse can get wrong
+             * without any number looking implausible. The two cases are written out separately
+             * rather than through an index helper, because a helper that is wrong in the same way
+             * for both is a helper that passes both.
+             *
+             * `dA = G * B'`、`dB = A^T * G`，其中 `B'` 代表 `B` 或它的转置——这是 `transpose_b` 改
+             * 的唯一一件事，也是反向可能弄错却不产生任何"看起来不合理"的数字的唯一地方。两种情形分开
+             * 写、不经过下标助手：一个在两处犯同样错误的助手，会在两处都通过。
+             *
+             * The accumulations use `+=` like every other reverse here: a slot read by two nodes
+             * receives both contributions.
+             *
+             * 累加与这里的其它反向一样用 `+=`：被两个节点读的槽会收到两份贡献。 */
+            const infr_matmul_params* mp = static_cast<const infr_matmul_params*>(node.params);
+            const uint32_t sa = node.inputs[0];
+            const uint32_t sb = node.inputs[1];
+            float* ga = writable(graph, sa);
+            float* gb = writable(graph, sb);
+            const float* a = as_cfloats(graph->data[sa]);
+            const float* b = as_cfloats(graph->data[sb]);
+            const float* g = as_cfloats(graph->grad[out]);
+            const uint32_t m = graph->slots[out].rows;
+            const uint32_t n = graph->slots[out].cols;
+            const uint32_t k = graph->slots[sa].cols;
+            uint32_t row;
+            uint32_t col;
+            uint32_t inner;
+            if (mp == nullptr || ga == nullptr || gb == nullptr || g == nullptr) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (mp->transpose_b != 0U) {
+                /* `b` is stored `[n][k]`: `dA[m][k] = sum_n G[m][n] * b[n][k]`, and
+                 * `dB[n][k] = sum_m G[m][n] * a[m][k]`.
+                 *
+                 * `b` 按 `[n][k]` 存：`dA[m][k] = sum_n G[m][n] * b[n][k]`，`dB[n][k] = sum_m
+                 * G[m][n] * a[m][k]`。 */
+                for (row = 0U; row < m; ++row) {
+                    for (col = 0U; col < k; ++col) {
+                        float acc = 0.0F;
+                        for (inner = 0U; inner < n; ++inner) {
+                            acc += g[(row * n) + inner] * b[(inner * k) + col];
+                        }
+                        ga[(row * k) + col] += acc;
+                    }
+                }
+                for (row = 0U; row < n; ++row) {
+                    for (col = 0U; col < k; ++col) {
+                        float acc = 0.0F;
+                        for (inner = 0U; inner < m; ++inner) {
+                            acc += g[(inner * n) + row] * a[(inner * k) + col];
+                        }
+                        gb[(row * k) + col] += acc;
+                    }
+                }
+            } else {
+                /* `b` is stored `[k][n]`: the same two products with the transpose taken on the other
+                 * operand.
+                 *
+                 * `b` 按 `[k][n]` 存：同样的两个乘积，转置落在另一个操作数上。 */
+                for (row = 0U; row < m; ++row) {
+                    for (col = 0U; col < k; ++col) {
+                        float acc = 0.0F;
+                        for (inner = 0U; inner < n; ++inner) {
+                            acc += g[(row * n) + inner] * b[(col * n) + inner];
+                        }
+                        ga[(row * k) + col] += acc;
+                    }
+                }
+                for (row = 0U; row < k; ++row) {
+                    for (col = 0U; col < n; ++col) {
+                        float acc = 0.0F;
+                        for (inner = 0U; inner < m; ++inner) {
+                            acc += a[(inner * k) + row] * g[(inner * n) + col];
+                        }
+                        gb[(row * n) + col] += acc;
+                    }
+                }
+            }
+            continue;
+        }
         if (same_name(node.op, "fc")) {
             const uint32_t in_x = node.inputs[0];
             const uint32_t in_w = node.inputs[1];
