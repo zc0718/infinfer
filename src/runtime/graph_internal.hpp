@@ -703,7 +703,7 @@ mute node to describe it;
      * 交给注册的体，斜率就是第二操作数——正是内核契约写下的
      * 安排。在这一行之前，点名它的 blob 会被 `infr_graph_init`
      * 拒绝，于是算子存在、产品却够不到它 （gaps G-683）。 */
-    {"leaky_relu", nullptr, false, 2U},
+    {"leaky_relu", "leaky_relu_grad", false, 2U},
     {"relu6", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
     {"hard_swish", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
     /* P1-7: the three structured operators a decoder needs. They were C APIs with matrix rows and

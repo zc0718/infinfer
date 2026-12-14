@@ -228,3 +228,41 @@ infr_status infr_scalar_mul_grad_f32(const void *const *inputs, void *const *out
     }
     return INFR_OK;
 }
+
+/**
+ * @brief [en] leaky relu's reverse body: `dz[i] = (z[i] >= 0) ? dy[i] : alpha * dy[i]`.
+ * @brief [zh] leaky relu 的反向体：`dz[i] = (z[i] >= 0) ? dy[i] : alpha * dy[i]`。
+ * @note [en] `inputs[0]` is the pre-activation `z`, `inputs[1]` the incoming gradient `dy`, and
+ *            `inputs[2]` the single-element slope -- the same slot the forward read, so the reverse
+ *            cannot disagree with the forward about what `alpha` is.
+ * @note [zh] `inputs[0]` 是激活前的 `z`、`inputs[1]` 是上游梯度 `dy`、`inputs[2]` 是单元素斜率——
+ *            与前向读的是同一个槽，于是反向不可能与前向对"`alpha` 是什么"各说各话。
+ * @note [en] The predicate is the forward's own (`in[i] >= 0.0F`), not `> 0`: at exactly zero the
+ *            forward returns `0`, which both branches give, but only `>=` leaves the derivative
+ *            agreeing with the branch the forward actually took.
+ * @note [zh] 判据用的是前向自己的那一个（`in[i] >= 0.0F`），不是 `> 0`：恰在零点前向返回 `0`、两条
+ *            分支都给 0，但只有 `>=` 让导数与前向真正走的分支一致。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_leaky_relu_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                            const infr_quant *quant) {
+    const float *z;
+    const float *dy;
+    float *dz;
+    float alpha;
+    uint32_t i;
+
+    (void)quant; /* Unquantized instance: parameters carry no meaning here. */
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || inputs[2] == NULL ||
+        outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    z = (const float *)inputs[0];
+    dy = (const float *)inputs[1];
+    dz = (float *)outputs[0];
+    alpha = ((const float *)inputs[2])[0];
+    for (i = 0; i < element_count; ++i) {
+        dz[i] = z[i] >= 0.0F ? dy[i] : alpha * dy[i];
+    }
+    return INFR_OK;
+}

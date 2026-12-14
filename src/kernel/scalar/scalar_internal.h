@@ -478,6 +478,8 @@ infr_status infr_scalar_rsqrt_grad_f32(const void *const *inputs, void *const *o
  */
 infr_status infr_scalar_mul_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                      const infr_quant *quant);
+infr_status infr_scalar_leaky_relu_grad_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                            const infr_quant *quant);
 
 /**
  * @brief [en] Bias add plus requantization over `n` accumulators; `inputs[1]`

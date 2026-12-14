@@ -891,6 +891,27 @@ infr_status infr_graph_backward(infr_graph* graph) {
             }
             continue;
         }
+        if (same_name(node.op, "leaky_relu")) {
+            /* The slope is the node's **second operand**, so the reverse reads the same slot the
+             * forward did rather than carrying a copy in a parameter. A reverse that took `alpha`
+             * from anywhere else could disagree with the forward about the number it is a
+             * derivative of.
+             *
+             * 斜率是节点的**第二个操作数**，于是反向读的是前向读过的同一个槽，而不是在参数里带一份
+             * 副本。从别处取 `alpha` 的反向，可能与它所求导的那个前向对"这个数是多少"各说各话。 */
+            const void* sloped[3] = {graph->data[node.inputs[0]], graph->grad[out], graph->data[node.inputs[1]]};
+            void* written[1] = {graph->scratch};
+            const infr_status sloped_status =
+                body->fn(sloped, written, graph->slots[node.inputs[0]].elem_count, nullptr);
+            if (sloped_status != INFR_OK) {
+                return sloped_status;
+            }
+            float* slope_grad = writable(graph, node.inputs[0]);
+            for (uint32_t i = 0U; slope_grad != nullptr && i < graph->slots[node.inputs[0]].elem_count; ++i) {
+                slope_grad[i] += scratch[i];
+            }
+            continue;
+        }
         const void* inputs[2] = {row->reads_output ? graph->data[out] : graph->data[node.inputs[0]], graph->grad[out]};
         void* outputs[1] = {graph->scratch};
         const infr_status status = body->fn(inputs, outputs, graph->slots[node.inputs[0]].elem_count, nullptr);

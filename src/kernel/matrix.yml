@@ -533,8 +533,14 @@ kernels:
     #
     # 反向还没有：偏导是 `dy * (x >= 0 ? 1 : alpha)`，需要 `x`、`alpha` 与 `dy` 三样，而反向体只收
     # 两样——与 B1 那几行改在训练单元里求逆的理由相同。记 `todo` 而不是认领。
-    grad: todo
-    grad_unlocks: >-
+    grad: done
+    grad_tests: [GradLeakyRelu/MatchesCentralDifference]
+    grad_why: >-
+      S2 (the detector head's hidden-layer activation). A **body**, not a composition: the slope is
+      the node's second operand, so the reverse reads the same slot the forward did rather than
+      carrying a copy. Both partials are exercised -- a reverse that returned `dy` everywhere would
+      pass the positive half and fail the negative one
+
       S2 (YOLOv5 detection head, dorsal and neck): the hidden-layer activation of the detector family.
       Unlike the two MobileNet activations this one needs a body of its own, because it is a kernel row
       rather than a composition
