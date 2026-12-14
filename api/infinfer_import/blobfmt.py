@@ -115,7 +115,18 @@ DTYPE_F32 = 1
 DTYPE_I8 = 2
 DTYPE_I32 = 3
 ELEM_SIZE = {DTYPE_F32: 4, DTYPE_I8: 1, DTYPE_I32: 4}
-QUANT = {"none": 0, "tensor": 1, "channel": 2}
+QUANT = {"none": 0, "tensor": 1, "channel": 2,
+         # A **packed** payload: one int8 element holds two values, and the scale
+         # table travels in a slot of its own. The record says only "four bits
+         # per value, one scale per group"; the group size is derived from the
+         # two extents (`n` and the table's length), which is why a record and a
+         # table that disagree about the group count is a shape error and not a
+         # silent misread.
+         #
+         # **打包**载荷：一个 int8 元素装两个值，scale 表走自己的槽。记录只说"每个值
+         # 四比特、每组一个 scale"；组大小由两个范围（`n` 与表长）推出，这正是"记录
+         # 与表对组数各说各话"成为形状错误、而不是静默误读的原因。
+         "group": 3}
 NO_SLOT = 0xFFFFFFFF
 HEADER_SIZE = 24
 NODE_SIZE = 36
@@ -346,6 +357,16 @@ OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5,
       # 一张按 int8 元素的无符号值索引的 256 项字节表：`lut` 内核实现的算子，也是标定过的激活
       # 离线折成的那个东西。
       "lut": 34,
+      # Appended after `lut` for the same reason `lut` was appended: a blob written
+      # before this line must keep decoding to the same graph. The nine operators
+      # above are the vocabulary a customer's blob may name; this one is named by a
+      # fixture whose **whole point** is the four-bit packing, so it is a format
+      # word rather than a parameter of `dequantize`.
+      #
+      # 接在 `lut` 之后追加，理由与当年追加 `lut` 相同：这一行之前写出的 blob 必须仍解
+      # 成同一张图。上面那些是客户的 blob 可以点名的词表；这一个被一份夹具点名，而那份
+      # 夹具的**全部意义**就是四比特打包，所以它是一个格式词、而不是 `dequantize` 的参数。
+      "dequantize_i4": 35,
       }
 # The node's fused-activation attribute. `silu` is a **spelling** of `sigmoid` followed by `mul`, not a
 # fourth logistic curve: it is here because a detector node's activation is an attribute, and a graph
@@ -657,7 +678,7 @@ def walk_slots(data: bytes):
             kind, flags, _r1, _r2, scale, zero_point, channel_count = struct.unpack_from(
                 "<BBBBfiI", data, offset + 44)
             quant = {
-                "kind": {0: "none", 1: "tensor", 2: "channel"}.get(kind, f"kind{kind}"),
+                "kind": {0: "none", 1: "tensor", 2: "channel", 3: "group"}.get(kind, f"kind{kind}"),
                 "scale": scale,
                 "zero_point": zero_point,
                 "channel_scales": [],

@@ -169,6 +169,16 @@
  * 带这个码的 blob 会**按名**被拒绝（`KAT_BLOB_ERR_OP`）而不是跑错，`blob_vocab_gate.py` 让
  * 这个缺席有名字，常量不会被忘掉。 */
 #define KAT_BLOB_OP_LUT 34U
+/* Packed four-bit weights with one scale per group. This reader does not run the
+ * composed path that decodes them -- the committed fixture runs the **product**
+ * executor -- but the word has to be spelled here: the vocabulary gate compares
+ * the three tables, and an op that is missing from one of them is a word the
+ * format does not actually have.
+ *
+ * 每組一个 scale 的四比特打包权重。本读取器不跑解码它的组合路径——已提交的夹具跑的是
+ * **产品**执行器——但这个词必须在这里拼出来：词表门禁比较三张表，缺在任何一张里的算子
+ * 都是格式并不真的拥有的词。 */
+#define KAT_BLOB_OP_DEQUANTIZE_I4 35U
 /* The arm is compiled in only when a chain asks for it, the same rule the LSTM arm follows and for
  * the same reason: the MobileNet image already sits against a 32 KiB window, and a reader that
  * cannot run a node has to say so (`KAT_BLOB_ERR_OP`) rather than carry the code anyway.

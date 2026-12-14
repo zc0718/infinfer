@@ -1,0 +1,14 @@
+{
+  "graph": "fc_i4group",
+  "blob_version": 5,
+  "blob_bytes": 3220,
+  "constant_bytes": 2560,
+  "weight_bytes": 2048,
+  "weight_share": 0.636,
+  "in_features": 128,
+  "out_features": 32,
+  "group": 32,
+  "offset": 8,
+  "tolerance_abs": 1e-05,
+  "note": "byte = code[2k] | code[2k+1] << 4; value = (code - 8) * scale[flat // group]"
+}

@@ -106,6 +106,16 @@ constexpr OpRow kOps[] = {
     {32U, "matmul"},
     {33U, "leaky_relu"},
     {34U, "lut"},
+    /* Packed weights: four bits per value with one float scale per group. It is a
+     * **format word** rather than a parameter of `dequantize` for the same reason
+     * `lut` is a word: a node whose meaning lives in a parameter record cannot be
+     * read by an executor that does not share the writer's conventions, and the
+     * whole claim of this operator is that the packing is visible in the file.
+     *
+     * 打包权重：每个值四比特、每组一个 float scale。它是一个**格式词**而不是 `dequantize`
+     * 的参数，理由与 `lut` 是一个词相同：含义住在参数记录里的节点，无法被一个不共享写
+     * 入器约定的执行器读取，而这个算子的全部主张正是"打包在文件里看得见"。 */
+    {35U, "dequantize_i4"},
 };
 
 constexpr uint32_t kOpCount = sizeof(kOps) / sizeof(kOps[0]);
@@ -297,6 +307,18 @@ infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, in
             break;
         case 2U:
             out->quant_kind = INFR_QUANT_PER_CHANNEL;
+            break;
+        /* Grouped scales over a **packed** payload. The record carries no group
+         * size on purpose: the group count is the length of the scale table, which
+         * is a slot of its own, so the size is the quotient of two extents that are
+         * both checked -- a second copy in the record would be a number that could
+         * disagree with them.
+         *
+         * **打包**载荷上的逐组 scale。记录刻意不带组大小：组数就是 scale 表的长度，而
+         * 那是它自己的槽，于是组大小是两个都已被检查的范围的商——在记录里再放一份，就是
+         * 一个可以与它们不一致的数。 */
+        case 3U:
+            out->quant_kind = INFR_QUANT_PER_GROUP;
             break;
         default:
             return INFR_ERR_UNSUPPORTED;

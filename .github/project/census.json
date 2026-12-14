@@ -467,7 +467,12 @@
     "dequantize_i4/int8/tensor/scalar": [
       "KernelDequantizeI4/DecodesTwoGroupsWithTheBoundaryInsideTheVector",
       "KernelDequantizeI4/EveryCodeLandsOnItsOffset",
-      "KernelDequantizeI4/RefusesARecordWithoutAGroupSize"
+      "KernelDequantizeI4/RefusesARecordWithoutAGroupSize",
+      "KernelDequantizeI4/DecodesMoreGroupsThanValuesPerGroup",
+      "DequantizeI4Node/MatchesTheDecodeComputedHere",
+      "DequantizeI4Node/TheGraphRefusesWhatItCannotDecode",
+      "GraphBlobFcI4Group/DecodesThePackedWeightsAndMultipliesThem",
+      "GraphBlobFcI4Group/ThePayloadIsPackedAndCarriesItsOwnTerms"
     ]
   },
   "schema": 1

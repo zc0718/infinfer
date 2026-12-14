@@ -73,6 +73,10 @@ ABSENT = {
         "LUT": "a lookup table is a node the composed graph path runs, and this reader binds only "
                "the fused node kinds its chains ask for; a blob carrying it is refused by name "
                "instead of being mis-run",
+        "DEQUANTIZE_I4": "packed four-bit weights are decoded by the product executor's node of "
+                         "that name, and the committed fixture `fc_i4group` runs that route on "
+                         "the host; this reader has no four-bit slot form, so a blob carrying it "
+                         "is refused by name instead of being mis-run",
     },
     "cpp": {
         "DIV": "no committed host fixture drives a `div` node through this reader; the C reader "
@@ -83,6 +87,8 @@ ABSENT = {
                       "makes reachable), not this test-side interpreter",
         "LUT": "same: the committed fixture for this op runs the product decoder and executor "
                "(the path a customer has), not this test-side interpreter",
+        "DEQUANTIZE_I4": "same: this interpreter plans its arena in floats and has no four-bit "
+                         "slot form; the committed fixture runs the product executor",
     },
 }
 

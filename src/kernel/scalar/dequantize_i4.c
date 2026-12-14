@@ -47,14 +47,21 @@ infr_status infr_dequantize_i4(const uint8_t *in, float *out, uint32_t n, const 
         return INFR_ERR_INVALID_ARGUMENT;
     }
     for (uint32_t i = 0U; i < n; ++i) {
+        /* The group **index**, and there is no bound to compare it with: an array carries no
+         * length, so "the table has one entry per group" is a fact only the layer that owns both
+         * the table and the decoded extent can check -- and that layer does (`init` refuses a table
+         * whose extent does not divide `n`). A guard here would have to guess the group count from
+         * `channel_count`, which is the group *size*: the first version of this loop compared the
+         * index against that size and refused every decode with more groups than values per group,
+         * i.e. every realistic weight matrix. The fixture `fc_i4group` (32 values per group, 128
+         * groups) is what found it.
+         *
+         * 这里拿到的是组**下标**，而没有一个可以比较的界：数组不带长度，所以"表每组一项"只有同时
+         * 拥有表和被解码范围的层能查——那一层确实在查（`init` 拒绝不整除 `n` 的表）。在这里设一个
+         * 守卫，就得从 `channel_count` 猜组数，而那是组的**大小**：本循环第一版把下标与那个大小
+         * 相比，于是拒掉了每一个"组数多于每组值数"的解码，也就是每一个真实的权重矩阵。发现它的是
+         * 夹具 `fc_i4group`（每组 32 个值、128 组）。 */
         const uint32_t group = i / quant->channel_count;
-        if (group >= quant->channel_count) {
-            /* The table has one entry per group of the **dot axis**; reading past its end means
-             * the caller and the record disagree about how many groups there are.
-             *
-             * 表按**点积轴**的组数一项；读过末尾说明调用方与记录对"有多少组"不一致。 */
-            return INFR_ERR_INVALID_ARGUMENT;
-        }
         const uint32_t shift = (i & 1U) != 0U ? 4U : 0U;
         const int32_t code = (int32_t)((in[i / 2U] >> shift) & 0x0FU) - 8;
         out[i] = (float)code * quant->channel_scales[group];

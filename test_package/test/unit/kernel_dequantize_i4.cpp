@@ -83,5 +83,35 @@ TEST(KernelDequantizeI4, RefusesARecordWithoutAGroupSize) {
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_dequantize_i4(packed, &one, 1U, NULL));
 }
 
+TEST(KernelDequantizeI4, DecodesMoreGroupsThanValuesPerGroup) {
+    /* Sixteen groups of two: the case every real weight matrix has and the first version of the
+     * loop refused, because it compared the group **index** against the group **size** (2) and so
+     * gave up at the third group. The small cases in this file all had `groups <= group size`, which
+     * is why they passed -- a fixture with a 128x32 shape is what surfaced it.
+     *
+     * 十六组、每组两个：这是每个真实权重矩阵都有的情形，也是本循环第一版拒掉的情形——它把组
+     * **下标**与组的**大小**（2）相比，于是到第三组就放弃了。本文件里的小用例都满足
+     * "组数 ≤ 每组值数"，它们因此全过——露出它的是 128x32 形状的夹具。 */
+    const uint32_t kPerGroup = 2U;
+    const uint32_t kGroups = 16U;
+    const uint32_t kValues = kPerGroup * kGroups;
+    std::vector<uint8_t> packed(kValues / 2U, 0U);
+    for (uint32_t i = 0U; i < kValues; ++i) {
+        const uint32_t code = i % 16U;
+        packed[i / 2U] = static_cast<uint8_t>(packed[i / 2U] | (code << ((i % 2U) * 4U)));
+    }
+    std::vector<float> scales;
+    for (uint32_t g = 0U; g < kGroups; ++g) {
+        scales.push_back(0.5F + static_cast<float>(g));
+    }
+    infr_quant quant = group_quant(scales, kPerGroup);
+    std::vector<float> out(kValues, 0.0F);
+    ASSERT_EQ(INFR_OK, infr_dequantize_i4(packed.data(), out.data(), kValues, &quant));
+    for (uint32_t i = 0U; i < kValues; ++i) {
+        const float expect = static_cast<float>(static_cast<int32_t>(i % 16U) - 8) * scales[i / kPerGroup];
+        EXPECT_EQ(expect, out[i]) << "element " << i << " (group " << i / kPerGroup << ")";
+    }
+}
+
 } // namespace
 // Conan::ImportEnd

@@ -192,6 +192,13 @@ constexpr std::uint8_t kOpMatmul = 32;
 constexpr std::uint8_t kOpLeakyRelu = 33;
 // A 256-entry byte table indexed by an int8 element's unsigned value.
 constexpr std::uint8_t kOpLut = 34;
+// Packed four-bit weights with one scale per group, decoded into f32 by the
+// product executor. Named here so the vocabulary gate sees the word in all three
+// tables; this test-side interpreter does not run the composed path.
+//
+// 每組一个 scale 的四比特打包权重，由产品执行器解成 f32。在此拼出名字，好让词表门禁
+// 在三张表里都看到这个词；本测试侧解释器不跑那条组合路径。
+constexpr std::uint8_t kOpDequantizeI4 = 35;
 
 inline std::uint32_t perm_of(std::uint32_t packed, std::uint32_t axis) { return (packed >> (3U * axis)) & 0x7U; }
 
