@@ -248,6 +248,9 @@ struct Node {
     std::uint8_t out_count = 0;
     std::uint32_t refs[kRefMax] = {};
     std::uint32_t p[4] = {0, 0, 0, 0};
+    /* v6 only: the tap spacing; 1 means the file never said. */
+    std::uint32_t dil_h = 1U;
+    std::uint32_t dil_w = 1U;
 };
 
 // The four v2/v3 names, derived rather than stored: `in` is the first input, `w` and `b` the second
@@ -461,14 +464,15 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
         return false;
     }
     out->version = detail::read_u32(bytes.data() + 8);
-    if (out->version != 2 && out->version != 4 && out->version != 5) {
+    if (out->version != 2 && out->version != 4 && out->version != 5 && out->version != 6) {
         *err = "unsupported blob version " + std::to_string(out->version) +
                " (this reader is v2, v4 or v5; v3 is the int8 path with its own reader)";
         return false;
     }
     const bool variadic = out->version >= 4;
     const std::uint32_t limit = out->version >= 5 ? kRefMax : kRefMaxV4;
-    const std::size_t node_stride = out->version >= 5 ? 84U : (variadic ? 60U : 36U);
+    const std::size_t node_stride =
+        out->version >= 6 ? 92U : (out->version >= 5 ? 84U : (variadic ? 60U : 36U));
     const std::size_t slot_stride = variadic ? 60U : 44U;
     const std::uint32_t node_count = detail::read_u32(bytes.data() + 12);
     const std::uint32_t slot_count = detail::read_u32(bytes.data() + 16);
@@ -526,6 +530,10 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
             }
             for (std::uint32_t k = 0; k < 4; ++k) {
                 node.p[k] = detail::read_u32(p + 4 + (4U * limit) + (4U * k));
+            }
+            if (out->version >= 6) {
+                node.dil_h = detail::read_u32(p + 4U + (4U * limit) + 16U);
+                node.dil_w = detail::read_u32(p + 4U + (4U * limit) + 20U);
             }
             offset += node_stride;
             continue;
@@ -1135,6 +1143,8 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             infr_conv2d_params params{};
             params.kernel_h = node.p[0];
             params.kernel_w = node.p[0];
+            params.dilation_h = node.dil_h;
+            params.dilation_w = node.dil_w;
             params.stride_h = node.p[1];
             params.stride_w = node.p[1];
             params.pad_h = node.p[2];
@@ -1168,6 +1178,8 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
             infr_pool_params params{};
             params.kernel_h = node.p[0];
             params.kernel_w = node.p[0];
+            params.dilation_h = node.dil_h;
+            params.dilation_w = node.dil_w;
             params.stride_h = node.p[1];
             params.stride_w = node.p[1];
             params.pad_h = node.p[2];
