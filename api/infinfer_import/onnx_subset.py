@@ -784,7 +784,27 @@ def translate(model):
     if len(graph_inputs) != 1:
         raise Unsupported(f"<model>: exactly one graph input is supported, found {len(graph_inputs)}")
     source = graph_inputs[0]
-    dims = [axis.dim_value for axis in source.type.tensor_type.shape.dim]
+    # A symbolic **batch** is what an exporter writes when it was not told a fixed batch size, and
+    # it is the one dynamic dimension with a reading that is both true and useful here: every graph
+    # this library builds is single-sample (`batch` is not a field the format carries), so `N`
+    # becomes 1. A symbolic *spatial* dimension is still refused -- shapes are graph properties,
+    # and inferring one would be the dynamic-shape feature this library deliberately does not have.
+    # 符号化的**批次**维是导出器在没被告知固定 batch 时写下的，而它在这里恰好只有一种读法既诚实又
+    # 有用：本库构建的每张图都是单样本的（格式里没有 `batch` 字段），所以 `N` 读作 1。符号化的
+    # **空间**维仍然拒绝——形状是图的属性，去推断它等于引入本库刻意不做的动态形状。
+    dims = []
+    for index, axis in enumerate(source.type.tensor_type.shape.dim):
+        if axis.dim_param:
+            if index != 0:
+                names = ("N", "H", "W", "C")
+                raise Unsupported(
+                    f"{source.name}: symbolic {names[index] if index < len(names) else index} is not "
+                    f"supported -- shapes are graph properties here, and only the batch axis has a "
+                    f"reading that does not invent one"
+                )
+            dims.append(1)
+            continue
+        dims.append(axis.dim_value)
     if len(dims) != 4:
         raise Unsupported(f"{source.name}: only rank-4 NCHW inputs are supported, got rank {len(dims)}")
     shape_of[source.name] = _nchw_to_nhwc(dims)
@@ -1932,3 +1952,72 @@ def translate(model):
     # 完全一致。
     version = blobfmt.VERSION_V6 if spaced else blobfmt.VERSION_V5
     return blobfmt.build(slots, nodes, version=version)
+
+
+def _selftest():
+    """Prove the one dynamic dimension this importer reads, and the one it refuses.
+
+    Found by a real model: `onnx/models`' `resnet18-v1-7.onnx` declares its input as `['N', 3, 224,
+    224]`, and reading `dim_value` turned that `N` into 0 -- which made every downstream shape a
+    zero, so the graph failed at `Gemm` with "expects 512 inputs, the tensor holds 0". A symbolic
+    batch has exactly one honest reading here (single sample, because the format carries no batch
+    field); a symbolic spatial dimension still has none.
+
+    由一份真模型发现：`onnx/models` 的 `resnet18-v1-7.onnx` 把输入声明为 `['N', 3, 224, 224]`，
+    而读 `dim_value` 把那个 `N` 变成 0——于是下游每个形状都是零，图在 `Gemm` 上报
+    "expects 512 inputs, the tensor holds 0"。符号化批次在这里恰好只有一种诚实读法（单样本，因为
+    格式里没有 batch 字段）；符号化的空间维仍然一种都没有。
+    """
+    import numpy as np
+    import onnx
+    from onnx import helper, TensorProto
+
+    failures = 0
+
+    def build(input_dims, weight_shape=(4, 3, 1, 1)):
+        weight = np.arange(np.prod(weight_shape), dtype="<f4").reshape(weight_shape)
+        bias = np.zeros((weight_shape[0],), dtype="<f4")
+        graph = helper.make_graph(
+            [helper.make_node("Conv", ["data", "w", "b"], ["y"],
+                              kernel_shape=[1, 1], pads=[0, 0, 0, 0], strides=[1, 1])],
+            "symbolic-batch",
+            [helper.make_tensor_value_info(
+                "data", TensorProto.FLOAT,
+                [d if isinstance(d, int) else d for d in input_dims])],
+            [helper.make_tensor_value_info("y", TensorProto.FLOAT, None)],
+            [helper.make_tensor("w", TensorProto.FLOAT, list(weight.shape), weight.flatten().tolist()),
+             helper.make_tensor("b", TensorProto.FLOAT, list(bias.shape), bias.flatten().tolist())],
+        )
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
+        return model
+
+    symbolic = build(["N", 3, 8, 8])
+    try:
+        blob = translate(symbolic)
+        ok = isinstance(blob, (bytes, bytearray)) and blob[:4] == b"INFR"
+        print(f"[onnx_subset:selftest] {'PASS' if ok else 'FAIL'} a symbolic batch reads as one sample")
+        failures += 0 if ok else 1
+    except Unsupported as exc:
+        failures += 1
+        print(f"[onnx_subset:selftest] FAIL a symbolic batch was refused: {exc}")
+
+    for axes, label in ((("N", "H", "W", "C"), "every axis"), ((1, "H", 8, 3), "one spatial axis")):
+        model = build(list(axes))
+        try:
+            translate(model)
+            failures += 1
+            print(f"[onnx_subset:selftest] FAIL a symbolic spatial dimension ({label}) was accepted")
+        except Unsupported:
+            print(f"[onnx_subset:selftest] PASS a symbolic spatial dimension ({label}) is refused")
+
+    print(f"[onnx_subset:selftest] {'OK' if not failures else 'FAIL'} ({failures} failure(s))")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    import sys as _sys
+
+    if "--selftest" in _sys.argv:
+        _sys.exit(_selftest())
+    print("usage: onnx_subset.py --selftest", file=_sys.stderr)
+    _sys.exit(2)

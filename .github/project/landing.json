@@ -2,7 +2,7 @@
   "schema": 3,
   "models": [
     {
-      "id": "LM-1",
+      "id": "mobilenetv3-small",
       "name": "MobileNetV3-Small 0.5x (timm) classification",
       "status": "proven",
       "why": "the only classification model with two claims behind it (numerics and the arena across seven resolutions), so a change that bends convolution, activation or pooling shows up here first",
@@ -13,7 +13,7 @@
       "pattern": ["conv2d", "dwconv2d", "relu6", "hard_swish", "mean", "fc", "add", "mul", "sigmoid", "scale"]
     },
     {
-      "id": "LM-2",
+      "id": "micro-speech",
       "name": "micro_speech (KWS, int8)",
       "status": "proven",
       "why": "the only fully int8 graph in the roster: quantization, requantization and the int8 dispatch path are judged here and nowhere else",
@@ -24,7 +24,7 @@
       "pattern": ["conv2d", "dwconv2d", "relu", "fc", "softmax"]
     },
     {
-      "id": "LM-3",
+      "id": "mobilenetv3-tail-finetune",
       "name": "MobileNetV3 tail fine-tune (on-device adaptation)",
       "status": "proven",
       "why": "the only model that proves the reverse pass on real weights -- twelve target cells, 288 B persisted, 752 B retained",
@@ -35,7 +35,7 @@
       "pattern": ["conv2d", "dwconv2d", "relu6", "hard_swish", "mean", "fc", "add", "mul", "sigmoid"]
     },
     {
-      "id": "LM-4",
+      "id": "minimind-decode",
       "name": "minimind (LLM decode)",
       "status": "planned",
       "why": "a decode loop is the one shape that needs attention, rope and the KV cache together; every fixture for them exists, no real export does",
@@ -46,7 +46,7 @@
       "pattern": ["attention", "attention_cache", "layer_norm", "rms_norm", "rope", "embedding", "matmul", "fc", "softmax"]
     },
     {
-      "id": "LM-5",
+      "id": "yolo-detector",
       "name": "detector family (YOLOv5/v11 shape)",
       "status": "planned",
       "why": "the only family whose head decode must stay outside the graph -- which is why nms is a fixture and a refused gap rather than a row",
@@ -57,7 +57,7 @@
       "pattern": ["conv2d", "max_pool2d", "slice", "concat", "resize", "sigmoid", "mul", "softmax", "sub", "transpose", "split"]
     },
     {
-      "id": "LM-6",
+      "id": "segmentation",
       "name": "segmentation family (YOLO-seg / DeepLab shape)",
       "status": "planned",
       "why": "the family dilation was paid for, and the only one whose remaining gap is a format field rather than an algorithm",
@@ -69,7 +69,7 @@
       "pattern": ["conv2d", "transpose_conv", "concat", "resize", "matmul"]
     },
     {
-      "id": "LM-7",
+      "id": "sequence-models",
       "name": "sequence models (LSTM/GRU/SVDF)",
       "status": "planned",
       "why": "every operator is proven one at a time by fixtures; what is missing is a real export, not an operator",
@@ -81,18 +81,19 @@
       "pattern": ["lstm", "lstm_fused", "svdf", "fc", "sigmoid", "tanh"]
     },
     {
-      "id": "LM-8",
+      "id": "resnet",
       "name": "ResNet family (residual classification)",
       "status": "planned",
-      "why": "reachable only because BatchNormalization folding landed (A-2); nothing has been exported yet, which is what planned means",
+      "why": "reachable only because BatchNormalization folding landed (A-2), and now verified at model scale: `onnx/models` resnet18-v1-7.onnx (69 nodes, 102 initializers, opset 8) goes through `onnx_subset.check` with zero findings and `translate` produces a 46,743,280-byte blob. What is still missing is the other half of proof -- numerics against a reference on a real input",
       "sources": [
         "He et al., Deep Residual Learning for Image Recognition (2016)",
+        "onnx/models resnet18-v1-7.onnx (Apache-2.0) -- 20 Conv + 20 BatchNormalization + 17 Relu + 8 Add + MaxPool + GlobalAveragePool + Flatten + Gemm, every one of them a row this matrix already has, with the normalization folded away by the importer",
         "onnx_subset._fold_batch_norm (A-2, 51fd31c)"
       ],
       "pattern": ["conv2d", "relu", "add", "max_pool2d", "mean", "fc"]
     },
     {
-      "id": "LM-9",
+      "id": "keyword-spotting",
       "name": "always-on speech trigger family (DS-CNN / VGG / CRNN shapes)",
       "status": "planned",
       "why": "the speech family the roster was missing: micro_speech is a demo shape, while the deployed always-on detectors are deeper depthwise-separable nets, VGG-style conv stacks, or conv + recurrent hybrids. Read from their published architectures, not from weights -- nothing has been exported yet",
@@ -108,14 +109,14 @@
   "gaps": [
     {
       "id": "conv-dilation-runtime",
-      "model": "LM-6",
+      "model": "segmentation",
       "row": "conv2d",
       "state": "paid",
       "paid_by": "A-1 173dd06..7091009 (effective kernel + tap stride + the dense-window defect)"
     },
     {
       "id": "conv-dilation-blob",
-      "model": "LM-6",
+      "model": "segmentation",
       "row": "conv2d",
       "state": "pending",
       "rank": 1,
@@ -123,14 +124,14 @@
     },
     {
       "id": "bn-fold",
-      "model": "LM-8",
+      "model": "resnet",
       "row": null,
       "state": "paid",
       "paid_by": "A-2 51fd31c (5.3e-15 for conv-then-BN vs folded, 1.13e-7 on the weights)"
     },
     {
       "id": "resize-bilinear",
-      "model": "LM-6",
+      "model": "segmentation",
       "row": "resize",
       "state": "pending",
       "rank": 2,
@@ -145,11 +146,11 @@
     },
     {
       "id": "split",
-      "model": "LM-5",
+      "model": "yolo-detector",
       "row": null,
       "state": "pending",
       "rank": 3,
-      "why": "decided, not deferred again: LM-5's v8+ branch is in scope (C2f splits the channel axis and there is no v8 without it). There is no row yet because a row would claim SPLIT/SPLIT_V to the .tflite front end and Split to ONNX, and neither importer reads any of them -- paying means the row, two importer branches and a fixture, in that order"
+      "why": "decided, not deferred again: yolo-detector's v8+ branch is in scope (C2f splits the channel axis and there is no v8 without it). There is no row yet because a row would claim SPLIT/SPLIT_V to the .tflite front end and Split to ONNX, and neither importer reads any of them -- paying means the row, two importer branches and a fixture, in that order"
     },
     {
       "id": "cast-gather-decode",

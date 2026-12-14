@@ -306,6 +306,11 @@ def check_grad(name, entry, problems, section="kernel"):
 
 
 LANDING_GAP_STATES = ("paid", "pending", "conditional", "held", "refused")
+# A roster id has to be readable on its own: the name a maintainer can search for, not a position in
+# a plan that is not in this repository. `proven-family` means nothing to someone who opens `matrix.yml`
+# without `workspace/`; `mobilenetv3-small` means the model.
+LANDING_ID_RE = re.compile(r"^[a-z][a-z0-9-]{5,}$")
+LANDING_ID_NUMBER = re.compile(r"^lm-?[0-9]+$", re.IGNORECASE)
 
 
 def all_rows_in(data):
@@ -535,6 +540,29 @@ def check_landing(data, root, problems, ledger=None):
             problems.append(
                 f"landing: roster model '{model_id}' carries no `sources` -- a shape read from "
                 f"nowhere is a shape somebody imagined"
+            )
+
+    # R16g: the id itself has to be readable in the file that uses it. A numbering scheme is only
+    # legible to whoever holds the plan that defined it, and that plan is not in this tree -- so
+    # every landing entry in `matrix.yml` would point at a name nobody can resolve.
+    # R16g：id 本身必须在**用到它的文件里**就读得懂。编号体系只对拿着定义它的那份计划的人可读，而那份
+    # 计划不在本仓库——于是 `matrix.yml` 里的每一条落点都指向一个没人能解析的名字。
+    for model in models:
+        model_id = model.get("id")
+        # The number check comes first: `LM-1` fails the slug pattern too, and the specific reason
+        # ("this is a plan-local number") is the one that tells a maintainer what to do about it.
+        # 先查编号：`LM-1` 也过不了 slug 规则，而具体的理由（"这是计划内的编号"）才是能告诉维护者该
+        # 怎么改的那一句。
+        if isinstance(model_id, str) and LANDING_ID_NUMBER.match(model_id):
+            problems.append(
+                f"landing: roster id '{model_id}' is a plan-local number -- whoever reads matrix.yml "
+                f"without the plan cannot tell which model this is"
+            )
+        elif not isinstance(model_id, str) or not LANDING_ID_RE.match(model_id):
+            problems.append(
+                f"landing: roster id '{model_id}' is not a readable slug -- lowercase, at least six "
+                f"characters, hyphens allowed; the model's own name, so a reader of matrix.yml can "
+                f"search for it"
             )
 
     # R16f: the pattern a model needs must be **loadable today**, or the debt must be a ranked gap.
@@ -1446,13 +1474,13 @@ def selftest():
                 "grad_unlocks": "the fixture's one named scenario",
                 "landing": [
                     {
-                        "model": "LM-1",
+                        "model": "proven-family",
                         "role": "backbone",
                         "status": "proven",
                         "claim": "fixture-claim",
                         "kat": "k1",
                     },
-                    {"model": "LM-2", "role": "backbone", "status": "planned", "gap": "waiting-one"},
+                    {"model": "planned-family", "role": "backbone", "status": "planned", "gap": "waiting-one"},
                 ],
             }
         },
@@ -1488,14 +1516,14 @@ def selftest():
         "claims": {"fixture-claim": {"chains": ["k1"]}},
         "models": [
             {
-                "id": "LM-1",
+                "id": "proven-family",
                 "status": "proven",
                 "why": "the fixture's proven half",
                 "sources": ["fixture spec"],
                 "pattern": ["relu"],
             },
             {
-                "id": "LM-2",
+                "id": "planned-family",
                 "status": "planned",
                 "why": "the fixture's planned half",
                 "sources": ["fixture spec"],
@@ -1504,10 +1532,10 @@ def selftest():
         ],
         "chains": {"k1"},
         "gaps": [
-            {"id": "paid-one", "model": "LM-1", "row": "relu", "state": "paid", "paid_by": "fixture receipt"},
+            {"id": "paid-one", "model": "proven-family", "row": "relu", "state": "paid", "paid_by": "fixture receipt"},
             {
                 "id": "waiting-one",
-                "model": "LM-2",
+                "model": "planned-family",
                 "row": "relu",
                 "state": "pending",
                 "rank": 1,
@@ -1545,13 +1573,13 @@ def selftest():
             "grad_unlocks": "the fixture's one named scenario",
             "landing": [
                 {
-                    "model": "LM-1",
+                    "model": "proven-family",
                     "role": "head",
                     "status": "proven",
                     "claim": "fixture-claim",
                     "kat": "k1",
                 },
-                {"model": "LM-2", "role": "head", "status": "planned"},
+                {"model": "planned-family", "role": "head", "status": "planned"},
             ],
         }
         row.update(changes)
@@ -1805,13 +1833,13 @@ def selftest():
                         "grad_unlocks": "the fixture's one named scenario",
                         "landing": [
                             {
-                                "model": "LM-1",
+                                "model": "proven-family",
                                 "role": "head",
                                 "status": "proven",
                                 "claim": "fixture-claim",
                                 "kat": "k1",
                             },
-                            {"model": "LM-2", "role": "head", "status": "planned"},
+                            {"model": "planned-family", "role": "head", "status": "planned"},
                         ],
                     }
                 },
@@ -1975,13 +2003,13 @@ def selftest():
                     "grad_unlocks": "the fixture's one named scenario",
                     "landing": [
                         {
-                            "model": "LM-1",
+                            "model": "proven-family",
                             "role": "head",
                             "status": "proven",
                             "claim": "fixture-claim",
                             "kat": "k1",
                         },
-                        {"model": "LM-2", "role": "head", "status": "planned"},
+                        {"model": "planned-family", "role": "head", "status": "planned"},
                     ],
                 }
             },
@@ -2151,14 +2179,14 @@ def selftest():
     expect(
         "R16c a roster model nobody proves",
         landing_case(models=fixture_ledger["models"] + [
-            {"id": "LM-9", "status": "proven", "why": "x", "sources": ["x"], "pattern": ["relu"]}
+            {"id": "extra-family", "status": "proven", "why": "x", "sources": ["x"], "pattern": ["relu"]}
         ]),
         "is listed as `proven` but no row claims it",
     )
     expect(
         "R16c a roster model nothing waits for",
         landing_case(models=fixture_ledger["models"] + [
-            {"id": "LM-9", "status": "planned", "why": "x", "sources": ["x"], "pattern": ["relu"]}
+            {"id": "extra-family", "status": "planned", "why": "x", "sources": ["x"], "pattern": ["relu"]}
         ]),
         "is listed as `planned` and no row names it",
     )
@@ -2171,6 +2199,14 @@ def selftest():
         "R16e a roster entry with no reason",
         landing_case(models=model_with(why="  ")),
         "carries no `why`",
+    )
+    expect(
+        "R16g a roster id that is a plan-local number",
+        landing_case(models=[
+            {"id": "LM-1", "status": "proven", "why": "x", "sources": ["x"], "pattern": ["relu"]},
+            dict(fixture_ledger["models"][1]),
+        ]),
+        "is a plan-local number",
     )
     expect(
         "R16f a pattern naming an operator nobody owns",
@@ -2196,7 +2232,7 @@ def selftest():
         "R16d two gaps at one position",
         landing_case(
             gaps=base_gaps
-            + [{"id": "also-waiting", "model": "LM-2", "row": None, "state": "pending", "rank": 1, "why": "x"}]
+            + [{"id": "also-waiting", "model": "planned-family", "row": None, "state": "pending", "rank": 1, "why": "x"}]
         ),
         "two items at one position is not an order",
     )
@@ -2204,7 +2240,7 @@ def selftest():
         "R16d a hole in the queue",
         landing_case(
             gaps=base_gaps
-            + [{"id": "third", "model": "LM-2", "row": None, "state": "pending", "rank": 3, "why": "x"}]
+            + [{"id": "third", "model": "planned-family", "row": None, "state": "pending", "rank": 3, "why": "x"}]
         ),
         "is missing, and a hole is an item dropped without a record",
     )
@@ -2220,7 +2256,7 @@ def selftest():
     )
     expect(
         "R16d a gap the row does not name back",
-        landing_case(entries=[base_entries[0], {"model": "LM-2", "role": "backbone", "status": "planned"}]),
+        landing_case(entries=[base_entries[0], {"model": "planned-family", "role": "backbone", "status": "planned"}]),
         "the queue has to be readable from the row",
     )
     dangling = json.loads(json.dumps(base_entries))

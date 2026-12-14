@@ -4,6 +4,20 @@
 # parity stubs and the documentation table are all derived from it. A second
 # hand-written list anywhere in the tree is a defect.
 #
+# Every row also carries a `landing:` list naming the top-level application models it
+# serves. The ids are the models' own names (`mobilenetv3-small`, `yolo-detector`,
+# `resnet`, ...), not numbers, because a reader of this file has to be able to tell
+# what a landing means without opening anything else. What each id promises -- status,
+# why it is registered, where its shape was read from, and which operators it needs --
+# lives in `.github/project/landing.json`, and `census_gate`'s R16 rules hold the two
+# files to each other.
+#
+# 每一行还带一个 `landing:` 列表，点名它服务的顶层应用模型。id 用的是模型自己的名字
+# （`mobilenetv3-small`、`yolo-detector`、`resnet`……）而不是编号——因为读这个文件的人必须
+# 不打开别的东西就能看懂一条落点是什么。每个 id 承诺什么（状态、为什么登记、形状从哪读来、
+# 需要哪些算子）在 `.github/project/landing.json` 里，而 `census_gate` 的 R16 规则把两个
+# 文件互相按住。
+#
 # The `builtins[]` table of every generated tier is written FROM this file: edit a cell
 # here, then run `.github/project/registry_gate.py --write`. Rule R6 then holds each table
 # to the matrix and refuses a row typed outside the markers, so a table cannot drift back
@@ -62,17 +76,17 @@ kernels:
     grad: done
     grad_tests: [GradRelu/MatchesCentralDifference]
     landing:
-      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
-      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
-      # LM-8 entered the roster when BN folding was paid (A-2): a ResNet export that arrives with its
+      - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      # resnet entered the roster when BN folding was paid (A-2): a ResNet export that arrives with its
       # BatchNormalization nodes un-folded is now reachable, and what it needs from this row is the
       # activation it already is. Nothing has been exported yet, which is what `planned` says.
       #
-      # A-2 付清 BN 折叠后 LM-8 才进名册：带着未折叠 `BatchNormalization` 的 ResNet 导出现在可达，
+      # A-2 付清 BN 折叠后 resnet 才进名册：带着未折叠 `BatchNormalization` 的 ResNet 导出现在可达，
       # 而它向本行要的东西本行已经是了。还没有任何导出被跑过——这正是 `planned` 的意思。
-      - {model: LM-8, role: backbone, status: planned, gap: bn-fold}
-      - {model: LM-9, role: backbone, status: planned}
+      - {model: resnet, role: backbone, status: planned, gap: bn-fold}
+      - {model: keyword-spotting, role: backbone, status: planned}
   relu_grad:
     tflite: []
     onnx: []
@@ -89,7 +103,7 @@ kernels:
       predicate is a step function, so a second-order term has nothing to carry. Declaring `todo`
       here would put "second derivative of relu" on a work list nobody intends to build.
     landing:
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   fc:
     tflite: [FULLY_CONNECTED]
     # Two claimants for `MatMul`, so `where` says which one serves it: `fc` is the case where the
@@ -174,13 +188,13 @@ kernels:
   # 为空——没有前端算子映射到这两格，而借用 conv2d 的声明会让那个算子有两个无 `where` 的
   # 主张方（R4）。
     landing:
-      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
-      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
-      - {model: LM-4, role: backbone, status: planned}
-      - {model: LM-7, role: backbone, status: planned}
-      - {model: LM-8, role: head, status: planned, gap: bn-fold}
-      - {model: LM-9, role: head, status: planned}
+      - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: sequence-models, role: backbone, status: planned}
+      - {model: resnet, role: head, status: planned, gap: bn-fold}
+      - {model: keyword-spotting, role: head, status: planned}
   dot:
     tflite: []
     onnx: []
@@ -413,11 +427,11 @@ kernels:
     grad: done
     grad_tests: [GradAdd/MatchesCentralDifference]
     landing:
-      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
-      - {model: LM-5, role: backbone, status: planned}
-      - {model: LM-8, role: backbone, status: planned, gap: bn-fold}
-      - {model: LM-9, role: backbone, status: planned}
+      - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: yolo-detector, role: backbone, status: planned}
+      - {model: resnet, role: backbone, status: planned, gap: bn-fold}
+      - {model: keyword-spotting, role: backbone, status: planned}
   mul:
     tflite: [MUL]
     onnx: [{op: Mul, where: "both operands are tensors of the same shape"}]
@@ -453,9 +467,9 @@ kernels:
   # 档位：本批只主张 `scalar: done`。向量档记 `todo` 而不是 `na`：它们是同样三行换一个循环，记
   # `na` 等于说它们永远不值得写。`arm_m` 仍记 `na`，因为该档的 fp32 没有 FPU，与其它 fp32 格同。
     landing:
-      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
-      - {model: LM-5, role: backbone, status: planned}
+      - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: yolo-detector, role: backbone, status: planned}
   sub:
     tflite: [SUB]
     onnx: [{op: Sub}]
@@ -498,7 +512,7 @@ kernels:
   # 两个框架行都不认领它：ONNX 没有哪个查表算子能让导入器把一条标定过的激活翻译过来，而 TFLite 自己
   # 的 LUT 算子由它的转换器产生、不由模型作者写。节点服务于手里有那张表的构造方。
     landing:
-      - {model: LM-5, role: backbone, status: planned}
+      - {model: yolo-detector, role: backbone, status: planned}
   lut:
     tflite: []
     onnx: []
@@ -638,7 +652,7 @@ kernels:
   # 不是后备。
     landing: []
     landing_why: >-
-      the detector family's activation, and LM-5 is `planned` — the S2 unlock this row recorded is the reason it stays visible
+      the detector family's activation, and yolo-detector is `planned` — the S2 unlock this row recorded is the reason it stays visible
   mul_grad:
     tflite: []
     onnx: []
@@ -652,7 +666,7 @@ kernels:
       this is itself a reverse body: a second derivative is out of scope, and writing `todo`
       here would put one on a work list nobody intends to build
     landing:
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   copy:
     tflite: []
     onnx: []
@@ -700,8 +714,8 @@ kernels:
     grad: done
     grad_tests: [GradExp/MatchesCentralDifference]
     landing:
-      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: LM-4, role: backbone, status: planned}
+      - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: minimind-decode, role: backbone, status: planned}
   exp_grad:
     tflite: []
     onnx: []
@@ -715,7 +729,7 @@ kernels:
       this is itself a reverse body: a second derivative is out of scope, and writing `todo`
       here would put one on a work list nobody intends to build
     landing:
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   shift:
     tflite: []
     onnx: []
@@ -743,8 +757,8 @@ kernels:
   # 厂商数字“调”过的表会让测试失败；万一它与 TFLite `SoftmaxParams` 不一致，这个不一致要被
   # 报告出来，而不是吸收进表里。
     landing:
-      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: LM-4, role: backbone, status: planned}
+      - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: minimind-decode, role: backbone, status: planned}
   softmax_row:
     tflite: []
     onnx: []
@@ -766,8 +780,8 @@ kernels:
   # 算子先加 epsilon。只声明 scalar 档的理由与 `exp` 相同——体是一次 libm 调用，向量体会自带
   # 一份近似契约（ADR-007）。
     landing:
-      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: LM-4, role: backbone, status: planned}
+      - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: minimind-decode, role: backbone, status: planned}
   rsqrt:
     tflite: []
     onnx: []
@@ -776,7 +790,7 @@ kernels:
     grad: done
     grad_tests: [GradRsqrt/MatchesCentralDifference]
     landing:
-      - {model: LM-4, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: planned}
   rsqrt_grad:
     tflite: []
     onnx: []
@@ -790,7 +804,7 @@ kernels:
       this is itself a reverse body: a second derivative is out of scope, and writing `todo`
       here would put one on a work list nobody intends to build
     landing:
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   sigmoid:
     tflite: []
     onnx: []
@@ -799,12 +813,12 @@ kernels:
     grad: done
     grad_tests: [GradSigmoid/MatchesCentralDifference]
     landing:
-      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
-      - {model: LM-4, role: backbone, status: planned}
-      - {model: LM-5, role: backbone, status: planned}
-      - {model: LM-7, role: backbone, status: planned}
-      - {model: LM-9, role: backbone, status: planned}
+      - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: yolo-detector, role: backbone, status: planned}
+      - {model: sequence-models, role: backbone, status: planned}
+      - {model: keyword-spotting, role: backbone, status: planned}
   sigmoid_grad:
     tflite: []
     onnx: []
@@ -818,7 +832,7 @@ kernels:
       this is itself a reverse body: a second derivative is out of scope, and writing `todo`
       here would put one on a work list nobody intends to build
     landing:
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   tanh:
     tflite: []
     onnx: []
@@ -827,8 +841,8 @@ kernels:
     grad: done
     grad_tests: [GradTanh/MatchesCentralDifference]
     landing:
-      - {model: LM-7, role: backbone, status: planned}
-      - {model: LM-9, role: backbone, status: planned}
+      - {model: sequence-models, role: backbone, status: planned}
+      - {model: keyword-spotting, role: backbone, status: planned}
   tanh_grad:
     tflite: []
     onnx: []
@@ -842,7 +856,7 @@ kernels:
       this is itself a reverse body: a second derivative is out of scope, and writing `todo`
       here would put one on a work list nobody intends to build
     landing:
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   dwconv3x3:
     tflite: []
     onnx: []
@@ -867,8 +881,8 @@ kernels:
     grad: done
     grad_tests: [GradMlp/WeightsMatchDifference]
     landing:
-      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: LM-4, role: backbone, status: planned}
+      - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: minimind-decode, role: backbone, status: planned}
   scale:
     tflite: [MUL]
     onnx: [{op: Mul, where: "one operand is a scalar"}]
@@ -877,9 +891,9 @@ kernels:
     grad: done
     grad_tests: [GradScale/MatchesCentralDifference]
     landing:
-      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
-      - {model: LM-4, role: backbone, status: planned}
+      - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: minimind-decode, role: backbone, status: planned}
   max:
     tflite: [REDUCE_MAX]
     onnx: [{op: ReduceMax}]
@@ -927,8 +941,8 @@ kernels:
 # 发射器读这份清单，清单之外的一律拒绝写；库在运行时通过 `infr_activation_i8` 回答同一个问题，
 # 清单里有、库里没有的名字会变成一个失败的测试，而不是一个错的数字。
     landing:
-      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: LM-4, role: backbone, status: planned}
+      - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: minimind-decode, role: backbone, status: planned}
 activation_i8: [none, relu, silu, sigmoid]
 
 # The three int8 entry points the registry cannot hold: a requantising `add`, `sub` or `mul` takes
@@ -1051,7 +1065,7 @@ composed:
   # 每个输出行一次 `copy` 搬输入那部分，两段填充补其余。只声明常量模式：`REFLECT`/`EDGE` 是另外
   # 的索引算术，在这里点名而没有实现体，只会往 census 里放填不上的格。
     landing:
-      - {model: LM-5, role: backbone, status: planned}
+      - {model: yolo-detector, role: backbone, status: planned}
   pad:
     tflite: [PAD, PADV2]
     onnx: [{op: Pad, where: "mode=constant only"}]
@@ -1141,8 +1155,8 @@ composed:
   # 双线性还不在这里，也不是这一行上的一个开关：它每个输出读四个邻点，需要 `conv2d` 那套
   # 窗口算术（`fc` + `add`），而不是 `copy`。等那一轮落地时它单独占一行。
     landing:
-      - {model: LM-5, role: backbone, status: planned}
-      - {model: LM-6, role: head, status: planned}
+      - {model: yolo-detector, role: backbone, status: planned}
+      - {model: segmentation, role: head, status: planned}
   resize:
     tflite: [RESIZE_NEAREST_NEIGHBOR]
     onnx: [{op: Resize, where: "mode == nearest"}]
@@ -1163,8 +1177,8 @@ composed:
   # 归约行的第二个成员，也是第一个需要数值处理而不只是布局的组合算子：取出切片、减去最大值、
   # `exp`、`sum`、`scale`——四次注册表调用加一次 gather，切片自己的算术全在内核里。
     landing:
-      - {model: LM-5, role: backbone, status: planned}
-      - {model: LM-6, role: head, status: planned, gap: resize-bilinear}
+      - {model: yolo-detector, role: backbone, status: planned}
+      - {model: segmentation, role: head, status: planned, gap: resize-bilinear}
   softmax:
     tflite: [SOFTMAX]
     onnx: [{op: Softmax}]
@@ -1186,10 +1200,10 @@ composed:
     grad: done
     grad_tests: [ComposedGrad/SoftmaxIsDifferentiableAsExpSumRsqrtMulScale]
     landing:
-      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: LM-4, role: backbone, status: planned}
-      - {model: LM-5, role: backbone, status: planned}
-      - {model: LM-9, role: head, status: planned}
+      - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: yolo-detector, role: backbone, status: planned}
+      - {model: keyword-spotting, role: head, status: planned}
   svdf:
     tflite: [SVDF]
     onnx: []
@@ -1234,7 +1248,7 @@ composed:
   # 那些维度让每块都连续，于是没有 gather、不需要工作区——块被复制进输出后就地变换。走两遍，
   # 因为一遍式的方差恰好会在归一化最敏感的地方损失精度。
     landing:
-      - {model: LM-7, role: backbone, status: planned}
+      - {model: sequence-models, role: backbone, status: planned}
   layer_norm:
     tflite: []
     onnx: [{op: LayerNormalization}]
@@ -1252,7 +1266,7 @@ composed:
     grad: done
     grad_tests: [ComposedGrad/LayerNormIsDifferentiableAsItsOwnArithmetic]
     landing:
-      - {model: LM-4, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: planned}
   pack:
     tflite: [PACK]
     # Empty on purpose, and for a reason this repository can state rather than one it inherited: a
@@ -1330,8 +1344,8 @@ composed:
       being trainable. It is a node and its reverse is a split along `axis`; the cell records the
       measurement rather than an intention
     landing:
-      - {model: LM-5, role: backbone, status: planned}
-      - {model: LM-6, role: head, status: planned}
+      - {model: yolo-detector, role: backbone, status: planned}
+      - {model: segmentation, role: head, status: planned}
   conv2d:
     tflite: [CONV_2D]
     onnx: [{op: Conv, where: "group == 1"}]
@@ -1368,18 +1382,18 @@ composed:
     grad_tests: [ComposedGrad/DenseConvIsDifferentiableInAllThreePartials]
 
     landing:
-      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
-      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
-      - {model: LM-5, role: backbone, status: planned}
-      # What still stands between this row and LM-6 is no longer the arithmetic: dilation computes
+      - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: yolo-detector, role: backbone, status: planned}
+      # What still stands between this row and segmentation is no longer the arithmetic: dilation computes
       # since A-1, and the gap that remains is the blob record that cannot carry it yet (A-3).
       #
-      # 本行与 LM-6 之间剩下的不再是算术：膨胀自 A-1 起算得出来，剩下的缺口是 blob 记录还带不动它
+      # 本行与 segmentation 之间剩下的不再是算术：膨胀自 A-1 起算得出来，剩下的缺口是 blob 记录还带不动它
       # （A-3）。
-      - {model: LM-6, role: head, status: planned, gap: conv-dilation-blob}
-      - {model: LM-8, role: backbone, status: planned, gap: bn-fold}
-      - {model: LM-9, role: backbone, status: planned}
+      - {model: segmentation, role: head, status: planned, gap: conv-dilation-blob}
+      - {model: resnet, role: backbone, status: planned, gap: bn-fold}
+      - {model: keyword-spotting, role: backbone, status: planned}
   dwconv2d:
     tflite: [DEPTHWISE_CONV_2D]
     onnx: [{op: Conv, where: "group == in_channels"}]
@@ -1418,10 +1432,10 @@ composed:
     # 反向需要一次*窗口 gather* 的反向（对 patch 做 scatter-add），而没有节点能表达 scatter-add。
     # 已经是一个图节点——本算子现在确实是，但只限前向——并不因此就有反向。
     landing:
-      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
-      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
-      - {model: LM-9, role: backbone, status: planned}
+      - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: keyword-spotting, role: backbone, status: planned}
   transpose_conv:
     tflite: [TRANSPOSE_CONV]
     # Both front ends now emit it. The ONNX column used to be an explicit empty list with the reason
@@ -1496,7 +1510,7 @@ composed:
     # 前向是对 patch 的 scatter-add（每个输入像素经滤波器四散开），而节点是反向可以挂上去的**位置**、
     # 不是反向本身。这里的反向是一次**翻转滤波器**的卷积——那是另一个算子，不是本算子的一个导数。
     landing:
-      - {model: LM-6, role: head, status: planned}
+      - {model: segmentation, role: head, status: planned}
   max_pool2d:
     tflite: [MAX_POOL_2D]
     onnx: [{op: MaxPool}]
@@ -1532,9 +1546,9 @@ composed:
   # 第一个），也是唯一一个输出槽是 int32、操作数是 f32 的行——那不是量化激活而是一条各轴长度向量，这也
   # 正是图层的"一节点一 dtype"规则为它准备了一格（`index_output`）、scale 要求也有同一处例外的原因。
     landing:
-      - {model: LM-5, role: backbone, status: planned}
-      - {model: LM-8, role: backbone, status: planned, gap: bn-fold}
-      - {model: LM-9, role: backbone, status: planned}
+      - {model: yolo-detector, role: backbone, status: planned}
+      - {model: resnet, role: backbone, status: planned, gap: bn-fold}
+      - {model: keyword-spotting, role: backbone, status: planned}
   shape:
     tflite: [SHAPE]
     # Empty on purpose, and the gate that says so is right to ask: `onnx_subset` neither translates
@@ -1679,10 +1693,10 @@ composed:
   # ONNX Runtime，并且在我们自己对公式的读法与它相差超过 1e-5 时拒绝写夹具。所以 `kat: k6_lstm`
   # 的含义是"目标与 ONNX Runtime 一致"，这才是值得作出的主张。
     landing:
-      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
-      - {model: LM-8, role: backbone, status: planned, gap: bn-fold}
-      - {model: LM-9, role: backbone, status: planned}
+      - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: resnet, role: backbone, status: planned, gap: bn-fold}
+      - {model: keyword-spotting, role: backbone, status: planned}
   lstm_fused:
     tflite: [UNIDIRECTIONAL_SEQUENCE_LSTM]
     onnx: []
@@ -1722,7 +1736,7 @@ composed:
       a reverse would have to run the recurrence backwards over a sequence the graph does not keep --
       R6's boundary, and the reason this row stays a forward even though a node can now name it
     landing:
-      - {model: LM-7, role: backbone, status: planned}
+      - {model: sequence-models, role: backbone, status: planned}
   lstm:
     tflite: []
     onnx: [{op: LSTM}]
@@ -1785,14 +1799,14 @@ composed:
   # 训练单元本来就拿得到的数据做算术，与 `fc`、`div`、`sum` 同一种安排。
   #
     landing:
-      - {model: LM-7, role: backbone, status: planned}
-      # LM-9 is the CRNN half of the always-on speech family: its recurrent layer is this row. The
+      - {model: sequence-models, role: backbone, status: planned}
+      # keyword-spotting is the CRNN half of the always-on speech family: its recurrent layer is this row. The
       # one thing it does not cover is a GRU cell, whose gate count differs -- no registered shape
       # needs one yet, so there is no gap for it either.
       #
-      # LM-9 是常开语音族里的 CRNN 那一半：它的循环层就是本行。本行不覆盖的只有 GRU 单元
+      # keyword-spotting 是常开语音族里的 CRNN 那一半：它的循环层就是本行。本行不覆盖的只有 GRU 单元
       # （门数不同）——还没有任何已登记的形状需要它，所以也还没有为它开缺口。
-      - {model: LM-9, role: backbone, status: planned}
+      - {model: keyword-spotting, role: backbone, status: planned}
   embedding:
     tflite: []
     onnx: []
@@ -1803,7 +1817,7 @@ composed:
     grad: done
     grad_tests: [ComposedGrad/EmbeddingIsDifferentiableAsAnAccumulatingScatter]
     landing:
-      - {model: LM-4, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: planned}
   rms_norm:
     tflite: []
     onnx: []
@@ -1814,7 +1828,7 @@ composed:
     grad: done
     grad_tests: [ComposedGrad/RmsNormIsDifferentiableAsItsOwnArithmetic]
     landing:
-      - {model: LM-4, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: planned}
   rope:
     tflite: []
     onnx: []
@@ -1825,7 +1839,7 @@ composed:
     grad: done
     grad_tests: [ComposedGrad/RopeIsDifferentiableAsTheTransposedRotation]
     landing:
-      - {model: LM-4, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: planned}
   attention:
     tflite: []
     onnx: []
@@ -1836,7 +1850,7 @@ composed:
     grad: done
     grad_tests: [ComposedGrad/AttentionIsDifferentiableThroughTheSoftmaxShift]
     landing:
-      - {model: LM-4, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: planned}
   attention_cache:
     tflite: []
     onnx: []
@@ -1868,7 +1882,7 @@ composed:
   # 算子就变快。逐对 IoU 的算术是每对六次标量浮点运算、内联写的：把"两个框之间的一个判断"向量化不叫
   # 组合，而在这里写 `mul`/`div` 的行会描述本算子并不调用的算术。
     landing:
-      - {model: LM-4, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: planned}
   nms:
     # The two TF-Lite spellings are the *same* function with different scalar inputs, and both
     # exist in the wild, so both are claimed; the ONNX op is not, and the reason is in
@@ -1965,8 +1979,8 @@ composed:
   # `grad: todo` 而不是 `no-grad`：导数存在（relu6 是带掩码的恒等、hard_swish 是两个可微部分的
   # 乘积），写"没有梯度"会是关于数学的假话，而不是关于"建了什么"的陈述。
     landing:
-      - {model: LM-4, role: backbone, status: planned}
-      - {model: LM-6, role: head, status: planned}
+      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: segmentation, role: head, status: planned}
   relu6:
     tflite: []
     onnx: [{op: Clip, where: "the static (0, 6) form only"}]
@@ -1983,13 +1997,13 @@ composed:
       What it does not claim: a `relu6` **node** inside a GRAD graph -- the reverse pass has no
       branch for the composed name, the same way it has none for `softmax`
 
-      S1 (MobileNetV3 classification head, the ``tail closure`` of LM-1/LM-3): it is the activation of
+      S1 (MobileNetV3 classification head, the ``tail closure`` of mobilenetv3-small/mobilenetv3-tail-finetune): it is the activation of
       every MobileNetV2/V3 block, so a frozen encoder with a trainable head cannot pass through it
       without a gradient here
     landing:
-      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
-      - {model: LM-9, role: backbone, status: planned}
+      - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: keyword-spotting, role: backbone, status: planned}
   hard_swish:
     tflite: []
     onnx: [{op: HardSwish}]
@@ -2021,8 +2035,8 @@ composed:
 # 被声称，也不会在那份代码落地之后被忘掉。两张名单分别校验：`requires` 点内核格（必须存在于
 # `dtype_quant`，且 `scalar` 档有测试），`composed` 点组合算子（必须存在于上表）。
     landing:
-      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
-      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
 capabilities:
   int8-weight-decoder:
     # P4.10 / M8. The shape is deliberately the narrowest one that still answers the customer's

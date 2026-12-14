@@ -85,6 +85,14 @@ done
 # 都红。
 if python3 -c "import onnx" >/dev/null 2>&1; then
     python3 .github/project/qa/prep/emit_onnx_blob.py --selftest || status=1
+    # The importer's own rule for the one dynamic dimension it reads. Found by a real model
+    # (`onnx/models` resnet18-v1-7 declares `['N', 3, 224, 224]`), which used to fail at `Gemm`
+    # because a symbolic batch became a zero extent.
+    #
+    # 导入器对"它唯一读的那个动态维"自己的规则。由一份真模型发现（`onnx/models` 的
+    # resnet18-v1-7 声明 `['N', 3, 224, 224]`），此前它会在 `Gemm` 处失败，因为符号化批次被读成了
+    # 零长度。
+    python3 api/infinfer_import/onnx_subset.py --selftest || status=1
     # The ONNX half of `transpose_conv`, held to the **committed TFLite fixture's own graph**: the
     # two front ends must land on the same slots, the same payload bytes and the same packed
     # geometry, or one of them is wrong about a filter layout nobody would notice from a shape.
