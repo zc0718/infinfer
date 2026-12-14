@@ -78,7 +78,7 @@ struct Constant {
  */
 struct Vector {
     uint32_t slot;
-    const float *values;
+    const float* values;
     uint32_t count;
 };
 
@@ -98,7 +98,7 @@ struct Case {
      *
      * 在前三个用例之后追加，于是它们的初始化式仍然有效：聚合初始化省略这两个就留下空值，
      * 而那正是“没有向量常量”。 */
-    const Vector *vectors;
+    const Vector* vectors;
     uint32_t vector_count;
 };
 
@@ -141,8 +141,7 @@ std::vector<float> graph_gradient(const Case& probe, const std::vector<float>& i
  *
  * 一次前向之后的 `sum(output)`：被种了梯度的那个量。给了种子则是 `sum(seed * output)`——当输出
  * 自身的和为零时，这个权重是决定性的。 */
-float graph_value(const Case& probe, const std::vector<float>& input,
-                 const std::vector<float>* seed_values = nullptr) {
+float graph_value(const Case& probe, const std::vector<float>& input, const std::vector<float>* seed_values = nullptr) {
     std::vector<uint8_t> storage;
     infr_activation_region activation{};
     infr_graph graph{};
@@ -461,16 +460,17 @@ const infr_graph_node kAttentionNodes[10] = {
  *
  * 四把互不相同的 key 对一个各分量互不相同的 query：分数彼此拉得开，softmax 因此不均匀——均匀的
  * softmax Jacobian 为零，会让一个坏的反向也过关。 */
-const float kAttentionKeyTable[16] = {0.5F, 0.25F, -0.5F, 1.0F,   //
-                                      1.0F, -0.5F, 0.5F, 0.25F,   //
-                                      -0.25F, 0.75F, 0.5F, -1.0F, //
-                                      0.25F, 0.5F, -0.75F, 1.25F};
+const float kAttentionKeyTable[16] = {0.5F,   0.25F, -0.5F,  1.0F,  //
+                                      1.0F,   -0.5F, 0.5F,   0.25F, //
+                                      -0.25F, 0.75F, 0.5F,   -1.0F, //
+                                      0.25F,  0.5F,  -0.75F, 1.25F};
 const float kAttentionValueTable[4] = {1.0F, -0.5F, 0.25F, 2.0F};
 
 const Constant kAttentionConstants[1] = {{ATT_MINUS_ONE, -1.0F}};
 const Vector kAttentionVectors[2] = {{ATT_K, kAttentionKeyTable, 16U}, {ATT_V, kAttentionValueTable, 4U}};
-const Case kAttention = {kAttentionSlots, ATT_SLOTS, kAttentionNodes, 10, kAttentionConstants, 1, ATT_Q, ATT_OUT,
-                         1U, 4096U, kAttentionVectors, 2U};
+const Case kAttention = {
+    kAttentionSlots,   ATT_SLOTS, kAttentionNodes, 10, kAttentionConstants, 1, ATT_Q, ATT_OUT, 1U, 4096U,
+    kAttentionVectors, 2U};
 
 // ---------------------------------------------------------------------------------------------
 // attention_cache: the same arithmetic with the **cached keys** as the differentiated input. Once a
@@ -503,20 +503,20 @@ enum : uint32_t {
 };
 
 const infr_graph_slot kAttentionCacheSlots[AC_SLOTS] = {
-    {.elem_count = kN, .rows = 4, .cols = 1, .is_parameter = 0},  /* 0 K: four cached keys, d_k = 1 */
-    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 1 q */
-    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},   /* 2 scores */
-    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 3 max */
-    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 4 -max */
-    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},   /* 5 scores - max */
-    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},   /* 6 exp */
-    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 7 sum */
-    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 8 rsqrt(sum) */
-    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 9 1/sum */
-    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},   /* 10 p */
-    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},   /* 11 V */
-    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 12 out */
-    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 13 -1 */
+    {.elem_count = kN, .rows = 4, .cols = 1, .is_parameter = 0}, /* 0 K: four cached keys, d_k = 1 */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},  /* 1 q */
+    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},  /* 2 scores */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},  /* 3 max */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},  /* 4 -max */
+    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},  /* 5 scores - max */
+    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},  /* 6 exp */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},  /* 7 sum */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},  /* 8 rsqrt(sum) */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},  /* 9 1/sum */
+    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},  /* 10 p */
+    {.elem_count = 4, .rows = 1, .cols = 4, .is_parameter = 0},  /* 11 V */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},  /* 12 out */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},  /* 13 -1 */
 };
 
 const uint32_t kAcFcIn[2] = {AC_Q, AC_K};
@@ -555,8 +555,9 @@ const infr_graph_node kAttentionCacheNodes[10] = {
 
 const Constant kAttentionCacheConstants[2] = {{AC_Q, 0.75F}, {AC_MINUS_ONE, -1.0F}};
 const Vector kAttentionCacheVectors[1] = {{AC_V, kAttentionValueTable, 4U}};
-const Case kAttentionCache = {kAttentionCacheSlots, AC_SLOTS, kAttentionCacheNodes, 10, kAttentionCacheConstants, 2,
-                              AC_K, AC_OUT, 1U, 4096U, kAttentionCacheVectors, 1U};
+const Case kAttentionCache = {
+    kAttentionCacheSlots,   AC_SLOTS, kAttentionCacheNodes, 10, kAttentionCacheConstants, 2, AC_K, AC_OUT, 1U, 4096U,
+    kAttentionCacheVectors, 1U};
 
 class ComposedGrad : public grad_fd::Fixture {};
 
@@ -618,6 +619,112 @@ TEST_F(ComposedGrad, AttentionIsDifferentiableThroughTheSoftmaxShift) {
 TEST_F(ComposedGrad, AttentionCacheBacksGradientIntoTheKeys) {
     const std::vector<float> keys = {0.5F, -1.0F, 0.25F, 1.5F};
     expect_matches_difference(kAttentionCache, keys);
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// relu6 and hard_swish: the two activations a MobileNetV3 head passes through, built the way the
+// matrix says they are built -- `relu6 = minimum(relu(x), 6)` and `hard_swish =
+// x * scale(minimum(relu(shift(x, +3)), 6), 1/6)`. Every part already claims `grad: done`, so what
+// these cases buy is the claim on the **composition**: the mask of `relu`, the clamp of `minimum`
+// and (for hard_swish) the product rule around them, all at once.
+//
+// relu6 与 hard_swish：MobileNetV3 的头要经过的两个激活，按矩阵说它们是怎么拼的就怎么拼。每个分项都
+// 已经 `grad: done`，所以这两个用例买到的是**组合**上的主张：`relu` 的掩码、`minimum` 的夹紧，以及
+// （对 hard_swish）包着它们的那条乘积法则，一起成立。
+enum : uint32_t {
+    R6_X = 0,
+    R6_RELU = 1,
+    R6_SIX = 2,
+    R6_Y = 3,
+    R6_SLOTS = 4,
+};
+
+const infr_graph_slot kRelu6Slots[R6_SLOTS] = {
+    {.elem_count = kN, .rows = 1, .cols = kN, .is_parameter = 0},
+    {.elem_count = kN, .rows = 1, .cols = kN, .is_parameter = 0},
+    {.elem_count = kN, .rows = 1, .cols = kN, .is_parameter = 0},
+    {.elem_count = kN, .rows = 1, .cols = kN, .is_parameter = 0},
+};
+const uint32_t kR6ReluIn[1] = {R6_X};
+const uint32_t kR6ReluOut[1] = {R6_RELU};
+const uint32_t kR6MinIn[2] = {R6_RELU, R6_SIX};
+const uint32_t kR6MinOut[1] = {R6_Y};
+const infr_graph_node kRelu6Nodes[2] = {
+    {.op = "relu", .inputs = kR6ReluIn, .input_count = 1, .outputs = kR6ReluOut, .output_count = 1},
+    {.op = "minimum", .inputs = kR6MinIn, .input_count = 2, .outputs = kR6MinOut, .output_count = 1},
+};
+const float kR6SixValues[kN] = {6.0F, 6.0F, 6.0F, 6.0F};
+const Vector kRelu6Vectors[1] = {{R6_SIX, kR6SixValues, kN}};
+const Case kRelu6 = {kRelu6Slots, R6_SLOTS, kRelu6Nodes, 2, nullptr, 0, R6_X, R6_Y, kN, 1024U, kRelu6Vectors, 1};
+
+enum : uint32_t {
+    HS_X = 0,
+    HS_SHIFTED = 1,
+    HS_RELU = 2,
+    HS_CLAMPED = 3,
+    HS_SCALED = 4,
+    HS_THREE = 5,
+    HS_SIX = 6,
+    HS_SIXTH = 7,
+    HS_Y = 8,
+    HS_SLOTS = 9,
+};
+
+const infr_graph_slot kHardSwishSlots[HS_SLOTS] = {
+    {.elem_count = kN, .rows = 1, .cols = kN, .is_parameter = 0}, /* x */
+    {.elem_count = kN, .rows = 1, .cols = kN, .is_parameter = 0}, /* x + 3 */
+    {.elem_count = kN, .rows = 1, .cols = kN, .is_parameter = 0}, /* relu */
+    {.elem_count = kN, .rows = 1, .cols = kN, .is_parameter = 0}, /* clamp */
+    {.elem_count = kN, .rows = 1, .cols = kN, .is_parameter = 0}, /* / 6 */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* + 3 */
+    {.elem_count = kN, .rows = 1, .cols = kN, .is_parameter = 0}, /* 6 */
+    {.elem_count = 1, .rows = 1, .cols = 1, .is_parameter = 0},   /* 1/6 */
+    {.elem_count = kN, .rows = 1, .cols = kN, .is_parameter = 0}, /* y */
+};
+const uint32_t kHsShiftIn[2] = {HS_X, HS_THREE};
+const uint32_t kHsShiftOut[1] = {HS_SHIFTED};
+const uint32_t kHsReluIn[1] = {HS_SHIFTED};
+const uint32_t kHsReluOut[1] = {HS_RELU};
+const uint32_t kHsMinIn[2] = {HS_RELU, HS_SIX};
+const uint32_t kHsMinOut[1] = {HS_CLAMPED};
+const uint32_t kHsScaleIn[2] = {HS_CLAMPED, HS_SIXTH};
+const uint32_t kHsScaleOut[1] = {HS_SCALED};
+const uint32_t kHsMulIn[2] = {HS_X, HS_SCALED};
+const uint32_t kHsMulOut[1] = {HS_Y};
+const infr_graph_node kHardSwishNodes[5] = {
+    {.op = "shift", .inputs = kHsShiftIn, .input_count = 2, .outputs = kHsShiftOut, .output_count = 1},
+    {.op = "relu", .inputs = kHsReluIn, .input_count = 1, .outputs = kHsReluOut, .output_count = 1},
+    {.op = "minimum", .inputs = kHsMinIn, .input_count = 2, .outputs = kHsMinOut, .output_count = 1},
+    {.op = "scale", .inputs = kHsScaleIn, .input_count = 2, .outputs = kHsScaleOut, .output_count = 1},
+    {.op = "mul", .inputs = kHsMulIn, .input_count = 2, .outputs = kHsMulOut, .output_count = 1},
+};
+const Constant kHardSwishConstants[2] = {{HS_THREE, 3.0F}, {HS_SIXTH, 1.0F / 6.0F}};
+const float kHsSixValues[kN] = {6.0F, 6.0F, 6.0F, 6.0F};
+const Vector kHardSwishVectors[1] = {{HS_SIX, kHsSixValues, kN}};
+const Case kHardSwish = {kHardSwishSlots,   HS_SLOTS, kHardSwishNodes, 5, kHardSwishConstants, 2, HS_X, HS_Y, kN, 2048U,
+                         kHardSwishVectors, 1};
+
+TEST_F(ComposedGrad, Relu6IsDifferentiableAsItsMask) {
+    /* The probe stays inside `(0, 6)` for the positive entries and below zero for the negative one,
+     * so the mask is not straddled by the difference step: a case that sat on a kink would be
+     * measuring the step, not the derivative.
+     *
+     * 探针的正项落在 `(0, 6)` 内、负项在零以下，于是差分步不会跨过掩码边界：坐在折点上的用例量的是
+     * 步长，不是导数。 */
+    const std::vector<float> input = {0.5F, -1.0F, 0.25F, 1.5F};
+    expect_matches_difference(kRelu6, input);
+}
+
+TEST_F(ComposedGrad, HardSwishIsDifferentiableAsItsOwnArithmetic) {
+    /* `hard_swish`'s derivative is the clamp **plus** the product rule's second term, and the second
+     * term is the one a mask-only reverse would drop. The probe includes a positive value inside the
+     * clamp, where both terms are live.
+     *
+     * `hard_swish` 的导数是那条夹紧**加上**乘积法则的第二项，而第二项正是"只写掩码"的反向会漏掉的。
+     * 探针含一个落在夹紧区间内的正值，那里两项都活着。 */
+    const std::vector<float> input = {0.5F, -1.0F, 0.25F, 1.5F};
+    expect_matches_difference(kHardSwish, input);
 }
 
 } // namespace

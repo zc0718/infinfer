@@ -1761,8 +1761,15 @@ composed:
     kat: GraphRelu6/MatchesTheDefinition
     node: true
     dtype_quant: [[fp32, none]]
-    grad: todo
-    grad_unlocks: >-
+    grad: done
+    grad_tests: [ComposedGrad/Relu6IsDifferentiableAsItsMask]
+    grad_why: >-
+      measured on the **composition**, which is the shape the matrix claims for a composed row: every part
+      already carries its own reverse (`relu`'s mask, `minimum`'s clamp, and for hard_swish the
+      product rule around them), and the finite-difference case builds that composition node by node.
+      What it does not claim: a `relu6` **node** inside a GRAD graph -- the reverse pass has no
+      branch for the composed name, the same way it has none for `softmax`
+
       S1 (MobileNetV3 classification head, the ``tail closure`` of LM-1/LM-3): it is the activation of
       every MobileNetV2/V3 block, so a frozen encoder with a trainable head cannot pass through it
       without a gradient here
@@ -1773,8 +1780,15 @@ composed:
     kat: GraphHardSwish/MatchesTheDefinition
     node: true
     dtype_quant: [[fp32, none]]
-    grad: todo
-    grad_unlocks: >-
+    grad: done
+    grad_tests: [ComposedGrad/HardSwishIsDifferentiableAsItsOwnArithmetic]
+    grad_why: >-
+      measured on the **composition**, which is the shape the matrix claims for a composed row: every part
+      already carries its own reverse (`relu`'s mask, `minimum`'s clamp, and for hard_swish the
+      product rule around them), and the finite-difference case builds that composition node by node.
+      What it does not claim: a `hard_swish` **node** inside a GRAD graph -- the reverse pass has no
+      branch for the composed name, the same way it has none for `softmax`
+
       S1, the other half of it: MobileNetV3's block activation. Every step of the composition already
       has a gradient body, so this row's reverse is a composition and not a new kernel
 
