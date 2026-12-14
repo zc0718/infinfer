@@ -29,10 +29,6 @@ constexpr uint32_t kHeaderSize = 24U;
 constexpr uint32_t kNodeSizeV2 = 36U;
 constexpr uint32_t kNodeSizeV4 = 60U;
 constexpr uint32_t kNodeSizeV5 = 84U;
-/* v6 is v5 plus the two words a dilated convolution needs: eight bytes, nothing else.
- *
- * v6 就是 v5 多两个词（扩张卷积用）：八个字节，别的都不变。 */
-constexpr uint32_t kNodeSizeV6 = 92U;
 constexpr uint32_t kSlotHeaderV2 = 44U;
 constexpr uint32_t kSlotHeaderV3 = 60U;
 constexpr uint32_t kRefMax = 10U;
@@ -167,7 +163,7 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
     const uint32_t version = read_u32(graph + 8U);
     const uint32_t node_count = read_u32(graph + 12U);
     const uint32_t slot_count = read_u32(graph + 16U);
-    if ((version < 2U) || (version > 6U)) {
+    if ((version < 2U) || (version > 5U)) {
         return INFR_ERR_UNSUPPORTED;
     }
 
@@ -182,8 +178,6 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
         node_size = kNodeSizeV4;
     } else if (version == 5U) {
         node_size = kNodeSizeV5;
-    } else if (version == 6U) {
-        node_size = kNodeSizeV6;
     }
 
     uint64_t extent = kHeaderSize;
