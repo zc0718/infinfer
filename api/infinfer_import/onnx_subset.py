@@ -285,6 +285,118 @@ def _fold_constant_nodes(model):
     return folded
 
 
+def _tensor_array(tensor):
+    """One initializer as an `ndarray`, read exactly the way `initializers` reads it."""
+    dims = [int(d) for d in tensor.dims]
+    if tensor.raw_data:
+        values = np.frombuffer(tensor.raw_data, dtype="<f4")
+    else:
+        values = np.asarray(tensor.float_data, dtype="<f4")
+    return np.asarray(values, dtype=np.float32).reshape(dims)
+
+
+def _tensor_store(tensor, values):
+    """Write `values` back into an initializer, keeping its dims."""
+    tensor.raw_data = np.ascontiguousarray(values, dtype="<f4").tobytes()
+    tensor.ClearField("float_data")
+
+
+def _fold_batch_norm(model):
+    """Fold an inference `BatchNormalization` into the `Conv` that feeds it.
+
+    An inference-mode `BatchNormalization` is a per-channel affine map and the `Conv` in front
+    of it is an affine map too, so the pair is one `Conv` with rescaled weights and a rewritten
+    bias. Folding at import time -- instead of adding a node -- is what makes a ResNet-family
+    export runnable without growing the operator vocabulary: after this pass the graph holds
+    only operators the blob already names.
+
+    Every unsupported shape of the pattern is refused **by name**, because the alternative is
+    not a missing feature but silently wrong numbers: a training-mode BN (several outputs), a
+    producer that is not a `Conv`, a `Conv` output with a second consumer, or parameters that
+    are not static all have a correct reading that this formula does not implement.
+
+    推理态 `BatchNormalization` 折进喂它的 `Conv`：逐通道仿射映射套在另一个仿射映射上，结果
+    仍是一个 `Conv`，只是权重被缩放、bias 被改写。折在导入期（而不是加节点）正是 ResNet 族
+    导出无需扩算子词汇的原因——这一遍之后图里只剩 blob 已经点过名的算子。
+
+    每一种不适用的形状都**按名拒绝**，因为替代品不是"少一个功能"而是静默错值：训练态 BN
+    （多输出）、生产��不是 `Conv`、`Conv` 输出还有第二个消费者、参数不是静态——这四种都有
+    一个正确的读法，而本公式不实现它。
+    """
+    if not any(node.op_type == "BatchNormalization" for node in model.graph.node):
+        return model
+    folded = type(model)()
+    folded.CopyFrom(model)
+    for _ in range(8):  # a chain of BNs needs several passes; 8 is far past any real graph
+        inits = {tensor.name: tensor for tensor in folded.graph.initializer}
+        producers = {}
+        consumers = {}
+        for node in folded.graph.node:
+            for out in node.output:
+                producers[out] = node
+            for name in node.input:
+                consumers.setdefault(name, []).append(node)
+        keep = []
+        folded_any = False
+        for node in folded.graph.node:
+            if node.op_type != "BatchNormalization":
+                keep.append(node)
+                continue
+            label = node.name or node.output[0]
+            if len(node.output) != 1 or len(node.input) < 5:
+                raise Unsupported(f"{label}: only inference-mode BatchNormalization is folded "
+                                  "(it needs one output and scale/B/mean/var operands)")
+            conv = producers.get(node.input[0])
+            if conv is None or conv.op_type != "Conv":
+                raise Unsupported(f"{label}: BatchNormalization is only folded into a Conv, not "
+                                  f"into {conv.op_type if conv is not None else 'a graph input'}")
+            if len(consumers.get(conv.output[0], [])) != 1:
+                raise Unsupported(f"{label}: the Conv output `{conv.output[0]}` feeds another "
+                                  "node, so folding would change that node's input")
+            if len(conv.input) < 2 or conv.input[1] not in inits:
+                raise Unsupported(f"{label}: the Conv filter is not a static initializer")
+            params = []
+            for name in node.input[1:5]:
+                tensor = inits.get(name)
+                if tensor is None:
+                    raise Unsupported(f"{label}: `{name}` is not a static initializer")
+                params.append(_tensor_array(tensor))
+            scale, shift, mean, var = params
+            attrs = _attrs(node)
+            epsilon = float(attrs["epsilon"].f) if "epsilon" in attrs else 1e-5
+            gain = scale / np.sqrt(var + epsilon)
+            weight = _tensor_array(inits[conv.input[1]])
+            if weight.shape[0] != gain.shape[0]:
+                raise Unsupported(f"{label}: {gain.shape[0]} normalisation channels against "
+                                  f"{weight.shape[0]} filters")
+            has_bias = len(conv.input) > 2 and bool(conv.input[2])
+            bias = _tensor_array(inits[conv.input[2]]) if has_bias else np.zeros(
+                weight.shape[0], dtype=np.float32)
+            _tensor_store(inits[conv.input[1]], weight * gain[:, None, None, None])
+            folded_bias = (bias - mean) * gain + shift
+            if has_bias:
+                _tensor_store(inits[conv.input[2]], folded_bias)
+            else:
+                name = f"{conv.output[0]}__bn_fold_bias"
+                while name in inits:
+                    name += "_"
+                tensor = folded.graph.initializer.add()
+                tensor.name = name
+                tensor.data_type = inits[conv.input[1]].data_type
+                tensor.dims.append(int(weight.shape[0]))
+                _tensor_store(tensor, folded_bias)
+                while len(conv.input) < 3:
+                    conv.input.append("")
+                conv.input[2] = name
+            conv.output[0] = node.output[0]
+            folded_any = True
+        del folded.graph.node[:]
+        folded.graph.node.extend(keep)
+        if not folded_any:
+            break
+    return folded
+
+
 def check(model):
     """`[(node_name, reason)]` for everything outside the subset.
 
@@ -292,7 +404,7 @@ def check(model):
     here" without running it.
     """
     problems = []
-    model = _fold_constant_nodes(model)
+    model = _fold_batch_norm(_fold_constant_nodes(model))
     silu_outputs = set(silu_pairs(model))
     opset = max((entry.version for entry in model.opset_import), default=0)
     if opset > MAX_OPSET:
@@ -559,7 +671,7 @@ def ensure_constant_slot(name, declare, shape_of, slot_of, weights):
 
 def translate(model):
     """ONNX model -> v2 blob bytes. Raises `Unsupported`, naming the node."""
-    model = _fold_constant_nodes(model)
+    model = _fold_batch_norm(_fold_constant_nodes(model))
     problems = check(model)
     if problems:
         name, reason = problems[0]
