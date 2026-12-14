@@ -92,6 +92,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - DEQUANTIZE
    * - DequantizeLinear
    * - **no test named yet**
+   * - ``dequantize_i4``
+   * - int8 / tensor
+   * - ✅
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - **no test named yet**
    * - ``div``
    * - fp32 / none
    * - ✅
@@ -187,6 +199,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - FULLY_CONNECTED
    * - Gemm, MatMul
+   * - **no test named yet**
+   * - ``fc_i4``
+   * - int8 / tensor
+   * - ✅
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
    * - **no test named yet**
    * - ``leaky_relu``
    * - fp32 / none
@@ -673,8 +697,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 28 · ``todo`` 4 · ``no-grad`` 26
-(31 kernels + 27 composed operators).
+**Now**: ``done`` 32 · ``todo`` 0 · ``no-grad`` 28
+(33 kernels + 27 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -696,6 +720,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - kernel
    * - no-grad
    * - the same step function in reverse: attributing a gradient to a quantised code is the same straight-through decision as quantize, made once at the graph layer
+   * - ``dequantize_i4``
+   * - kernel
+   * - no-grad
+   * - the same step function as dequantize, one bit-width narrower: attributing a gradient to a four-bit code is the same straight-through decision, made once at the 
    * - ``div``
    * - kernel
    * - done
@@ -720,10 +748,14 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - kernel
    * - done
    * - ``GradMlp/WeightsMatchDifference``
+   * - ``fc_i4``
+   * - kernel
+   * - no-grad
+   * - measured before paying: the fused dot exists because decoding first is 20x the int8 row at batch 1 and its floor is the fp32 dot at any batch (G-713/G-716)
    * - ``leaky_relu``
    * - kernel
-   * - todo
-   * - —
+   * - done
+   * - ``GradLeakyRelu/MatchesCentralDifference``
    * - ``lut``
    * - kernel
    * - no-grad
@@ -834,8 +866,8 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - ``ComposedGrad/EmbeddingIsDifferentiableAsAnAccumulatingScatter``
    * - ``hard_swish``
    * - composed
-   * - todo
-   * - —
+   * - done
+   * - ``ComposedGrad/HardSwishIsDifferentiableAsItsOwnArithmetic``
    * - ``layer_norm``
    * - composed
    * - done
@@ -850,8 +882,8 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - a reverse would have to run the recurrence backwards over a sequence the graph does not keep -- R6's boundary, and the reason this row stays a forward even thou
    * - ``matmul``
    * - composed
-   * - todo
-   * - —
+   * - done
+   * - ``GradMatmul/MatchesTheDoubleReferenceInBothTransposeCases``
    * - ``max_pool2d``
    * - composed
    * - no-grad
@@ -874,8 +906,8 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - ``ComposedGrad/PadIsDifferentiableAsACropOfDy``
    * - ``relu6``
    * - composed
-   * - todo
-   * - —
+   * - done
+   * - ``ComposedGrad/Relu6IsDifferentiableAsItsMask``
    * - ``reshape``
    * - composed
    * - no-grad

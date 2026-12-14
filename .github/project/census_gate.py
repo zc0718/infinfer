@@ -305,6 +305,120 @@ def check_grad(name, entry, problems, section="kernel"):
             )
 
 
+def check_landing(data, root, problems):
+    """R16: every row says **which top-level model it is for**, and the roster has teeth.
+
+    The matrix answers "can it be translated", "at which tiers" and "is it differentiable". It did
+    not answer "which application model is this row for", and that is the shape a library grows into
+    when rows are added faster than the models that need them. `landing` is that sixth face.
+
+      R16a a row with no landing entries must say **why** (`landing_why`). "Nobody thought about it"
+          and "thought about it, no model needs it" have to be distinguishable -- the same reason
+          R9a exists for `grad`.
+      R16b `status: proven` must name a claim that exists in `claim-basis.json` **and** a KAT chain
+          that `run_kat.py` can actually run; when the claim lists its own chains, the named one has
+          to be among them. A name is not evidence (R9b's rule, one face over).
+      R16c the roster's own status has to agree with the matrix: a model listed as `proven` must be
+          claimed by at least one `proven` row, and one listed as `planned` must be named by at least
+          one `planned` row. This is the rule with teeth: without it the roster is decoration -- in
+          both directions, since a `planned` entry nothing waits for is the same lie as a `proven`
+          one nothing proves.
+
+    R16a/R16b/R16c 存在的理由：矩阵的前五个面答的是"能不能翻译/在哪些档位/可不可微"，没有一个答"这一行
+    为哪个顶层模型而存在"。`landing` 就是那第六个面。R16a 让"没想过"与"想过但没有模型"可区分；R16b 让
+    "proven"必须有可跑的链与存在的 claim 作证；R16c 防止名册变成装饰。
+    """
+    import json as _json
+
+    claims_path = Path(root) / ".github" / "project" / "claim-basis.json"
+    roster_path = Path(root) / ".github" / "project" / "landing.json"
+    kat_path = Path(root) / ".github" / "project" / "qa" / "kat" / "run_kat.py"
+    claims = {}
+    if claims_path.is_file():
+        for entry in (_json.loads(claims_path.read_text(encoding="utf-8")).get("claims") or []):
+            claims[entry.get("id")] = entry
+    roster = []
+    if roster_path.is_file():
+        roster = [(m.get("id"), m.get("status")) for m in (_json.loads(roster_path.read_text(encoding="utf-8")).get("models") or [])]
+    chains = set()
+    if kat_path.is_file():
+        text = kat_path.read_text(encoding="utf-8")
+        block = text.split("CHAIN_IDS = {", 1)
+        if len(block) == 2:
+            for name, _ident in re.findall(r'"([a-z0-9_]+)":\s*"([a-z0-9_]+)"', block[1].split("\n}", 1)[0]):
+                chains.add(_ident)
+
+    referenced = set()
+    planned_referenced = set()
+    for section in ("kernels", "composed"):
+        for name, entry in sorted((data.get(section) or {}).items()):
+            if not isinstance(entry, dict):
+                continue
+            landing = entry.get("landing")
+            why = entry.get("landing_why")
+            if not landing:
+                if not (isinstance(why, str) and why.strip()):
+                    problems.append(
+                        f"matrix: {section} '{name}' has no landing and no landing_why -- "
+                        f"which top-level model is this row for?"
+                    )
+                continue
+            if not isinstance(landing, list):
+                problems.append(f"matrix: {section} '{name}' has a landing that is not a list")
+                continue
+            for item in landing:
+                if not isinstance(item, dict):
+                    problems.append(f"matrix: {section} '{name}' has a landing entry that is not a mapping")
+                    continue
+                status = item.get("status")
+                model = item.get("model")
+                if model not in [m for m, _s in roster]:
+                    problems.append(
+                        f"matrix: {section} '{name}' lands on '{model}', which is not in the roster "
+                        f"(.github/project/landing.json)"
+                    )
+                if status not in ("proven", "planned"):
+                    problems.append(
+                        f"matrix: {section} '{name}' lands on '{model}' with status '{status}' -- "
+                        f"the two answers are `proven` and `planned`"
+                    )
+                if status == "planned":
+                    planned_referenced.add(model)
+                    continue
+                referenced.add(model)
+                claim = item.get("claim")
+                kat = item.get("kat")
+                if claim not in claims:
+                    problems.append(
+                        f"matrix: {section} '{name}' claims `proven` on '{model}' through claim "
+                        f"'{claim}', which does not exist in claim-basis.json"
+                    )
+                    continue
+                if kat not in chains:
+                    problems.append(
+                        f"matrix: {section} '{name}' claims `proven` on '{model}' through chain "
+                        f"'{kat}', which run_kat.py cannot run"
+                    )
+                    continue
+                own = (claims.get(claim) or {}).get("chains")
+                if own and kat not in own:
+                    problems.append(
+                        f"matrix: {section} '{name}' cites chain '{kat}' for claim '{claim}', which "
+                        f"lists its own chains and that one is not among them"
+                    )
+    for model, status in roster:
+        if status == "proven" and model not in referenced:
+            problems.append(
+                f"landing: roster model '{model}' is listed as `proven` but no row claims it -- "
+                f"a roster nobody proves is decoration"
+            )
+        if status == "planned" and model not in planned_referenced:
+            problems.append(
+                f"landing: roster model '{model}' is listed as `planned` and no row names it -- "
+                f"a roster entry nothing waits for is decoration too"
+            )
+
+
 def check_grad_evidence(data, tests, problems):
     """R9b, second half: a named gradient test has to exist.
 
@@ -1027,6 +1141,7 @@ def run_check(matrix_path, census_path, tests=None):
         # `tests` explicitly is the only way to run the rules without one.
         tests = collect_tests(ROOT)
     check_grad_evidence(data, tests, problems)
+    check_landing(data, ROOT, problems)
     if problems:
         return problems, []
     try:

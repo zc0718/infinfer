@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "models": [
+    {
+      "id": "LM-1",
+      "name": "MobileNetV3-Small 0.5x (timm) classification",
+      "status": "proven"
+    },
+    {
+      "id": "LM-2",
+      "name": "micro_speech (KWS, int8)",
+      "status": "proven"
+    },
+    {
+      "id": "LM-3",
+      "name": "MobileNetV3 tail fine-tune (on-device adaptation)",
+      "status": "proven"
+    },
+    {
+      "id": "LM-4",
+      "name": "minimind (LLM decode)",
+      "status": "planned"
+    },
+    {
+      "id": "LM-5",
+      "name": "detector family (YOLOv5/v11 shape)",
+      "status": "planned"
+    },
+    {
+      "id": "LM-6",
+      "name": "segmentation family (YOLO-seg / DeepLab shape)",
+      "status": "planned"
+    },
+    {
+      "id": "LM-7",
+      "name": "sequence models (LSTM/GRU/SVDF)",
+      "status": "planned"
+    }
+  ]
+}

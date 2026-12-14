@@ -61,6 +61,10 @@ kernels:
       rvv: { fp32/none: done, int8/none: done }
     grad: done
     grad_tests: [GradRelu/MatchesCentralDifference]
+    landing:
+      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   relu_grad:
     tflite: []
     onnx: []
@@ -76,6 +80,8 @@ kernels:
       this is itself a reverse body: its derivative is zero almost everywhere because the forward
       predicate is a step function, so a second-order term has nothing to carry. Declaring `todo`
       here would put "second derivative of relu" on a work list nobody intends to build.
+    landing:
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   fc:
     tflite: [FULLY_CONNECTED]
     # Two claimants for `MatMul`, so `where` says which one serves it: `fc` is the case where the
@@ -159,6 +165,12 @@ kernels:
   # `dot` 停在 int32 累加器，`requant` 加偏置并只舍入一次。两者的 tflite/onnx 声明都**故意**
   # 为空——没有前端算子映射到这两格，而借用 conv2d 的声明会让那个算子有两个无 `where` 的
   # 主张方（R4）。
+    landing:
+      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: LM-4, role: backbone, status: planned}
+      - {model: LM-7, role: backbone, status: planned}
   dot:
     tflite: []
     onnx: []
@@ -184,6 +196,9 @@ kernels:
       the output is an exact int32 accumulator, so a derivative would have to be defined by
       whatever quantization scheme surrounds it -- a graph-layer decision, the same reason
       `quantize` is no-grad
+    landing: []
+    landing_why: >-
+      a primitive the `fc` path is built from; no LM names it directly
   requant:
     tflite: []
     onnx: []
@@ -231,6 +246,9 @@ kernels:
     grad_why: >-
       round-and-saturate is a step function: a gradient needs a straight-through estimator, and
       where to pretend the step is linear is the same graph-layer decision `quantize` records
+    landing: []
+    landing_why: >-
+      an int8 plumbing step the quantised graphs use inside `conv2d`/`fc`, never as a model's row
   quantize:
     tflite: [QUANTIZE]
     onnx: [{op: QuantizeLinear}]
@@ -255,6 +273,9 @@ kernels:
       quantisation is a step function, so a derivative needs a straight-through estimator,
       and where to pretend the step is linear is a graph-layer decision (PLAN P6), not one
       this kernel can make on its own
+    landing: []
+    landing_why: >-
+      a boundary operator a mixed-precision graph needs; the two proven int8 models ship pre-quantised weights, so nothing names it
   dequantize_i4:
     tflite: []
     onnx: []
@@ -273,6 +294,9 @@ kernels:
       four-bit code is the same straight-through decision, made once at the graph layer rather
       than once per body
     kat: pending
+    landing: []
+    landing_why: >-
+      exists for the four-bit route, and no LM in the roster ships four-bit weights yet — the readme of that route is `fc_i4`
   fc_i4:
     tflite: []
     onnx: []
@@ -298,6 +322,9 @@ kernels:
       straight-through estimator on four-bit codes -- the same graph-layer decision `dequantize`
       records, not a per-body one -- so nothing here is trainable until that decision is made.
     kat: pending
+    landing: []
+    landing_why: >-
+      the fused four-bit dot: no LM in the roster ships four-bit weights today, so this row waits with the route it belongs to
   dequantize:
     tflite: [DEQUANTIZE]
     onnx: [{op: DequantizeLinear}]
@@ -317,6 +344,9 @@ kernels:
     grad_why: >-
       the same step function in reverse: attributing a gradient to a quantised code is the
       same straight-through decision as quantize, made once at the graph layer
+    landing: []
+    landing_why: >-
+      the same boundary, the other direction
   add:
     tflite: [ADD]
     onnx: [{op: Add}]
@@ -372,6 +402,10 @@ kernels:
       vendor: { fp32/none: done, int8/tensor: na }
     grad: done
     grad_tests: [GradAdd/MatchesCentralDifference]
+    landing:
+      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: LM-5, role: backbone, status: planned}
   mul:
     tflite: [MUL]
     onnx: [{op: Mul, where: "both operands are tensors of the same shape"}]
@@ -406,6 +440,10 @@ kernels:
   #
   # 档位：本批只主张 `scalar: done`。向量档记 `todo` 而不是 `na`：它们是同样三行换一个循环，记
   # `na` 等于说它们永远不值得写。`arm_m` 仍记 `na`，因为该档的 fp32 没有 FPU，与其它 fp32 格同。
+    landing:
+      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: LM-5, role: backbone, status: planned}
   sub:
     tflite: [SUB]
     onnx: [{op: Sub}]
@@ -447,6 +485,8 @@ kernels:
   #
   # 两个框架行都不认领它：ONNX 没有哪个查表算子能让导入器把一条标定过的激活翻译过来，而 TFLite 自己
   # 的 LUT 算子由它的转换器产生、不由模型作者写。节点服务于手里有那张表的构造方。
+    landing:
+      - {model: LM-5, role: backbone, status: planned}
   lut:
     tflite: []
     onnx: []
@@ -464,6 +504,9 @@ kernels:
     # 表是阶梯函数：项与项之间为零、在项上无定义，所以没有体可注册、也没有训练步能移动的东西。
     node: true
 
+    landing: []
+    landing_why: >-
+      a lookup-table activation; it replaces arithmetic in a calibration shape no LM in the roster uses yet
   maximum:
     tflite: [MAXIMUM]
     onnx: [{op: Max}]
@@ -477,6 +520,9 @@ kernels:
     # 操作数，掩码就是前向自己的判据。平局归 `inputs[0]`，即输出值真正来自的那一侧。
     grad: done
     grad_tests: [GradMaximum/MatchesCentralDifference]
+    landing: []
+    landing_why: >-
+      an elementwise clamp the compositions use; no LM names it directly
   minimum:
     tflite: [MINIMUM]
     onnx: [{op: Min}]
@@ -487,6 +533,9 @@ kernels:
     # 与 `maximum` 同一张掩码、比较方向相反；平局同样归 `inputs[0]`。
     grad: done
     grad_tests: [GradMinimum/MatchesCentralDifference]
+    landing: []
+    landing_why: >-
+      the same clamp, other direction
   div:
     tflite: [DIV]
     onnx: [{op: Div}]
@@ -500,6 +549,9 @@ kernels:
     # 不设内核的理由与 `mul` 两个偏导不能共一次调用相同。训练单元手里有 `a`、`b` 和 `dy`。
     grad: done
     grad_tests: [GradDiv/MatchesCentralDifference]
+    landing: []
+    landing_why: >-
+      used by normalisations; no LM names it directly
   leaky_relu:
     tflite: [LEAKY_RELU]
     onnx: [{op: LeakyRelu}]
@@ -572,6 +624,9 @@ kernels:
   # `dot`、`requant` 同一安排。只声明参考档：拷贝是内存受限的，体本身就是 `memcpy`，手写
   # 向量体只会得到同一条指令外加更多周边代码（ADR-007）。这一格的 `scalar` 是最优实现，
   # 不是后备。
+    landing: []
+    landing_why: >-
+      the detector family's activation, and LM-5 is `planned` — the S2 unlock this row recorded is the reason it stays visible
   mul_grad:
     tflite: []
     onnx: []
@@ -584,6 +639,8 @@ kernels:
     grad_why: >-
       this is itself a reverse body: a second derivative is out of scope, and writing `todo`
       here would put one on a work list nobody intends to build
+    landing:
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   copy:
     tflite: []
     onnx: []
@@ -620,6 +677,9 @@ kernels:
   # 两条前端映射都故意为空，与 `copy` 一致：它们是组合算子调用的原语，不是我们声称支持的前端算子。
   # 在这里主张 `Exp` 就等于说「带独立 Exp 节点的模型能跑」，而导入器并不翻译它——`census_gate`
   # 存在的意义正是抓这句话。
+    landing: []
+    landing_why: >-
+      the floor every layout operator stands on
   exp:
     tflite: []
     onnx: []
@@ -627,6 +687,9 @@ kernels:
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: done, arm_m: na, rvv: done }
     grad: done
     grad_tests: [GradExp/MatchesCentralDifference]
+    landing:
+      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: LM-4, role: backbone, status: planned}
   exp_grad:
     tflite: []
     onnx: []
@@ -639,6 +702,8 @@ kernels:
     grad_why: >-
       this is itself a reverse body: a second derivative is out of scope, and writing `todo`
       here would put one on a work list nobody intends to build
+    landing:
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   shift:
     tflite: []
     onnx: []
@@ -665,6 +730,9 @@ kernels:
   # 表由一个整数递推定义（见 `softmax_row.c`），于是验收测试重算同一张表并**逐位**比较。向某个
   # 厂商数字“调”过的表会让测试失败；万一它与 TFLite `SoftmaxParams` 不一致，这个不一致要被
   # 报告出来，而不是吸收进表里。
+    landing:
+      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: LM-4, role: backbone, status: planned}
   softmax_row:
     tflite: []
     onnx: []
@@ -685,6 +753,9 @@ kernels:
   # 第三个原语，也是 layer normalization 为了数值安全所需要的那个：`rsqrt(0)` 是 +inf，所以
   # 算子先加 epsilon。只声明 scalar 档的理由与 `exp` 相同——体是一次 libm 调用，向量体会自带
   # 一份近似契约（ADR-007）。
+    landing:
+      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: LM-4, role: backbone, status: planned}
   rsqrt:
     tflite: []
     onnx: []
@@ -692,6 +763,8 @@ kernels:
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: done, arm_m: na, rvv: done }
     grad: done
     grad_tests: [GradRsqrt/MatchesCentralDifference]
+    landing:
+      - {model: LM-4, role: backbone, status: planned}
   rsqrt_grad:
     tflite: []
     onnx: []
@@ -704,6 +777,8 @@ kernels:
     grad_why: >-
       this is itself a reverse body: a second derivative is out of scope, and writing `todo`
       here would put one on a work list nobody intends to build
+    landing:
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   sigmoid:
     tflite: []
     onnx: []
@@ -711,6 +786,12 @@ kernels:
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: done, arm_m: na, rvv: na }
     grad: done
     grad_tests: [GradSigmoid/MatchesCentralDifference]
+    landing:
+      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: LM-4, role: backbone, status: planned}
+      - {model: LM-5, role: backbone, status: planned}
+      - {model: LM-7, role: backbone, status: planned}
   sigmoid_grad:
     tflite: []
     onnx: []
@@ -723,6 +804,8 @@ kernels:
     grad_why: >-
       this is itself a reverse body: a second derivative is out of scope, and writing `todo`
       here would put one on a work list nobody intends to build
+    landing:
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   tanh:
     tflite: []
     onnx: []
@@ -730,6 +813,8 @@ kernels:
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: done, arm_m: na, rvv: done }
     grad: done
     grad_tests: [GradTanh/MatchesCentralDifference]
+    landing:
+      - {model: LM-7, role: backbone, status: planned}
   tanh_grad:
     tflite: []
     onnx: []
@@ -742,6 +827,8 @@ kernels:
     grad_why: >-
       this is itself a reverse body: a second derivative is out of scope, and writing `todo`
       here would put one on a work list nobody intends to build
+    landing:
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   dwconv3x3:
     tflite: []
     onnx: []
@@ -752,6 +839,9 @@ kernels:
       a depthwise window is a linear map like any convolution, so a derivative exists, but
       nothing in this library asks for one and inventing a contract here would be the same
       mistake `conv2d` avoided by staying composed
+    landing: []
+    landing_why: >-
+      a fused depthwise kernel; the LMs reach `dwconv2d` instead
   sum:
     tflite: [SUM]
     onnx: [{op: ReduceSum}]
@@ -762,6 +852,9 @@ kernels:
     # reach every term before any of its weights can move.
     grad: done
     grad_tests: [GradMlp/WeightsMatchDifference]
+    landing:
+      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: LM-4, role: backbone, status: planned}
   scale:
     tflite: [MUL]
     onnx: [{op: Mul, where: "one operand is a scalar"}]
@@ -769,6 +862,10 @@ kernels:
     tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: na, rvv: done }
     grad: done
     grad_tests: [GradScale/MatchesCentralDifference]
+    landing:
+      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: LM-4, role: backbone, status: planned}
   max:
     tflite: [REDUCE_MAX]
     onnx: [{op: ReduceMax}]
@@ -815,6 +912,9 @@ kernels:
 #
 # 发射器读这份清单，清单之外的一律拒绝写；库在运行时通过 `infr_activation_i8` 回答同一个问题，
 # 清单里有、库里没有的名字会变成一个失败的测试，而不是一个错的数字。
+    landing:
+      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: LM-4, role: backbone, status: planned}
 activation_i8: [none, relu, silu, sigmoid]
 
 # The three int8 entry points the registry cannot hold: a requantising `add`, `sub` or `mul` takes
@@ -936,6 +1036,8 @@ composed:
   # 逐轴的，INV-3 把形状挡在内核签名之外，而内核能做的是拷贝一段。循环是 `slice` 的反向版本——
   # 每个输出行一次 `copy` 搬输入那部分，两段填充补其余。只声明常量模式：`REFLECT`/`EDGE` 是另外
   # 的索引算术，在这里点名而没有实现体，只会往 census 里放填不上的格。
+    landing:
+      - {model: LM-5, role: backbone, status: planned}
   pad:
     tflite: [PAD, PADV2]
     onnx: [{op: Pad, where: "mode=constant only"}]
@@ -962,6 +1064,9 @@ composed:
     # 算术，只要每条轴上的 `before` 偏移，所以它是训练单元里的一次走查、不是第二个体。
     grad: done
     grad_tests: [ComposedGrad/PadIsDifferentiableAsACropOfDy]
+    landing: []
+    landing_why: >-
+      a layout primitive used by `conv2d`
   slice:
     tflite: [SLICE, STRIDED_SLICE]
     onnx: [{op: Slice}]
@@ -1021,6 +1126,9 @@ composed:
   #
   # 双线性还不在这里，也不是这一行上的一个开关：它每个输出读四个邻点，需要 `conv2d` 那套
   # 窗口算术（`fc` + `add`），而不是 `copy`。等那一轮落地时它单独占一行。
+    landing:
+      - {model: LM-5, role: backbone, status: planned}
+      - {model: LM-6, role: head, status: planned}
   resize:
     tflite: [RESIZE_NEAREST_NEIGHBOR]
     onnx: [{op: Resize, where: "mode == nearest"}]
@@ -1040,6 +1148,9 @@ composed:
   #
   # 归约行的第二个成员，也是第一个需要数值处理而不只是布局的组合算子：取出切片、减去最大值、
   # `exp`、`sum`、`scale`——四次注册表调用加一次 gather，切片自己的算术全在内核里。
+    landing:
+      - {model: LM-5, role: backbone, status: planned}
+      - {model: LM-6, role: head, status: planned}
   softmax:
     tflite: [SOFTMAX]
     onnx: [{op: Softmax}]
@@ -1060,6 +1171,10 @@ composed:
     dtype_quant: [[fp32, none], [int8, tensor]]
     grad: done
     grad_tests: [ComposedGrad/SoftmaxIsDifferentiableAsExpSumRsqrtMulScale]
+    landing:
+      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: LM-4, role: backbone, status: planned}
+      - {model: LM-5, role: backbone, status: planned}
   svdf:
     tflite: [SVDF]
     onnx: []
@@ -1103,6 +1218,8 @@ composed:
   # layer normalization 是归约行的第三个成员，也是说明"末尾轴"为什么重要的那个：归一化**末尾**
   # 那些维度让每块都连续，于是没有 gather、不需要工作区——块被复制进输出后就地变换。走两遍，
   # 因为一遍式的方差恰好会在归一化最敏感的地方损失精度。
+    landing:
+      - {model: LM-7, role: backbone, status: planned}
   layer_norm:
     tflite: []
     onnx: [{op: LayerNormalization}]
@@ -1119,6 +1236,8 @@ composed:
     dtype_quant: [[fp32, none]]
     grad: done
     grad_tests: [ComposedGrad/LayerNormIsDifferentiableAsItsOwnArithmetic]
+    landing:
+      - {model: LM-4, role: backbone, status: planned}
   pack:
     tflite: [PACK]
     # Empty on purpose, and for a reason this repository can state rather than one it inherited: a
@@ -1148,6 +1267,9 @@ composed:
       not by a weight, and no model here trains through one
     # 输出就是各输入重排，所以反向是把同样那些段按原样读回去：它存在，但写出来学不到任何东西——
     # 堆叠的操作数顺序由图决定、不由权重决定，而这里没有模型穿过它训练。
+    landing: []
+    landing_why: >-
+      a layout primitive used by compositions
   concat:
     tflite: [CONCATENATION]
     onnx: [{op: Concat}]
@@ -1192,6 +1314,9 @@ composed:
       measured: a reverse here would move 0 models -- no corpus model is one concatenation short of
       being trainable. It is a node and its reverse is a split along `axis`; the cell records the
       measurement rather than an intention
+    landing:
+      - {model: LM-5, role: backbone, status: planned}
+      - {model: LM-6, role: head, status: planned}
   conv2d:
     tflite: [CONV_2D]
     onnx: [{op: Conv, where: "group == 1"}]
@@ -1227,6 +1352,12 @@ composed:
     grad: done
     grad_tests: [ComposedGrad/DenseConvIsDifferentiableInAllThreePartials]
 
+    landing:
+      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: LM-5, role: backbone, status: planned}
+      - {model: LM-6, role: head, status: planned}
   dwconv2d:
     tflite: [DEPTHWISE_CONV_2D]
     onnx: [{op: Conv, where: "group == in_channels"}]
@@ -1264,6 +1395,10 @@ composed:
     grad_tests: [ComposedGrad/DepthwiseConvIsDifferentiableInAllThreePartials]
     # 反向需要一次*窗口 gather* 的反向（对 patch 做 scatter-add），而没有节点能表达 scatter-add。
     # 已经是一个图节点——本算子现在确实是，但只限前向——并不因此就有反向。
+    landing:
+      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   transpose_conv:
     tflite: [TRANSPOSE_CONV]
     # Both front ends now emit it. The ONNX column used to be an explicit empty list with the reason
@@ -1337,6 +1472,8 @@ composed:
       a known shape, parked at a measured zero rather than at a missing vocabulary
     # 前向是对 patch 的 scatter-add（每个输入像素经滤波器四散开），而节点是反向可以挂上去的**位置**、
     # 不是反向本身。这里的反向是一次**翻转滤波器**的卷积——那是另一个算子，不是本算子的一个导数。
+    landing:
+      - {model: LM-6, role: head, status: planned}
   max_pool2d:
     tflite: [MAX_POOL_2D]
     onnx: [{op: MaxPool}]
@@ -1371,6 +1508,8 @@ composed:
   # 那个返回**关于张量的数据而不是从张量算出的值**的算子。它是第二个完全没有 `params` 的行（`mean` 是
   # 第一个），也是唯一一个输出槽是 int32、操作数是 f32 的行——那不是量化激活而是一条各轴长度向量，这也
   # 正是图层的"一节点一 dtype"规则为它准备了一格（`index_output`）、scale 要求也有同一处例外的原因。
+    landing:
+      - {model: LM-5, role: backbone, status: planned}
   shape:
     tflite: [SHAPE]
     # Empty on purpose, and the gate that says so is right to ask: `onnx_subset` neither translates
@@ -1423,6 +1562,9 @@ composed:
   # 所有尺寸从槽表读，于是 `.tflite`/ONNX `Reshape` 携带的形状已经由它喂的那个槽表达了。节点存在的
   # 意义在**图构造方**那一侧——用 C API 时，"同一批字节按两个形状看"只有声明两个槽、为两份都付钱
   # 才说得出口。
+    landing: []
+    landing_why: >-
+      a metadata operator; no LM in the roster reads extents at run time
   reshape:
     tflite: []
     onnx: []
@@ -1437,6 +1579,9 @@ composed:
       straight through -- and a GRAD graph is refused by init instead of pretending that pass exists
     # 输出就是输入自己的字节，所以反向趟只需把梯度原样传回去——而 init 直接拒绝 GRAD 图，
     # 而不是假装那一趟存在。
+    landing: []
+    landing_why: >-
+      a view, refused in GRAD; the importers fold it away, so no LM needs it as a node
   mean:
     tflite: [MEAN]
     onnx: [{op: ReduceMean}]
@@ -1508,6 +1653,9 @@ composed:
   # 链的期望值不是我们产出的：`emit_lstm_fixture.py` 把一个真正的 `onnx.LSTM` 节点交给
   # ONNX Runtime，并且在我们自己对公式的读法与它相差超过 1e-5 时拒绝写夹具。所以 `kat: k6_lstm`
   # 的含义是"目标与 ONNX Runtime 一致"，这才是值得作出的主张。
+    landing:
+      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   lstm_fused:
     tflite: [UNIDIRECTIONAL_SEQUENCE_LSTM]
     onnx: []
@@ -1546,6 +1694,8 @@ composed:
     grad_why: >-
       a reverse would have to run the recurrence backwards over a sequence the graph does not keep --
       R6's boundary, and the reason this row stays a forward even though a node can now name it
+    landing:
+      - {model: LM-7, role: backbone, status: planned}
   lstm:
     tflite: []
     onnx: [{op: LSTM}]
@@ -1607,6 +1757,8 @@ composed:
   # 且**没有新增任何节点概念**：embedding 吃"表 + 下标"，rope 吃三个张量。它们的反向是对
   # 训练单元本来就拿得到的数据做算术，与 `fc`、`div`、`sum` 同一种安排。
   #
+    landing:
+      - {model: LM-7, role: backbone, status: planned}
   embedding:
     tflite: []
     onnx: []
@@ -1616,6 +1768,8 @@ composed:
     dtype_quant: [[fp32, none]]
     grad: done
     grad_tests: [ComposedGrad/EmbeddingIsDifferentiableAsAnAccumulatingScatter]
+    landing:
+      - {model: LM-4, role: backbone, status: planned}
   rms_norm:
     tflite: []
     onnx: []
@@ -1625,6 +1779,8 @@ composed:
     dtype_quant: [[fp32, none]]
     grad: done
     grad_tests: [ComposedGrad/RmsNormIsDifferentiableAsItsOwnArithmetic]
+    landing:
+      - {model: LM-4, role: backbone, status: planned}
   rope:
     tflite: []
     onnx: []
@@ -1634,6 +1790,8 @@ composed:
     dtype_quant: [[fp32, none]]
     grad: done
     grad_tests: [ComposedGrad/RopeIsDifferentiableAsTheTransposedRotation]
+    landing:
+      - {model: LM-4, role: backbone, status: planned}
   attention:
     tflite: []
     onnx: []
@@ -1643,6 +1801,8 @@ composed:
     dtype_quant: [[fp32, none]]
     grad: done
     grad_tests: [ComposedGrad/AttentionIsDifferentiableThroughTheSoftmaxShift]
+    landing:
+      - {model: LM-4, role: backbone, status: planned}
   attention_cache:
     tflite: []
     onnx: []
@@ -1673,6 +1833,8 @@ composed:
   # `uses: [copy]` 是事实而不是形式：分数块经由已注册的 `copy` 格搬进工作区，所以 `copy` 换快档本
   # 算子就变快。逐对 IoU 的算术是每对六次标量浮点运算、内联写的：把"两个框之间的一个判断"向量化不叫
   # 组合，而在这里写 `mul`/`div` 的行会描述本算子并不调用的算术。
+    landing:
+      - {model: LM-4, role: backbone, status: planned}
   nms:
     # The two TF-Lite spellings are the *same* function with different scalar inputs, and both
     # exist in the wild, so both are claimed; the ONNX op is not, and the reason is in
@@ -1714,6 +1876,9 @@ composed:
   #
   # `transpose_b` 是参数而不是第二行：`[K, N]` 与 `[N, K]` 是同一个乘积，两行就是两处要维护同
   # 一段算术。算子吸收布局，而不是要求调用方先转置——转置是一整趟内存往返。
+    landing: []
+    landing_why: >-
+      a C-API call, not a node: every LM in the roster keeps decoding and suppression outside the graph
   matmul:
     tflite: []
     onnx: [{op: MatMul, where: "the second operand is dynamic or arrives as [K, N]"}]
@@ -1765,6 +1930,9 @@ composed:
   #
   # `grad: todo` 而不是 `no-grad`：导数存在（relu6 是带掩码的恒等、hard_swish 是两个可微部分的
   # 乘积），写"没有梯度"会是关于数学的假话，而不是关于"建了什么"的陈述。
+    landing:
+      - {model: LM-4, role: backbone, status: planned}
+      - {model: LM-6, role: head, status: planned}
   relu6:
     tflite: []
     onnx: [{op: Clip, where: "the static (0, 6) form only"}]
@@ -1784,6 +1952,9 @@ composed:
       S1 (MobileNetV3 classification head, the ``tail closure`` of LM-1/LM-3): it is the activation of
       every MobileNetV2/V3 block, so a frozen encoder with a trainable head cannot pass through it
       without a gradient here
+    landing:
+      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
   hard_swish:
     tflite: []
     onnx: [{op: HardSwish}]
@@ -1814,6 +1985,9 @@ composed:
 # 点名它站立的格子，生成器拒绝任何"格子没有被具名测试判过"的行——于是能力不可能先于它底下的代码
 # 被声称，也不会在那份代码落地之后被忘掉。两张名单分别校验：`requires` 点内核格（必须存在于
 # `dtype_quant`，且 `scalar` 档有测试），`composed` 点组合算子（必须存在于上表）。
+    landing:
+      - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
+      - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
 capabilities:
   int8-weight-decoder:
     # P4.10 / M8. The shape is deliberately the narrowest one that still answers the customer's
