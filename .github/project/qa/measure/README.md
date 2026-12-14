@@ -43,7 +43,7 @@ packed body **in assembly** (three post-indexed pointers, 15 instructions per 32
 toolchain from the Conan cache + `qemu-arm -cpu cortex-a7` |
 | `measure_instr_ab.c` | **instructions per call and per MAC**, scalar vs this build's vector tier, on a target ISA under qemu (no silicon; ADR-008); `dw` adds the depthwise shape and `dt`/`wq`/`dc` add int8, the weight scheme and the dense channel count | the ARM toolchain from the Conan cache + `qemu-arm` |
 | `measure_elem_ab.c` + `run_elem_ab.sh` | **逐元素/超越函数行**（M0-e）：`exp`/`tanh`/`rsqrt`/`sub`/`maximum`/`minimum`/`div`/`leaky_relu`/`shift`/`copy`/`dwconv3x3` 与 int8 侧的同一批，按 `1 次 vs 4 次取差/3` 给条/元素；`i8:<name>` 选 int8 行 | 交叉工具链 + `qemu-aarch64` / `qemu-arm` / `qemu-riscv64` |
-| `measure_int4_decode.c` | **C2（int4 权重）的解码增量**：int8 / int4 / fp32 三个体同一骨架、同一校验和，用来给 PLAN-G7-BATCH §7 的 R-b 判据供数（实测 +24.5%） | 同上 |
+| `measure_int4_decode.c` | **C2（int4 权重）的解码增量**：int8 / int4 / fp32 三个体同一骨架、同一校验和，用来给 PLAN-G7-BATCH §7 的 R-b 判据供数（实测 +24.5%）。**mode 3** 量的是**出货形状**——先把打包矩阵解进 f32 缓冲、再跑 f32 点积（= `dequantize_i4` 节点 + `fc` 节点）：a55 实测 **15.52 条/MAC，是 int8 的 20.3×、f32 的 10.2×**，其中解码那一趟 **14.0 条/权重**（batch 1 时权重只被用一次）；mode 0/2 复现出 §3.5 的 0.7658 / 1.5192，仪器自证 | 同上 |
 | `op_census.py` | which ONNX operators real exported models need, checked against `matrix.yml` | `torch`, `torchvision`, `onnx`, `pyyaml` |
 
 ## Running them

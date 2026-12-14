@@ -44,6 +44,19 @@ static float wf[ROWS * K];
 static int32_t out[ROWS];
 static volatile uint32_t sink;
 
+/* mode 3 works on the **shipped** shape: the packed matrix is decoded into a float buffer first
+ * (`dequantize_i4`), and the ordinary f32 dot runs over that buffer afterwards. Modes 0..2 all fuse
+ * the decode into the loop or never decode at all, so none of them prices what a customer's graph
+ * actually does -- two nodes, one materialised matrix.
+ *
+ * mode 3 跑的是**出货**形状：打包矩阵先被解进一块 float 缓冲（`dequantize_i4`），随后普通的 f32
+ * 点积在那块缓冲上跑。mode 0..2 要么把解码融进循环、要么根本不解码，所以它们都没给客户图真正做的
+ * 事定价——两个节点、一份物化后的矩阵。
+ */
+static float wdec[ROWS * K];
+#define GROUP 32U
+static float group_scale[ROWS * K / GROUP];
+
 #ifndef MODE
 #define MODE 0
 #endif
@@ -131,6 +144,35 @@ static void run_f32(void) {
     }
 }
 
+/* mode 3: decode into floats, then the f32 dot. The decode pass is branch-free scalar work with a
+ * per-group scale load -- which is what `infr_dequantize_i4` does, and the reason its cost is paid
+ * once per weight rather than once per weight per row.
+ *
+ * mode 3：先解成 float，再跑 f32 点积。解码那一趟是无分支的标量活，加一次逐组 scale 读取——这正是
+ * `infr_dequantize_i4` 做的事，也是它的代价按**每个权重一次**（而不是每个权重每行一次）付的原因。 */
+static void decode_i4(void) {
+    uint32_t i;
+    for (i = 0U; i < ROWS * K; ++i) {
+        const uint32_t shift = (i & 1U) != 0U ? 4U : 0U;
+        const int32_t code = (int32_t)((w4[i / 2U] >> shift) & 0x0FU) - 8;
+        wdec[i] = (float)code * group_scale[i / GROUP];
+    }
+}
+
+static void run_i4_then_f32(void) {
+    uint32_t r;
+    decode_i4();
+    for (r = 0; r < ROWS; ++r) {
+        const float *wp = wdec + (size_t)r * K;
+        float32x4_t acc = vdupq_n_f32(0.0F);
+        uint32_t i = 0U;
+        for (; i + 4U <= K; i += 4U) {
+            acc = vmlaq_f32(acc, vld1q_f32(xf + i), vld1q_f32(wp + i));
+        }
+        out[r] = (int32_t)vaddvq_f32(acc);
+    }
+}
+
 int main(void) {
     uint32_t i;
     long rep;
@@ -148,18 +190,27 @@ int main(void) {
             w4[i / 2U] = (uint8_t)(w4[i / 2U] | (uint8_t)(((uint8_t)(w8[i] + 8) & 0x0FU) << 4));
         }
     }
+    /* Filled at run time, not folded from a literal: a `1.0F` the compiler can see would collapse the
+     * per-group multiply out of the decode pass and price a decode nobody ships.
+     *
+     * 运行时填，不从字面量折叠：编译器看得见的 `1.0F` 会把逐组乘法从解码那一趟里抹掉，量到的是一个
+     * 没人出货的解码。 */
+    for (i = 0; i < ROWS * K / GROUP; ++i) {
+        group_scale[i] = 1.0F;
+    }
     for (rep = 0; rep < REPS; ++rep) {
 #if MODE == 0
         run_i8();
 #elif MODE == 1
         run_i4();
+#elif MODE == 3
+        run_i4_then_f32();
 #else
         run_f32();
 #endif
     }
     sink = (uint32_t)out[0];
-    printf("mode=%d reps=%ld out0=%d out63=%d sum=%d\n", MODE, (long)REPS, out[0], out[ROWS - 1],
-           (int)sink);
+    printf("mode=%d reps=%ld out0=%d out63=%d sum=%d\n", MODE, (long)REPS, out[0], out[ROWS - 1], (int)sink);
     return 0;
 }
 #endif
