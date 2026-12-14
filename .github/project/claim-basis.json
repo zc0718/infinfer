@@ -380,6 +380,81 @@
       "why_not_a_chain": "the model that taught this is onnx/models' resnet18-v1-7 (45 MB) and its image is 46 MB; committing either would put vendor weights or their bytes in the tree. The block is therefore built from a fixed seed by the proof script itself, which is re-runnable without a fixture; the gate keeps two further builders (a DS-CNN keyword spotter and a DeepLab-shaped head) as reproducers for two defects rather than as evidence, and they join the registry when those are fixed",
       "level": 2,
       "reproduce": "python3 .github/project/model_block_gate.py (needs onnx, onnxruntime and the built infinfer_python; --selftest requires the comparison to reject a perturbed weight)"
+    },
+    {
+      "id": "speech-block-numerics",
+      "claim": "two always-on speech blocks go from ONNX through onnx_subset.check, onnx_to_infr and the graph executor and reproduce ONNX Runtime -- a DS-CNN (dense conv, depthwise conv, global average pool, biased Gemm, softmax) and a VGG-style stack (conv, relu, max pool twice, then a classifier) -- and both comparisons are shown to reject a perturbed weight",
+      "gate": "model_block",
+      "local_only": true,
+      "commit": "8a4a15a",
+      "host": "zc Linux, CPU",
+      "date": "2026-12-14",
+      "proof": {
+        "script": ".github/project/model_block_gate.py",
+        "positive": "ds-cnn max |diff| vs ONNX Runtime = 2.980e-08 (7 nodes, image v2 / 6 records / 12 slots); vgg-kws = 2.608e-08 (10 nodes, 8 records / 14 slots)",
+        "selftest": "--selftest scales one convolution weight: ds-cnn 4.580e-01, vgg-kws 1.698e-01, so each comparison rejects it"
+      },
+      "why_not_a_chain": "no export exists for this family: the shapes come from the published architectures the roster cites (Hello Edge 2017 for DS-CNN, Sainath & Parada 2015 for the VGG stack), so the blocks are built from a fixed seed by the proof script itself. The depthwise half of this claim is also the regression for the loader defect the builder found (G-736): the input channel count used to be read off the filter, so every depthwise convolution described itself as one over a single channel",
+      "level": 2,
+      "reproduce": "python3 .github/project/model_block_gate.py --block ds-cnn && python3 .github/project/model_block_gate.py --block vgg-kws (needs onnx, onnxruntime and the built infinfer_python)"
+    },
+    {
+      "id": "segmentation-block-numerics",
+      "claim": "a segmentation head (dilated conv, relu, bilinear resize with ONNX's half_pixel rule, concat with a skip, 1x1 conv) goes from ONNX through onnx_subset.check, onnx_to_infr and the graph executor and reproduces ONNX Runtime, and the comparison is shown to reject a perturbed weight",
+      "gate": "model_block",
+      "local_only": true,
+      "commit": "8a4a15a",
+      "host": "zc Linux, CPU",
+      "date": "2026-12-14",
+      "proof": {
+        "script": ".github/project/model_block_gate.py",
+        "positive": "max |diff| vs ONNX Runtime = 1.788e-07 on a 1x3x8x8 input upsampled to 16x16 (7 nodes, image v6 / 6 records / 10 slots)",
+        "selftest": "--selftest scales the dilated convolution's weight: 1.499e+00, so the comparison rejects it"
+      },
+      "why_not_a_chain": "this block is the one that needs the two operators the queue paid for (a dilation that survives the image as v6, and a linear resize that follows half_pixel), and it is also the regression for the constant-layout defect it found (G-736): a rank-4 constant declared in ONNX order made the concat refuse to initialise on a non-square image and concatenated permuted bytes on a square one. The skip is a **constant** because the graph ABI is single-sample: a second graph input cannot be translated at all",
+      "level": 2,
+      "reproduce": "python3 .github/project/model_block_gate.py --block deeplab-head (needs onnx, onnxruntime and the built infinfer_python)"
+    },
+    {
+      "id": "detector-neck-numerics",
+      "claim": "a C2f neck (split along the channel axis, a convolution over one half, concatenation of both halves, sigmoid gating) goes from ONNX through onnx_subset.check, onnx_to_infr and the graph executor and reproduces ONNX Runtime, and the comparison is shown to reject a perturbed weight",
+      "gate": "model_block",
+      "local_only": true,
+      "commit": "8a4a15a",
+      "host": "zc Linux, CPU",
+      "date": "2026-12-14",
+      "proof": {
+        "script": ".github/project/model_block_gate.py",
+        "positive": "max |diff| vs ONNX Runtime = 1.192e-07 (6 nodes, image v2 / 5 records / 7 slots)",
+        "selftest": "--selftest scales the convolution's weight: 1.501e-01, so the comparison rejects it"
+      },
+      "why_not_a_chain": "the neck is what the library owns; the head decode stays outside the graph by design, which is why `nms` is a fixture and `cast-gather-decode` is a **refused** gap rather than a row. This claim says the neck computes what ONNX computes, and says nothing about the decode",
+      "level": 2,
+      "reproduce": "python3 .github/project/model_block_gate.py --block c2f (needs onnx, onnxruntime and the built infinfer_python)"
+    },
+    {
+      "id": "sequence-lstm-real",
+      "claim": "a **real** trained LSTM -- `trained_lstm.tflite`, weights this repository did not write -- translated into four nodes runs end to end through the product blob reader and executor: the fully connected layer consumes a whole [1, 28, 20] sequence through a [10, 560] matrix and the answer is a distribution",
+      "gate": "ctest",
+      "commit": "8a4a15a",
+      "host": "zc Linux, CPU",
+      "date": "2026-12-14",
+      "unit": "test_package/test/unit/graph_blob_lstm_real.cpp::GraphBlobLstmReal.RunsATranslatedModelThroughFourOperators",
+      "why_not_a_block": "the constructor method used for the other families needs ONNX Runtime as the oracle, and ONNX's `LSTM` is deferred by design -- so there is no ONNX model to build and no reference answer to compare against. The evidence is the committed TFLite model plus the two referees the case uses (the importer's interpreter and the library), which is why the roster names this case rather than a block",
+      "level": 1,
+      "reproduce": "conan create . -s build_type=Debug --build=missing, then ctest -R GraphBlobLstmReal (the case ships the model under test_package/resources)"
+    },
+    {
+      "id": "decoder-executor-parity",
+      "claim": "whole decoder blobs run twice -- once through the test-side interpreter and once through the library's decoder plus the graph executor -- and the two answers are bit-identical, for a decode loop over a shared prefix as well as for the whole decoder",
+      "gate": "ctest",
+      "commit": "8a4a15a",
+      "host": "zc Linux, CPU",
+      "date": "2026-12-14",
+      "unit": "test_package/test/unit/graph_blob_minimind_executor.cpp::GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit",
+      "why_not_a_block": "a decoder's operators -- attention, rope, the KV cache -- are **not ONNX operators**, so there is no ONNX Runtime answer to compare against. The block method needs an external oracle; here the oracle is a second, independent implementation of the same blob (the test-side interpreter), and the case keeps both paths on purpose: if both went through the library there would be one implementation and nothing to compare",
+      "level": 1,
+      "reproduce": "conan create . -s build_type=Debug --build=missing, then ctest -R GraphBlobMinimindExecutor"
     }
   ],
   "levels": {

@@ -312,3 +312,89 @@ _resnet-block-numerics
      - local only: the reproduce line needs toolchains a clean clone does not have
    * - reproduce
      - ``python3 .github/project/model_block_gate.py (needs onnx, onnxruntime and the built infinfer_python; --selftest requires the comparison to reject a perturbed weight)``
+
+_speech-block-numerics
+----------------------
+
+**Claim.** two always-on speech blocks go from ONNX through onnx_subset.check, onnx_to_infr and the graph executor and reproduce ONNX Runtime -- a DS-CNN (dense conv, depthwise conv, global average pool, biased Gemm, softmax) and a VGG-style stack (conv, relu, max pool twice, then a classifier) -- and both comparisons are shown to reject a perturbed weight
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``model_block``
+   * - evidence
+     - commit ``8a4a15a``, recorded 2026-12-14 on zc Linux, CPU
+   * - scope
+     - local only: the reproduce line needs toolchains a clean clone does not have
+   * - reproduce
+     - ``python3 .github/project/model_block_gate.py --block ds-cnn && python3 .github/project/model_block_gate.py --block vgg-kws (needs onnx, onnxruntime and the built infinfer_python)``
+
+_segmentation-block-numerics
+----------------------------
+
+**Claim.** a segmentation head (dilated conv, relu, bilinear resize with ONNX's half_pixel rule, concat with a skip, 1x1 conv) goes from ONNX through onnx_subset.check, onnx_to_infr and the graph executor and reproduces ONNX Runtime, and the comparison is shown to reject a perturbed weight
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``model_block``
+   * - evidence
+     - commit ``8a4a15a``, recorded 2026-12-14 on zc Linux, CPU
+   * - scope
+     - local only: the reproduce line needs toolchains a clean clone does not have
+   * - reproduce
+     - ``python3 .github/project/model_block_gate.py --block deeplab-head (needs onnx, onnxruntime and the built infinfer_python)``
+
+_detector-neck-numerics
+-----------------------
+
+**Claim.** a C2f neck (split along the channel axis, a convolution over one half, concatenation of both halves, sigmoid gating) goes from ONNX through onnx_subset.check, onnx_to_infr and the graph executor and reproduces ONNX Runtime, and the comparison is shown to reject a perturbed weight
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``model_block``
+   * - evidence
+     - commit ``8a4a15a``, recorded 2026-12-14 on zc Linux, CPU
+   * - scope
+     - local only: the reproduce line needs toolchains a clean clone does not have
+   * - reproduce
+     - ``python3 .github/project/model_block_gate.py --block c2f (needs onnx, onnxruntime and the built infinfer_python)``
+
+_sequence-lstm-real
+-------------------
+
+**Claim.** a **real** trained LSTM -- `trained_lstm.tflite`, weights this repository did not write -- translated into four nodes runs end to end through the product blob reader and executor: the fully connected layer consumes a whole [1, 28, 20] sequence through a [10, 560] matrix and the answer is a distribution
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``ctest``
+   * - evidence
+     - commit ``8a4a15a``, recorded 2026-12-14 on zc Linux, CPU
+   * - reproduce
+     - ``conan create . -s build_type=Debug --build=missing, then ctest -R GraphBlobLstmReal (the case ships the model under test_package/resources)``
+
+_decoder-executor-parity
+------------------------
+
+**Claim.** whole decoder blobs run twice -- once through the test-side interpreter and once through the library's decoder plus the graph executor -- and the two answers are bit-identical, for a decode loop over a shared prefix as well as for the whole decoder
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``ctest``
+   * - evidence
+     - commit ``8a4a15a``, recorded 2026-12-14 on zc Linux, CPU
+   * - reproduce
+     - ``conan create . -s build_type=Debug --build=missing, then ctest -R GraphBlobMinimindExecutor``

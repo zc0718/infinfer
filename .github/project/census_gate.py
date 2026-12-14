@@ -116,7 +116,17 @@ MATRIX = ROOT / "src" / "kernel" / "matrix.yml"
 CENSUS = Path(__file__).resolve().with_name("census.json")
 
 DTYPES = ("fp32", "int8", "int16", "u8", "i32")
-QUANTS = ("none", "tensor", "channel")
+#: The quantisation readings a matrix row may name. `group` arrived with the four-bit decoder
+#: (B-4) and was missing here for one round: `registry_gate.py` had learned the token (it needs it
+#: to emit `INFR_QUANT_PER_GROUP`) while this list had not, so the two gates disagreed about the
+#: same vocabulary -- and the matrix row was written `tensor` to satisfy the older list while the
+#: registry row said per-group. One vocabulary, named once per gate that has to spell it.
+#:
+#: 矩阵行可以点名的量化读法。`group` 随四位解码器（B-4）一起来的，在这里缺席了一轮：
+#: `registry_gate.py` 已经学会这个记号（它要用它发出 `INFR_QUANT_PER_GROUP`），而这个列表还没
+#: 学会，于是两道门禁对同一份词汇各说各话——矩阵行为了迁就旧列表写成 `tensor`，注册行却写着
+#: 逐组。一份词汇，每个必须拼它的门禁各写一次。
+QUANTS = ("none", "tensor", "channel", "group")
 # The order mirrors infr_tier in include/infinfer/kernel/kernel.h, so a row and the enum
 # read the same way. A tier token the header does not define is not a legal claim.
 TIERS = ("scalar", "autovec", "x86", "arm_neon", "arm_m", "rvv", "vendor")

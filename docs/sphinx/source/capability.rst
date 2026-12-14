@@ -93,7 +93,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - DequantizeLinear
    * - **no test named yet**
    * - ``dequantize_i4``
-   * - int8 / tensor
+   * - int8 / group
    * - ✅
    * - —
    * - —
@@ -201,7 +201,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - Gemm, MatMul
    * - **no test named yet**
    * - ``fc_i4``
-   * - int8 / tensor
+   * - int8 / group
    * - ✅
    * - —
    * - —
@@ -223,6 +223,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
    * - —
    * - LEAKY_RELU
    * - LeakyRelu
+   * - **no test named yet**
+   * - ``leaky_relu_grad``
+   * - fp32 / none
+   * - ✅
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
+   * - —
    * - **no test named yet**
    * - ``lut``
    * - int8 / tensor
@@ -703,8 +715,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 32 · ``todo`` 0 · ``no-grad`` 29
-(33 kernels + 28 composed operators).
+**Now**: ``done`` 32 · ``todo`` 0 · ``no-grad`` 30
+(34 kernels + 28 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -762,6 +774,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - kernel
    * - done
    * - ``GradLeakyRelu/MatchesCentralDifference``
+   * - ``leaky_relu_grad``
+   * - kernel
+   * - no-grad
+   * - this is itself a reverse body
    * - ``lut``
    * - kernel
    * - no-grad

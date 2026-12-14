@@ -67,6 +67,16 @@ QUANT_ENUM = {
     "none": "INFR_QUANT_NONE",
     "tensor": "INFR_QUANT_PER_TENSOR",
     "channel": "INFR_QUANT_PER_CHANNEL",
+    # `per-group` arrived with the four-bit decoder (B-4). It was missing here for one round, and
+    # the two rows that need it declared `[int8, tensor]` instead -- so the matrix said one thing,
+    # the registry row said another, and `registry_gate` was right to be red about it. The matrix
+    # is the source of legal combinations; a reading the matrix cannot spell is a reading the tree
+    # cannot claim.
+    #
+    # `per-group` 随四位解码器一起来的（B-4）。它在这里缺席了一轮，而那两行只能写成
+    # `[int8, tensor]`——于是矩阵说一件事、注册行说另一件，`registry_gate` 红得有理。矩阵是合法
+    # 组合的唯一来源；矩阵拼不出来的读法，就是树里认领不了的读法。
+    "group": "INFR_QUANT_PER_GROUP",
 }
 DTYPE_SUFFIX = {"fp32": "f32", "int8": "i8", "int16": "i16", "i32": "i32"}
 

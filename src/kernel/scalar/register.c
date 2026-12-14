@@ -95,6 +95,11 @@ infr_status infr_kernel_register_scalar(void) {
          .quant = INFR_QUANT_PER_TENSOR,
          .tier = INFR_TIER_SCALAR,
          .fn = infr_scalar_dequantize_i8},
+        {.name = "dequantize_i4",
+         .dtype = INFR_DTYPE_I8,
+         .quant = INFR_QUANT_PER_GROUP,
+         .tier = INFR_TIER_SCALAR,
+         .fn = infr_scalar_dequantize_i4_i8},
         {.name = "div",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,
@@ -130,6 +135,11 @@ infr_status infr_kernel_register_scalar(void) {
          .quant = INFR_QUANT_PER_TENSOR,
          .tier = INFR_TIER_SCALAR,
          .fn = infr_scalar_fc_i8},
+        {.name = "fc_i4",
+         .dtype = INFR_DTYPE_I8,
+         .quant = INFR_QUANT_PER_GROUP,
+         .tier = INFR_TIER_SCALAR,
+         .fn = infr_scalar_fc_i4_i8},
         {.name = "leaky_relu",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,
@@ -170,19 +180,6 @@ infr_status infr_kernel_register_scalar(void) {
          .quant = INFR_QUANT_PER_TENSOR,
          .tier = INFR_TIER_SCALAR,
          .fn = infr_scalar_quantize_f32},
-        /* The 4-bit decoder is registered under the **group** reading, because that is the only
-         * record it accepts: a per-tensor lookup would find it and then refuse the parameters,
-         * which reads as a bug rather than as "you asked the wrong question".
-         *
-         * 4 位解码器注册在**分组**读法下，因为它只接受那种记录：按逐张量去查会找到它、随后
-         * 拒绝参数，看起来像缺陷，而不是"你问错了问题"。 */
-        {.name = "dequantize_i4",
-         .dtype = INFR_DTYPE_I8,
-         .quant = INFR_QUANT_PER_GROUP,
-         .tier = INFR_TIER_SCALAR,
-         .fn = infr_scalar_dequantize_i4_i8},
-        {.name = "fc_i4", .dtype = INFR_DTYPE_I8, .quant = INFR_QUANT_PER_GROUP, .fn = infr_scalar_fc_i4_i8},
-
         {.name = "relu",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,

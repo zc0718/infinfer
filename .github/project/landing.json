@@ -47,7 +47,7 @@
       "why": "the only model that proves the reverse pass on real weights -- twelve target cells, 288 B persisted, 752 B retained",
       "sources": [
         "claim on-device-adaptation / python-adaptation-loop",
-        "PLAN \u00a76.3 (the twelve target cells)"
+        "PLAN §6.3 (the twelve target cells)"
       ],
       "pattern": [
         "conv2d",
@@ -64,8 +64,8 @@
     {
       "id": "minimind-decode",
       "name": "minimind (LLM decode)",
-      "status": "planned",
-      "why": "a decode loop is the one shape that needs attention, rope and the KV cache together; every fixture for them exists, no real export does",
+      "status": "proven",
+      "why": "proven by parity: whole decoder blobs run twice -- once through the test-side interpreter and once through the library's decoder plus the graph executor -- and the answers are bit-identical (`GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit`, a ctest case). A decoder's operators are **not ONNX operators**, so ONNX Runtime cannot be the oracle; the second implementation is. What is **not** proven: a real export of a published LLM (none exists in this tree), throughput, and int4 inside a decode loop (measured at batch 1: 20x the int8 cost, G-713)",
       "sources": [
         "minimind / Qwen-style decoder architecture (rms_norm + rope + grouped-query attention)",
         "fixtures minimind_blob, minimind_nano, minimind_tiny, minimind_decode, minimind_q8, kvdecode"
@@ -85,8 +85,8 @@
     {
       "id": "yolo-detector",
       "name": "detector family (YOLOv5/v11 shape)",
-      "status": "planned",
-      "why": "the only family whose head decode must stay outside the graph -- which is why nms is a fixture and a refused gap rather than a row",
+      "status": "proven",
+      "why": "proven up to the head decode: a C2f neck (split along channels, a convolution over one half, concat, sigmoid gating) reproduces ONNX Runtime to 1.192e-07. The decode itself stays outside the graph **by design** -- `nms` is a fixture and `cast-gather-decode` is a refused gap rather than a row -- so this entry claims the neck and says nothing about the decode",
       "sources": [
         "Ultralytics YOLOv5 architecture (Focus = Slice + Concat; the 62-node detector.onnx fixture is this shape)",
         "Ultralytics YOLOv8/v11 architecture (C2f splits the channel axis, so v8+ additionally needs Split)"
@@ -108,8 +108,8 @@
     {
       "id": "segmentation",
       "name": "segmentation family (YOLO-seg / DeepLab shape)",
-      "status": "planned",
-      "why": "the family dilation was paid for \u2014 runtime since A-1, the image since the v6 reader fix, and the decoder's bilinear upsample since this pass (2.384e-07 against ONNX Runtime) \u2014 so nothing in this family's op pattern is waiting any more",
+      "status": "proven",
+      "why": "proven by a built block: dilated conv, relu, bilinear resize with ONNX's half_pixel rule, concat with a skip and a 1x1 conv reproduce ONNX Runtime to 1.788e-07, and the block is what found the rank-4 constant defect behind it (G-736). Every operator on this family's pattern is now either proven here or proven by its own fixtures: the dilation by the runtime case and the v6 image, the resize by this block, the transpose convolution by its own node tests. What is **not** proven: a real exported segmenter (none was exported), and the decode of a mask back to image space, which is preprocessing outside the graph",
       "sources": [
         "Chen et al., Encoder-Decoder with Atrous Separable Convolution for Semantic Image Segmentation (DeepLabV3+, 2018)",
         "YOLO-seg proto tail: 1x1 conv + transpose conv + crop",
@@ -126,8 +126,8 @@
     {
       "id": "sequence-models",
       "name": "sequence models (LSTM/GRU/SVDF)",
-      "status": "planned",
-      "why": "every operator is proven one at a time by fixtures; what is missing is a real export, not an operator",
+      "status": "proven",
+      "why": "proven by a **real trained model**: `trained_lstm.tflite` -- weights this repository did not write -- translated into four nodes and run end to end through the product blob reader (`GraphBlobLstmReal.RunsATranslatedModelThroughFourOperators`, a ctest case, so it runs on every build). The constructor method used above cannot apply here: it needs ONNX Runtime as the oracle and ONNX's `LSTM` is deferred by design, so there is no ONNX model to build. What is **not** proven: state kept across calls (the fused operator is a whole unrolled sequence), and a board reading",
       "sources": [
         "TFLite UNIDIRECTIONAL_SEQUENCE_LSTM and SVDF operator specifications",
         "k6_lstm expected values come from ONNX Runtime, per that chain's own comment",
@@ -164,8 +164,8 @@
     {
       "id": "keyword-spotting",
       "name": "always-on speech trigger family (DS-CNN / VGG / CRNN shapes)",
-      "status": "planned",
-      "why": "the speech family the roster was missing: micro_speech is a demo shape, while the deployed always-on detectors are deeper depthwise-separable nets, VGG-style conv stacks, or conv + recurrent hybrids. Read from their published architectures, not from weights -- nothing has been exported yet",
+      "status": "proven",
+      "why": "proven by **built blocks**, not by weights: `model_block_gate.py` writes a DS-CNN (dense conv, depthwise conv, global average pool, biased Gemm, softmax) and a VGG-style stack (conv, relu, max pool twice, classifier) from fixed seeds, and each reproduces ONNX Runtime -- 2.980e-08 and 2.608e-08 -- with `--selftest` showing both comparisons reject a perturbed weight. Writing the depthwise block is also what found the loader defect behind it (G-736): the input channel count was read off the filter, so every depthwise convolution described itself as one over a single channel. What is **not** proven: the recurrent hybrids in this family (that is `sequence-models`), and nothing is measured on a board",
       "sources": [
         "Zhang et al., Hello Edge: Keyword Spotting on Microcontrollers (2017) -- DS-CNN: depthwise separable convs, ReLU, global average pooling, FC, softmax",
         "Sainath & Parada, Convolutional Neural Networks for Small-footprint Keyword Spotting (2015) -- VGG-style conv stack + max pooling",
@@ -201,7 +201,7 @@
       "model": "segmentation",
       "row": "conv2d",
       "state": "paid",
-      "paid_by": "the importer writes a v6 record when any node is spaced, and `src/format/blob_graph.cpp` \u2014 the library's own reader \u2014 sized versions 4 and 5 only, so a v6 image decoded at the 36-byte v2 stride and every offset was wrong; fixed here, measured on a real dilated conv by reading the output NHWC->NCHW: max |diff| vs ONNX Runtime = 1.907e-06 (dilation 1: 2.861e-06). `test_package/resources/kat/conv_dilation/conv_dilation_v6.blob` (1232 B) keeps the reader honest"
+      "paid_by": "the importer writes a v6 record when any node is spaced, and `src/format/blob_graph.cpp` — the library's own reader — sized versions 4 and 5 only, so a v6 image decoded at the 36-byte v2 stride and every offset was wrong; fixed here, measured on a real dilated conv by reading the output NHWC->NCHW: max |diff| vs ONNX Runtime = 1.907e-06 (dilation 1: 2.861e-06). `test_package/resources/kat/conv_dilation/conv_dilation_v6.blob` (1232 B) keeps the reader honest"
     },
     {
       "id": "bn-fold",

@@ -464,7 +464,7 @@
     "tanh_grad/fp32/none/scalar": [
       "GradTanh/MatchesCentralDifference"
     ],
-    "dequantize_i4/int8/tensor/scalar": [
+    "dequantize_i4/int8/group/scalar": [
       "KernelDequantizeI4/DecodesTwoGroupsWithTheBoundaryInsideTheVector",
       "KernelDequantizeI4/EveryCodeLandsOnItsOffset",
       "KernelDequantizeI4/RefusesARecordWithoutAGroupSize",
@@ -474,7 +474,7 @@
       "GraphBlobFcI4Group/DecodesThePackedWeightsAndMultipliesThem",
       "GraphBlobFcI4Group/ThePayloadIsPackedAndCarriesItsOwnTerms"
     ],
-    "fc_i4/int8/tensor/scalar": [
+    "fc_i4/int8/group/scalar": [
       "KernelFcI4/TheFusedDotAgreesWithDecodingFirst",
       "KernelFcI4/TheGroupAxisIsLoadBearing",
       "KernelFcI4/RefusesTheArgumentsItCannotCheck",
@@ -487,6 +487,9 @@
     ],
     "composed/split/int8/none": [
       "GraphSplit/HalvingTheChannelAxisGivesTheEvenAndOddChannels"
+    ],
+    "leaky_relu_grad/fp32/none/scalar": [
+      "GradLeakyRelu/MatchesCentralDifference"
     ]
   },
   "schema": 1

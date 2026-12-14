@@ -748,11 +748,23 @@ def nodes(data: bytes):
     长出自己的一套"版本是什么"的理据——与 `walk_slots` 对槽记录遵循的规则相同。
     """
     version, node_count, _slot_count, _slots = walk_slots(data)
+    # Three versions carry a wide record, and v6 was added to `encode_node` without being added
+    # here: a v6 image fell into the v2 branch, which read four named fields out of a record that
+    # has two operand lists, and every reference came out of the wrong offset. The same defect as
+    # the v6 *reader* found by `conv-dilation-blob` (G-731), one file over -- the Python side and
+    # the C++ side each had one reader that learned about v6 late.
+    #
+    # 三个版本用的是宽记录，而 v6 加进了 `encode_node` 却没加到这里：一份 v6 映像掉进 v2 分支，从一
+    # 条带两个操作数列表的记录里读四个具名字段，于是每个引用都出自错的偏移。与 `conv-dilation-blob`
+    # （G-731）找到的 v6 **读取器**是同一个缺陷、隔了一个文件——Python 侧与 C++ 侧各有一个读取器晚学
+    # 会了 v6。
+    wide = version in (VERSION_V4, VERSION_V5, VERSION_V6)
     decoded = []
     for index in range(node_count):
-        if version in (VERSION_V4, VERSION_V5):
-            limit = REF_MAX_V5 if version == VERSION_V5 else REF_MAX
-            stride = NODE_SIZE_V5 if version == VERSION_V5 else NODE_SIZE_V4
+        if wide:
+            limit = REF_MAX_V5 if version >= VERSION_V5 else REF_MAX
+            stride = (NODE_SIZE_V6 if version == VERSION_V6 else
+                      NODE_SIZE_V5 if version == VERSION_V5 else NODE_SIZE_V4)
             base = HEADER_SIZE + (index * stride)
             op, act, in_count, out_count = struct.unpack_from("<BBBB", data, base)
             op_name = {code: name for name, code in OP.items()}.get(op, f"<{op}>")
@@ -807,7 +819,7 @@ def rebuild(data: bytes, transform=None) -> bytes:
     `transform` 按槽调用，默认恒等——往返就是这样被证明的：`rebuild(data)` 必须逐字节返回
     `data`，`selftest` 在任何东西敢依赖它之前先断言这一条。
     """
-    version, _node_count, _slot_count, slots = walk_slots(data)
+    version, node_total, _slot_count, slots = walk_slots(data)
     act_name = {code: name for name, code in ACT.items()}
     index_to_name = [item["name"] for item in slots]
 
@@ -847,12 +859,29 @@ def rebuild(data: bytes, transform=None) -> bytes:
     # `nodes` 把算子交回的是**编码**而不是名字（它只在检查操作数个数时把名字解出来），所以
     # 就在这里换回名字，而不是让每个调用点各换一次。
     op_name = {code: name for name, code in OP.items()}
+    # The v6 record carries two words after its parameters, and `nodes` hands back only the four
+    # parameters -- so the round trip wrote the default `(1, 1)` and lost the dilation. Measured on
+    # the committed v6 fixture: 988 bytes both ways, **two bytes** different, both the dilation. A
+    # length-equal round trip that silently forgets the one field the version was added for is the
+    # worst kind, which is why this is decoded here rather than left to the encoder's default.
+    #
+    # v6 记录在四个参数之后还有两个词，而 `nodes` 只交回那四个参数——于是往返写回了默认的 `(1, 1)`、
+    # 把 dilation 丢了。实测于已提交的 v6 夹具：两次都是 988 字节，**两个字节**不同，都是 dilation。
+    # 一个长度相等、却静静忘掉这个版本唯一新增字段的往返是最糟的那种，所以这里自己解它，而不是靠写器
+    # 的默认值。
+    dilations = []
+    if version == VERSION_V6:
+        for index in range(node_total):
+            base = HEADER_SIZE + (index * NODE_SIZE_V6)
+            dilations.append(struct.unpack_from("<2I", data, base + 4 + (REF_MAX_V5 * 4) + 16))
     decoded = []
-    for op, act, inputs, outputs, params in nodes(data):
+    for position, (op, act, inputs, outputs, params) in enumerate(nodes(data)):
         spell = {"op": op if isinstance(op, str) else op_name[op],
                  "act": act_name.get(act, "none"),
                  "p": tuple(params)}
-        if version in (VERSION_V4, VERSION_V5):
+        if dilations:
+            spell["dil"] = dilations[position]
+        if version in (VERSION_V4, VERSION_V5, VERSION_V6):
             spell["inputs"] = [index_to_name[ref] for ref in inputs]
             spell["outputs"] = [index_to_name[ref] for ref in outputs]
         else:
@@ -891,13 +920,49 @@ def rebuild_check() -> int:
     for path in sorted(root.rglob("*.blob")):
         original = path.read_bytes()
         seen += 1
+        # Two magics live in this directory and both are fixtures: `INFRKAT` is a bare graph, and
+        # `INFR` is a container whose GRAPH section is that same graph. Only the graph is this
+        # module's to rebuild -- the other sections carry a plan, state and a checksum, and
+        # rebuilding them would compare a layout decision with itself. The first version of this
+        # loop only knew the bare magic, so the day a container fixture arrived (the v6 dilation
+        # image) the self-test went red and stayed red, which is how this was found.
+        #
+        # 这个目录里住着两种 magic，两种都是夹具：`INFRKAT` 是裸图，`INFR` 是容器、它的 GRAPH 段就是
+        # 同一张图。能由本模块重建的**只有图**——其它段装的是内存计划、状态与校验和，重建它们等于拿一个
+        # 布局决策跟它自己比。这个循环的第一版只认裸 magic，于是第一份容器夹具（v6 扩张映像）到货那天
+        # 自检就红了、而且一直红着——这个缺陷就是这么被发现的。
+        payload = original
+        inner = path.name
+        # `INFRKAT\0` and `INFR` share their first four bytes, so the container test has to be
+        # "the container magic and **not** the graph magic" -- testing the four bytes alone sent
+        # every bare graph through `container_sections` and read a container version out of the
+        # `KAT\0` bytes (measured: 45 fixtures, version 16715).
+        #
+        # `INFRKAT\0` 与 `INFR` 共享前四个字节，所以容器判据必须是"容器 magic 且**不是**图 magic"——
+        # 只看那四个字节会让每份裸图都进 `container_sections`、并从 `KAT\0` 里读出一个容器版本
+        # （实测：45 份夹具，版本号 16715）。
+        if original[:4] == CONTAINER_MAGIC and not original.startswith(MAGIC):
+            try:
+                graphs = [body for kind, _flags, body in container_sections(original)
+                          if kind == SECTION_GRAPH]
+            except SystemExit as exc:
+                print(f"[blobfmt:selftest] FAIL container {path.name}: {exc}")
+                failures += 1
+                continue
+            if len(graphs) != 1:
+                print(f"[blobfmt:selftest] FAIL container {path.name}: {len(graphs)} GRAPH "
+                      f"section(s), which a fixture cannot be")
+                failures += 1
+                continue
+            payload = graphs[0]
+            inner = f"{path.name}[GRAPH]"
         try:
-            again = rebuild(original)
+            again = rebuild(payload)
         except SystemExit as exc:
-            print(f"[blobfmt:selftest] FAIL rebuild {path.name}: {exc}")
+            print(f"[blobfmt:selftest] FAIL rebuild {inner}: {exc}")
             failures += 1
             continue
-        if again == original:
+        if again == payload:
             same += 1
         else:
             print(f"[blobfmt:selftest] FAIL rebuild {path.relative_to(root)} is not byte-identical "

@@ -303,8 +303,14 @@ kernels:
   dequantize_i4:
     tflite: []
     onnx: []
+    # `group`, not `tensor`: the registry key is (int8, per-group) because the packed payload's
+    # scale table is per group, and the row said `tensor` for one round -- which is exactly what
+    # `registry_gate` reported as "the matrix does not claim that cell" (G-736).
+    #
+    # `group` 而不是 `tensor`：注册键是 (int8, per-group)，因为打包载荷的 scale 表是逐组的，而这一行
+    # 曾写着 `tensor`——`registry_gate` 报的"矩阵没有认领那一格"正是它（G-736）。
     dtype_quant:
-      - [int8, tensor]
+      - [int8, group]
     tiers:
       scalar: done
       autovec: na
@@ -331,7 +337,7 @@ kernels:
     # 与 `dequantize_i4` 同一对：载荷是打包的 int8 槽、scale 表住在量化记录里，所以两者的注册键都是
     # (int8, 逐组)。不同的是算术——这一行边解包边相乘，而不是先把矩阵物化出来。
     dtype_quant:
-      - [int8, tensor]
+      - [int8, group]
     tiers:
       scalar: done
       autovec: na
@@ -653,6 +659,41 @@ kernels:
     landing: []
     landing_why: >-
       the detector family's activation, and yolo-detector is `planned` — the S2 unlock this row recorded is the reason it stays visible
+  leaky_relu_grad:
+    tflite: []
+    onnx: []
+    dtype_quant: [[fp32, none]]
+    # Scalar only, for the reason `relu_grad` gives: the graph layer falls back to the scalar row
+    # by name, so an unimplemented tier is `na` rather than a promise.
+    #
+    # 只有 scalar，理由与 `relu_grad` 相同：图层面按名字回落到 scalar 行，所以没实现的档位记
+    # `na` 而不是记一个承诺。
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
+    grad: no-grad
+    grad_why: >-
+      this is itself a reverse body. Its own derivative exists in principle (the slope is a
+      piecewise constant, so the second derivative is a pair of deltas) and nobody needs it:
+      declaring `todo` here would put "second derivative of leaky_relu" on a work list nobody
+      intends to build
+    # This row exists because the **registry** keys cells by kernel name and `registry_gate`
+    # derives the reverse table from rows whose name ends in `_grad`. The body
+    # `infr_scalar_leaky_relu_grad_f32` was registered without such a row, so the matrix could not
+    # name it, and the next `registry_gate --write` **dropped it** -- measured (G-736). A reverse
+    # body that the source of legal combinations cannot spell is a reverse body one regeneration
+    # away from disappearing.
+    #
+    # 这一行存在的理由：**注册表**按内核名寻址，而 `registry_gate` 从名字以 `_grad` 结尾的行推导反向
+    # 表。`infr_scalar_leaky_relu_grad_f32` 被注册了却没有这样一行，于是矩阵叫不出它的名字，而下一次
+    # `registry_gate --write` 把它**删掉了**——实测（G-736）。一个合法组合的唯一来源拼不出名字的反向
+    # 体，就是差一次重新生成就会消失的反向体。
+    landing: []
+    landing_why: >-
+      this row is the reverse half of `leaky_relu`, and the parent row carries the landing
+      reasoning: S2, the detector head's hidden-layer activation, with
+      `GradLeakyRelu/MatchesCentralDifference` as its evidence -- that test names this body
+      through `grad_op`. The row exists separately because `registry_gate.py` derives the
+      reverse table from rows whose name ends in `_grad`, so a body the matrix cannot name is
+      a body the next regeneration deletes.
   mul_grad:
     tflite: []
     onnx: []
@@ -1125,7 +1166,7 @@ composed:
       which is a scatter the training unit does not have. Declaring `todo` here would put a reverse
       on a work list nobody has scheduled.
     landing:
-      - {model: yolo-detector, role: neck, status: planned, gap: split}
+      - {model: yolo-detector, role: neck, status: proven, claim: detector-neck-numerics, proof: .github/project/model_block_gate.py}
   slice:
     tflite: [SLICE, STRIDED_SLICE]
     onnx: [{op: Slice}]
@@ -1209,7 +1250,7 @@ composed:
   # `exp`、`sum`、`scale`——四次注册表调用加一次 gather，切片自己的算术全在内核里。
     landing:
       - {model: yolo-detector, role: backbone, status: planned}
-      - {model: segmentation, role: head, status: planned, gap: resize-bilinear}
+      - {model: segmentation, role: head, status: proven, claim: segmentation-block-numerics, proof: .github/project/model_block_gate.py}
   softmax:
     tflite: [SOFTMAX]
     onnx: [{op: Softmax}]
@@ -1477,7 +1518,7 @@ composed:
       - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
       - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
       - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
-      - {model: keyword-spotting, role: backbone, status: planned}
+      - {model: keyword-spotting, role: backbone, status: proven, claim: speech-block-numerics, proof: .github/project/model_block_gate.py}
   transpose_conv:
     tflite: [TRANSPOSE_CONV]
     # Both front ends now emit it. The ONNX column used to be an explicit empty list with the reason
@@ -1590,7 +1631,7 @@ composed:
     landing:
       - {model: yolo-detector, role: backbone, status: planned}
       - {model: resnet, role: backbone, status: planned, gap: bn-fold}
-      - {model: keyword-spotting, role: backbone, status: planned}
+      - {model: keyword-spotting, role: backbone, status: proven, claim: speech-block-numerics, proof: .github/project/model_block_gate.py}
   shape:
     tflite: [SHAPE]
     # Empty on purpose, and the gate that says so is right to ask: `onnx_subset` neither translates
@@ -1778,7 +1819,7 @@ composed:
       a reverse would have to run the recurrence backwards over a sequence the graph does not keep --
       R6's boundary, and the reason this row stays a forward even though a node can now name it
     landing:
-      - {model: sequence-models, role: backbone, status: planned}
+      - {model: sequence-models, role: backbone, status: proven, claim: sequence-lstm-real, unit: 'test_package/test/unit/graph_blob_lstm_real.cpp::GraphBlobLstmReal.RunsATranslatedModelThroughFourOperators'}
   lstm:
     tflite: []
     onnx: [{op: LSTM}]
@@ -1892,7 +1933,7 @@ composed:
     grad: done
     grad_tests: [ComposedGrad/AttentionIsDifferentiableThroughTheSoftmaxShift]
     landing:
-      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: proven, claim: decoder-executor-parity, unit: 'test_package/test/unit/graph_blob_minimind_executor.cpp::GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit'}
   attention_cache:
     tflite: []
     onnx: []
