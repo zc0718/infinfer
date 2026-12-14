@@ -323,7 +323,7 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
              * 自己的校验已经说过这两个操作数必须是什么类型。没有这一格，规则会拒掉每一张这样的
              * 图，而体是存在的——那是一种调用方无法据以行动拒绝。 */
             for (uint32_t i = 1U; i < node.input_count; ++i) {
-                if (row->float_operand == i) {
+                if ((row->float_operands & (1U << i)) != 0U) {
                     continue;
                 }
                 if (slot_dtype(slots[node.inputs[i]]) != slot_dtype(slots[node.inputs[0]])) {
@@ -944,6 +944,46 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                 (packed_shape.elem_count * 2U) != out_shape.elem_count) {
                 return INFR_ERR_INVALID_ARGUMENT;
             }
+        } else if (same_name(node.op, "fc_i4")) {
+            /* `(packed weights, activation, group scales)`. The group size is **derived** here, not
+             * carried: the packed extent counts bytes, the scale extent counts groups, and their
+             * quotient is how many values share a scale -- the same arithmetic `dequantize_i4`
+             * uses, applied to a weight matrix instead of a vector.
+             *
+             * `(打包权重, 激活, 组 scale)`。组大小在这里被**推出**而不是携带：打包范围数的是字节、
+             * scale 范围数的是组，商就是多少个值共用一个 scale——与 `dequantize_i4` 同一份算术，只是
+             * 作用在权重矩阵上而不是向量上。 */
+            if (node.input_count != 3U || node.output_count != 1U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_I8 ||
+                slot_dtype(slots[node.inputs[1]]) != INFR_DTYPE_F32 ||
+                slot_dtype(slots[node.inputs[2]]) != INFR_DTYPE_F32 || slot_dtype(slots[out]) != INFR_DTYPE_F32) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            {
+                const infr_graph_slot& xs = slots[node.inputs[1]];
+                const infr_graph_slot& ys = slots[out];
+                const uint64_t weight_values = (uint64_t)ys.cols * (uint64_t)xs.cols;
+                uint32_t group;
+                if (xs.rows == 0U || xs.cols == 0U || ys.rows != xs.rows || ys.cols == 0U) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+                if (weight_values == 0U || weight_values > 0xFFFFFFFFULL) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+                if (slot_shape(slots[node.inputs[0]]).elem_count * 2U != (uint32_t)weight_values) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+                if (slots[node.inputs[2]].elem_count == 0U ||
+                    (weight_values % slots[node.inputs[2]].elem_count) != 0U) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+                group = (uint32_t)(weight_values / slots[node.inputs[2]].elem_count);
+                if (group == 0U || (xs.cols % group) != 0U) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
         } else if (same_name(node.op, "conv2d") || same_name(node.op, "dwconv2d")) {
             /* The expected shape comes from `infr_conv2d_output_shape`, not from a stride/"halo"
              * formula written again here: a second copy of that arithmetic is a second definition, and
@@ -1482,6 +1522,49 @@ infr_status infr_graph_forward(infr_graph* graph) {
             const infr_status decoded = body->fn(inputs_one, outputs_one, n, &quant);
             if (decoded != INFR_OK) {
                 return decoded;
+            }
+            continue;
+        }
+        if (same_name(node.op, "fc_i4")) {
+            /* One fused dot per output element, the same loop `fc` runs -- except that the weight row
+             * is unpacked inside the body instead of having been decoded into a matrix beforehand.
+             * The scale slice for a row is `k / group` long, and which row that is comes from the
+             * output column, which is graph arithmetic rather than a kernel argument.
+             *
+             * 每个输出元素一次融合点积，与 `fc` 跑的是同一个循环——只是权重行在体内解包，而不是事先
+             * 解成一个矩阵。某一行对应的 scale 切片长 `k / group`，是哪一行由输出列号给出，而那是
+             * 图层算术、不是内核参数。 */
+            const infr_graph_slot& xs = graph->slots[node.inputs[1]];
+            const infr_graph_slot& ss = graph->slots[node.inputs[2]];
+            const uint32_t k = xs.cols;
+            const uint32_t n = out_slot.cols;
+            const uint32_t rows = xs.rows;
+            const uint32_t weight_values = n * k;
+            const uint32_t group = weight_values / ss.elem_count;
+            const uint32_t scales_per_row = k / group;
+            const infr_kernel_desc* body = infr_kernel_find_best("fc_i4", INFR_DTYPE_I8, INFR_QUANT_PER_GROUP);
+            const uint8_t* packed = static_cast<const uint8_t*>(graph->data[node.inputs[0]]);
+            const float* xf = static_cast<const float*>(graph->data[node.inputs[1]]);
+            const float* sc = static_cast<const float*>(graph->data[node.inputs[2]]);
+            float* yf = static_cast<float*>(graph->data[out]);
+            infr_quant quant{};
+            uint32_t b;
+            uint32_t o;
+            if (body == nullptr || body->fn == nullptr) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            quant.kind = INFR_QUANT_PER_GROUP;
+            quant.channel_count = group;
+            for (b = 0U; b < rows; ++b) {
+                for (o = 0U; o < n; ++o) {
+                    const void* ins[2] = {packed + ((size_t)o * (k / 2U)), xf + ((size_t)b * k)};
+                    void* outs[1] = {yf + ((size_t)b * n) + o};
+                    quant.channel_scales = sc + ((size_t)o * scales_per_row);
+                    const infr_status fused = body->fn(ins, outs, k, &quant);
+                    if (fused != INFR_OK) {
+                        return fused;
+                    }
+                }
             }
             continue;
         }

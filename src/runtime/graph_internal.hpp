@@ -313,7 +313,7 @@ struct op_row {
    * 这一格**没有**说的事：那个操作数可以是任意范围的任意浮点槽。它的 dtype 与长度
    * 是算子自己的校验，返回 `INVALID_ARGUMENT`（调用方搭错了）而不是 `UNSUPPORTED`
    * （这个版本表达不了）——与 `index_operand` 写下的同一处分界。 */
-    uint32_t float_operand = UINT32_MAX;
+    uint32_t float_operands = 0U;
 };
 
 inline constexpr op_row kOps[] = {
@@ -749,7 +749,19 @@ mute node to describe it;
      * "记录与表对组数各说各话"是一条形状错误，而不是静默误读。 */
     {"dequantize_i4", nullptr, false, 2U, /*mixed_dtype=*/true, /*composed=*/false,
      /*arity_min=*/0U, /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false, /*outputs=*/1U,
-     /*index_output=*/false, /*i32_operand=*/UINT32_MAX, /*float_operand=*/1U},
+     /*index_output=*/false, /*i32_operand=*/UINT32_MAX, /*float_operands=*/1U << 1},
+    /* The **fused** four-bit dot: `(packed weights, activation, group scales)` in, one float
+     * out. Two operands are float by design -- the activation and the scale table -- which is why
+     * the exception cell is a **mask** rather than one index: the boundary rule is about "an
+     * operand the record does not describe", and this row has two of them.
+     *
+     * **融合**的四比特点积：进 `(打包权重, 激活, 组 scale)`、出一个 float。两个操作数按设计就是
+     * 浮点——激活与组表——这也是那一格从单个下标改成**掩码**的原因：边界规则关心的是"记录描述
+     * 不了的操作数"，而这一行有两个。 */
+    {"fc_i4", nullptr, /*reads_output=*/false, /*arity=*/3U, /*mixed_dtype=*/true,
+     /*composed=*/false, /*arity_min=*/0U, /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false,
+     /*outputs=*/1U, /*index_output=*/false, /*i32_operand=*/UINT32_MAX,
+     /*float_operands=*/(1U << 1) | (1U << 2)},
 };
 
 /**

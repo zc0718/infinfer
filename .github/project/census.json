@@ -477,7 +477,9 @@
     "fc_i4/int8/tensor/scalar": [
       "KernelFcI4/TheFusedDotAgreesWithDecodingFirst",
       "KernelFcI4/TheGroupAxisIsLoadBearing",
-      "KernelFcI4/RefusesTheArgumentsItCannotCheck"
+      "KernelFcI4/RefusesTheArgumentsItCannotCheck",
+      "GraphFcI4/TheNodeRunsTheFusedDotAndAgreesWithThePacking",
+      "GraphFcI4/TheGraphRefusesAScaleTableThatDoesNotDivideTheWeights"
     ]
   },
   "schema": 1
