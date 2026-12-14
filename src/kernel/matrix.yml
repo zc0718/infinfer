@@ -65,6 +65,13 @@ kernels:
       - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
       - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
       - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      # LM-8 entered the roster when BN folding was paid (A-2): a ResNet export that arrives with its
+      # BatchNormalization nodes un-folded is now reachable, and what it needs from this row is the
+      # activation it already is. Nothing has been exported yet, which is what `planned` says.
+      #
+      # A-2 付清 BN 折叠后 LM-8 才进名册：带着未折叠 `BatchNormalization` 的 ResNet 导出现在可达，
+      # 而它向本行要的东西本行已经是了。还没有任何导出被跑过——这正是 `planned` 的意思。
+      - {model: LM-8, role: backbone, status: planned, gap: bn-fold}
   relu_grad:
     tflite: []
     onnx: []
@@ -171,6 +178,7 @@ kernels:
       - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
       - {model: LM-4, role: backbone, status: planned}
       - {model: LM-7, role: backbone, status: planned}
+      - {model: LM-8, role: head, status: planned, gap: bn-fold}
   dot:
     tflite: []
     onnx: []
@@ -406,6 +414,7 @@ kernels:
       - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
       - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
       - {model: LM-5, role: backbone, status: planned}
+      - {model: LM-8, role: backbone, status: planned, gap: bn-fold}
   mul:
     tflite: [MUL]
     onnx: [{op: Mul, where: "both operands are tensors of the same shape"}]
@@ -1150,7 +1159,7 @@ composed:
   # `exp`、`sum`、`scale`——四次注册表调用加一次 gather，切片自己的算术全在内核里。
     landing:
       - {model: LM-5, role: backbone, status: planned}
-      - {model: LM-6, role: head, status: planned}
+      - {model: LM-6, role: head, status: planned, gap: resize-bilinear}
   softmax:
     tflite: [SOFTMAX]
     onnx: [{op: Softmax}]
@@ -1357,7 +1366,13 @@ composed:
       - {model: LM-2, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
       - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
       - {model: LM-5, role: backbone, status: planned}
-      - {model: LM-6, role: head, status: planned}
+      # What still stands between this row and LM-6 is no longer the arithmetic: dilation computes
+      # since A-1, and the gap that remains is the blob record that cannot carry it yet (A-3).
+      #
+      # 本行与 LM-6 之间剩下的不再是算术：膨胀自 A-1 起算得出来，剩下的缺口是 blob 记录还带不动它
+      # （A-3）。
+      - {model: LM-6, role: head, status: planned, gap: conv-dilation-blob}
+      - {model: LM-8, role: backbone, status: planned, gap: bn-fold}
   dwconv2d:
     tflite: [DEPTHWISE_CONV_2D]
     onnx: [{op: Conv, where: "group == in_channels"}]
@@ -1510,6 +1525,7 @@ composed:
   # 正是图层的"一节点一 dtype"规则为它准备了一格（`index_output`）、scale 要求也有同一处例外的原因。
     landing:
       - {model: LM-5, role: backbone, status: planned}
+      - {model: LM-8, role: backbone, status: planned, gap: bn-fold}
   shape:
     tflite: [SHAPE]
     # Empty on purpose, and the gate that says so is right to ask: `onnx_subset` neither translates
@@ -1656,6 +1672,7 @@ composed:
     landing:
       - {model: LM-1, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
       - {model: LM-3, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+      - {model: LM-8, role: backbone, status: planned, gap: bn-fold}
   lstm_fused:
     tflite: [UNIDIRECTIONAL_SEQUENCE_LSTM]
     onnx: []

@@ -305,7 +305,42 @@ def check_grad(name, entry, problems, section="kernel"):
             )
 
 
-def check_landing(data, root, problems):
+LANDING_GAP_STATES = ("paid", "pending", "conditional", "held", "refused")
+
+
+def _landing_ledger(root):
+    """Read what `check_landing` judges against: the roster, the claims, the runnable chains, the queue.
+
+    Split out so the self-test can hand the rules a ledger of its own instead of borrowing the real
+    tree's -- otherwise every fixture would be green or red because of which models this repository
+    happens to have proven, and the fixture would stop being about the rule.
+    """
+    import json as _json
+
+    claims_path = Path(root) / ".github" / "project" / "claim-basis.json"
+    roster_path = Path(root) / ".github" / "project" / "landing.json"
+    kat_path = Path(root) / ".github" / "project" / "qa" / "kat" / "run_kat.py"
+    claims = {}
+    if claims_path.is_file():
+        for entry in (_json.loads(claims_path.read_text(encoding="utf-8")).get("claims") or []):
+            claims[entry.get("id")] = entry
+    roster = []
+    gaps = []
+    if roster_path.is_file():
+        ledger = _json.loads(roster_path.read_text(encoding="utf-8"))
+        roster = [(m.get("id"), m.get("status")) for m in (ledger.get("models") or [])]
+        gaps = ledger.get("gaps") or []
+    chains = set()
+    if kat_path.is_file():
+        text = kat_path.read_text(encoding="utf-8")
+        block = text.split("CHAIN_IDS = {", 1)
+        if len(block) == 2:
+            for name, _ident in re.findall(r'"([a-z0-9_]+)":\s*"([a-z0-9_]+)"', block[1].split("\n}", 1)[0]):
+                chains.add(_ident)
+    return {"claims": claims, "roster": roster, "chains": chains, "gaps": gaps}
+
+
+def check_landing(data, root, problems, ledger=None):
     """R16: every row says **which top-level model it is for**, and the roster has teeth.
 
     The matrix answers "can it be translated", "at which tiers" and "is it differentiable". It did
@@ -323,33 +358,55 @@ def check_landing(data, root, problems):
           one `planned` row. This is the rule with teeth: without it the roster is decoration -- in
           both directions, since a `planned` entry nothing waits for is the same lie as a `proven`
           one nothing proves.
+      R16d the gap queue (`landing.json`'s `gaps`) is an **order**, not a list, and the row has to
+          be able to read it back. Only `pending` items carry a rank; ranks are unique and contiguous
+          from 1; a `pending` or `conditional` gap that names a row must be named by that same row's
+          landing entry in turn -- which is the whole acceptance criterion of "this row is ranked for
+          that model", made machine-checked instead of prose. A `paid` gap needs a receipt
+          (`paid_by`), every other state needs a reason: "nobody owns it" is the one answer this
+          file does not accept.
 
     R16a/R16b/R16c 存在的理由：矩阵的前五个面答的是"能不能翻译/在哪些档位/可不可微"，没有一个答"这一行
     为哪个顶层模型而存在"。`landing` 就是那第六个面。R16a 让"没想过"与"想过但没有模型"可区分；R16b 让
-    "proven"必须有可跑的链与存在的 claim 作证；R16c 防止名册变成装饰。
+    "proven"必须有可跑的链与存在的 claim 作证；R16c 防止名册变成装饰。R16d 让 §7.6 的重排不是一段散文：
+    只有 `pending` 带名次且从 1 连续，队列里有行号的缺口必须被那一行反过来点名，`paid` 要收据、其余要
+    理由——否则"排第几"就退化成一张谁都能改的清单。
     """
-    import json as _json
-
-    claims_path = Path(root) / ".github" / "project" / "claim-basis.json"
-    roster_path = Path(root) / ".github" / "project" / "landing.json"
-    kat_path = Path(root) / ".github" / "project" / "qa" / "kat" / "run_kat.py"
-    claims = {}
-    if claims_path.is_file():
-        for entry in (_json.loads(claims_path.read_text(encoding="utf-8")).get("claims") or []):
-            claims[entry.get("id")] = entry
-    roster = []
-    if roster_path.is_file():
-        roster = [(m.get("id"), m.get("status")) for m in (_json.loads(roster_path.read_text(encoding="utf-8")).get("models") or [])]
-    chains = set()
-    if kat_path.is_file():
-        text = kat_path.read_text(encoding="utf-8")
-        block = text.split("CHAIN_IDS = {", 1)
-        if len(block) == 2:
-            for name, _ident in re.findall(r'"([a-z0-9_]+)":\s*"([a-z0-9_]+)"', block[1].split("\n}", 1)[0]):
-                chains.add(_ident)
+    if ledger is None:
+        ledger = _landing_ledger(root)
+    claims = ledger.get("claims") or {}
+    roster = ledger.get("roster") or []
+    chains = ledger.get("chains") or set()
+    gaps = ledger.get("gaps") or []
 
     referenced = set()
     planned_referenced = set()
+    gap_by_id = {}
+    for gap in gaps:
+        if not isinstance(gap, dict):
+            problems.append("landing: a gap entry is not a mapping")
+            continue
+        gap_id = gap.get("id")
+        if not isinstance(gap_id, str) or not gap_id.strip():
+            problems.append("landing: a gap entry has no id -- a gap nobody can name cannot be ranked")
+            continue
+        if gap_id in gap_by_id:
+            problems.append(f"landing: gap '{gap_id}' is declared twice")
+            continue
+        gap_by_id[gap_id] = gap
+    # Which (row, model, gap) triples the matrix itself names. Collected in its own pass because
+    # the row loop below `continue`s out of `planned` entries before the claim checks, and a
+    # reference can sit on either status.
+    # 矩阵自己点名了哪些 (行, 模型, 缺口)：单独一趟收集，因为下面的行循环在 claim 校验前就从
+    # `planned` 分支 `continue` 了，而引用可以挂在两种状态上。
+    named_gaps = set()
+    for section in ("kernels", "composed"):
+        for name, entry in sorted((data.get(section) or {}).items()):
+            if not isinstance(entry, dict):
+                continue
+            for item in entry.get("landing") or []:
+                if isinstance(item, dict) and item.get("gap") is not None:
+                    named_gaps.add((name, item.get("model"), item.get("gap")))
     for section in ("kernels", "composed"):
         for name, entry in sorted((data.get(section) or {}).items()):
             if not isinstance(entry, dict):
@@ -382,6 +439,26 @@ def check_landing(data, root, problems):
                         f"matrix: {section} '{name}' lands on '{model}' with status '{status}' -- "
                         f"the two answers are `proven` and `planned`"
                     )
+                gap_id = item.get("gap")
+                if gap_id is not None:
+                    gap = gap_by_id.get(gap_id)
+                    if gap is None:
+                        problems.append(
+                            f"matrix: {section} '{name}' points at gap '{gap_id}', which is not in "
+                            f"landing.json's gap queue"
+                        )
+                    else:
+                        if gap.get("model") != model:
+                            problems.append(
+                                f"matrix: {section} '{name}' lands on '{model}' and names gap "
+                                f"'{gap_id}', which is about '{gap.get('model')}'"
+                            )
+                        own_row = gap.get("row")
+                        if own_row is not None and own_row != name:
+                            problems.append(
+                                f"matrix: {section} '{name}' names gap '{gap_id}', which belongs to "
+                                f"row '{own_row}' -- a row cannot borrow another row's rank"
+                            )
                 if status == "planned":
                     planned_referenced.add(model)
                     continue
@@ -416,6 +493,83 @@ def check_landing(data, root, problems):
             problems.append(
                 f"landing: roster model '{model}' is listed as `planned` and no row names it -- "
                 f"a roster entry nothing waits for is decoration too"
+            )
+
+    # R16d: the queue. Every rule here exists because a ranked list decays into a wish list the
+    # moment one of these stops being true.
+    # R16d：队列。这里的每条规则都因为下面任何一条失效时，排名清单会退化成愿望清单。
+    all_rows = set()
+    for section in ("kernels", "composed"):
+        all_rows.update((data.get(section) or {}).keys())
+    ranks = {}
+    for gap_id, gap in sorted(gap_by_id.items()):
+        state = gap.get("state")
+        model = gap.get("model")
+        row = gap.get("row")
+        rank = gap.get("rank")
+        if state not in LANDING_GAP_STATES:
+            problems.append(
+                f"landing: gap '{gap_id}' has state '{state}' -- the answers are "
+                f"{', '.join(LANDING_GAP_STATES)}"
+            )
+            continue
+        if row is not None and row not in all_rows:
+            problems.append(f"landing: gap '{gap_id}' names row '{row}', which is not in the matrix")
+        if model is not None and model not in [m for m, _s in roster]:
+            problems.append(
+                f"landing: gap '{gap_id}' names model '{model}', which is not in the roster -- "
+                f"a gap chasing a model nobody registered is a note, not a target"
+            )
+        if state in ("pending", "conditional") and model is None:
+            problems.append(
+                f"landing: gap '{gap_id}' is '{state}' and names no model -- if no model is "
+                f"waiting for it, the word is 'held' or 'refused', not '{state}'"
+            )
+        if state == "paid":
+            receipt = gap.get("paid_by")
+            if not (isinstance(receipt, str) and receipt.strip()):
+                problems.append(
+                    f"landing: gap '{gap_id}' says 'paid' and carries no receipt -- `paid` without "
+                    f"`paid_by` is the same claim as `pending` with better manners"
+                )
+        elif not (isinstance(gap.get("why"), str) and gap.get("why").strip()):
+            problems.append(
+                f"landing: gap '{gap_id}' is '{state}' and carries no `why` -- nobody owns it"
+            )
+        if state == "pending":
+            if not (isinstance(rank, int) and not isinstance(rank, bool) and rank >= 1):
+                problems.append(
+                    f"landing: gap '{gap_id}' is pending and holds no rank -- a queue entry "
+                    f"without a position is an entry nobody agreed to do next"
+                )
+            elif rank in ranks:
+                problems.append(
+                    f"landing: gaps '{ranks[rank]}' and '{gap_id}' both hold rank {rank} -- "
+                    f"two items at one position is not an order"
+                )
+            else:
+                ranks[rank] = gap_id
+        elif rank is not None:
+            # A number is how an item silently becomes next: `conditional`/`held` must not carry
+            # one, or the queue has an entry nobody counted as queued.
+            # 名次是"某事悄悄变成下一个"的方式：`conditional`/`held` 不许带名次，否则队列里就有
+            # 一个谁都没算进队的位置。
+            problems.append(
+                f"landing: gap '{gap_id}' is '{state}' and carries rank {rank} -- only a pending "
+                f"gap holds a position in the queue"
+            )
+        if state in ("pending", "conditional") and row is not None:
+            if (row, model, gap_id) not in named_gaps:
+                problems.append(
+                    f"landing: gap '{gap_id}' waits on row '{row}' and that row's landing does not "
+                    f"name it -- the queue has to be readable from the row, not only from the ledger"
+                )
+    if ranks:
+        holes = [n for n in range(1, max(ranks) + 1) if n not in ranks]
+        if holes:
+            problems.append(
+                f"landing: the gap queue's ranks are {sorted(ranks)} -- rank {holes[0]} is missing, "
+                f"and a hole is an item dropped without a record"
             )
 
 
@@ -1121,7 +1275,7 @@ def check_composed_census(composed, census, tests, chains):
     return problems, pending
 
 
-def run_check(matrix_path, census_path, tests=None):
+def run_check(matrix_path, census_path, tests=None, ledger=None):
     """Full check; returns (problems, pending). Empty problems means green."""
     data = load_yaml(matrix_path)
     problems, cells, status_by_key, _ = check_matrix(data)
@@ -1141,7 +1295,7 @@ def run_check(matrix_path, census_path, tests=None):
         # `tests` explicitly is the only way to run the rules without one.
         tests = collect_tests(ROOT)
     check_grad_evidence(data, tests, problems)
-    check_landing(data, ROOT, problems)
+    check_landing(data, ROOT, problems, ledger=ledger)
     if problems:
         return problems, []
     try:
@@ -1199,6 +1353,12 @@ def emit_parity(matrix_path, cell):
 
 def selftest():
     """Prove each rule can fail, with a fixture that triggers only that rule."""
+    # The base row carries every field this file made mandatory after the fixture was written, so
+    # each case fails for the rule it is about rather than for the next rule added. R15 wants a
+    # `grad_unlocks` on a `todo`; R16 wants a landing and a ledger that answers it.
+    # 基础行带着本文件在夹具写完之后才加的每一个必需项，于是每个用例只为它要测的那条规则失败，
+    # 而不是为下一条新规则失败。R15 要 `todo` 带 `grad_unlocks`；R16 要落点，以及一份能回答它的
+    # 台账。
     good_matrix = {
         "schema": 1,
         "kernels": {
@@ -1208,6 +1368,17 @@ def selftest():
                 "dtype_quant": [["fp32", "none"]],
                 "tiers": {"scalar": "done"},
                 "grad": "todo",
+                "grad_unlocks": "the fixture's one named scenario",
+                "landing": [
+                    {
+                        "model": "LM-1",
+                        "role": "backbone",
+                        "status": "proven",
+                        "claim": "fixture-claim",
+                        "kat": "k1",
+                    },
+                    {"model": "LM-2", "role": "backbone", "status": "planned", "gap": "waiting-one"},
+                ],
             }
         },
     }
@@ -1229,6 +1400,30 @@ def selftest():
         "kernel_parity/fc_int8_tensor": "fixture/fc_int8.cpp",
         "kernel_parity/fc_arm_m_int8": "fixture/fc_arm_m.cpp",
         "kernel_parity/relu_x86_fp32": "fixture/relu_x86.cpp",
+    }
+    # R16 judges a matrix against a ledger. The real ledger answers questions about this
+    # repository -- which models are proven, which chains run -- and a fixture that inherits it is
+    # green or red because of what happens to be committed rather than because of the rule. Same
+    # reasoning as `tests`: passed explicitly, never defaulted, so a caller cannot skip R16 by
+    # forgetting it.
+    # R16 判的是矩阵对台账。真台账答的是本仓库的问题（哪些模型已证、哪些链能跑），而继承它的夹具
+    # 会因为树上碰巧提交了什么而红或绿，不是因为规则。与 `tests` 同一个理由：显式传入、不给缺省，
+    # 调用方无法靠忘记它来跳过 R16。
+    fixture_ledger = {
+        "claims": {"fixture-claim": {"chains": ["k1"]}},
+        "roster": [("LM-1", "proven"), ("LM-2", "planned")],
+        "chains": {"k1"},
+        "gaps": [
+            {"id": "paid-one", "model": "LM-1", "row": "relu", "state": "paid", "paid_by": "fixture receipt"},
+            {
+                "id": "waiting-one",
+                "model": "LM-2",
+                "row": "relu",
+                "state": "pending",
+                "rank": 1,
+                "why": "the fixture's only queued item",
+            },
+        ],
     }
 
     def mutate_matrix(**changes):
@@ -1257,6 +1452,17 @@ def selftest():
             "uses": ["relu"],
             "kat": "k2",
             "dtype_quant": [["fp32", "none"]],
+            "grad_unlocks": "the fixture's one named scenario",
+            "landing": [
+                {
+                    "model": "LM-1",
+                    "role": "head",
+                    "status": "proven",
+                    "claim": "fixture-claim",
+                    "kat": "k1",
+                },
+                {"model": "LM-2", "role": "head", "status": "planned"},
+            ],
         }
         row.update(changes)
         data["composed"] = {"softmax": row}
@@ -1506,6 +1712,17 @@ def selftest():
                         "uses": ["relu"],
                         "kat": "  ",
                         "grad": "todo",
+                        "grad_unlocks": "the fixture's one named scenario",
+                        "landing": [
+                            {
+                                "model": "LM-1",
+                                "role": "head",
+                                "status": "proven",
+                                "claim": "fixture-claim",
+                                "kat": "k1",
+                            },
+                            {"model": "LM-2", "role": "head", "status": "planned"},
+                        ],
                     }
                 },
             },
@@ -1613,7 +1830,10 @@ def selftest():
             return path
 
         baseline, baseline_pending = run_check(
-            write("good.yml", good_matrix), write("good.json", good_census), tests=fixture_tests
+            write("good.yml", good_matrix),
+            write("good.json", good_census),
+            tests=fixture_tests,
+            ledger=fixture_ledger,
         )
         if baseline:
             failures += 1
@@ -1627,7 +1847,10 @@ def selftest():
         # A `todo` tier with no census entry is the backlog, not a lie: pending.
         pending_matrix = mutate_matrix(tiers={"scalar": "done", "autovec": "todo"})
         pending_problems, pending_keys = run_check(
-            write("pending.yml", pending_matrix), write("pending.json", good_census), tests=fixture_tests
+            write("pending.yml", pending_matrix),
+            write("pending.json", good_census),
+            tests=fixture_tests,
+            ledger=fixture_ledger,
         )
         if pending_problems:
             failures += 1
@@ -1659,6 +1882,17 @@ def selftest():
                         "arm_m": {"fp32/none": "todo", "int8/tensor": "done"},
                     },
                     "grad": "todo",
+                    "grad_unlocks": "the fixture's one named scenario",
+                    "landing": [
+                        {
+                            "model": "LM-1",
+                            "role": "head",
+                            "status": "proven",
+                            "claim": "fixture-claim",
+                            "kat": "k1",
+                        },
+                        {"model": "LM-2", "role": "head", "status": "planned"},
+                    ],
                 }
             },
         }
@@ -1670,8 +1904,17 @@ def selftest():
                 "fc/int8/tensor/arm_m": ["kernel_parity/fc_arm_m_int8"],
             },
         }
+        per_pair_ledger = {
+            "claims": fixture_ledger["claims"],
+            "roster": fixture_ledger["roster"],
+            "chains": fixture_ledger["chains"],
+            "gaps": [{**gap, "row": None} for gap in fixture_ledger["gaps"]],
+        }
         narrow_problems, narrow_pending = run_check(
-            write("pair.yml", per_pair_matrix), write("pair.json", per_pair_census), tests=fixture_tests
+            write("pair.yml", per_pair_matrix),
+            write("pair.json", per_pair_census),
+            tests=fixture_tests,
+            ledger=per_pair_ledger,
         )
         if narrow_problems:
             failures += 1
@@ -1685,7 +1928,10 @@ def selftest():
         widened = json.loads(json.dumps(per_pair_matrix))
         widened["kernels"]["fc"]["tiers"]["arm_m"] = "done"
         wide_problems, _ = run_check(
-            write("wide.yml", widened), write("wide.json", per_pair_census), tests=fixture_tests
+            write("wide.yml", widened),
+            write("wide.json", per_pair_census),
+            tests=fixture_tests,
+            ledger=per_pair_ledger,
         )
         if [p for p in wide_problems if "fc/fp32/none/arm_m" in p and "missing from census.json" in p]:
             print("[census:selftest] PASS the plain form still fans out to every pair")
@@ -1696,7 +1942,7 @@ def selftest():
         for index, (label, matrix, census, phrase) in enumerate(fixtures):
             matrix_path = write(f"matrix-{index}.yml", matrix)
             census_path = write(f"census-{index}.json", census)
-            problems, _ = run_check(matrix_path, census_path, tests=fixture_tests)
+            problems, _ = run_check(matrix_path, census_path, tests=fixture_tests, ledger=fixture_ledger)
             if phrase is None:
                 # A green fixture: the rule must accept it outright. Without one of these,
                 # tightening a token list could reject a legal value and no fixture would say so.
@@ -1712,6 +1958,152 @@ def selftest():
             else:
                 failures += 1
                 print(f"[census:selftest] FAIL {label}: expected '{phrase}', got {problems}")
+
+    # R15 and R16 are not matrix-shaped either: R15 needs a row *without* a field the base row
+    # carries, and R16 needs a ledger, which `run_check` only defaults for production callers. So
+    # they get their fixtures here, each one aimed at a single way the answer can be missing.
+    # R15 与 R16 也不是矩阵形状的：R15 需要一行**缺少**基础行所带字段的矩阵，R16 需要一份台账，而
+    # `run_check` 只给生产调用方缺省它。所以它们的夹具在这里，每条只对准"答案缺失"的一种方式。
+    def expect(tag, found, phrase):
+        nonlocal failures
+        if phrase is None:
+            if found:
+                failures += 1
+                print(f"[census:selftest] FAIL {tag}: expected no problem, got {found}")
+            else:
+                print(f"[census:selftest] PASS {tag}")
+            return
+        hit = [p for p in found if phrase in p]
+        if hit:
+            print(f"[census:selftest] PASS {tag} -> {hit[0]}")
+        else:
+            failures += 1
+            print(f"[census:selftest] FAIL {tag}: expected '{phrase}', got {found}")
+
+    base_entries = json.loads(json.dumps(good_matrix["kernels"]["relu"]["landing"]))
+    base_gaps = json.loads(json.dumps(fixture_ledger["gaps"]))
+
+    def landing_case(entries=None, gaps=None, roster=None, claims=None, why=None):
+        data = json.loads(json.dumps(good_matrix))
+        row = data["kernels"]["relu"]
+        if entries is not None:
+            row["landing"] = entries
+        if why is not None:
+            row["landing_why"] = why
+        found = []
+        check_landing(
+            data,
+            ROOT,
+            found,
+            ledger={
+                "claims": fixture_ledger["claims"] if claims is None else claims,
+                "roster": fixture_ledger["roster"] if roster is None else roster,
+                "chains": fixture_ledger["chains"],
+                "gaps": base_gaps if gaps is None else gaps,
+            },
+        )
+        return found
+
+    def entries_with(**changes):
+        out = json.loads(json.dumps(base_entries))
+        out[0].update(changes)
+        return out
+
+    def gaps_with(index, **changes):
+        out = json.loads(json.dumps(base_gaps))
+        out[index].update(changes)
+        return out
+
+    expect("R16 the fixture's own ledger is green", landing_case(), None)
+    expect(
+        "R16a a landing-less row with no reason",
+        landing_case(entries=[]),
+        "has no landing and no landing_why",
+    )
+    expect(
+        "R16a a landing-less row with a reason is green",
+        landing_case(entries=[], gaps=[], roster=[], why="nothing in this fixture's roster needs it"),
+        None,
+    )
+    expect(
+        "R16b a proven row naming a claim nobody recorded",
+        landing_case(entries=entries_with(claim="no-such-claim")),
+        "which does not exist in claim-basis.json",
+    )
+    expect(
+        "R16b a proven row naming a chain the runner cannot build",
+        landing_case(entries=entries_with(kat="k_no_such")),
+        "which run_kat.py cannot run",
+    )
+    expect(
+        "R16b a chain outside the claim's own list",
+        landing_case(
+            entries=entries_with(kat="k1"),
+            claims={"fixture-claim": {"chains": ["k2"]}},
+        ),
+        "lists its own chains and that one is not among them",
+    )
+    expect(
+        "R16c a roster model nobody proves",
+        landing_case(roster=[("LM-1", "proven"), ("LM-2", "planned"), ("LM-9", "proven")]),
+        "is listed as `proven` but no row claims it",
+    )
+    expect(
+        "R16c a roster model nothing waits for",
+        landing_case(roster=[("LM-1", "proven"), ("LM-2", "planned"), ("LM-9", "planned")]),
+        "is listed as `planned` and no row names it",
+    )
+    expect(
+        "R16d a queued gap with no position",
+        landing_case(gaps=gaps_with(1, rank=None)),
+        "holds no rank",
+    )
+    expect(
+        "R16d two gaps at one position",
+        landing_case(
+            gaps=base_gaps
+            + [{"id": "also-waiting", "model": "LM-2", "row": None, "state": "pending", "rank": 1, "why": "x"}]
+        ),
+        "two items at one position is not an order",
+    )
+    expect(
+        "R16d a hole in the queue",
+        landing_case(
+            gaps=base_gaps
+            + [{"id": "third", "model": "LM-2", "row": None, "state": "pending", "rank": 3, "why": "x"}]
+        ),
+        "is missing, and a hole is an item dropped without a record",
+    )
+    expect(
+        "R16d a conditional gap holding a position",
+        landing_case(gaps=gaps_with(1, state="conditional")),
+        "only a pending gap holds a position in the queue",
+    )
+    expect(
+        "R16d a paid gap with no receipt",
+        landing_case(gaps=gaps_with(0, paid_by=None)),
+        "carries no receipt",
+    )
+    expect(
+        "R16d a gap the row does not name back",
+        landing_case(entries=[base_entries[0], {"model": "LM-2", "role": "backbone", "status": "planned"}]),
+        "the queue has to be readable from the row",
+    )
+    dangling = json.loads(json.dumps(base_entries))
+    dangling[1]["gap"] = "no-such-gap"
+    expect(
+        "R16d a row pointing at a gap nobody recorded",
+        landing_case(entries=dangling),
+        "which is not in landing.json's gap queue",
+    )
+
+    missing_unlocks = mutate_matrix()
+    del missing_unlocks["kernels"]["relu"]["grad_unlocks"]
+    expect(
+        "R15 a todo with no named scenario",
+        check_matrix(missing_unlocks)[0],
+        "without a grad_unlocks",
+    )
 
     # R12 is not matrix-shaped: it compares the frozen blob table with the header text, so it
     # gets its two fixtures here rather than in the tuple list above.

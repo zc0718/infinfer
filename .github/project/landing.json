@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "models": [
     {
       "id": "LM-1",
@@ -35,6 +35,64 @@
       "id": "LM-7",
       "name": "sequence models (LSTM/GRU/SVDF)",
       "status": "planned"
+    },
+    {
+      "id": "LM-8",
+      "name": "ResNet family (residual classification)",
+      "status": "planned"
+    }
+  ],
+  "gaps": [
+    {
+      "id": "conv-dilation-runtime",
+      "model": "LM-6",
+      "row": "conv2d",
+      "state": "paid",
+      "paid_by": "A-1 173dd06..7091009 (effective kernel + tap stride + the dense-window defect)"
+    },
+    {
+      "id": "conv-dilation-blob",
+      "model": "LM-6",
+      "row": "conv2d",
+      "state": "pending",
+      "rank": 1,
+      "why": "the runtime computes dilation since A-1, but a blob node still cannot carry it (v6, A-3): until the record has the two fields, a real DeepLab export cannot reach the path that was just paid for"
+    },
+    {
+      "id": "bn-fold",
+      "model": "LM-8",
+      "row": null,
+      "state": "paid",
+      "paid_by": "A-2 51fd31c (5.3e-15 for conv-then-BN vs folded, 1.13e-7 on the weights)"
+    },
+    {
+      "id": "resize-bilinear",
+      "model": "LM-6",
+      "row": "resize",
+      "state": "pending",
+      "rank": 2,
+      "why": "DeepLab / any FPN-shaped decoder upsamples bilinearly; the row serves nearest-neighbour only, so the segmentation family still waits on a window arithmetic the library already knows how to do"
+    },
+    {
+      "id": "avg-pool-local",
+      "model": null,
+      "row": null,
+      "state": "held",
+      "why": "LM-2 is proven without it, and it is the only speech model in the roster: the family it would unlock has no named member, so paying now would put a row on the books for a model nobody has asked for"
+    },
+    {
+      "id": "split",
+      "model": "LM-5",
+      "row": null,
+      "state": "conditional",
+      "why": "only if LM-5 decides to eat v8+/C2f; the row does not exist yet, so there is nothing to rank -- paying for it before that decision is paying for a shape nobody has asked to run"
+    },
+    {
+      "id": "cast-gather-decode",
+      "model": null,
+      "row": null,
+      "state": "refused",
+      "why": "a shape taking part in the arithmetic contradicts 'shapes are graph properties'; the decode stays outside the graph, the same ruling `nms` already carries"
     }
   ]
 }
