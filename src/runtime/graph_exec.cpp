@@ -474,6 +474,23 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
             if (x.cols != w.cols || y.rows != x.rows || y.cols != w.rows) {
                 return INFR_ERR_INVALID_ARGUMENT;
             }
+            /* A third operand is the bias, and the graph adds it per output column after the dot
+             * product. The int8 path cannot take one yet -- the requantisation happens inside the
+             * kernel, so a bias would have to be added to an accumulator the graph never sees -- and
+             * saying UNSUPPORTED here is the honest answer for that combination rather than a
+             * silently missing term.
+             *
+             * 第三操作数是偏置，图层在点积之后按输出列加上。int8 路径还接不了它——再量化发生在
+             * 内核内部，偏置要加进一个图层根本看不见的累加器——所以对那种组合，这里说 UNSUPPORTED
+             * 才是诚实的，而不是静默地少一项。 */
+            if (node.input_count == 3U) {
+                if (slot_dtype(slots[node.inputs[2]]) != INFR_DTYPE_F32 || slot_dtype(slots[out]) != INFR_DTYPE_F32) {
+                    return INFR_ERR_UNSUPPORTED;
+                }
+                if (slots[node.inputs[2]].elem_count != y.cols) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
         } else if (same_name(node.op, "slice")) {
             /* A composed operator's geometry is checked here, before anything is allocated, for the
              * same reason every other node kind is: a graph that only fails part-way through a
@@ -2265,6 +2282,7 @@ infr_status infr_graph_forward(infr_graph* graph) {
         }
         const float* x = as_cfloats(graph->data[node.inputs[0]]);
         const float* w = as_cfloats(graph->data[node.inputs[1]]);
+        const float* bias = node.input_count == 3U ? as_cfloats(graph->data[node.inputs[2]]) : nullptr;
         float* y = as_floats(graph->data[out]);
         for (uint32_t r = 0U; r < ys.rows; ++r) {
             for (uint32_t c = 0U; c < ys.cols; ++c) {
@@ -2273,6 +2291,15 @@ infr_status infr_graph_forward(infr_graph* graph) {
                 const infr_status status = body->fn(inputs, outputs, xs.cols, nullptr);
                 if (status != INFR_OK) {
                     return status;
+                }
+                /* The bias is the graph's job because the kernel's contract is one dot product:
+                 * pushing it inside would either change that contract or make the int8 arm look
+                 * supported when it is not.
+                 *
+                 * 偏置是图层的活，因为内核的契约就是一次点积：塞进去要么改契约，要么让 int8 那条
+                 * 看起来被支持而其实不是。 */
+                if (bias != nullptr) {
+                    y[(r * ys.cols) + c] += bias[c];
                 }
             }
         }

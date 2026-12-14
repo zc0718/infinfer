@@ -486,8 +486,24 @@ public:
             row.shape.rank = static_cast<std::uint8_t>(slot.rank);
             row.shape.elem_count = static_cast<std::uint32_t>(elements);
             row.elem_count = static_cast<std::uint32_t>(elements);
-            row.rows = slot.rank >= 2U ? slot.dims[0] : 1U;
-            row.cols = slot.rank >= 2U ? slot.dims[1] : static_cast<std::uint32_t>(elements);
+            /* `rows` and `cols` are the graph layer's two extents: `rows` is the leading one and
+             * `cols` is **everything after it**. `cols = dims[1]` was right only for a 2-D slot; a
+             * 4-D NHWC activation is `[N, H, W, C]` and a fully-connected reading it wants
+             * `H * W * C` terms, which is exactly the product. Found by a real model: `resnet18`'s
+             * `GlobalAveragePool` -> `Flatten` -> `Gemm` chain arrived as `[1, 1, 1, 512]`, the slot
+             * claimed `cols = 1`, and `fc` refused a weight with 512 terms.
+             *
+             * `rows` 与 `cols` 是图层的两个范围：`rows` 是首维，`cols` 是**它之后的全部**。
+             * `cols = dims[1]` 只对二维槽成立；四维 NHWC 激活是 `[N, H, W, C]`，而全连接读它时要的
+             * 是 `H * W * C` 个项，恰好就是这个乘积。由一份真模型发现：`resnet18` 的
+             * `GlobalAveragePool` -> `Flatten` -> `Gemm` 链到达时是 `[1, 1, 1, 512]`，槽说
+             * `cols = 1`，于是 `fc` 拒掉了一个 512 项权重的节点。 */
+            row.rows = slot.rank >= 1U ? slot.dims[0] : 1U;
+            std::uint32_t cols = 1U;
+            for (std::uint32_t axis = 1U; axis < slot.rank; ++axis) {
+                cols *= slot.dims[axis];
+            }
+            row.cols = slot.rank >= 2U ? cols : static_cast<std::uint32_t>(elements);
             row.is_parameter = slot.byte_len == 0U ? 0U : 1U;
             row.dtype = slot.dtype;
             row.quant.kind = slot.quant_kind;

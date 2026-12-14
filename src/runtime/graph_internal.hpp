@@ -738,7 +738,18 @@ mute node to describe it;
     {"add", nullptr, false, 2U},
     {"shift", nullptr, false, 2U},
     {"scale", nullptr, false, 2U},
-    {"fc", nullptr, false, 2U},
+    /* `fc` takes an **optional third operand**: the bias. It was two for a long time, and the reason
+     * recorded then was that a biased fully-connected node could be expressed as two nodes -- except
+     * it cannot, because `add` has no broadcast and a bias row over `rows` columns is exactly a
+     * broadcast. A real exported classifier found it: `onnx/models`' resnet18 ends in
+     * `Gemm(A, W, b)` and every standard ResNet/SqueezeNet/VGG export does the same, so refusing the
+     * third operand refused the shape of every image classifier in the world.
+     *
+     * `fc` 带一个**可选的第三操作数**：偏置。它长期是 2，当时的理由是一个带偏置的全连接到节点可以拆成
+     * 两个节点——但拆不了：`add` 没有广播，而“一行偏置铺满 `rows` 行”正是广播。一份真模型找到了它：
+     * `onnx/models` 的 resnet18 以 `Gemm(A, W, b)` 结尾，而每个标准 ResNet/SqueezeNet/VGG 导出都
+     * 一样，于是拒绝第三操作数等于拒绝了世界上每一种图像分类器的形状。 */
+    {"fc", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/false, /*arity_min=*/2U},
     /* The two boundary operators a mixed-precision graph is built from
      * (ADR-011): f32 -> i8 and i8 -> f32. Their arithmetic was already in the
      * registry; what was missing was permission to have an input and an output
