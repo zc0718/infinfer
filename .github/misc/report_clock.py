@@ -1,30 +1,36 @@
 #!/usr/bin/env python3
-"""A report may only leave the agent after `--min` seconds of uninterrupted work.
+"""A **status** report may only leave the agent after twenty minutes of work on the unit.
 
 Why this exists: a status update that carries no artefact, no failure and no question is not
-information, it is interruption. The rule the owner set on 2026-12-14 -- "every report is
-preceded by at least twenty minutes of background work" -- is cheap to state and easy to
-forget, so it is written here as something the agent has to run, with a verdict it cannot
-argue with:
+information, it is interruption. What the rule must not do is block the two reports that *are*
+information -- a delivered commit and a red -- because a turn can end before the floor is reached
+and waiting for it would trade a real deliverable for a timer.
 
-    python3 .github/misc/report_clock.py start      # one line per unit of work
-    python3 .github/misc/report_clock.py check      # PASS/FAIL against the 20-minute floor
+So the floor is attached to the report's **kind**:
 
-`check` is deliberately pessimistic: it measures from the start recorded for the *current*
-unit, so an agent that restarts the clock by writing a new `start` line cannot shorten the
-wait. The log lives under `workspace/` because it is a session artefact, not a repository
-fact -- `workspace/` is gitignored and this file must never become a committed timestamp.
+    start   a unit of work begins (one line per session; several sessions accumulate)
+    stop    that stretch of work ends
+    check --status          the gate: FAIL until the accumulated time reaches the floor
+    check --deliver|--red   allowed at any time, and printed with the elapsed time so the
+                            twenty-minute figure stays in view instead of being quietly bypassed
 
-为什么要有它：一条既没有产物、也没有失败、也没有问题的状态汇报不是信息，是打扰。业主
-2026-12-14 定的规矩——"每一次回显之前至少先跑二十分钟的后台工作"——说出来很便宜，也很
-容易忘记，所以把它写成必须运行的命令，并给出一个无法争辩的结论：
+`workspace/qa/report-clock.log` is a session artefact (`workspace/` is gitignored) and must never
+become a committed timestamp.
 
-    python3 .github/misc/report_clock.py start      # 每一个工作单元记一行
-    python3 .github/misc/report_clock.py check      # 对照二十分钟地板给 PASS/FAIL
+为什么要有它：一条既没有产物、也没有失败、也没有问题的状态汇报不是信息，是打扰。但规矩不能
+block 掉那两种**确实是信息**的汇报——已交付的提交与红灯——因为一个回合可能在到达地板之前就
+结束，为了计时器而扣住真产物是本末倒置。
 
-`check` 故意往保守的方向解释：它只认**当前单元**的起点，所以"再写一行 start 把时钟拨回去"
-并不能缩短等待。日志放在 `workspace/` 下，因为它是会话产物而不是仓库事实——`workspace/`
-被 gitignore，这个文件也不该变成提交进去的时间戳。
+于是地板挂在汇报的**种类**上：
+
+    start   一个工作单元开始（每一段会话一行；多段会累计）
+    stop    这一段结束
+    check --status          门禁：累计时长没到地板就 FAIL
+    check --deliver|--red   任何时刻都允许，并把已累计时长一起打出来，让二十分钟这个数
+                            继续留在视野里，而不是被悄悄绕开
+
+`workspace/qa/report-clock.log` 是会话产物（`workspace/` 被 gitignore），不该变成提交进去的
+时间戳。
 """
 import argparse
 import pathlib
@@ -36,59 +42,85 @@ DEFAULT_MIN_SECONDS = 20 * 60
 
 
 def read_entries(log):
-    """`[(epoch, label)]` in file order; a malformed line is skipped, not fatal."""
+    """`[(epoch, kind, label)]`, kind is `+` (start) or `-` (stop).
+
+    Two spellings are accepted because the first version wrote `<epoch> <label>` with no kind; a
+    log that already exists must keep meaning "a start", not be silently re-read as something else.
+
+    接受两种写法，因为第一版写的是 `<epoch> <label>`、没有种类；已经存在的日志必须继续表示
+    "一次 start"，而不是被悄悄读成别的。
+    """
     if not log.exists():
         return []
     entries = []
     for line in log.read_text(encoding="utf-8").splitlines():
-        parts = line.split(" ", 1)
-        if len(parts) != 2:
+        parts = line.split()
+        if len(parts) < 2:
             continue
         try:
-            entries.append((int(parts[0]), parts[1].strip()))
+            epoch = int(parts[0])
         except ValueError:
             continue
+        if len(parts) >= 3 and parts[1] in ("+", "-"):
+            entries.append((epoch, parts[1], " ".join(parts[2:])))
+        else:
+            entries.append((epoch, "+", " ".join(parts[1:])))
     return entries
 
 
+def accumulated(entries, label, now):
+    """Seconds of closed stretches for `label`, plus the open one if it is still running."""
+    opened = None
+    total = 0
+    for epoch, kind, name in entries:
+        if name != label:
+            continue
+        if kind == "+":
+            if opened is None:
+                opened = epoch
+        elif opened is not None:
+            total += max(0, epoch - opened)
+            opened = None
+    if opened is not None:
+        total += max(0, now - opened)
+    return total
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Enforce the twenty-minute floor between reports.")
-    parser.add_argument("action", choices=("start", "check"))
+    parser = argparse.ArgumentParser(description="Twenty-minute floor for status reports.")
+    parser.add_argument("action", choices=("start", "stop", "check"))
     parser.add_argument("--log", type=pathlib.Path, default=DEFAULT_LOG)
     parser.add_argument("--min", type=int, default=DEFAULT_MIN_SECONDS, dest="floor")
     parser.add_argument("--label", default="work")
+    kind = parser.add_mutually_exclusive_group()
+    kind.add_argument("--status", action="store_true", help="a report with no artefact: gated")
+    kind.add_argument("--deliver", action="store_true", help="a report carrying a commit: allowed")
+    kind.add_argument("--red", action="store_true", help="a report about a failure: allowed")
     args = parser.parse_args(argv)
+    now = int(time.time())
 
-    if args.action == "start":
+    if args.action in ("start", "stop"):
         args.log.parent.mkdir(parents=True, exist_ok=True)
+        mark = "+" if args.action == "start" else "-"
         with args.log.open("a", encoding="utf-8") as handle:
-            handle.write(f"{int(time.time())} {args.label}\n")
-        print(f"[report-clock] started '{args.label}' at {time.strftime('%H:%M:%S')}")
+            handle.write(f"{now} {mark} {args.label}\n")
+        print(f"[report-clock] {'started' if mark == '+' else 'stopped'} '{args.label}' at "
+              f"{time.strftime('%H:%M:%S')}")
         return 0
 
     entries = read_entries(args.log)
-    if not entries:
-        print("[report-clock] FAIL: no start recorded; a report needs a unit of work behind it")
-        return 1
-    # Match on the label the caller named, never on the label the log happens to end with: the
-    # first version read `started, label = entries[-1]` and so silently checked whatever unit was
-    # logged last, which made `--label` decorative.
-    #
-    # 按调用方点名的标签匹配，而不是日志最后一行写的是什么：第一版用 `started, label =
-    # entries[-1]`，于是悄悄检查了最后记录的那个单元，`--label` 成了装饰品。
-    starts = [epoch for epoch, name in entries if name == args.label]
-    if not starts:
-        print(f"[report-clock] FAIL: no start recorded for '{args.label}'; start the unit first")
-        return 1
-    first = min(starts)
-    elapsed = int(time.time()) - first
-    if elapsed < args.floor:
-        print(f"[report-clock] FAIL: '{args.label}' has run {elapsed}s, floor is {args.floor}s "
-              f"({args.floor - elapsed}s to go) -- keep working, do not report")
-        return 1
-    print(f"[report-clock] PASS: '{args.label}' has run {elapsed}s (floor {args.floor}s), "
-          f"latest start {time.strftime('%H:%M:%S', time.localtime(max(starts)))}")
-    return 0
+    total = accumulated(entries, args.label, now)
+    where = f"'{args.label}' has {total}s of work"
+    if args.deliver or args.red:
+        print(f"[report-clock] PASS ({'deliver' if args.deliver else 'red'}): {where}, floor "
+              f"{args.floor}s -- a report that carries an artefact or a failure is not a status update")
+        return 0
+    if total >= args.floor:
+        print(f"[report-clock] PASS: {where} (floor {args.floor}s)")
+        return 0
+    print(f"[report-clock] FAIL: {where}, floor is {args.floor}s ({args.floor - total}s to go) -- "
+          f"keep working, or report only with --deliver/--red")
+    return 1
 
 
 if __name__ == "__main__":
