@@ -278,6 +278,42 @@ struct op_row {
    * 偏置正是它拒绝的情形。
    */
     uint32_t i32_operand = UINT32_MAX;
+    /* The input slot that carries a **float table** rather than a sample: the
+   * per-group scales of a packed weight. It is the fourth shape of the same
+   * exception -- `index_operand` says "this operand selects a row",
+   * `index_output` says "this output is data *about* the tensor",
+   * `i32_operand` says "this operand is added to an accumulator", and this one
+   * says "this operand *describes* the other one".
+   *
+   * It has to be a cell because the mixed-dtype rule compares every operand to
+   * the first one, and that comparison is right for the two boundary operators
+   * it was written for: `quantize` and `dequantize` each have **one** operand,
+   * so the rule never had a second operand to look at. A packed-weight decode
+   * has two, and they are deliberately of different types -- refusing it here
+   * was the whole reason a hand-built `dequantize_i4` graph answered
+   * `UNSUPPORTED` while the body it dispatches to was registered.
+   *
+   * What the cell does **not** say: that the operand may be any float slot with
+   * any extent. Its dtype and its length are the operator's own validation,
+   * which answers `INVALID_ARGUMENT` (the caller built it wrong) rather than
+   * `UNSUPPORTED` (this version cannot express it) -- the same split
+   * `index_operand` documents.
+   *
+   * 装着**浮点表**而不是采样的输入槽：打包权重的逐组 scale。它是同一个例外的第
+   * 四种形状——`index_operand` 说的是"这个操作数选一行"，`index_output` 说的是
+   * "这个输出是关于张量的数据"，`i32_operand` 说的是"这个操作数加进累加器"，
+   * 而这一格说的是"这个操作数**描述**另一个"。
+   *
+   * 它必须是一格，因为混合精度规则把每个操作数都比到第一个上，而那个比较对它
+   * 写的两个边界算子是对的：`quantize` 与 `dequantize` 各自只有**一个**操作数，
+   * 规则从来没有第二个操作数可看。打包权重的解码有两个，而且刻意不同类——在这里
+   * 拒掉它，正是手搭的 `dequantize_i4` 图答 `UNSUPPORTED`、而它派发到的体却已注册
+   * 的全部原因。
+   *
+   * 这一格**没有**说的事：那个操作数可以是任意范围的任意浮点槽。它的 dtype 与长度
+   * 是算子自己的校验，返回 `INVALID_ARGUMENT`（调用方搭错了）而不是 `UNSUPPORTED`
+   * （这个版本表达不了）——与 `index_operand` 写下的同一处分界。 */
+    uint32_t float_operand = UINT32_MAX;
 };
 
 inline constexpr op_row kOps[] = {
@@ -711,7 +747,9 @@ mute node to describe it;
      *
      * 两个操作数：打包载荷与每组一个 float。组大小由两个范围**推出**而不是放在参数里，于是
      * "记录与表对组数各说各话"是一条形状错误，而不是静默误读。 */
-    {"dequantize_i4", nullptr, false, 2U, true},
+    {"dequantize_i4", nullptr, false, 2U, /*mixed_dtype=*/true, /*composed=*/false,
+     /*arity_min=*/0U, /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false, /*outputs=*/1U,
+     /*index_output=*/false, /*i32_operand=*/UINT32_MAX, /*float_operand=*/1U},
 };
 
 /**

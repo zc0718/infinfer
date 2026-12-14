@@ -308,8 +308,24 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
              * and one float side, so "two inputs of different types" is a graph this rule cannot
              * describe -- not a case to guess at.
              * 输入之间仍要彼此一致：边界算子一侧整数、一侧浮点，"两个输入类型不同"是这条规则描述
-             * 不了的事，不是可以猜的情形。 */
+             * 不了的事，不是可以猜的情形。
+             *
+             * The operand a row names as `float_operand` is the one exception,
+             * and it is the row's own cell rather than this loop's judgement: a
+             * packed-weight decode carries its scales in a second operand that is
+             * float **by design**, and the operator's own validation already says
+             * which dtypes those two operands must be. Without the cell the rule
+             * refused every such graph while the body existed, which is a refusal
+             * no caller could act on.
+             *
+             * 行里点名 `float_operand` 的那个操作数是唯一例外，而它是行自己的单元、不是这个
+             * 循环的判断：打包权重解码把 scale 放在第二个操作数里，那是**设计上**的浮点，而算子
+             * 自己的校验已经说过这两个操作数必须是什么类型。没有这一格，规则会拒掉每一张这样的
+             * 图，而体是存在的——那是一种调用方无法据以行动拒绝。 */
             for (uint32_t i = 1U; i < node.input_count; ++i) {
+                if (row->float_operand == i) {
+                    continue;
+                }
                 if (slot_dtype(slots[node.inputs[i]]) != slot_dtype(slots[node.inputs[0]])) {
                     return INFR_ERR_UNSUPPORTED;
                 }
