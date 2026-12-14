@@ -1483,8 +1483,20 @@ def translate(model):
             kh, kw = int(weight.shape[2]), int(weight.shape[3])
             if strides[0] != strides[1] or kh != kw:
                 raise Unsupported(f"{label}: only square kernels and equal strides are supported")
-            if pads[0] != pads[2] or pads[1] != pads[3] or pads[0] != kh // 2 or pads[1] != kw // 2:
-                raise Unsupported(f"{label}: padding {pads} is not the kernel//2 form the "
+            dilations = _ints(attrs.get("dilations"), [1, 1])
+            if dilations[0] != dilations[1]:
+                raise Unsupported(f"{label}: dilations={dilations}; the blob's convolution carries "
+                                  "one spacing for both axes")
+            reach_h = ((kh - 1) * dilations[0]) + 1
+            reach_w = ((kw - 1) * dilations[1]) + 1
+            # Same-padding is `reach // 2`, not `filter // 2`: a 3x3 window at spacing 2 reaches
+            # five pixels, and its same-padding is two.
+            #
+            # 同值填充是 `reach // 2` 而不是 `filter // 2`：3x3 的窗口在间隔 2 时覆盖五个像素，
+            # 它的同值填充是 2。
+            if (pads[0] != pads[2] or pads[1] != pads[3] or pads[0] != reach_h // 2
+                    or pads[1] != reach_w // 2):
+                raise Unsupported(f"{label}: padding {pads} is not the reach//2 form the "
                                   "executor derives")
             src_shape = shape_of[src]
             out_c = int(weight.shape[0])
@@ -1492,8 +1504,13 @@ def translate(model):
                 raise Unsupported(f"{label}: {weight.shape} does not divide the {src_shape[3]}-channel "
                                   f"input into {groups} group(s)")
             stride, pad = strides[0], pads[0]
-            oh = (src_shape[1] + 2 * pad - kh) // stride + 1
-            ow = (src_shape[2] + 2 * pad - kw) // stride + 1
+            # A dilated window reaches `(k - 1) * d + 1` pixels while the filter still holds `k`
+            # taps, so the extent is computed from the reach and not from the filter.
+            #
+            # 扩张窗口覆盖 `(k - 1) * d + 1` 个像素，而滤波器里仍然只有 `k` 个抽头，所以范围
+            # 按这个跨度算，不按滤波器长度算。
+            oh = (src_shape[1] + 2 * pad - reach_h) // stride + 1
+            ow = (src_shape[2] + 2 * pad - reach_w) // stride + 1
             shape_of[node.output[0]] = [src_shape[0], oh, ow, out_c]
             declare(node.output[0], shape_of[node.output[0]], b"")
             # A weight may be **shared** by several conv nodes -- the detector's DFL head runs
@@ -1520,7 +1537,7 @@ def translate(model):
                 declare(bias_name, list(bias.shape), np.ascontiguousarray(bias, dtype="<f4").tobytes())
             nodes.append({"op": "conv2d", "in": src, "out": node.output[0],
                           "w": node.input[1], "b": bias_name,
-                          "p": (kh, stride, pad, groups)})
+                          "p": (kh, stride, pad, groups), "dil": (dilations[0], dilations[1])})
             continue
 
         if kind == "ConvTranspose":
@@ -1893,7 +1910,13 @@ def translate(model):
     # 用宽记录写出。`blobfmt.encode_node` 会把旧写法向上翻译，所以变的只有版本选择——而没有这种节点的
     # 图逐字节不变。
     wide = any("inputs" in entry for entry in nodes)
-    if declared == last_outputs and not wide:
+    # A dilated convolution needs the v6 record even when everything else would fit v2, and a
+    # graph that has neither stays on the narrow record -- byte for byte as before.
+    #
+    # 扩张卷积即便其余部分都装得进 v2，也需要 v6 记录；两者都没有的图继续用窄记录——字节与
+    # 从前完全一致。
+    spaced = any(tuple(entry.get("dil", (1, 1))) != (1, 1) for entry in nodes)
+    if declared == last_outputs and not wide and not spaced:
         return blobfmt.build(slots, nodes)
     # A declaration names two or more slots and produces none, which the v2/v3 record cannot say:
     # it has exactly one `out` field. The wide record exists for this, and a graph that needs it
@@ -1902,4 +1925,10 @@ def translate(model):
     # 声明点名两个以上槽、自己不产出任何槽，v2/v3 记录说不出这件事：它只有一个 `out` 字段。宽
     # 记录正是为这个存在的，而需要它的图就是"答案宽于一个张量"的图。
     nodes.append({"op": "output", "inputs": declared})
-    return blobfmt.build(slots, nodes, version=blobfmt.VERSION_V5)
+    # The version describes the file, so it is decided by what the nodes ended up carrying: a
+    # graph with no dilated convolution is still written as v5, byte for byte as before.
+    #
+    # 版本描述的是文件，所以由节点实际携带的东西决定：没有扩张卷积的图仍然写成 v5，字节与从前
+    # 完全一致。
+    version = blobfmt.VERSION_V6 if spaced else blobfmt.VERSION_V5
+    return blobfmt.build(slots, nodes, version=version)
