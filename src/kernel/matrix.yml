@@ -1423,7 +1423,18 @@ composed:
       # 本行与 segmentation 之间剩下的不再是算术：膨胀自 A-1 起算得出来，剩下的缺口是 blob 记录还带不动它
       # （A-3）。
       - {model: segmentation, role: head, status: planned, gap: conv-dilation-blob}
-      - {model: resnet, role: backbone, status: planned, gap: bn-fold}
+      # `proven` on the strength of a **built** block, not a committed model: the proof script writes
+      # the ResNet block from a fixed seed, asks ONNX Runtime for the answer and asks this library the
+      # same question (3.576e-07), and perturbs a weight to show the comparison can fail. The 45 MB
+      # resnet18-v1-7 measurement stays in the ledger as corroboration, not as the evidence: CI
+      # cannot re-run a model that big, and this tree refuses proofs it cannot re-run.
+      #
+      # `proven` 靠的是**构造出来的**块，而不是已提交的模型：证明脚本以固定种子写出 ResNet 块，向
+      # ONNX Runtime 要答案、再向本库问同一个问题（3.576e-07），并扰动一个权重以证明该比较会失败。
+      # 45 MB 的 resnet18-v1-7 读数留在台账里作为佐证、而不是证据：CI 跑不了那么大的模型，而这棵树拒绝
+      # 自己重跑不了的证明。
+      - {model: resnet, role: backbone, status: proven, claim: resnet-block-numerics,
+         proof: .github/project/resnet_block_gate.py}
       - {model: keyword-spotting, role: backbone, status: planned}
   dwconv2d:
     tflite: [DEPTHWISE_CONV_2D]

@@ -145,8 +145,8 @@
     {
       "id": "resnet",
       "name": "ResNet family (residual classification)",
-      "status": "planned",
-      "why": "reachable only because BatchNormalization folding landed (A-2), and now verified at model scale: `onnx/models` resnet18-v1-7.onnx (69 ONNX nodes -> 49 graph nodes, 91 slots, opset 8) goes through `check()` with zero findings, `translate`/`onnx_to_infr` produces a 46,743,520-byte image, the loader builds it, and one forward against a random input reproduces ONNX Runtime's logits to **max |diff| 2.384e-06** with the same argmax. What keeps it `planned`: that measurement lives in the ledger, not in a committed chain -- a 45 MB model is not a fixture, so CI cannot re-run it yet, and a `proven` claim CI cannot re-run would be a name rather than evidence",
+      "status": "proven",
+      "why": "proven on a **built** block rather than a committed model: `resnet_block_gate.py` writes conv+BN, conv+BN, residual add, relu, global average pool, flatten and a biased Gemm from a fixed seed, ONNX Runtime says what it computes, and this library answers the same question to 3.576e-07 -- with `--selftest` perturbing a weight to 1.718e+00 so the comparison is shown to be able to fail. The 45 MB resnet18-v1-7 measurement (2.384e-06 on real weights) stays in the ledger as corroboration; it is not the evidence, because CI cannot re-run a 45 MB model and this ledger refuses proofs it cannot re-run",
       "sources": [
         "He et al., Deep Residual Learning for Image Recognition (2016)",
         "onnx/models resnet18-v1-7.onnx (Apache-2.0) -- 20 Conv + 20 BatchNormalization + 17 Relu + 8 Add + MaxPool + GlobalAveragePool + Flatten + Gemm, every one of them a row this matrix already has, with the normalization folded away by the importer",

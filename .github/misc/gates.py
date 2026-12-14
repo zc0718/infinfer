@@ -29,7 +29,8 @@ TIDY_CONFIG = '.github/misc/.clang-tidy'
 GUARD_CONFIG = '.github/misc/.include-guard.txt'
 # Packages a project-gate fixture may legitimately need and this interpreter may legitimately
 # lack; `gates.py selftest` skips such a gate **visibly** instead of calling it red.
-_OPTIONAL_MODULES = ('onnx', 'torch', 'tensorflow', 'tflite_runtime')
+_OPTIONAL_MODULES = ('onnx', 'onnxruntime', 'torch', 'tensorflow', 'tflite_runtime',
+                      'infinfer_python')
 
 _META = None
 

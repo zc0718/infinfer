@@ -487,20 +487,47 @@ def check_landing(data, root, problems, ledger=None):
                 referenced.add(model)
                 claim = item.get("claim")
                 kat = item.get("kat")
+                proof = item.get("proof")
                 if claim not in claims:
                     problems.append(
                         f"matrix: {section} '{name}' claims `proven` on '{model}' through claim "
                         f"'{claim}', which does not exist in claim-basis.json"
                     )
                     continue
-                if kat not in chains:
+                if kat is None and proof is None:
+                    problems.append(
+                        f"matrix: {section} '{name}' claims `proven` on '{model}' with neither a `kat` "
+                        f"chain nor a `proof` script -- a name is not evidence"
+                    )
+                    continue
+                if proof is not None:
+                    # A proof is a **script in this tree that ci.sh runs**. Both halves matter: a
+                    # file nobody runs is a transcript, and a command nobody committed is a note.
+                    # 证明是**本树里一个 ci.sh 会跑的脚本**。两半都要：没人跑的文件是记录，没提交的命令
+                    # 是便条。
+                    script = Path(root) / str(proof)
+                    ci = Path(root) / ".github" / "project" / "ci.sh"
+                    if not script.is_file():
+                        problems.append(
+                            f"matrix: {section} '{name}' cites proof '{proof}', which is not a file "
+                            f"in this tree"
+                        )
+                        continue
+                    run = ci.is_file() and script.name in ci.read_text(encoding="utf-8")
+                    if not run:
+                        problems.append(
+                            f"matrix: {section} '{name}' cites proof '{proof}', which ci.sh does not "
+                            f"run -- a proof nobody runs is a transcript"
+                        )
+                        continue
+                if kat is not None and kat not in chains:
                     problems.append(
                         f"matrix: {section} '{name}' claims `proven` on '{model}' through chain "
                         f"'{kat}', which run_kat.py cannot run"
                     )
                     continue
                 own = (claims.get(claim) or {}).get("chains")
-                if own and kat not in own:
+                if own and kat is not None and kat not in own:
                     problems.append(
                         f"matrix: {section} '{name}' cites chain '{kat}' for claim '{claim}', which "
                         f"lists its own chains and that one is not among them"
@@ -2265,6 +2292,21 @@ def selftest():
         "R16d a row pointing at a gap nobody recorded",
         landing_case(entries=dangling),
         "which is not in landing.json's gap queue",
+    )
+    expect(
+        "R16b proven with a proof script ci.sh runs is green",
+        landing_case(entries=entries_with(proof=".github/project/resnet_block_gate.py")),
+        None,
+    )
+    expect(
+        "R16b a proof script that is not a file",
+        landing_case(entries=entries_with(proof=".github/project/no_such_proof.py")),
+        "which is not a file in this tree",
+    )
+    expect(
+        "R16b a proof script nobody runs",
+        landing_case(entries=entries_with(proof="test_package/test/unit/graph_split.cpp")),
+        "which ci.sh does not run -- a proof nobody runs is a transcript",
     )
 
     missing_unlocks = mutate_matrix()

@@ -294,3 +294,21 @@ _int8-weights-fp32-activations
      - int8 arithmetic or precision. The dot products are fp32 -- what is int8 is the storage, dequantised a row at a time -- and the fixture is the 1-layer nano model, so nothing here says anything about a task. The accuracy question was measured once on trained weights (per-channel 499/512 argmax agreement on 512 positions, workspace/audit/a1-int8-llm-ruling.md) and that measurement is explicitly not a public claim
    * - reproduce
      - ``python3 .github/project/qa/kat/run_kat.py --chain minimindq8``
+
+_resnet-block-numerics
+----------------------
+
+**Claim.** a ResNet block (conv+BN, conv+BN, residual add, relu, global average pool, flatten, biased Gemm) goes from ONNX through onnx_subset.check, onnx_to_infr and the graph executor and reproduces ONNX Runtime's logits, and the comparison is shown to reject a perturbed weight
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``resnet_block``
+   * - evidence
+     - commit ``456f3cf``, recorded 2026-12-14 on zc Linux, CPU
+   * - scope
+     - local only: the reproduce line needs toolchains a clean clone does not have
+   * - reproduce
+     - ``python3 .github/project/resnet_block_gate.py (needs onnx, onnxruntime and the built infinfer_python; --selftest requires the comparison to reject a perturbed weight)``
