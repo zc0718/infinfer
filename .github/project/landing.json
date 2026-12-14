@@ -84,7 +84,7 @@
       "id": "resnet",
       "name": "ResNet family (residual classification)",
       "status": "planned",
-      "why": "reachable only because BatchNormalization folding landed (A-2), and now verified at model scale: `onnx/models` resnet18-v1-7.onnx (69 nodes, 102 initializers, opset 8) goes through `onnx_subset.check` with zero findings and `translate` produces a 46,743,280-byte blob. What is still missing is the other half of proof -- numerics against a reference on a real input",
+      "why": "reachable only because BatchNormalization folding landed (A-2), and now verified at model scale: `onnx/models` resnet18-v1-7.onnx (69 ONNX nodes -> 49 graph nodes, 91 slots, opset 8) goes through `check()` with zero findings, `translate`/`onnx_to_infr` produces a 46,743,520-byte image, the loader builds it, and one forward against a random input reproduces ONNX Runtime's logits to **max |diff| 2.384e-06** with the same argmax. What keeps it `planned`: that measurement lives in the ledger, not in a committed chain -- a 45 MB model is not a fixture, so CI cannot re-run it yet, and a `proven` claim CI cannot re-run would be a name rather than evidence",
       "sources": [
         "He et al., Deep Residual Learning for Image Recognition (2016)",
         "onnx/models resnet18-v1-7.onnx (Apache-2.0) -- 20 Conv + 20 BatchNormalization + 17 Relu + 8 Add + MaxPool + GlobalAveragePool + Flatten + Gemm, every one of them a row this matrix already has, with the normalization folded away by the importer",
