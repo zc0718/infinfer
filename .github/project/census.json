@@ -463,6 +463,11 @@
     ],
     "tanh_grad/fp32/none/scalar": [
       "GradTanh/MatchesCentralDifference"
+    ],
+    "dequantize_i4/int8/tensor/scalar": [
+      "KernelDequantizeI4/DecodesTwoGroupsWithTheBoundaryInsideTheVector",
+      "KernelDequantizeI4/EveryCodeLandsOnItsOffset",
+      "KernelDequantizeI4/RefusesARecordWithoutAGroupSize"
     ]
   },
   "schema": 1

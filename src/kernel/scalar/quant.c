@@ -166,6 +166,14 @@ infr_status infr_scalar_quantize_f32(const void *const *inputs, void *const *out
     return infr_quantize_i8((const float *)inputs[0], (int8_t *)outputs[0], element_count, quant);
 }
 
+infr_status infr_scalar_dequantize_i4(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                      const infr_quant *quant) {
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    return infr_dequantize_i4((const uint8_t *)inputs[0], (float *)outputs[0], element_count, quant);
+}
+
 /**
  * @brief [en] Registry-shaped dequantize: reads `inputs[0]` as int8, writes
  * `outputs[0]` as floats.

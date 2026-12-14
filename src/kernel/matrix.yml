@@ -255,6 +255,24 @@ kernels:
       quantisation is a step function, so a derivative needs a straight-through estimator,
       and where to pretend the step is linear is a graph-layer decision (PLAN P6), not one
       this kernel can make on its own
+  dequantize_i4:
+    tflite: []
+    onnx: []
+    dtype_quant:
+      - [int8, tensor]
+    tiers:
+      scalar: done
+      autovec: na
+      x86: na
+      arm_neon: na
+      arm_m: na
+      rvv: na
+    grad: no-grad
+    grad_why: >-
+      the same step function as dequantize, one bit-width narrower: attributing a gradient to a
+      four-bit code is the same straight-through decision, made once at the graph layer rather
+      than once per body
+    kat: pending
   dequantize:
     tflite: [DEQUANTIZE]
     onnx: [{op: DequantizeLinear}]

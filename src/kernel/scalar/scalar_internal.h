@@ -67,6 +67,25 @@ infr_status infr_scalar_quantize_f32(const void *const *inputs, void *const *out
                                      const infr_quant *quant);
 
 /**
+ * @brief [en] Registry-shaped 4-bit dequantize: `inputs[0]` holds packed nibbles, `outputs[0]`
+ *            gets `(nibble - 8) * scale[group]`.
+ * @brief [zh] 注册表形状的 4 位反量化：`inputs[0]` 是打包半字节，`outputs[0]` 得到
+ *            `(nibble - 8) * scale[group]`。
+ * @param inputs [en] One operand: the packed payload.
+ * @param inputs [zh] 一个操作数：打包载荷。
+ * @param outputs [en] One operand: `element_count` floats.
+ * @param outputs [zh] 一个操作数：`element_count` 个 float。
+ * @param element_count [en] Decoded value count; see `infr_dequantize_i4`.
+ * @param element_count [zh] 解码后的元素个数；见 `infr_dequantize_i4`。
+ * @param quant [en] Must be `INFR_QUANT_PER_GROUP`; `channel_count` is the group size.
+ * @param quant [zh] 必须是 `INFR_QUANT_PER_GROUP`；`channel_count` 是组大小。
+ * @return INFR_OK on success; INFR_ERR_* otherwise.
+ * @since 0.1.0
+ */
+infr_status infr_scalar_dequantize_i4(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                      const infr_quant *quant);
+
+/**
  * @brief [en] Registry-shaped int8-to-fp32 dequantize: `outputs[0]` gets `(q -
  * zero_point) * scale`.
  * @brief [zh] 注册表形状的 int8→fp32 反量化：`outputs[0]` 得到 `(q -
