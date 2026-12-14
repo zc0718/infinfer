@@ -620,16 +620,27 @@ public:
                 }
                 infr_blob_slot filter{};
                 require(infr_blob_graph_slot(&blob, node.inputs[1], &filter));
-                /* Filter layout in an image is `[out, kh, kw, in]` (OHWI), so the kernel and both
-                 * channel counts come from the filter itself rather than from the four numbers,
-                 * which only carry geometry the filter cannot express.
-                 * 映像里的滤波器布局是 `[out, kh, kw, in]`（OHWI），所以核尺寸与两侧通道数取自
-                 * 滤波器本身，而不是那四个数——那四个只带滤波器表达不了的几何。 */
+                /* Filter layout in an image is `[out, kh, kw, in]` (OHWI), so the kernel and the
+                 * output channel count come from the filter itself rather than from the four
+                 * numbers, which only carry geometry the filter cannot express.
+                 *
+                 * The **input** count comes from the activation, not from the filter: a grouped
+                 * filter's last extent is `in / groups`, so reading it here made every depthwise
+                 * convolution describe itself as a one-channel input and `infr_conv2d_f32`
+                 * refused it with INVALID_ARGUMENT -- measured, which is how this was found (the
+                 * DS-CNN block, G-735). `infr_conv2d_params` documents `in_channels` as the
+                 * activation's count, and `build_conv_plan` divides it by `groups` itself.
+                 *
+                 * **输入**通道数取自激活，不取自滤波器：分组滤波器的最后一维是 `in / groups`，
+                 * 从这里读会让每个深度卷积把自己描述成单通道输入，于是 `infr_conv2d_f32` 以
+                 * INVALID_ARGUMENT 拒绝它——这是实测出来的（DS-CNN 块，G-735）。
+                 * `infr_conv2d_params` 把 `in_channels` 记为激活的通道数，`build_conv_plan`
+                 * 自己会拿它除以 `groups`。 */
                 Storage::ParamBlock &params = block_for();
                 params.conv.kernel_h = filter.dims[1];
                 params.conv.kernel_w = filter.dims[2];
                 params.conv.out_channels = filter.dims[0];
-                params.conv.in_channels = filter.dims[3];
+                params.conv.in_channels = source_slot.shape.dims[3];
                 params.conv.stride_h = node.params[1] == 0U ? 1U : node.params[1];
                 params.conv.stride_w = params.conv.stride_h;
                 params.conv.pad_h = node.params[2];

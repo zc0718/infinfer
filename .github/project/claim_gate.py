@@ -13,9 +13,10 @@ The rules, all derived from something else in the tree rather than from the file
   C2 the commit exists in this repository **and is an ancestor of HEAD** -- a claim whose
      basis commit is unreachable has lost its foundation, and a sha that never existed is
      indistinguishable from one that was force-pushed away
-  C3 the `gate` names a check that exists: a gate in `ci.sh`, or an id in
+  C3 the `gate` names a check that exists: a gate in `ci.sh`, an id in
      `toolchains.json:heavy_checks` for the ones that need hardware/qemu and are declared as
-     not-in-CI on purpose
+     not-in-CI on purpose, or `ctest` when a workflow runs `conan create` -- the last one is for
+     the families whose oracle cannot be ONNX Runtime, where the 629 unit cases are the ruler
   C4 ids are unique
   C5 `local_only: true` requires a `reproduce` line: "only reproducible on my machine" is
      acceptable when it is written down, not when it is implied
@@ -79,11 +80,30 @@ def git(root, *args):
 
 
 def known_checks(root, ci_path=None, toolchains_path=None):
-    """Names a claim may cite: gate files `ci.sh` runs, plus declared heavy checks."""
+    """Names a claim may cite: gate files `ci.sh` runs, plus declared heavy checks.
+
+    `ctest` is one of them when a workflow runs `conan create`, because that is what `ctest` is
+    here: the 629 unit cases the recipe runs on every build, and the only ruler some claims have
+    (a decoder's operators are not ONNX operators, and ONNX `LSTM` is deferred by design, so
+    neither family can be compared against ONNX Runtime). Accepting the name is not a loophole:
+    it is only accepted when the command that runs those cases is in the tree, and the claim's own
+    evidence line still has to name a case that `test/unit` compiles.
+
+    `ctest` 是其中之一，条件是某个 workflow 跑 `conan create`——那正是这里的 `ctest`：配方在每次构建
+    时跑的 629 条用例，也是某些主张唯一的尺子（解码器的算子不是 ONNX 算子、ONNX 的 `LSTM` 按设计
+    defer，两个族都没法与 ONNX Runtime 对拍）。接受这个名字不是漏洞：只有在**跑这些用例的命令**
+    就在树里时才接受，而主张自己的证据行仍然必须点名一条 `test/unit` 会编译的用例。
+    """
     names = set()
     ci = pathlib.Path(ci_path) if ci_path is not None else root / ".github/project/ci.sh"
     if ci.is_file():
         names.update(re.findall(r"([a-z_]+)_gate\.py", ci.read_text(encoding="utf-8")))
+    workflows = root / ".github" / "workflows"
+    if workflows.is_dir() and any(
+        "conan create" in entry.read_text(encoding="utf-8", errors="replace")
+        for entry in sorted(workflows.glob("*.yml"))
+    ):
+        names.add("ctest")
     toolchains = pathlib.Path(toolchains_path) if toolchains_path is not None else (
         root / ".github/project/toolchains.json")
     if toolchains.is_file():
@@ -309,6 +329,15 @@ def selftest():
         (root / ".github/project/ci.sh").write_text(
             "for gate in census_gate.py; do python3 \"$gate\"; done\n", encoding="utf-8"
         )
+        # `ctest` is accepted only while something in the tree runs the cases. The fixture carries
+        # the workflow that does it, so the acceptance is being tested rather than assumed.
+        # `ctest` 只在树里有东西跑那些用例时被接受。夹具带上那个 workflow，于是被测的是“接受”这条
+        # 规则本身，而不是一个假定。
+        (root / ".github/workflows").mkdir(parents=True, exist_ok=True)
+        (root / ".github/workflows/build.yml").write_text(
+            "jobs:\n  build:\n    steps:\n      - run: conan create . --build=missing\n",
+            encoding="utf-8",
+        )
         (root / ".github/project/toolchains.json").write_text(
             json.dumps({"heavy_checks": [{"id": "tier-parity"}]}), encoding="utf-8"
         )
@@ -419,6 +448,32 @@ def selftest():
         else:
             failures += 1
             print(f"[claim:selftest] FAIL C3 expected the heavy check to be accepted, got {problems}")
+
+        problems = run([claim(gate="ctest")])
+        if not problems:
+            print("[claim:selftest] PASS C3 ctest is accepted while a workflow runs conan create")
+        else:
+            failures += 1
+            print(f"[claim:selftest] FAIL C3 expected ctest to be accepted, got {problems}")
+
+        # And the acceptance is conditional: remove the command that runs the cases and the name
+        # goes back to being a name. A `ctest` claim on a tree that never runs one is exactly the
+        # "proof nobody runs" this rule exists to refuse.
+        # 而这个接受是有条件的：把跑那些用例的命令拿掉，这个名字就退回成一个名字。一棵从来不跑 ctest
+        # 的树上的 `ctest` 主张，正是这条规则要拒的"没人跑的证明"。
+        workflow = root / ".github/workflows/build.yml"
+        workflow.write_text("jobs:\n  build:\n    steps:\n      - run: echo nothing\n",
+                            encoding="utf-8")
+        problems = run([claim(gate="ctest")])
+        if any("neither a gate in ci.sh" in p for p in problems):
+            print("[claim:selftest] PASS C3 ctest is red once no workflow runs conan create")
+        else:
+            failures += 1
+            print(f"[claim:selftest] FAIL C3 expected ctest to be refused, got {problems}")
+        workflow.write_text(
+            "jobs:\n  build:\n    steps:\n      - run: conan create . --build=missing\n",
+            encoding="utf-8",
+        )
 
         problems = run([claim(), claim()])
         if any("appears twice" in p for p in problems):

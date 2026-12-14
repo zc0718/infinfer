@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Prove the ResNet block end to end -- without a committed model and without a committed image.
+"""Prove the blocks this roster lands on -- without a committed model and without a committed image.
+
+Each block is written here from the ONNX helper API with a fixed seed, ONNX Runtime says what it
+computes, and the library is asked the same question through the path a customer takes
+(`onnx_to_infr` -> `load` -> `forward`). A block is the smallest thing that can carry the operators
+one family needs, so a family stops being "planned because nobody looked" and becomes "planned
+because this builder says so".
+
+The blocks come from the four families whose shape can be written down as ONNX at all -- ResNet,
+DS-CNN, a segmentation head and a C2f neck. The two families that cannot be built this way are named
+beside the registry, with the reason: ONNX `LSTM` is deferred by design, and a decoder's operators
+are not ONNX operators.
 
 Why this file exists instead of a KAT chain with a fixture: the model that taught this project the
 lessons is `onnx/models`' resnet18-v1-7 (45 MB). Committing it would put a vendor weight file in the
 tree; committing the *image* it translates to would be 46 MB of the same bytes. Neither is a
 fixture -- a fixture is something a reader can check by eye and a machine can rebuild.
-
-So the proof is a **builder**: a ResNet block is written here from the ONNX helper API with fixed
-seeds, ONNX Runtime says what it computes, and the library is asked the same question through the
-path a customer takes (`onnx_to_infr` -> `load` -> `forward`). The block carries the four operators
-the real model needed and one of them is the one a real model found: `BatchNormalization` folded into
-`Conv`, `Add` across the residual, `GlobalAveragePool` -> `Flatten` -> biased `Gemm`.
 
 `--selftest` exists for the reason every other self-test in this tree exists: an instrument that
 cannot be shown to fail is not evidence. It perturbs one weight and requires the comparison to
@@ -19,14 +24,16 @@ cannot be shown to fail is not evidence. It perturbs one weight and requires the
 Run it where `onnx`, `onnxruntime`, `numpy` and `infinfer_python` all import; otherwise it says so and
 exits 0 with `SKIP`, because "this interpreter cannot run the check" is a setup fact, not a verdict.
 
+每个块在这里用 ONNX helper API 以固定随机种子写出来，ONNX Runtime 说出它算出什么，本库走客户走的那
+条路径（`onnx_to_infr` → `load` → `forward`）回答同一个问题。一个块是能承载某个族所需算子的最小东
+西，于是族的 `planned` 不再是"没人看过"，而是"这个构造器这么说"。
+
+块来自四个形状写得成 ONNX 的族——ResNet、DS-CNN、分割头与 C2f 颈部。两个用这种方法造不出来的族写在
+登记表旁边、带理由：ONNX 的 `LSTM` 按设计 defer，而解码器的算子根本不是 ONNX 算子。
+
 这个文件为什么存在、而不是用一条带夹具的 KAT 链：教会本项目这些教训的模型是 `onnx/models` 的
 resnet18-v1-7（45 MB）。把它提交进树，等于把厂商权重放进仓库；把它译出的映像提交进树，就是同一批
 字节的 46 MB。两者都不是夹具——夹具是"人能用眼睛核对、机器能重建"的东西。
-
-所以这份证明是一个**构造器**：ResNet 块在这里用 ONNX helper API 以固定随机种子写出来，ONNX Runtime
-说出它算出什么，本库走客户走的那条路径（`onnx_to_infr` → `load` → `forward`）回答同一个问题。这个块
-带着真模型需要的四个算子，其中之一正是真模型抓出来的那个：`BatchNormalization` 折进 `Conv`、残差上的
-`Add`、`GlobalAveragePool` → `Flatten` → 带偏置的 `Gemm`。
 
 `--selftest` 的理由与本树每个自检相同：证明不了会失败的仪器不是证据。它扰动一个权重，要求比较**拒绝**
 那个结果。
@@ -162,6 +169,47 @@ def build_c2f(seed=20261214, channels=8, side=8, perturb=0):
     return onnx.helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
 
 
+def build_vgg_kws(seed=20261214, channels=8, side=8, classes=5, perturb=0):
+    """The other half of the speech family: a VGG-style stack of conv, relu, max pool, then a classifier.
+
+    `ds-cnn` covers the depthwise-separable shape and this covers the plain one -- both are in the
+    published architectures the roster's sources name, and they exercise different rows: this one
+    needs `max_pool2d`, which DS-CNN never touches.
+    """
+    import numpy as np
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    rng = np.random.default_rng(seed)
+    scale = 1.0 + perturb
+    weights = [
+        numpy_helper.from_array((rng.standard_normal((channels, 3, 3, 3)) * 0.2 * scale).astype("<f4"), "w1"),
+        numpy_helper.from_array(np.zeros((channels,), dtype="<f4"), "b1"),
+        numpy_helper.from_array((rng.standard_normal((channels, channels, 3, 3)) * 0.2 * scale).astype("<f4"), "w2"),
+        numpy_helper.from_array(np.zeros((channels,), dtype="<f4"), "b2"),
+        numpy_helper.from_array(rng.standard_normal((classes, channels)).astype("<f4"), "wf"),
+        numpy_helper.from_array(rng.standard_normal((classes,)).astype("<f4"), "bf"),
+    ]
+    nodes = [
+        helper.make_node("Conv", ["data", "w1", "b1"], ["c1"], kernel_shape=[3, 3], pads=[1, 1, 1, 1]),
+        helper.make_node("Relu", ["c1"], ["r1"]),
+        helper.make_node("MaxPool", ["r1"], ["p1"], kernel_shape=[2, 2], strides=[2, 2]),
+        helper.make_node("Conv", ["p1", "w2", "b2"], ["c2"], kernel_shape=[3, 3], pads=[1, 1, 1, 1]),
+        helper.make_node("Relu", ["c2"], ["r2"]),
+        helper.make_node("MaxPool", ["r2"], ["p2"], kernel_shape=[2, 2], strides=[2, 2]),
+        helper.make_node("GlobalAveragePool", ["p2"], ["g"]),
+        helper.make_node("Flatten", ["g"], ["f"], axis=1),
+        helper.make_node("Gemm", ["f", "wf", "bf"], ["logits"], transB=1),
+        helper.make_node("Softmax", ["logits"], ["y"], axis=1),
+    ]
+    graph = helper.make_graph(
+        nodes,
+        "vgg_kws",
+        [helper.make_tensor_value_info("data", TensorProto.FLOAT, [1, 3, side, side])],
+        [helper.make_tensor_value_info("y", TensorProto.FLOAT, None)],
+        weights,
+    )
+    return onnx.helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
 
 
 def build_block(seed=20261214, channels=8, side=8, classes=5, perturb=0):
@@ -223,39 +271,50 @@ def build_block(seed=20261214, channels=8, side=8, classes=5, perturb=0):
 
 
 BLOCKS = {
-    "resnet": (build_block, 3),
+    "c2f": (build_c2f, 8, 4),
+    "deeplab-head": (build_deeplab_head, 3, 4),
+    "ds-cnn": (build_ds_cnn, 3, 2),
+    "resnet": (build_block, 3, 2),
+    "vgg-kws": (build_vgg_kws, 3, 2),
 }
-# Two blocks are **written and not registered**, because each one is a reproducer for a defect rather
-# than evidence:
+# The third number is the **rank of the model's own output**, and it decides how the reference is
+# read: a blob slot holds NHWC, so a rank-4 answer is compared after the same permutation the input
+# takes, while a rank-2 answer (a classifier's logits) is already flat. Getting this wrong is not a
+# tolerance question -- it is comparing two different orderings of the same 128 numbers.
 #
-#   `ds-cnn`      a depthwise convolution on the ONNX path differs from ONNX Runtime by 2.9, while a
-#                 dense convolution of the same shape is exact to 4.8e-07. The builder is below; it
-#                 goes into `BLOCKS` when that is fixed.
-#   `deeplab-head` the image translates but `infr_graph_init` answers INVALID_ARGUMENT -- the block is
-#                 dilated conv + linear resize + concat + 1x1 conv, so the refusal is in one of those
-#                 four and the builder is the smallest thing that shows it.
+# 第三个数是**模型自己输出的秩**，它决定参照怎么读：blob 槽装的是 NHWC，所以 rank-4 的答案要按输入
+# 同样的置换读完再比，而 rank-2（分类器的 logits）本来就是扁的。这里弄错不是公差问题——那是拿同一批
+# 128 个数的两种顺序互比。
 #
+# Two blocks spent a day as reproducers before they could be registered, and they are why this file
+# grew a registry instead of a single function:
+#
+#   `ds-cnn`      the depthwise convolution was refused by the loader, which read the **input**
+#                 channel count from the filter (`in / groups`) and so described a depthwise
+#                 convolution as one over a single channel.
+#   `deeplab-head` a rank-4 **constant** was declared in ONNX order while every slot holds NHWC, so
+#                 `concat` refused the block on a non-square image and concatenated permuted bytes on
+#                 a square one.
+#
+# Both are fixed in the loader/importer (`G-735`), and the blocks are the regression: a block that
+# passes here is a shape no unit test was covering.
+#
+# 有两个块当过一天的复现器才被登记进来，它们正是这个文件从单个函数长成一张登记表的原因：
+#
+#   `ds-cnn`      深度卷积被装载器拒掉，因为它把**输入**通道数从滤波器上读（`in / groups`），于是把
+#                 深度卷积描述成单通道输入上的卷积。
+#   `deeplab-head` rank-4 **常量**按 ONNX 顺序声明，而每个槽装的都是 NHWC，于是 `concat` 在非正方形
+#                 图像上拒掉整个块，在正方形上拼接了置换过的字节。
+#
+# 两者都在装载器/导入器里修好了（`G-735`），而这些块就是回归：这里能过的块，是一个没有单元测试覆盖到
+# 的形状。
 # A gate that ships a known-red block teaches people to read a red line as normal, which is the one
-# thing this tree keeps refusing to do. So they are reproducers until they pass.
+# thing this tree keeps refusing to do.
 #
-# 有两个块**写好了但没有注册**，因为各自是一个缺陷的复现器，而不是证据：
-#
-#   `ds-cnn`      ONNX 路径上的深度可分离卷积与 ONNX Runtime 差 2.9，而同样形状的稠密卷积精确到
-#                 4.8e-07。构造器就在下面；修好后它进 `BLOCKS`。
-#   `deeplab-head` 映像译得出来，但 `infr_graph_init` 回 INVALID_ARGUMENT——这个块是扩张卷积 + 线性
-#                 缩放 + 拼接 + 1×1 卷积，所以拒绝发生在四者之一，而这个构造器是能把它显形的最小东西。
-#
-# 一个把已知红块一起出货的门禁，教人把红线当成正常——正是这棵树一直在拒绝的那件事。所以它们是复现器，
-# 直到它们能过。
-# `ds-cnn` is missing on purpose: the depthwise convolution on the ONNX path differs from ONNX Runtime
-# by 2.9 while a dense convolution of the same shape is exact to 4.8e-07. That is a defect, not a
-# tolerance, and the block goes back in when it is fixed.
-#
-# `ds-cnn` 是**故意**缺席的：ONNX 路径上的深度可分离卷积与 ONNX Runtime 差 2.9，而同样形状的稠密
-# 卷积精确到 4.8e-07。那是一个缺陷、不是公差，修好后这个块再回来。
+# 一个把已知红块一起出货的门禁，教人把红线当成正常——正是这棵树一直在拒绝的那件事。
 
 
-def check_block(name, build, channels, ip, ort, np, selftest):
+def check_block(name, build, channels, out_rank, ip, ort, np, selftest):
     """Ask ONNX Runtime and this library the same question about one block.
 
     The reference always comes from the **clean** model; only the graph handed to the library is
@@ -278,6 +337,9 @@ def check_block(name, build, channels, ip, ort, np, selftest):
         reference = ort.InferenceSession(str(clean_path), providers=["CPUExecutionProvider"]).run(
             None, {"data": source}
         )[0]
+        if out_rank == 4:
+            reference = np.transpose(reference, (0, 2, 3, 1))
+        reference = np.ascontiguousarray(reference, dtype="f4").reshape(-1)
 
         findings = ip.onnx_check(str(onnx_path))
         if findings:
@@ -285,14 +347,21 @@ def check_block(name, build, channels, ip, ort, np, selftest):
         ip.onnx_to_infr(str(onnx_path), str(image_path))
         graph = ip.load(str(image_path), "EVAL", 256 << 20)
         graph.slot(0)[...] = np.transpose(source, (0, 2, 3, 1)).reshape(graph.slot(0).shape)
-        graph.forward()
+        # The status is the graph's answer to "did every node run". Ignoring it made a refused
+        # convolution look like a slot full of zeros -- measured, on the depthwise block, which is
+        # exactly how long this went unnoticed.
+        # 状态码是图对"每个节点都跑了吗"的回答。忽略它会让一次被拒的卷积看起来像一槽零——这是实测
+        # 的，就发生在深度块上，也是它藏了这么久的原因。
+        status = graph.forward()
+        if status != 0:
+            return False, f"forward answered {status} on a {graph.node_count}-node graph"
 
         best = None
         for index in range(graph.slot_count):
             flat = graph.slot(index).reshape(-1)
             if flat.size != reference.size:
                 continue
-            difference = float(np.abs(flat - reference.reshape(-1)).max())
+            difference = float(np.abs(flat - reference).max())
             if best is None or difference < best[0]:
                 best = (difference, index)
         if best is None:
@@ -336,8 +405,8 @@ def main():
     names = [args.block] if args.block else list(BLOCKS)
     failures = 0
     for name in names:
-        build, channels = BLOCKS[name]
-        ok, detail = check_block(name, build, channels, ip, ort, np, args.selftest)
+        build, channels, out_rank = BLOCKS[name]
+        ok, detail = check_block(name, build, channels, out_rank, ip, ort, np, args.selftest)
         print(f"[model-block] {'PASS' if ok else 'FAIL'} {name}: {detail}")
         failures += 0 if ok else 1
     if failures:

@@ -365,9 +365,10 @@ def check_landing(data, root, problems, ledger=None):
       R16a a row with no landing entries must say **why** (`landing_why`). "Nobody thought about it"
           and "thought about it, no model needs it" have to be distinguishable -- the same reason
           R9a exists for `grad`.
-      R16b `status: proven` must name a claim that exists in `claim-basis.json` **and** a KAT chain
-          that `run_kat.py` can actually run; when the claim lists its own chains, the named one has
-          to be among them. A name is not evidence (R9b's rule, one face over).
+      R16b `status: proven` must name a claim that exists in `claim-basis.json` **and** one kind of
+          evidence that can actually run: a KAT chain `run_kat.py` can build, a `proof` script
+          `ci.sh` runs, or a `unit` case ctest compiles. When the claim lists its own chains, the
+          named one has to be among them. A name is not evidence (R9b's rule, one face over).
       R16c the roster's own status has to agree with the matrix: a model listed as `proven` must be
           claimed by at least one `proven` row, and one listed as `planned` must be named by at least
           one `planned` row. This is the rule with teeth: without it the roster is decoration -- in
@@ -488,18 +489,63 @@ def check_landing(data, root, problems, ledger=None):
                 claim = item.get("claim")
                 kat = item.get("kat")
                 proof = item.get("proof")
+                unit = item.get("unit")
                 if claim not in claims:
                     problems.append(
                         f"matrix: {section} '{name}' claims `proven` on '{model}' through claim "
                         f"'{claim}', which does not exist in claim-basis.json"
                     )
                     continue
-                if kat is None and proof is None:
+                if kat is None and proof is None and unit is None:
                     problems.append(
                         f"matrix: {section} '{name}' claims `proven` on '{model}' with neither a `kat` "
-                        f"chain nor a `proof` script -- a name is not evidence"
+                        f"chain nor a `proof` script nor a `unit` case -- a name is not evidence"
                     )
                     continue
+                if unit is not None:
+                    # The third kind, and the reason it exists: when the oracle **cannot** be ONNX
+                    # Runtime -- ONNX `LSTM` is deferred by design and a decoder's operators are
+                    # not ONNX operators at all -- the honest evidence is a **ctest case that runs
+                    # a committed fixture**, which `conan create` runs on every platform this tree
+                    # ships to. It is written `<path under test/unit>::<Suite.Case>` and both halves
+                    # are checked: the file has to exist where ctest globs (`test/unit/*.cpp`) and
+                    # the case has to appear in it as `TEST(Suite, Case)`. A case nobody compiles is
+                    # the same lie as a proof nobody runs.
+                    #
+                    # 第三种证据，它存在的理由：当裁判**不可能**是 ONNX Runtime 时——ONNX 的 `LSTM`
+                    # 按设计 defer、解码器的算子根本不是 ONNX 算子——诚实的证据是**一条跑已提交夹具的
+                    # ctest 用例**，而 `conan create` 在每块目标板上都会跑它。写法是
+                    # `<test/unit 下的路径>::<Suite.Case>`，两半都查：文件必须在 ctest 收的目录里
+                    # （`test/unit/*.cpp`），用例必须以 `TEST(Suite, Case)` 出现在其中。一个没人编译的
+                    # 用例，与一个没人跑的证明是同一种谎。
+                    where, _, case = str(unit).partition("::")
+                    source = Path(root) / where
+                    suite, _, case_name = case.partition(".")
+                    if not where.endswith(".cpp") or "test/unit/" not in where.replace("\\", "/"):
+                        problems.append(
+                            f"matrix: {section} '{name}' cites unit '{unit}', which is not a "
+                            f"`test_package/test/unit/*.cpp` file -- ctest would not compile it"
+                        )
+                        continue
+                    if not (source.is_file()):
+                        problems.append(
+                            f"matrix: {section} '{name}' cites unit '{unit}', whose file is not in "
+                            f"this tree"
+                        )
+                        continue
+                    if not suite or not case_name:
+                        problems.append(
+                            f"matrix: {section} '{name}' cites unit '{unit}', which does not name a "
+                            f"case -- write `<path>::<Suite.Case>`"
+                        )
+                        continue
+                    text = source.read_text(encoding="utf-8", errors="replace")
+                    if f"TEST({suite}, {case_name})" not in text:
+                        problems.append(
+                            f"matrix: {section} '{name}' cites unit '{unit}', but {where} has no "
+                            f"`TEST({suite}, {case_name})` -- a case name nobody compiles proves nothing"
+                        )
+                        continue
                 if proof is not None:
                     # A proof is a **script in this tree that ci.sh runs**. Both halves matter: a
                     # file nobody runs is a transcript, and a command nobody committed is a note.
@@ -2307,6 +2353,36 @@ def selftest():
         "R16b a proof script nobody runs",
         landing_case(entries=entries_with(proof="test_package/test/unit/graph_split.cpp")),
         "which ci.sh does not run -- a proof nobody runs is a transcript",
+    )
+    expect(
+        "R16b a unit case ctest compiles is green",
+        landing_case(
+            entries=entries_with(unit="test_package/test/unit/graph_split.cpp::"
+                                      "GraphSplit.HalvingTheChannelAxisGivesTheEvenAndOddChannels")
+        ),
+        None,
+    )
+    expect(
+        "R16b a unit case in a file that is not a ctest unit source",
+        landing_case(entries=entries_with(unit="README.md::GraphSplit.HalvingTheChannelAxis")),
+        "ctest would not compile it",
+    )
+    expect(
+        "R16b a unit case whose file is not in the tree",
+        landing_case(entries=entries_with(unit="test_package/test/unit/no_such_case.cpp::A.B")),
+        "whose file is not in this tree",
+    )
+    expect(
+        "R16b a unit case that names no case",
+        landing_case(entries=entries_with(unit="test_package/test/unit/graph_split.cpp")),
+        "which does not name a case",
+    )
+    expect(
+        "R16b a unit case the file does not define",
+        landing_case(
+            entries=entries_with(unit="test_package/test/unit/graph_split.cpp::GraphSplit.NoSuckCase")
+        ),
+        "a case name nobody compiles proves nothing",
     )
 
     missing_unlocks = mutate_matrix()

@@ -663,8 +663,25 @@ def ensure_constant_slot(name, declare, shape_of, slot_of, weights):
     array = weights.get(name)
     if array is None:
         raise Unsupported(f"the constant {name!r} is neither a slot nor an initializer")
-    dims = [int(d) for d in np.asarray(array).shape]
-    declare(name, dims, np.ascontiguousarray(array, dtype="<f4").tobytes())
+    rank4 = np.asarray(array).ndim == 4
+    if rank4:
+        # A rank-4 constant is a **feature map**, and every tensor this importer writes is NHWC.
+        # Declaring it in ONNX order kept every shape check happy and changed the arithmetic: a
+        # segment head's skip constant made `concat` refuse the block when the image was not
+        # square, and on a square image it concatenated permuted bytes and answered 2.7e-01 off
+        # (measured, G-735). The product/add branches have permuted their rank-4 constants all
+        # along; this path was the one that did not.
+        #
+        # rank-4 常量是一张**特征图**，而本导入器写出的每个张量都是 NHWC。按 ONNX 顺序声明它会让
+        # 每个形状检查都通过而算术改变：分割头的 skip 常量在图像不是正方形时让 `concat` 整块被拒，
+        # 正方形时则拼接了置换过的字节、答出 2.7e-01 的偏差（实测，G-735）。乘积/加法分支一直在
+        # 置换自己的 rank-4 常量，只有这条路径没有。
+        dims = _nchw_to_nhwc([int(d) for d in np.asarray(array).shape])
+        payload = nchw_to_nhwc_payload(np.asarray(array, dtype=np.float32)).tobytes()
+    else:
+        dims = [int(d) for d in np.asarray(array).shape]
+        payload = np.ascontiguousarray(array, dtype="<f4").tobytes()
+    declare(name, dims, payload)
     shape_of[name] = dims
     return dims
 
@@ -894,12 +911,17 @@ def translate(model):
                 """
                 if name in shape_of:
                     return list(shape_of[name])
-                # A constant never goes through `declare`, so `shape_of` has no entry for it and
-                # its dims come back in ONNX order; the runtime concatenates NHWC.
-                # 常量不走 `declare`，`shape_of` 里没它，而且拿到的尺寸是 ONNX 顺序；运行期拼的是
-                # NHWC。
-                dims = ensure_constant_slot(name, declare, shape_of, slot_of, weights)
-                return _nchw_to_nhwc(list(dims)) if name in weights and len(dims) == 4 else list(dims)
+                # A constant never goes through `declare`, so `shape_of` has no entry for it until
+                # the helper below declares one -- and that helper now declares a rank-4 constant
+                # already permuted, so its answer is in the blob's layout like every other
+                # operand's. The permutation used to live here, which left the **slot** in ONNX
+                # order while the dims returned to this branch were NHWC: the two disagreed and
+                # `concat` refused the node (G-735).
+                # 常量不走 `declare`，所以在下面的助手为它声明槽之前 `shape_of` 里没有它——而那个
+                # 助手现在声明 rank-4 常量时已经置换过，所以它的答案和其它操作数一样是 blob 的布局。
+                # 置换原先住在这里，于是**槽**是 ONNX 顺序、返回给本分支的 dims 是 NHWC：两者对不上，
+                # `concat` 拒掉了那个节点（G-735）。
+                return list(ensure_constant_slot(name, declare, shape_of, slot_of, weights))
 
             src_shape = concat_operand_dims(operands[0])
             rank = len(src_shape)
@@ -1578,6 +1600,18 @@ def translate(model):
             if src_shape[3] != int(weight.shape[1]) * groups or out_c % groups:
                 raise Unsupported(f"{label}: {weight.shape} does not divide the {src_shape[3]}-channel "
                                   f"input into {groups} group(s)")
+            # The runtime's `conv2d` promises dense (group 1) and depthwise (one group per input
+            # channel); a general grouping is expressible but not promised, and it says so by
+            # returning UNSUPPORTED at load time -- after the image exists, with no name attached.
+            # Refusing here instead is the same refusal said while there is still a node to name.
+            #
+            # 运行期的 `conv2d` 承诺稠密（1 组）与深度（每个输入通道一组）；一般分组可以表达但
+            # 没有承诺，它靠装载时返回 UNSUPPORTED 说这句话——而那时映像已经存在、名字已经没有了。
+            # 改在这里拒绝，是同一句拒绝在还有节点可以点名的时候说出来。
+            if groups != 1 and groups != src_shape[3]:
+                raise Unsupported(f"{label}: group={groups} over a {src_shape[3]}-channel input; "
+                                  "only dense and depthwise convolutions are promised, so a "
+                                  "general grouping is refused rather than approximated")
             stride, pad = strides[0], pads[0]
             # A dilated window reaches `(k - 1) * d + 1` pixels while the filter still holds `k`
             # taps, so the extent is computed from the reach and not from the filter.
