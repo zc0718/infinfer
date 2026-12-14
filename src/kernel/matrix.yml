@@ -1159,7 +1159,7 @@ composed:
       - {model: segmentation, role: head, status: planned}
   resize:
     tflite: [RESIZE_NEAREST_NEIGHBOR]
-    onnx: [{op: Resize, where: "mode == nearest"}]
+    onnx: [{op: Resize, where: "mode == nearest with asymmetric/floor, or mode == linear with half_pixel"}]
     uses: [copy]
     kat: k5_composed
     node: true

@@ -60,7 +60,7 @@
       "id": "segmentation",
       "name": "segmentation family (YOLO-seg / DeepLab shape)",
       "status": "planned",
-      "why": "the family dilation was paid for — runtime since A-1, and since this pass the image carries it too (v6 read back with 1.907e-06 against ONNX Runtime) — so what this family still waits on is the bilinear branch, nothing else",
+      "why": "the family dilation was paid for — runtime since A-1, the image since the v6 reader fix, and the decoder's bilinear upsample since this pass (2.384e-07 against ONNX Runtime) — so nothing in this family's op pattern is waiting any more",
       "sources": [
         "Chen et al., Encoder-Decoder with Atrous Separable Convolution for Semantic Image Segmentation (DeepLabV3+, 2018)",
         "YOLO-seg proto tail: 1x1 conv + transpose conv + crop",
@@ -132,9 +132,8 @@
       "id": "resize-bilinear",
       "model": "segmentation",
       "row": "resize",
-      "state": "pending",
-      "rank": 1,
-      "why": "DeepLab / any FPN-shaped decoder upsamples bilinearly; the row serves nearest-neighbour only, so the segmentation family still waits on a window arithmetic the library already knows how to do"
+      "state": "paid",
+      "paid_by": "`INFR_RESIZE_BILINEAR` (half_pixel, `(x + 0.5) * in / out - 0.5`, clamped) in the runtime, the importer's `mode == linear` + `coordinate_transformation_mode == half_pixel` pairing, and the loader reading the mode word the record always had. Measured ONNX -> image -> forward against ONNX Runtime on a 4x4 -> 7x5 resize: max |diff| 2.384e-07. The nearest rule stays pinned to asymmetric/floor, and an int8 or channel-axis interpolation is refused rather than approximated"
     },
     {
       "id": "avg-pool-local",
@@ -148,7 +147,7 @@
       "model": "yolo-detector",
       "row": null,
       "state": "pending",
-      "rank": 2,
+      "rank": 1,
       "why": "decided, not deferred again: yolo-detector's v8+ branch is in scope (C2f splits the channel axis and there is no v8 without it). There is no row yet because a row would claim SPLIT/SPLIT_V to the .tflite front end and Split to ONNX, and neither importer reads any of them -- paying means the row, two importer branches and a fixture, in that order"
     },
     {

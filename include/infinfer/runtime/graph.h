@@ -901,7 +901,27 @@ typedef enum infr_resize_mode { /* NOLINT(performance-enum-size): these are C AB
      * @brief [zh] 最近邻，`src = (dst * in) / out` 全程整数——即 ONNX 与 TFLite 导出器产生的
      *            asymmetric 映射，也是本库面向的检测模型默认的上采样方式。
      */
-                                INFR_RESIZE_NEAREST = 0
+                                INFR_RESIZE_NEAREST = 0,
+                                /**
+     * @brief [en] Linear interpolation with ONNX's `half_pixel` coordinates: the source position of
+     *            output `x` is `(x + 0.5) * in / out - 0.5`, clamped to the tensor, and the value is
+     *            the weighted sum of the two neighbours on each resized axis. This is what
+     *            `F.interpolate(mode="bilinear", align_corners=False)` exports, which is what every
+     *            segmentation decoder in the roster uses.
+     *
+     * fp32 only, and only along the spatial axes of an NHWC rank-4 tensor: an interpolated int8
+     * needs a rounding-and-requantisation rule nobody has asked for, and inventing one here would
+     * be a decision about somebody else's quantised model.
+     * @brief [zh] 带 ONNX `half_pixel` 坐标的线性插值：输出 `x` 的源位置是
+     *            `(x + 0.5) * in / out - 0.5`（夹到张量范围内），值是每条被缩放的轴上两个邻居
+     *            的加权和。这正是 `F.interpolate(mode="bilinear", align_corners=False)` 导出的
+     *            东西，也是名册里每个分割解码器用的东西。
+     *
+     * 只支持 fp32，且只沿 NHWC 四维张量的空间轴：int8 插值需要一套没人要求的舍入与再量化规则，
+     * 在这里发明一条，等于替别人的量化模型做决定。
+     * @since 0.1.0
+     */
+                                INFR_RESIZE_BILINEAR = 1
 } infr_resize_mode;
 
 /**

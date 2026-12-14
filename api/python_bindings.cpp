@@ -709,16 +709,17 @@ public:
                 params.pad.value = 0.0F; /* the importer refuses a non-zero fill */
                 row.params = &params.pad;
             } else if (std::strcmp(op, "resize") == 0) {
-                /* `p = (0, packed, 0, 0)` with eight bits per axis in NHWC order, so the rank is
-                 * the input's again; `nearest` is the only mode the record can express.
-                 * `p = (0, 打包, 0, 0)`，每轴八位、NHWC 顺序，所以秩同样取输入的；`nearest` 是记录
-                 * 唯一能表达的模式。 */
+                /* `p = (mode, packed, 0, 0)` with eight bits per axis in NHWC order, so the rank is
+                 * the input's again. The mode word is 0 for nearest and 1 for linear: the record
+                 * always had the word, and until bilinear existed only one value could occur.
+                 * `p = (模式, 打包, 0, 0)`，每轴八位、NHWC 顺序，所以秩同样取输入的。模式词 0 是最近邻、
+                 * 1 是线性：这个词一直就在记录里，只是在双线性出现之前只有一个取值。 */
                 Storage::ParamBlock &params = block_for();
                 params.resize.rank = source_slot.shape.rank;
                 for (std::uint32_t axis = 0U; axis < params.resize.rank && axis < INFR_TENSOR_MAX_RANK; ++axis) {
                     params.resize.out_dims[axis] = static_cast<std::int64_t>((node.params[1] >> (8U * axis)) & 0xFFU);
                 }
-                params.resize.mode = INFR_RESIZE_NEAREST;
+                params.resize.mode = node.params[0] == 1U ? INFR_RESIZE_BILINEAR : INFR_RESIZE_NEAREST;
                 row.params = &params.resize;
             } else if (std::strcmp(op, "transpose_conv") == 0) {
                 if (node.input_count < 2U) {

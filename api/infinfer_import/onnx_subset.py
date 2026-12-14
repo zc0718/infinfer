@@ -1256,18 +1256,32 @@ def translate(model):
             mode = _text("mode", "nearest")
             coord = _text("coordinate_transformation_mode", "half_pixel")
             nearest = _text("nearest_mode", "round_prefer_floor")
-            if mode != "nearest":
-                raise Unsupported(f"{label}: mode={mode}; the runtime operator implements "
-                                  "nearest only (bilinear is window arithmetic that belongs to "
-                                  "`conv2d`'s family)")
-            if coord != "asymmetric":
+            # Two modes are translated, and each is pinned to the **one** coordinate rule whose
+            # arithmetic the runtime implements. `nearest` needs `asymmetric` + `floor` (the
+            # integer `src = (dst * in) / out`); `linear` needs `half_pixel`, which is
+            # `(x + 0.5) * in / out - 0.5` and is what `F.interpolate(align_corners=False)` exports.
+            # Accepting either mode under the other rule would be the HardSigmoid mistake again: a
+            # graph that looks right and computes other numbers.
+            #
+            # 翻译两种模式，每一种都钉在运行期真正实现了的**那一条**坐标规则上。`nearest` 要
+            # `asymmetric` + `floor`（整数 `src = (dst * in) / out`）；`linear` 要 `half_pixel`，即
+            # `(x + 0.5) * in / out - 0.5`，也正是 `F.interpolate(align_corners=False)` 导出的东西。
+            # 把任一模式放到另一条规则下接受，就是 HardSigmoid 那个错的重演：图看着对，算出来是别的数。
+            if mode not in ("nearest", "linear"):
+                raise Unsupported(f"{label}: mode={mode}; the runtime operator implements nearest "
+                                  "(asymmetric/floor) and linear (half_pixel)")
+            if mode == "nearest" and coord != "asymmetric":
                 raise Unsupported(f"{label}: coordinate_transformation_mode={coord}; the runtime's "
-                                  "index rule is `src = (dst * in) / out`, which is ONNX's "
+                                  "nearest index rule is `src = (dst * in) / out`, which is ONNX's "
                                   "'asymmetric' with nearest_mode='floor' -- half_pixel picks a "
                                   "different source pixel and would compute other numbers")
-            if nearest != "floor":
+            if mode == "nearest" and nearest != "floor":
                 raise Unsupported(f"{label}: nearest_mode={nearest}; only 'floor' matches "
                                   "`src = (dst * in) / out`")
+            if mode == "linear" and coord != "half_pixel":
+                raise Unsupported(f"{label}: mode=linear with coordinate_transformation_mode="
+                                  f"{coord}; the runtime's linear rule is half_pixel (the "
+                                  f"align_corners=False export) and nothing else")
             if "antialias" in attrs and int(attrs["antialias"].i) != 0:
                 raise Unsupported(f"{label}: antialias=1 is a different filter")
             if _text("keep_aspect_ratio_policy", "stretch") != "stretch":
@@ -1303,7 +1317,7 @@ def translate(model):
             packed = sum((nhwc[axis] & 0xFF) << (8 * axis) for axis in range(4))
             declare(node.output[0], nhwc, b"")
             nodes.append({"op": "resize", "in": src, "out": node.output[0],
-                          "p": (0, packed, 0, 0)})
+                          "p": (1 if mode == "linear" else 0, packed, 0, 0)})
             shape_of[node.output[0]] = nhwc
             continue
 

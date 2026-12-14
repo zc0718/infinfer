@@ -114,7 +114,7 @@ infr_status resolve_plan(const infr_shape& input_shape, const infr_resize_params
     if (input_shape.rank != params.rank) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (params.mode != INFR_RESIZE_NEAREST) {
+    if (params.mode != INFR_RESIZE_NEAREST && params.mode != INFR_RESIZE_BILINEAR) {
         return INFR_ERR_UNSUPPORTED;
     }
 
@@ -148,6 +148,41 @@ infr_status resolve_plan(const infr_shape& input_shape, const infr_resize_params
  */
 uint32_t source_index(uint32_t out_index, uint32_t in_extent, uint32_t out_extent) {
     return static_cast<uint32_t>((static_cast<uint64_t>(out_index) * in_extent) / out_extent);
+}
+
+/**
+ * @brief [en] The two neighbours and the weight between them, for linear interpolation with
+ *        ONNX's `half_pixel` coordinates.
+ * @brief [zh] 线性插值（ONNX `half_pixel` 坐标）用到的两个邻居与它们之间的权重。
+ * @note [en] The source position is `(x + 0.5) * in / out - 0.5`, computed in `double` because the
+ *            subtraction of a half pixel is where fp32 stops being able to tell neighbouring
+ *            positions apart once `in/out` is close to 1. It is then clamped to `[0, in - 1]`,
+ *            which is the "edge" behaviour every exporter uses when `align_corners` is off.
+ * @note [zh] 源位置是 `(x + 0.5) * in / out - 0.5`，用 `double` 算——当 `in/out` 接近 1 时，
+ *            fp32 正是卡在“减去半个像素”这一步上分不清相邻位置。随后夹到 `[0, in - 1]`，那是
+ *            每个导出器在 `align_corners` 关掉时用的“边缘”行为。
+ */
+struct linear_taps {
+    uint32_t lo;
+    uint32_t hi;
+    float frac;
+};
+
+linear_taps half_pixel_taps(uint32_t out_index, uint32_t in_extent, uint32_t out_extent) {
+    const double scale = static_cast<double>(out_extent) / static_cast<double>(in_extent);
+    double position = ((static_cast<double>(out_index) + 0.5) / scale) - 0.5;
+    if (position < 0.0) {
+        position = 0.0;
+    }
+    const double last = static_cast<double>(in_extent) - 1.0;
+    if (position > last) {
+        position = last;
+    }
+    linear_taps taps{};
+    taps.lo = static_cast<uint32_t>(position);
+    taps.hi = taps.lo + 1U < in_extent ? taps.lo + 1U : in_extent - 1U;
+    taps.frac = static_cast<float>(position - static_cast<double>(taps.lo));
+    return taps;
 }
 
 } // namespace
@@ -236,6 +271,50 @@ infr_status infr_resize_f32(const infr_tensor* input, const infr_resize_params* 
     const infr_status init = infr_kernel_init();
     if (init != INFR_OK) {
         return init;
+    }
+    if (params->mode == INFR_RESIZE_BILINEAR) {
+        /* Interpolation, and the shape it is allowed to interpolate: an NHWC rank-4 tensor whose
+         * batch and channel extents are unchanged. Along H and W the value is the separable
+         * weighted sum of the four neighbours; every other axis is copied. Anything else is
+         * refused rather than approximated, because a resize that silently interpolates the
+         * channel axis would change a model's numbers in a way no shape check would catch.
+         *
+         * 插值，以及它允许插成的形状：NHWC 四维张量、且批次与通道长度不变。在 H 与 W 上，值是四个
+         * 邻居的可分离加权和；其余轴直接拷贝。别的形状一律拒绝而不是近似——一个悄悄对通道轴插值的
+         * 缩放，会用任何形状检查都抓不到的方式改变一个模型的数字。 */
+        if (input->dtype != INFR_DTYPE_F32 || output->dtype != INFR_DTYPE_F32) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        if (plan.rank != 4U || plan.in_dims[0] != plan.out_dims[0] || plan.in_dims[3] != plan.out_dims[3]) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        const auto* in = static_cast<const float*>(input->data);
+        auto* out = static_cast<float*>(output->data);
+        const uint32_t height = plan.in_dims[1];
+        const uint32_t width = plan.in_dims[2];
+        const uint32_t channels = plan.in_dims[3];
+        const uint32_t out_height = plan.out_dims[1];
+        const uint32_t out_width = plan.out_dims[2];
+        for (uint32_t y = 0U; y < out_height; ++y) {
+            const linear_taps ty = half_pixel_taps(y, height, out_height);
+            for (uint32_t x = 0U; x < out_width; ++x) {
+                const linear_taps tx = half_pixel_taps(x, width, out_width);
+                const float w00 = (1.0F - ty.frac) * (1.0F - tx.frac);
+                const float w01 = (1.0F - ty.frac) * tx.frac;
+                const float w10 = ty.frac * (1.0F - tx.frac);
+                const float w11 = ty.frac * tx.frac;
+                const size_t row0 = (static_cast<size_t>(ty.lo) * width * channels);
+                const size_t row1 = (static_cast<size_t>(ty.hi) * width * channels);
+                const size_t col0 = static_cast<size_t>(tx.lo) * channels;
+                const size_t col1 = static_cast<size_t>(tx.hi) * channels;
+                const size_t dst = ((static_cast<size_t>(y) * out_width) + x) * channels;
+                for (uint32_t c = 0U; c < channels; ++c) {
+                    out[dst + c] = (w00 * in[row0 + col0 + c]) + (w01 * in[row0 + col1 + c]) +
+                                   (w10 * in[row1 + col0 + c]) + (w11 * in[row1 + col1 + c]);
+                }
+            }
+        }
+        return INFR_OK;
     }
     /* Element width for the pointers, dtype for the lookup. Every offset below stays in
      * **elements** -- including `run_start` and `run_length`, which the kernel counts -- so the
