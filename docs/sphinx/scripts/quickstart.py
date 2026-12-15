@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Run one application prototype on the host with one command.
 
-The five prototypes are the same C++ examples the Doxygen case pages include.
+The six prototypes are the same C++ examples the Doxygen case pages include.
 This script compiles the library once, links the selected example, runs it, and
 prints the program's output. No board, cross compiler, or emulator is needed.
+The `thermal` prototype is the second plant of the merged adaptive-control page.
 
 Usage::
 
@@ -29,6 +30,7 @@ CASES = {
     "nnpid": ("adaptive-pid.cxx", "run"),
     "thermal": ("adaptive-thermal.cxx", "run"),
     "vision": ("vision-detector.cxx", "fixture:test_package/resources/kat/detector"),
+    "digit": ("digit-recognizer.cxx", "fixture:test_package/resources/kat/digit"),
     "audio": ("real-time-audio.cxx", "plain"),
     "llm": ("mcu-llm.cxx", "fixture:test_package/resources/kat/minimind_q8"),
 }

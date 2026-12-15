@@ -41,19 +41,19 @@
  * \image html ALL_adaptive_pid.png "阶跃响应与增益轨迹（固定虚线、自适应实线）；本图不显示稳定性证明" width=760
  *
  * @section adaptive_pid_run [en] Build and run [zh] 构建与运行
- * @par [en] From the repository root, the shortest path is the quick-start script:
- *      `python3 docs/sphinx/scripts/quickstart.py nnpid`. It compiles the library once and runs this example. The
- *      example itself takes an output directory and writes the CSV matrix and the step trace; the listing below is
- *      the same file the Sphinx page and this Doxygen page include.
- * @par [zh] 在仓库根目录最短的路径是快速开始脚本：`python3 docs/sphinx/scripts/quickstart.py nnpid`。它编译一次库并
- *      运行本示例。示例本身接受一个输出目录，写出 CSV 矩阵和阶跃轨迹；下面的代码就是 Sphinx 页面与本页共用的
- *      同一份文件。
+ * @par [en] Build the example against the installed package and run it. It takes an output directory and writes
+ *      the CSV matrix and the step trace; the listing below is the same file the task page and this Doxygen page
+ *      include.
+ * @par [zh] 针对已安装的包构建并运行本示例。它接受一个输出目录，写出 CSV 矩阵和阶跃轨迹；下面的代码就是任务页与本页
+ *      共用的同一份文件。
  *
  * @par [en] What it is not: not a PID library, not general training, not a stability proof, and not a target timing
  *      claim. The four simulated scenarios cannot settle closed-loop stability; the fallback exists because that is
- *      a real risk.
+ *      a real risk. The teacher rule is a simulation oracle, not a deployable self-commissioning controller; this
+ *      is not a claim that a device learns its own sensor or plant bias after manufacturing.
  * @par [zh] 不是什么：不是 PID 库，不是通用训练，不是稳定性证明，也不是目标端时序主张。四个仿真场景不能证明闭环
- *      稳定；回退规则存在，正因为这是真实风险。
+ *      稳定；回退规则存在，正因为这是真实风险。教师规则是仿真 oracle，不是可部署的自整定控制器；本页不声称
+ *      设备出厂后能学会自身的传感器或对象偏差。
  *
  * @include adaptive-pid.cxx
  *

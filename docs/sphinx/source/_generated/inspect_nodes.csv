@@ -1,7 +1,0 @@
-node,op,act,inputs,outputs
-0,input,none,,0
-1,conv2d,relu,0 6 7,1
-2,max_pool2d,none,1,2
-3,conv2d,relu,2 8 9,3
-4,mean_hw,none,3,4
-5,fc,none,4 10 11,5

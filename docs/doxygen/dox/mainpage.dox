@@ -61,24 +61,36 @@
  *     | `runtime/backend.h` | 询问编进来的厂商后端能做什么 |
  *     | `runtime/kv_cache.h` | 解码器注意力的键/值缓存 |
  *
- * @section cases_sec [en] Application cases
- *     The reference side carries the same five application stories as the task
- *     site; each page includes a compiling standalone program and its shared
- *     figure. Run any prototype on the host with
- *     `python3 docs/sphinx/scripts/quickstart.py all`.
- *     \li `adaptive-pid.cxx` — adapt PID gains in place.
- *     \li `adaptive-thermal.cxx` — the same learner on a slow thermal plant.
- *     \li `vision-detector.cxx` — decode a detector graph and run one pass.
+ * @section cases_sec [en] Application stories
+ *     The reference side includes compiling standalone programs for the same
+ *     application stories as the task site; each companion page carries the
+ *     shared figure and the measured boundary. See the task site's Showcase
+ *     for the device-shaped C/C++ examples.
+ *     The task site groups the first two demos as one story, "Cross-domain
+ *     adaptive PID: 10 ms motion, 100 ms heat": `adaptive-pid.cxx` adapts PID
+ *     gains in place on a motion plant and `adaptive-thermal.cxx` runs the same
+ *     learner on a slow thermal plant. The task site also carries a motor-aging
+ *     story: a 31-parameter inverse-dynamics head fine-tuned on the device from
+ *     its own voltage and encoder data.
+ *     \li `adaptive-pid.cxx` — adapt PID gains in place on a 10 ms plant.
+ *     \li `adaptive-thermal.cxx` — the same learner on a 100 ms thermal plant.
+ *     \li `digit-recognizer.cxx` — a trained 37,160 B MNIST CNN on the public graph API.
+ *     \li `vision-detector.cxx` — the advanced detector-plus-NMS branch.
  *     \li `real-time-audio.cxx` — two int8 operator calls for a keyword model.
- *     \li `mcu-llm.cxx` — one prompt pass of an int8 MiniMind blob.
- * @section cases_sec [zh] 应用案例
- *     参考侧也携带与任务站相同的五个应用故事；每页包含一个可编译的独立程序和
- *     共享图。用 `python3 docs/sphinx/scripts/quickstart.py all` 在宿主上运行任一原型。
- *     \li `adaptive-pid.cxx` —— 就地调整 PID 增益。
- *     \li `adaptive-thermal.cxx` —— 同一学习器用于慢速热对象。
- *     \li `vision-detector.cxx` —— 解码检测器图并跑一次前向。
+ *     \li `mcu-llm.cxx` — one prompt pass of an int8-weight decoder graph blob.
+ * @section cases_sec [zh] 应用故事
+ *     参考侧包含与任务站相同应用故事的可编译独立程序；每个配套页都带有共享图与
+ *     测量边界。设备侧的 C/C++ 示例见任务站的 Showcase。
+ *     任务站把前两个演示合为一个故事“跨域自适应 PID：10 ms 运动、100 ms 热对象”：
+ *     `adaptive-pid.cxx` 在运动对象上就地调整 PID 增益，`adaptive-thermal.cxx` 把同一
+ *     学习器用于慢速热对象。任务站另有一篇电机老化故事：31 参数逆动力学头在端侧用
+ *     自身电压与编码器数据在线微调。
+ *     \li `adaptive-pid.cxx` —— 在 10 ms 对象上就地调整 PID 增益。
+ *     \li `adaptive-thermal.cxx` —— 同一学习器用于 100 ms 热对象。
+ *     \li `digit-recognizer.cxx` —— 经公开图 API 跑训练好的 37,160 B MNIST CNN。
+ *     \li `vision-detector.cxx` —— 进阶的检测器加 NMS 分支。
  *     \li `real-time-audio.cxx` —— 关键词模型的两次 int8 算子调用。
- *     \li `mcu-llm.cxx` —— int8 MiniMind blob 的一次整段前向。
+ *     \li `mcu-llm.cxx` —— int8 权重解码器图 blob 的一次整段前向。
  *
  * @section status_sec [en] Status codes
  *     Every fallible call returns `infr_status`. `INFR_OK` is zero; the four

@@ -1,2 +1,0 @@
-k2_conv_micro: 12 raw slots, 6 raw nodes, graph v2
-translated plan: 14 slots, 8 nodes, 21 edges; param_bytes=140 state_bytes=1640 workspace_bytes=27752

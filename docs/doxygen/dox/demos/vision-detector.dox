@@ -43,10 +43,10 @@
  * \image html ALL_vision_budget.png "指令数对照 30 fps 指令预算；不是芯片时间" width=760
  *
  * @section vision_detector_run [en] Build and run [zh] 构建与运行
- * @par [en] From the repository root: `python3 docs/sphinx/scripts/quickstart.py vision`. The example reads the
- *      fp32 fixture directory (`detector.blob` and `image.f32`) through the public blob-graph API.
- * @par [zh] 在仓库根目录运行：`python3 docs/sphinx/scripts/quickstart.py vision`。示例通过公开的 blob-graph API
- *      读取 fp32 夹具目录（`detector.blob` 与 `image.f32`）。
+ * @par [en] Build the example against the installed package and run it with the fixture directory. It reads the
+ *      fp32 fixture files (`detector.blob` and `image.f32`) through the public blob-graph API.
+ * @par [zh] 针对已安装的包构建本示例，并以夹具目录运行。它通过公开的 blob-graph API 读取 fp32 夹具文件
+ *      （`detector.blob` 与 `image.f32`）。
  *
  * @par [en] What it is not: not a trained detector, not an mAP evaluation, not a 30 fps promise on M4, and not a
  *      chip-time measurement. Instruction counts in QEMU/Renode are not cycles or wall-clock latency.

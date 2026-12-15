@@ -6,7 +6,7 @@ Reproducing the checks
    **Answers:** the commands that build the package, run the project checks and build the
    documentation locally.
    **Not here:** CI workflow internals or the meaning of individual claims (see
-   :doc:`../gallery`).
+   :doc:`../evidence/gallery`).
 
 Build and test the package
 --------------------------

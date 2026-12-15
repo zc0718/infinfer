@@ -138,7 +138,7 @@ static void act_hard_sigmoid_f32(const float *in, float *out, uint32_t n) {
  *            `out *= in` -- which is right only when the two buffers are distinct. Every executor
  *            in this repository applies an activation to the node's own output, so `out == in` is
  *            the *normal* call, and the second cell then read the sigmoid it had just written: the
- *            block computed `sigmoid(x)**2` and nothing said so. The whole-net `minimind` blob
+ *            block computed `sigmoid(x)**2` and nothing said so. The whole-net decoder blob
  *            found it, because a decoder is the first model in the tree that multiplies an
  *            activation by its own input; on the fixtures that came before, `silu` had never been
  *            applied in place.
@@ -146,7 +146,7 @@ static void act_hard_sigmoid_f32(const float *in, float *out, uint32_t n) {
  *            ——先把 `sigmoid` 写进 `out`，再 `out *= in`——那只在两个缓冲区不同的时候才对。本仓库
  *            每个执行器都把激活施加在节点自己的输出上，所以 `out == in` 才是**常规**调用，于是第
  *            二次格调用读到的是它刚写进去的 sigmoid：整块算出了 `sigmoid(x)**2`，而且没有任何东西
- *            声张。整网 `minimind` blob 发现了它，因为解码器是树里第一个把激活乘上它自己输入的模型；
+ *            声张。整网解码器 blob 发现了它，因为解码器是树里第一个把激活乘上它自己输入的模型；
  *            在它之前的夹具里，`silu` 从未被就地施加过。
  * @note [en] The per-element form below keeps the numbers identical to the composition for distinct
  *            buffers (same `1 / (1 + expf(-x))`, same `x * s`), and the reason it must be a loop is

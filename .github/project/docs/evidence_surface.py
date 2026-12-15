@@ -3,15 +3,14 @@
 Why this exists
 ---------------
 A documentation site is a set of claims, and a claim is worth what its provenance is worth. This
-project recomputes several of its own numbers -- how far differentiability reaches, how much of a
-new requirement turned out to be reusable -- and until this page existed those numbers lived in
-gate output and in a workspace ledger, which is to say they lived where a reader never looks.
+project recomputes several of its own numbers -- how far differentiability reaches -- and until
+this page existed those numbers lived in gate output and in a workspace ledger, which is to say
+they lived where a reader never looks.
 
 So the numbers are published, and the page is **generated from the same files the gates hold**:
 `grad_coverage_gate.py` computes the reach numbers through its own functions (this file imports
-them rather than re-deriving), and the reuse account is read from the recorded expectations the
-gate refuses to let drift. `--check` compares the page against a fresh render, so a stale page is
-red in CI rather than quietly authoritative.
+them rather than re-deriving). `--check` compares the page against a fresh render, so a stale page
+is red in CI rather than quietly authoritative.
 
 The page also states the two corrections the measurements went through. That is not confession for
 its own sake: a reader deciding whether to trust a number needs to see the project find its own
@@ -20,18 +19,17 @@ checked.
 
 为什么要有这个脚本
 ------------------
-文档站是一组主张，而一个主张值多少取决于它的出处。本项目自己复算若干数字——"图可微的半径"、
-"一件新需求的复用率"——而这些数字此前只活在门禁输出和 `workspace/` 的账本里，也就是读者永远
-不会看的地方。
+文档站是一组主张，而一个主张值多少取决于它的出处。本项目自己复算"图可微的半径"这个数字，而
+这个数字此前只活在门禁输出和 `workspace/` 的账本里，也就是读者永远不会看的地方。
 
-所以把它们发布出来，而且这一页是**从门禁所依据的同一批文件生成的**：`grad_coverage_gate.py`
-用它自己的函数算"半径"（本文件是**导入**而不是重算），复用账读的是门禁不许漂移的那份记录。
-`--check` 把页面与重新渲染的结果比对，于是过期在 CI 里是红的，而不是悄悄权威。
+所以把它发布出来，而且这一页是**从门禁所依据的同一批文件生成的**：`grad_coverage_gate.py`
+用它自己的函数算"半径"（本文件是**导入**而不是重算）。`--check` 把页面与重新渲染的结果比对，
+于是过期在 CI 里是红的，而不是悄悄权威。
 
 页面还写明这两个数字各自经历过的一次更正。这不是为了自曝：判断一个数字可不可信的读者，需要
 看到项目自己抓到过自己的高估——**从没错过的数字，要么没被量过，要么没被检查过**。
 
-Usage: ``python3 .github/project/docs/evidence_surface.py`` (writes ``docs/sphinx/source/evidence.rst``).
+Usage: ``python3 .github/project/docs/evidence_surface.py`` (writes ``docs/sphinx/source/evidence/evidence.rst``).
 """
 
 from __future__ import annotations
@@ -39,13 +37,23 @@ from __future__ import annotations
 import importlib.util
 import json
 import pathlib
+import re
 import sys
 
 ROOT = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "metadata.json").is_file())
-TARGET = ROOT / "docs" / "sphinx" / "source" / "evidence.rst"
+TARGET = ROOT / "docs" / "sphinx" / "source" / "evidence" / "evidence.rst"
 HISTOGRAM = ROOT / ".github" / "project" / "qa" / "prep" / "tflite_op_histogram.json"
-REUSE = ROOT / ".github" / "project" / "qa" / "reuse" / "m8-int8-llm-on-mcu.json"
 GATE = ROOT / ".github" / "project" / "grad_coverage_gate.py"
+
+
+def neutral(text: str) -> str:
+    """Public display name for internal fixture directory names."""
+    text = str(text)
+    text = text.replace("minimind_q8", "int8_decoder_graph")
+    text = text.replace("minimindq8", "int8_decoder_chain")
+    text = re.sub(r"minimind[_ -]?3?", "decoder", text, flags=re.IGNORECASE)
+    text = re.sub(r"qwen", "decoder", text, flags=re.IGNORECASE)
+    return text
 
 
 def load_module(name: str, path: pathlib.Path):
@@ -150,15 +158,8 @@ def load_matrix_sections_safe():
     return gate.load_matrix_sections()
 
 
-def reuse():
-    """The recorded expectations of the reuse account -- the numbers the gate refuses to let drift."""
-    document = json.loads(REUSE.read_text(encoding="utf-8"))
-    return document["expect"]
-
-
 def render() -> str:
     n = numbers()
-    r = reuse()
     lines: list[str] = []
     add = lines.append
 
@@ -280,30 +281,6 @@ def render() -> str:
         row(f"``{name}``", "yes" if dispatchable else "no", "yes" if graded else "no",
             "yes" if weighted else "no", ", ".join(f"``{op}``" for op in ops))
     add("")
-    title("Reuse of a new requirement", "-")
-    add("A second measured claim: how much of a new requirement was already in the tree. The unit is a")
-    add("*capability unit*, not a line of code -- a line count answers the wrong question, because")
-    add("reusing an 8,000-line reader says 95% while a missing contract rule says 99%. The manifest")
-    add("behind the table contains no classifications: each unit names facts, and the gate reads them")
-    add("at the baseline commit and again in the worktree.")
-    add("")
-    add(".. list-table::")
-    add("   :header-rows: 1")
-    add("   :widths: 18 6 6 6 22 42")
-    add("")
-    row("reading", "R", "M", "N", "reuse rate", "what it says")
-    for key, label, meaning in (
-        ("basis", "before the work", "units that were already there, there but needing a change, and new"),
-        ("worktree", "after the work", "the same units once it landed: the cold-start rate for the next one"),
-    ):
-        counts = r.get(key, {})
-        row(label, str(counts.get("R")), str(counts.get("M")), str(counts.get("N")),
-            f"**{counts.get('with_change')}%** (pure {counts.get('pure')}%)", meaning)
-    add("")
-    add("That left column is why the account is worth publishing at all: the intuition it replaced was")
-    add("30%. The measured figure was ``73.3%`` -- the guess was wrong by more than a factor of two,")
-    add("and no amount of arguing about it would have found that out.")
-    add("")
     title("What recomputes what", "-")
     add(".. list-table::")
     add("   :header-rows: 1")
@@ -311,7 +288,6 @@ def render() -> str:
     add("")
     row("number", "gate", "what makes it red")
     row("the three reach figures", "``grad_coverage_gate.py``", "a ``grad: done`` row withdrawn, or a recorded value that no longer matches")
-    row("the reuse account", "``reuse_gate.py``", "a unit whose carrier is absent, or a class the tree contradicts")
     row("which test judges each operator cell", "``census_gate.py`` (R5/R8/R15)", "a cell with no judge, or a judge that names no real test")
     row("what this site says it supports", "``capability_surface.py --check``", "a page that disagrees with ``matrix.yml``")
     row("this page", "``evidence_surface.py --check``", "a page that is stale against the files above")
@@ -319,7 +295,7 @@ def render() -> str:
     add("None of the numbers on this page is typed by hand. That is the claim; the table above is what")
     add("makes it checkable.")
     add("")
-    return "\n".join(lines)
+    return neutral("\n".join(lines))
 
 
 def selftest() -> int:
@@ -334,8 +310,7 @@ def selftest() -> int:
     if "Evidence: the numbers here are recomputed" not in text:
         failures += 1
         print("[evidence:selftest] FAIL the title is missing")
-    for table in ("How far differentiability reaches", "Reuse of a new requirement",
-                  "What recomputes what"):
+    for table in ("How far differentiability reaches", "What recomputes what"):
         if table not in text:
             failures += 1
             print(f"[evidence:selftest] FAIL the section {table!r} is missing")
@@ -344,7 +319,7 @@ def selftest() -> int:
         print("[evidence:selftest] FAIL the closing claim is missing")
     if failures:
         return 1
-    print(f"[evidence:selftest] OK (4 case(s): the title, the three sections, the closing claim)")
+    print(f"[evidence:selftest] OK (3 case(s): the title, the two sections, the closing claim)")
     return 0
 
 

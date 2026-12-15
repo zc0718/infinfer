@@ -21,13 +21,14 @@ so "what should the backend do next" is answered by reading this page, not by as
 它同时定下一件流程上的事：**文档面就是需求入口**。不在这页上的能力不欠客户，在这页上的就欠——
 于是"后端下一步做什么"由读这一页回答，而不是由谁临场裁定。
 
-Usage: ``python3 .github/project/docs/capability_surface.py`` (writes ``docs/sphinx/source/capability.rst``).
+Usage: ``python3 .github/project/docs/capability_surface.py`` (writes ``docs/sphinx/source/evidence/capability.rst``).
 """
 
 from __future__ import annotations
 
 import json
 import pathlib
+import re
 import sys
 
 try:
@@ -51,10 +52,20 @@ MATRIX = ROOT / "src" / "kernel" / "matrix.yml"
 DTYPES = ("fp32", "int8", "int16", "u8", "i32")
 QUANTS = ("none", "tensor", "channel")
 CENSUS = ROOT / ".github" / "project" / "census.json"
-TARGET = ROOT / "docs" / "sphinx" / "source" / "capability.rst"
+TARGET = ROOT / "docs" / "sphinx" / "source" / "evidence" / "capability.rst"
 
 TIERS = ("scalar", "autovec", "x86", "arm_neon", "arm_m", "rvv", "vendor")
 MARK = {"done": "✅", "todo": "…", "na": "—"}
+
+
+def neutral(text: str) -> str:
+    """Public display name: internal matrix/claim ids stay untouched."""
+    text = str(text)
+    text = text.replace("minimind_q8", "int8_decoder_graph")
+    text = text.replace("minimindq8", "int8_decoder_chain")
+    text = re.sub(r"minimind[_ -]?3?", "decoder", text, flags=re.IGNORECASE)
+    text = re.sub(r"qwen", "decoder", text, flags=re.IGNORECASE)
+    return text
 
 
 def load_support() -> tuple[dict, dict]:
@@ -472,7 +483,7 @@ def main() -> int:
             print(f"[capability] FAIL {line}")
         print("[capability] a capability may only name cells that exist and are judged by a test")
         return 1
-    text = render()
+    text = neutral(render())
     current = TARGET.read_text(encoding="utf-8") if TARGET.is_file() else None
     if current == text:
         print(f"[capability] {TARGET.relative_to(ROOT)} matches the matrix")

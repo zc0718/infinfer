@@ -878,12 +878,12 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
             }
         } else if (same_name(node.op, "rms_norm")) {
             /* P1-7: the three structured operators a decoder needs had C APIs and matrix rows but
-             * no node, so `minimind` could only run through the test-side interpreter. The
+             * no node, so the decoder graph could only run through the test-side interpreter. The
              * geometry checks here are the cheapest ones the C API would repeat anyway -- the
              * operator validates the last axis against the weight and refuses a bad one before
              * touching memory, which is the rule every composed row follows.
              *
-             * P1-7：解码器需要的三个结构化算子一直有 C API 和矩阵行、却没有节点，于是 `minimind`
+             * P1-7：解码器需要的三个结构化算子一直有 C API 和矩阵行、却没有节点，于是解码器图
              * 只能靠测试侧解释器跑。这里的几何校验是 C API 反正也会重复的最便宜那几条——算子自己
              * 会在碰内存之前把末轴与权重对一遍，这是每条组合行都遵守的规则。 */
             if (node.params == nullptr || node.input_count != 2U) {

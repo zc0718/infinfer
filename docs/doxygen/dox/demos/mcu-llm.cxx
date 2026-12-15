@@ -1,8 +1,8 @@
-// mcu-llm.cxx -- APP-5: decode the int8 MiniMind nano blob, run one prompt
+// mcu-llm.cxx -- APP-5: decode the int8 decoder graph blob, run one prompt
 // pass through the graph executor, and report the logits leaf.
 //
 // Usage: mcu-llm <fixture-dir>
-// The fixture directory contains model.blob from the minimind_q8 fixture.
+// The fixture directory contains the portable model.blob artifact.
 #include <infinfer/infinfer.h>
 
 #include <cmath>
@@ -116,7 +116,7 @@ int main(int argc, char** argv)
     for (int i = 0; i < 32; ++i) {
         finite &= std::isfinite(output[i]) ? 1 : 0;
     }
-    std::printf("minimind_q8: %u slots, %u nodes, %u B int8 blob, %d constants\n",
+    std::printf("int8 decoder graph: %u slots, %u nodes, %u B int8 blob, %d constants\n",
                 plan.slot_count, plan.node_count, static_cast<unsigned>(blob_bytes.size()),
                 static_cast<int>(constants));
     std::printf("prompt pass: OK (3x32 logits, finite: %s)\n", finite ? "yes" : "no");

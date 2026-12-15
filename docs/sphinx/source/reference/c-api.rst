@@ -1,12 +1,13 @@
-C API overview
-==============
+C API surface
+=============
 
 .. admonition:: Scope of this page
 
    **Answers:** which public headers exist, what each group owns, and where the symbol-level
    reference lives.
    **Not here:** every declaration or refusal code (the Doxygen reference built from the same
-   headers) or task recipes (see :doc:`../guides/index`).
+   headers) or task recipes (see :doc:`../getting-started/first-run` and
+   :doc:`../guides/build-port-board`).
 
 Header groups
 -------------

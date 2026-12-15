@@ -30,10 +30,9 @@
  * \image html ALL_audio_budget.png "记录的 k8 指令数对照 20 ms 预算；是指令数，不是芯片时间" width=620
  *
  * @section audio_run [en] Build and run [zh] 构建与运行
- * @par [en] From the repository root: `python3 docs/sphinx/scripts/quickstart.py audio`. The prototype reads the
- *      committed micro-speech fixture header used by the host and target tests.
- * @par [zh] 在仓库根目录运行：`python3 docs/sphinx/scripts/quickstart.py audio`。原型读取宿主和目标测试共用的
- *      已提交 micro-speech 夹具头文件。
+ * @par [en] Build the example against the installed package and run it. It reads the micro-speech fixture
+ *      header used by the host and target tests.
+ * @par [zh] 针对已安装的包构建并运行本示例。它读取宿主和目标测试共用的 micro-speech 夹具头文件。
  *
  * @par [en] What it is not: not a wake-word product, no microphone or ADC front-end, not an accuracy evaluation,
  *      and not a chip-time claim. The feature front-end is outside this case.

@@ -1,0 +1,73 @@
+/*!
+ * @example digit-recognizer.cxx
+ *
+ * @par [en] A handwritten-digit CNN: one 37,160 B blob run over ten MNIST test samples through the
+ *      public blob-graph API, with held-out accuracy and cross-target checks.
+ * @par [zh] 手写数字 CNN：一份 37,160 B blob 经公开 blob-graph API 跑十张 MNIST 测试样例，并给出
+ *      留出集准确率与跨目标检查。
+ *
+ * @section digit_recognizer_shows [en] What the example shows [zh] 这个例子展示了什么
+ * @par [en] The model is a 9,098-parameter CNN trained on the 60,000-image MNIST train split. The
+ *      example opens `digit.blob` (6 blob nodes / 12 slots), plans and builds the graph, copies the
+ *      constants, runs the ten test images one at a time, reads the 10-class logits and prints the
+ *      prediction, top-1 softmax probability and the largest logit gap against ONNX Runtime.
+ * @par [zh] 模型是在 60,000 张 MNIST 训练图像上训练的 9,098 参数 CNN。示例打开 `digit.blob`
+ *      （6 个 blob 节点 / 12 个槽），规划并构建图、拷贝常量，逐张跑十张测试图，读取 10 类 logits，
+ *      打印预测、softmax 最高概率以及与 ONNX Runtime 的最大 logit 差。
+ *
+ * @section digit_recognizer_numbers [en] Numbers behind the figures [zh] 图背后的数字
+ * @par [en] Held-out MNIST accuracy is measured on all 10,000 test images; the ten samples are a
+ *      deterministic illustration/KAT subset (one correctly classified image per class). The same
+ *      blob and the same 100 logits pass the target chain on host, QEMU Cortex-M4 (`m4-an386`) and
+ *      QEMU AArch64 Linux. A physical board timing or flash/RAM budget is not yet recorded.
+ *
+ * | fact | value |
+ * |---|---|
+ * | model parameters | 9,098 |
+ * | graph blob | 37,160 B (6 nodes / 12 slots) |
+ * | planned arena | 8,624 floats (34,496 B) |
+ * | held-out MNIST accuracy | 98.21% (9,821 / 10,000) |
+ * | samples in demo / target check | 10 / 10 correct |
+ * | blob vs ONNX Runtime | 5.722e-06 max abs |
+ * | cross-target | host PASS / m4-an386 PASS / aarch64-linux PASS |
+ *
+ * \image html ALL_digit_recognizer.png "Ten MNIST test samples with label, prediction and top-1 probability; 98.21% is from the full 10,000-image test split, not these ten pictures" width=760
+ *
+ * @par [zh] 留出集 MNIST 准确率在全部 10,000 张测试图上测量；十张样例是确定的插图与目标链子集
+ *      （每类一张正确分类的图）。同一份 blob 与同一批 100 个 logits 在宿主、QEMU Cortex-M4
+ *      （`m4-an386`）与 QEMU AArch64 Linux 上通过目标链。真实板子的时序或 flash/RAM 预算尚未记录。
+ *
+ * | 事实 | 值 |
+ * |---|---|
+ * | 模型参数 | 9,098 |
+ * | 图 blob | 37,160 B（6 节点 / 12 槽） |
+ * | 规划 arena | 8,624 个 float（34,496 B） |
+ * | 留出集 MNIST 准确率 | 98.21%（9,821 / 10,000） |
+ * | 演示 / 目标检查样例 | 10 / 10 正确 |
+ * | blob 对 ONNX Runtime | 最大绝对差 5.722e-06 |
+ * | 跨目标 | host PASS / m4-an386 PASS / aarch64-linux PASS |
+ *
+ * \image html ALL_digit_recognizer.png "十张 MNIST 测试样例及标签、预测与最高概率；98.21% 来自完整 10,000 张测试集，不是这十张图" width=760
+ *
+ * @section digit_recognizer_run [en] Build and run [zh] 构建与运行
+ * @par [en] Build the example against the installed package and run it with the fixture directory. It
+ *      reads `digit.blob`, `sample_images.f32`, `sample_labels.i32` and `expect_logits.f32` through
+ *      the public blob-graph API. The input is already normalised `uint8 / 255.0`; camera
+ *      preprocessing is caller-side and not shown.
+ * @par [zh] 针对已安装的包构建本示例，并以夹具目录运行。它通过公开 blob-graph API 读取
+ *      `digit.blob`、`sample_images.f32`、`sample_labels.i32` 与 `expect_logits.f32`。输入已归一化为
+ *      `uint8 / 255.0`；相机预处理属于调用方，不在示例中。
+ *
+ * @par [en] What it is not: not a production OCR system, not a camera pipeline, not an accuracy
+ *      claim on arbitrary handwriting, not a physical-board performance claim, and not a quantised
+ *      model (the blob carries fp32 weights).
+ * @par [zh] 不是什么：不是生产 OCR 系统，不是相机流水线，不是任意手写的准确率主张，不是物理板
+ *      性能主张，也不是量化模型（blob 携带 fp32 权重）。
+ *
+ * @include digit-recognizer.cxx
+ *
+ * @note [en] Link the C++ and C archives produced by the documentation build or by Conan.
+ * @note [zh] 链接文档构建或 Conan 产出的 C++ 与 C 归档库。
+ *
+ * @since 0.1.0
+ */

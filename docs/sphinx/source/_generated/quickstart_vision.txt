@@ -1,2 +1,0 @@
-detector fixture (fp32): 50 blob nodes/65 blob slots -> 69 graph nodes/84 graph slots, 16 constants
-forward pass: OK (input 3x32x32 fp32 -> 256 boxes)

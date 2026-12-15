@@ -1,0 +1,9 @@
+%% title: 2 · Artifact lifecycle: model bytes to running graph
+flowchart TB
+  MODEL["ONNX / TFLite model"] --> IMPORT["Front-end importer<br/>supported operator subset"]
+  IMPORT --> BLOB[".infr container<br/>typed sections + graph image"]
+  BLOB --> READ["Open & validate<br/>container · blob graph"]
+  READ --> PLAN["Plan<br/>resolve aliases, fusion, slot count"]
+  PLAN --> BUILD["Build runtime tables<br/>slots · nodes · constants"]
+  BUILD --> EXEC["Execute<br/>forward · backward · step"]
+  EXEC --> OUT["Outputs<br/>caller-owned tensors"]

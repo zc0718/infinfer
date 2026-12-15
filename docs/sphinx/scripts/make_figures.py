@@ -3,8 +3,9 @@
 
 Inputs
 ------
-* `docs/sphinx/source/_generated/{train_loss,nnpid_trace,thermal_trace}.csv`
-  (from `make_outputs.py`) for the training and adaptive-control figures;
+* `docs/sphinx/source/_generated/{train_loss,nnpid_trace,thermal_trace,
+  motor_aging_cycles}.csv` (from `make_outputs.py`) for the training,
+  adaptive-control and motor-aging figures;
 * `workspace/qa/soc-accel/results/ab_*.json` for
   `docs/sphinx/source/_generated/emulator_ab.csv` and
   `docs/images/OUT_emulator_ab.png`;
@@ -56,10 +57,18 @@ VISION_DETECTIONS_CSV = "vision_detections.csv"
 AUDIO_BUDGET_CSV = "audio_budget.csv"
 AUDIO_CONTEXT_CSV = "audio_context.csv"
 MCU_LLM_CSV = "mcu_llm_numbers.csv"
+DIGIT_FACTS_CSV = "digit_facts.csv"
 PINNED_MATPLOTLIB = "3.11.0"
 CASE_ORDER = ("k2i8", "detector_i8", "minimindnano")
 READINGS = ROOT / "docs/sphinx/scripts/readings/target_readings.json"
 DETECTOR_FIXTURE = ROOT / "test_package/resources/kat/detector"
+DIGIT_FIXTURE = ROOT / "test_package/resources/kat/digit"
+DIGIT_FIGURES = ("ALL_digit_recognizer.png", "ALL_digit_recognizer.gif")
+ADAPTIVE_CONTROL_FIGURE = "ALL_adaptive_control.png"
+MOTOR_AGING_FIGURE = "ALL_motor_aging.png"
+MOTOR_AGING_CYCLES_CSV = "motor_aging_cycles.csv"
+MCU_LLM_TOKEN_JSON = ROOT / "docs/sphinx/scripts/readings/mcu_llm_tokens.json"
+MCU_LLM_TOKEN_FIGURES = ("ALL_mcu_llm_tokens.png", "ALL_mcu_llm_tokens.gif")
 
 
 def _load_pyplot():
@@ -235,7 +244,32 @@ def write_app_tables(generated_dir):
           "independent reference comparison"],
          ["int8 static image", f"{int(llm['int8_static_bytes']):,} B vs "
           f"{int(llm['fp32_static_bytes']):,} B fp32", "graph blob fixture"],
-         ["arena", f"{int(llm['arena_floats']):,} floats", "dequantised weights are live buffers"]],
+         ["arena", f"{int(llm['arena_floats']):,} floats", "dequantised weights are live buffers"],
+         ["token animation model", f"{int(llm['animation_parameters']):,} params, "
+          f"{int(llm['animation_linear_modules'])} linear layers, {int(llm['animation_tokens'])} greedy tokens",
+          "Host decoder reference; per-row symmetric int8 weight storage"]],
+    )
+
+    digit = readings["digit"]
+    verdicts = digit["kat_verdicts"]
+    correct = int(round(float(digit["test_accuracy"]) * int(digit["test_count"])))
+    _write_csv(
+        generated_dir / DIGIT_FACTS_CSV,
+        ["metric", "value", "evidence"],
+        [["held-out MNIST accuracy",
+          f"{float(digit['test_accuracy']) * 100:.2f}% ({correct:,} / {int(digit['test_count']):,})",
+          f"trained on {int(digit['train_count']):,} images; evaluated on the 10,000 test images"],
+         ["model parameters", f"{int(digit['parameters']):,}", "tiny CNN trained from the MNIST train split"],
+         ["graph blob", f"{int(digit['blob_bytes']):,} B ({int(digit['blob_nodes'])} blob nodes / "
+          f"{int(digit['blob_slots'])} slots)", "digit.blob, same file on host and targets"],
+         ["planned arena", f"{int(digit['arena_floats']):,} floats ({int(digit['arena_floats']) * 4:,} B)",
+          "blob slot-table first-fit high-water mark"],
+         ["sample predictions", f"{int(digit['samples_correct'])} / {int(digit['samples'])}",
+          "one correctly classified test image per digit (illustration/KAT subset)"],
+         ["blob vs ONNX Runtime", f"{float(digit['blob_vs_ort_max_abs']):.3e}",
+          "max abs logit difference over the ten samples"],
+         ["cross-target KAT", f"host {verdicts['host']} / m4-an386 {verdicts['m4-an386']} / "
+          f"aarch64-linux {verdicts['aarch64-linux']}", "same blob and same 100 logits checked on each"]],
     )
     return {
         "vision_budget": vision_rows,
@@ -243,6 +277,7 @@ def write_app_tables(generated_dir):
         "audio_budget": kat["k8"],
         "audio_context": audio,
         "mcu_llm": llm,
+        "digit": digit,
     }
 
 
@@ -325,6 +360,89 @@ def draw_int8_size(plt, size, images_dir):
     _save(fig, pathlib.Path(images_dir) / "OUT_int8_size.png", plt)
 
 
+def read_digit_fixture():
+    """Read the trained MNIST fixture: ten test images, labels, logits and manifest facts."""
+    import numpy as np
+
+    fixture = DIGIT_FIXTURE
+    manifest = json.loads((fixture / "manifest.json").read_text(encoding="utf-8"))
+    images = np.fromfile(fixture / "sample_images.f32", dtype="<f4").reshape(10, 28, 28)
+    labels = np.fromfile(fixture / "sample_labels.i32", dtype="<i4")
+    logits = np.fromfile(fixture / "expect_logits.f32", dtype="<f4").reshape(10, 10)
+    shifted = logits - logits.max(axis=1, keepdims=True)
+    weights = np.exp(shifted)
+    probabilities = weights / weights.sum(axis=1, keepdims=True)
+    return manifest, images, labels, logits, probabilities
+
+
+def draw_digit_grid(plt, images_dir):
+    """A static contact sheet of the ten correctly classified illustrations."""
+    import numpy as np
+
+    manifest, images, labels, logits, probabilities = read_digit_fixture()
+    predictions = logits.argmax(axis=1)
+    fig, axes = plt.subplots(2, 5, figsize=(10.2, 4.6))
+    for index, ax in enumerate(axes.flat):
+        ax.imshow(images[index], cmap="gray_r", vmin=0.0, vmax=1.0, interpolation="nearest")
+        ax.set_xticks([])
+        ax.set_yticks([])
+        color = "#1e8449" if int(predictions[index]) == int(labels[index]) else "#c0392b"
+        ax.set_title(f"label {int(labels[index])} · predicted {int(predictions[index])}\n"
+                     f"top-1 {float(probabilities[index, predictions[index]]):.1%}",
+                     fontsize=8.5, color=color)
+    fig.suptitle(f"MNIST test samples after one 37,160 B blob — "
+                 f"held-out accuracy {float(manifest['test_accuracy']) * 100:.2f}%",
+                 fontsize=10)
+    fig.subplots_adjust(left=0.02, right=0.98, top=0.84, bottom=0.02, wspace=0.18, hspace=0.35)
+    path = pathlib.Path(images_dir) / "ALL_digit_recognizer.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=120, metadata={"Software": None})
+    plt.close(fig)
+
+
+def draw_digit_gif(plt, images_dir):
+    """Animate the ten real class-probability vectors over the ten MNIST samples."""
+    import numpy as np
+    from PIL import Image
+
+    manifest, images, labels, logits, probabilities = read_digit_fixture()
+    predictions = logits.argmax(axis=1)
+    frames = []
+    durations = []
+    for sample in range(10):
+        for step, progress in enumerate((0.35, 0.70, 1.0)):
+            fig, (ax_img, ax_bar) = plt.subplots(1, 2, figsize=(6.2, 3.0), dpi=100)
+            fig.subplots_adjust(left=0.08, right=0.98, top=0.80, bottom=0.13, wspace=0.25)
+            ax_img.imshow(images[sample], cmap="gray_r", vmin=0.0, vmax=1.0,
+                          interpolation="nearest")
+            ax_img.set_xticks([])
+            ax_img.set_yticks([])
+            ax_img.set_title(f"input: {int(labels[sample])}", fontsize=9)
+            values = probabilities[sample] * progress
+            colors = ["#2e86de" if cls == int(predictions[sample]) else "#bdc3c7"
+                      for cls in range(10)]
+            ax_bar.barh(range(10), values, color=colors)
+            ax_bar.set_yticks(range(10), [str(cls) for cls in range(10)], fontsize=8)
+            ax_bar.set_xlim(0.0, 1.0)
+            ax_bar.set_xlabel("softmax probability", fontsize=8)
+            ax_bar.set_title(f"prediction {int(predictions[sample])} "
+                             f"({float(probabilities[sample, predictions[sample]]):.1%})",
+                             fontsize=9, color="#1e8449")
+            fig.suptitle(f"one {int(manifest['blob_bytes']):,} B blob · "
+                         f"MNIST test {float(manifest['test_accuracy']) * 100:.2f}% · "
+                         f"{sample + 1}/10 samples", fontsize=9)
+            fig.canvas.draw()
+            rgba = np.asarray(fig.canvas.buffer_rgba())[:, :, :3].copy()
+            plt.close(fig)
+            frame = Image.fromarray(rgba, mode="RGB").quantize(colors=128)
+            frames.append(frame)
+            durations.append(700 if step == 2 else 110)
+    path = pathlib.Path(images_dir) / "ALL_digit_recognizer.gif"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    frames[0].save(path, save_all=True, append_images=frames[1:], duration=durations,
+                   loop=0, optimize=False, disposal=2)
+
+
 def _read_trace(path):
     with pathlib.Path(path).open(encoding="utf-8", newline="") as stream:
         return list(csv.DictReader(stream))
@@ -360,6 +478,82 @@ def draw_adaptive_trace(plt, trace_path, images_dir, output_name, output_column,
     ax_bottom.grid(True, alpha=0.3)
     ax_bottom.legend(fontsize=8, ncol=3)
     _save(fig, pathlib.Path(images_dir) / output_name, plt)
+
+
+def draw_adaptive_control(plt, generated_dir, images_dir):
+    """One hero view of the same learner on the 10 ms motion and 100 ms thermal plants."""
+    fig, (ax_motion, ax_heat) = plt.subplots(1, 2, figsize=(9.2, 3.6))
+    for ax, filename, scenario, column, ylabel, title in (
+        (ax_motion, "nnpid_trace.csv", "step", "output", "plant output", "Motion plant (10 ms step)"),
+        (ax_heat, "thermal_trace.csv", "setpoint_step", "temperature", "temperature (C)",
+         "Thermal plant (100 ms setpoint step)"),
+    ):
+        rows = [row for row in _read_trace(pathlib.Path(generated_dir) / filename)
+                if row["scenario"] == scenario]
+        for controller, style in (("fixed", "--"), ("adaptive", "-")):
+            data = [row for row in rows if row["controller"] == controller]
+            ax.plot([float(row["time_s"]) for row in data],
+                    [float(row[column]) for row in data], style, linewidth=1.6,
+                    label=f"{controller} gains")
+        fixed = [row for row in rows if row["controller"] == "fixed"]
+        ax.plot([float(row["time_s"]) for row in fixed],
+                [float(row["setpoint"]) for row in fixed], ":", color="#555555",
+                linewidth=1.1, label="setpoint")
+        ax.set_title(title, fontsize=9.5)
+        ax.set_xlabel("time (s)", fontsize=8.5)
+        ax.set_ylabel(ylabel, fontsize=8.5)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.5)
+    fig.suptitle(f"Same adaptive learner (63 parameters), two plants", fontsize=10.5)
+    _save(fig, pathlib.Path(images_dir) / "ALL_adaptive_control.png", plt)
+
+
+def draw_motor_aging(plt, generated_dir, images_dir):
+    """Plot the aging run: static error and the learned 100 rad/s voltage."""
+    csv_path = pathlib.Path(generated_dir) / MOTOR_AGING_CYCLES_CSV
+    if not csv_path.is_file():
+        raise RuntimeError(f"missing {csv_path}; run make_outputs.py --only aging first")
+    rows = _read_trace(csv_path)
+    if not rows:
+        raise RuntimeError(f"{csv_path}: no cycles")
+    time_min = [float(row["time_min"]) for row in rows]
+    fixed_error = [float(row["static_error_fixed"]) for row in rows]
+    fine_error = [float(row["static_error_fine"]) for row in rows]
+    true_voltage = [float(row["u100_true"]) for row in rows]
+    fixed_voltage = [float(row["u100_fixed"]) for row in rows]
+    fine_voltage = [float(row["u100_fine"]) for row in rows]
+
+    fig, (ax_err, ax_u) = plt.subplots(1, 2, figsize=(9.6, 3.8))
+    for ax in (ax_err, ax_u):
+        ax.axvline(30.0, color="#7f8c8d", linestyle=":", linewidth=1.1)
+        ax.grid(True, which="both", alpha=0.3)
+        ax.set_xlabel("simulated time (min)", fontsize=8.5)
+        ax.tick_params(labelsize=8)
+
+    ax_err.plot(time_min, fixed_error, "--", color="#c44e52", linewidth=1.6,
+                label="frozen head")
+    ax_err.plot(time_min, fine_error, "-", color="#55a868", linewidth=1.8,
+                label="on-device fine-tune")
+    ax_err.set_yscale("log")
+    ax_err.set_ylim(5.0e-3, 30.0)
+    ax_err.set_ylabel("static error at 100 rad/s (rad/s, log)", fontsize=8.5)
+    ax_err.set_title("Static error under simulated aging", fontsize=9.5)
+    ax_err.text(30.6, 20.0, "wear step", fontsize=7.6, color="#5d6d7e")
+    ax_err.legend(fontsize=7.5, loc="upper left")
+
+    ax_u.plot(time_min, true_voltage, ":", color="#2c3e50", linewidth=1.5,
+              label="true required voltage")
+    ax_u.plot(time_min, fixed_voltage, "--", color="#c44e52", linewidth=1.5,
+              label="frozen head")
+    ax_u.plot(time_min, fine_voltage, "-", color="#55a868", linewidth=1.8,
+              label="on-device fine-tune")
+    ax_u.set_ylabel("voltage at 100 rad/s (V)", fontsize=8.5)
+    ax_u.set_title("Learned steady-state voltage at 100 rad/s", fontsize=9.5)
+    ax_u.legend(fontsize=7.2, loc="upper left")
+
+    fig.suptitle("Simulated motor aging: a frozen head vs on-device fine-tune",
+                 fontsize=10.5)
+    _save(fig, pathlib.Path(images_dir) / MOTOR_AGING_FIGURE, plt)
 
 
 def draw_vision_boxes(plt, detections, images_dir, detector_dir):
@@ -451,6 +645,91 @@ def draw_audio_budget(plt, row, images_dir):
     _save(fig, pathlib.Path(images_dir) / "ALL_audio_budget.png", plt)
 
 
+def _draw_token_frame(fig, transcript_ax, bar_ax, record, token_index):
+    """Draw one frame: prompt, generated prefix, and the chosen token's top-5 logits."""
+    import textwrap
+
+    tokens = record["tokens"]
+    chosen = tokens[token_index] if token_index < len(tokens) else tokens[-1]
+    prefix = "".join(token["text"] for token in tokens[:token_index + 1])
+    lines = []
+    for paragraph in prefix.split("\n"):
+        if not paragraph:
+            lines.append("")
+            continue
+        lines.extend(textwrap.wrap(paragraph, width=50) or [""])
+    transcript_ax.clear()
+    transcript_ax.axis("off")
+    transcript_ax.set_xlim(0.0, 1.0)
+    transcript_ax.set_ylim(0.0, 1.0)
+    transcript_ax.text(0.01, 0.94, f"{token_index + 1}/{len(tokens)} tokens · greedy · int8 weights",
+                       transform=transcript_ax.transAxes, fontsize=7.6, color="#5d6d7e")
+    transcript_ax.text(0.01, 0.84, "Prompt: " + record["prompt"],
+                       transform=transcript_ax.transAxes, fontsize=8.2, color="#5d6d7e")
+    shown = lines[-9:]
+    transcript_ax.text(0.01, 0.72, "\n".join(shown) + "|", transform=transcript_ax.transAxes,
+                       va="top", ha="left", fontsize=10.4, color="#17202a",
+                       linespacing=1.35)
+    bar_ax.clear()
+    bar_ax.set_facecolor("#f7f9fb")
+    labels = []
+    values = []
+    colors = []
+    for entry in chosen["top5"]:
+        raw = "".join(ch if (32 <= ord(ch) < 127 or ch in "\n\t") else "?" for ch in entry["text"])
+        text = raw.replace("\n", "\\n").replace("\t", "\\t").replace(" ", "·")
+        if len(text) > 11:
+            text = text[:10] + "…"
+        labels.append(f"#{entry['id']}  {text}")
+        values.append(float(entry["probability"]))
+        colors.append("#2e86de" if entry["id"] == chosen["id"] else "#bdc3c7")
+    positions = list(range(len(labels)))
+    bar_ax.barh(positions, values, color=colors)
+    bar_ax.set_yticks(positions, labels, fontsize=7.8)
+    bar_ax.invert_yaxis()
+    bar_ax.set_xlim(0.0, max(1.0, max(values) * 1.12))
+    bar_ax.set_xlabel("probability", fontsize=7.8)
+    bar_ax.set_title(f"next token: p={float(chosen['probability']):.3f}", fontsize=8.4)
+    bar_ax.tick_params(axis="x", labelsize=7.4)
+    bar_ax.grid(True, axis="x", alpha=0.25)
+    fig.suptitle("Host decoder: one token at a time", fontsize=11.5,
+                 fontweight="bold", color="#17202a")
+    fig.text(0.05, 0.025,
+             f"{int(record['parameters']):,} params · {int(record['quantization']['linear_modules'])} "
+             f"linear layers quantised to int8 weights · host reference, not the 13 KB MCU fixture",
+             fontsize=7.2, color="#5d6d7e")
+
+
+def draw_mcu_llm_tokens(plt, images_dir):
+    """Render the recorded host decoder token stream as a deterministic PNG/GIF."""
+    import numpy as np
+    from PIL import Image
+
+    record = json.loads(MCU_LLM_TOKEN_JSON.read_text(encoding="utf-8"))
+    tokens = record["tokens"]
+    frames = []
+    durations = []
+    for index in range(len(tokens)):
+        fig = plt.figure(figsize=(7.6, 4.1), dpi=90, facecolor="#f7f9fb")
+        fig.subplots_adjust(left=0.04, right=0.98, top=0.86, bottom=0.10)
+        transcript_ax = fig.add_axes([0.04, 0.14, 0.58, 0.68])
+        bar_ax = fig.add_axes([0.69, 0.22, 0.28, 0.54])
+        _draw_token_frame(fig, transcript_ax, bar_ax, record, index)
+        fig.canvas.draw()
+        rgba = np.asarray(fig.canvas.buffer_rgba())[:, :, :3].copy()
+        if index == len(tokens) - 1:
+            png_path = pathlib.Path(images_dir) / "ALL_mcu_llm_tokens.png"
+            png_path.parent.mkdir(parents=True, exist_ok=True)
+            Image.fromarray(rgba, mode="RGB").save(png_path, optimize=False)
+        plt.close(fig)
+        frames.append(Image.fromarray(rgba, mode="RGB").quantize(colors=128))
+        durations.append(1400 if index == len(tokens) - 1 else 95)
+    gif_path = pathlib.Path(images_dir) / "ALL_mcu_llm_tokens.gif"
+    gif_path.parent.mkdir(parents=True, exist_ok=True)
+    frames[0].save(gif_path, save_all=True, append_images=frames[1:], duration=durations,
+                   loop=0, optimize=False, disposal=2)
+
+
 def draw_mcu_ladder(plt, llm, images_dir):
     rungs = [
         (1, "operator vocabulary", "available"),
@@ -495,14 +774,28 @@ def generate(generated_dir, images_dir, workspace_dir, draw_figures=True):
     draw_adaptive_trace(plt, generated_dir / "thermal_trace.csv", images_dir,
                         "ALL_adaptive_thermal.png", "temperature", "temperature (C)",
                         "Adaptive PID on the thermal setpoint step")
+    draw_adaptive_control(plt, generated_dir, images_dir)
+    if (generated_dir / MOTOR_AGING_CYCLES_CSV).is_file():
+        draw_motor_aging(plt, generated_dir, images_dir)
+    else:
+        print(f"[figures] SKIP {MOTOR_AGING_FIGURE}: missing {MOTOR_AGING_CYCLES_CSV}")
     draw_vision_boxes(plt, app["detections"], images_dir, DETECTOR_FIXTURE)
     draw_vision_budget(plt, app["vision_budget"], images_dir)
+    if (DIGIT_FIXTURE / "manifest.json").is_file():
+        draw_digit_grid(plt, images_dir)
+        draw_digit_gif(plt, images_dir)
+    else:
+        raise RuntimeError(f"missing digit fixture under {DIGIT_FIXTURE}")
     draw_audio_timeline(plt, app["audio_context"], images_dir)
     kat_k8 = app["audio_budget"]
     draw_audio_budget(plt, {"instructions": kat_k8["instructions"],
                             "budget": json.loads(READINGS.read_text(encoding="utf-8"))
                             ["budgets"]["audio_20ms_budget_instructions"]}, images_dir)
     draw_mcu_ladder(plt, app["mcu_llm"], images_dir)
+    if MCU_LLM_TOKEN_JSON.is_file():
+        draw_mcu_llm_tokens(plt, images_dir)
+    else:
+        raise RuntimeError(f"missing token record {MCU_LLM_TOKEN_JSON}")
     if ex45 is not None:
         _, emulator, _, size = ex45
         draw_emulator_ab(plt, emulator, images_dir)

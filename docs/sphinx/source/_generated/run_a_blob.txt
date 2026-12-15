@@ -1,2 +1,0 @@
-k2_conv_micro: 14 slots, 8 nodes, 6 constants
-max|y - expect| = 2.384e-07

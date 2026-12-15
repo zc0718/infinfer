@@ -1,0 +1,11 @@
+%% title: 4 · Kernel cells, tiers, and optional vendor backends
+flowchart TB
+  OPNODE["Graph node<br/>operator + operand dtypes + quant"] --> CELL["Declared kernel cell<br/>refuse undeclared combinations"]
+  CELL --> DISPATCH["Tier selection<br/>requested tier is legal for this cell?"]
+  DISPATCH --> SCALAR["Scalar reference<br/>correctness witness"]
+  DISPATCH --> SIMD["Platform SIMD<br/>x86 · NEON · Cortex-M · RVV"]
+  DISPATCH --> VENDOR["Vendor backend<br/>CMSIS-NN · XNNPACK"]
+  SCALAR --> PARITY["Parity contract<br/>same graph result within tolerance"]
+  SIMD --> PARITY
+  VENDOR --> PARITY
+  PARITY --> NEXT["Executor moves to next node"]

@@ -25,7 +25,7 @@
 - **Not a full ONNX operator set.** The supported subset is enumerated in the matrix, and the importer
   refuses everything else by name with a written reason.
 - **Not a safety component**, and not an arbitrary-graph or dynamic-shape runtime. The full refusal
-  list lives in `docs/sphinx/source/scope.rst`.
+  list lives in `docs/sphinx/source/getting-started/scope.rst`.
 
 ## Quick start
 
@@ -82,7 +82,7 @@ scalar row in the same process; a tier that does not exist for a kernel shows ``
 | `scale` | 1189 ns | 491 ns | **2.42x** |
 | `sum` | 2301 ns | 575 ns | **4.00x** |
 
-Full table, method and limits: `docs/sphinx/source/performance.rst`.
+Full table, method and limits: `docs/sphinx/source/evidence/performance.rst`.
 <!-- perf:end -->
 
 ## Build requirements
@@ -96,16 +96,16 @@ Full table, method and limits: `docs/sphinx/source/performance.rst`.
 | Target | What it means | Where the evidence is |
 |---|---|---|
 | Desktop (Linux, macOS, Windows) | Build, unit tests and coverage | the CI build/test legs |
-| Cortex-A (aarch64 Linux) | Cross-compiled and run under QEMU | `docs/sphinx/source/guides/on-board-acceptance.rst` |
-| Cortex-M (bare metal) | Cross-compiled with the house toolchain and run under QEMU/Renode | `docs/sphinx/source/guides/on-board-acceptance.rst` |
+| Cortex-A (aarch64 Linux) | Cross-compiled and run under QEMU | `docs/sphinx/source/guides/build-port-board.rst` |
+| Cortex-M (bare metal) | Cross-compiled with the house toolchain and run under QEMU/Renode | `docs/sphinx/source/guides/build-port-board.rst` |
 
 The toolchain contract and the list of supported parts are in
-`docs/sphinx/source/guides/toolchain-scope.rst`.
+`docs/sphinx/source/guides/build-port-board.rst`.
 
 ## Documentation
 
 - **API reference** — `docs/doxygen/dox/` (Doxygen, English and Chinese).
-- **Guides, concepts and evidence** — `docs/sphinx/source/` (Sphinx, English).
+- **Architecture, guides, showcase and evidence** — `docs/sphinx/source/` (Sphinx, English).
 - **The single build entry** — `python3 docs/build.py`.
 
 ## Contributing and licence

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "recorded": "2026-12-15",
-  "note": "Recorded target instruction counts and model facts used by the APP-3/APP-4/APP-5 showcase pages. KAT counts were produced by run_kat.py --count-instructions on m4-an386; the Renode detector F1 count is copied from the recorded A/B measurement.",
+  "note": "Recorded target instruction counts and model facts used by the APP-3/APP-4/APP-5 showcase pages. KAT counts were produced by run_kat.py --count-instructions on m4-an386; the Renode detector F1 count is copied from the recorded A/B measurement. The digit facts were produced by emit_digit_case.py from the workspace MNIST dataset and the digit KAT run on host + m4-an386 + aarch64-linux.",
   "kat_instructions": {
     "detector_i8": {
       "chain": "detector_i8",
@@ -46,12 +46,47 @@
     "input_width": 40,
     "input_channels": 1,
     "classes": 4,
-    "expected_logits": [-128, 81, 99, 110]
+    "expected_logits": [
+      -128,
+      81,
+      99,
+      110
+    ]
   },
   "mcu_llm": {
     "logits_worst_abs_diff": "6e-8",
     "int8_static_bytes": 13468,
     "fp32_static_bytes": 18860,
-    "arena_floats": 2448
+    "arena_floats": 2448,
+    "animation_parameters": 63912192,
+    "animation_linear_modules": 57,
+    "animation_tokens": 61,
+    "animation_prompt": "What does a tiny language model do on a microcontroller?",
+    "animation_quantization": "per-row symmetric int8 weight storage, fp32 dequantised operands",
+    "animation_model": "host decoder reference"
+  },
+  "digit": {
+    "fixture": "test_package/resources/kat/digit",
+    "parameters": 9098,
+    "blob_bytes": 37160,
+    "blob_nodes": 6,
+    "blob_slots": 12,
+    "arena_floats": 8624,
+    "test_accuracy": 0.9821,
+    "test_count": 10000,
+    "train_count": 60000,
+    "samples": 10,
+    "samples_correct": 10,
+    "blob_vs_ort_max_abs": 5.722e-06,
+    "kat_verdicts": {
+      "host": "PASS",
+      "m4-an386": "PASS",
+      "aarch64-linux": "PASS"
+    },
+    "kat_commands": [
+      "python3 .github/project/qa/kat/run_kat.py --chain digit --skip-targets",
+      "python3 .github/project/qa/kat/run_kat.py --chain digit --boards m4-an386 aarch64-linux --no-variants"
+    ],
+    "note": "10,000 held-out MNIST images; the ten sample images are a picture/KAT subset, not the accuracy set"
   }
 }

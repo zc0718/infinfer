@@ -18,20 +18,28 @@
  * @section mcu_llm_status [en] Where it ran [zh] 运行到哪里
  * @par [en] Host, QEMU Cortex-M4 and Renode ST STM32F407/STM32F767 models run the prompt-and-decode graph over
  *      a persistent cache. Not yet: one physical target with a memory budget (flash, RAM, peak arena) for a whole
- *      model. The ladder figure shows the three proven rungs and the open fourth rung.
+ *      model. The ladder figure shows the three proven rungs and the open fourth rung. The token figure is the
+ *      separate host reference: a host decoder with per-row symmetric int8 weights, generating a real greedy
+ *      token stream; it is not the 13,468 B one-layer MCU fixture.
+ *
+ * \image html ALL_mcu_llm_tokens.png "Host decoder token stream with per-row int8 weights; the MCU fixture is a separate 13,468 B one-layer graph" width=760
  *
  * \image html ALL_mcu_llm_ladder.png "Four-rung language-model ladder: operators, whole graph and int8 storage are available; chip memory budget is not yet" width=760
  *
  * @par [zh] 宿主机、QEMU Cortex-M4 与 Renode ST STM32F407/STM32F767 模型在持久缓存上跑整段与解码图。还没有：
  *      一颗真实芯片上整模型的内存预算（flash、RAM、峰值 arena）。梯子图展示已经证明的三级和尚未打开的第四级。
+ *      token 图是独立的宿主参考：宿主解码器按行对称 int8 权重生成的真实贪心 token 流；
+ *      它不是 13,468 B 的单层 MCU 夹具。
+ *
+ * \image html ALL_mcu_llm_tokens.png "宿主解码器 token 流（按行 int8 权重）；MCU 夹具是另一份 13,468 B 单层图" width=760
  *
  * \image html ALL_mcu_llm_ladder.png "四级语言模型梯子：算子、整图与 int8 存储已经具备；芯片内存预算还没有" width=760
  *
  * @section mcu_llm_run [en] Build and run [zh] 构建与运行
- * @par [en] From the repository root: `python3 docs/sphinx/scripts/quickstart.py llm`. The prototype reads the
- *      committed `minimind_q8` fixture `model.blob` through the public blob-graph API.
- * @par [zh] 在仓库根目录运行：`python3 docs/sphinx/scripts/quickstart.py llm`。原型通过公开的 blob-graph API
- *      读取已提交的 `minimind_q8` 夹具 `model.blob`。
+ * @par [en] Build the example against the installed package and run it with the fixture directory:
+ *      `mcu-llm <fixture-dir>`. It reads the int8-weight decoder graph blob through the public blob-graph API.
+ * @par [zh] 针对已安装的包构建本示例，并以夹具目录运行：`mcu-llm <fixture-dir>`。
+ *      它通过公开的 blob-graph API 读取 int8 权重解码器图 blob。
  *
  * @par [en] What it is not: not int8 arithmetic (only the storage is int8; every dot product is fp32), not a
  *      speed promise, not a deployable model-size claim, and not an accuracy claim. The internal argmax

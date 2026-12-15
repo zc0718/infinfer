@@ -20,7 +20,7 @@ The single source
 
 ``src/kernel/matrix.yml`` declares every kernel cell (kernel name, ``dtype``/``quant`` pair, tiers
 that implement it, front-end operator names, gradient status). Tests, the registry and the
-rendered :doc:`../capability` page derive from that file; a cell that is not declared is not
+rendered :doc:`../evidence/capability` page derive from that file; a cell that is not declared is not
 dispatchable.
 
 Tiers

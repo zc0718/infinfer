@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render `docs/sphinx/source/performance.rst` from the measurements in `workspace/qa/results/`.
+"""Render `docs/sphinx/source/evidence/performance.rst` from the measurements in `workspace/qa/results/`.
 
 Same rule as `capability_surface.py`: the page is a **rendering**, never a second copy of the
 numbers. Whoever edits the page by hand loses the edit on the next run, and `--check` says so before
@@ -31,7 +31,7 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = next(p for p in (HERE, *HERE.parents) if (p / "metadata.json").is_file())
 RESULTS = ROOT / "workspace" / "qa" / "results"
-PAGE = ROOT / "docs/sphinx/source/performance.rst"
+PAGE = ROOT / "docs/sphinx/source/evidence/performance.rst"
 
 # Tiers this repository can measure without vendor hardware. A row measured on a machine that cannot
 # execute a tier simply does not appear for that tier -- the harness never falls back and pretends.
@@ -194,7 +194,7 @@ def main() -> int:
             cells.append(f"**{best:.2f}x**" if best else "-")
             lines.append("| " + " | ".join(cells) + " |")
         lines.append("")
-        lines.append(f"Full table, method and limits: `docs/sphinx/source/performance.rst`.")
+        lines.append(f"Full table, method and limits: `docs/sphinx/source/evidence/performance.rst`.")
         return readme_block % "\n".join(lines)
 
     def render_readme_absent():

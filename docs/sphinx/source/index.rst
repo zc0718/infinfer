@@ -1,15 +1,18 @@
-_`infinfer documentation`
-=========================
+infinfer documentation
+======================
 
 .. admonition:: Scope of this page
 
-   **Answers:** where to start, what the applications show, which chapter matches your task, and
-   where the generated capability, evidence, gallery and performance pages live.
-   **Not here:** the symbol-level reference (Doxygen) or measured numbers themselves.
+   **Answers:** where to start, what the application stories show, how the library is
+   architected, which guide matches your task, and where the generated capability,
+   evidence and reference pages live.
+   **Not here:** the symbol-level API contract (see the Doxygen reference) or measured
+   numbers themselves.
 
-infinfer is a portable C11/C++17 compute-graph runtime for embedded inference and on-device
-adaptation. This site is the task and evidence side of the documentation; the symbol-level
-contract lives in the Doxygen reference built from the same tree.
+infinfer is a portable C11/C++17 compute-graph runtime for embedded inference and
+bounded on-device adaptation. The same ``.infr`` artifact can run on a Cortex-M
+microcontroller, an application-class Linux target or a host; scalar, SIMD and
+optional vendor tiers share one correctness definition.
 
 Where to start
 --------------
@@ -21,82 +24,75 @@ Where to start
    * - If you are...
      - Read
    * - New to the library
-     - :doc:`guides/infr-quickstart` — read a ``.infr`` file and run one forward pass
-   * - Want an application prototype
-     - :doc:`showcase/quickstart` — run one of the five host prototypes in under a minute
+     - :doc:`getting-started/first-run` — load one artifact and run one forward pass
    * - Evaluating what it enables
-     - :doc:`showcase/index` — application cases first, each with its evidence status
+     - :doc:`showcase/application-stories` — eight application stories with visible
+       results and honest status badges
+   * - Trying to understand the design
+     - :doc:`architecture/principles` — the abstraction ladder and the map of the
+       architecture pages
+   * - Building or porting to a board
+     - :doc:`guides/build-port-board` and :doc:`guides/verify-measure-claim`
+   * - Turning a model into ``.infr`` and using the runtime
+     - :doc:`guides/model-to-infr-runtime`
    * - Deciding whether it fits
-     - :doc:`scope` (what it refuses to be) and :doc:`capability` (the matrix, generated)
-   * - Looking for a task
-     - the guides below — toolchain, on-board acceptance, execution determinism, model mapping
+     - :doc:`getting-started/scope` (deliberate refusals) and
+       :doc:`evidence/capability` (the generated matrix)
    * - Auditing a claim
-     - :doc:`gallery` (claim + gate + recorded evidence) and :doc:`evidence` (the numbers and how
-       they are recomputed)
+     - :doc:`evidence/gallery` and :doc:`evidence/evidence`
 
 Contents
 --------
 
 .. toctree::
-   :maxdepth: 2
+   :maxdepth: 1
    :caption: Start here
-   :numbered:
 
-   guides/infr-quickstart
-   install
-   scope
+   getting-started/install
+   getting-started/first-run
+   getting-started/scope
 
 .. toctree::
    :maxdepth: 1
    :caption: Showcase
 
-   showcase/index
-   showcase/quickstart
+   showcase/application-stories
    showcase/adaptive-pid
-   showcase/adaptive-thermal
-   showcase/vision-detector
+   showcase/motor-aging
+   showcase/digit-recognizer
+   showcase/yolo-object-recognition
    showcase/real-time-audio
-   showcase/mcu-llm
+   showcase/mcu-decoder
+   showcase/vendor-backend
+   showcase/vision-detector
 
 .. toctree::
-   :maxdepth: 2
+   :maxdepth: 1
+   :caption: Architecture
+
+   architecture/principles
+   architecture/graph-and-memory
+   architecture/kernels-and-adaptation
+
+.. toctree::
+   :maxdepth: 1
    :caption: Guides
-   :numbered:
 
-   guides/index
-   guides/on-device-adaptation
-   guides/on-board-acceptance
-   guides/execution-determinism
-   guides/toolchain-scope
-   guides/building-without-conan
-   guides/operator-mapping
-   guides/measuring-on-an-emulator
+   guides/build-port-board
+   guides/model-to-infr-runtime
+   guides/verify-measure-claim
 
 .. toctree::
-   :maxdepth: 2
-   :caption: Concepts
-   :numbered:
-
-   concepts/index
-   concepts/graph-and-tensor
-   concepts/dtype-and-quant
-   concepts/blob-format
-   concepts/execution-modes
-   concepts/state
-   concepts/memory-model
-
-.. toctree::
-   :maxdepth: 2
+   :maxdepth: 1
    :caption: Evidence & limits
-   :numbered:
 
-   capability
-   evidence
-   gallery
-   performance
+   evidence/capability
+   evidence/evidence
+   evidence/gallery
+   evidence/performance
 
 .. toctree::
-   :maxdepth: 2
+   :maxdepth: 1
    :caption: Reference
 
    reference/c-api
@@ -105,9 +101,8 @@ Contents
    reference/config
 
 .. toctree::
-   :maxdepth: 2
+   :maxdepth: 1
    :caption: Development & provenance
-   :numbered:
 
    development/add-a-kernel
    development/reproducing-the-checks
@@ -116,4 +111,4 @@ Contents
 License
 -------
 
-Apache-2.0. See ``LICENSE`` in the repository root.
+Apache-2.0. See the ``LICENSE`` file distributed with the package.

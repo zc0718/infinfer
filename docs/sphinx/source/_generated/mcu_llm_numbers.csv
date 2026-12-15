@@ -1,4 +1,0 @@
-metric,value,evidence
-logits worst abs diff,6e-8,independent reference comparison
-int8 static image,"13,468 B vs 18,860 B fp32",graph blob fixture
-arena,"2,448 floats",dequantised weights are live buffers

@@ -6,7 +6,7 @@ Project configuration
    **Answers:** which configuration files define the project's identity, build, dependencies and
    documentation, and what each file owns.
    **Not here:** the public C API (see :doc:`c-api`) or per-target toolchain rules (see
-   :doc:`../guides/toolchain-scope`).
+   :doc:`../guides/build-port-board`).
 
 Configuration files
 -------------------
@@ -30,6 +30,6 @@ Configuration files
 Where to look next
 ------------------
 
-The generated :doc:`../capability` page is derived from ``src/kernel/matrix.yml``, not from
+The generated :doc:`../evidence/capability` page is derived from ``src/kernel/matrix.yml``, not from
 hand-written configuration. The documentation build and its language settings are described in
 :doc:`../development/reproducing-the-checks`.

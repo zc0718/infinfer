@@ -725,11 +725,11 @@ mute node to describe it;
     {"hard_swish", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
     /* The three structured operators a decoder needs. They were C APIs with matrix rows and
      * no node, so a graph could not name them -- the superset audit found
-     * that `minimind` only ran through the test-side interpreter. The node adds dispatch, not
+     * that the decoder graph only ran through the test-side interpreter. The node adds dispatch, not
      * arithmetic: the routines themselves are unchanged.
      *
      * 解码器需要的三个结构化算子。它们一直是带矩阵行的 C API、却没有节点，于是图点不了名
-     * ——超集对账发现 `minimind` 只靠测试侧解释器在跑。节点加的是分派，
+     * ——超集对账发现解码器图只靠测试侧解释器在跑。节点加的是分派，
      * 不是算术：例程本身一字未改。 */
     {"rms_norm", nullptr, false, 2U, /*mixed_dtype=*/false, /*composed=*/true},
     /* `layer_norm` is `rms_norm`'s sibling with the mean subtracted, and the difference that matters

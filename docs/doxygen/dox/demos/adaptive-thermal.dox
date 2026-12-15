@@ -38,10 +38,9 @@
  * \image html ALL_adaptive_thermal.png "热对象设定值阶跃的温度响应与自适应增益轨迹；不是稳定性证明" width=760
  *
  * @section adaptive_thermal_run [en] Build and run [zh] 构建与运行
- * @par [en] From the repository root: `python3 docs/sphinx/scripts/quickstart.py thermal`. The example takes an
- *      output directory and writes the CSV matrix and the setpoint-step trace.
- * @par [zh] 在仓库根目录运行：`python3 docs/sphinx/scripts/quickstart.py thermal`。示例接受一个输出目录，写出 CSV
- *      矩阵和设定值阶跃轨迹。
+ * @par [en] Build the example against the installed package and run it. It takes an output directory and writes
+ *      the CSV matrix and the setpoint-step trace.
+ * @par [zh] 针对已安装的包构建并运行本示例。它接受一个输出目录，写出 CSV 矩阵和设定值阶跃轨迹。
  *
  * @par [en] What it is not: not a calibrated physical thermal model, not a stability proof, not a target timing
  *      claim, and not a second optimiser. The plant is a simulation fixture and the learner is the same graph

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Compile and run EX-1..EX-3 and APP-1/APP-2; write outputs under `_generated/`.
+"""Compile and run EX-1..EX-3, APP-1/APP-2 and the motor-aging simulation; write
+outputs under `_generated/`.
 
 The examples and application cases are source files first:
 `docs/doxygen/dox/demos/run-a-blob.cxx`, `docs/sphinx/scripts/inspect_infr.c`,
 `docs/sphinx/scripts/train_mlp.c`,
-`docs/doxygen/dox/demos/adaptive-pid.cxx` and
-`docs/doxygen/dox/demos/adaptive-thermal.cxx`. This script compiles the
+`docs/doxygen/dox/demos/adaptive-pid.cxx`,
+`docs/doxygen/dox/demos/adaptive-thermal.cxx` and
+`docs/sphinx/scripts/motor_aging_case/motor_aging.cxx`. This script compiles the
 library from `src/` with the documented `cc`/`c++` flags (no Conan, no CMake),
 links each program against the resulting archives, runs it, and writes the
 text/CSV outputs the Sphinx pages include.
@@ -39,6 +41,7 @@ INSPECT_INFR = ROOT / "docs/sphinx/scripts/inspect_infr.c"
 TRAIN_MLP = ROOT / "docs/sphinx/scripts/train_mlp.c"
 NNPID_CASE = ROOT / "docs/doxygen/dox/demos/adaptive-pid.cxx"
 THERMAL_CASE = ROOT / "docs/doxygen/dox/demos/adaptive-thermal.cxx"
+MOTOR_AGING_CASE = ROOT / "docs/sphinx/scripts/motor_aging_case/motor_aging.cxx"
 KAT = ROOT / "test_package/resources/kat"
 K2_FIXTURE = KAT / "k2_conv_micro"
 K7_FIXTURE = KAT / "k7_adapt"
@@ -53,6 +56,7 @@ EX123_FILES = [
 ]
 NNPID_FILES = ["nnpid_matrix.csv", "nnpid_trace.csv", "nnpid_summary.txt"]
 THERMAL_FILES = ["thermal_matrix.csv", "thermal_trace.csv", "thermal_summary.txt"]
+MOTOR_AGING_FILES = ["motor_aging_cycles.csv", "motor_aging_summary.txt"]
 
 # The documented "build without Conan" flags, kept in one place so every example
 # in the docs is compiled with the same optimization and floating-point rules.
@@ -136,7 +140,7 @@ def generate(out_dir, build_dir=None, only=None):
     """Run the selected doc programs and write their outputs; returns out_dir."""
     out_dir = pathlib.Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    selected = set(only) if only else {"ex", "nnpid", "thermal"}
+    selected = set(only) if only else {"ex", "nnpid", "thermal", "aging"}
 
     with tempfile.TemporaryDirectory(prefix="infinfer-examples-") as temporary:
         work = pathlib.Path(build_dir) if build_dir else pathlib.Path(temporary)
@@ -173,6 +177,14 @@ def generate(out_dir, build_dir=None, only=None):
             (out_dir / "thermal_summary.txt").write_text(done.stdout, encoding="utf-8",
                                                          newline="\n")
 
+        if "aging" in selected:
+            exe = _link_example(MOTOR_AGING_CASE, work, c_archive, cpp_archive,
+                                "motor_aging_case")
+            done = _run([exe, out_dir], capture=True)
+            (out_dir / "motor_aging_summary.txt").write_text(done.stdout,
+                                                              encoding="utf-8",
+                                                              newline="\n")
+
     return out_dir
 
 
@@ -183,8 +195,8 @@ def main():
                         help="output directory for the EX-1/2/3 text and CSV files")
     parser.add_argument("--build-dir", default=None,
                         help="keep the compiled objects in this directory instead of a temp dir")
-    parser.add_argument("--only", nargs="+", choices=["ex", "nnpid", "thermal"], default=None,
-                        help="run only the named group(s)")
+    parser.add_argument("--only", nargs="+", choices=["ex", "nnpid", "thermal", "aging"],
+                        default=None, help="run only the named group(s)")
     args = parser.parse_args()
 
     try:
@@ -192,9 +204,10 @@ def main():
     except Exception as exc:  # pragma: no cover - command errors are reported verbatim
         print(f"[make_outputs] FAIL: {exc}", file=sys.stderr)
         return 1
-    written = EX123_FILES + NNPID_FILES + THERMAL_FILES
+    written = EX123_FILES + NNPID_FILES + THERMAL_FILES + MOTOR_AGING_FILES
     if args.only:
-        wanted = {"ex": EX123_FILES, "nnpid": NNPID_FILES, "thermal": THERMAL_FILES}
+        wanted = {"ex": EX123_FILES, "nnpid": NNPID_FILES, "thermal": THERMAL_FILES,
+                  "aging": MOTOR_AGING_FILES}
         written = [name for group in args.only for name in wanted[group]]
     print(f"[make_outputs] OK: wrote {', '.join(written)} under {out_dir}")
     return 0

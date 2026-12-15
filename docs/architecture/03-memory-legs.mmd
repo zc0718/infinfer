@@ -1,0 +1,10 @@
+%% title: 3 · Three memory legs and execution modes
+flowchart TB
+  TABLE["Graph + slot table<br/>shape · dtype · quant · leg"] --> WS["Workspace leg<br/>short-lived scratch"]
+  TABLE --> ACT["Activation leg<br/>EVAL reuses buffers<br/>GRAD/STEP retains them"]
+  TABLE --> STATE["State leg<br/>persistent parameters<br/>KV cache / adapted state"]
+  WS --> EXEC["Executor call"]
+  ACT --> EXEC
+  STATE --> EXEC
+  EXEC --> CONTRACT["Mode contract<br/>EVAL: forward only<br/>GRAD: forward + backward<br/>STEP: forward + backward + update"]
+  CONTRACT --> RESULT["Result<br/>output slots + updated state"]

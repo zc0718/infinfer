@@ -1,0 +1,11 @@
+%% title: 5 · On-device adaptation is an explicit graph loop
+flowchart TB
+  SAMPLE["Input sample / batch"] --> FWD["forward<br/>retain activations when training"]
+  FWD --> OUT["prediction / action"]
+  FWD --> LOSS["loss seed<br/>written into a graph slot"]
+  TARGET["Target or teacher signal<br/>supplied by caller, not hidden in library"] --> LOSS
+  LOSS --> BWD["backward<br/>produce gradient slots"]
+  BWD --> STEP["step(learning_rate)<br/>update trainable slots only"]
+  STEP --> STATE["persistent state<br/>updated parameters"]
+  STATE --> NEXT["next sample or tick<br/>start the loop again"]
+  STEP -.-> EVAL["return to EVAL<br/>no gradient buffers retained"]

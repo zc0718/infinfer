@@ -1,8 +1,0 @@
-field,value
-window_ms,30
-hop_ms,20
-sample_rate_hz,16000
-input_shape,49x40x1 int8
-classes,4
-expected_logits,"-128, 81, 99, 110"
-chain_verdict,PASS on host + m4-an386
