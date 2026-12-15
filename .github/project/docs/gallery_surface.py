@@ -10,8 +10,13 @@ the evidence does:
 * `metadata.json` supplies the project's identity (name, description, version, licence), so a
   renamed project cannot keep a stale gallery;
 * `.github/project/claim-basis.json` supplies every card's body -- what is claimed, which gate
-  checks it, the commit the evidence was recorded on, how to reproduce it, and (for the claims that
-  have one) what is explicitly **not** claimed.
+  checks it, when and where the evidence was recorded, how to reproduce it, and (for the claims
+  that have one) what is explicitly **not** claimed.
+
+Evidence records are identified by claim id, date and host. A git commit hash is deliberately
+not printed: this repository is a prototype that will be migrated to a release repository, where
+the old commit objects do not exist. `claim-basis.json` keeps the local `commit` anchor for
+`claim_gate`; the public card never renders it.
 
 That last field is why the page is worth generating rather than curating: `not_claimed` is the
 honest half, and a hand-written gallery drops it first.
@@ -68,8 +73,8 @@ def render(metadata: dict, claims: dict) -> str:
         "",
         ".. admonition:: Scope of this page",
         "",
-        "   **Answers:** how each claim is graded, which check keeps it true, and where its evidence",
-        "   was recorded.",
+        "   **Answers:** how each claim is graded, which check keeps it true, and when and where",
+        "   its evidence was recorded.",
         "   **Not here:** the capability matrix or task walkthroughs; see :doc:`capability` and",
         "   :doc:`guides/infr-quickstart`.",
         "",
@@ -80,8 +85,11 @@ def render(metadata: dict, claims: dict) -> str:
         f"**{name}** {version} — {description}".rstrip(),
         "",
         "Every card below is a statement this repository makes about itself, and every one names the",
-        "gate that checks it, the commit the evidence was recorded on, and how to reproduce it. Cards",
-        "that have something to hold back say so: `Not claimed` is part of the card, not a footnote.",
+        "gate that checks it, when and where the evidence was recorded, and how to reproduce it. A",
+        "card's record is identified by its claim id, date and host; the local development ledger",
+        "keeps the revision anchor used by `claim_gate`, and that ledger is not part of the",
+        "delivered page. Cards that have something to hold back say so: `Not claimed` is part of",
+        "the card, not a footnote.",
         "",
     ]
     if licence:
@@ -102,9 +110,8 @@ def render(metadata: dict, claims: dict) -> str:
             "",
             f"   * - gate",
             f"     - ``{claim.get('gate', '?')}``",
-            f"   * - evidence",
-            f"     - commit ``{claim.get('commit', '?')}``, recorded {claim.get('date', '?')}"
-            f" on {claim.get('host', '?')}",
+            f"   * - recorded",
+            f"     - {claim.get('date', '?')} on {claim.get('host', '?')}",
         ]
         chains = claim.get("chains") or {}
         for chain, outcome in chains.items():

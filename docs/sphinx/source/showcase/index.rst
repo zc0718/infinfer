@@ -6,7 +6,9 @@ Capability showcase
    **Answers:** which showcase pages exist and what evidence status each carries.
    **Not here:** the capability matrix (see :doc:`../capability`) or reproduction commands.
 
-This section is a **fourth axis** of the documentation, alongside the engineering guides, the
+This section is deliberately the first stop after the quick start: most readers arrive asking
+"what does this thing make possible", and burying the answers after the reference chapters would
+hide the point. It is a **fourth axis** of the documentation, alongside the engineering guides, the
 capability surface and the evidence pages. It answers a different question: not "can I ship this"
 but "what does this thing make possible".
 

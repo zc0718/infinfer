@@ -3,8 +3,8 @@ _`Gallery`
 
 .. admonition:: Scope of this page
 
-   **Answers:** how each claim is graded, which check keeps it true, and where its evidence
-   was recorded.
+   **Answers:** how each claim is graded, which check keeps it true, and when and where
+   its evidence was recorded.
    **Not here:** the capability matrix or task walkthroughs; see :doc:`capability` and
    :doc:`guides/infr-quickstart`.
 
@@ -15,8 +15,11 @@ _`Gallery`
 **infinfer** 0.1.0 — A portable C11/C++17 compute-graph runtime for embedded inference and on-device adaptation
 
 Every card below is a statement this repository makes about itself, and every one names the
-gate that checks it, the commit the evidence was recorded on, and how to reproduce it. Cards
-that have something to hold back say so: `Not claimed` is part of the card, not a footnote.
+gate that checks it, when and where the evidence was recorded, and how to reproduce it. A
+card's record is identified by its claim id, date and host; the local development ledger
+keeps the revision anchor used by `claim_gate`, and that ledger is not part of the
+delivered page. Cards that have something to hold back say so: `Not claimed` is part of
+the card, not a footnote.
 
 Licence: Apache-2.0.
 
@@ -31,8 +34,8 @@ _kat-cross-target
 
    * - gate
      - ``kat-chains``
-   * - evidence
-     - commit ``0c5863b``, recorded 2026-11-26 on zc Linux, QEMU 8.2.2
+   * - recorded
+     - 2026-11-26 on zc Linux, QEMU 8.2.2
    * - k0_actquant
      - PASS on all eight targets, plus six compile-option variant cells
    * - k1_mlp3
@@ -57,8 +60,8 @@ _kat-tier-parity
 
    * - gate
      - ``tier-parity``
-   * - evidence
-     - commit ``2d01e6b``, recorded 2026-11-26 on zc Linux, QEMU 8.2.2, house arm-toolchain/11.3.rel1 + rv-toolchain/14.3.rel1
+   * - recorded
+     - 2026-11-26 on zc Linux, QEMU 8.2.2, house arm-toolchain/11.3.rel1 + rv-toolchain/14.3.rel1
    * - targets
      - aarch64-linux:base, aarch64-linux:os, aarch64-linux:no-autovec, armv7hf-linux:neon-vfpv4, m4-an386:base, m7-an500:base, rv64-virt:base
    * - scope
@@ -77,8 +80,8 @@ _case-k2-blob-graph
 
    * - gate
      - ``kat-chains``
-   * - evidence
-     - commit ``acb4df5``, recorded 2026-11-26 on zc Linux, QEMU 8.2.2
+   * - recorded
+     - 2026-11-26 on zc Linux, QEMU 8.2.2
    * - targets
      - m3-an385, m4-an386, m7-an500, m33-an505, rv32-virt, rv64-virt, aarch64-linux, armv7hf-linux
    * - scope
@@ -97,8 +100,8 @@ _mbv3-real-model-numerics
 
    * - gate
      - ``torch-export``
-   * - evidence
-     - commit ``474c812``, recorded 2026-11-27 on zc Linux, torch 2.15.0+cpu / torchvision 0.29.2+cpu / onnxruntime 1.32.0
+   * - recorded
+     - 2026-11-27 on zc Linux, torch 2.15.0+cpu / torchvision 0.29.2+cpu / onnxruntime 1.32.0
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
    * - reproduce
@@ -115,8 +118,8 @@ _mbv3-resolution-arena
 
    * - gate
      - ``torch-export``
-   * - evidence
-     - commit ``474c812``, recorded 2026-11-27 on zc Linux, torch 2.15.0+cpu
+   * - recorded
+     - 2026-11-27 on zc Linux, torch 2.15.0+cpu
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
    * - reproduce
@@ -133,8 +136,8 @@ _int8-conv-bit-exact
 
    * - gate
      - ``kat-chains``
-   * - evidence
-     - commit ``25008e5``, recorded 2026-11-30 on zc Linux, QEMU 8.2.2
+   * - recorded
+     - 2026-11-30 on zc Linux, QEMU 8.2.2
    * - k2_i8_conv
      - PASS on all twelve target cells; the fixture is two nodes (dense conv then per-channel conv), the intermediate is a real int8 slot, and both executors are compared byte for byte against the generator's own integer implementation
    * - scope
@@ -155,8 +158,8 @@ _three-consumers-one-graph
 
    * - gate
      - ``python-consumer``
-   * - evidence
-     - commit ``28f06ca``, recorded 2026-11-30 on zc Linux, python3 + numpy
+   * - recorded
+     - 2026-11-30 on zc Linux, python3 + numpy
    * - not claimed
      - that the Python module is part of the delivered ABI. It is behind `metadata.json.enable_python_bindings` (on in this tree so the case has evidence), skipped under cross-compilation, and absent from the C ABI; a consumer that does not want it turns the switch off and the build is the same one it had before
    * - reproduce
@@ -173,8 +176,8 @@ _on-device-adaptation
 
    * - gate
      - ``kat-chains``
-   * - evidence
-     - commit ``7ac449a``, recorded 2026-11-30 on zc Linux, QEMU 8.2.2
+   * - recorded
+     - 2026-11-30 on zc Linux, QEMU 8.2.2
    * - k7_adapt
      - PASS on twelve target cells: one SGD step and then forty, compared with `emit_k7_fixture.py`'s own float32 reference; the two legs are asserted at 288 B and 752 B on the target
    * - scope
@@ -195,8 +198,8 @@ _python-adaptation-loop
 
    * - gate
      - ``python-consumer``
-   * - evidence
-     - commit ``7ac449a``, recorded 2026-11-30 on zc Linux, python3 + numpy
+   * - recorded
+     - 2026-11-30 on zc Linux, python3 + numpy
    * - not claimed
      - a device-side adaptive objective. The labels in this loop come from the host, so it is stronger than what a device can do alone -- the page says so where the number is printed
    * - reproduce
@@ -213,8 +216,8 @@ _vendor-board-boot
 
    * - gate
      - ``kat-renode``
-   * - evidence
-     - commit ``99eb982``, recorded 2026-11-30 on zc Linux, Renode 1.17.1 (portable, .NET 10)
+   * - recorded
+     - 2026-11-30 on zc Linux, Renode 1.17.1 (portable, .NET 10)
    * - k0_actquant
      - PASS on all five boards
    * - k1_mlp3
@@ -251,8 +254,8 @@ _trace-data-independence
 
    * - gate
      - ``kat-trace``
-   * - evidence
-     - commit ``ec15c34``, recorded 2026-11-30 on zc Linux, QEMU 8.x from the house toolchain set
+   * - recorded
+     - 2026-11-30 on zc Linux, QEMU 8.x from the house toolchain set
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
    * - not claimed
@@ -271,8 +274,8 @@ _micro-speech-real-model
 
    * - gate
      - ``local-package-track``
-   * - evidence
-     - commit ``e1f8251``, recorded 2026-12-01 on zc Linux, GCC 13
+   * - recorded
+     - 2026-12-01 on zc Linux, GCC 13
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
    * - not claimed
@@ -291,8 +294,8 @@ _int8-weights-fp32-activations
 
    * - gate
      - ``kat-chains``
-   * - evidence
-     - commit ``3c0c3d1``, recorded 2026-12-07 on zc Linux, QEMU 8.2.2
+   * - recorded
+     - 2026-12-07 on zc Linux, QEMU 8.2.2
    * - minimind_q8
      - PASS on the host and all fourteen target cells (eight boards and six compile-option variants), m4-an386 included: 32 nodes, one `dequantize` per quantised matrix, logits compared within 1e-5 of a reference the emitter computed from the very bytes in the blob; the same chain also passes on `renode-m4-stm32f407` (semihosting exit 0), which is the level-3 leg
    * - scope
@@ -313,8 +316,8 @@ _resnet-block-numerics
 
    * - gate
      - ``model_block``
-   * - evidence
-     - commit ``456f3cf``, recorded 2026-12-14 on zc Linux, CPU
+   * - recorded
+     - 2026-12-14 on zc Linux, CPU
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
    * - reproduce
@@ -331,8 +334,8 @@ _speech-block-numerics
 
    * - gate
      - ``model_block``
-   * - evidence
-     - commit ``8a4a15a``, recorded 2026-12-14 on zc Linux, CPU
+   * - recorded
+     - 2026-12-14 on zc Linux, CPU
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
    * - reproduce
@@ -349,8 +352,8 @@ _segmentation-block-numerics
 
    * - gate
      - ``model_block``
-   * - evidence
-     - commit ``8a4a15a``, recorded 2026-12-14 on zc Linux, CPU
+   * - recorded
+     - 2026-12-14 on zc Linux, CPU
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
    * - reproduce
@@ -367,8 +370,8 @@ _detector-neck-numerics
 
    * - gate
      - ``model_block``
-   * - evidence
-     - commit ``8a4a15a``, recorded 2026-12-14 on zc Linux, CPU
+   * - recorded
+     - 2026-12-14 on zc Linux, CPU
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
    * - reproduce
@@ -385,8 +388,8 @@ _sequence-lstm-real
 
    * - gate
      - ``ctest``
-   * - evidence
-     - commit ``8a4a15a``, recorded 2026-12-14 on zc Linux, CPU
+   * - recorded
+     - 2026-12-14 on zc Linux, CPU
    * - reproduce
      - ``conan create . -s build_type=Debug --build=missing, then ctest -R GraphBlobLstmReal (the case ships the model under test_package/resources)``
 
@@ -401,7 +404,7 @@ _decoder-executor-parity
 
    * - gate
      - ``ctest``
-   * - evidence
-     - commit ``8a4a15a``, recorded 2026-12-14 on zc Linux, CPU
+   * - recorded
+     - 2026-12-14 on zc Linux, CPU
    * - reproduce
      - ``conan create . -s build_type=Debug --build=missing, then ctest -R GraphBlobMinimindExecutor``

@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """A9 · the Sphinx structure and its guide/showcase commitments agree.
 
-The six-chapter page map is a structural contract: readers enter by the question
+The chapter page map is a structural contract: readers enter by the question
 they have, so a chapter that is missing, out of order, or not reachable from the
-root index breaks the map even when every individual page builds. The guide
-index and the showcase index are commitment tables: every guide page must be
-listed there and reachable through the Guides toctree, and every showcase page
-must be reachable through the Showcase toctree.
+root index breaks the map even when every individual page builds. Showcase is
+intentionally the first stop after Start here (quick start) because it answers
+what most readers arrive to see. The guide index and the showcase index are
+commitment tables: every guide page must be listed there and reachable through
+the Guides toctree, and every showcase page must be reachable through the
+Showcase toctree.
 
 Rules (the structural half of A9):
 
   S1 the root ``index.rst`` carries toctree captions in the documented order
-     ``Start here``, ``Guides``, ``Concepts``, ``Evidence & limits``,
-     ``Reference``, ``Development & provenance``, ``Showcase`` and each
-     toctree is non-empty;
+     ``Start here``, ``Showcase``, ``Guides``, ``Concepts``, ``Evidence & limits``,
+     ``Reference``, ``Development & provenance`` and each toctree is non-empty;
   S2 the root index toctrees contain ``guides/index`` and every ``guides/*.rst``
      page (a guide linked from Start here counts);
   S3 the commitment table in ``guides/index.rst`` names every guide page and
@@ -42,12 +43,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 SPHINX = pathlib.Path("docs/sphinx/source")
 CAPTIONS = [
     "Start here",
+    "Showcase",
     "Guides",
     "Concepts",
     "Evidence & limits",
     "Reference",
     "Development & provenance",
-    "Showcase",
 ]
 LITERAL = re.compile(r"^\s*\.\.\s+literalinclude::\s+(\S+)\s*$", re.M)
 
@@ -210,6 +211,11 @@ def selftest():
                     "   scope",
                     "",
                     ".. toctree::",
+                    "   :caption: Showcase",
+                    "",
+                    "   showcase/index",
+                    "",
+                    ".. toctree::",
                     "   :caption: Guides",
                     "",
                     "   guides/index",
@@ -234,11 +240,6 @@ def selftest():
                     "   :caption: Development & provenance",
                     "",
                     "   development/add-a-kernel",
-                    "",
-                    ".. toctree::",
-                    "   :caption: Showcase",
-                    "",
-                    "   showcase/index",
                     "",
                 ]
             ),

@@ -3,8 +3,8 @@ _`infinfer documentation`
 
 .. admonition:: Scope of this page
 
-   **Answers:** where to start, which chapter matches your task, and where the generated capability,
-   evidence, gallery and performance pages live.
+   **Answers:** where to start, what the applications show, which chapter matches your task, and
+   where the generated capability, evidence, gallery and performance pages live.
    **Not here:** the symbol-level reference (Doxygen) or measured numbers themselves.
 
 infinfer is a portable C11/C++17 compute-graph runtime for embedded inference and on-device
@@ -22,13 +22,15 @@ Where to start
      - Read
    * - New to the library
      - :doc:`guides/infr-quickstart` — read a ``.infr`` file and run one forward pass
+   * - Evaluating what it enables
+     - :doc:`showcase/index` — application cases first, each with its evidence status
    * - Deciding whether it fits
      - :doc:`scope` (what it refuses to be) and :doc:`capability` (the matrix, generated)
    * - Looking for a task
      - the guides below — toolchain, on-board acceptance, execution determinism, model mapping
    * - Auditing a claim
-     - :doc:`gallery` (claim + check + commit) and :doc:`evidence` (the numbers and how they are
-       recomputed)
+     - :doc:`gallery` (claim + gate + recorded evidence) and :doc:`evidence` (the numbers and how
+       they are recomputed)
 
 Contents
 --------
@@ -41,6 +43,12 @@ Contents
    scope
    install
    guides/infr-quickstart
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Showcase
+
+   showcase/index
 
 .. toctree::
    :maxdepth: 2
@@ -96,12 +104,6 @@ Contents
    development/add-a-kernel
    development/reproducing-the-checks
    development/doc-conventions
-
-.. toctree::
-   :maxdepth: 2
-   :caption: Showcase
-
-   showcase/index
 
 License
 -------

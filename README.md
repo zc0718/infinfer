@@ -16,7 +16,7 @@
 - **On-device adaptation is part of the runtime.** `GRAD` / `STEP` modes and persistent state slots let
   a device keep learning after it ships; the same graph runs in `EVAL` with no gradient buffer.
 - **Evidence has a ladder.** Every capability is a claim with an id, a level (L1–L5), the check that
-  keeps it true, and the commit it was recorded on.
+  keeps it true, and the date and host where it was recorded.
 
 ## What it is not
 
