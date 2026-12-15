@@ -1,6 +1,12 @@
 _`infinfer documentation`
 =========================
 
+.. admonition:: Scope of this page
+
+   **Answers:** where to start, which chapter matches your task, and where the generated capability,
+   evidence, gallery and performance pages live.
+   **Not here:** the symbol-level reference (Doxygen) or measured numbers themselves.
+
 infinfer is a portable C11/C++17 compute-graph runtime for embedded inference and on-device
 adaptation. This site is the task and evidence side of the documentation; the symbol-level
 contract lives in the Doxygen reference built from the same tree.
@@ -29,24 +35,72 @@ Contents
 
 .. toctree::
    :maxdepth: 2
+   :caption: Start here
    :numbered:
 
-   CMakeList <components/cmake>
-   Conanfile <components/conan>
-   Metadata <components/meta>
-   Capability surface <capability>
-   Evidence: the numbers are recomputed <evidence>
-   Gallery of claims <gallery>
-   On-device adaptation <guides/on-device-adaptation>
-   On-board acceptance <guides/on-board-acceptance>
-   Execution determinism <guides/execution-determinism>
-   Which toolchains may build this <guides/toolchain-scope>
-   Building without Conan <guides/building-without-conan>
-   How a tflite model maps onto these operators <guides/operator-mapping>
-   Reading a .infr file <guides/infr-quickstart>
-   Performance (measured) <performance>
-   Scope and boundaries <scope>
-   Capability showcase <showcase/index>
+   scope
+   install
+   guides/infr-quickstart
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Guides
+   :numbered:
+
+   guides/index
+   guides/on-device-adaptation
+   guides/on-board-acceptance
+   guides/execution-determinism
+   guides/toolchain-scope
+   guides/building-without-conan
+   guides/operator-mapping
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Concepts
+   :numbered:
+
+   concepts/index
+   concepts/graph-and-tensor
+   concepts/dtype-and-quant
+   concepts/blob-format
+   concepts/execution-modes
+   concepts/state
+   concepts/memory-model
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Evidence & limits
+   :numbered:
+
+   capability
+   evidence
+   gallery
+   performance
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Reference
+
+   reference/c-api
+   reference/kernel-contract
+   reference/error-codes
+   reference/config
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Development & provenance
+   :numbered:
+
+   development/add-a-kernel
+   development/reproducing-the-checks
+   development/doc-conventions
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Showcase
+
+   showcase/index
 
 License
 -------

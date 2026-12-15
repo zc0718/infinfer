@@ -1,6 +1,12 @@
 Which toolchains may build this
 ===============================
 
+.. admonition:: Scope of this page
+
+   **Answers:** which compilers may build this project and how that rule is enforced.
+   **Not here:** board acceptance results (see :doc:`on-board-acceptance`) or build recipes (see
+   :doc:`building-without-conan`).
+
 A library that claims to have no vendor lock-in has to answer this question in public:
 *which compilers can build it, and what happens to the ones that cannot.* The answer below is
 two lists and a test, and the test is the part that matters — a list without a rule is a
@@ -19,7 +25,7 @@ library cannot be built by a person who has not bought one.
 **De facto.** The embedded ecosystem already organises around it — it appears in the toolchain
 entry points of the implementations this project derives from, as a GNU triplet or a CMake
 toolchain file. That is what keeps the answer from being an opinion about compilers: the
-reference repositories vendored in this project (`workspace/referential_repos/`) offer
+reference repositories this project derives from offer
 `ncnn/toolchains/*.cmake` for `aarch64-linux-gnu`, `arm-linux-gnueabihf` and vendor RISC-V
 triplets, and the CMSIS-NN README that ships beside the kernels states plainly that the IAR
 compiler *is not tested* and *may have compilation or performance issues*.

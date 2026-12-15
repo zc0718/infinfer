@@ -1,6 +1,12 @@
 Adaptive PID, as one application
 ================================
 
+.. admonition:: Scope of this page
+
+   **Answers:** what the adaptive PID showcase runs, where it ran, and what it does not prove.
+   **Not here:** algorithm details of the learning runtime (see
+   :doc:`../guides/on-device-adaptation`) or a stability proof.
+
 What it is
 ----------
 

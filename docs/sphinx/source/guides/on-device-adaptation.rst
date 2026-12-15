@@ -1,6 +1,12 @@
 On-device adaptation
 ====================
 
+.. admonition:: Scope of this page
+
+   **Answers:** how a graph keeps learning on device with ``GRAD``/``STEP`` and what that costs.
+   **Not here:** an optimiser library or a PID application walkthrough (see
+   :doc:`../showcase/adaptive-pid`).
+
 A released model that keeps improving on the device is the reason this library has a training mode
 at all. The shape that gets there is not "train a network on an MCU" -- it is the one a practitioner
 would pick anyway: **freeze a pretrained encoder, train a small head on top.**

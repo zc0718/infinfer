@@ -31,7 +31,7 @@
 
 ```bash
 conan create . -s build_type=Release --build=missing   # build, install and run the package tests
-python3 .github/project/ci.sh                          # the project check suite, each check with --selftest
+bash .github/project/ci.sh                             # the project check suite, each check with --selftest
 python3 docs/build.py                                  # Doxygen (en/zh) + Sphinx (en)
 ```
 

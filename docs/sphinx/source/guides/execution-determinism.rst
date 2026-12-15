@@ -1,6 +1,12 @@
 Execution determinism
 =====================
 
+.. admonition:: Scope of this page
+
+   **Answers:** whether execution time depends on data on the measured targets, and what the
+   result means for this library's promises.
+   **Not here:** throughput or tier speedups (see :doc:`../performance`).
+
 "Execution time does not depend on the data" is a property people assume and rarely
 measure. This page reports the measurement, and the answer on the shipped M-profile
 build is the uncomfortable one: **it does depend on the data, for every floating-point

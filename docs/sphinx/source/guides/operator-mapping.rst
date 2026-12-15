@@ -1,6 +1,11 @@
 How a `.tflite` model maps onto these operators
 ===============================================
 
+.. admonition:: Scope of this page
+
+   **Answers:** which TFLite operators map onto library rows and which stay on the host.
+   **Not here:** ONNX mapping or per-cell test evidence (see :doc:`../capability`).
+
 This page records the operator-level decisions taken when a model from another
 runtime has to run here. They are decisions, not preferences: each one changes
 what a blob contains, so they are written down once instead of being re-argued

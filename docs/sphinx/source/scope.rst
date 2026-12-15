@@ -1,11 +1,14 @@
 Scope and boundaries
 ====================
 
+.. admonition:: Scope of this page
+
+   **Answers:** what infinfer is, what it deliberately refuses, and where each refusal is stated.
+   **Not here:** how to run a model (see :doc:`guides/infr-quickstart`) or which cells are
+   implemented today (see :doc:`capability`).
+
 What this library is, what it refuses to be, and why the refusals are part of the design rather
 than a backlog. Each line below is checkable against the code: the third column says where.
-
-这个库是什么、明确不做成什么，以及为什么"不做"是设计的一部分而不是待办。每一行都可以对着代码
-核对：第三列说明去哪儿核对。
 
 What it is
 ----------
@@ -14,10 +17,6 @@ A kernel and graph runtime for inference on parts with 64 KiB of RAM and no allo
 behind one registry, a fp32 graph executor that rebuilds its own arena layout from the blob, and a
 per-tier dispatch table. The operators are enumerated by :doc:`capability`, which is generated from
 the same matrix the tests read.
-
-一个面向"64 KiB RAM、没有分配器"那颗芯片的内核与图运行时：C11 内核挂在同一个注册表后面，fp32
-图层执行器自己从 blob 重新推出 arena 布局，档位分发是一张表。算子由 :doc:`capability` 枚举，而
-那一页与测试读的是同一份矩阵。
 
 What it is not
 --------------
@@ -53,31 +52,22 @@ What it is not
    * - LLMs on an MCU
      - Memory, not kernels, is the binding constraint; the MCU tier promises the conv/fc/recurrent
        families and nothing beyond them.
-     - ``workspace/PLAN-2026-11-25.md`` §6, item 10
+     - the development ledger (not shipped with this tree)
 
    * - A training framework
      - The execution modes are ``EVAL``, ``GRAD`` and ``STEP`` with a caller-owned tape; there is no
        optimiser, no dataset loop and no QAT.
-     - ``workspace/PLAN-2026-11-25.md`` §2.3, §6 item 13
+     - the development ledger (not shipped with this tree)
 
 How the refusals are kept honest
 --------------------------------
 
-A refusal is only worth something if a test can see it. Three mechanisms, all in the gate suite:
-
-一条"拒绝"只有在测试能看见它时才有价值。三道机制，都在门禁里：
+A refusal is only worth something if a test can see it. Three mechanisms, all in the check suite:
 
 - **The matrix is the single source.** A capability that is claimed without a test that judges it
-  fails ``census_gate``; a page that drifts from the matrix fails ``capability_surface.py --check``.
-- **Every gate proves it can go red.** ``ci.sh`` runs each gate twice, once against the real tree and
-  once against a fixture built to break exactly that rule (``--selftest``).
+  fails the census check; a page that drifts from the matrix fails ``capability_surface.py --check``.
+- **Every check proves it can go red.** The project check suite runs each check twice, once against
+  the real tree and once against a fixture built to break exactly that rule (``--selftest``).
 - **Expectations come from outside where possible.** The layered operators are compared against the
   generator's own Python, the ONNX-shaped LSTM step against ONNX Runtime, and the tier rows against
   the scalar row on the same target -- never against a second run of the code under test.
-
-- **矩阵是唯一事实。** 没有测试判定的能力过不了 ``census_gate``；与矩阵漂移的页面过不了
-  ``capability_surface.py --check``。
-- **每道门禁都证明自己能红。** ``ci.sh`` 把每道门禁跑两次：一次对着真树，一次对着"专门破坏这条
-  规则"的夹具（``--selftest``）。
-- **期望值尽量来自外部。** 分层算子对着生成器自己的 Python 比，ONNX 形状的 LSTM 步进对着
-  ONNX Runtime 比，档位行对着同一目标上的 scalar 行比——从不与被测代码的第二次运行比。

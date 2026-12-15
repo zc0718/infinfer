@@ -1,6 +1,12 @@
 On-board acceptance
 ===================
 
+.. admonition:: Scope of this page
+
+   **Answers:** how a board is admitted, what the five evidence levels mean, and what the measured
+   ceiling is.
+   **Not here:** toolchain admission rules (see :doc:`toolchain-scope`) or how to add a board.
+
 "The artifact runs on a board" is a claim with five different meanings, and most
 of the time nobody says which one they mean. This page fixes the five, says what
 each one rules out, and names the instrument that produces each.
@@ -130,7 +136,7 @@ without a second emulator installed.
 Two of the four written here carry the **part's own memory map**: the STM32U575
 uses ST's linker script for that exact suffix (768K RAM, 2M flash), and the
 GD32L233 uses the GD32L233CC board definition that also names its OpenOCD script
-(32K/256K). Both files are kept verbatim in ``workspace/datasheets/`` with the
+(32K/256K). Both files are kept verbatim in the development archive with the
 line each number came from.
 
 The other two still run on a declared **floor** -- the work area of the OpenOCD
@@ -141,7 +147,7 @@ the F207ZG and F217IG but none for the F205 — nor does that config name a suff
 so no single map would apply. Board selection is not a fixed decision here; the
 requirement is *architecture isomorphic, representative part*, and the F207ZG
 meets it while also carrying ST's own map. The GD32F470 stays on its floor: no
-artifact was reachable at all (see ``workspace/datasheets/SOURCES.md``), and that
+artifact was reachable at all (the development archive records the sources), and that
 gap does not block anything, because the M4 profile already has a real-map
 witness in the STM32F407. A floor is used as a floor: the
 chains that do not fit are declared in ``chains_why``, which is the same

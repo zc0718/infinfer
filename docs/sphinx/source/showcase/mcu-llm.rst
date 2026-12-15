@@ -1,6 +1,12 @@
 A language model on a microcontroller
 =====================================
 
+.. admonition:: Scope of this page
+
+   **Answers:** what a language model on an MCU means here and which rungs of the ladder are still
+   open.
+   **Not here:** chip-level throughput or a deployable model-size claim (see :doc:`../scope`).
+
 What it is
 ----------
 

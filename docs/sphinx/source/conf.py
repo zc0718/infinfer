@@ -60,7 +60,7 @@ exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
 
 # internationalization configuration
 languages = [lang_tag_map.get(_) for _ in _metadata.get('doc_languages')]
-language = 'zh_CN'  # default language
+language = 'en'  # Sphinx delivery language (Doxygen keeps en/zh)
 locale_dirs = ['../locales/']  # translation scripts
 gettext_compact = False
 gettext_uuid = True

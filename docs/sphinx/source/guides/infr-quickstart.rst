@@ -1,6 +1,12 @@
 Reading a `.infr` file: a quick start
 =====================================
 
+.. admonition:: Scope of this page
+
+   **Answers:** how to read a ``.infr`` file and run one forward pass from C or Python, and which
+   three facts decide whether the file fits.
+   **Not here:** the full symbol reference (Doxygen) or per-operator evidence (see :doc:`../capability`).
+
 This page is for someone who has a `.infr` file and wants to know what to do with
 it. It gives the shape of the format, the two ways to consume the library, and the
 three things that decide whether it fits: which operator names a graph can carry,

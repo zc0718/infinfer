@@ -1,15 +1,18 @@
 Evidence: the numbers here are recomputed, not typed
 ====================================================
 
+.. admonition:: Scope of this page
+
+   **Answers:** which numbers on this site are recomputed by a check, what each number
+   means, and where the check lives.
+   **Not here:** the capability declaration or measured tier speeds; those live in
+   :doc:`capability` and :doc:`performance`.
+
 A page of claims is worth what its provenance is worth, so the numbers this site depends on
 are published together with the check that keeps them true. Each one is produced by a gate
 in ``.github/project/`` that runs in CI, and each gate is red when the number drifts in
 **either** direction: down means a capability was withdrawn, up means the recorded value
 is stale.
-
-本页上的每个数都由 ``.github/project/`` 里的门禁在 CI 中重算，并且**两个方向**漂移都会
-变红：变小说明能力被撤走，变大说明记录过期。数字与保住它的检查放在一起，读者才能判断
-该不该信。
 
 How far differentiability reaches
 ---------------------------------

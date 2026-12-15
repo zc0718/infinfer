@@ -410,6 +410,34 @@
       "status": "covered",
       "by": "vendor_gate.py:V1",
       "what": "with the vendor option off, the object defines none of the backend's symbols; with it on, it defines them (V2), so V1 cannot pass because the branch is empty"
+    },
+    {
+      "id": "docshape",
+      "from": "project",
+      "status": "covered",
+      "by": "docshape_gate.py",
+      "what": "every Sphinx page carries a Scope of this page admonition with Answers and Not here lines, so a reader can tell what a page promises and what belongs on another page"
+    },
+    {
+      "id": "doclang",
+      "from": "project",
+      "status": "covered",
+      "by": "doclang_gate.py",
+      "what": "Sphinx is English-only: conf.py pins en and no RST page contains CJK text; Doxygen .dox pages carry balanced [en] and [zh] markers"
+    },
+    {
+      "id": "docpath",
+      "from": "project",
+      "status": "covered",
+      "by": "docpath_gate.py",
+      "what": "neither Sphinx nor Doxygen pages point at workspace paths or doxygen/build artefacts, every :doc: reference resolves, and every literalinclude exists"
+    },
+    {
+      "id": "guidefull",
+      "from": "project",
+      "status": "covered",
+      "by": "guidefull_gate.py",
+      "what": "the six-chapter page map keeps its caption order, the Guides toctree and guides/index commitment table cover every guide page, and the Showcase toctree covers every showcase page"
     }
   ]
 }

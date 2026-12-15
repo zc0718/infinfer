@@ -37,13 +37,13 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 # Group -> (scan roots, suffixes, limit). A limit is a ratchet ceiling: it may
-# only go down. `docs/sphinx/source` still names the template in the three
-# configuration pages; P0 removed README and index.rst, P1 removed the Doxygen
-# tree, and the structure pass removes the remaining pages.
+# only go down. P0 removed README and index.rst, P1 removed the Doxygen tree,
+# and the structure pass deletes the three template configuration pages, so all
+# three groups are at zero.
 GROUPS = {
     "README.md": ((pathlib.Path("README.md"),), (".md",), 0),
     "docs/doxygen/dox": ((pathlib.Path("docs/doxygen/dox"),), (".dox", ".cxx"), 0),
-    "docs/sphinx/source": ((pathlib.Path("docs/sphinx/source"),), (".rst",), 3),
+    "docs/sphinx/source": ((pathlib.Path("docs/sphinx/source"),), (".rst",), 0),
 }
 
 PATTERNS = (

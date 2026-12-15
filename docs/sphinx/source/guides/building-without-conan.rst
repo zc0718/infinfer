@@ -1,6 +1,12 @@
 Building without Conan
 ======================
 
+.. admonition:: Scope of this page
+
+   **Answers:** how to build the library with plain CMake and a C/C++ compiler, and what that path
+   does not provide.
+   **Not here:** adding dependencies or choosing a cross toolchain (see :doc:`toolchain-scope`).
+
 The README's entry point is `conan create`, and for most users that is the right
 one: it resolves the toolchain, builds, runs the test suite and leaves a package
 behind. But it is not the only entry, and until this page existed the

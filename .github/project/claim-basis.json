@@ -277,7 +277,7 @@
         "skip": 6,
         "fail": 0
       },
-      "board_note": "the 32K M3 part is the CC2538 (Renode's own description). On the authored side the tightest is the 32K GD32L233, which runs seven of the eight chains; the 32K GD32F470 runs seven of eight for a different reason -- its figure is still the OpenOCD work area, because no artifact for that part could be obtained (`workspace/datasheets/SOURCES.md`). Two of the four authored platforms carry the part's real map (ST's own linker script for the U575, a community board definition for the L233); the other two keep a declared floor and say so",
+      "board_note": "the 32K M3 part is the CC2538 (Renode's own description). On the authored side the tightest is the 32K GD32L233, which runs seven of the eight chains; the 32K GD32F470 runs seven of eight for a different reason -- its figure is still the OpenOCD work area, because no artifact for that part could be obtained (the development archive records the sources). Two of the four authored platforms carry the part's real map (ST's own linker script for the U575, a community board definition for the L233); the other two keep a declared floor and say so",
       "not_claimed": "throughput or timing of any kind. Renode is not cycle accurate; this claim is about booting a named board, not about how fast it runs (plan P4.2b, ladder L5)",
       "reproduce": "python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-stm32f407 renode-m3-cc2538 renode-m7-stm32f767 renode-m33-stm32wba52 renode-rv64-virt-v --no-variants  and  python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-gd32f470 renode-m23-gd32l233 renode-m3-stm32f205 renode-m33-stm32u575 --no-variants  (needs the house toolchains and Renode; see toolchains.json:heavy_checks)",
       "toolchain": {
@@ -360,7 +360,7 @@
       "chains": {
         "minimind_q8": "PASS on the host and all fourteen target cells (eight boards and six compile-option variants), m4-an386 included: 32 nodes, one `dequantize` per quantised matrix, logits compared within 1e-5 of a reference the emitter computed from the very bytes in the blob; the same chain also passes on `renode-m4-stm32f407` (semihosting exit 0), which is the level-3 leg"
       },
-      "not_claimed": "int8 arithmetic or precision. The dot products are fp32 -- what is int8 is the storage, dequantised a row at a time -- and the fixture is the 1-layer nano model, so nothing here says anything about a task. The accuracy question was measured once on trained weights (per-channel 499/512 argmax agreement on 512 positions, workspace/audit/a1-int8-llm-ruling.md) and that measurement is explicitly not a public claim",
+      "not_claimed": "int8 arithmetic or precision. The dot products are fp32 -- what is int8 is the storage, dequantised a row at a time -- and the fixture is the 1-layer nano model, so nothing here says anything about a task. The accuracy question was measured once on trained weights (per-channel 499/512 argmax agreement on 512 positions, recorded in the development archive) and that measurement is explicitly not a public claim",
       "reproduce": "python3 .github/project/qa/kat/run_kat.py --chain minimindq8",
       "level": 2
     },
