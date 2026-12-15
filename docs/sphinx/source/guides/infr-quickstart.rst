@@ -13,8 +13,8 @@ three things that decide whether it fits: which operator names a graph can carry
 what the slot header says, and where the RAM goes.
 
 Everything below runs against the installed package, with no QA tree on the include
-path: the decoder (`infr_blob_graph_*`, `include/infinfer/format/blob_graph.h`) and
-the Python loader (`infinfer_python.load`) are part of the library.
+path: the decoder (`infr_blob_graph_*`) and the Python loader (`infinfer_python.load`)
+are part of the library.
 
 Two ways to consume the library
 -------------------------------
@@ -66,7 +66,7 @@ optional quantisation record, and a payload. Run it with:
 Reading the graph
 -----------------
 
-`infinfer/format/blob_graph.h` turns the graph section into records, and then into the two arrays
+The blob-graph decoder turns the graph section into records, and then into the two arrays
 `infr_graph_init` wants:
 
 .. code-block:: c
@@ -99,14 +99,45 @@ bytes go. That is why `infr_blob_graph_constants` exists as a separate call inst
 hidden inside `infr_graph_init`: the RAM cost equals the parameter size, and a caller on a
 microcontroller should see that cost in their own code rather than discover it in a map file.
 
+A complete program: run-a-blob
+------------------------------
+
+This program is the single source used by both the Doxygen tutorial and this page. It decodes
+a `.infr` image, plans and builds the runtime graph, runs one forward pass, and compares the
+result with the committed expectation:
+
+.. literalinclude:: ../../../doxygen/dox/demos/run-a-blob.cxx
+   :language: c++
+   :caption: `run-a-blob.cxx` (EX-1)
+
+Run against the `k2_conv_micro` fixture, it prints:
+
+.. literalinclude:: ../_generated/run_a_blob.txt
+   :language: text
+
+The translation happens before execution: the image has 12 slots and 6 nodes, while the
+plan builds 14 slots and 8 nodes because a fused activation becomes a kernel chain and the
+`mean_hw` alias becomes a `mean` node. The six constants are copied into the graph's
+parameter leg by `infr_blob_graph_constants`.
+
+What this example shows when it breaks:
+
+- Omitting `infr_blob_graph_constants` leaves the weight slots zero; the program exits
+  non-zero with a large `max|y - expect|` instead of the tolerance above.
+- Giving the workspace leg only `plan.workspace_bytes` lets `infr_graph_init` succeed but
+  makes `infr_graph_forward` return `INFR_ERR_BUFFER_TOO_SMALL` (3): the `mean` node borrows
+  a plane buffer during forward, and the plan's byte count is the slot floor, not a forward
+  budget.
+
 What the slot header carries
 ----------------------------
 
 The four fields people ask about first, with the version each appeared in:
 
 ``dtype``
-   ``1`` fp32, ``2`` int8, ``3`` int32. There is no int4: nothing in the library
-   reads or writes four-bit payloads today, in the blob or in a kernel.
+   ``1`` fp32, ``2`` int8, ``3`` uint8, ``4`` int16, ``5`` int32. There is no int4:
+   nothing in the library reads or writes four-bit payloads today, in the blob or in a
+   kernel.
 
 ``quant``
    A kind (``none`` / ``tensor`` / ``channel``), a scale, a zero point, and, for
@@ -117,8 +148,8 @@ The four fields people ask about first, with the version each appeared in:
    One byte, v3 and later. Bit 0 is ``SLOT_FLAG_PERSISTENT``: the graph keeps
    this buffer across calls (a KV cache, an LSTM state). Bit 1 is reserved for
    ``SLOT_FLAG_WEIGHT_TILE4`` -- the slot's weights are already in the packing
-   ``src/kernel/arm_neon/fc.c`` reads with ``vld4q_f32``. **No importer emits bit
-   1 yet**, and the reason is worth reading before you emit it yourself: the
+   the NEON consumer reads with ``vld4q_f32``. **No importer emits bit 1 yet**,
+   and the reason is worth reading before you emit it yourself: the
    packed consumer exists only under an ARM guard with a different permutation on
    32-bit ARM, so a tile4 payload read on another target is read as row-major and
    answers wrong numbers without failing.
@@ -131,22 +162,13 @@ A reader that handles ``walk_slots`` handles all four.
 Who writes them, and what proves the writers agree with the readers
 -------------------------------------------------------------------
 
-``.github/project/qa/prep/blobfmt.py`` builds, reads and **re-emits** blobs. Its
-self test is the thing to run before trusting an edit:
-
-.. code-block:: bash
-
-   python3 .github/project/qa/prep/blobfmt.py --selftest
-
-The last line of that output matters more than the rest:
-
-.. code-block:: text
-
-   [blobfmt:selftest] PASS rebuild round trip 41/41 byte-identical
-
-Forty-one committed blobs, decoded and written back, byte for byte. That check
-exists because a writer and a reader can share the same misunderstanding, and a
-round trip that only agrees with itself proves nothing.
+The Python importer writes `.infr` images and the C/C++ readers decode them. Both
+sides are held to the same byte layouts, and a round-trip self test decodes and
+re-emits the committed images byte for byte. That check exists because a writer
+and a reader can share the same misunderstanding, and a round trip that only
+agrees with itself proves nothing. The decoder accepts format versions 2 through
+6; a record shape it does not recognise is refused with `INFR_ERR_UNSUPPORTED`
+rather than skipped.
 
 Two numbers worth carrying away
 -------------------------------

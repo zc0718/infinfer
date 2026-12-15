@@ -1,0 +1,3 @@
+k7_adapt: 4->6->6->2, 72 parameters, 40 steps, lr=0.05
+loss(0)=1.349326 loss(1)=1.300618 loss(40)=3.236286e-06
+persist=288 B retain=752 B; matches expect.bin: yes

@@ -437,7 +437,14 @@
       "from": "project",
       "status": "covered",
       "by": "guidefull_gate.py",
-      "what": "the six-chapter page map keeps its caption order, the Guides toctree and guides/index commitment table cover every guide page, and the Showcase toctree covers every showcase page"
+      "what": "the six-chapter page map keeps its caption order, the Guides toctree and guides/index commitment table cover every guide page, every guide page carries a resolving literalinclude, and the Showcase toctree covers every showcase page"
+    },
+    {
+      "id": "example-outputs",
+      "from": "project",
+      "status": "covered",
+      "by": "example_outputs_gate.py",
+      "what": "the committed `_generated/` outputs match a fresh run of `make_outputs.py`/`make_figures.py`, figures match their regenerated PNGs when matplotlib is available, their Sphinx copies are current, and no unregistered generated file is silently added"
     }
   ]
 }

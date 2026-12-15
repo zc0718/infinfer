@@ -44,12 +44,34 @@ separate "PID tuner" to test, version or explain. And the frozen part stays froz
 that turns the error history into features sits in an ``EVAL`` graph with **no gradient buffers at
 all**, so "frozen" is a property of the wiring rather than of discipline.
 
+The training primitive, measured
+--------------------------------
+
+The mechanism this application stands on is a 4→6→6→2 MLP trained in place for 40
+steps from the `k7_adapt` fixture. The source is
+:doc:`../guides/on-device-adaptation`; its printed summary is:
+
+.. literalinclude:: ../_generated/train_summary.txt
+   :language: text
+
+.. _fig-train-loss:
+
+.. figure:: ../../images/OUT_train_loss.png
+   :alt: Loss versus training step for the k7_adapt 4-6-6-2 MLP on a log scale
+   :width: 85%
+
+   Loss over 40 SGD steps, on a log scale. The curve does **not** show that the
+   gradients are correct -- that is pinned by the `k7_adapt` finite-difference
+   and independent-reference checks; it shows only that the loss falls inside
+   40 steps. This is the training primitive, not a PID application result.
+
 Where it ran
 ------------
 
-**Not yet, as an application.** The mechanism underneath it is measured:
-:doc:`../guides/on-device-adaptation` shows the freeze-encoder/train-head shape running with a
-``STEP`` graph and a three-line loop, and that is the part this page would otherwise be assuming.
+**The mechanism has run; the PID application has not yet.** The training
+primitive above ran on the host, and the same fixture is asserted on twelve
+target cells by the KAT chains. The closed-loop PID case described on this page
+is not built yet.
 
 When the example lands it will be graded here, in the same vocabulary as every other page: ``host``
 first, then ``one target``, then the memory budget on that target.

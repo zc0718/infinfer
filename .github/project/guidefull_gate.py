@@ -21,12 +21,15 @@ Rules (the structural half of A9):
   S4 the Showcase toctree contains ``showcase/index`` and the toctree inside
      ``showcase/index.rst`` names every ``showcase/*.rst`` page;
   S5 every toctree entry resolves to an existing page.
+  S6 every guide page carries at least one ``literalinclude`` whose file exists
+     (the P3 example pass: a guide without an included source/output is prose
+     that can drift from the code it describes).
 
-The example and evidence completeness rules (literalinclude, claim pointer,
-"what it is not", showcase figure/status) arrive with the example pass; this
-gate keeps the structure honest in the meantime.
+The remaining evidence-completeness rules (claim pointer, "what it is not",
+showcase figure/status) arrive with the showcase pass; this gate keeps the
+structure and guide examples honest in the meantime.
 
-``--selftest`` proves each structural rule can fail.
+``--selftest`` proves each rule can fail.
 """
 
 import argparse
@@ -46,6 +49,7 @@ CAPTIONS = [
     "Development & provenance",
     "Showcase",
 ]
+LITERAL = re.compile(r"^\s*\.\.\s+literalinclude::\s+(\S+)\s*$", re.M)
 
 
 def rel_pages(source, subdir):
@@ -149,6 +153,24 @@ def check(root=ROOT):
         if extra:
             problems.append(f"guides/index.rst: commitment table names non-guide page(s): {', '.join(extra)}")
 
+    # S6: every guide page has at least one included artifact, and the include's
+    # target exists. This is what keeps a guide from becoming prose that talks
+    # about an example the reader cannot see.
+    for guide in sorted(guide_pages):
+        page = source / f"{guide}.rst"
+        text = page.read_text(encoding="utf-8", errors="replace")
+        includes = LITERAL.findall(text)
+        if not includes:
+            problems.append(f"{guide}.rst: guide page has no literalinclude example")
+            continue
+        for path in includes:
+            if path.startswith("/"):
+                candidate = source / path.lstrip("/")
+            else:
+                candidate = page.parent / path
+            if not candidate.is_file():
+                problems.append(f"{guide}.rst: literalinclude '{path}' names no file")
+
     showcase_index = source / "showcase" / "index.rst"
     showcase_pages = rel_pages(source, "showcase")
     if not showcase_index.is_file():
@@ -230,7 +252,10 @@ def selftest():
         (source / "guides/index.rst").write_text(
             "Guides\n======\n\n.. list-table::\n\n   * - :doc:`a`\n     - question\n", encoding="utf-8"
         )
-        (source / "guides/a.rst").write_text("Guide\n=====\n", encoding="utf-8")
+        (source / "example.c").write_text("int example(void) { return 0; }\n", encoding="utf-8")
+        (source / "guides/a.rst").write_text(
+            "Guide\n=====\n\n.. literalinclude:: ../example.c\n", encoding="utf-8"
+        )
         (source / "showcase/index.rst").write_text(
             "Showcase\n========\n\n.. toctree::\n\n   showcase-a\n", encoding="utf-8"
         )
@@ -258,6 +283,18 @@ def selftest():
             failures += 1
             print(f"[guidefull:selftest] FAIL an unlisted guide should fail, got {check(root)}")
         (source / "guides/b.rst").unlink()
+
+        guide_a = source / "guides/a.rst"
+        clean_guide_a = guide_a.read_text(encoding="utf-8")
+        guide_a.write_text("Guide\n=====\n", encoding="utf-8")
+        if not any("has no literalinclude" in p for p in check(root)):
+            failures += 1
+            print(f"[guidefull:selftest] FAIL a guide without an example should fail, got {check(root)}")
+        guide_a.write_text("Guide\n=====\n\n.. literalinclude:: ../missing.c\n", encoding="utf-8")
+        if not any("names no file" in p for p in check(root)):
+            failures += 1
+            print(f"[guidefull:selftest] FAIL a missing literalinclude file should fail, got {check(root)}")
+        guide_a.write_text(clean_guide_a, encoding="utf-8")
 
         guide_index = source / "guides/index.rst"
         clean_guides = guide_index.read_text(encoding="utf-8")
@@ -298,7 +335,7 @@ def main():
             print(f"[guidefull] {problem}", file=sys.stderr)
         print(f"[guidefull] FAIL ({len(problems)} problem(s))", file=sys.stderr)
         return 1
-    print("[guidefull] OK (chapter order, guides commitment table and showcase toctree agree)")
+    print("[guidefull] OK (chapter order, guide commitments, guide examples and showcase toctree agree)")
     return 0
 
 

@@ -3,8 +3,8 @@ Building without Conan
 
 .. admonition:: Scope of this page
 
-   **Answers:** how to build the library with plain CMake and a C/C++ compiler, and what that path
-   does not provide.
+   **Answers:** how to build the library with a plain C/C++ compiler and no package manager, and
+   what that path does not provide.
    **Not here:** adding dependencies or choosing a cross toolchain (see :doc:`toolchain-scope`).
 
 The README's entry point is `conan create`, and for most users that is the right
@@ -18,42 +18,26 @@ The recipe
 
 From a fresh clone, with no package manager involved:
 
-.. code-block:: sh
+.. literalinclude:: ../../scripts/build_without_conan.sh
+   :language: sh
+   :caption: `build_without_conan.sh`
 
-   # 1. compile every translation unit in the library
-   for f in $(find src -name '*.c' -o -name '*.cpp'); do
-       case "$f" in
-           *.c)   cc  -std=c11   -O2 -Iinclude -c "$f" -o "build/$(echo "$f" | tr / _).o" ;;
-           *.cpp) c++ -std=c++17 -O2 -Iinclude -c "$f" -o "build/$(echo "$f" | tr / _).o" ;;
-       esac
-   done
+A **C** consumer of this library links with `-lstdc++`, because the runtime
+layer is C++ and the C API is a façade over it. That is not an accident of the
+build; it is what "one library, two dialects" costs, and hiding it would only
+move the surprise later.
 
-   # 2. archive it
-   ar rcs build/libinfinfer.a build/*.o
-
-   # 3a. use it from C
-   cc -std=c11 -Iinclude main.c build/libinfinfer.a -lm -lstdc++ -o my_app
-
-   # 3b. or from C++, where no `-lstdc++` is needed because the driver already links it
-   c++ -std=c++17 -Iinclude main.cpp build/libinfinfer.a -lm -o my_app
-
-The last line is worth a note: a **C** consumer of this library links with
-`-lstdc++`, because the runtime layer is C++ and the C API is a façade over it.
-That is not an accident of the build; it is what "one library, two dialects"
-costs, and hiding it would only move the surprise later.
-
-Nothing is skipped. The template used to ship two demonstration units that could
-not build this way (``src/cpptest.cpp`` included ``<Eigen/Dense>``,
-``src/etl.cpp`` included ``<etl/algorithm.h>``); they were removed on 2026-12-08,
-so the rule is now the strong one: **every** translation unit under ``src/``
-builds with a compiler and ``-Iinclude``, and the gate fails if one stops doing
-so. `DEMO_UNITS` in the gate is an empty set kept as the place a future
-exemption has to declare itself.
+Nothing is skipped. The template once shipped two demonstration units that could
+not build this way (one needed Eigen, one ETL); they were removed, so the rule is
+now the strong one: **every** translation unit in the library builds with a
+compiler and `-Iinclude`, and the gate fails if one stops doing so. The empty
+exemption set in the gate is kept as the place a future exemption has to declare
+itself.
 
 What is measured, and what is not
 ----------------------------------
 
-Measured by the gate on every run: **all** translation units under ``src/``
+Measured by the gate on every run: **all** translation units in the library
 compile with the commands above (2026-12-08: 103 objects, no exceptions), the
 archive is about 180 KB, and a consumer compiled with `cc` links against it and
 runs — it initialises the registry and resolves `relu`, which means the
@@ -107,4 +91,4 @@ A library that can only be built through one package manager has a dependency on
 that package manager, and "no vendor lock-in" that stops short of the build
 system is a narrower promise than it sounds. The useful test is not whether Conan
 is available but whether the source is self-sufficient: one compiler, one include
-path, one archive. It is, and the two files above are the whole of the exception.
+path, one archive. It is, and the example above is the whole of the recipe.

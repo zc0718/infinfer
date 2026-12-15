@@ -33,6 +33,8 @@ contract and is checked against the site structure.
      - How do I build the library with plain CMake and no Conan?
    * - :doc:`operator-mapping`
      - How does a TFLite model map onto the library's operators?
+   * - :doc:`measuring-on-an-emulator`
+     - What can an emulator A/B instruction-count comparison show, and what can it not?
 
 Measurement and evidence questions move to :doc:`../capability`, :doc:`../evidence`,
 :doc:`../gallery` and :doc:`../performance`.

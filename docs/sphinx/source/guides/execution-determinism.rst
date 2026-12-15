@@ -15,10 +15,10 @@ operator, and the cause is the ABI rather than any single kernel.**
 The instrument
 --------------
 
-``python3 .github/project/qa/kat/run_trace.py`` builds one image per (operator, input
-set), runs each under QEMU with ``-d exec`` and compares the **executed translation
-blocks**: the count first, then a hash of the block sequence, because two runs with the
-same count but a different order are still a difference.
+The trace instrument builds one image per (operator, input set), runs each under QEMU
+with ``-d exec`` and compares the **executed translation blocks**: the count first,
+then a hash of the block sequence, because two runs with the same count but a
+different order are still a difference.
 
 Why this is the right instrument for the question, and why it is not a timer:
 
@@ -33,7 +33,14 @@ The inputs are adversarial on purpose. Seven sets cover ordinary positives, nega
 exact zero, saturated magnitudes, subnormals and ``-0.0``, NaN and ``±inf``, the ``±88``
 boundary of the nonlinearities, and a dense sweep as the boring control. Uniform random
 floats reach none of those branches, so a random-only corpus would "prove" data
-independence for code that is famously data dependent.
+independence for code that is famously data dependent. The seven sets are the
+`trace_value` table in the probe:
+
+.. literalinclude:: ../../../../.github/project/qa/kat/trace_probe.c
+   :language: c
+   :start-at: /* Seven shapes of input
+   :end-before: static void trace_fill
+   :caption: Seven input sets in the trace probe
 
 The result
 ----------

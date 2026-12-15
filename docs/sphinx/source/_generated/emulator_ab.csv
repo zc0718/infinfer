@@ -1,0 +1,5 @@
+case,F0 instructions,F1 instructions,ratio,control
+k2i8,"135,092","78,974",1.71×,1.94×
+detector_i8,"56,731,274","48,646,710",1.17×,1.59×
+minimindnano,"3,482,490","3,482,490",1.00×,1.85×
+detector_tflite,"59,377,817","29,596,052",2.01×,2.04×

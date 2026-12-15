@@ -14,9 +14,9 @@ each one rules out, and names the instrument that produces each.
 The ladder
 ----------
 
-The ladder is data, not prose: it lives in ``.github/project/claim-basis.json``
-under ``levels``, every claim carries its ``level``, and ``claim_gate.py``
-enforces three rules on top of it. If a level is missing from the file, or a
+The ladder is data, not prose: it lives in the claim-basis data file under
+``levels``, every claim carries its ``level``, and ``claim_gate.py`` enforces
+three rules on top of it. If a level is missing from the file, or a
 claim forgets to name one, or a claim at level 3 quotes a throughput number, the
 gate is red.
 
@@ -70,10 +70,14 @@ vocabulary outright.
 The second track
 ----------------
 
-``python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-…`` runs
-the same KAT images on vendor board models. It is a second track, not a
-replacement: the QEMU sweep stays the default, because it is the one that runs
-without a second emulator installed.
+The board runner runs the same KAT images on vendor board models. It is a second
+track, not a replacement: the QEMU sweep stays the default, because it is the one
+that runs without a second emulator installed. Each board is described by a small
+profile; the STM32F407 entry is shown here in full:
+
+.. literalinclude:: ../../../../.github/project/qa/boards/renode-m4-stm32f407.json
+   :language: json
+   :caption: Board profile for the STM32F407 Discovery model
 
 .. list-table::
    :widths: 30 12 22 36
@@ -169,14 +173,13 @@ What it takes to add one
 
 Three things, and the first two are files of three lines:
 
-#. a platform overlay in ``.github/project/qa/renode/platforms/`` that ``using``\ s
-   the board description Renode already ships and adds exactly one line --
-   ``semihosting: CPU.SemihostingHandler @ cpu``. Without it Renode prints
-   ``Semihosting handler is not registered`` and *keeps running*, so a failing
-   KAT looks like a hang;
-#. a board profile in ``.github/project/qa/boards/`` with ``backend: renode``, the
-   flash origin and the RAM length -- the same ``ld`` block the QEMU profiles use,
-   so one linker script serves both tracks;
+#. a platform overlay that ``using``\ s the board description Renode already
+   ships and adds exactly one line -- ``semihosting: CPU.SemihostingHandler @
+   cpu``. Without it Renode prints ``Semihosting handler is not registered`` and
+   *keeps running*, so a failing KAT looks like a hang;
+#. a board profile with ``backend: renode``, the flash origin and the RAM length
+   -- the same ``ld`` block the QEMU profiles use, so one linker script serves
+   both tracks;
 #. nothing else. The driver already reports its verdict through semihosting on
    ARM and through the SiFive finisher word on RISC-V, and the runner reads both.
 

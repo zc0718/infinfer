@@ -25,10 +25,10 @@ library cannot be built by a person who has not bought one.
 **De facto.** The embedded ecosystem already organises around it — it appears in the toolchain
 entry points of the implementations this project derives from, as a GNU triplet or a CMake
 toolchain file. That is what keeps the answer from being an opinion about compilers: the
-reference repositories this project derives from offer
-`ncnn/toolchains/*.cmake` for `aarch64-linux-gnu`, `arm-linux-gnueabihf` and vendor RISC-V
-triplets, and the CMSIS-NN README that ships beside the kernels states plainly that the IAR
-compiler *is not tested* and *may have compilation or performance issues*.
+reference repositories this project derives from offer CMake toolchain files for
+`aarch64-linux-gnu`, `arm-linux-gnueabihf` and vendor RISC-V triplets, and the
+CMSIS-NN README that ships beside the kernels states plainly that the IAR compiler
+*is not tested* and *may have compilation or performance issues*.
 
 Admitted
 --------
@@ -51,13 +51,21 @@ Admitted
    * - Clang / LLVM
      - Apache-2.0 with the LLVM exception
      - the reference tier, proven by measurement rather than by intention: clang 18.1.3
-       compiles `contract.c`, `dispatch.c` and all nineteen `src/kernel/scalar/*.c` files —
+       compiles `contract.c`, `dispatch.c` and all nineteen reference-tier C files —
        twenty-one of twenty-one translation units — with `-std=c11 -Iinclude`. It is also what
        runs the quality gates (`clang-format`, `clang-tidy`)
 
 The Clang row is deliberately narrow: it says the C kernel layer compiles, which is what was
 measured. The C++ runtime layer was **not** measured with Clang, and no claim is made that it
 compiles.
+
+The admitted packages and their version probes are data in the toolchain inventory:
+
+.. literalinclude:: ../../../../.github/project/toolchains.json
+   :language: json
+   :start-after: "house": {
+   :end-before: "fixture_binaries": [
+   :caption: Admitted house toolchains and version probes
 
 Rejected
 --------

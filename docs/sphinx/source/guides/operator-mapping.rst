@@ -14,11 +14,10 @@ per model.
 The audit comes first
 ---------------------
 
-``python3 .github/project/qa/prep/tflite_subset_audit.py <model.tflite>`` reads a
-model with the schema that ships inside the vendored tflite-micro tree and prints
-the operators it actually uses, their versions and the tensor types, then checks
-them against ``src/kernel/matrix.yml``. It exits non-zero when something is
-outside the subset.
+The subset audit reads a model with the schema that ships inside the vendored
+tflite-micro tree and prints the operators it actually uses, their versions and
+the tensor types, then checks them against the capability matrix. It exits
+non-zero when something is outside the subset.
 
 Why a tool rather than a document: a graph one operator outside the subset does
 not fail at import, it fails as a wrong number several layers later. The audit
@@ -77,6 +76,14 @@ The elision is only allowed when the byte count is unchanged — same element
 count, same element size — which is checked rather than assumed. A reshape that
 changes the byte count, or one that reorders elements, is refused: the first is a
 different operator wearing the same name, the second is a transpose.
+
+The rule is one bucket in the TFLite front end:
+
+.. literalinclude:: ../../../../api/infinfer_import/tflite_subset.py
+   :language: python
+   :start-at: # Operators that change how a tensor is spelled
+   :end-before: # Operators a real model uses
+   :caption: The reshape alias rule in the TFLite front end
 
 This is why ``reshape`` does **not** appear in the operator matrix. Adding it
 there would claim a runtime operation that this engine never performs.

@@ -33,7 +33,7 @@ hidden in a static variable, and every buffer belongs to one of the two graphs.
 What this costs, measured
 -------------------------
 
-The numbers below are in ``.github/project/budget.json`` and are asserted by
+The numbers below are the adaptation budget fixture and are asserted by
 ``AdaptKat/OneStepMatchesTheIndependentReferenceBitForBit`` and
 ``AdaptKat/EvalModeNeedsAWorkspaceInsteadOfGradients``:
 
@@ -56,6 +56,30 @@ And for an inference-only binary the encoder costs nothing but itself: a build t
 ``backward`` carries **zero** reverse symbols, and the training half is 13 kB of code that simply is
 not in the image. That is measured by comparing the symbol tables of a forward-only and a training
 consumer built from the same archive.
+
+The training primitive, run end to end
+---------------------------------------
+
+`train_mlp.c` below is the single source for the 40-step curve: it builds the
+4→6→6→2 graph from the `k7_adapt` fixture, selects the scalar tier, runs forward,
+seeds the loss gradient, runs backward and steps with learning rate 0.05. It also
+checks its losses and first-step weights bit for bit against the fixture's
+independent expectation.
+
+.. literalinclude:: ../../scripts/train_mlp.c
+   :language: c
+   :caption: `train_mlp.c` (EX-3)
+
+The program prints:
+
+.. literalinclude:: ../_generated/train_summary.txt
+   :language: text
+
+The loss curve is :numref:`fig-train-loss` on :doc:`../showcase/adaptive-pid`.
+That curve shows that the loss decreases over the steps; it does **not** show
+that the gradients are correct. Gradient correctness is pinned by the fixture's
+one-step weight comparison and by the independent finite-difference reference,
+not by a downward-sloping line.
 
 How it was checked
 ------------------
@@ -88,6 +112,6 @@ Reproducing
    # the target-side chain (needs the house cross toolchains and qemu)
    python3 .github/project/qa/kat/run_kat.py --chain k7
 
-   # the Python loop (runs as part of the build; numpy comes from
-   # test_package/test/python/requirements.txt)
+   # the Python loop (runs as part of the build; numpy comes from the
+   # Python test requirements)
    python3 test_package/test/python/test_adaptation_loop.py

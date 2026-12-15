@@ -1,0 +1,4 @@
+item,bytes,vs fp32
+fp32 .infr,"27,520",100%
+int8 estimate (this library),"21,671",78.7% (-21.3%)
+same model onnxruntime int8,"73,272",266.2%

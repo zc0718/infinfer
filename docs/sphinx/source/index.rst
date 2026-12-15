@@ -54,6 +54,7 @@ Contents
    guides/toolchain-scope
    guides/building-without-conan
    guides/operator-mapping
+   guides/measuring-on-an-emulator
 
 .. toctree::
    :maxdepth: 2
