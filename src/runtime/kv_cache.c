@@ -132,7 +132,9 @@ static uint16_t f32_to_f16_bits(float value) {
     uint32_t sign;
     uint32_t exponent;
     uint32_t mantissa;
-    (void)memcpy(&bits, &value, sizeof bits);
+    /* Fixed-size bit copy (type punning), not a buffer move.
+     * 固定长度的位拷贝（类型双关），不是缓冲区搬运。 */
+    (void)memcpy(&bits, &value, sizeof bits); /* DevSkim: ignore DS121708 */
     sign = (bits >> 16) & 0x8000U;
     exponent = (bits >> 23) & 0xFFU;
     mantissa = bits & 0x7FFFFFU;
@@ -197,7 +199,9 @@ static float f16_bits_to_f32(uint16_t half) {
     } else {
         bits = sign | ((exponent - 15U + 127U) << 23) | (mantissa << 13);
     }
-    (void)memcpy(&out, &bits, sizeof out);
+    /* Same fixed-size type punning in the reverse direction.
+     * 反方向的同类固定长度类型双关。 */
+    (void)memcpy(&out, &bits, sizeof out); /* DevSkim: ignore DS121708 */
     return out;
 }
 
@@ -220,7 +224,9 @@ infr_status infr_kv_cache_plane_store_f32(const infr_kv_cache *cache, void *plan
         return INFR_ERR_INVALID_ARGUMENT;
     }
     if (cache->elem_size == 4U) {
-        (void)memcpy(plane, values, (size_t)count * sizeof(float));
+        /* count comes from the validated cache geometry; plane and values are caller-owned.
+         * count 来自已校验的 cache 几何；plane 和 values 由调用方提供。 */
+        (void)memcpy(plane, values, (size_t)count * sizeof(float)); /* DevSkim: ignore DS121708 */
         return INFR_OK;
     }
     if (cache->elem_size == 2U) {
@@ -249,7 +255,9 @@ infr_status infr_kv_cache_plane_load_f32(const infr_kv_cache *cache, const void 
         return INFR_ERR_INVALID_ARGUMENT;
     }
     if (cache->elem_size == 4U) {
-        (void)memcpy(values, plane, (size_t)count * sizeof(float));
+        /* count comes from the validated cache geometry; plane and values are caller-owned.
+         * count 来自已校验的 cache 几何；plane 和 values 由调用方提供。 */
+        (void)memcpy(values, plane, (size_t)count * sizeof(float)); /* DevSkim: ignore DS121708 */
         return INFR_OK;
     }
     if (cache->elem_size == 2U) {

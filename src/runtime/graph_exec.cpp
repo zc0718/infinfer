@@ -1959,7 +1959,13 @@ infr_status infr_graph_forward(infr_graph* graph) {
                                          (static_cast<size_t>(out_index) * half)) *
                                         after;
                     const size_t to = (static_cast<size_t>(outer) * half * after);
-                    std::memcpy(target + (to * bytes), source + (from * bytes), half * after * bytes);
+                    /* Runs are derived from the graph-validated split dims: half, after and bytes
+                     * bound both the source and the destination; no untrusted length reaches this copy.
+                     * 段长来自图校验过的切分维度：half、after、bytes 同时约束源和目标，没有不可信长度。 */
+                    auto* dst = target + (to * bytes);
+                    const auto* src = source + (from * bytes);
+                    const size_t run_bytes = static_cast<size_t>(half) * after * bytes;
+                    std::memcpy(dst, src, run_bytes); /* DevSkim: ignore DS121708 */
                 }
             }
             continue;

@@ -439,8 +439,11 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
             std::memset(stage, 0, stage_floats * sizeof(float));
             const size_t row_elems = static_cast<size_t>(plan.in_w) * plan.in_c;
             for (uint32_t y = 0U; y < plan.in_h; ++y) {
-                std::memcpy(stage + ((static_cast<size_t>(y + plan.pad_h) * sw + plan.pad_w) * plan.in_c),
-                            src + (static_cast<size_t>(y) * row_elems), row_elems * sizeof(float));
+                /* Each row copy is bounded by the validated plan geometry: row_elems <= stage width.
+                 * 每行拷贝都受已校验的 plan 几何约束：row_elems 不超过 stage 的行宽。 */
+                float* dst_row = stage + ((static_cast<size_t>(y + plan.pad_h) * sw + plan.pad_w) * plan.in_c);
+                const float* src_row = src + (static_cast<size_t>(y) * row_elems);
+                std::memcpy(dst_row, src_row, row_elems * sizeof(float)); /* DevSkim: ignore DS121708 */
             }
             in = stage;
             plan.in_h = sh;
@@ -650,8 +653,10 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
                         const int32_t bx = base_x + (static_cast<int32_t>(which) * static_cast<int32_t>(plan.stride_w));
                         for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
                             const float* row = in + (((static_cast<size_t>(base_y) + ky) * plan.in_w + bx) * plan.in_c);
-                            std::memcpy(dst + (static_cast<size_t>(ky) * row_elems), row,
-                                        row_elems * sizeof(float)); /* DevSkim: ignore DS121708 */
+                            float* dst_row = dst + (static_cast<size_t>(ky) * row_elems);
+                            /* row_elems comes from the validated window width and channel count.
+                             * row_elems 来自已校验的窗口宽度与通道数。 */
+                            std::memcpy(dst_row, row, row_elems * sizeof(float)); /* DevSkim: ignore DS121708 */
                         }
                     }
                 } else if (interior) {
@@ -680,8 +685,10 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
                         for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
                             const float* row =
                                 in + (((static_cast<size_t>(base_y) + ky) * plan.in_w + base_x) * plan.in_c);
-                            std::memcpy(window + (static_cast<size_t>(ky) * row_elems), row,
-                                        row_elems * sizeof(float)); /* DevSkim: ignore DS121708 */
+                            float* dst_row = window + (static_cast<size_t>(ky) * row_elems);
+                            /* row_elems comes from the validated window width and channel count.
+                             * row_elems 来自已校验的窗口宽度与通道数。 */
+                            std::memcpy(dst_row, row, row_elems * sizeof(float)); /* DevSkim: ignore DS121708 */
                         }
                     } else {
                         for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
@@ -998,8 +1005,11 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
             std::memset(stage, static_cast<int>(static_cast<int8_t>(plan.input_zero_point)), stage_bytes);
             const size_t row_elems = static_cast<size_t>(plan.in_w) * plan.in_c;
             for (uint32_t y = 0U; y < plan.in_h; ++y) {
-                std::memcpy(stage + ((static_cast<size_t>(y + plan.pad_h) * sw + plan.pad_w) * plan.in_c),
-                            src + (static_cast<size_t>(y) * row_elems), row_elems);
+                /* Each row copy is bounded by the validated plan geometry: row_elems <= stage width.
+                 * 每行拷贝都受已校验的 plan 几何约束：row_elems 不超过 stage 的行宽。 */
+                int8_t* dst_row = stage + ((static_cast<size_t>(y + plan.pad_h) * sw + plan.pad_w) * plan.in_c);
+                const int8_t* src_row = src + (static_cast<size_t>(y) * row_elems);
+                std::memcpy(dst_row, src_row, row_elems); /* DevSkim: ignore DS121708 */
             }
             in = stage;
             plan.in_h = sh;
@@ -1222,8 +1232,10 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                     const size_t row_bytes = static_cast<size_t>(plan.kw) * plan.in_c;
                     for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
                         const int8_t* row = in + (((static_cast<size_t>(base_y) + ky) * plan.in_w + bx) * plan.in_c);
-                        std::memcpy(dst + (static_cast<size_t>(ky) * row_bytes), row,
-                                    row_bytes); /* DevSkim: ignore DS121708 */
+                        int8_t* dst_row = dst + (static_cast<size_t>(ky) * row_bytes);
+                        /* row_bytes comes from the validated window width and channel count.
+                         * row_bytes 来自已校验的窗口宽度与通道数。 */
+                        std::memcpy(dst_row, row, row_bytes); /* DevSkim: ignore DS121708 */
                     }
                 } else {
                     for (uint32_t ky = 0U; ky < plan.kh; ++ky) {

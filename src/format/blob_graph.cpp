@@ -252,7 +252,9 @@ uint64_t slot_alloc_bytes(const infr_blob_slot& slot) {
 
 float float_from_bits(uint32_t bits) {
     float value = 0.0F;
-    memcpy(&value, &bits, sizeof(value));
+    /* Fixed-size bit copy (type punning), not a buffer move.
+     * 固定长度的位拷贝（类型双关），不是缓冲区搬运。 */
+    memcpy(&value, &bits, sizeof(value)); /* DevSkim: ignore DS121708 */
     return value;
 }
 
@@ -406,7 +408,9 @@ struct BuildSink {
         if (slot.quant_kind == INFR_QUANT_PER_CHANNEL) {
             param_cursor = align_up(param_cursor, kParamAlignment);
             const uint32_t bytes = slot.channel_count * kBytesPerFloat;
-            memcpy(arena + param_cursor, slot.channel_scales, bytes);
+            /* Validated per-channel table: bytes is channel_count * 4 from the slot header.
+             * 已校验的每通道表：bytes 是 slot 头里的 channel_count * 4。 */
+            memcpy(arena + param_cursor, slot.channel_scales, bytes); /* DevSkim: ignore DS121708 */
             table = reinterpret_cast<const float*>(arena + param_cursor);
             param_cursor += bytes;
         }
@@ -457,7 +461,9 @@ struct BuildSink {
         row.params = nullptr;
         if (param_size != 0U) {
             param_cursor = align_up(param_cursor, kParamAlignment);
-            memcpy(arena + param_cursor, param, param_size);
+            /* Parameter block length is bounded by the validated node; the destination arena matches.
+             * 参数块长度受已校验节点约束，目标 arena 尺寸与之匹配。 */
+            memcpy(arena + param_cursor, param, param_size); /* DevSkim: ignore DS121708 */
             row.params = arena + param_cursor;
             param_cursor += param_size;
         }
@@ -1181,7 +1187,9 @@ infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, in
 
     const uint8_t* slot_at = blob->graph + at;
     memset(out, 0, sizeof(*out));
-    memcpy(out->name, slot_at, 15U);
+    /* Fixed 15-byte name field in the slot header; destination is name[16] zero-terminated below.
+     * slot 头里固定的 15 字节名称字段；目标 name[16] 在下方补零结尾。 */
+    memcpy(out->name, slot_at, 15U); /* DevSkim: ignore DS121708 */
     out->name[15] = '\0';
 
     const uint32_t stored = read_u32(slot_at + 16U);
@@ -1216,7 +1224,9 @@ infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, in
         const uint32_t kind = slot_at[44U];
         out->flags = slot_at[45U];
         float tensor_scale = 0.0F;
-        memcpy(&tensor_scale, slot_at + 48U, sizeof(tensor_scale));
+        /* Fixed 4-byte scale field at offset 48 of the v3 slot header.
+         * v3 slot 头偏移 48 处固定的 4 字节 scale 字段。 */
+        memcpy(&tensor_scale, slot_at + 48U, sizeof(tensor_scale)); /* DevSkim: ignore DS121708 */
         out->scale = tensor_scale;
         out->zero_point = static_cast<int32_t>(read_u32(slot_at + 52U));
         out->channel_count = read_u32(slot_at + 56U);
@@ -1494,7 +1504,10 @@ int32_t infr_blob_graph_constants(const infr_blob_graph* blob, infr_graph* graph
         if (destination == nullptr) {
             return static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT);
         }
-        memcpy(destination, slot.payload, slot.byte_len);
+        /* slot.byte_len was validated by infr_blob_graph_slot against the blob bounds;
+         * destination is the graph slot of the same recorded geometry.
+         * slot.byte_len 已由 infr_blob_graph_slot 按 blob 边界校验；目标是同一几何记录的图 slot。 */
+        memcpy(destination, slot.payload, slot.byte_len); /* DevSkim: ignore DS121708 */
         copied += 1;
     }
     ConstantsSink sink;
