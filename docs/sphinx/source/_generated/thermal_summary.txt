@@ -1,3 +1,7 @@
 thermal: 3 scenarios x fixed/adaptive, 63 parameters, dt=0.1 s, 1500 steps
+scenario          fixed_ITAE  adaptive_ITAE
+setpoint_step       11632.29      10558.82
+ambient_step        11677.89      10875.86
+capacity_increase    15266.75      14612.04
 worst ITAE ratio adaptive/fixed = 0.9571
 adaptive never worse than fixed: yes

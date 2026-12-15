@@ -17,13 +17,26 @@ budget of 1.28 M at 64 MHz, IPC=1.
 
 .. _fig-audio-timeline:
 
-.. figure:: ../../images/OUT_audio_timeline.png
+.. figure:: ../../images/ALL_audio_timeline.png
    :alt: Three overlapping 30 ms windows with a 20 ms hop feeding one inference
    :width: 92%
 
    The timeline shows the 30 ms window and 20 ms hop that produce overlapping
    feature frames. It does **not** show microphone sampling, a wake-word
    product, or recognition accuracy.
+
+Quick run
+---------
+
+.. code-block:: sh
+
+   python3 docs/sphinx/scripts/quickstart.py audio
+
+.. literalinclude:: ../_generated/quickstart_audio.txt
+   :language: text
+
+This is the same two-operator sequence the committed host and target tests
+run; the budget table below is the measured target cost.
 
 What it is
 ----------
@@ -45,7 +58,7 @@ those features is not part of this graph.
 
 .. _fig-audio-budget:
 
-.. figure:: ../../images/OUT_audio_budget.png
+.. figure:: ../../images/ALL_audio_budget.png
    :alt: k8 instructions compared with the 20 ms budget
    :width: 78%
 

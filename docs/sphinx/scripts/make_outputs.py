@@ -3,8 +3,9 @@
 
 The examples and application cases are source files first:
 `docs/doxygen/dox/demos/run-a-blob.cxx`, `docs/sphinx/scripts/inspect_infr.c`,
-`docs/sphinx/scripts/train_mlp.c`, `docs/sphinx/scripts/nnpid_case/nnpid_case.c`
-and `docs/sphinx/scripts/thermal_case/thermal_case.c`. This script compiles the
+`docs/sphinx/scripts/train_mlp.c`,
+`docs/doxygen/dox/demos/adaptive-pid.cxx` and
+`docs/doxygen/dox/demos/adaptive-thermal.cxx`. This script compiles the
 library from `src/` with the documented `cc`/`c++` flags (no Conan, no CMake),
 links each program against the resulting archives, runs it, and writes the
 text/CSV outputs the Sphinx pages include.
@@ -36,8 +37,8 @@ INCLUDE = ROOT / "include"
 RUN_A_BLOB = ROOT / "docs/doxygen/dox/demos/run-a-blob.cxx"
 INSPECT_INFR = ROOT / "docs/sphinx/scripts/inspect_infr.c"
 TRAIN_MLP = ROOT / "docs/sphinx/scripts/train_mlp.c"
-NNPID_CASE = ROOT / "docs/sphinx/scripts/nnpid_case/nnpid_case.c"
-THERMAL_CASE = ROOT / "docs/sphinx/scripts/thermal_case/thermal_case.c"
+NNPID_CASE = ROOT / "docs/doxygen/dox/demos/adaptive-pid.cxx"
+THERMAL_CASE = ROOT / "docs/doxygen/dox/demos/adaptive-thermal.cxx"
 KAT = ROOT / "test_package/resources/kat"
 K2_FIXTURE = KAT / "k2_conv_micro"
 K7_FIXTURE = KAT / "k7_adapt"

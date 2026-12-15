@@ -18,13 +18,27 @@ this pipeline, and there is **no mAP claim**.
 
 .. _fig-detector-boxes:
 
-.. figure:: ../../images/OUT_detector_boxes.png
+.. figure:: ../../images/ALL_detector_boxes.png
    :alt: Input fixture image with the selected detector boxes and scores
    :width: 62%
 
    Committed detector fixture after NMS: the selected boxes are drawn over the
    fixture image. The figure does **not** show mAP, a trained detector, or
    ground-truth accuracy; the weights are fixed-seed fixture values.
+
+Quick run
+---------
+
+.. code-block:: sh
+
+   python3 docs/sphinx/scripts/quickstart.py vision
+
+.. literalinclude:: ../_generated/quickstart_vision.txt
+   :language: text
+
+The prototype runs the fp32 fixture through the public graph executor; the
+int8 fixture has 54 blob nodes / 70 blob slots / 11,488 B and is the one whose
+instruction count the budget table reports.
 
 What it is
 ----------
@@ -56,7 +70,7 @@ record; both detector figures are above the budget, while NMS alone is below it.
 
 .. _fig-vision-budget:
 
-.. figure:: ../../images/OUT_vision_budget.png
+.. figure:: ../../images/ALL_vision_budget.png
    :alt: Instruction counts for detector and NMS against the 30 fps budget
    :width: 92%
 

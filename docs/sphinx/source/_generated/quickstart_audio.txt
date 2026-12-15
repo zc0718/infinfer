@@ -1,0 +1,2 @@
+k8_speech: 49x40x1 int8 -> 25x20x8 -> 4 logits
+logits: -128, 81, 99, 110

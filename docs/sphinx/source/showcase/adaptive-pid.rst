@@ -16,13 +16,26 @@ application is **not yet** measured.
 
 .. _fig-adaptive-pid:
 
-.. figure:: ../../images/OUT_adaptive_pid.png
+.. figure:: ../../images/ALL_adaptive_pid.png
    :alt: Step response and adaptive gain traces for the simulated PID loop
    :width: 92%
 
    Step-scenario response and adaptive gain traces (fixed gains dashed, adaptive
    solid). The figure does **not** show a stability proof or a target timing
    measurement; the plant is a simulation.
+
+Quick run
+---------
+
+.. code-block:: sh
+
+   python3 docs/sphinx/scripts/quickstart.py nnpid
+
+.. literalinclude:: ../_generated/quickstart_nnpid.txt
+   :language: text
+
+This is the shared C++ prototype in the Doxygen case page; the matrix below is
+the full generated evidence.
 
 What it is
 ----------

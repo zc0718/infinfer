@@ -77,15 +77,23 @@ APP345_FILES = [
     "audio_context.csv",
     "mcu_llm_numbers.csv",
 ]
+QUICKSTART_FILES = [
+    "quickstart_nnpid.txt",
+    "quickstart_thermal.txt",
+    "quickstart_vision.txt",
+    "quickstart_audio.txt",
+    "quickstart_llm.txt",
+    "quickstart_all.txt",
+]
 P3_FIGURES = ["OUT_train_loss.png", "OUT_emulator_ab.png", "OUT_int8_size.png"]
 P4_FIGURES = [
-    "OUT_adaptive_pid.png",
-    "OUT_adaptive_thermal.png",
-    "OUT_detector_boxes.png",
-    "OUT_vision_budget.png",
-    "OUT_audio_timeline.png",
-    "OUT_audio_budget.png",
-    "OUT_mcu_llm_ladder.png",
+    "ALL_adaptive_pid.png",
+    "ALL_adaptive_thermal.png",
+    "ALL_detector_boxes.png",
+    "ALL_vision_budget.png",
+    "ALL_audio_timeline.png",
+    "ALL_audio_budget.png",
+    "ALL_mcu_llm_ladder.png",
 ]
 EX45_FIGURES = ["OUT_emulator_ab.png", "OUT_int8_size.png"]
 ALL_FIGURES = P3_FIGURES + P4_FIGURES
@@ -174,6 +182,7 @@ def check(root=ROOT):
     generated = root / "docs/sphinx/source/_generated"
     images = root / "docs/images"
     sphinx_images = root / "docs/sphinx/images"
+    doxygen_images = root / "docs/doxygen/images"
     results = root / "workspace/qa/soc-accel/results"
     make_outputs = root / "docs/sphinx/scripts/make_outputs.py"
     make_figures = root / "docs/sphinx/scripts/make_figures.py"
@@ -182,9 +191,13 @@ def check(root=ROOT):
     for script in (make_outputs, make_figures,
                    root / "docs/sphinx/scripts/inspect_infr.c",
                    root / "docs/sphinx/scripts/train_mlp.c",
-                   root / "docs/sphinx/scripts/nnpid_case/nnpid_case.c",
-                   root / "docs/sphinx/scripts/thermal_case/thermal_case.c",
+                   root / "docs/doxygen/dox/demos/adaptive-pid.cxx",
+                   root / "docs/doxygen/dox/demos/adaptive-thermal.cxx",
+                   root / "docs/doxygen/dox/demos/vision-detector.cxx",
+                   root / "docs/doxygen/dox/demos/real-time-audio.cxx",
+                   root / "docs/doxygen/dox/demos/mcu-llm.cxx",
                    root / "docs/sphinx/scripts/readings/target_readings.json",
+                   root / "docs/sphinx/scripts/quickstart.py",
                    root / "docs/doxygen/dox/demos/run-a-blob.cxx"):
         if not script.is_file():
             problems.append(f"example source is missing: {script}")
@@ -192,7 +205,7 @@ def check(root=ROOT):
         return problems
 
     problems.extend(unexpected_generated(generated, EX123_FILES + APP12_FILES + EX45_FILES +
-                                         APP345_FILES))
+                                         APP345_FILES + QUICKSTART_FILES))
 
     have_results = results.is_dir()
     matplotlib_version = _matplotlib_version()
@@ -237,7 +250,15 @@ def check(root=ROOT):
                     figures.extend(EX45_FIGURES)
                 problems.extend(compare_outputs(images, work_images, figures))
 
+        quickstart = root / "docs/sphinx/scripts/quickstart.py"
+        failure = _run_script(quickstart, ["--out-dir", work_generated, "all"])
+        if failure:
+            problems.append(f"quickstart.py failed: {failure}")
+        else:
+            problems.extend(compare_outputs(generated, work_generated, QUICKSTART_FILES))
+
     problems.extend(compare_copies(images, sphinx_images, ALL_FIGURES))
+    problems.extend(compare_copies(images, doxygen_images, P4_FIGURES))
     return problems
 
 
@@ -320,7 +341,7 @@ def main():
             print(f"[example_outputs] {problem}", file=sys.stderr)
         print(f"[example_outputs] FAIL ({len(problems)} problem(s))", file=sys.stderr)
         return 1
-    print("[example_outputs] OK (EX-1/2/3 outputs match a fresh run; EX-4/5 and figures checked "
+    print("[example_outputs] OK (EX/APP/quickstart outputs match a fresh run; figures checked "
           "when their inputs and matplotlib are available)")
     return 0
 

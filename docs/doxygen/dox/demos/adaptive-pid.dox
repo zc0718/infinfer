@@ -1,0 +1,64 @@
+/*!
+ * @example adaptive-pid.cxx
+ *
+ * @par [en] A PID loop whose three gains are adjusted on every 10 ms tick by a 63-parameter graph trained in place.
+ * @par [zh] 一个 PID 环：每 10 ms 节拍由一张 63 参数的图就地训练，调整三个增益。
+ *
+ * @section adaptive_pid_shows [en] What the example shows [zh] 这个例子展示了什么
+ * @par [en] The plant is a second-order simulated system driven through a saturating actuator. Six normalised error
+ *      features enter a 6 -> 6 -> 3 graph; its forward pass proposes three gain deltas, a teacher rule supplies the
+ *      desired deltas, one backward pass computes the 63 parameter gradients, and one step updates the graph. The
+ *      application clamps the gains and falls back to the teacher when a proposal is non-finite, out of band, or has
+ *      the wrong sign. The plant is never differentiated through.
+ * @par [zh] 被控对象是带饱和执行器的二阶仿真系统。六个归一化误差特征进入 6 -> 6 -> 3 的图；前向提出三个增益增量，
+ *      教师规则给出期望增量，一次反向计算 63 个参数梯度，一步更新图。应用层对增益限幅，并在提议非有限、越界或
+ *      符号相反时回退到教师规则。被控对象不参与反传。
+ *
+ * @section adaptive_pid_numbers [en] The numbers behind the figure [zh] 图背后的数字
+ * @par [en] Four scenarios are run for 600 steps of 10 ms each, once with fixed gains and once with the adaptive
+ *      learner. ITAE is the integral of time-weighted absolute error; lower is better. This is the host simulation,
+ *      not a target timing claim.
+ *
+ * | scenario | fixed ITAE | adaptive ITAE |
+ * |---|---|---|
+ * | step | 1.830843 | 0.458290 |
+ * | multi_setpoint | 6.296863 | 5.043812 |
+ * | disturbance | 1.847992 | 1.477911 |
+ * | saturation | 27.128331 | 27.128331 |
+ *
+ * \image html ALL_adaptive_pid.png "Step response and gain traces (fixed dashed, adaptive solid); this figure does not show a stability proof" width=760
+ *
+ * @par [zh] 四个场景各跑 600 步、每步 10 ms，分别使用固定增益和自适应学习器。ITAE 是时间加权绝对误差积分，越低
+ *      越好。这是宿主机仿真，不是目标端时序主张。
+ *
+ * | scenario | fixed ITAE | adaptive ITAE |
+ * |---|---|---|
+ * | step | 1.830843 | 0.458290 |
+ * | multi_setpoint | 6.296863 | 5.043812 |
+ * | disturbance | 1.847992 | 1.477911 |
+ * | saturation | 27.128331 | 27.128331 |
+ *
+ * \image html ALL_adaptive_pid.png "阶跃响应与增益轨迹（固定虚线、自适应实线）；本图不显示稳定性证明" width=760
+ *
+ * @section adaptive_pid_run [en] Build and run [zh] 构建与运行
+ * @par [en] From the repository root, the shortest path is the quick-start script:
+ *      `python3 docs/sphinx/scripts/quickstart.py nnpid`. It compiles the library once and runs this example. The
+ *      example itself takes an output directory and writes the CSV matrix and the step trace; the listing below is
+ *      the same file the Sphinx page and this Doxygen page include.
+ * @par [zh] 在仓库根目录最短的路径是快速开始脚本：`python3 docs/sphinx/scripts/quickstart.py nnpid`。它编译一次库并
+ *      运行本示例。示例本身接受一个输出目录，写出 CSV 矩阵和阶跃轨迹；下面的代码就是 Sphinx 页面与本页共用的
+ *      同一份文件。
+ *
+ * @par [en] What it is not: not a PID library, not general training, not a stability proof, and not a target timing
+ *      claim. The four simulated scenarios cannot settle closed-loop stability; the fallback exists because that is
+ *      a real risk.
+ * @par [zh] 不是什么：不是 PID 库，不是通用训练，不是稳定性证明，也不是目标端时序主张。四个仿真场景不能证明闭环
+ *      稳定；回退规则存在，正因为这是真实风险。
+ *
+ * @include adaptive-pid.cxx
+ *
+ * @note [en] Link the C++ and C archives produced by the documentation build or by Conan.
+ * @note [zh] 链接文档构建或 Conan 产出的 C++ 与 C 归档库。
+ *
+ * @since 0.1.0
+ */

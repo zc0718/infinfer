@@ -21,7 +21,9 @@ So they live here, under their own contract.
 The contract
 ------------
 
-Every page in this section carries three cells, and a page missing one is not accepted:
+Every **case page** in this section carries three cells, and a case page missing
+one is not accepted (the :doc:`quickstart` entry page is the runnable front
+door to them):
 
 .. list-table::
    :widths: 20 80
@@ -67,14 +69,9 @@ Four cards
      - ``host`` + ``emulated``; chip memory budget **not yet**;
        :doc:`mcu-llm`
 
-Pages
------
+Next steps
+----------
 
-.. toctree::
-   :maxdepth: 2
-
-   Adaptive PID <adaptive-pid>
-   Adaptive thermal PID <adaptive-thermal>
-   Vision detector <vision-detector>
-   Real-time audio <real-time-audio>
-   A language model on a microcontroller <mcu-llm>
+New to the cases? Start with :doc:`quickstart` to run a prototype on your own
+machine in under a minute. The five case pages themselves are direct entries in
+the Showcase section of the navigation tree; each card above links to its page.

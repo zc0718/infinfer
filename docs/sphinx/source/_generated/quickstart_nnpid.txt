@@ -1,0 +1,8 @@
+nnpid: 4 scenarios x fixed/adaptive, 63 parameters, dt=0.01 s, 600 steps
+scenario          fixed_ITAE  adaptive_ITAE
+step                    1.83          0.46
+multi_setpoint          6.30          5.04
+disturbance             1.85          1.48
+saturation             27.13         27.13
+worst ITAE ratio adaptive/fixed = 1.0000
+adaptive never worse than fixed: yes

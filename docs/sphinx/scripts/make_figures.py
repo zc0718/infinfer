@@ -12,7 +12,7 @@ Inputs
   `docs/sphinx/source/_generated/int8_size.csv` and
   `docs/images/OUT_int8_size.png`;
 * `docs/sphinx/scripts/readings/target_readings.json` for APP-3/4/5 tables and
-  figures (recorded KAT instruction counts and model facts);
+  shared `ALL_*` figures (recorded KAT instruction counts and model facts);
 * the committed detector fixture under `test_package/resources/kat/detector/`
   for the detection-overlay table and figure.
 
@@ -388,7 +388,7 @@ def draw_vision_boxes(plt, detections, images_dir, detector_dir):
     ax.set_xlabel("fixture image x (scaled from the 16-cell grid)")
     ax.set_ylabel("fixture image y")
     ax.set_title("Detector fixture boxes after NMS")
-    _save(fig, pathlib.Path(images_dir) / "OUT_detector_boxes.png", plt)
+    _save(fig, pathlib.Path(images_dir) / "ALL_detector_boxes.png", plt)
 
 
 def draw_vision_budget(plt, rows, images_dir):
@@ -408,7 +408,7 @@ def draw_vision_budget(plt, rows, images_dir):
     ax.set_xlabel("instructions (log scale)")
     ax.grid(True, axis="x", which="both", alpha=0.3)
     ax.legend(fontsize=8)
-    _save(fig, pathlib.Path(images_dir) / "OUT_vision_budget.png", plt)
+    _save(fig, pathlib.Path(images_dir) / "ALL_vision_budget.png", plt)
 
 
 def draw_audio_timeline(plt, context, images_dir):
@@ -432,7 +432,7 @@ def draw_audio_timeline(plt, context, images_dir):
     ax.set_yticks([])
     ax.set_title(f"Audio inputs: {int(window)} ms window, {int(hop)} ms hop")
     ax.grid(True, axis="x", alpha=0.3)
-    _save(fig, pathlib.Path(images_dir) / "OUT_audio_timeline.png", plt)
+    _save(fig, pathlib.Path(images_dir) / "ALL_audio_timeline.png", plt)
 
 
 def draw_audio_budget(plt, row, images_dir):
@@ -448,7 +448,7 @@ def draw_audio_budget(plt, row, images_dir):
     ax.set_ylim(0, max(instructions, budget) * 1.2)
     ax.set_title("k8_speech instructions vs 20 ms budget (64 MHz, IPC=1)")
     ax.grid(True, axis="y", alpha=0.3)
-    _save(fig, pathlib.Path(images_dir) / "OUT_audio_budget.png", plt)
+    _save(fig, pathlib.Path(images_dir) / "ALL_audio_budget.png", plt)
 
 
 def draw_mcu_ladder(plt, llm, images_dir):
@@ -470,7 +470,7 @@ def draw_mcu_ladder(plt, llm, images_dir):
     ax.set_yticks([])
     ax.set_xticks([])
     ax.set_title("MCU language model ladder")
-    _save(fig, pathlib.Path(images_dir) / "OUT_mcu_llm_ladder.png", plt)
+    _save(fig, pathlib.Path(images_dir) / "ALL_mcu_llm_ladder.png", plt)
 
 
 def generate(generated_dir, images_dir, workspace_dir, draw_figures=True):
@@ -490,10 +490,10 @@ def generate(generated_dir, images_dir, workspace_dir, draw_figures=True):
 
     draw_train_loss(plt, generated_dir, images_dir)
     draw_adaptive_trace(plt, generated_dir / "nnpid_trace.csv", images_dir,
-                        "OUT_adaptive_pid.png", "output", "plant output",
+                        "ALL_adaptive_pid.png", "output", "plant output",
                         "Adaptive PID on the step scenario (fixed vs adaptive)")
     draw_adaptive_trace(plt, generated_dir / "thermal_trace.csv", images_dir,
-                        "OUT_adaptive_thermal.png", "temperature", "temperature (C)",
+                        "ALL_adaptive_thermal.png", "temperature", "temperature (C)",
                         "Adaptive PID on the thermal setpoint step")
     draw_vision_boxes(plt, app["detections"], images_dir, DETECTOR_FIXTURE)
     draw_vision_budget(plt, app["vision_budget"], images_dir)
@@ -518,7 +518,7 @@ def main():
     parser.add_argument("--generated", default=str(DEFAULT_GENERATED),
                         help="directory holding train_loss.csv and receiving the EX-4/5 CSVs")
     parser.add_argument("--images", default=str(DEFAULT_IMAGES),
-                        help="directory receiving OUT_*.png")
+                        help="directory receiving the generated OUT_/ALL_ PNGs")
     parser.add_argument("--workspace", default=str(DEFAULT_WORKSPACE),
                         help="workspace root holding qa/soc-accel/results (skipped if absent)")
     parser.add_argument("--no-figures", action="store_true",

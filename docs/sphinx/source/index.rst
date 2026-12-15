@@ -22,6 +22,8 @@ Where to start
      - Read
    * - New to the library
      - :doc:`guides/infr-quickstart` — read a ``.infr`` file and run one forward pass
+   * - Want an application prototype
+     - :doc:`showcase/quickstart` — run one of the five host prototypes in under a minute
    * - Evaluating what it enables
      - :doc:`showcase/index` — application cases first, each with its evidence status
    * - Deciding whether it fits
@@ -40,15 +42,21 @@ Contents
    :caption: Start here
    :numbered:
 
-   scope
-   install
    guides/infr-quickstart
+   install
+   scope
 
 .. toctree::
-   :maxdepth: 2
+   :maxdepth: 1
    :caption: Showcase
 
    showcase/index
+   showcase/quickstart
+   showcase/adaptive-pid
+   showcase/adaptive-thermal
+   showcase/vision-detector
+   showcase/real-time-audio
+   showcase/mcu-llm
 
 .. toctree::
    :maxdepth: 2

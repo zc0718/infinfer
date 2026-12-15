@@ -1,0 +1,48 @@
+/*!
+ * @example mcu-llm.cxx
+ *
+ * @par [en] A language model on a microcontroller: the arithmetic is here; the chip memory budget is not yet.
+ * @par [zh] 一颗 MCU 上的语言模型：算术已经在这里；芯片内存预算还没有。
+ *
+ * @section mcu_llm_shows [en] What the example shows [zh] 这个例子展示了什么
+ * @par [en] The one-layer decoder is committed as one graph blob whose seven in-block matrices are stored as
+ *      per-channel int8 and dequantised by a boundary node before each projection. The example opens the blob,
+ *      plans and builds the graph, copies its constants, runs one prompt pass and reads the 3x32 logits leaf.
+ *      The fp32 and int8 leaves agree to 6e-8 on the host; the int8 static image is 13,468 B against 18,860 B,
+ *      and the arena grows to 2,448 floats because dequantised weights are live fp32 buffers.
+ * @par [zh] 单层解码器作为一张图 blob 提交，块内七个矩阵按逐通道 int8 存放，由边界节点在每次投影前反量化。
+ *      示例打开 blob、规划并构建图、拷贝常量、跑一次整段前向并读取 3x32 的 logits 叶子。宿主上 fp32 与 int8
+ *      的叶子一致到 6e-8；int8 静态镜像是 13,468 B，对比 18,860 B，arena 增长到 2,448 个 float，因为反量化
+ *      权重是活的 fp32 缓冲。
+ *
+ * @section mcu_llm_status [en] Where it ran [zh] 运行到哪里
+ * @par [en] Host, QEMU Cortex-M4 and Renode ST STM32F407/STM32F767 models run the prompt-and-decode graph over
+ *      a persistent cache. Not yet: one physical target with a memory budget (flash, RAM, peak arena) for a whole
+ *      model. The ladder figure shows the three proven rungs and the open fourth rung.
+ *
+ * \image html ALL_mcu_llm_ladder.png "Four-rung language-model ladder: operators, whole graph and int8 storage are available; chip memory budget is not yet" width=760
+ *
+ * @par [zh] 宿主机、QEMU Cortex-M4 与 Renode ST STM32F407/STM32F767 模型在持久缓存上跑整段与解码图。还没有：
+ *      一颗真实芯片上整模型的内存预算（flash、RAM、峰值 arena）。梯子图展示已经证明的三级和尚未打开的第四级。
+ *
+ * \image html ALL_mcu_llm_ladder.png "四级语言模型梯子：算子、整图与 int8 存储已经具备；芯片内存预算还没有" width=760
+ *
+ * @section mcu_llm_run [en] Build and run [zh] 构建与运行
+ * @par [en] From the repository root: `python3 docs/sphinx/scripts/quickstart.py llm`. The prototype reads the
+ *      committed `minimind_q8` fixture `model.blob` through the public blob-graph API.
+ * @par [zh] 在仓库根目录运行：`python3 docs/sphinx/scripts/quickstart.py llm`。原型通过公开的 blob-graph API
+ *      读取已提交的 `minimind_q8` 夹具 `model.blob`。
+ *
+ * @par [en] What it is not: not int8 arithmetic (only the storage is int8; every dot product is fp32), not a
+ *      speed promise, not a deployable model-size claim, and not an accuracy claim. The internal argmax
+ *      consistency check is not a task-accuracy result.
+ * @par [zh] 不是什么：不是 int8 算术（只有存储是 int8，所有点积都是 fp32），不是速度承诺，不是可部署尺寸主张，
+ *      也不是精度主张。内部 argmax 一致性检查不是任务精度结果。
+ *
+ * @include mcu-llm.cxx
+ *
+ * @note [en] Link the C++ and C archives produced by the documentation build or by Conan.
+ * @note [zh] 链接文档构建或 Conan 产出的 C++ 与 C 归档库。
+ *
+ * @since 0.1.0
+ */

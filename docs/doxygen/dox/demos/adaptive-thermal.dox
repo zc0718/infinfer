@@ -1,0 +1,58 @@
+/*!
+ * @example adaptive-thermal.cxx
+ *
+ * @par [en] The same 63-parameter graph on a slow two-node RC thermal plant with a deadband and hysteresis actuator.
+ * @par [zh] 同一张 63 参数的图，用在一个带死区与迟滞执行器的慢速两节点 RC 热对象上。
+ *
+ * @section adaptive_thermal_shows [en] What the example shows [zh] 这个例子展示了什么
+ * @par [en] The plant has a mass node, an air node and an environment node; the actuator switches on a deadband
+ *      with hysteresis. The adaptive PID reads six normalised features of the temperature error and proposes gain
+ *      deltas through the same 6 -> 6 -> 3 graph, with a teacher fallback and box limits. Three scenarios are run:
+ *      a setpoint step, an ambient step and a 50% heat-capacity change.
+ * @par [zh] 对象包含质量节点、空气节点和环境节点；执行器按带迟滞的死区开关。自适应 PID 读取温度误差的六个归一化
+ *      特征，经同一张 6 -> 6 -> 3 图提出增益增量，并带教师回退和盒式限幅。运行三个场景：设定值阶跃、环境温度
+ *      阶跃，以及热容增加 50%。
+ *
+ * @section adaptive_thermal_numbers [en] The numbers behind the figure [zh] 图背后的数字
+ * @par [en] Each scenario runs 1500 steps of 100 ms. The adaptive loop stays inside the gain limits and improves ITAE
+ *      over the fixed-gain baseline in every scenario. The figure shows the setpoint-step temperature response and
+ *      the adaptive gain traces; it does not show a stability proof or a physical plant measurement.
+ *
+ * | scenario | fixed ITAE | adaptive ITAE |
+ * |---|---|---|
+ * | setpoint_step | 11632.287532 | 10558.816252 |
+ * | ambient_step | 11677.887204 | 10875.860192 |
+ * | capacity_increase | 15266.746674 | 14612.043958 |
+ *
+ * \image html ALL_adaptive_thermal.png "Temperature response and adaptive gain traces on the thermal setpoint step; not a stability proof" width=760
+ *
+ * @par [zh] 每个场景跑 1500 步、每步 100 ms。自适应环始终在增益限幅内，并在每个场景都把 ITAE 降到固定增益基线
+ *      之下。图展示设定值阶跃的温度响应和自适应增益轨迹；它不显示稳定性证明，也不是实体对象测量。
+ *
+ * | scenario | fixed ITAE | adaptive ITAE |
+ * |---|---|---|
+ * | setpoint_step | 11632.287532 | 10558.816252 |
+ * | ambient_step | 11677.887204 | 10875.860192 |
+ * | capacity_increase | 15266.746674 | 14612.043958 |
+ *
+ * \image html ALL_adaptive_thermal.png "热对象设定值阶跃的温度响应与自适应增益轨迹；不是稳定性证明" width=760
+ *
+ * @section adaptive_thermal_run [en] Build and run [zh] 构建与运行
+ * @par [en] From the repository root: `python3 docs/sphinx/scripts/quickstart.py thermal`. The example takes an
+ *      output directory and writes the CSV matrix and the setpoint-step trace.
+ * @par [zh] 在仓库根目录运行：`python3 docs/sphinx/scripts/quickstart.py thermal`。示例接受一个输出目录，写出 CSV
+ *      矩阵和设定值阶跃轨迹。
+ *
+ * @par [en] What it is not: not a calibrated physical thermal model, not a stability proof, not a target timing
+ *      claim, and not a second optimiser. The plant is a simulation fixture and the learner is the same graph
+ *      primitive as the motion case.
+ * @par [zh] 不是什么：不是标定过的实体热模型，不是稳定性证明，不是目标端时序主张，也不是第二套优化器。对象是
+ *      仿真夹具，学习器与运动控制案例是同一套图原语。
+ *
+ * @include adaptive-thermal.cxx
+ *
+ * @note [en] Link the C++ and C archives produced by the documentation build or by Conan.
+ * @note [zh] 链接文档构建或 Conan 产出的 C++ 与 C 归档库。
+ *
+ * @since 0.1.0
+ */

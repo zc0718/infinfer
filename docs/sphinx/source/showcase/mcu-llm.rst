@@ -17,13 +17,26 @@ whole model.
 
 .. _fig-mcu-llm-ladder:
 
-.. figure:: ../../images/OUT_mcu_llm_ladder.png
+.. figure:: ../../images/ALL_mcu_llm_ladder.png
    :alt: Four-rung MCU language-model ladder with the chip memory budget still open
    :width: 90%
 
    The four-rung ladder: operator vocabulary, a whole decoder graph, and int8
    weight storage are available; the chip memory budget is **not yet**. The
    figure does **not** show a speed, accuracy, or silicon measurement.
+
+Quick run
+---------
+
+.. code-block:: sh
+
+   python3 docs/sphinx/scripts/quickstart.py llm
+
+.. literalinclude:: ../_generated/quickstart_llm.txt
+   :language: text
+
+This runs the committed int8 MiniMind blob through the public graph executor
+on the host; the status below is what has and has not been demonstrated.
 
 What it is
 ----------

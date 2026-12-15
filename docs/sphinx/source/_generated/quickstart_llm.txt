@@ -1,0 +1,2 @@
+minimind_q8: 52 slots, 34 nodes, 13468 B int8 blob, 18 constants
+prompt pass: OK (3x32 logits, finite: yes)

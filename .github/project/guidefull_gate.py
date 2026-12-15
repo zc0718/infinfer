@@ -19,8 +19,9 @@ Rules (the structural half of A9):
      page (a guide linked from Start here counts);
   S3 the commitment table in ``guides/index.rst`` names every guide page and
      nothing else;
-  S4 the Showcase toctree contains ``showcase/index`` and the toctree inside
-     ``showcase/index.rst`` names every ``showcase/*.rst`` page;
+  S4 the root Showcase toctree directly names ``showcase/index`` and every
+     ``showcase/*.rst`` page, and ``showcase/index.rst`` carries no nested
+     toctree hiding the cases behind its own subsections;
   S5 every toctree entry resolves to an existing page.
   S6 every guide page carries at least one ``literalinclude`` whose file exists
      (the P3 example pass: a guide without an included source/output is prose
@@ -32,9 +33,12 @@ Rules (the structural half of A9):
   S9 every showcase page has a ``What it is not`` section with at least three
      boundaries;
   S10 the showcase index names the four cards and links every showcase page
-     with ``:doc:``.
+     with ``:doc:``;
+  S11 every showcase page has a ``Quick run`` section with the one-line
+     ``quickstart.py`` command and an included expected output, and
+     ``showcase/quickstart.rst`` links all five case pages.
 
-``--selftest`` proves each rule can fail; ``--showcase`` runs only S7-S10.
+``--selftest`` proves each rule can fail; ``--showcase`` runs only S7-S11.
 """
 
 import argparse
@@ -64,6 +68,13 @@ CARD_NAMES = (
     "Dream in tokens",
 )
 STATUS_RE = re.compile(r"\b(host|emulated|not yet)\b", re.I)
+QUICKSTART_CASE = {
+    "adaptive-pid": "nnpid",
+    "adaptive-thermal": "thermal",
+    "vision-detector": "vision",
+    "real-time-audio": "audio",
+    "mcu-llm": "llm",
+}
 
 
 def rel_pages(source, subdir):
@@ -160,7 +171,8 @@ def showcase_problems(root):
     source = pathlib.Path(root) / SPHINX
     problems = []
     showcase_pages = rel_pages(source, "showcase")
-    for showcase in sorted(showcase_pages):
+    case_pages = showcase_pages - {"showcase/quickstart"}
+    for showcase in sorted(case_pages):
         page = source / f"{showcase}.rst"
         text = page.read_text(encoding="utf-8", errors="replace")
         # S7: hook + figure + caption that states what is not shown.
@@ -197,6 +209,17 @@ def showcase_problems(root):
             bullets = re.findall(r"^[ \t]*[-*][ \t]+\S", boundaries, re.M)
             if len(bullets) < 3:
                 problems.append(f"{showcase}.rst: What it is not has {len(bullets)} boundary bullet(s), needs 3")
+        # S11: a runnable quick-start block before the evidence sections.
+        quick = section_text(text, "Quick run")
+        stem = showcase.split("/", 1)[1]
+        command = QUICKSTART_CASE.get(stem, stem)
+        if not quick:
+            problems.append(f"{showcase}.rst: showcase page has no Quick run section")
+        else:
+            if f"quickstart.py {command}" not in quick:
+                problems.append(f"{showcase}.rst: Quick run does not name quickstart.py {command}")
+            if not LITERAL.findall(quick):
+                problems.append(f"{showcase}.rst: Quick run has no included expected output")
     showcase_index = source / "showcase" / "index.rst"
     if showcase_index.is_file():
         index_text = showcase_index.read_text(encoding="utf-8", errors="replace")
@@ -211,9 +234,27 @@ def showcase_problems(root):
                 continue
             target = target[:-4] if target.endswith(".rst") else target
             docs.add(f"showcase/{target}")
-        missing_links = sorted(showcase_pages - docs)
+        missing_links = sorted(case_pages - docs)
         if missing_links:
             problems.append(f"showcase/index.rst: card links miss: {', '.join(missing_links)}")
+    quickstart = source / "showcase" / "quickstart.rst"
+    if not quickstart.is_file():
+        problems.append("showcase/quickstart.rst: missing")
+    else:
+        quick_text = quickstart.read_text(encoding="utf-8", errors="replace")
+        quick_docs = set()
+        for raw in DOC_ROLE.findall(quick_text):
+            match = re.search(r"<([^>]+)>\s*$", raw)
+            target = (match.group(1) if match else raw).strip()
+            if target.startswith("../") or target.startswith("/"):
+                continue
+            target = target[:-4] if target.endswith(".rst") else target
+            quick_docs.add(f"showcase/{target}")
+        missing_links = sorted(case_pages - quick_docs)
+        if missing_links:
+            problems.append(f"showcase/quickstart.rst: links miss: {', '.join(missing_links)}")
+        if "quickstart.py" not in quick_text:
+            problems.append("showcase/quickstart.rst: names no quickstart.py command")
     return problems
 
 
@@ -290,20 +331,21 @@ def check(root=ROOT):
 
     showcase_index = source / "showcase" / "index.rst"
     showcase_pages = rel_pages(source, "showcase")
+    showcase_entries = {
+        entry for caption, entries in blocks if caption == "Showcase" for entry in entries
+    }
     if not showcase_index.is_file():
         problems.append(f"{SPHINX}/showcase/index.rst: missing")
     else:
-        if not any(caption == "Showcase" and "showcase/index" in entries for caption, entries in blocks):
-            problems.append("index.rst: Showcase toctree does not include showcase/index")
-        nested = parse_toctrees(showcase_index.read_text(encoding="utf-8", errors="replace"), showcase_index.parent)
-        targets = {entry for _, entries in nested for entry in entries}
-        named = {f"showcase/{entry[:-4] if entry.endswith('.rst') else entry}" for entry in targets}
-        missing = sorted(showcase_pages - named)
-        extra = sorted(named - showcase_pages)
+        missing = sorted((showcase_pages | {"showcase/index"}) - showcase_entries)
+        extra = sorted(showcase_entries - showcase_pages - {"showcase/index"})
         if missing:
-            problems.append(f"showcase/index.rst: toctree misses: {', '.join(missing)}")
+            problems.append(f"index.rst: Showcase toctree misses: {', '.join(missing)}")
         if extra:
-            problems.append(f"showcase/index.rst: toctree lists unknown page(s): {', '.join(extra)}")
+            problems.append(f"index.rst: Showcase toctree lists unknown page(s): {', '.join(extra)}")
+        nested = parse_toctrees(showcase_index.read_text(encoding="utf-8", errors="replace"), showcase_index.parent)
+        if nested:
+            problems.append("showcase/index.rst: must not carry a nested toctree (Showcase pages are direct entries)")
 
     problems.extend(showcase_problems(root))
     return problems
@@ -331,6 +373,8 @@ def selftest():
                     "   :caption: Showcase",
                     "",
                     "   showcase/index",
+                    "   showcase/quickstart",
+                    "   showcase/showcase-a",
                     "",
                     ".. toctree::",
                     "   :caption: Guides",
@@ -385,7 +429,13 @@ def selftest():
             "     - one\n     - a number\n     - host\n"
             "   * - **Dream in tokens**\n"
             "     - one\n     - a number\n     - not yet\n\n"
-            ".. toctree::\n\n   showcase-a\n",
+            "Next: :doc:`quickstart`.\n",
+            encoding="utf-8",
+        )
+        (source / "showcase/quickstart.rst").write_text(
+            "Quick\n=====\n\n"
+            "Start at :doc:`showcase-a`.\n\n"
+            ".. code-block:: sh\n\n   python3 docs/sphinx/scripts/quickstart.py all\n",
             encoding="utf-8",
         )
         (source / "showcase/showcase-a.rst").write_text(
@@ -397,8 +447,9 @@ def selftest():
             "**Where it ran:** ``host``.\n\n"
             ".. figure:: ../images/x.png\n"
             "   :alt: fixture\n\n"
-            "   Caption that does **not** show a proof.\n\n"
-            "What it is\n----------\n\nFixture.\n\n"
+            "   Caption that does **not** show a proof.\n\n"            "Quick run\n---------\n\n"
+            ".. code-block:: sh\n\n   python3 docs/sphinx/scripts/quickstart.py showcase-a\n\n"
+            ".. literalinclude:: ../example.c\n   :language: text\n\n"            "What it is\n----------\n\nFixture.\n\n"
             "Where it ran\n------------\n\n"
             "``host`` here, **not yet** on target.\n\n"
             "What it is not\n--------------\n\n"
@@ -452,7 +503,7 @@ def selftest():
         guide_index.write_text(clean_guides, encoding="utf-8")
 
         (source / "showcase/showcase-b.rst").write_text("Other\n=====\n", encoding="utf-8")
-        if not any("showcase/index.rst: toctree misses" in p for p in check(root)):
+        if not any("index.rst: Showcase toctree misses" in p for p in check(root)):
             failures += 1
             print(f"[guidefull:selftest] FAIL an unlisted showcase page should fail, got {check(root)}")
         (source / "showcase/showcase-b.rst").unlink()
@@ -480,10 +531,20 @@ def selftest():
         if not any("What it is not has 2" in p for p in check(root)):
             failures += 1
             print(f"[guidefull:selftest] FAIL a showcase page with two boundaries should fail, got {check(root)}")
+        showcase_a.write_text(clean_showcase_a.replace("Quick run", "Run it"), encoding="utf-8")
+        if not any("showcase page has no Quick run section" in p for p in check(root)):
+            failures += 1
+            print(f"[guidefull:selftest] FAIL a showcase page without Quick run should fail, got {check(root)}")
         showcase_a.write_text(clean_showcase_a, encoding="utf-8")
 
         showcase_index = source / "showcase/index.rst"
         clean_showcase_index = showcase_index.read_text(encoding="utf-8")
+        showcase_index.write_text(clean_showcase_index + "\n.. toctree::\n\n   showcase-a\n", encoding="utf-8")
+        if not any("must not carry a nested toctree" in p for p in check(root)):
+            failures += 1
+            print(f"[guidefull:selftest] FAIL a nested Showcase toctree should fail, got {check(root)}")
+        showcase_index.write_text(clean_showcase_index, encoding="utf-8")
+
         showcase_index.write_text(clean_showcase_index.replace("Dream in tokens", "Dream"), encoding="utf-8")
         if not any("four-card contract misses" in p for p in check(root)):
             failures += 1
@@ -522,7 +583,7 @@ def main():
         print(f"[{label}] FAIL ({len(problems)} problem(s))", file=sys.stderr)
         return 1
     if args.showcase:
-        print("[guidefull] OK (showcase hook, figure, status, boundaries and four cards agree)")
+        print("[guidefull] OK (showcase hook, figure, status, boundaries, quick run and four cards agree)")
     else:
         print("[guidefull] OK (chapter order, guide commitments, guide examples and showcase toctree agree)")
     return 0

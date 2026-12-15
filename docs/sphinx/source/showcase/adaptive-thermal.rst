@@ -17,7 +17,7 @@ measured.
 
 .. _fig-adaptive-thermal:
 
-.. figure:: ../../images/OUT_adaptive_thermal.png
+.. figure:: ../../images/ALL_adaptive_thermal.png
    :alt: Temperature response and adaptive gain traces for the thermal setpoint step
    :width: 90%
 
@@ -25,6 +25,19 @@ measured.
    figure does **not** show a stability proof, a physical plant measurement, or
    a target timing result: the plant is a simulation and the target budget is
    not yet measured.
+
+Quick run
+---------
+
+.. code-block:: sh
+
+   python3 docs/sphinx/scripts/quickstart.py thermal
+
+.. literalinclude:: ../_generated/quickstart_thermal.txt
+   :language: text
+
+This is the shared C++ prototype in the Doxygen case page; the matrix below is
+the full generated evidence.
 
 What it is
 ----------

@@ -1,0 +1,49 @@
+/*!
+ * @example real-time-audio.cxx
+ *
+ * @par [en] An always-on keyword model in a 20 ms window: two int8 operator calls and four logits.
+ * @par [zh] 一个 20 ms 窗口里的 always-on 关键词模型：两次 int8 算子调用，输出四个 logits。
+ *
+ * @section audio_shows [en] What the example shows [zh] 这个例子展示了什么
+ * @par [en] The input is a 49x40x1 int8 feature map (30 ms analysis window, 20 ms hop at 16 kHz). The first stage
+ *      is an int8 convolution with 25x20x8 output and asymmetric SAME padding; the second is a fully connected
+ *      head from 4000 activations to 4 logits. The committed fixture expects `{-128, 81, 99, 110}`. The example
+ *      runs the same two operator calls the host and target tests run.
+ * @par [zh] 输入是 49x40x1 的 int8 特征图（16 kHz 下 30 ms 分析窗、20 ms 步进）。第一阶段是 int8 卷积，输出
+ *      25x20x8，带非对称 SAME 填充；第二阶段是 4000 到 4 的 int8 全连接头。已提交夹具期望 `{-128, 81, 99,
+ *      110}`。示例执行与宿主和目标测试相同的两次算子调用。
+ *
+ * @section audio_numbers [en] The numbers behind the figures [zh] 图背后的数字
+ * @par [en] A 20 ms window at 64 MHz and IPC=1 gives a budget of 1,280,000 instructions. The recorded `k8` KAT
+ *      count is 1,652,346 instructions on `m4-an386`, a ratio of 1.29x: above the budget line, reported as such.
+ *      There is no chip-time or accuracy claim.
+ *
+ * \image html ALL_audio_timeline.png "30 ms window and 20 ms hop producing overlapping feature frames; not a microphone or ADC" width=760
+ *
+ * \image html ALL_audio_budget.png "Recorded k8 instructions against the 20 ms budget; an instruction count, not chip time" width=620
+ *
+ * @par [zh] 64 MHz、IPC=1 下的 20 ms 窗口预算为 1,280,000 条指令。记录的 `k8` KAT 计数是 `m4-an386` 上的
+ *      1,652,346 条指令，比例 1.29x：高于预算线，如实报告。没有芯片时间或精度主张。
+ *
+ * \image html ALL_audio_timeline.png "30 ms 窗与 20 ms 步进产生重叠特征帧；不是麦克风或 ADC" width=760
+ *
+ * \image html ALL_audio_budget.png "记录的 k8 指令数对照 20 ms 预算；是指令数，不是芯片时间" width=620
+ *
+ * @section audio_run [en] Build and run [zh] 构建与运行
+ * @par [en] From the repository root: `python3 docs/sphinx/scripts/quickstart.py audio`. The prototype reads the
+ *      committed micro-speech fixture header used by the host and target tests.
+ * @par [zh] 在仓库根目录运行：`python3 docs/sphinx/scripts/quickstart.py audio`。原型读取宿主和目标测试共用的
+ *      已提交 micro-speech 夹具头文件。
+ *
+ * @par [en] What it is not: not a wake-word product, no microphone or ADC front-end, not an accuracy evaluation,
+ *      and not a chip-time claim. The feature front-end is outside this case.
+ * @par [zh] 不是什么：不是唤醒词产品，不含麦克风或 ADC 前端，不是精度评估，也不是芯片时间主张。特征前端不在本案例
+ *      范围内。
+ *
+ * @include real-time-audio.cxx
+ *
+ * @note [en] Link the C++ and C archives produced by the documentation build or by Conan.
+ * @note [zh] 链接文档构建或 Conan 产出的 C++ 与 C 归档库。
+ *
+ * @since 0.1.0
+ */
