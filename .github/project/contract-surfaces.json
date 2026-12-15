@@ -70,6 +70,40 @@
         }
       ]
     },
+    "infr_blob_plan": {
+      "fields": [
+        {
+          "field": "slot_count",
+          "decision": "G-739",
+          "why": "translated slot table extent; larger than the image's when a fused activation needs a lowering chain"
+        },
+        {
+          "field": "node_count",
+          "decision": "G-739",
+          "why": "translated node table extent, lowering chains included"
+        },
+        {
+          "field": "edge_count",
+          "decision": "G-739",
+          "why": "operand-id entries the translated nodes need, inputs and outputs together"
+        },
+        {
+          "field": "param_bytes",
+          "decision": "G-739",
+          "why": "bytes of typed parameter blocks plus copied per-channel scale tables, each aligned to 8"
+        },
+        {
+          "field": "state_bytes",
+          "decision": "G-739",
+          "why": "state-leg floor for parameter slots, each rounded up to alignof(float)"
+        },
+        {
+          "field": "workspace_bytes",
+          "decision": "G-739",
+          "why": "workspace or activation-leg floor for non-parameter slots; forward scratch is excluded"
+        }
+      ]
+    },
     "infr_container_section": {
       "fields": [
         {

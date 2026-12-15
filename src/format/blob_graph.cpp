@@ -17,6 +17,8 @@
 
 #include <string.h>
 
+#include <infinfer/runtime/graph.h>
+
 namespace {
 
 /* --------------------------------------------------------------------------------------------
@@ -60,11 +62,12 @@ constexpr DtypeRow kDtypes[] = {
 
 constexpr uint32_t kDtypeCount = sizeof(kDtypes) / sizeof(kDtypes[0]);
 
-/* The operator table, in the file's numbering. The names are the ones this library registers, so a
- * decoded node can be handed to `infr_graph_init` without a second translation step.
+/* The operator table, in the file's numbering. Names are the ones this library registers; turning
+ * a decoded record into runnable `infr_graph_node`s is what `infr_blob_graph_plan` and
+ * `infr_blob_graph_build` do, because parameters, aliases and fused activations need translating.
  *
- * 算子表，按文件里的编号。名字就是本库注册的那些，于是解出来的节点可以直接交给 `infr_graph_init`
- * 而不用再翻译一次。 */
+ * 算子表，按文件里的编号。名字就是本库注册的那些；把解出的记录变成可运行的 `infr_graph_node`
+ * 是 `infr_blob_graph_plan` 与 `infr_blob_graph_build` 的事——参数、别名与融合激活都需要翻译。 */
 struct OpRow {
     uint8_t code;
     const char* name;
@@ -127,10 +130,66 @@ constexpr OpRow kOps[] = {
 
 constexpr uint32_t kOpCount = sizeof(kOps) / sizeof(kOps[0]);
 
-constexpr const char* kActs[] = {"none",     "relu",       "relu_n1_to_1", "relu6", "tanh",
-                                 "sign_bit", "hard_swish", "hard_sigmoid", "silu",  "sigmoid"};
+/* The fused-activation table, in the file's numbering. `needs_f32` marks the rows whose lowering
+ * uses an fp32-only kernel row, or fp32 constants, so a non-f32 slot carrying one of those is
+ * refused instead of being handed to a graph that cannot run it.
+ *
+ * 融合激活表，按文件里的编号。`needs_f32` 标记降级用到 fp32 专用内核行或 fp32 常量的行，所以
+ * 非 fp32 槽带这些激活时会被拒绝，而不是交给一张跑不起来的图。 */
+enum class ActKind : uint8_t {
+    kNone,
+    kRelu,
+    kReluN1To1,
+    kRelu6,
+    kTanh,
+    kSignBit,
+    kHardSwish,
+    kHardSigmoid,
+    kSilu,
+    kSigmoid
+};
 
-constexpr uint32_t kActCount = sizeof(kActs) / sizeof(kActs[0]);
+struct ActRow {
+    ActKind kind;
+    const char* name;
+    bool needs_f32;
+};
+
+constexpr ActRow kActRows[] = {
+    {ActKind::kNone, "none", false},
+    {ActKind::kRelu, "relu", false},
+    {ActKind::kReluN1To1, "relu_n1_to_1", true},
+    {ActKind::kRelu6, "relu6", true},
+    {ActKind::kTanh, "tanh", false},
+    {ActKind::kSignBit, "sign_bit", false},
+    {ActKind::kHardSwish, "hard_swish", true},
+    {ActKind::kHardSigmoid, "hard_sigmoid", true},
+    {ActKind::kSilu, "silu", false},
+    {ActKind::kSigmoid, "sigmoid", false},
+};
+
+constexpr uint32_t kActCount = sizeof(kActRows) / sizeof(kActRows[0]);
+
+/* Byte and alignment words the translation needs, named so a change to the arena's alignment is
+ * one edit rather than a search through shifts.
+ *
+ * 翻译需要的字节与对齐常量，取名字，于是改参数区对齐只改一处、不用翻每一个移位。 */
+constexpr uint32_t kSlotAlignment = 4U; /* alignof(float): what infr_graph_init asks for */
+constexpr uint32_t kParamAlignment = 8U;
+constexpr uint32_t kBytesPerFloat = 4U;
+constexpr uint32_t kBytesPerI32 = 4U;
+constexpr uint32_t kBytesPerI8 = 1U;
+constexpr uint32_t kHalfShift = 16U;
+constexpr uint32_t kLowHalfMask = 0xFFFFU;
+constexpr uint32_t kByteShift = 8U;
+constexpr uint32_t kLowByteMask = 0xFFU;
+constexpr uint32_t kPermFieldBits = 3U;
+constexpr uint32_t kPermFieldMask = 0x7U;
+
+constexpr float kReluN1To1Low = -1.0F;
+constexpr float kReluN1To1High = 1.0F;
+constexpr float kHardSigmoidShift = 3.0F;
+constexpr float kHardSigmoidSixth = 1.0F / 6.0F;
 
 uint32_t read_u32(const uint8_t* at) {
     return static_cast<uint32_t>(at[0]) | (static_cast<uint32_t>(at[1]) << 8U) | (static_cast<uint32_t>(at[2]) << 16U) |
@@ -146,7 +205,863 @@ const char* op_name(uint8_t code) {
     return nullptr;
 }
 
-const char* act_name(uint8_t code) { return code < kActCount ? kActs[code] : nullptr; }
+const char* act_name(uint8_t code) { return code < kActCount ? kActRows[code].name : nullptr; }
+
+const ActRow* find_act(const char* name) {
+    for (uint32_t i = 0U; i < kActCount; ++i) {
+        if (strcmp(kActRows[i].name, name) == 0) {
+            return &kActRows[i];
+        }
+    }
+    return nullptr;
+}
+
+uint32_t element_width(infr_dtype dtype) {
+    if (dtype == INFR_DTYPE_I8) {
+        return kBytesPerI8;
+    }
+    if (dtype == INFR_DTYPE_I32) {
+        return kBytesPerI32;
+    }
+    return kBytesPerFloat;
+}
+
+uint32_t align_up(uint32_t value, uint32_t alignment) { return (value + (alignment - 1U)) & ~(alignment - 1U); }
+
+/* The Python loader's element-count rule, kept in one place: a slot whose dims multiply to zero
+ * borrows its element count from the payload, because `infr_graph_init` refuses a zero-element
+ * slot and the dims alone cannot tell "unwritten" from "empty".
+ *
+ * Python 加载器的元素数规则，只放在一处：维度相乘为零的槽从载荷借元素数，因为 `infr_graph_init`
+ * 拒绝零元素槽，而光看维度分不清"没写"与"空"。 */
+uint32_t slot_elem_count(const infr_blob_slot& slot) {
+    uint32_t count = 1U;
+    for (uint32_t axis = 0U; axis < slot.rank; ++axis) {
+        count *= slot.dims[axis];
+    }
+    if (count == 0U) {
+        count = slot.byte_len == 0U ? 1U : slot.byte_len;
+    }
+    return count;
+}
+
+uint64_t slot_alloc_bytes(const infr_blob_slot& slot) {
+    const uint64_t raw = static_cast<uint64_t>(slot_elem_count(slot)) * element_width(slot.dtype);
+    return (raw + (kSlotAlignment - 1U)) & ~static_cast<uint64_t>(kSlotAlignment - 1U);
+}
+
+float float_from_bits(uint32_t bits) {
+    float value = 0.0F;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+void fill_graph_slot(const infr_blob_slot& source, const float* channel_scales, infr_graph_slot* row) {
+    memset(row, 0, sizeof(*row));
+    uint32_t elements = 1U;
+    for (uint32_t axis = 0U; axis < source.rank; ++axis) {
+        elements *= source.dims[axis];
+        row->shape.dims[axis] = source.dims[axis];
+    }
+    if (elements == 0U) {
+        elements = source.byte_len == 0U ? 1U : source.byte_len;
+    }
+    row->shape.rank = static_cast<uint8_t>(source.rank);
+    row->shape.elem_count = elements;
+    row->elem_count = elements;
+    row->rows = source.rank >= 1U ? source.dims[0] : 1U;
+    uint32_t cols = 1U;
+    for (uint32_t axis = 1U; axis < source.rank; ++axis) {
+        cols *= source.dims[axis];
+    }
+    row->cols = source.rank >= 2U ? cols : elements;
+    row->is_parameter = source.byte_len == 0U ? 0U : 1U;
+    row->dtype = source.dtype;
+    row->quant.kind = source.quant_kind;
+    row->quant.scale = source.scale;
+    row->quant.zero_point = source.zero_point;
+    if (source.quant_kind == INFR_QUANT_PER_CHANNEL) {
+        row->quant.channel_scales = channel_scales;
+        row->quant.channel_count = source.channel_count;
+    }
+}
+
+void fill_scalar_slot(infr_graph_slot* row) {
+    memset(row, 0, sizeof(*row));
+    row->shape.rank = 1U;
+    row->shape.dims[0] = 1U;
+    row->shape.elem_count = 1U;
+    row->elem_count = 1U;
+    row->rows = 1U;
+    row->cols = 1U;
+    row->is_parameter = 1U;
+    row->dtype = INFR_DTYPE_F32;
+    row->quant.kind = INFR_QUANT_NONE;
+}
+
+infr_status read_blob_slot(const infr_blob_graph* blob, uint32_t index, infr_blob_slot* out) {
+    if (index >= blob->slot_count) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    return infr_blob_graph_slot(blob, index, out);
+}
+
+bool per_channel_table_present(const infr_blob_slot& slot) {
+    return (slot.quant_kind != INFR_QUANT_PER_CHANNEL) ||
+           ((slot.channel_count != 0U) && (slot.channel_scales != nullptr));
+}
+
+/* The three walks share one translator. The sink decides what an emitted record becomes:
+ * `PlanSink` counts rows and bytes, `BuildSink` writes the caller's arrays, and `ConstantsSink`
+ * fills the payloads of the constants a lowering invented. One walker means the sizes, the tables
+ * and the payload slots cannot disagree about the layout.
+ *
+ * 三趟遍历共用一份翻译器。接收者决定一条发出的记录变成什么：`PlanSink` 累计行数与字节，
+ * `BuildSink` 写调用方的数组，`ConstantsSink` 填降级自造常量的载荷。只有一份遍历，尺寸、
+ * 表与载荷槽就不可能对布局各说各话。 */
+struct PlanSink {
+    uint64_t param_bytes{};
+    uint64_t state_bytes{};
+    uint64_t workspace_bytes{};
+    uint64_t node_count{};
+    uint64_t edge_count{};
+
+    static infr_status add(uint64_t* total, uint64_t amount) {
+        if (amount > (static_cast<uint64_t>(UINT32_MAX) - *total)) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        *total += amount;
+        return INFR_OK;
+    }
+
+    void align_param() {
+        param_bytes = (param_bytes + (kParamAlignment - 1U)) & ~static_cast<uint64_t>(kParamAlignment - 1U);
+    }
+
+    infr_status base_slot(uint32_t index, const infr_blob_slot& slot) {
+        (void)index;
+        uint64_t* leg = slot.byte_len == 0U ? &workspace_bytes : &state_bytes;
+        const infr_status status = add(leg, slot_alloc_bytes(slot));
+        if (status != INFR_OK) {
+            return status;
+        }
+        if (slot.quant_kind == INFR_QUANT_PER_CHANNEL) {
+            align_param();
+            return add(&param_bytes, static_cast<uint64_t>(slot.channel_count) * kBytesPerFloat);
+        }
+        return INFR_OK;
+    }
+
+    infr_status spare_slot(uint32_t id, uint32_t like_id, const infr_blob_slot& like) {
+        (void)id;
+        (void)like_id;
+        return add(&workspace_bytes, slot_alloc_bytes(like));
+    }
+
+    infr_status full_constant(uint32_t id, uint32_t like_id, const infr_blob_slot& like, float value) {
+        (void)id;
+        (void)like_id;
+        (void)value;
+        return add(&state_bytes, slot_alloc_bytes(like));
+    }
+
+    infr_status scalar_constant(uint32_t id, float value) {
+        (void)id;
+        (void)value;
+        return add(&state_bytes, kBytesPerFloat);
+    }
+
+    infr_status emit_node(const char* op, const uint32_t* inputs, uint32_t input_count, const uint32_t* outputs,
+                          uint32_t output_count, const void* params, uint32_t param_size) {
+        (void)op;
+        (void)inputs;
+        (void)outputs;
+        (void)params;
+        if (add(&node_count, 1U) != INFR_OK) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        const infr_status status = add(&edge_count, static_cast<uint64_t>(input_count) + output_count);
+        if (status != INFR_OK) {
+            return status;
+        }
+        if (param_size != 0U) {
+            align_param();
+            return add(&param_bytes, param_size);
+        }
+        return INFR_OK;
+    }
+};
+
+struct BuildSink {
+    infr_graph_slot* slots{};
+    infr_graph_node* nodes{};
+    uint32_t* edges{};
+    uint8_t* arena{};
+    uint32_t node_cursor{};
+    uint32_t edge_cursor{};
+    uint32_t param_cursor{};
+
+    infr_status base_slot(uint32_t index, const infr_blob_slot& slot) {
+        const float* table = nullptr;
+        if (slot.quant_kind == INFR_QUANT_PER_CHANNEL) {
+            param_cursor = align_up(param_cursor, kParamAlignment);
+            const uint32_t bytes = slot.channel_count * kBytesPerFloat;
+            memcpy(arena + param_cursor, slot.channel_scales, bytes);
+            table = reinterpret_cast<const float*>(arena + param_cursor);
+            param_cursor += bytes;
+        }
+        fill_graph_slot(slot, table, &slots[index]);
+        return INFR_OK;
+    }
+
+    infr_status spare_slot(uint32_t id, uint32_t like_id, const infr_blob_slot& like) {
+        (void)like;
+        slots[id] = slots[like_id];
+        slots[id].is_parameter = 0U;
+        return INFR_OK;
+    }
+
+    infr_status full_constant(uint32_t id, uint32_t like_id, const infr_blob_slot& like, float value) {
+        (void)like;
+        (void)value;
+        slots[id] = slots[like_id];
+        slots[id].is_parameter = 1U;
+        return INFR_OK;
+    }
+
+    infr_status scalar_constant(uint32_t id, float value) {
+        (void)value;
+        fill_scalar_slot(&slots[id]);
+        return INFR_OK;
+    }
+
+    infr_status emit_node(const char* op, const uint32_t* inputs, uint32_t input_count, const uint32_t* outputs,
+                          uint32_t output_count, const void* param, uint32_t param_size) {
+        uint32_t* inputs_at = edges == nullptr ? nullptr : edges + edge_cursor;
+        for (uint32_t i = 0U; i < input_count; ++i) {
+            inputs_at[i] = inputs[i];
+        }
+        edge_cursor += input_count;
+        uint32_t* outputs_at = edges == nullptr ? nullptr : edges + edge_cursor;
+        for (uint32_t i = 0U; i < output_count; ++i) {
+            outputs_at[i] = outputs[i];
+        }
+        edge_cursor += output_count;
+        infr_graph_node& row = nodes[node_cursor];
+        node_cursor += 1U;
+        row.op = op;
+        row.inputs = inputs_at;
+        row.input_count = input_count;
+        row.outputs = outputs_at;
+        row.output_count = output_count;
+        row.params = nullptr;
+        if (param_size != 0U) {
+            param_cursor = align_up(param_cursor, kParamAlignment);
+            memcpy(arena + param_cursor, param, param_size);
+            row.params = arena + param_cursor;
+            param_cursor += param_size;
+        }
+        return INFR_OK;
+    }
+};
+
+struct ConstantsSink {
+    infr_graph* graph{};
+    int32_t filled{};
+
+    infr_status base_slot(uint32_t index, const infr_blob_slot& slot) {
+        (void)index;
+        (void)slot;
+        return INFR_OK;
+    }
+
+    infr_status spare_slot(uint32_t id, uint32_t like_id, const infr_blob_slot& like) {
+        (void)id;
+        (void)like_id;
+        (void)like;
+        return INFR_OK;
+    }
+
+    infr_status full_constant(uint32_t id, uint32_t like_id, const infr_blob_slot& like, float value) {
+        (void)like_id;
+        auto* data = static_cast<float*>(infr_graph_slot_data(graph, id));
+        if (data == nullptr) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const uint32_t count = slot_elem_count(like);
+        for (uint32_t i = 0U; i < count; ++i) {
+            data[i] = value;
+        }
+        filled += 1;
+        return INFR_OK;
+    }
+
+    infr_status scalar_constant(uint32_t id, float value) {
+        auto* data = static_cast<float*>(infr_graph_slot_data(graph, id));
+        if (data == nullptr) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        data[0] = value;
+        filled += 1;
+        return INFR_OK;
+    }
+
+    infr_status emit_node(const char* op, const uint32_t* inputs, uint32_t input_count, const uint32_t* outputs,
+                          uint32_t output_count, const void* params, uint32_t param_size) {
+        (void)op;
+        (void)inputs;
+        (void)input_count;
+        (void)outputs;
+        (void)output_count;
+        (void)params;
+        (void)param_size;
+        return INFR_OK;
+    }
+};
+
+template <typename Sink>
+infr_status emit_chain_node(Sink& sink, const char* op, const uint32_t* inputs, uint32_t input_count, uint32_t output) {
+    return sink.emit_node(op, inputs, input_count, &output, 1U, nullptr, 0U);
+}
+
+/* Lower one fused activation into nodes the executor has. Every step is a kernel or composed row on
+ * the matrix: `silu` is `sigmoid` then `mul`, `relu_n1_to_1` is `maximum`/`minimum` against
+ * full-size constants, and `hard_sigmoid` is `shift(+3)` -> `relu6` -> `scale(1/6)` -- the same
+ * composition `hard_swish` runs internally. The chains write `target`; the producer of a fused
+ * attribute wrote a scratch slot the image never names.
+ *
+ * 把一个融合激活降级成执行器已有的节点。每一步都是矩阵上的内核或组合行：`silu` 是 `sigmoid` 接
+ * `mul`，`relu_n1_to_1` 是对全尺寸常量做 `maximum`/`minimum`，`hard_sigmoid` 是
+ * `shift(+3)` -> `relu6` -> `scale(1/6)`——与 `hard_swish` 内部那套组合相同。链写 `target`；
+ * 带融合属性的产出者写的是映像没有点名的临时槽。 */
+template <typename Sink>
+infr_status lower_activation(ActKind kind, uint32_t source, uint32_t target, uint32_t like_id,
+                             const infr_blob_slot& like, uint32_t* next_slot, Sink& sink) {
+    switch (kind) {
+    case ActKind::kNone:
+        return emit_chain_node(sink, "copy", &source, 1U, target);
+    case ActKind::kRelu:
+        return emit_chain_node(sink, "relu", &source, 1U, target);
+    case ActKind::kTanh:
+        return emit_chain_node(sink, "tanh", &source, 1U, target);
+    case ActKind::kSigmoid:
+        return emit_chain_node(sink, "sigmoid", &source, 1U, target);
+    case ActKind::kRelu6:
+        return emit_chain_node(sink, "relu6", &source, 1U, target);
+    case ActKind::kHardSwish:
+        return emit_chain_node(sink, "hard_swish", &source, 1U, target);
+    case ActKind::kSilu: {
+        const uint32_t gate = (*next_slot)++;
+        infr_status status = sink.spare_slot(gate, like_id, like);
+        if (status != INFR_OK) {
+            return status;
+        }
+        status = emit_chain_node(sink, "sigmoid", &source, 1U, gate);
+        if (status != INFR_OK) {
+            return status;
+        }
+        const uint32_t inputs[2] = {source, gate};
+        return emit_chain_node(sink, "mul", inputs, 2U, target);
+    }
+    case ActKind::kReluN1To1: {
+        const uint32_t low = (*next_slot)++;
+        infr_status status = sink.full_constant(low, like_id, like, kReluN1To1Low);
+        if (status != INFR_OK) {
+            return status;
+        }
+        const uint32_t high = (*next_slot)++;
+        status = sink.full_constant(high, like_id, like, kReluN1To1High);
+        if (status != INFR_OK) {
+            return status;
+        }
+        const uint32_t held = (*next_slot)++;
+        status = sink.spare_slot(held, like_id, like);
+        if (status != INFR_OK) {
+            return status;
+        }
+        const uint32_t clamp_inputs[2] = {source, low};
+        status = emit_chain_node(sink, "maximum", clamp_inputs, 2U, held);
+        if (status != INFR_OK) {
+            return status;
+        }
+        const uint32_t upper_inputs[2] = {held, high};
+        return emit_chain_node(sink, "minimum", upper_inputs, 2U, target);
+    }
+    case ActKind::kHardSigmoid: {
+        const uint32_t shift_value = (*next_slot)++;
+        infr_status status = sink.scalar_constant(shift_value, kHardSigmoidShift);
+        if (status != INFR_OK) {
+            return status;
+        }
+        const uint32_t sixth = (*next_slot)++;
+        status = sink.scalar_constant(sixth, kHardSigmoidSixth);
+        if (status != INFR_OK) {
+            return status;
+        }
+        const uint32_t shifted = (*next_slot)++;
+        status = sink.spare_slot(shifted, like_id, like);
+        if (status != INFR_OK) {
+            return status;
+        }
+        const uint32_t clamped = (*next_slot)++;
+        status = sink.spare_slot(clamped, like_id, like);
+        if (status != INFR_OK) {
+            return status;
+        }
+        const uint32_t shift_inputs[2] = {source, shift_value};
+        status = emit_chain_node(sink, "shift", shift_inputs, 2U, shifted);
+        if (status != INFR_OK) {
+            return status;
+        }
+        status = emit_chain_node(sink, "relu6", &shifted, 1U, clamped);
+        if (status != INFR_OK) {
+            return status;
+        }
+        const uint32_t scale_inputs[2] = {clamped, sixth};
+        return emit_chain_node(sink, "scale", scale_inputs, 2U, target);
+    }
+    case ActKind::kSignBit:
+        return INFR_ERR_UNSUPPORTED;
+    }
+    return INFR_ERR_UNSUPPORTED;
+}
+
+bool is_binary_op(const char* op) {
+    return strcmp(op, "mul") == 0 || strcmp(op, "add") == 0 || strcmp(op, "sub") == 0 || strcmp(op, "maximum") == 0 ||
+           strcmp(op, "minimum") == 0 || strcmp(op, "div") == 0;
+}
+
+bool is_plain_op(const char* op) {
+    return strcmp(op, "mean_hw") == 0 || strcmp(op, "fc") == 0 || strcmp(op, "quantize") == 0 ||
+           strcmp(op, "dequantize") == 0 || strcmp(op, "leaky_relu") == 0 || strcmp(op, "lut") == 0 ||
+           strcmp(op, "dequantize_i4") == 0;
+}
+
+template <typename Sink>
+infr_status translate_node(const infr_blob_graph* blob, const infr_blob_node& node, uint32_t* next_slot, Sink& sink) {
+    if ((node.op == nullptr) || (node.act == nullptr)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const char* op = node.op;
+    const bool input_decl = strcmp(op, "input") == 0;
+    const bool output_decl = strcmp(op, "output") == 0;
+    if (input_decl || output_decl) {
+        if (strcmp(node.act, "none") != 0) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        return sink.emit_node(op, node.inputs, node.input_count, node.outputs, node.output_count, nullptr, 0U);
+    }
+    /* No executor row exists for these two; refusing here keeps `plan` an honest answer to "can
+     * this become a graph" instead of deferring the refusal to `infr_graph_init`.
+     *
+     * 执行器没有这两个算子的行；在这里拒绝，让 `plan` 对"这能不能成图"给出诚实答案，而不是把
+     * 拒绝推给 `infr_graph_init`。 */
+    if (strcmp(op, "lstm") == 0 || strcmp(op, "nms") == 0) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    const ActRow* act_row = find_act(node.act);
+    if (act_row == nullptr) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (strcmp(op, "activation") == 0) {
+        if (node.input_count != 1U || node.output_count != 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (act_row->kind == ActKind::kSignBit) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        infr_blob_slot like{};
+        const infr_status status = read_blob_slot(blob, node.outputs[0], &like);
+        if (status != INFR_OK) {
+            return status;
+        }
+        if (act_row->needs_f32 && like.dtype != INFR_DTYPE_F32) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        return lower_activation(act_row->kind, node.inputs[0], node.outputs[0], node.outputs[0], like, next_slot, sink);
+    }
+    const bool fused = act_row->kind != ActKind::kNone;
+    uint32_t scratch = 0U;
+    const uint32_t* producer_outputs = node.outputs;
+    uint32_t producer_output_count = node.output_count;
+    infr_blob_slot like{};
+    if (fused) {
+        if (act_row->kind == ActKind::kSignBit) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        if (node.output_count != 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        infr_status status = read_blob_slot(blob, node.outputs[0], &like);
+        if (status != INFR_OK) {
+            return status;
+        }
+        if (act_row->needs_f32 && like.dtype != INFR_DTYPE_F32) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        scratch = (*next_slot)++;
+        status = sink.spare_slot(scratch, node.outputs[0], like);
+        if (status != INFR_OK) {
+            return status;
+        }
+        producer_outputs = &scratch;
+        producer_output_count = 1U;
+    }
+    const char* emitted_op = strcmp(op, "mean_hw") == 0 ? "mean" : op;
+    const auto emit_producer = [&](const void* params, uint32_t param_size) {
+        return sink.emit_node(emitted_op, node.inputs, node.input_count, producer_outputs, producer_output_count,
+                              params, param_size);
+    };
+    if (strcmp(op, "conv2d") == 0) {
+        if (node.input_count < 2U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        infr_blob_slot source{};
+        infr_blob_slot filter{};
+        infr_status status = read_blob_slot(blob, node.inputs[0], &source);
+        if (status != INFR_OK) {
+            return status;
+        }
+        status = read_blob_slot(blob, node.inputs[1], &filter);
+        if (status != INFR_OK) {
+            return status;
+        }
+        if ((source.rank != INFR_TENSOR_MAX_RANK) || (filter.rank != INFR_TENSOR_MAX_RANK)) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        infr_conv2d_params params{};
+        params.kernel_h = filter.dims[1];
+        params.kernel_w = filter.dims[2];
+        params.out_channels = filter.dims[0];
+        params.in_channels = source.dims[3];
+        params.stride_h = node.params[1] == 0U ? 1U : node.params[1];
+        params.stride_w = params.stride_h;
+        params.pad_h = node.params[2];
+        params.pad_w = params.pad_h;
+        params.pad_bottom = params.pad_h;
+        params.pad_right = params.pad_w;
+        params.groups = node.params[3] == 0U ? 1U : node.params[3];
+        params.dilation_h = node.dilation_h;
+        params.dilation_w = node.dilation_w;
+        status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "max_pool2d") == 0) {
+        if (node.input_count < 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        infr_blob_slot source{};
+        infr_status status = read_blob_slot(blob, node.inputs[0], &source);
+        if (status != INFR_OK) {
+            return status;
+        }
+        if (source.rank != INFR_TENSOR_MAX_RANK) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        infr_pool_params params{};
+        params.kernel_h = node.params[0];
+        params.kernel_w = node.params[0];
+        params.stride_h = node.params[1] == 0U ? 1U : node.params[1];
+        params.stride_w = params.stride_h;
+        params.pad_h = node.params[2];
+        params.pad_w = node.params[2];
+        params.channels = source.dims[3];
+        status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "softmax") == 0) {
+        infr_softmax_params params{};
+        params.axis = node.params[0];
+        const infr_status status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "concat") == 0) {
+        infr_concat_params params{};
+        params.axis = node.params[0];
+        params.input_count = node.input_count;
+        const infr_status status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "transpose") == 0) {
+        infr_transpose_params params{};
+        params.rank = node.params[0];
+        if (params.rank > INFR_TENSOR_MAX_RANK) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        for (uint32_t axis = 0U; axis < params.rank; ++axis) {
+            params.perm[axis] = (node.params[1] >> (axis * kPermFieldBits)) & kPermFieldMask;
+        }
+        const infr_status status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "slice") == 0) {
+        infr_slice_params params{};
+        params.axis_count = 1U;
+        params.axis[0] = node.params[0];
+        params.start[0] = static_cast<int64_t>(node.params[1]);
+        params.end[0] = static_cast<int64_t>(node.params[2]);
+        params.step[0] = node.params[3] == 0U ? 1 : static_cast<int64_t>(node.params[3]);
+        const infr_status status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "pad") == 0) {
+        if (node.input_count < 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        infr_blob_slot source{};
+        infr_status status = read_blob_slot(blob, node.inputs[0], &source);
+        if (status != INFR_OK) {
+            return status;
+        }
+        infr_pad_params params{};
+        params.rank = source.rank;
+        for (uint32_t axis = 0U; axis < params.rank; ++axis) {
+            params.before[axis] = node.params[axis] >> kHalfShift;
+            params.after[axis] = node.params[axis] & kLowHalfMask;
+        }
+        params.value = 0.0F;
+        status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "split") == 0) {
+        infr_split_params params{};
+        params.axis = node.params[0];
+        const infr_status status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "resize") == 0) {
+        if (node.input_count < 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        infr_blob_slot source{};
+        infr_status status = read_blob_slot(blob, node.inputs[0], &source);
+        if (status != INFR_OK) {
+            return status;
+        }
+        if ((source.rank > INFR_TENSOR_MAX_RANK) || (node.params[0] > 1U)) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        infr_resize_params params{};
+        params.rank = source.rank;
+        for (uint32_t axis = 0U; axis < params.rank; ++axis) {
+            params.out_dims[axis] = static_cast<int64_t>((node.params[1] >> (axis * kByteShift)) & kLowByteMask);
+        }
+        params.mode = node.params[0] == 1U ? INFR_RESIZE_BILINEAR : INFR_RESIZE_NEAREST;
+        status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "transpose_conv") == 0) {
+        if (node.input_count < 2U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        infr_blob_slot source{};
+        infr_blob_slot filter{};
+        infr_status status = read_blob_slot(blob, node.inputs[0], &source);
+        if (status != INFR_OK) {
+            return status;
+        }
+        status = read_blob_slot(blob, node.inputs[1], &filter);
+        if (status != INFR_OK) {
+            return status;
+        }
+        if ((source.rank != INFR_TENSOR_MAX_RANK) || (filter.rank != INFR_TENSOR_MAX_RANK)) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        infr_conv_transpose_params params{};
+        params.kernel_h = node.params[0] >> kHalfShift;
+        params.kernel_w = node.params[0] & kLowHalfMask;
+        params.stride_h = node.params[1] >> kHalfShift;
+        params.stride_w = node.params[1] & kLowHalfMask;
+        params.pad_top = node.params[2] >> kHalfShift;
+        params.pad_bottom = node.params[2] & kLowHalfMask;
+        params.pad_left = node.params[3] >> kHalfShift;
+        params.pad_right = node.params[3] & kLowHalfMask;
+        params.out_channels = filter.dims[0];
+        params.in_channels = filter.dims[3];
+        status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "matmul") == 0) {
+        infr_matmul_params params{};
+        params.transpose_b = node.params[3];
+        params.m = node.params[0];
+        params.k = node.params[1];
+        params.n = node.params[2];
+        const infr_status status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "layer_norm") == 0) {
+        infr_layer_norm_params params{};
+        params.axis = node.params[0];
+        params.epsilon = float_from_bits(node.params[1]);
+        const infr_status status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "rms_norm") == 0) {
+        infr_rms_norm_params params{};
+        params.epsilon = float_from_bits(node.params[0]);
+        const infr_status status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "rope") == 0) {
+        infr_rope_params params{};
+        params.positions = node.params[0];
+        params.start = node.params[1];
+        const infr_status status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "attention") == 0) {
+        infr_attention_params params{};
+        params.heads = node.params[0];
+        params.scale = float_from_bits(node.params[1]);
+        params.causal = static_cast<uint8_t>(node.params[2]);
+        const infr_status status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "attention_cache") == 0) {
+        infr_attention_cache_params params{};
+        params.heads = node.params[0];
+        params.position = node.params[1];
+        params.scale = float_from_bits(node.params[2]);
+        const infr_status status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "embedding") == 0) {
+        infr_embedding_params params{};
+        params.tokens = node.params[0];
+        const infr_status status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "lstm_fused") == 0) {
+        if ((node.input_count != 15U) || (node.output_count != 1U)) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        infr_lstm_fused_params params{};
+        params.timesteps = node.params[0];
+        params.input_size = node.params[1];
+        params.hidden_size = node.params[2];
+        /* The image lists `[x, twelve weights, h0, c0]`; the executor row names
+         * `[x, h0, c0, twelve weights]`. Reordering here is the translation's job -- passing the
+         * record straight through would run the weights as states and fail on their shapes.
+         *
+         * 映像写的是 `[x, 十二份权重, h0, c0]`；执行器的行点名的是 `[x, h0, c0, 十二份权重]`。
+         * 在这里换序正是翻译该做的事——把记录原样传过去会把权重当状态跑，并在形状上失败。 */
+        uint32_t reordered[15];
+        reordered[0] = node.inputs[0];
+        reordered[1] = node.inputs[13];
+        reordered[2] = node.inputs[14];
+        for (uint32_t axis = 0U; axis < 12U; ++axis) {
+            reordered[3U + axis] = node.inputs[1U + axis];
+        }
+        const infr_status status =
+            sink.emit_node("lstm_fused", reordered, 15U, producer_outputs, 1U, &params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "svdf") == 0) {
+        if ((node.input_count < 4U) || (node.input_count > 5U) || (node.output_count != 1U)) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        infr_svdf_params params{};
+        params.num_filters = node.params[0];
+        params.num_units = node.params[1];
+        params.memory_size = node.params[2];
+        /* The image's operand list is `[x, feature, time, bias?, state]`; the executor row takes
+         * the state fourth and the bias fifth, and names the in-place state as a second output.
+         * Both differences are part of this translation's contract, not of the image.
+         *
+         * 映像的操作数表是 `[x, feature, time, 偏置?, state]`；执行器的行把状态放在第四、偏置
+         * 放在第五，并把就地状态点名成第二个输出。两处差异都是本翻译契约的一部分，不是映像的。 */
+        const uint32_t state = node.inputs[node.input_count - 1U];
+        uint32_t reordered[5] = {node.inputs[0], node.inputs[1], node.inputs[2], state, 0U};
+        uint32_t input_count = 4U;
+        if (node.input_count == 5U) {
+            reordered[4] = node.inputs[3];
+            input_count = 5U;
+        }
+        const uint32_t outputs[2] = {producer_outputs[0], state};
+        const infr_status status = sink.emit_node("svdf", reordered, input_count, outputs, 2U, &params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (is_binary_op(op)) {
+        /* `p[0] == 1` is a per-channel factor form of the elementwise operators; the executor has
+         * no node for it (its binary validation demands equal extents), so it is refused rather
+         * than emitted as an equal-extent node that `infr_graph_init` would reject.
+         *
+         * `p[0] == 1` 是逐元素算子的逐通道因子形式；执行器没有对应的节点（它的二元校验要求等长），
+         * 所以按不支持拒绝，而不是发成一个等长节点、再让 `infr_graph_init` 拒绝。 */
+        if (node.params[0] != 0U) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        const infr_status status = emit_producer(nullptr, 0U);
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (is_plain_op(op)) {
+        const infr_status status = emit_producer(nullptr, 0U);
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (fused) {
+        return lower_activation(act_row->kind, scratch, node.outputs[0], node.outputs[0], like, next_slot, sink);
+    }
+    return INFR_OK;
+}
+
+template <typename Sink> infr_status walk_translation(const infr_blob_graph* blob, Sink& sink, uint32_t* slot_count) {
+    if ((blob == nullptr) || (blob->ready == 0U) || (slot_count == nullptr)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    uint32_t next_slot = blob->slot_count;
+    for (uint32_t i = 0U; i < blob->slot_count; ++i) {
+        infr_blob_slot slot{};
+        const infr_status status = infr_blob_graph_slot(blob, i, &slot);
+        if (status != INFR_OK) {
+            return status;
+        }
+        if (!per_channel_table_present(slot)) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_status below = sink.base_slot(i, slot);
+        if (below != INFR_OK) {
+            return below;
+        }
+    }
+    for (uint32_t i = 0U; i < blob->node_count; ++i) {
+        infr_blob_node node{};
+        const infr_status status = infr_blob_graph_node(blob, i, &node);
+        if (status != INFR_OK) {
+            return status;
+        }
+        const infr_status emitted = translate_node(blob, node, &next_slot, sink);
+        if (emitted != INFR_OK) {
+            return emitted;
+        }
+    }
+    *slot_count = next_slot;
+    return INFR_OK;
+}
 
 } // namespace
 
@@ -459,6 +1374,67 @@ uint32_t infr_blob_graph_ref_capacity(const infr_blob_graph* blob) {
     return total;
 }
 
+infr_status infr_blob_graph_plan(const infr_blob_graph* blob, infr_blob_plan* out) {
+    if ((blob == nullptr) || (out == nullptr) || (blob->ready == 0U)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    PlanSink sink;
+    uint32_t slot_count = 0U;
+    const infr_status walked = walk_translation(blob, sink, &slot_count);
+    if (walked != INFR_OK) {
+        return walked;
+    }
+    if ((slot_count > INFR_GRAPH_MAX_SLOTS) || (sink.node_count > INFR_GRAPH_MAX_NODES)) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    out->slot_count = slot_count;
+    out->node_count = static_cast<uint32_t>(sink.node_count);
+    out->edge_count = static_cast<uint32_t>(sink.edge_count);
+    out->param_bytes = static_cast<uint32_t>(sink.param_bytes);
+    out->state_bytes = static_cast<uint32_t>(sink.state_bytes);
+    out->workspace_bytes = static_cast<uint32_t>(sink.workspace_bytes);
+    return INFR_OK;
+}
+
+infr_status infr_blob_graph_build(const infr_blob_graph* blob, infr_graph_slot* slots, uint32_t slot_capacity,
+                                  infr_graph_node* nodes, uint32_t node_capacity, uint32_t* edges,
+                                  uint32_t edge_capacity, void* params, uint32_t param_capacity) {
+    if ((blob == nullptr) || (blob->ready == 0U)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    infr_blob_plan plan{};
+    const infr_status planned = infr_blob_graph_plan(blob, &plan);
+    if (planned != INFR_OK) {
+        return planned;
+    }
+    if (((plan.slot_count != 0U) && (slots == nullptr)) || ((plan.node_count != 0U) && (nodes == nullptr)) ||
+        ((plan.edge_count != 0U) && (edges == nullptr)) || ((plan.param_bytes != 0U) && (params == nullptr))) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if ((params != nullptr) && ((reinterpret_cast<uintptr_t>(params) % kParamAlignment) != 0U)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if ((slot_capacity < plan.slot_count) || (node_capacity < plan.node_count) || (edge_capacity < plan.edge_count) ||
+        (param_capacity < plan.param_bytes)) {
+        return INFR_ERR_BUFFER_TOO_SMALL;
+    }
+    BuildSink sink;
+    sink.slots = slots;
+    sink.nodes = nodes;
+    sink.edges = edges;
+    sink.arena = static_cast<uint8_t*>(params);
+    uint32_t slot_count = 0U;
+    const infr_status built = walk_translation(blob, sink, &slot_count);
+    if (built != INFR_OK) {
+        return built;
+    }
+    if ((slot_count != plan.slot_count) || (sink.node_cursor != plan.node_count) ||
+        (sink.edge_cursor != plan.edge_count) || (sink.param_cursor != plan.param_bytes)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    return INFR_OK;
+}
+
 infr_status infr_blob_graph_to_runtime(const infr_blob_graph* blob, infr_graph_slot* slots, infr_graph_node* nodes,
                                        uint32_t* refs, uint32_t refs_capacity) {
     if ((blob == nullptr) || (slots == nullptr) || (nodes == nullptr) || (refs == nullptr) || (blob->ready == 0U)) {
@@ -474,24 +1450,7 @@ infr_status infr_blob_graph_to_runtime(const infr_blob_graph* blob, infr_graph_s
         if (infr_blob_graph_slot(blob, i, &slot) != INFR_OK) {
             return INFR_ERR_UNSUPPORTED;
         }
-        memset(&slots[i], 0, sizeof(slots[i]));
-        uint32_t elem_count = 1U;
-        for (uint32_t axis = 0U; axis < slot.rank; ++axis) {
-            elem_count *= slot.dims[axis];
-            slots[i].shape.dims[axis] = slot.dims[axis];
-        }
-        slots[i].shape.rank = static_cast<uint8_t>(slot.rank);
-        slots[i].shape.elem_count = elem_count;
-        slots[i].elem_count = elem_count;
-        if (slot.rank >= 2U) {
-            slots[i].rows = slot.dims[0];
-            slots[i].cols = slot.dims[1];
-        }
-        slots[i].is_parameter = slot.byte_len == 0U ? 0U : 1U;
-        slots[i].dtype = slot.dtype;
-        slots[i].quant.kind = slot.quant_kind;
-        slots[i].quant.scale = slot.scale;
-        slots[i].quant.zero_point = slot.zero_point;
+        fill_graph_slot(slot, nullptr, &slots[i]);
     }
 
     uint32_t* cursor = refs;
@@ -538,7 +1497,21 @@ int32_t infr_blob_graph_constants(const infr_blob_graph* blob, infr_graph* graph
         memcpy(destination, slot.payload, slot.byte_len);
         copied += 1;
     }
-    return copied;
+    ConstantsSink sink;
+    sink.graph = graph;
+    uint32_t slot_count = 0U;
+    const infr_status status = walk_translation(blob, sink, &slot_count);
+    if (status == INFR_ERR_UNSUPPORTED) {
+        /* A graph built by the raw transcription has no invented slots, and an image outside the
+         * translation's vocabulary keeps the payload copy it always had.
+         *
+         * 由原始誊本搭出的图没有自造槽；翻译词表之外的映像保留它一直有的那份载荷拷贝。 */
+        return copied;
+    }
+    if (status != INFR_OK) {
+        return static_cast<int32_t>(status);
+    }
+    return copied + sink.filled;
 }
 
 } /* extern "C" */

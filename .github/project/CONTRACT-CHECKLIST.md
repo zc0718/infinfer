@@ -16,6 +16,17 @@ const void *const *inputs, void *const *outputs, uint32_t element_count, const i
 
 Decisions: `G-76`, `G-565`
 
+## `infr_blob_plan`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `slot_count` | `G-739` | translated slot table extent; larger than the image's when a fused activation needs a lowering chain | ☐ |
+| 2 | `node_count` | `G-739` | translated node table extent, lowering chains included | ☐ |
+| 3 | `edge_count` | `G-739` | operand-id entries the translated nodes need, inputs and outputs together | ☐ |
+| 4 | `param_bytes` | `G-739` | bytes of typed parameter blocks plus copied per-channel scale tables, each aligned to 8 | ☐ |
+| 5 | `state_bytes` | `G-739` | state-leg floor for parameter slots, each rounded up to alignof(float) | ☐ |
+| 6 | `workspace_bytes` | `G-739` | workspace or activation-leg floor for non-parameter slots; forward scratch is excluded | ☐ |
+
 ## `infr_container_input`
 
 | # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |

@@ -1,0 +1,1225 @@
+// The public bridge from a decoded `.infr` image to a runnable graph: `plan`, `build`,
+// `infr_graph_init`, `constants`, run -- with no Python and no test-side translator.
+//
+// 从解出的 `.infr` 映像到可运行图的公开桥：`plan`、`build`、`infr_graph_init`、`constants`、运行
+// ——不经过 Python，也没有测试侧的翻译器。
+//
+// What this file pins, beyond the numbers:
+//   * a fused activation becomes a chain: the producer writes a scratch slot the image never named,
+//     and the chain writes the slot it did (`k2_conv_micro`'s two ReLUs);
+//   * `plan`'s `state_bytes` / `workspace_bytes` are real floors: a leg of exactly those sizes is
+//     consumed to the byte by `infr_graph_init`;
+//   * per-channel scale tables are copied into the parameter arena the caller keeps alive
+//     (`k2_i8_conv`), instead of being refused;
+//   * a zero-parameter image needs no parameter arena at all (`leaky_relu`);
+//   * every remaining operator's four-word record translates into the typed struct the executor
+//     reads (`k5_composed/*`, `k4_slice`, `matmul`, `transconv`, `fc_i4group`, `seg_head`),
+//     including the `output` declaration that names two answers;
+//   * every fused activation lowers into a runnable chain, including the counted constants of
+//     `relu_n1_to_1` and `hard_sigmoid`; `split` runs both halves;
+//   * the stateful operators reorder the image's operand list into the executor's (`lstm_fused`,
+//     `svdf`, including the in-place state as the second output);
+//   * short capacities, null buffers, a misaligned arena, malformed records and the vocabulary the
+//     executor has no row for are refused with the documented codes.
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include <infinfer/infinfer.h>
+
+#include "parity_harness.hpp"
+
+namespace {
+
+std::vector<unsigned char> read_bytes(const std::string& path) {
+    std::ifstream stream(path, std::ios::binary);
+    EXPECT_TRUE(stream.good()) << "cannot open " << path;
+    return std::vector<unsigned char>(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+}
+
+std::vector<float> read_floats(const std::string& path) {
+    const auto bytes = read_bytes(path);
+    std::vector<float> values(bytes.size() / sizeof(float), 0.0F);
+    if (!values.empty()) {
+        std::memcpy(values.data(), bytes.data(), values.size() * sizeof(float));
+    }
+    return values;
+}
+
+std::string kat_dir(const char* name) { return std::string(RESOURCES_PATH) + "/kat/" + name; }
+
+struct alignas(8) ParamWord {
+    std::uint8_t bytes[8]{};
+};
+
+struct Bridge {
+    infr_blob_graph blob{};
+    infr_blob_plan plan{};
+    std::vector<infr_graph_slot> slots;
+    std::vector<infr_graph_node> nodes;
+    std::vector<std::uint32_t> edges;
+    std::vector<ParamWord> params;
+    std::vector<std::uint8_t> workspace_storage;
+    std::vector<std::uint8_t> state_storage;
+    infr_workspace workspace{};
+    infr_state_region state{};
+    infr_graph graph{};
+};
+
+bool open_and_plan(const std::vector<unsigned char>& bytes, Bridge* out) {
+    if (infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &out->blob) != INFR_OK) {
+        return false;
+    }
+    return infr_blob_graph_plan(&out->blob, &out->plan) == INFR_OK;
+}
+
+bool build_and_init(Bridge* bridge, std::size_t workspace_headroom) {
+    bridge->slots.resize(bridge->plan.slot_count);
+    bridge->nodes.resize(bridge->plan.node_count);
+    bridge->edges.resize(bridge->plan.edge_count);
+    bridge->params.resize((static_cast<std::size_t>(bridge->plan.param_bytes) + 7U) / 8U);
+    if (infr_blob_graph_build(&bridge->blob, bridge->slots.data(), bridge->plan.slot_count, bridge->nodes.data(),
+                              bridge->plan.node_count, bridge->edges.data(), bridge->plan.edge_count,
+                              bridge->params.empty() ? nullptr : static_cast<void*>(bridge->params.data()),
+                              bridge->plan.param_bytes) != INFR_OK) {
+        return false;
+    }
+    bridge->workspace_storage.assign(static_cast<std::size_t>(bridge->plan.workspace_bytes) + workspace_headroom, 0U);
+    bridge->state_storage.assign(bridge->plan.state_bytes, 0U);
+    if (infr_workspace_init(&bridge->workspace, bridge->workspace_storage.data(), bridge->workspace_storage.size()) !=
+            INFR_OK ||
+        infr_state_init(&bridge->state, bridge->state_storage.data(), bridge->state_storage.size()) != INFR_OK) {
+        return false;
+    }
+    return infr_graph_init(&bridge->graph, INFR_GRAPH_EVAL, bridge->slots.data(), bridge->plan.slot_count,
+                           bridge->nodes.data(), bridge->plan.node_count, &bridge->workspace, nullptr,
+                           &bridge->state) == INFR_OK;
+}
+
+/* A tiny v4 encoder so a test can put one node in front of the bridge without a fixture: slots with
+ * no payload are runtime buffers, and every node spells its operands as two lists.
+ *
+ * 一个极小的 v4 编码器，让测试不必准备夹具就能把一条节点送进公开桥：没有载荷的槽是运行期
+ * 缓冲，每条节点用两张表拼出操作数。 */
+constexpr std::uint8_t kOpInput = 0U;
+constexpr std::uint8_t kOpConv2d = 1U;
+constexpr std::uint8_t kOpMaxPool2d = 2U;
+constexpr std::uint8_t kOpAdd = 6U;
+constexpr std::uint8_t kOpTranspose = 8U;
+constexpr std::uint8_t kOpResize = 10U;
+constexpr std::uint8_t kOpPad = 18U;
+constexpr std::uint8_t kOpTransposeConv = 20U;
+constexpr std::uint8_t kOpActivation = 29U;
+constexpr std::uint8_t kOpSplit = 36U;
+constexpr std::uint8_t kActNone = 0U;
+constexpr std::uint8_t kActRelu = 1U;
+constexpr std::uint8_t kActReluN1To1 = 2U;
+constexpr std::uint8_t kActRelu6 = 3U;
+constexpr std::uint8_t kActTanh = 4U;
+constexpr std::uint8_t kActSignBit = 5U;
+constexpr std::uint8_t kActHardSwish = 6U;
+constexpr std::uint8_t kActHardSigmoid = 7U;
+constexpr std::uint8_t kActSigmoid = 9U;
+
+void put_u32(std::vector<unsigned char>* out, std::uint32_t value) {
+    for (int shift = 0; shift < 32; shift += 8) {
+        out->push_back(static_cast<unsigned char>((value >> shift) & 0xFFU));
+    }
+}
+
+struct SyntheticSlot {
+    std::string name;
+    std::vector<std::uint32_t> dims;
+    std::vector<unsigned char> payload;
+    std::uint8_t dtype = 1U;
+    std::uint8_t quant = 0U;
+    std::vector<float> scales;
+};
+
+struct SyntheticNode {
+    std::uint8_t op = kOpInput;
+    std::uint8_t act = kActNone;
+    std::vector<std::uint32_t> inputs;
+    std::vector<std::uint32_t> outputs;
+    std::array<std::uint32_t, 4> params{0U, 0U, 0U, 0U};
+};
+
+std::vector<unsigned char> make_v4_blob(const std::vector<SyntheticSlot>& slots,
+                                        const std::vector<SyntheticNode>& nodes) {
+    std::vector<unsigned char> out;
+    const unsigned char magic[8] = {'I', 'N', 'F', 'R', 'K', 'A', 'T', '\0'};
+    out.insert(out.end(), magic, magic + 8);
+    put_u32(&out, 4U);
+    put_u32(&out, static_cast<std::uint32_t>(nodes.size()));
+    put_u32(&out, static_cast<std::uint32_t>(slots.size()));
+    put_u32(&out, 0U);
+    for (const auto& node : nodes) {
+        out.push_back(node.op);
+        out.push_back(node.act);
+        out.push_back(static_cast<unsigned char>(node.inputs.size()));
+        out.push_back(static_cast<unsigned char>(node.outputs.size()));
+        for (std::uint32_t ref : node.inputs) {
+            put_u32(&out, ref);
+        }
+        for (std::uint32_t ref : node.outputs) {
+            put_u32(&out, ref);
+        }
+        for (std::size_t i = node.inputs.size() + node.outputs.size(); i < 10U; ++i) {
+            put_u32(&out, 0xFFFFFFFFU);
+        }
+        for (std::uint32_t word : node.params) {
+            put_u32(&out, word);
+        }
+    }
+    for (const auto& slot : slots) {
+        std::string name = slot.name.substr(0U, 15U);
+        name.resize(16U, '\0');
+        out.insert(out.end(), name.begin(), name.end());
+        put_u32(&out, slot.dtype);
+        put_u32(&out, static_cast<std::uint32_t>(slot.dims.size()));
+        for (std::size_t i = 0U; i < 4U; ++i) {
+            put_u32(&out, i < slot.dims.size() ? slot.dims[i] : 0U);
+        }
+        put_u32(&out, static_cast<std::uint32_t>(slot.payload.size()));
+        out.push_back(slot.quant);
+        out.push_back(0U);
+        out.push_back(0U);
+        out.push_back(0U);
+        put_u32(&out, 0U);
+        put_u32(&out, 0U);
+        put_u32(&out, static_cast<std::uint32_t>(slot.scales.size()));
+        out.insert(out.end(), slot.payload.begin(), slot.payload.end());
+        for (float scale : slot.scales) {
+            std::uint32_t bits = 0U;
+            std::memcpy(&bits, &scale, sizeof(bits));
+            put_u32(&out, bits);
+        }
+    }
+    return out;
+}
+
+SyntheticSlot runtime_slot(const char* name, std::uint32_t extent) {
+    SyntheticSlot slot;
+    slot.name = name;
+    slot.dims = {extent};
+    return slot;
+}
+
+SyntheticNode input_node(std::uint32_t slot_index) {
+    SyntheticNode node;
+    node.op = kOpInput;
+    node.outputs = {slot_index};
+    return node;
+}
+
+} // namespace
+
+TEST(GraphBlobBridge, K2LowersActivationsAndReproducesTheCommittedExpectation) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const auto bytes = read_bytes(kat_dir("k2_conv_micro") + "/model.blob");
+    Bridge b{};
+    ASSERT_TRUE(open_and_plan(bytes, &b));
+
+    EXPECT_EQ(14U, b.plan.slot_count);      /* 12 image slots + one scratch per fused ReLU */
+    EXPECT_EQ(8U, b.plan.node_count);       /* 6 records + one lowered ReLU node each */
+    EXPECT_EQ(21U, b.plan.edge_count);      /* 17 record refs + 2 * (1 in + 1 out) */
+    EXPECT_EQ(140U, b.plan.param_bytes);    /* conv @0 (52), pool @56 (28), conv @88 (52) */
+    EXPECT_EQ(1640U, b.plan.state_bytes);   /* six parameter slots */
+    EXPECT_EQ(27752U, b.plan.workspace_bytes); /* ten runtime slots + two scratch copies */
+
+    /* The floors are exact, not optimistic: `infr_graph_init` consumes every byte they report. */
+    std::vector<std::uint8_t> exact_ws(b.plan.workspace_bytes, 0U);
+    std::vector<std::uint8_t> exact_state(b.plan.state_bytes, 0U);
+    infr_workspace exact_workspace{};
+    infr_state_region exact_state_region{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&exact_workspace, exact_ws.data(), exact_ws.size()));
+    ASSERT_EQ(INFR_OK, infr_state_init(&exact_state_region, exact_state.data(), exact_state.size()));
+    Bridge exact{};
+    exact.blob = b.blob;
+    exact.plan = b.plan;
+    exact.slots = b.slots;
+    exact.nodes = b.nodes;
+    exact.edges = b.edges;
+    exact.params = b.params;
+    exact.workspace = exact_workspace;
+    exact.state = exact_state_region;
+    /* Build into fresh tables first, then initialise with the exact legs. */
+    exact.slots.resize(b.plan.slot_count);
+    exact.nodes.resize(b.plan.node_count);
+    exact.edges.resize(b.plan.edge_count);
+    exact.params.resize((static_cast<std::size_t>(b.plan.param_bytes) + 7U) / 8U);
+    ASSERT_EQ(INFR_OK, infr_blob_graph_build(&exact.blob, exact.slots.data(), exact.plan.slot_count,
+                                             exact.nodes.data(), exact.plan.node_count, exact.edges.data(),
+                                             exact.plan.edge_count, static_cast<void*>(exact.params.data()),
+                                             exact.plan.param_bytes));
+    ASSERT_EQ(INFR_OK, infr_graph_init(&exact.graph, INFR_GRAPH_EVAL, exact.slots.data(), exact.plan.slot_count,
+                                       exact.nodes.data(), exact.plan.node_count, &exact.workspace, nullptr,
+                                       &exact.state));
+    EXPECT_EQ(static_cast<std::size_t>(b.plan.workspace_bytes), infr_workspace_used(&exact.workspace));
+    EXPECT_EQ(static_cast<std::size_t>(b.plan.state_bytes), infr_state_used(&exact.state));
+
+    ASSERT_TRUE(build_and_init(&b, 1U << 20U));
+
+    ASSERT_STREQ("input", b.nodes[0].op);
+    ASSERT_STREQ("conv2d", b.nodes[1].op);
+    ASSERT_STREQ("relu", b.nodes[2].op);
+    ASSERT_STREQ("max_pool2d", b.nodes[3].op);
+    ASSERT_STREQ("conv2d", b.nodes[4].op);
+    ASSERT_STREQ("relu", b.nodes[5].op);
+    ASSERT_STREQ("mean", b.nodes[6].op);
+    ASSERT_STREQ("fc", b.nodes[7].op);
+
+    /* Producer writes the scratch slot (12), and the chain writes the image's slot (1). */
+    ASSERT_EQ(1U, b.nodes[1].output_count);
+    EXPECT_EQ(12U, b.nodes[1].outputs[0]);
+    ASSERT_NE(nullptr, b.nodes[1].params);
+    const auto* first = static_cast<const infr_conv2d_params*>(b.nodes[1].params);
+    EXPECT_EQ(3U, first->kernel_h);
+    EXPECT_EQ(3U, first->kernel_w);
+    EXPECT_EQ(8U, first->out_channels);
+    EXPECT_EQ(1U, first->in_channels);
+    EXPECT_EQ(1U, first->stride_h);
+    EXPECT_EQ(1U, first->stride_w);
+    EXPECT_EQ(1U, first->pad_h);
+    EXPECT_EQ(1U, first->pad_bottom);
+    EXPECT_EQ(1U, first->pad_right);
+    EXPECT_EQ(1U, first->groups);
+    EXPECT_EQ(1U, first->dilation_h);
+    EXPECT_EQ(1U, first->dilation_w);
+
+    ASSERT_EQ(1U, b.nodes[2].input_count);
+    EXPECT_EQ(12U, b.nodes[2].inputs[0]);
+    ASSERT_EQ(1U, b.nodes[2].output_count);
+    EXPECT_EQ(1U, b.nodes[2].outputs[0]);
+
+    ASSERT_NE(nullptr, b.nodes[3].params);
+    const auto* pool = static_cast<const infr_pool_params*>(b.nodes[3].params);
+    EXPECT_EQ(2U, pool->kernel_h);
+    EXPECT_EQ(2U, pool->stride_h);
+    EXPECT_EQ(8U, pool->channels);
+
+    ASSERT_NE(nullptr, b.nodes[4].params);
+    const auto* depthwise = static_cast<const infr_conv2d_params*>(b.nodes[4].params);
+    EXPECT_EQ(16U, depthwise->out_channels);
+    EXPECT_EQ(8U, depthwise->in_channels);
+    EXPECT_EQ(8U, depthwise->groups);
+    EXPECT_EQ(13U, b.nodes[4].outputs[0]);
+    EXPECT_EQ(13U, b.nodes[5].inputs[0]);
+    EXPECT_EQ(3U, b.nodes[5].outputs[0]);
+    EXPECT_EQ(nullptr, b.nodes[6].params);
+    EXPECT_EQ(3U, b.nodes[6].inputs[0]);
+    EXPECT_EQ(nullptr, b.nodes[7].params);
+    EXPECT_EQ(4U, b.nodes[7].inputs[0]);
+
+    EXPECT_EQ(2048U, b.slots[12].elem_count);
+    EXPECT_EQ(0U, b.slots[12].is_parameter);
+    EXPECT_EQ(1024U, b.slots[13].elem_count);
+    EXPECT_EQ(0U, b.slots[13].is_parameter);
+    EXPECT_EQ(10U, b.slots[5].cols);
+    EXPECT_EQ(1U, b.slots[5].rows);
+
+    uint32_t input_index = 0U;
+    uint32_t output_index = 0U;
+    ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&b.blob, "input", &input_index));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&b.blob, "out", &output_index));
+    const auto input_bytes = read_bytes(kat_dir("k2_conv_micro") + "/input.bin");
+    const auto expect = read_floats(kat_dir("k2_conv_micro") + "/expect_fp32.bin");
+    void* input_data = infr_graph_slot_data(&b.graph, input_index);
+    ASSERT_NE(nullptr, input_data);
+    std::memcpy(input_data, input_bytes.data(), input_bytes.size());
+
+    EXPECT_EQ(6, infr_blob_graph_constants(&b.blob, &b.graph)) << "the six parameter slots carry bytes";
+    ASSERT_EQ(INFR_OK, infr_state_seal(&b.state));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&b.graph));
+    EXPECT_EQ(static_cast<std::size_t>(b.plan.workspace_bytes), infr_workspace_used(&b.workspace));
+
+    const auto* got = static_cast<const float*>(infr_graph_slot_data(&b.graph, output_index));
+    ASSERT_NE(nullptr, got);
+    ASSERT_EQ(expect.size(), static_cast<std::size_t>(b.slots[output_index].elem_count));
+    infr_test::expect_float_buffers_near(expect.data(), got, expect.size(), "k2_conv_micro via plan/build");
+}
+
+TEST(GraphBlobBridge, LeakyReluRunsWithNoParameterArena) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const auto bytes = read_bytes(kat_dir("leaky_relu") + "/model.blob");
+    Bridge b{};
+    ASSERT_TRUE(open_and_plan(bytes, &b));
+    EXPECT_EQ(3U, b.plan.slot_count);
+    EXPECT_EQ(3U, b.plan.node_count);
+    EXPECT_EQ(5U, b.plan.edge_count);
+    EXPECT_EQ(0U, b.plan.param_bytes) << "the slope is an operand slot, not a parameter struct";
+    EXPECT_EQ(4U, b.plan.state_bytes);
+    EXPECT_EQ(128U, b.plan.workspace_bytes);
+
+    ASSERT_TRUE(build_and_init(&b, 0U)) << "a zero-byte parameter arena must be allowed";
+    ASSERT_STREQ("leaky_relu", b.nodes[1].op);
+    EXPECT_EQ(2U, b.nodes[1].input_count);
+    EXPECT_EQ(nullptr, b.nodes[1].params);
+
+    uint32_t x_index = 0U;
+    uint32_t y_index = 0U;
+    ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&b.blob, "x", &x_index));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&b.blob, "y", &y_index));
+    const auto input_bytes = read_bytes(kat_dir("leaky_relu") + "/input.f32");
+    const auto expect_bytes = read_bytes(kat_dir("leaky_relu") + "/expect.f32");
+    void* x = infr_graph_slot_data(&b.graph, x_index);
+    ASSERT_NE(nullptr, x);
+    std::memcpy(x, input_bytes.data(), input_bytes.size());
+
+    EXPECT_EQ(1, infr_blob_graph_constants(&b.blob, &b.graph)) << "the slope slot is the only constant";
+    ASSERT_EQ(INFR_OK, infr_state_seal(&b.state));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&b.graph));
+
+    const auto* y = static_cast<const float*>(infr_graph_slot_data(&b.graph, y_index));
+    ASSERT_NE(nullptr, y);
+    ASSERT_EQ(expect_bytes.size(), static_cast<std::size_t>(b.slots[y_index].elem_count) * sizeof(float));
+    EXPECT_EQ(0, std::memcmp(y, expect_bytes.data(), expect_bytes.size())) << "the slope is 2**-3, so bitwise";
+}
+
+TEST(GraphBlobBridge, PerChannelScaleTablesAreCopiedIntoTheArenaAndTheI8ChainRuns) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const auto bytes = read_bytes(kat_dir("k2_i8_conv") + "/model.blob");
+    Bridge b{};
+    ASSERT_TRUE(open_and_plan(bytes, &b));
+    EXPECT_EQ(7U, b.plan.slot_count);
+    EXPECT_EQ(3U, b.plan.node_count);
+    EXPECT_EQ(9U, b.plan.edge_count);
+    EXPECT_EQ(140U, b.plan.param_bytes);  /* two 12-byte tables, then two 52-byte conv structs */
+    EXPECT_EQ(108U, b.plan.state_bytes);  /* 54->56, 12, 27->28, 12 */
+    EXPECT_EQ(108U, b.plan.workspace_bytes);
+
+    ASSERT_TRUE(build_and_init(&b, 1U << 20U));
+    ASSERT_STREQ("conv2d", b.nodes[1].op);
+    ASSERT_NE(nullptr, b.nodes[1].params);
+    const auto* first = static_cast<const infr_conv2d_params*>(b.nodes[1].params);
+    EXPECT_EQ(3U, first->kernel_h);
+    EXPECT_EQ(3U, first->out_channels);
+    EXPECT_EQ(2U, first->in_channels);
+    EXPECT_EQ(1U, first->groups);
+    EXPECT_EQ(0U, first->pad_h);
+    const auto* second = static_cast<const infr_conv2d_params*>(b.nodes[2].params);
+    ASSERT_NE(nullptr, second);
+    EXPECT_EQ(3U, second->groups);
+    EXPECT_EQ(3U, second->in_channels);
+    EXPECT_EQ(1U, second->pad_h);
+    EXPECT_EQ(1U, second->pad_bottom);
+
+    const auto* arena_begin = reinterpret_cast<const std::uint8_t*>(b.params.data());
+    const auto* arena_end = arena_begin + b.plan.param_bytes;
+    ASSERT_EQ(INFR_QUANT_PER_CHANNEL, b.slots[1].quant.kind);
+    EXPECT_EQ(3U, b.slots[1].quant.channel_count);
+    ASSERT_NE(nullptr, b.slots[1].quant.channel_scales);
+    EXPECT_GE(reinterpret_cast<const std::uint8_t*>(b.slots[1].quant.channel_scales), arena_begin);
+    EXPECT_LE(reinterpret_cast<const std::uint8_t*>(b.slots[1].quant.channel_scales + 3U), arena_end);
+    EXPECT_FLOAT_EQ(0.01F, b.slots[1].quant.channel_scales[0]);
+    EXPECT_FLOAT_EQ(0.013F, b.slots[1].quant.channel_scales[1]);
+    EXPECT_FLOAT_EQ(0.016F, b.slots[1].quant.channel_scales[2]);
+    ASSERT_EQ(INFR_QUANT_PER_CHANNEL, b.slots[4].quant.kind);
+    ASSERT_NE(nullptr, b.slots[4].quant.channel_scales);
+    EXPECT_FLOAT_EQ(0.012F, b.slots[4].quant.channel_scales[0]);
+    EXPECT_FLOAT_EQ(0.015F, b.slots[4].quant.channel_scales[1]);
+    EXPECT_FLOAT_EQ(0.018F, b.slots[4].quant.channel_scales[2]);
+
+    uint32_t input_index = 0U;
+    uint32_t output_index = 0U;
+    ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&b.blob, "input", &input_index));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&b.blob, "conv", &output_index));
+    const auto input = read_bytes(kat_dir("k2_i8_conv") + "/input.i8");
+    const auto expect = read_bytes(kat_dir("k2_i8_conv") + "/expect.i8");
+    void* input_data = infr_graph_slot_data(&b.graph, input_index);
+    ASSERT_NE(nullptr, input_data);
+    std::memcpy(input_data, input.data(), input.size());
+
+    EXPECT_EQ(4, infr_blob_graph_constants(&b.blob, &b.graph));
+    ASSERT_EQ(INFR_OK, infr_state_seal(&b.state));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&b.graph));
+
+    const auto* got = static_cast<const std::int8_t*>(infr_graph_slot_data(&b.graph, output_index));
+    ASSERT_NE(nullptr, got);
+    ASSERT_EQ(expect.size(), static_cast<std::size_t>(b.slots[output_index].elem_count));
+    for (std::size_t i = 0; i < expect.size(); ++i) {
+        EXPECT_EQ(static_cast<int>(static_cast<std::int8_t>(expect[i])), static_cast<int>(got[i])) << "element " << i;
+    }
+}
+
+TEST(GraphBlobBridge, EveryFusedActivationLowersToARunnableChain) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const float x[4] = {-3.0F, -0.5F, 0.5F, 3.0F};
+    const float y[4] = {-0.25F, 2.0F, 0.25F, 4.0F};
+    const float sums[4] = {-3.25F, 1.5F, 0.75F, 7.0F};
+    struct Case {
+        const char* act;
+        std::uint8_t code;
+        std::uint32_t expected_slots;
+        std::uint32_t expected_nodes;
+        int expected_constants;
+    };
+    const Case kCases[] = {
+        {"relu", kActRelu, 4U, 4U, 0},           {"relu6", kActRelu6, 4U, 4U, 0},
+        {"tanh", kActTanh, 4U, 4U, 0},           {"hard_swish", kActHardSwish, 4U, 4U, 0},
+        {"hard_sigmoid", kActHardSigmoid, 8U, 6U, 2},
+        {"sigmoid", kActSigmoid, 4U, 4U, 0},     {"relu_n1_to_1", kActReluN1To1, 7U, 5U, 2},
+    };
+    for (const Case& item : kCases) {
+        SCOPED_TRACE(item.act);
+        SyntheticNode fused;
+        fused.op = kOpAdd;
+        fused.act = item.code;
+        fused.inputs = {0U, 1U};
+        fused.outputs = {2U};
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), input_node(1U), fused});
+        Bridge b{};
+        ASSERT_TRUE(open_and_plan(bytes, &b));
+        EXPECT_EQ(item.expected_slots, b.plan.slot_count);
+        EXPECT_EQ(item.expected_nodes, b.plan.node_count);
+        EXPECT_EQ(0U, b.plan.param_bytes);
+        ASSERT_TRUE(build_and_init(&b, 1U << 20U));
+
+        void* x_data = infr_graph_slot_data(&b.graph, 0U);
+        void* y_data = infr_graph_slot_data(&b.graph, 1U);
+        ASSERT_NE(nullptr, x_data);
+        ASSERT_NE(nullptr, y_data);
+        std::memcpy(x_data, x, sizeof(x));
+        std::memcpy(y_data, y, sizeof(y));
+
+        EXPECT_EQ(item.expected_constants, infr_blob_graph_constants(&b.blob, &b.graph));
+        ASSERT_EQ(INFR_OK, infr_state_seal(&b.state));
+        ASSERT_EQ(INFR_OK, infr_graph_forward(&b.graph));
+
+        const auto* got = static_cast<const float*>(infr_graph_slot_data(&b.graph, 2U));
+        ASSERT_NE(nullptr, got);
+        for (std::size_t i = 0U; i < 4U; ++i) {
+            const double v = static_cast<double>(sums[i]);
+            double expected = 0.0;
+            if (std::strcmp(item.act, "relu") == 0) {
+                expected = v > 0.0 ? v : 0.0;
+            } else if (std::strcmp(item.act, "relu6") == 0) {
+                expected = v < 0.0 ? 0.0 : (v > 6.0 ? 6.0 : v);
+            } else if (std::strcmp(item.act, "relu_n1_to_1") == 0) {
+                expected = v < -1.0 ? -1.0 : (v > 1.0 ? 1.0 : v);
+            } else if (std::strcmp(item.act, "tanh") == 0) {
+                expected = std::tanh(v);
+            } else if (std::strcmp(item.act, "sigmoid") == 0) {
+                expected = 1.0 / (1.0 + std::exp(-v));
+            } else {
+                const double clamped = v + 3.0 < 0.0 ? 0.0 : (v + 3.0 > 6.0 ? 6.0 : v + 3.0);
+                expected = std::strcmp(item.act, "hard_swish") == 0 ? v * clamped / 6.0 : clamped / 6.0;
+            }
+            EXPECT_NEAR(expected, static_cast<double>(got[i]), 1e-5) << "element " << i;
+        }
+    }
+}
+
+TEST(GraphBlobBridge, ActivationNodeCopiesOnNoneAndRunsSigmoid) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const float x[4] = {-2.0F, 0.0F, 1.0F, 3.0F};
+    struct Case {
+        std::uint8_t code;
+        bool copies;
+    };
+    const Case kCases[] = {{kActNone, true}, {kActSigmoid, false}};
+    for (const Case& item : kCases) {
+        SCOPED_TRACE(static_cast<int>(item.code));
+        SyntheticNode act;
+        act.op = kOpActivation;
+        act.act = item.code;
+        act.inputs = {0U};
+        act.outputs = {1U};
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), act});
+        Bridge b{};
+        ASSERT_TRUE(open_and_plan(bytes, &b));
+        EXPECT_EQ(2U, b.plan.slot_count);
+        EXPECT_EQ(2U, b.plan.node_count);
+        EXPECT_EQ(3U, b.plan.edge_count);
+        ASSERT_TRUE(build_and_init(&b, 1U << 20U));
+        void* input = infr_graph_slot_data(&b.graph, 0U);
+        ASSERT_NE(nullptr, input);
+        std::memcpy(input, x, sizeof(x));
+        EXPECT_EQ(0, infr_blob_graph_constants(&b.blob, &b.graph));
+        ASSERT_EQ(INFR_OK, infr_state_seal(&b.state));
+        ASSERT_EQ(INFR_OK, infr_graph_forward(&b.graph));
+        const auto* got = static_cast<const float*>(infr_graph_slot_data(&b.graph, 1U));
+        ASSERT_NE(nullptr, got);
+        for (std::size_t i = 0U; i < 4U; ++i) {
+            const double expected =
+                item.copies ? static_cast<double>(x[i]) : 1.0 / (1.0 + std::exp(-static_cast<double>(x[i])));
+            EXPECT_NEAR(expected, static_cast<double>(got[i]), 1e-5) << "element " << i;
+        }
+    }
+}
+
+TEST(GraphBlobBridge, SplitTranscribesAndProducesBothHalves) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    SyntheticNode split;
+    split.op = kOpSplit;
+    split.inputs = {0U};
+    split.outputs = {1U, 2U};
+    const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("y0", 2U), runtime_slot("y1", 2U)},
+                                    {input_node(0U), split});
+    Bridge b{};
+    ASSERT_TRUE(open_and_plan(bytes, &b));
+    EXPECT_EQ(3U, b.plan.slot_count);
+    EXPECT_EQ(2U, b.plan.node_count);
+    EXPECT_EQ(4U, b.plan.edge_count);
+    EXPECT_EQ(4U, b.plan.param_bytes);
+    ASSERT_TRUE(build_and_init(&b, 1U << 20U));
+
+    const float x[4] = {1.0F, 2.0F, 3.0F, 4.0F};
+    void* input = infr_graph_slot_data(&b.graph, 0U);
+    ASSERT_NE(nullptr, input);
+    std::memcpy(input, x, sizeof(x));
+    EXPECT_EQ(0, infr_blob_graph_constants(&b.blob, &b.graph));
+    ASSERT_EQ(INFR_OK, infr_state_seal(&b.state));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&b.graph));
+
+    const float expect_low[2] = {1.0F, 2.0F};
+    const float expect_high[2] = {3.0F, 4.0F};
+    const auto* low = static_cast<const float*>(infr_graph_slot_data(&b.graph, 1U));
+    const auto* high = static_cast<const float*>(infr_graph_slot_data(&b.graph, 2U));
+    ASSERT_NE(nullptr, low);
+    ASSERT_NE(nullptr, high);
+    for (std::size_t i = 0U; i < 2U; ++i) {
+        EXPECT_EQ(expect_low[i], low[i]) << "low half element " << i;
+        EXPECT_EQ(expect_high[i], high[i]) << "high half element " << i;
+    }
+}
+
+TEST(GraphBlobBridge, LstmFusedAndSvdfTranslateTheirTypedParameters) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    {
+        const auto bytes = read_bytes(kat_dir("lstm_fused") + "/model.blob");
+        Bridge b{};
+        ASSERT_TRUE(open_and_plan(bytes, &b));
+        EXPECT_EQ(16U, b.plan.slot_count);
+        EXPECT_EQ(2U, b.plan.node_count);
+        EXPECT_EQ(17U, b.plan.edge_count);
+        EXPECT_EQ(12U, b.plan.param_bytes);
+        EXPECT_EQ(176U, b.plan.state_bytes);
+        EXPECT_EQ(48U, b.plan.workspace_bytes);
+        ASSERT_TRUE(build_and_init(&b, 1U << 20U));
+        ASSERT_STREQ("lstm_fused", b.nodes[1].op);
+        ASSERT_NE(nullptr, b.nodes[1].params);
+        const auto* params = static_cast<const infr_lstm_fused_params*>(b.nodes[1].params);
+        EXPECT_EQ(3U, params->timesteps);
+        EXPECT_EQ(2U, params->input_size);
+        EXPECT_EQ(2U, params->hidden_size);
+        EXPECT_EQ(15U, b.nodes[1].input_count);
+        EXPECT_EQ(1U, b.nodes[1].output_count);
+        EXPECT_EQ(13U, b.nodes[1].inputs[1]) << "h0 moves to the second operand";
+        EXPECT_EQ(14U, b.nodes[1].inputs[2]) << "c0 moves to the third operand";
+        EXPECT_EQ(1U, b.nodes[1].inputs[3]) << "the weights follow the states";
+
+        uint32_t input_index = 0U;
+        uint32_t output_index = 0U;
+        ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&b.blob, "lstm_x", &input_index));
+        ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&b.blob, "lstm_y", &output_index));
+        constexpr float kActivations[6] = {0.5F, -1.0F, 1.5F, 0.25F, -0.75F, 2.0F};
+        void* input = infr_graph_slot_data(&b.graph, input_index);
+        ASSERT_NE(nullptr, input);
+        std::memcpy(input, kActivations, sizeof(kActivations));
+        EXPECT_EQ(14, infr_blob_graph_constants(&b.blob, &b.graph));
+        ASSERT_EQ(INFR_OK, infr_state_seal(&b.state));
+        ASSERT_EQ(INFR_OK, infr_graph_forward(&b.graph));
+
+        const auto expect = read_floats(kat_dir("lstm_fused") + "/expect.f32");
+        const auto* got = static_cast<const float*>(infr_graph_slot_data(&b.graph, output_index));
+        ASSERT_NE(nullptr, got);
+        ASSERT_EQ(expect.size(), static_cast<std::size_t>(b.slots[output_index].elem_count));
+        for (std::size_t i = 0U; i < expect.size(); ++i) {
+            EXPECT_NEAR(static_cast<double>(expect[i]), static_cast<double>(got[i]), 1e-6) << "element " << i;
+        }
+    }
+    {
+        const auto bytes = read_bytes(kat_dir("svdf") + "/model.blob");
+        Bridge b{};
+        ASSERT_TRUE(open_and_plan(bytes, &b));
+        EXPECT_EQ(6U, b.plan.slot_count);
+        EXPECT_EQ(2U, b.plan.node_count);
+        EXPECT_EQ(8U, b.plan.edge_count);
+        EXPECT_EQ(12U, b.plan.param_bytes);
+        EXPECT_EQ(48U, b.plan.state_bytes);
+        EXPECT_EQ(44U, b.plan.workspace_bytes);
+        ASSERT_TRUE(build_and_init(&b, 1U << 20U));
+        ASSERT_STREQ("svdf", b.nodes[1].op);
+        ASSERT_NE(nullptr, b.nodes[1].params);
+        const auto* params = static_cast<const infr_svdf_params*>(b.nodes[1].params);
+        EXPECT_EQ(2U, params->num_filters);
+        EXPECT_EQ(2U, params->num_units);
+        EXPECT_EQ(3U, params->memory_size);
+        EXPECT_EQ(5U, b.nodes[1].input_count);
+        EXPECT_EQ(2U, b.nodes[1].output_count) << "the in-place state is the second output";
+        EXPECT_EQ(4U, b.nodes[1].inputs[3]) << "the state is the fourth operand";
+        EXPECT_EQ(3U, b.nodes[1].inputs[4]) << "the bias is the fifth operand";
+        EXPECT_EQ(b.nodes[1].inputs[3], b.nodes[1].outputs[1]);
+        EXPECT_EQ(0U, b.slots[4].is_parameter) << "the memory slot is runtime, not a constant";
+
+        uint32_t input_index = 0U;
+        uint32_t output_index = 0U;
+        ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&b.blob, "svdf_x", &input_index));
+        ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&b.blob, "svdf_y", &output_index));
+        ASSERT_EQ(3, infr_blob_graph_constants(&b.blob, &b.graph));
+        ASSERT_EQ(INFR_OK, infr_state_seal(&b.state));
+        const auto input0 = read_floats(kat_dir("svdf") + "/input0.f32");
+        const auto input1 = read_floats(kat_dir("svdf") + "/input1.f32");
+        const auto expect0 = read_floats(kat_dir("svdf") + "/expect0.f32");
+        const auto expect1 = read_floats(kat_dir("svdf") + "/expect1.f32");
+        void* input = infr_graph_slot_data(&b.graph, input_index);
+        ASSERT_NE(nullptr, input);
+        std::memcpy(input, input0.data(), input0.size() * sizeof(float));
+        ASSERT_EQ(INFR_OK, infr_graph_forward(&b.graph));
+        const auto* got = static_cast<const float*>(infr_graph_slot_data(&b.graph, output_index));
+        ASSERT_NE(nullptr, got);
+        ASSERT_EQ(expect0.size(), static_cast<std::size_t>(b.slots[output_index].elem_count));
+        for (std::size_t i = 0U; i < expect0.size(); ++i) {
+            EXPECT_EQ(expect0[i], got[i]) << "first call element " << i;
+        }
+        std::memcpy(input, input1.data(), input1.size() * sizeof(float));
+        ASSERT_EQ(INFR_OK, infr_graph_forward(&b.graph));
+        for (std::size_t i = 0U; i < expect1.size(); ++i) {
+            EXPECT_EQ(expect1[i], got[i]) << "second call element " << i;
+        }
+    }
+}
+
+TEST(GraphBlobBridge, EveryParameterisedFixtureRunsThroughThePublicBridge) {
+    struct Case {
+        const char* dir;
+        const char* input_slot;
+        const char* output_slot;
+        const char* input_file;
+        const char* expect_file;
+        bool bitwise;
+    };
+    const Case kCases[] = {
+        {"k5_composed/transpose", "input", "output", "input.bin", "expect_fp32.bin", true},
+        {"k5_composed/concat", "input", "output", "input.bin", "expect_fp32.bin", true},
+        {"k5_composed/resize", "input", "output", "input.bin", "expect_fp32.bin", true},
+        {"k5_composed/pad", "input", "output", "input.bin", "expect_fp32.bin", true},
+        {"k5_composed/sub", "input", "output", "input.bin", "expect_fp32.bin", true},
+        {"k5_composed/maximum", "input", "output", "input.bin", "expect_fp32.bin", true},
+        {"k5_composed/minimum", "input", "output", "input.bin", "expect_fp32.bin", true},
+        {"k5_composed/softmax", "input", "output", "input.bin", "expect_fp32.bin", false},
+        {"k5_composed/layer_norm", "input", "output", "input.bin", "expect_fp32.bin", false},
+        {"k4_slice", "input", "output", "input.bin", "expect_fp32.bin", true},
+        {"matmul", "ma", "my", "input_a.f32", "expect_y.f32", false},
+        {"transconv", "tconv_x", "tconv_y", "input.f32", "expect.f32", false},
+        {"fc_i4group", "x", "y", "input.f32", "expect.f32", false},
+    };
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    for (const Case& item : kCases) {
+        SCOPED_TRACE(item.dir);
+        Bridge b{};
+        const auto bytes = read_bytes(kat_dir(item.dir) + "/model.blob");
+        ASSERT_TRUE(open_and_plan(bytes, &b));
+        ASSERT_TRUE(build_and_init(&b, 1U << 20U));
+
+        uint32_t input_index = 0U;
+        uint32_t output_index = 0U;
+        ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&b.blob, item.input_slot, &input_index));
+        ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&b.blob, item.output_slot, &output_index));
+        const auto input_bytes = read_bytes(kat_dir(item.dir) + "/" + item.input_file);
+        const auto expect = read_floats(kat_dir(item.dir) + "/" + item.expect_file);
+        void* input_data = infr_graph_slot_data(&b.graph, input_index);
+        ASSERT_NE(nullptr, input_data);
+        std::memcpy(input_data, input_bytes.data(), input_bytes.size());
+
+        ASSERT_GE(infr_blob_graph_constants(&b.blob, &b.graph), 0);
+        ASSERT_EQ(INFR_OK, infr_state_seal(&b.state));
+        ASSERT_EQ(INFR_OK, infr_graph_forward(&b.graph)) << item.dir;
+
+        const auto* got = static_cast<const float*>(infr_graph_slot_data(&b.graph, output_index));
+        ASSERT_NE(nullptr, got);
+        ASSERT_EQ(expect.size(), static_cast<std::size_t>(b.slots[output_index].elem_count));
+        if (item.bitwise) {
+            for (std::size_t i = 0; i < expect.size(); ++i) {
+                EXPECT_EQ(0, std::memcmp(&expect[i], &got[i], sizeof(float))) << "element " << i;
+            }
+        } else {
+            infr_test::expect_float_buffers_near(expect.data(), got, expect.size(), item.dir);
+        }
+    }
+}
+
+TEST(GraphBlobBridge, SegHeadDeclaresTwoOutputsAndEachIsItsOwnAnswer) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const auto bytes = read_bytes(kat_dir("seg_head") + "/model.blob");
+    Bridge b{};
+    ASSERT_TRUE(open_and_plan(bytes, &b));
+    EXPECT_EQ(7U, b.plan.slot_count);
+    EXPECT_EQ(5U, b.plan.node_count);
+    EXPECT_EQ(12U, b.plan.edge_count);
+    EXPECT_EQ(148U, b.plan.param_bytes);  /* conv @0, transpose_conv @56, conv @96 */
+    EXPECT_EQ(168U, b.plan.state_bytes);
+    EXPECT_EQ(864U, b.plan.workspace_bytes);
+    ASSERT_TRUE(build_and_init(&b, 1U << 20U));
+
+    ASSERT_STREQ("output", b.nodes[4].op);
+    ASSERT_EQ(2U, b.nodes[4].input_count);
+    EXPECT_EQ(0U, b.nodes[4].output_count);
+    ASSERT_NE(nullptr, b.nodes[2].params);
+    const auto* up = static_cast<const infr_conv_transpose_params*>(b.nodes[2].params);
+    EXPECT_EQ(2U, up->kernel_h);
+    EXPECT_EQ(2U, up->kernel_w);
+    EXPECT_EQ(2U, up->stride_h);
+    EXPECT_EQ(2U, up->stride_w);
+    EXPECT_EQ(4U, up->in_channels);
+    EXPECT_EQ(2U, up->out_channels);
+
+    uint32_t input_index = 0U;
+    uint32_t mask_index = 0U;
+    uint32_t proto_index = 0U;
+    ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&b.blob, "seg_x", &input_index));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&b.blob, "seg_mask", &mask_index));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_slot_index(&b.blob, "seg_proto", &proto_index));
+    const auto input = read_floats(kat_dir("seg_head") + "/input.f32");
+    const auto expect_mask = read_floats(kat_dir("seg_head") + "/expect_mask.f32");
+    const auto expect_proto = read_floats(kat_dir("seg_head") + "/expect_proto.f32");
+    void* input_data = infr_graph_slot_data(&b.graph, input_index);
+    ASSERT_NE(nullptr, input_data);
+    std::memcpy(input_data, input.data(), input.size() * sizeof(float));
+
+    EXPECT_EQ(3, infr_blob_graph_constants(&b.blob, &b.graph));
+    ASSERT_EQ(INFR_OK, infr_state_seal(&b.state));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&b.graph));
+
+    const auto* mask = static_cast<const float*>(infr_graph_slot_data(&b.graph, mask_index));
+    const auto* proto = static_cast<const float*>(infr_graph_slot_data(&b.graph, proto_index));
+    ASSERT_NE(nullptr, mask);
+    ASSERT_NE(nullptr, proto);
+    ASSERT_EQ(expect_mask.size(), static_cast<std::size_t>(b.slots[mask_index].elem_count));
+    ASSERT_EQ(expect_proto.size(), static_cast<std::size_t>(b.slots[proto_index].elem_count));
+    for (std::size_t i = 0; i < expect_mask.size(); ++i) {
+        EXPECT_EQ(expect_mask[i], mask[i]) << "mask element " << i;
+    }
+    for (std::size_t i = 0; i < expect_proto.size(); ++i) {
+        EXPECT_EQ(expect_proto[i], proto[i]) << "prototype element " << i;
+    }
+}
+
+TEST(GraphBlobBridge, RefusesShortCapacitiesBadArgumentsAndUnsupportedImages) {
+    const auto bytes = read_bytes(kat_dir("k2_conv_micro") + "/model.blob");
+    Bridge b{};
+    ASSERT_TRUE(open_and_plan(bytes, &b));
+    infr_blob_graph unopened{};
+    infr_blob_plan scratch{};
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_plan(nullptr, &scratch));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_plan(&b.blob, nullptr));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_plan(&unopened, &scratch));
+
+    std::vector<infr_graph_slot> slots(b.plan.slot_count);
+    std::vector<infr_graph_node> nodes(b.plan.node_count);
+    std::vector<std::uint32_t> edges(b.plan.edge_count);
+    std::vector<ParamWord> params((static_cast<std::size_t>(b.plan.param_bytes) + 7U) / 8U);
+    void* param_begin = static_cast<void*>(params.data());
+    EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL,
+              infr_blob_graph_build(&b.blob, slots.data(), b.plan.slot_count - 1U, nodes.data(), b.plan.node_count,
+                                    edges.data(), b.plan.edge_count, param_begin, b.plan.param_bytes));
+    EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL,
+              infr_blob_graph_build(&b.blob, slots.data(), b.plan.slot_count, nodes.data(), b.plan.node_count - 1U,
+                                    edges.data(), b.plan.edge_count, param_begin, b.plan.param_bytes));
+    EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL,
+              infr_blob_graph_build(&b.blob, slots.data(), b.plan.slot_count, nodes.data(), b.plan.node_count,
+                                    edges.data(), b.plan.edge_count - 1U, param_begin, b.plan.param_bytes));
+    EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL,
+              infr_blob_graph_build(&b.blob, slots.data(), b.plan.slot_count, nodes.data(), b.plan.node_count,
+                                    edges.data(), b.plan.edge_count, param_begin, b.plan.param_bytes - 1U));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              infr_blob_graph_build(&b.blob, nullptr, b.plan.slot_count, nodes.data(), b.plan.node_count,
+                                    edges.data(), b.plan.edge_count, param_begin, b.plan.param_bytes));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              infr_blob_graph_build(&b.blob, slots.data(), b.plan.slot_count, nodes.data(), b.plan.node_count,
+                                    edges.data(), b.plan.edge_count, nullptr, b.plan.param_bytes));
+
+    std::vector<std::uint8_t> raw(static_cast<std::size_t>(b.plan.param_bytes) + 16U, 0U);
+    std::uint8_t* misaligned = raw.data();
+    while ((reinterpret_cast<std::uintptr_t>(misaligned) % 8U) == 0U) {
+        ++misaligned;
+    }
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              infr_blob_graph_build(&b.blob, slots.data(), b.plan.slot_count, nodes.data(), b.plan.node_count,
+                                    edges.data(), b.plan.edge_count, misaligned, b.plan.param_bytes));
+
+    const auto per_channel = read_bytes(kat_dir("k5_composed/div") + "/model.blob");
+    infr_blob_graph per_channel_blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(per_channel.data(), static_cast<std::uint32_t>(per_channel.size()),
+                                            &per_channel_blob));
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan(&per_channel_blob, &scratch))
+        << "`div` with p[0] == 1 is a per-channel factor form with no executor node";
+
+    const auto onnx = read_bytes(kat_dir("onnx_subset") + "/model.blob");
+    infr_blob_graph onnx_blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(onnx.data(), static_cast<std::uint32_t>(onnx.size()), &onnx_blob));
+    infr_blob_plan onnx_plan{};
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan(&onnx_blob, &onnx_plan))
+        << "the per-channel factor form of `mul`/`div` has no executor node";
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED,
+              infr_blob_graph_build(&onnx_blob, nullptr, 0U, nullptr, 0U, nullptr, 0U, nullptr, 0U));
+
+    const auto lstm = read_bytes(kat_dir("k6_lstm") + "/model.blob");
+    infr_blob_graph lstm_blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(lstm.data(), static_cast<std::uint32_t>(lstm.size()), &lstm_blob));
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan(&lstm_blob, &scratch)) << "the executor has no `lstm` row";
+
+    const auto nms = read_bytes(kat_dir("nms_kat") + "/nms_imported.blob");
+    infr_blob_graph nms_blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(nms.data(), static_cast<std::uint32_t>(nms.size()), &nms_blob));
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan(&nms_blob, &scratch)) << "the executor has no `nms` row";
+}
+
+TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
+    auto plan_status = [](const std::vector<unsigned char>& image, infr_blob_plan* plan) {
+        infr_blob_graph blob{};
+        const infr_status opened =
+            infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob);
+        if (opened != INFR_OK) {
+            return opened;
+        }
+        return infr_blob_graph_plan(&blob, plan);
+    };
+    infr_blob_plan scratch{};
+
+    /* A producer with the wrong arity, rank or slot reference. */
+    {
+        SyntheticNode conv;
+        conv.op = kOpConv2d;
+        conv.inputs = {0U};
+        conv.outputs = {1U};
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), conv});
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "conv2d with one input";
+    }
+    {
+        SyntheticNode conv;
+        conv.op = kOpConv2d;
+        conv.inputs = {0U, 1U};
+        conv.outputs = {2U};
+        const auto bytes = make_v4_blob(
+            {runtime_slot("x", 4U), runtime_slot("w", 4U), runtime_slot("out", 4U)},
+            {input_node(0U), input_node(1U), conv});
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "conv2d with rank-1 operands";
+    }
+    {
+        SyntheticNode conv;
+        conv.op = kOpConv2d;
+        conv.inputs = {0U, 99U};
+        conv.outputs = {1U};
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), conv});
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "conv2d with a dangling filter";
+    }
+    {
+        SyntheticNode pool;
+        pool.op = kOpMaxPool2d;
+        pool.outputs = {1U};
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), pool});
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "max_pool2d with no input";
+    }
+    {
+        SyntheticNode pool;
+        pool.op = kOpMaxPool2d;
+        pool.inputs = {0U};
+        pool.outputs = {1U};
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), pool});
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "max_pool2d on rank 1";
+    }
+    {
+        SyntheticNode transpose;
+        transpose.op = kOpTranspose;
+        transpose.inputs = {0U};
+        transpose.outputs = {1U};
+        transpose.params[0] = 5U;
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), transpose});
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "transpose rank above the maximum";
+    }
+    {
+        SyntheticNode pad;
+        pad.op = kOpPad;
+        pad.outputs = {1U};
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), pad});
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "pad with no input";
+    }
+    {
+        SyntheticNode resize;
+        resize.op = kOpResize;
+        resize.inputs = {0U};
+        resize.outputs = {1U};
+        resize.params[0] = 2U;
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), resize});
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "resize mode above bilinear";
+    }
+    {
+        SyntheticNode tconv;
+        tconv.op = kOpTransposeConv;
+        tconv.inputs = {0U};
+        tconv.outputs = {1U};
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), tconv});
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "transpose_conv with one input";
+    }
+    {
+        SyntheticNode tconv;
+        tconv.op = kOpTransposeConv;
+        tconv.inputs = {0U, 1U};
+        tconv.outputs = {2U};
+        const auto bytes = make_v4_blob(
+            {runtime_slot("x", 4U), runtime_slot("w", 4U), runtime_slot("out", 4U)},
+            {input_node(0U), input_node(1U), tconv});
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "transpose_conv on rank 1";
+    }
+
+    /* Declaration and activation rules. */
+    {
+        SyntheticNode decl = input_node(0U);
+        decl.act = kActRelu;
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U)}, {decl});
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "a declaration with an activation";
+    }
+    {
+        SyntheticNode add;
+        add.op = kOpAdd;
+        add.act = 250U;
+        add.inputs = {0U, 1U};
+        add.outputs = {2U};
+        const auto bytes = make_v4_blob(
+            {runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U)},
+            {input_node(0U), input_node(1U), add});
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "unknown activation code";
+    }
+    {
+        SyntheticNode add;
+        add.op = kOpAdd;
+        add.act = kActSignBit;
+        add.inputs = {0U, 1U};
+        add.outputs = {2U};
+        const auto bytes = make_v4_blob(
+            {runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U)},
+            {input_node(0U), input_node(1U), add});
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "sign_bit has no lowering";
+    }
+    {
+        SyntheticNode add;
+        add.op = kOpAdd;
+        add.act = kActRelu6;
+        add.inputs = {0U, 1U};
+        add.outputs = {2U};
+        SyntheticSlot quantized = runtime_slot("out", 4U);
+        quantized.dtype = 2U;
+        const auto bytes = make_v4_blob(
+            {runtime_slot("x", 4U), runtime_slot("y", 4U), quantized},
+            {input_node(0U), input_node(1U), add});
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "relu6 needs an fp32 output";
+    }
+    {
+        SyntheticNode add;
+        add.op = kOpAdd;
+        add.act = kActRelu;
+        add.inputs = {0U, 1U};
+        add.outputs = {2U, 3U};
+        const auto bytes =
+            make_v4_blob({runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U),
+                          runtime_slot("out2", 4U)},
+                         {input_node(0U), input_node(1U), add});
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "a fused node has one output";
+    }
+    {
+        SyntheticNode add;
+        add.op = kOpAdd;
+        add.act = kActRelu;
+        add.inputs = {0U, 1U};
+        add.outputs = {99U};
+        const auto bytes = make_v4_blob(
+            {runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U)},
+            {input_node(0U), input_node(1U), add});
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "a dangling fused output";
+    }
+    {
+        SyntheticNode act;
+        act.op = kOpActivation;
+        act.act = kActRelu;
+        act.inputs = {0U, 1U};
+        act.outputs = {2U};
+        const auto bytes = make_v4_blob(
+            {runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U)},
+            {input_node(0U), input_node(1U), act});
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "an activation takes one input";
+    }
+    {
+        SyntheticNode act;
+        act.op = kOpActivation;
+        act.act = kActSignBit;
+        act.inputs = {0U};
+        act.outputs = {1U};
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), act});
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "sign_bit has no lowering";
+    }
+    {
+        SyntheticNode act;
+        act.op = kOpActivation;
+        act.act = kActRelu;
+        act.inputs = {0U};
+        act.outputs = {99U};
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), act});
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "a dangling activation output";
+    }
+    {
+        SyntheticNode act;
+        act.op = kOpActivation;
+        act.act = kActRelu6;
+        act.inputs = {0U};
+        act.outputs = {1U};
+        SyntheticSlot quantized = runtime_slot("out", 4U);
+        quantized.dtype = 2U;
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), quantized}, {input_node(0U), act});
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "relu6 needs an fp32 output";
+    }
+
+    /* Slot headers the loader cannot honour. */
+    {
+        SyntheticSlot broken = runtime_slot("q", 4U);
+        broken.quant = 2U;
+        const auto bytes = make_v4_blob({broken}, {});
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "per-channel without a table";
+    }
+    {
+        SyntheticSlot broken = runtime_slot("b", 4U);
+        broken.dtype = 0U;
+        const auto bytes = make_v4_blob({broken}, {input_node(0U)});
+        infr_blob_graph blob{};
+        ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan(&blob, &scratch));
+        uint32_t index = 0U;
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_slot_index(&blob, "b", &index));
+        EXPECT_EQ(1U, infr_blob_graph_ref_capacity(&blob));
+        infr_blob_slot slot{};
+        infr_blob_node node{};
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_slot(&blob, 0U, &slot));
+        EXPECT_EQ(INFR_OK, infr_blob_graph_node(&blob, 0U, &node));
+        std::vector<infr_graph_slot> slots(1U);
+        std::vector<infr_graph_node> nodes(1U);
+        uint32_t refs[1] = {0U};
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_to_runtime(&blob, slots.data(), nodes.data(), refs, 1U));
+        infr_graph graph{};
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_constants(&blob, &graph));
+    }
+    {
+        SyntheticSlot broken = runtime_slot("m", 4U);
+        broken.payload = {1U, 2U, 3U};
+        const auto bytes = make_v4_blob({broken}, {input_node(0U)});
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "payload shorter than the dims";
+    }
+    {
+        SyntheticSlot broken = runtime_slot("q", 4U);
+        broken.quant = 9U;
+        const auto bytes = make_v4_blob({broken}, {input_node(0U)});
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "unknown quantisation kind";
+    }
+
+    /* Decoder-level refusals: header, magic, version, extent, and an unknown opcode. */
+    {
+        const unsigned char tiny[4] = {0U, 0U, 0U, 0U};
+        infr_blob_graph blob{};
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_open(tiny, 3U, &blob));
+        const std::vector<unsigned char> zeros(24U, 0U);
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_open(zeros.data(), 24U, &blob));
+    }
+    {
+        const auto valid = make_v4_blob({runtime_slot("x", 4U)}, {input_node(0U)});
+        std::vector<unsigned char> wrong_version = valid;
+        wrong_version[8U] = 1U;
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(wrong_version, &scratch)) << "version below v2";
+        std::vector<unsigned char> truncated(24U, 0U);
+        std::memcpy(truncated.data(), valid.data(), 8U);
+        for (std::size_t i = 0U; i < 4U; ++i) {
+            truncated[8U + i] = valid[8U + i];
+            truncated[12U + i] = 0U;
+        }
+        truncated[16U] = 1U;
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(truncated, &scratch)) << "declared slot past the image";
+        std::vector<unsigned char> trailing = valid;
+        trailing.push_back(0U);
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(trailing, &scratch)) << "trailing bytes after the last slot";
+    }
+    {
+        SyntheticNode unknown;
+        unknown.op = 250U;
+        unknown.outputs = {0U};
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U)}, {unknown});
+        infr_blob_graph blob{};
+        ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan(&blob, &scratch));
+        EXPECT_EQ(0U, infr_blob_graph_ref_capacity(&blob));
+        infr_blob_node node{};
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_node(&blob, 0U, &node));
+        infr_graph graph{};
+        EXPECT_EQ(0, infr_blob_graph_constants(&blob, &graph)) << "an untranslatable node keeps the payload count";
+    }
+    {
+        SyntheticSlot broken = runtime_slot("q", 4U);
+        broken.quant = 2U;
+        const auto bytes = make_v4_blob({broken}, {});
+        infr_blob_graph blob{};
+        ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
+        infr_graph graph{};
+        EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT), infr_blob_graph_constants(&blob, &graph));
+    }
+
+    /* The remaining public-API argument guards. */
+    {
+        const auto bytes = read_bytes(kat_dir("k2_conv_micro") + "/model.blob");
+        infr_blob_graph blob{};
+        ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
+        infr_blob_graph unopened{};
+        infr_blob_slot slot{};
+        infr_blob_node node{};
+        uint32_t index = 0U;
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_slot(nullptr, 0U, &slot));
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_slot(&blob, 0U, nullptr));
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_slot(&unopened, 0U, &slot));
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_slot(&blob, 999U, &slot));
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_node(nullptr, 0U, &node));
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_node(&blob, 0U, nullptr));
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_node(&blob, 999U, &node));
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_slot_index(nullptr, "x", &index));
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_slot_index(&blob, nullptr, &index));
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_slot_index(&blob, "x", nullptr));
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_slot_index(&blob, "missing", &index));
+        EXPECT_EQ(0U, infr_blob_graph_ref_capacity(nullptr));
+        EXPECT_EQ(0U, infr_blob_graph_ref_capacity(&unopened));
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_build(&unopened, nullptr, 0U, nullptr, 0U, nullptr, 0U,
+                                                                   nullptr, 0U));
+        std::vector<infr_graph_slot> slots(1U);
+        std::vector<infr_graph_node> nodes(1U);
+        uint32_t refs[1] = {0U};
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+                  infr_blob_graph_to_runtime(nullptr, slots.data(), nodes.data(), refs, 1U));
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+                  infr_blob_graph_to_runtime(&blob, nullptr, nodes.data(), refs, 1U));
+        EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL,
+                  infr_blob_graph_to_runtime(&blob, slots.data(), nodes.data(), refs, 0U));
+        infr_graph graph{};
+        EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT),
+                  infr_blob_graph_constants(&blob, &graph));
+        EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT),
+                  infr_blob_graph_constants(nullptr, &graph));
+        EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT),
+                  infr_blob_graph_constants(&blob, nullptr));
+        EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT),
+                  infr_blob_graph_constants(&unopened, &graph));
+    }
+}

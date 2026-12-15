@@ -18,6 +18,8 @@ extern "C" {
  * @file
  * @brief [en] Read the graph out of an `.infr` image: container, node records, slot records.
  * @brief [zh] 从 `.infr` 映像里读出图：容器、节点记录、槽记录。
+ * @note [en] Claim `case-k2-blob-graph` (L2), pinned by `k2_conv_micro` (KAT chain `k2`).
+ * @note [zh] 主张 `case-k2-blob-graph`（L2），由 `k2_conv_micro`（KAT 链 `k2`）钉住。
  * @since 0.1.0
  *
  * @note [en] This header is the answer to "the library can execute a graph but cannot read its own
@@ -31,16 +33,19 @@ extern "C" {
  *           设施搬进自己项目才能开始；更糟的是，"库能不能读自己写的东西"由 QA 树自证——写器和读器
  *           可以共享同一个误解。
  *
- * @note [en] **What this does not do.** Decoding gives you records; it does not put the constants
- *            where the executor wants them. `infr_graph_slot` carries no data pointer: every slot's
- *            storage is allocated by `infr_graph_init` from the legs, and a caller fills it through
- *            `infr_graph_slot_data`. So a decoded blob is run by copying each payload into the slot
- *            it belongs to -- which costs RAM equal to the parameters. Reading them in place is a
- *            separate change, tracked rather than pretended.
- * @note [zh] **它不做什么。** 解码只交给你记录，不把常量放到执行器要的位置。`infr_graph_slot` 没有
- *           数据指针：每个槽的存储都由 `infr_graph_init` 从腿上分配，调用方通过
- *           `infr_graph_slot_data` 填。所以跑一个解出来的 blob 要把每份载荷拷进它自己的槽——代价
- *           是等于参数量的 RAM。原地读是另一件事，记在账上而不是假装做了。
+ * @note [en] **How a decoded image becomes a runnable graph.** Decoding gives records only;
+ *            `infr_blob_graph_plan` and `infr_blob_graph_build` translate them into the slot and
+ *            node tables `infr_graph_init` takes, lowering fused activations into kernel chains
+ *            and copying any per-channel scale tables into the caller's parameter buffer, and
+ *            `infr_blob_graph_constants` copies every payload into the storage `infr_graph_init`
+ *            allocated. `infr_graph_slot` carries no data pointer, so that copy costs RAM equal
+ *            to the parameters; reading them in place is a separate change, tracked rather than
+ *            pretended.
+ * @note [zh] **解出来的映像怎么变成可运行的图。** 解码只给记录；`infr_blob_graph_plan` 与
+ *           `infr_blob_graph_build` 把它们翻译成 `infr_graph_init` 要的槽表与节点表，把融合激活
+ *           降级成内核链、把逐通道 scale 表拷进调用方的参数缓冲，`infr_blob_graph_constants` 再把
+ *           每份载荷拷进 `infr_graph_init` 分配的存储。`infr_graph_slot` 不带数据指针，所以这份
+ *           拷贝的代价等于参数量；原地读是另一件事，记在账上而不是假装做了。
  */
 
 /**
@@ -184,8 +189,87 @@ typedef struct infr_blob_graph {
 } infr_blob_graph;
 
 /**
+ * @brief [en] What a runnable graph built from a decoded image needs: table extents, operand ids,
+ *        parameter bytes and both leg floors.
+ * @brief [zh] 从解出来的映像搭一张可运行图所需的规模：表项数、操作数编号数、参数字节数与两条腿的
+ *        下界。
+ * @since 0.1.0
+ *
+ * @note [en] `slot_count` and `node_count` can exceed the image's own counts. A fused activation
+ *            is an attribute on its producer in the file, while `infr_graph_node` names kernels
+ *            and has no activation field: the producer is redirected to a scratch slot and a chain
+ *            of kernels writes the slot the image named. The tables are laid out in record order,
+ *            so the same image always translates to the same slots, nodes and bytes.
+ * @note [zh] `slot_count` 与 `node_count` 可以超过映像自己的计数。融合激活在文件里是产出者身上的
+ *           属性，而 `infr_graph_node` 只点名内核、没有激活字段：产出者被改写到临时槽，再由一条内核
+ *           链写出映像点名的槽。表按记录顺序排布，所以同一份映像总是翻译成同样的槽、节点与字节。
+ *
+ * @note [en] `state_bytes` and `workspace_bytes` are **floors**, not forward-time budgets. Each
+ *            slot is counted at its element width, rounded up to `alignof(float)` -- the exact
+ *            amount `infr_graph_init` consumes from the leg it allocates from: parameters from the
+ *            state leg, everything else from the workspace leg (or the activation leg in a
+ *            training graph). Scratch a composed operator allocates **during** forward out of the
+ *            same workspace (a convolution's im2col window, for one) is not included; a caller
+ *            that knows that peak adds it, and `infr_graph_forward` answers
+ *            `INFR_ERR_BUFFER_TOO_SMALL` when the leg is short at that moment.
+ * @note [zh] `state_bytes` 与 `workspace_bytes` 是**下界**，不是前向预算。每个槽按元素宽度计、并向上
+ *           取整到 `alignof(float)`——这正是 `infr_graph_init` 从对应腿上拿走的量：参数取自持久腿，
+ *           其余取自工作区腿（训练图取自激活腿）。组合算子在前向调用中从同一工作区分配的临时空间
+ *           （例如卷积的 im2col 窗口）没有计入；知道那个峰值的调用方自行加上，腿不够时
+ *           `infr_graph_forward` 会答 `INFR_ERR_BUFFER_TOO_SMALL`。
+ *
+ * @note [en] `param_bytes` covers both the typed per-node parameter structs and copies of any
+ *            per-channel scale table the image carries. A graph slot's quantisation record points
+ *            at its channel table, so the parameter buffer must stay alive with the graph.
+ * @note [zh] `param_bytes` 既含每个节点的定型参数结构体，也含映像携带的逐通道 scale 表的副本。图槽的
+ *           量化记录指向它的通道表，所以参数缓冲必须与图活同样久。
+ */
+typedef struct infr_blob_plan {
+    /**
+     * @brief [en] Slots the translated graph uses.
+     * @brief [zh] 翻译后图使用的槽数。
+     */
+    uint32_t slot_count;
+    /**
+     * @brief [en] Nodes the translated graph uses, lowering chains included.
+     * @brief [zh] 翻译后图使用的节点数，含降级链。
+     */
+    uint32_t node_count;
+    /**
+     * @brief [en] Operand ids the translated nodes name, `inputs` and `outputs` together.
+     * @brief [zh] 翻译后的节点点名的操作数编号总数，`inputs` 与 `outputs` 合计。
+     */
+    uint32_t edge_count;
+    /**
+     * @brief [en] Bytes `infr_blob_graph_build` writes into `params`: typed parameter blocks and
+     *        per-channel scale tables, each aligned to 8.
+     * @brief [zh] `infr_blob_graph_build` 写入 `params` 的字节数：定型参数块与逐通道 scale 表，各自
+     *        按 8 字节对齐。
+     */
+    uint32_t param_bytes;
+    /**
+     * @brief [en] Minimum bytes for the state leg: every parameter slot, each rounded up to
+     *        `alignof(float)`.
+     * @brief [zh] 持久腿的最小字节数：所有参数槽，各自向上取整到 `alignof(float)`。
+     */
+    uint32_t state_bytes;
+    /**
+     * @brief [en] Minimum bytes for the workspace (or activation) leg: every non-parameter slot,
+     *        each rounded up to `alignof(float)`. Forward scratch is not included.
+     * @brief [zh] 工作区（或激活）腿的最小字节数：所有非参数槽，各自向上取整到 `alignof(float)`。
+     *        前向临时空间不计入。
+     */
+    uint32_t workspace_bytes;
+} infr_blob_plan;
+
+/**
  * @brief [en] Find the graph inside an `.infr` container and validate its header.
  * @brief [zh] 在 `.infr` 容器里找到图并校验其头。
+ * @return [en] INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL pointer or an image shorter than
+ *         the fixed header; INFR_ERR_UNSUPPORTED when no graph section is found, the magic is
+ *         wrong, the version is outside 2..6, or the record extent does not match the section.
+ * @return [zh] INFR_OK；空指针或映像短于固定头部时返回 INFR_ERR_INVALID_ARGUMENT；找不到图段、
+ *         魔数不对、版本不在 2..6、或记录总长与段长不符时返回 INFR_ERR_UNSUPPORTED。
  * @since 0.1.0
  *
  * @note [en] Both shapes are accepted: a container (what `.infr` files are) and a bare graph image
@@ -199,6 +283,12 @@ infr_status infr_blob_graph_open(const void *bytes, uint32_t byte_len, infr_blob
 /**
  * @brief [en] Read one slot record by index.
  * @brief [zh] 按编号读一条槽记录。
+ * @return [en] INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL pointer, an unopened graph or an
+ *         index at or past `slot_count`; INFR_ERR_UNSUPPORTED for a rank or dtype/quant word the
+ *         reader does not accept.
+ * @return [zh] INFR_OK；空指针、未打开的图或下标不小于 `slot_count` 时返回
+ *         INFR_ERR_INVALID_ARGUMENT；秩或 dtype/quant 字不被读取器接受时返回
+ *         INFR_ERR_UNSUPPORTED。
  * @since 0.1.0
  */
 infr_status infr_blob_graph_slot(const infr_blob_graph *blob, uint32_t index, infr_blob_slot *out);
@@ -206,6 +296,12 @@ infr_status infr_blob_graph_slot(const infr_blob_graph *blob, uint32_t index, in
 /**
  * @brief [en] Read one node record by index.
  * @brief [zh] 按编号读一条节点记录。
+ * @return [en] INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL pointer, an unopened graph or an
+ *         index at or past `node_count`; INFR_ERR_UNSUPPORTED for an operator or activation code
+ *         the reader does not know, or an operand count over the record's limit.
+ * @return [zh] INFR_OK；空指针、未打开的图或下标不小于 `node_count` 时返回
+ *         INFR_ERR_INVALID_ARGUMENT；算子或激活码不在读取器表里、或操作数个数超过记录上限时
+ *         返回 INFR_ERR_UNSUPPORTED。
  * @since 0.1.0
  */
 infr_status infr_blob_graph_node(const infr_blob_graph *blob, uint32_t index, infr_blob_node *out);
@@ -223,8 +319,81 @@ infr_status infr_blob_graph_node(const infr_blob_graph *blob, uint32_t index, in
 infr_status infr_blob_graph_slot_index(const infr_blob_graph *blob, const char *name, uint32_t *index);
 
 /**
- * @brief [en] Decode the whole graph straight into the two arrays `infr_graph_init` wants.
- * @brief [zh] 把整张图直接解成 `infr_graph_init` 要的那两个数组。
+ * @brief [en] Translate a decoded image into the sizes a runnable graph needs.
+ * @brief [zh] 把解出来的映像翻译成一张可运行图所需的规模。
+ * @since 0.1.0
+ * @param blob [en] A graph opened by `infr_blob_graph_open`.
+ * @param blob [zh] 由 `infr_blob_graph_open` 打开的图。
+ * @param out [en] Receives the counts and both leg floors.
+ * @param out [zh] 接收计数与两条腿的下界。
+ * @return [en] INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL pointer, an unopened graph or a
+ *         record whose structure cannot be translated (a convolution without its filter, an
+ *         activation node with more than one input or output, a per-channel quantisation record
+ *         with no table); INFR_ERR_UNSUPPORTED for an image outside the translation's vocabulary
+ *         -- an operator the executor has no row for (`lstm`, `nms`), the `sign_bit` activation,
+ *         the per-channel form of an elementwise operator (`p[0] == 1`), or a graph larger than
+ *         the executor's slot and node tables.
+ * @return [zh] INFR_OK；空指针、未打开的图或结构无法翻译的记录（没有滤波器的卷积、输入或输出多于
+ *         一个的激活节点、声明逐通道量化却没有表的槽）返回 INFR_ERR_INVALID_ARGUMENT；翻译覆盖不了
+ *         的映像返回 INFR_ERR_UNSUPPORTED——执行器没有行的算子（`lstm`、`nms`）、`sign_bit` 激活、
+ *         逐元素算子的逐通道形式（`p[0] == 1`），或超过执行器槽表与节点表上限的图。
+ */
+infr_status infr_blob_graph_plan(const infr_blob_graph *blob, infr_blob_plan *out);
+
+/**
+ * @brief [en] Fill the two tables `infr_graph_init` wants from a decoded image: typed parameters
+ *        translated and fused activations lowered into kernel chains.
+ * @brief [zh] 从解出来的映像填出 `infr_graph_init` 要的两张表：定型参数翻译好、融合激活降级成内核链。
+ * @since 0.1.0
+ * @param blob [en] A graph opened by `infr_blob_graph_open`.
+ * @param blob [zh] 由 `infr_blob_graph_open` 打开的图。
+ * @param slots [en] Caller's array, at least `infr_blob_plan.slot_count` entries.
+ * @param slots [zh] 调用方的数组，至少 `infr_blob_plan.slot_count` 项。
+ * @param slot_capacity [en] Entries available in `slots`.
+ * @param slot_capacity [zh] `slots` 里可用的项数。
+ * @param nodes [en] Caller's array, at least `infr_blob_plan.node_count` entries.
+ * @param nodes [zh] 调用方的数组，至少 `infr_blob_plan.node_count` 项。
+ * @param node_capacity [en] Entries available in `nodes`.
+ * @param node_capacity [zh] `nodes` 里可用的项数。
+ * @param edges [en] Operand-id storage, at least `infr_blob_plan.edge_count` entries; every
+ *        node's `inputs` and `outputs` point into it.
+ * @param edges [zh] 操作数编号存储，至少 `infr_blob_plan.edge_count` 项；每个节点的 `inputs` 与
+ *        `outputs` 都指向它。
+ * @param edge_capacity [en] Entries available in `edges`.
+ * @param edge_capacity [zh] `edges` 里可用的项数。
+ * @param params [en] Byte storage for typed parameter blocks and per-channel scale tables: at
+ *        least `infr_blob_plan.param_bytes` bytes, aligned to 8; may be NULL when that is zero.
+ * @param params [zh] 定型参数块与逐通道 scale 表的字节存储：至少 `infr_blob_plan.param_bytes` 字节、
+ *        按 8 字节对齐；该值为零时可以是 NULL。
+ * @param param_capacity [en] Bytes available in `params`.
+ * @param param_capacity [zh] `params` 里可用的字节数。
+ * @return [en] INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL pointer where the plan needs storage,
+ *         an unopened graph, a `params` buffer not aligned to 8, or a record the translation
+ *         cannot express; INFR_ERR_BUFFER_TOO_SMALL when any capacity is below the plan;
+ *         INFR_ERR_UNSUPPORTED for an image outside the translation's vocabulary (the same cases
+ *         `infr_blob_graph_plan` refuses).
+ * @return [zh] INFR_OK；计划需要存储却给了空指针、图未打开、`params` 缓冲未按 8 字节对齐，或记录
+ *         无法翻译时返回 INFR_ERR_INVALID_ARGUMENT；任一容量低于计划时返回
+ *         INFR_ERR_BUFFER_TOO_SMALL；映像超出翻译词表时返回 INFR_ERR_UNSUPPORTED（与
+ *         `infr_blob_graph_plan` 拒绝的同一批情形）。
+ *
+ * @note [en] Every node's `params` and every slot's `quant.channel_scales` points into `params`,
+ *            so that buffer must outlive the graph. The call order that works is
+ *            `plan`, `build`, `infr_graph_init`, `infr_blob_graph_constants`, then run; the
+ *            constants call must happen **before** `infr_state_seal`, because sealing freezes the
+ *            leg the parameter slots live in.
+ * @note [zh] 每个节点的 `params` 与每个槽的 `quant.channel_scales` 都指向 `params`，所以那块缓冲
+ *            必须比图活得更久。能跑通的顺序是 `plan`、`build`、`infr_graph_init`、
+ *            `infr_blob_graph_constants`，然后运行；常量拷贝必须在 `infr_state_seal` **之前**，
+ *            因为封存会冻住参数槽所住的腿。
+ */
+infr_status infr_blob_graph_build(const infr_blob_graph *blob, infr_graph_slot *slots, uint32_t slot_capacity,
+                                  infr_graph_node *nodes, uint32_t node_capacity, uint32_t *edges,
+                                  uint32_t edge_capacity, void *params, uint32_t param_capacity);
+
+/**
+ * @brief [en] Decode the image's slots and nodes as raw records: a transcription, not a translation.
+ * @brief [zh] 把映像的槽与节点按原始记录直接解出：是誊本，不是翻译。
  * @since 0.1.0
  * @param blob [en] A graph opened by `infr_blob_graph_open`.
  * @param blob [zh] 由 `infr_blob_graph_open` 打开的图。
@@ -239,12 +408,18 @@ infr_status infr_blob_graph_slot_index(const infr_blob_graph *blob, const char *
  * @param refs_capacity [zh] `refs` 里可用的项数。
  * @return INFR_OK, or `INFR_ERR_INVALID_ARGUMENT` when a capacity is short.
  *
- * @note [en] The slots come back with `dtype` and `quant` filled and **no data**: `infr_graph_init`
- *            allocates each slot's storage, and the caller copies the payloads in through
- *            `infr_graph_slot_data`. `infr_blob_graph_constants` is the loop that does it.
- * @note [zh] 交回的槽带 `dtype` 与 `quant`，但**没有数据**：每个槽的存储由 `infr_graph_init`
- *           分配，调用方通过 `infr_graph_slot_data` 把载荷拷进去。`infr_blob_graph_constants`
- *           就是做这件事的那个循环。
+ * @note [en] Only slot metadata and operand ids are copied. `nodes[i].params` stays NULL and
+ *            `infr_graph_node` has no activation field, so an image containing an operator with
+ *            typed parameters (`conv2d`, `slice`, ...) or a fused activation needs
+ *            `infr_blob_graph_plan` followed by `infr_blob_graph_build`; this call is for
+ *            records-only consumers and for graphs whose operators carry no parameters and fuse
+ *            nothing. Per-channel scale tables are not copied either, so a slot quantised that way
+ *            carries no table through this path.
+ * @note [zh] 它只拷槽元数据与操作数编号。`nodes[i].params` 留空，而 `infr_graph_node` 没有激活
+ *           字段，所以带定型参数算子（`conv2d`、`slice`……）或融合激活的映像要走
+ *           `infr_blob_graph_plan` 与 `infr_blob_graph_build`；本调用是给只看记录的消费者和
+ *           不需要参数、也不融激活的图用的。逐通道 scale 表同样不拷，因此那样量化的槽在这条路上
+ *           没有通道表。
  */
 infr_status infr_blob_graph_to_runtime(const infr_blob_graph *blob, infr_graph_slot *slots, infr_graph_node *nodes,
                                        uint32_t *refs, uint32_t refs_capacity);
@@ -257,16 +432,23 @@ infr_status infr_blob_graph_to_runtime(const infr_blob_graph *blob, infr_graph_s
 uint32_t infr_blob_graph_ref_capacity(const infr_blob_graph *blob);
 
 /**
- * @brief [en] Copy every constant payload into the slots an initialised graph owns.
- * @brief [zh] 把每份常量载荷拷进已初始化图自己的槽里。
+ * @brief [en] Copy every constant payload into the slots an initialised graph owns, including the
+ *        constants a lowered activation invented.
+ * @brief [zh] 把每份常量载荷拷进已初始化图自己的槽里，含激活降级自造的常量。
  * @since 0.1.0
  *
- * @return the number of constant slots copied, or a negative `infr_status` on failure.
+ * @return the number of constant slots filled (image payloads plus synthetic constants), or a
+ *         negative `infr_status` on failure.
  *
  * @note [en] This is the step that costs RAM, and it is a separate call rather than something
- *            hidden inside `infr_graph_init` so that the cost is visible in the caller's code.
+ *            hidden inside `infr_graph_init` so that the cost is visible in the caller's code. A
+ *            graph built by `infr_blob_graph_build` owns slots beyond `blob->slot_count` whose
+ *            values come from the lowering rather than the image; this call fills both kinds. It
+ *            must run **before** `infr_state_seal`, while the persist leg still accepts writes.
  * @note [zh] 这就是花 RAM 的那一步，而且它被做成单独一次调用、而不是藏进 `infr_graph_init`
- *           里，为的是让这份代价在调用方代码里看得见。
+ *           里，为的是让这份代价在调用方代码里看得见。`infr_blob_graph_build` 搭出的图拥有
+ *           超出 `blob->slot_count` 的槽，它们的值来自降级而不是映像；本调用两种都填。它必须在
+ *           `infr_state_seal` **之前**运行，趁持久腿还接受写入。
  */
 int32_t infr_blob_graph_constants(const infr_blob_graph *blob, infr_graph *graph);
 

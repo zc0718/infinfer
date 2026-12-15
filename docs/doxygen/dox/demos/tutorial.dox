@@ -1,17 +1,66 @@
-/**
+/*!
  * @example tutorial.dox
  *
- * A complete example of using MyLibrary.
+ * @brief [en] Run a `.infr` image through one forward pass with the public C ABI.
+ * @brief [zh] 用公开 C ABI 把一份 `.infr` 映像跑一次前向。
  *
- * This example demonstrates how to initialize MyLibrary, invoke its core functions,
- * and properly clean up resources.
+ * @par [en] The task
+ *     You have a `.infr` file and want one forward pass without reading the container
+ *     format yourself. The complete program follows; it is the same file the Sphinx
+ *     quick-start guide includes.
+ * @par [zh] 任务
+ *     手上有一份 `.infr` 文件，想跑一次前向，而不自己读容器格式。下面是完整程序，
+ *     它也是 Sphinx 快速开始页引用的同一份文件。
  *
- * @include demo.cxx
+ * @include run-a-blob.cxx
  *
- * @par Description:
- * - First, call init() to initialize the library.
- * - Then, use process() to handle data.
- * - Finally, call cleanup() to release allocated resources.
+ * @par [en] The output
+ *     On the committed `k2_conv_micro` fixture the program prints two lines: the graph's
+ *     translated slot, node and constant counts, then the largest absolute difference
+ *     against the fixture's expected output.
+ *     \code{.text}
+ *     k2_conv_micro: 14 slots, 8 nodes, 6 constants
+ *     max|y - expect| = 2.384e-07
+ *     \endcode
+ * @par [zh] 运行输出
+ *     在已提交的 `k2_conv_micro` 夹具上，程序打印两行：翻译后的槽、节点与常量个数，
+ *     以及与夹具期望输出的最大绝对差。
+ *     \code{.text}
+ *     k2_conv_micro: 14 slots, 8 nodes, 6 constants
+ *     max|y - expect| = 2.384e-07
+ *     \endcode
  *
- * @note Make sure to link against the MyLibrary library when compiling.
+ * @par [en] What can go wrong
+ *     Delete the `infr_blob_graph_constants` call and the same program prints
+ *     `k2_conv_micro: 14 slots, 8 nodes, 0 constants` and `max|y - expect| = 1.631e+00`
+ *     and exits 1: the weight slots stay zero, so every convolution computes zero.
+ *     Copying the constants is a separate, visible step -- not a hidden side effect of
+ *     `infr_graph_init`. Size the workspace leg to exactly `plan.workspace_bytes` and
+ *     `infr_graph_init` succeeds, but `infr_graph_forward` returns 3
+ *     (`INFR_ERR_BUFFER_TOO_SMALL`): the plan's byte counts are floors for slot
+ *     allocation, and the `mean_hw` node borrows a plane buffer during forward.
+ * @par [zh] 会怎么坏
+ *     删掉 `infr_blob_graph_constants` 这次调用，同一个程序会打印
+ *     `k2_conv_micro: 14 slots, 8 nodes, 0 constants` 与 `max|y - expect| = 1.631e+00`
+ *     并以 1 退出：权重槽保持为零，于是每次卷积都算出零。拷常量是单独、可见的一步，
+ *     不是 `infr_graph_init` 的隐藏副作用。把工作区腿恰好开到 `plan.workspace_bytes`，
+ *     `infr_graph_init` 会成功，但 `infr_graph_forward` 返回 3
+ *     （`INFR_ERR_BUFFER_TOO_SMALL`）：计划里的字节数只是槽分配的下界，`mean_hw`
+ *     节点会在前向期间借用一块平面缓冲。
+ *
+ * @par [en] Evidence and boundary
+ *     This path is pinned by the unit case
+ *     \li `GraphBlobBridge.K2LowersActivationsAndReproducesTheCommittedExpectation`
+ *     and by the `k2_conv_micro` KAT chain for the cross-target claim. The fixture has
+ *     parameters, fused ReLUs, the `mean_hw` alias and an `fc` node, so the example
+ *     exercises `infr_blob_graph_plan` and `infr_blob_graph_build` rather than the raw
+ *     transcription `infr_blob_graph_to_runtime`.
+ * @par [zh] 证据与边界
+ *     这条路径由单元用例
+ *     \li `GraphBlobBridge.K2LowersActivationsAndReproducesTheCommittedExpectation`
+ *     以及跨目标主张的 `k2_conv_micro` KAT 链钉住。夹具带参数、融合 ReLU、`mean_hw`
+ *     别名与 `fc` 节点，所以本例走的是 `infr_blob_graph_plan` 与
+ *     `infr_blob_graph_build`，而不是原始誊本 `infr_blob_graph_to_runtime`。
+ *
+ * @since 0.1.0
  */
