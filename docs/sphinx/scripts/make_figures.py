@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Draw the documentation figures and write the EX-4/EX-5 CSV tables.
+"""Draw the documentation figures and write the generated CSV tables.
 
 Inputs
 ------
-* `docs/sphinx/source/_generated/train_loss.csv` (from `make_outputs.py`) for
-  `docs/images/OUT_train_loss.png`;
+* `docs/sphinx/source/_generated/{train_loss,nnpid_trace,thermal_trace}.csv`
+  (from `make_outputs.py`) for the training and adaptive-control figures;
 * `workspace/qa/soc-accel/results/ab_*.json` for
   `docs/sphinx/source/_generated/emulator_ab.csv` and
   `docs/images/OUT_emulator_ab.png`;
 * `workspace/qa/soc-accel/results/int8_size.json` for
   `docs/sphinx/source/_generated/int8_size.csv` and
-  `docs/images/OUT_int8_size.png`.
+  `docs/images/OUT_int8_size.png`;
+* `docs/sphinx/scripts/readings/target_readings.json` for APP-3/4/5 tables and
+  figures (recorded KAT instruction counts and model facts);
+* the committed detector fixture under `test_package/resources/kat/detector/`
+  for the detection-overlay table and figure.
 
 The `workspace/` directory is git-ignored, so a clean clone has no measurement
 files. In that case EX-4/EX-5 are skipped with a stated reason; the committed
@@ -36,6 +40,7 @@ import csv
 import json
 import pathlib
 import statistics
+import struct
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -46,8 +51,15 @@ DEFAULT_WORKSPACE = ROOT / "workspace"
 
 EMULATOR_CSV = "emulator_ab.csv"
 INT8_CSV = "int8_size.csv"
+VISION_BUDGET_CSV = "vision_budget.csv"
+VISION_DETECTIONS_CSV = "vision_detections.csv"
+AUDIO_BUDGET_CSV = "audio_budget.csv"
+AUDIO_CONTEXT_CSV = "audio_context.csv"
+MCU_LLM_CSV = "mcu_llm_numbers.csv"
 PINNED_MATPLOTLIB = "3.11.0"
 CASE_ORDER = ("k2i8", "detector_i8", "minimindnano")
+READINGS = ROOT / "docs/sphinx/scripts/readings/target_readings.json"
+DETECTOR_FIXTURE = ROOT / "test_package/resources/kat/detector"
 
 
 def _load_pyplot():
@@ -144,6 +156,96 @@ def write_ex45_tables(generated_dir, workspace_dir):
     return emulator_path, emulator, int8_path, size
 
 
+def _read_floats(path):
+    raw = pathlib.Path(path).read_bytes()
+    if len(raw) % 4:
+        raise RuntimeError(f"{path}: not a whole number of floats")
+    return [item[0] for item in struct.iter_unpack("<f", raw)]
+
+
+def write_app_tables(generated_dir):
+    """Write APP-3/APP-4/APP-5 CSV tables from recorded readings and fixtures."""
+    readings = json.loads(READINGS.read_text(encoding="utf-8"))
+    generated_dir = pathlib.Path(generated_dir)
+    budget_30 = int(readings["budgets"]["fps_30_budget_instructions"])
+    budget_20 = int(readings["budgets"]["audio_20ms_budget_instructions"])
+
+    kat = readings["kat_instructions"]
+    renode = readings["renode"]["detector_i8_f1"]
+    vision_rows = [
+        ("detector_i8 KAT", kat["detector_i8"]["board"], int(kat["detector_i8"]["instructions"]),
+         budget_30, "run_kat --count-instructions"),
+        ("detector_i8 Renode F1", renode["board"], int(renode["instructions"]), budget_30,
+         "recorded A/B result"),
+        ("nms KAT", kat["nms"]["board"], int(kat["nms"]["instructions"]), budget_30,
+         "run_kat --count-instructions"),
+    ]
+    _write_csv(
+        generated_dir / VISION_BUDGET_CSV,
+        ["case", "board", "instructions", "30 fps budget", "ratio to budget", "source"],
+        [[case, board, f"{instructions:,}", f"{budget:,}",
+          f"{instructions / budget:.2f}\u00d7", source]
+         for case, board, instructions, budget, source in vision_rows],
+    )
+
+    # Selected boxes from the committed NMS expectation: header is
+    # <I f f I> (max_output_size, iou, score, count), then count int32 indices.
+    raw = (DETECTOR_FIXTURE / "nms_expect.bin").read_bytes()
+    _max_out, _iou, _score, count = struct.unpack_from("<IffI", raw, 0)
+    indices = struct.unpack_from("<" + "i" * count, raw, 16)
+    boxes = _read_floats(DETECTOR_FIXTURE / "boxes.f32")
+    scores = _read_floats(DETECTOR_FIXTURE / "box_scores.f32")
+    detections = []
+    for rank, index in enumerate(indices):
+        x0, y0, x1, y1 = boxes[4 * index:4 * index + 4]
+        detections.append((rank, index, float(scores[index]), x0, y0, x1, y1))
+    _write_csv(
+        generated_dir / VISION_DETECTIONS_CSV,
+        ["rank", "box_index", "score", "x0", "y0", "x1", "y1"],
+        [[rank, index, f"{score:.6f}", f"{x0:.6f}", f"{y0:.6f}", f"{x1:.6f}", f"{y1:.6f}"]
+         for rank, index, score, x0, y0, x1, y1 in detections],
+    )
+
+    audio = readings["audio"]
+    _write_csv(
+        generated_dir / AUDIO_BUDGET_CSV,
+        ["case", "board", "instructions", "20 ms budget", "ratio to budget"],
+        [["k8_speech KAT", kat["k8"]["board"], f"{int(kat['k8']['instructions']):,}",
+          f"{budget_20:,}", f"{int(kat['k8']['instructions']) / budget_20:.2f}\u00d7"]],
+    )
+    shape = f"{audio['input_height']}x{audio['input_width']}x{audio['input_channels']} int8"
+    logits = ", ".join(str(value) for value in audio["expected_logits"])
+    _write_csv(
+        generated_dir / AUDIO_CONTEXT_CSV,
+        ["field", "value"],
+        [["window_ms", audio["window_ms"]],
+         ["hop_ms", audio["hop_ms"]],
+         ["sample_rate_hz", audio["sample_rate_hz"]],
+         ["input_shape", shape],
+         ["classes", audio["classes"]],
+         ["expected_logits", logits],
+         ["chain_verdict", f"PASS on host + {kat['k8']['board']}"]],
+    )
+
+    llm = readings["mcu_llm"]
+    _write_csv(
+        generated_dir / MCU_LLM_CSV,
+        ["metric", "value", "evidence"],
+        [["logits worst abs diff", llm["logits_worst_abs_diff"],
+          "independent reference comparison"],
+         ["int8 static image", f"{int(llm['int8_static_bytes']):,} B vs "
+          f"{int(llm['fp32_static_bytes']):,} B fp32", "graph blob fixture"],
+         ["arena", f"{int(llm['arena_floats']):,} floats", "dequantised weights are live buffers"]],
+    )
+    return {
+        "vision_budget": vision_rows,
+        "detections": detections,
+        "audio_budget": kat["k8"],
+        "audio_context": audio,
+        "mcu_llm": llm,
+    }
+
+
 def _save(fig, path, plt):
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -223,9 +325,158 @@ def draw_int8_size(plt, size, images_dir):
     _save(fig, pathlib.Path(images_dir) / "OUT_int8_size.png", plt)
 
 
+def _read_trace(path):
+    with pathlib.Path(path).open(encoding="utf-8", newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+def draw_adaptive_trace(plt, trace_path, images_dir, output_name, output_column, output_label,
+                        title):
+    rows = _read_trace(trace_path)
+    by_controller = {}
+    for row in rows:
+        by_controller.setdefault(row["controller"], []).append(row)
+    if "fixed" not in by_controller or "adaptive" not in by_controller:
+        raise RuntimeError(f"{trace_path}: missing fixed/adaptive trace")
+    fig, (ax_top, ax_bottom) = plt.subplots(2, 1, figsize=(6.8, 5.2), sharex=True)
+    for controller, style in (("fixed", "--"), ("adaptive", "-")):
+        data = by_controller[controller]
+        t = [float(row["time_s"]) for row in data]
+        y = [float(row[output_column]) for row in data]
+        ax_top.plot(t, y, style, linewidth=1.5, label=controller)
+    setpoint = [float(row["setpoint"]) for row in by_controller["fixed"]]
+    ax_top.plot([float(row["time_s"]) for row in by_controller["fixed"]], setpoint, ":",
+                color="#555555", linewidth=1.2, label="setpoint")
+    ax_top.set_ylabel(output_label)
+    ax_top.set_title(title)
+    ax_top.grid(True, alpha=0.3)
+    ax_top.legend(fontsize=8, ncol=3)
+    for name in ("kp", "ki", "kd"):
+        data = by_controller["adaptive"]
+        ax_bottom.plot([float(row["time_s"]) for row in data], [float(row[name]) for row in data],
+                       linewidth=1.4, label=name)
+    ax_bottom.set_xlabel("time (s)")
+    ax_bottom.set_ylabel("adaptive gains")
+    ax_bottom.grid(True, alpha=0.3)
+    ax_bottom.legend(fontsize=8, ncol=3)
+    _save(fig, pathlib.Path(images_dir) / output_name, plt)
+
+
+def draw_vision_boxes(plt, detections, images_dir, detector_dir):
+    try:
+        import numpy as np
+    except Exception as exc:  # pragma: no cover
+        raise RuntimeError(f"numpy unavailable: {exc}")
+    image = np.fromfile(detector_dir / "image.f32", dtype="<f4").reshape(3, 32, 32)
+    image = np.transpose(image, (1, 2, 0))
+    low = float(image.min())
+    high = float(image.max())
+    image = (image - low) / (high - low if high > low else 1.0)
+    fig, ax = plt.subplots(figsize=(4.8, 4.8))
+    ax.imshow(image, extent=[0, 32, 32, 0], interpolation="nearest")
+    scale = 2.0
+    for _rank, _index, score, x0, y0, x1, y1 in detections:
+        left = max(0.0, min(32.0, x0 * scale))
+        right = max(0.0, min(32.0, x1 * scale))
+        top = max(0.0, min(32.0, y0 * scale))
+        bottom = max(0.0, min(32.0, y1 * scale))
+        ax.add_patch(plt.Rectangle((left, top), right - left, bottom - top, fill=False,
+                                   edgecolor="#e74c3c", linewidth=1.2))
+        ax.text(left, max(0.0, top - 0.6), f"{score:.2f}", color="#f1c40f", fontsize=7)
+    ax.set_xlim(0, 32)
+    ax.set_ylim(32, 0)
+    ax.set_xlabel("fixture image x (scaled from the 16-cell grid)")
+    ax.set_ylabel("fixture image y")
+    ax.set_title("Detector fixture boxes after NMS")
+    _save(fig, pathlib.Path(images_dir) / "OUT_detector_boxes.png", plt)
+
+
+def draw_vision_budget(plt, rows, images_dir):
+    names = [row[0] for row in rows]
+    values = [row[2] for row in rows]
+    budget = rows[0][3]
+    positions = list(range(len(rows)))
+    fig, ax = plt.subplots(figsize=(7.0, 3.6))
+    ax.barh(positions, values, color=["#4c72b0", "#c44e52", "#55a868"])
+    ax.axvline(budget, color="#2c3e50", linestyle="--", linewidth=1.5,
+               label=f"30 fps budget ({budget:,})")
+    for y, row in zip(positions, rows):
+        ax.annotate(f"{row[2] / row[3]:.2f}\u00d7", (row[2], y),
+                    textcoords="offset points", xytext=(4, 0), va="center", fontsize=8)
+    ax.set_xscale("log")
+    ax.set_yticks(positions, names)
+    ax.set_xlabel("instructions (log scale)")
+    ax.grid(True, axis="x", which="both", alpha=0.3)
+    ax.legend(fontsize=8)
+    _save(fig, pathlib.Path(images_dir) / "OUT_vision_budget.png", plt)
+
+
+def draw_audio_timeline(plt, context, images_dir):
+    window = float(context["window_ms"])
+    hop = float(context["hop_ms"])
+    total = window + 2.0 * hop
+    fig, ax = plt.subplots(figsize=(7.2, 3.2))
+    for index in range(3):
+        start = index * hop
+        ax.add_patch(plt.Rectangle((start, 0.1 + 0.2 * index), window, 0.14,
+                                   facecolor="#5dade2", alpha=0.55,
+                                   edgecolor="#2471a3"))
+        ax.text(start + window / 2.0, 0.17 + 0.2 * index, f"window {index + 1}",
+                ha="center", va="center", fontsize=8)
+    ax.text(total + 2.0, 0.45, f"{context['input_height']}x{context['input_width']}x"
+            f"{context['input_channels']} int8\n-> graph -> {context['classes']} logits",
+            va="center", fontsize=9)
+    ax.set_xlim(0, total + 28.0)
+    ax.set_ylim(0, 0.8)
+    ax.set_xlabel("time (ms)")
+    ax.set_yticks([])
+    ax.set_title(f"Audio inputs: {int(window)} ms window, {int(hop)} ms hop")
+    ax.grid(True, axis="x", alpha=0.3)
+    _save(fig, pathlib.Path(images_dir) / "OUT_audio_timeline.png", plt)
+
+
+def draw_audio_budget(plt, row, images_dir):
+    instructions = int(row["instructions"])
+    budget = int(row["budget"])
+    fig, ax = plt.subplots(figsize=(5.6, 3.4))
+    ax.bar(["k8_speech KAT", "20 ms budget"], [instructions, budget],
+           color=["#4c72b0", "#7f8c8d"])
+    for index, value in enumerate((instructions, budget)):
+        ax.annotate(f"{value:,}", (index, value), textcoords="offset points",
+                    xytext=(0, 8), ha="center", fontsize=8)
+    ax.set_ylabel("instructions")
+    ax.set_ylim(0, max(instructions, budget) * 1.2)
+    ax.set_title("k8_speech instructions vs 20 ms budget (64 MHz, IPC=1)")
+    ax.grid(True, axis="y", alpha=0.3)
+    _save(fig, pathlib.Path(images_dir) / "OUT_audio_budget.png", plt)
+
+
+def draw_mcu_ladder(plt, llm, images_dir):
+    rungs = [
+        (1, "operator vocabulary", "available"),
+        (2, "whole decoder graph", "available"),
+        (3, f"int8 weights ({int(llm['int8_static_bytes']):,} B)", "available"),
+        (4, "chip memory budget", "not yet"),
+    ]
+    fig, ax = plt.subplots(figsize=(7.2, 4.2))
+    for level, label, state in rungs:
+        y = level
+        color = "#55a868" if state == "available" else "#bdc3c7"
+        ax.barh(y, 1.0, height=0.42, color=color)
+        ax.text(1.05, y, label, va="center", fontsize=9)
+        ax.text(-0.05, y, state, va="center", ha="right", fontsize=9)
+    ax.set_xlim(-0.55, 3.0)
+    ax.set_ylim(0.5, 4.7)
+    ax.set_yticks([])
+    ax.set_xticks([])
+    ax.set_title("MCU language model ladder")
+    _save(fig, pathlib.Path(images_dir) / "OUT_mcu_llm_ladder.png", plt)
+
+
 def generate(generated_dir, images_dir, workspace_dir, draw_figures=True):
     generated_dir = pathlib.Path(generated_dir)
     images_dir = pathlib.Path(images_dir)
+    app = write_app_tables(generated_dir)
     ex45 = write_ex45_tables(generated_dir, workspace_dir)
 
     if not draw_figures:
@@ -238,6 +489,20 @@ def generate(generated_dir, images_dir, workspace_dir, draw_figures=True):
         return ex45, f"matplotlib unavailable: {error}"
 
     draw_train_loss(plt, generated_dir, images_dir)
+    draw_adaptive_trace(plt, generated_dir / "nnpid_trace.csv", images_dir,
+                        "OUT_adaptive_pid.png", "output", "plant output",
+                        "Adaptive PID on the step scenario (fixed vs adaptive)")
+    draw_adaptive_trace(plt, generated_dir / "thermal_trace.csv", images_dir,
+                        "OUT_adaptive_thermal.png", "temperature", "temperature (C)",
+                        "Adaptive PID on the thermal setpoint step")
+    draw_vision_boxes(plt, app["detections"], images_dir, DETECTOR_FIXTURE)
+    draw_vision_budget(plt, app["vision_budget"], images_dir)
+    draw_audio_timeline(plt, app["audio_context"], images_dir)
+    kat_k8 = app["audio_budget"]
+    draw_audio_budget(plt, {"instructions": kat_k8["instructions"],
+                            "budget": json.loads(READINGS.read_text(encoding="utf-8"))
+                            ["budgets"]["audio_20ms_budget_instructions"]}, images_dir)
+    draw_mcu_ladder(plt, app["mcu_llm"], images_dir)
     if ex45 is not None:
         _, emulator, _, size = ex45
         draw_emulator_ab(plt, emulator, images_dir)

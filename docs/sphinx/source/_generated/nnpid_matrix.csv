@@ -1,0 +1,9 @@
+scenario,controller,itae,final_abs_error,settling_s,max_abs_u,kp,kd,ki,diverged
+step,fixed,1.830843,0.0371811,5.9900,1,1.2,0.1,0.8,0
+step,adaptive,0.458290,0.00217855,3.0600,1,1.26354,0,1.5,0
+multi_setpoint,fixed,6.296863,0.16051,5.9900,1,1.2,0.1,0.8,0
+multi_setpoint,adaptive,5.043812,0.0908017,5.9900,1,2.5,0,0.854237,0
+disturbance,fixed,1.847992,0.0369388,5.9900,1,1.2,0.1,0.8,0
+disturbance,adaptive,1.477911,0.0212145,5.9900,1,1.39257,0,0.924785,0
+saturation,fixed,27.128331,1.5,5.9900,1,1.2,0.1,0.8,0
+saturation,adaptive,27.128331,1.5,5.9900,1,2.5,0,1.5,0

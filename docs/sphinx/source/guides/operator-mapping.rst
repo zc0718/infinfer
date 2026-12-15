@@ -81,8 +81,7 @@ The rule is one bucket in the TFLite front end:
 
 .. literalinclude:: ../../../../api/infinfer_import/tflite_subset.py
    :language: python
-   :start-at: # Operators that change how a tensor is spelled
-   :end-before: # Operators a real model uses
+   :lines: 194-198,204
    :caption: The reshape alias rule in the TFLite front end
 
 This is why ``reshape`` does **not** appear in the operator matrix. Adding it

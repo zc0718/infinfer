@@ -38,9 +38,9 @@ independence for code that is famously data dependent. The seven sets are the
 
 .. literalinclude:: ../../../../.github/project/qa/kat/trace_probe.c
    :language: c
-   :start-at: /* Seven shapes of input
+   :start-at: static float trace_value
    :end-before: static void trace_fill
-   :caption: Seven input sets in the trace probe
+   :caption: The seven input sets in the trace probe
 
 The result
 ----------

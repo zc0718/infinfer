@@ -30,6 +30,41 @@ Shapes are explicit at the graph layer (``infr_shape``) and absent from kernel s
 receives pointers and an element count. Some graph nodes are views: a slot can point at another
 slot's buffer under a new shape, so reading it does not copy.
 
+.. _mcu-decoder-table:
+
+One decode step, operator by operator
+-------------------------------------
+
+.. list-table::
+   :widths: 34 33 33
+
+   * - the decode step needs
+     - available here as an operator
+     - what is still missing
+   * - matrix-vector products (projections, attention scores, the feed-forward block)
+     - ``fc``, on every tier
+     - nothing at the arithmetic level
+   * - the attention softmax
+     - ``softmax``
+     - nothing at the arithmetic level
+   * - residual adds, normalisation, activations
+     - ``add``, ``layer_norm``, ``mul``, ``sigmoid``, ``tanh``
+     - nothing at the arithmetic level
+   * - the key/value cache
+     - ``attention_cache``: appends the new key/value rows and attends over the history in **one**
+       call, so a caller cannot append twice or forget to append
+     - nothing at the operator level. A blob carries one node per decode step, because the slot index
+       is a node parameter and a blob is a graph specialised to one call
+   * - the cache as storage
+     - a slot flag marks a buffer **persistent**: the graph owns it across calls, the executor neither
+       asks the caller for it nor reuses its memory
+     - a memory budget on a physical part (flash / RAM / peak arena for a whole model)
+   * - the weights as storage
+     - an int8 weight is a one-byte constant slot carrying **one scale per output row**, and a
+       boundary node dequantises it into the fp32 operand the projection reads
+     - nothing at the operator level. The arithmetic after the boundary is still fp32, so what this
+       buys is bytes at rest and not a faster dot product
+
 A graph is data
 ---------------
 

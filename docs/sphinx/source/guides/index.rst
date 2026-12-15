@@ -38,3 +38,9 @@ contract and is checked against the site structure.
 
 Measurement and evidence questions move to :doc:`../capability`, :doc:`../evidence`,
 :doc:`../gallery` and :doc:`../performance`.
+
+The commitment table is rendered by the documentation build:
+
+.. code-block:: sh
+
+   python3 docs/build.py

@@ -1,0 +1,3 @@
+nnpid: 4 scenarios x fixed/adaptive, 63 parameters, dt=0.01 s, 600 steps
+worst ITAE ratio adaptive/fixed = 1.0000
+adaptive never worse than fixed: yes

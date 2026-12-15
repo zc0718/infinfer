@@ -1,0 +1,4 @@
+case,board,instructions,30 fps budget,ratio to budget,source
+detector_i8 KAT,m4-an386,"28,266,261","2,133,333",13.25×,run_kat --count-instructions
+detector_i8 Renode F1,renode-m4-stm32f407,"48,646,710","2,133,333",22.80×,recorded A/B result
+nms KAT,m4-an386,"147,093","2,133,333",0.07×,run_kat --count-instructions

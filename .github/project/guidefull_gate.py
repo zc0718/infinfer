@@ -24,13 +24,17 @@ Rules (the structural half of A9):
   S5 every toctree entry resolves to an existing page.
   S6 every guide page carries at least one ``literalinclude`` whose file exists
      (the P3 example pass: a guide without an included source/output is prose
-     that can drift from the code it describes).
+     that can drift from the code it describes);
+  S7 every showcase page has a hook (a bold lead sentence), a figure, and a
+     figure caption that says what it does **not** show;
+  S8 every showcase page has a ``Where it ran`` section carrying an explicit
+     ``host``, ``emulated`` or ``not yet`` status;
+  S9 every showcase page has a ``What it is not`` section with at least three
+     boundaries;
+  S10 the showcase index names the four cards and links every showcase page
+     with ``:doc:``.
 
-The remaining evidence-completeness rules (claim pointer, "what it is not",
-showcase figure/status) arrive with the showcase pass; this gate keeps the
-structure and guide examples honest in the meantime.
-
-``--selftest`` proves each rule can fail.
+``--selftest`` proves each rule can fail; ``--showcase`` runs only S7-S10.
 """
 
 import argparse
@@ -51,6 +55,15 @@ CAPTIONS = [
     "Development & provenance",
 ]
 LITERAL = re.compile(r"^\s*\.\.\s+literalinclude::\s+(\S+)\s*$", re.M)
+FIGURE = re.compile(r"^\s*\.\.\s+figure::\s+(\S+)\s*$", re.M)
+DOC_ROLE = re.compile(r":doc:`([^`]+)`")
+CARD_NAMES = (
+    "Learn on the device",
+    "See the scene",
+    "Hear the word",
+    "Dream in tokens",
+)
+STATUS_RE = re.compile(r"\b(host|emulated|not yet)\b", re.I)
 
 
 def rel_pages(source, subdir):
@@ -99,6 +112,109 @@ def resolve_entry(source, base_dir, entry):
     if candidate.suffix != ".rst":
         candidate = candidate.with_suffix(".rst")
     return candidate.is_file()
+
+
+def section_text(text, title):
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if line.strip() == title and index + 1 < len(lines) and re.match(
+                r"^[=\-~^\"`]{3,}\s*$", lines[index + 1]):
+            end = len(lines)
+            for cursor in range(index + 2, len(lines) - 1):
+                if lines[cursor].strip() and re.match(
+                        r"^[=\-~^\"`]{3,}\s*$", lines[cursor + 1]):
+                    end = cursor
+                    break
+            return "\n".join(lines[index + 2:end])
+    return ""
+
+
+def figure_captions(text):
+    lines = text.splitlines()
+    captions = []
+    index = 0
+    while index < len(lines):
+        if not FIGURE.match(lines[index]):
+            index += 1
+            continue
+        index += 1
+        block = []
+        while index < len(lines) and (not lines[index].strip() or lines[index].startswith((" ", "\t"))):
+            block.append(lines[index])
+            index += 1
+        caption = []
+        for line in block:
+            stripped = line.strip()
+            if not stripped:
+                if caption:
+                    caption.append("")
+                continue
+            if stripped.startswith(":"):
+                continue
+            caption.append(stripped)
+        captions.append(" \n".join(caption))
+    return captions
+
+
+def showcase_problems(root):
+    source = pathlib.Path(root) / SPHINX
+    problems = []
+    showcase_pages = rel_pages(source, "showcase")
+    for showcase in sorted(showcase_pages):
+        page = source / f"{showcase}.rst"
+        text = page.read_text(encoding="utf-8", errors="replace")
+        # S7: hook + figure + caption that states what is not shown.
+        lines = text.splitlines()
+        lead_lines = []
+        for index in range(1, len(lines) - 1):
+            if (lines[index].strip()
+                    and not lines[index].startswith((" ", "\t", ".."))
+                    and re.match(r"^[=\-~^\"`]{3,}\s*$", lines[index + 1])):
+                break
+            lead_lines.append(lines[index])
+        lead = "\n".join(lead_lines)
+        if not re.search(r"^\*\*(?!Where it ran:)[^\n]+", lead, re.M):
+            problems.append(f"{showcase}.rst: showcase page has no hook (bold lead sentence)")
+        captions = figure_captions(text)
+        if not captions:
+            problems.append(f"{showcase}.rst: showcase page has no figure")
+        elif not any(re.search(r"does\s+(?:\*\*)?not(?:\*\*)?\s+show", caption, re.I)
+                     for caption in captions):
+            problems.append(f"{showcase}.rst: showcase figure caption does not say what it does not show")
+        # S8: explicit where-it-ran status.
+        ran = section_text(text, "Where it ran")
+        if not ran:
+            problems.append(f"{showcase}.rst: showcase page has no Where it ran section")
+        elif not STATUS_RE.search(ran):
+            problems.append(f"{showcase}.rst: Where it ran has no host/emulated/not-yet status")
+        if not re.search(r"^\*\*Where it ran:\*\*.*\b(host|emulated|not yet)\b", text, re.M | re.I):
+            problems.append(f"{showcase}.rst: showcase page has no bold Where it ran status line")
+        # S9: at least three explicit boundaries.
+        boundaries = section_text(text, "What it is not")
+        if not boundaries:
+            problems.append(f"{showcase}.rst: showcase page has no What it is not section")
+        else:
+            bullets = re.findall(r"^[ \t]*[-*][ \t]+\S", boundaries, re.M)
+            if len(bullets) < 3:
+                problems.append(f"{showcase}.rst: What it is not has {len(bullets)} boundary bullet(s), needs 3")
+    showcase_index = source / "showcase" / "index.rst"
+    if showcase_index.is_file():
+        index_text = showcase_index.read_text(encoding="utf-8", errors="replace")
+        for card in CARD_NAMES:
+            if card not in index_text:
+                problems.append(f"showcase/index.rst: four-card contract misses card {card!r}")
+        docs = set()
+        for raw in DOC_ROLE.findall(index_text):
+            match = re.search(r"<([^>]+)>\s*$", raw)
+            target = (match.group(1) if match else raw).strip()
+            if target.startswith("../") or target.startswith("/"):
+                continue
+            target = target[:-4] if target.endswith(".rst") else target
+            docs.add(f"showcase/{target}")
+        missing_links = sorted(showcase_pages - docs)
+        if missing_links:
+            problems.append(f"showcase/index.rst: card links miss: {', '.join(missing_links)}")
+    return problems
 
 
 def check(root=ROOT):
@@ -189,6 +305,7 @@ def check(root=ROOT):
         if extra:
             problems.append(f"showcase/index.rst: toctree lists unknown page(s): {', '.join(extra)}")
 
+    problems.extend(showcase_problems(root))
     return problems
 
 
@@ -258,9 +375,38 @@ def selftest():
             "Guide\n=====\n\n.. literalinclude:: ../example.c\n", encoding="utf-8"
         )
         (source / "showcase/index.rst").write_text(
-            "Showcase\n========\n\n.. toctree::\n\n   showcase-a\n", encoding="utf-8"
+            "Showcase\n========\n\n"
+            ".. list-table::\n\n"
+            "   * - **Learn on the device**\n"
+            "     - one\n     - a number\n     - host; :doc:`showcase-a`\n"
+            "   * - **See the scene**\n"
+            "     - one\n     - a number\n     - host\n"
+            "   * - **Hear the word**\n"
+            "     - one\n     - a number\n     - host\n"
+            "   * - **Dream in tokens**\n"
+            "     - one\n     - a number\n     - not yet\n\n"
+            ".. toctree::\n\n   showcase-a\n",
+            encoding="utf-8",
         )
-        (source / "showcase/showcase-a.rst").write_text("Show\n====\n", encoding="utf-8")
+        (source / "showcase/showcase-a.rst").write_text(
+            "Show\n====\n\n"
+            ".. admonition:: Scope of this page\n\n"
+            "   **Answers:** fixture.\n"
+            "   **Not here:** fixture.\n\n"
+            "**A hook sentence with a number.**\n\n"
+            "**Where it ran:** ``host``.\n\n"
+            ".. figure:: ../images/x.png\n"
+            "   :alt: fixture\n\n"
+            "   Caption that does **not** show a proof.\n\n"
+            "What it is\n----------\n\nFixture.\n\n"
+            "Where it ran\n------------\n\n"
+            "``host`` here, **not yet** on target.\n\n"
+            "What it is not\n--------------\n\n"
+            "- **Not one.** First boundary.\n"
+            "- **Not two.** Second boundary.\n"
+            "- **Not three.** Third boundary.\n",
+            encoding="utf-8",
+        )
         return root, source
 
     with tempfile.TemporaryDirectory(prefix="guidefull-selftest-") as workdir:
@@ -315,6 +461,39 @@ def selftest():
         if not any("resolves to no page" in p for p in check(root)):
             failures += 1
             print(f"[guidefull:selftest] FAIL an unresolved toctree entry should fail, got {check(root)}")
+        index.write_text(clean_index, encoding="utf-8")
+
+        showcase_a = source / "showcase/showcase-a.rst"
+        clean_showcase_a = showcase_a.read_text(encoding="utf-8")
+        showcase_a.write_text(clean_showcase_a.replace(".. figure:: ../images/x.png", ""), encoding="utf-8")
+        if not any("showcase page has no figure" in p for p in check(root)):
+            failures += 1
+            print(f"[guidefull:selftest] FAIL a showcase page without a figure should fail, got {check(root)}")
+        showcase_a.write_text(clean_showcase_a.replace("does **not** show", "shows"), encoding="utf-8")
+        if not any("caption does not say what it does not show" in p for p in check(root)):
+            failures += 1
+            print(f"[guidefull:selftest] FAIL a showcase caption without a boundary should fail, got {check(root)}")
+        showcase_a.write_text(clean_showcase_a, encoding="utf-8")
+
+        showcase_a.write_text(clean_showcase_a.replace(
+            "- **Not three.** Third boundary.\n", ""), encoding="utf-8")
+        if not any("What it is not has 2" in p for p in check(root)):
+            failures += 1
+            print(f"[guidefull:selftest] FAIL a showcase page with two boundaries should fail, got {check(root)}")
+        showcase_a.write_text(clean_showcase_a, encoding="utf-8")
+
+        showcase_index = source / "showcase/index.rst"
+        clean_showcase_index = showcase_index.read_text(encoding="utf-8")
+        showcase_index.write_text(clean_showcase_index.replace("Dream in tokens", "Dream"), encoding="utf-8")
+        if not any("four-card contract misses" in p for p in check(root)):
+            failures += 1
+            print(f"[guidefull:selftest] FAIL a missing card should fail, got {check(root)}")
+        showcase_index.write_text(clean_showcase_index, encoding="utf-8")
+        showcase_index.write_text(clean_showcase_index.replace(":doc:`showcase-a`", "showcase-a"), encoding="utf-8")
+        if not any("card links miss" in p for p in check(root)):
+            failures += 1
+            print(f"[guidefull:selftest] FAIL a showcase page without a card link should fail, got {check(root)}")
+        showcase_index.write_text(clean_showcase_index, encoding="utf-8")
 
     if failures:
         print(f"[guidefull:selftest] FAIL ({failures} fixture(s))", file=sys.stderr)
@@ -326,17 +505,26 @@ def selftest():
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--selftest", action="store_true", help="prove each structural rule can fail")
+    parser.add_argument("--showcase", action="store_true",
+                        help="run only the showcase figure/status/not-claimed/card rules")
     args = parser.parse_args()
     if args.selftest:
         return selftest()
-
-    problems = check()
+    if args.showcase:
+        problems = showcase_problems(ROOT)
+        label = "showcase"
+    else:
+        problems = check()
+        label = "guidefull"
     if problems:
         for problem in problems:
-            print(f"[guidefull] {problem}", file=sys.stderr)
-        print(f"[guidefull] FAIL ({len(problems)} problem(s))", file=sys.stderr)
+            print(f"[{label}] {problem}", file=sys.stderr)
+        print(f"[{label}] FAIL ({len(problems)} problem(s))", file=sys.stderr)
         return 1
-    print("[guidefull] OK (chapter order, guide commitments, guide examples and showcase toctree agree)")
+    if args.showcase:
+        print("[guidefull] OK (showcase hook, figure, status, boundaries and four cards agree)")
+    else:
+        print("[guidefull] OK (chapter order, guide commitments, guide examples and showcase toctree agree)")
     return 0
 
 

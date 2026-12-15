@@ -1,0 +1,7 @@
+scenario,controller,itae,final_abs_error,settling_s,max_abs_u,kp,kd,ki,diverged
+setpoint_step,fixed,11632.287532,0.831112,149.9000,1,1.5,0.5,0.3,0
+setpoint_step,adaptive,10558.816252,0.347815,113.5000,1,2.88177,0,0.0301633,0
+ambient_step,fixed,11677.887204,0.741945,149.9000,1,1.5,0.5,0.3,0
+ambient_step,adaptive,10875.860192,0.438456,147.2000,1,3,0,1.5,0
+capacity_increase,fixed,15266.746674,0.437603,147.8000,1,1.5,0.5,0.3,0
+capacity_increase,adaptive,14612.043958,0.187937,138.2000,1,2.20687,0,1.43722,0

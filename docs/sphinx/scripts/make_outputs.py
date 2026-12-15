@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
-"""Compile and run EX-1, EX-2 and EX-3; write their outputs under `_generated/`.
+"""Compile and run EX-1..EX-3 and APP-1/APP-2; write outputs under `_generated/`.
 
-The three examples are source files first: `docs/doxygen/dox/demos/run-a-blob.cxx`,
-`docs/sphinx/scripts/inspect_infr.c` and `docs/sphinx/scripts/train_mlp.c`.
-This script compiles the library from `src/` with the documented `cc`/`c++`
-flags (no Conan, no CMake), links each example against the resulting archives,
-runs each one against its committed fixture, and writes the text/CSV outputs
-the Sphinx pages include.
+The examples and application cases are source files first:
+`docs/doxygen/dox/demos/run-a-blob.cxx`, `docs/sphinx/scripts/inspect_infr.c`,
+`docs/sphinx/scripts/train_mlp.c`, `docs/sphinx/scripts/nnpid_case/nnpid_case.c`
+and `docs/sphinx/scripts/thermal_case/thermal_case.c`. This script compiles the
+library from `src/` with the documented `cc`/`c++` flags (no Conan, no CMake),
+links each program against the resulting archives, runs it, and writes the
+text/CSV outputs the Sphinx pages include.
 
 Usage::
 
     python3 docs/sphinx/scripts/make_outputs.py
     python3 docs/sphinx/scripts/make_outputs.py --out /tmp/generated
+    python3 docs/sphinx/scripts/make_outputs.py --only nnpid
 
-The default output directory is `docs/sphinx/source/_generated`. EX-4/EX-5
-tables and the figures are produced by `make_figures.py`, not here.
+The default output directory is `docs/sphinx/source/_generated`. The EX-4/EX-5
+and APP-3/APP-4/APP-5 tables and the figures are produced by `make_figures.py`,
+not here.
 """
 from __future__ import annotations
 
@@ -33,6 +36,8 @@ INCLUDE = ROOT / "include"
 RUN_A_BLOB = ROOT / "docs/doxygen/dox/demos/run-a-blob.cxx"
 INSPECT_INFR = ROOT / "docs/sphinx/scripts/inspect_infr.c"
 TRAIN_MLP = ROOT / "docs/sphinx/scripts/train_mlp.c"
+NNPID_CASE = ROOT / "docs/sphinx/scripts/nnpid_case/nnpid_case.c"
+THERMAL_CASE = ROOT / "docs/sphinx/scripts/thermal_case/thermal_case.c"
 KAT = ROOT / "test_package/resources/kat"
 K2_FIXTURE = KAT / "k2_conv_micro"
 K7_FIXTURE = KAT / "k7_adapt"
@@ -45,6 +50,8 @@ EX123_FILES = [
     "train_loss.csv",
     "train_summary.txt",
 ]
+NNPID_FILES = ["nnpid_matrix.csv", "nnpid_trace.csv", "nnpid_summary.txt"]
+THERMAL_FILES = ["thermal_matrix.csv", "thermal_trace.csv", "thermal_summary.txt"]
 
 # The documented "build without Conan" flags, kept in one place so every example
 # in the docs is compiled with the same optimization and floating-point rules.
@@ -124,32 +131,46 @@ def _link_example(source, build_dir, c_archive, cpp_archive, name):
     return exe
 
 
-def generate(out_dir, build_dir=None):
-    """Run EX-1/2/3 and write their outputs; returns the output directory."""
+def generate(out_dir, build_dir=None, only=None):
+    """Run the selected doc programs and write their outputs; returns out_dir."""
     out_dir = pathlib.Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    selected = set(only) if only else {"ex", "nnpid", "thermal"}
 
     with tempfile.TemporaryDirectory(prefix="infinfer-examples-") as temporary:
         work = pathlib.Path(build_dir) if build_dir else pathlib.Path(temporary)
         work.mkdir(parents=True, exist_ok=True)
         c_archive, cpp_archive = build_library(work)
 
-        # EX-1: run-a-blob.cxx against k2_conv_micro.
-        exe = _link_example(RUN_A_BLOB, work, c_archive, cpp_archive, "run_a_blob")
-        done = _run([exe, K2_FIXTURE], capture=True)
-        (out_dir / "run_a_blob.txt").write_text(done.stdout, encoding="utf-8", newline="\n")
+        if "ex" in selected:
+            # EX-1: run-a-blob.cxx against k2_conv_micro.
+            exe = _link_example(RUN_A_BLOB, work, c_archive, cpp_archive, "run_a_blob")
+            done = _run([exe, K2_FIXTURE], capture=True)
+            (out_dir / "run_a_blob.txt").write_text(done.stdout, encoding="utf-8", newline="\n")
 
-        # EX-2: inspect_infr.c --csv <out_dir>.
-        exe = _link_example(INSPECT_INFR, work, c_archive, cpp_archive, "inspect_infr")
-        done = _run([exe, K2_FIXTURE / "model.blob", "--csv", out_dir], capture=True)
-        (out_dir / "inspect_summary.txt").write_text(done.stdout, encoding="utf-8",
-                                                     newline="\n")
+            # EX-2: inspect_infr.c --csv <out_dir>.
+            exe = _link_example(INSPECT_INFR, work, c_archive, cpp_archive, "inspect_infr")
+            done = _run([exe, K2_FIXTURE / "model.blob", "--csv", out_dir], capture=True)
+            (out_dir / "inspect_summary.txt").write_text(done.stdout, encoding="utf-8",
+                                                         newline="\n")
 
-        # EX-3: train_mlp.c <fixture> <csv>.
-        exe = _link_example(TRAIN_MLP, work, c_archive, cpp_archive, "train_mlp")
-        done = _run([exe, K7_FIXTURE, out_dir / "train_loss.csv"], capture=True)
-        (out_dir / "train_summary.txt").write_text(done.stdout, encoding="utf-8",
-                                                   newline="\n")
+            # EX-3: train_mlp.c <fixture> <csv>.
+            exe = _link_example(TRAIN_MLP, work, c_archive, cpp_archive, "train_mlp")
+            done = _run([exe, K7_FIXTURE, out_dir / "train_loss.csv"], capture=True)
+            (out_dir / "train_summary.txt").write_text(done.stdout, encoding="utf-8",
+                                                       newline="\n")
+
+        if "nnpid" in selected:
+            exe = _link_example(NNPID_CASE, work, c_archive, cpp_archive, "nnpid_case")
+            done = _run([exe, out_dir], capture=True)
+            (out_dir / "nnpid_summary.txt").write_text(done.stdout, encoding="utf-8",
+                                                       newline="\n")
+
+        if "thermal" in selected:
+            exe = _link_example(THERMAL_CASE, work, c_archive, cpp_archive, "thermal_case")
+            done = _run([exe, out_dir], capture=True)
+            (out_dir / "thermal_summary.txt").write_text(done.stdout, encoding="utf-8",
+                                                         newline="\n")
 
     return out_dir
 
@@ -161,15 +182,20 @@ def main():
                         help="output directory for the EX-1/2/3 text and CSV files")
     parser.add_argument("--build-dir", default=None,
                         help="keep the compiled objects in this directory instead of a temp dir")
+    parser.add_argument("--only", nargs="+", choices=["ex", "nnpid", "thermal"], default=None,
+                        help="run only the named group(s)")
     args = parser.parse_args()
 
     try:
-        out_dir = generate(args.out, args.build_dir)
+        out_dir = generate(args.out, args.build_dir, only=args.only)
     except Exception as exc:  # pragma: no cover - command errors are reported verbatim
         print(f"[make_outputs] FAIL: {exc}", file=sys.stderr)
         return 1
-    written = ", ".join(EX123_FILES)
-    print(f"[make_outputs] OK: wrote {written} under {out_dir}")
+    written = EX123_FILES + NNPID_FILES + THERMAL_FILES
+    if args.only:
+        wanted = {"ex": EX123_FILES, "nnpid": NNPID_FILES, "thermal": THERMAL_FILES}
+        written = [name for group in args.only for name in wanted[group]]
+    print(f"[make_outputs] OK: wrote {', '.join(written)} under {out_dir}")
     return 0
 
 

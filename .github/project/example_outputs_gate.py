@@ -61,9 +61,34 @@ EX123_FILES = [
     "train_loss.csv",
     "train_summary.txt",
 ]
+APP12_FILES = [
+    "nnpid_matrix.csv",
+    "nnpid_trace.csv",
+    "nnpid_summary.txt",
+    "thermal_matrix.csv",
+    "thermal_trace.csv",
+    "thermal_summary.txt",
+]
 EX45_FILES = ["emulator_ab.csv", "int8_size.csv"]
+APP345_FILES = [
+    "vision_budget.csv",
+    "vision_detections.csv",
+    "audio_budget.csv",
+    "audio_context.csv",
+    "mcu_llm_numbers.csv",
+]
 P3_FIGURES = ["OUT_train_loss.png", "OUT_emulator_ab.png", "OUT_int8_size.png"]
+P4_FIGURES = [
+    "OUT_adaptive_pid.png",
+    "OUT_adaptive_thermal.png",
+    "OUT_detector_boxes.png",
+    "OUT_vision_budget.png",
+    "OUT_audio_timeline.png",
+    "OUT_audio_budget.png",
+    "OUT_mcu_llm_ladder.png",
+]
 EX45_FIGURES = ["OUT_emulator_ab.png", "OUT_int8_size.png"]
+ALL_FIGURES = P3_FIGURES + P4_FIGURES
 PINNED_MATPLOTLIB = "3.11.0"
 
 
@@ -157,13 +182,17 @@ def check(root=ROOT):
     for script in (make_outputs, make_figures,
                    root / "docs/sphinx/scripts/inspect_infr.c",
                    root / "docs/sphinx/scripts/train_mlp.c",
+                   root / "docs/sphinx/scripts/nnpid_case/nnpid_case.c",
+                   root / "docs/sphinx/scripts/thermal_case/thermal_case.c",
+                   root / "docs/sphinx/scripts/readings/target_readings.json",
                    root / "docs/doxygen/dox/demos/run-a-blob.cxx"):
         if not script.is_file():
             problems.append(f"example source is missing: {script}")
     if problems:
         return problems
 
-    problems.extend(unexpected_generated(generated, EX123_FILES + EX45_FILES))
+    problems.extend(unexpected_generated(generated, EX123_FILES + APP12_FILES + EX45_FILES +
+                                         APP345_FILES))
 
     have_results = results.is_dir()
     matplotlib_version = _matplotlib_version()
@@ -188,7 +217,8 @@ def check(root=ROOT):
         if failure:
             problems.append(f"make_outputs.py failed: {failure}")
         else:
-            problems.extend(compare_outputs(generated, work_generated, EX123_FILES))
+            problems.extend(compare_outputs(generated, work_generated,
+                                            EX123_FILES + APP12_FILES))
 
         figure_args = ["--generated", work_generated, "--images", work_images,
                        "--workspace", root / "workspace"]
@@ -198,15 +228,16 @@ def check(root=ROOT):
         if failure:
             problems.append(f"make_figures.py failed: {failure}")
         else:
+            problems.extend(compare_outputs(generated, work_generated, APP345_FILES))
             if have_results:
                 problems.extend(compare_outputs(generated, work_generated, EX45_FILES))
             if figures_available:
-                figures = ["OUT_train_loss.png"]
+                figures = ["OUT_train_loss.png"] + P4_FIGURES
                 if have_results:
                     figures.extend(EX45_FIGURES)
                 problems.extend(compare_outputs(images, work_images, figures))
 
-    problems.extend(compare_copies(images, sphinx_images, P3_FIGURES))
+    problems.extend(compare_copies(images, sphinx_images, ALL_FIGURES))
     return problems
 
 

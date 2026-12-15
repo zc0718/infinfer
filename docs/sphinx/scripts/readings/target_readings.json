@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "recorded": "2026-12-15",
+  "note": "Recorded target instruction counts and model facts used by the APP-3/APP-4/APP-5 showcase pages. KAT counts were produced by run_kat.py --count-instructions on m4-an386; the Renode detector F1 count is copied from the recorded A/B measurement.",
+  "kat_instructions": {
+    "detector_i8": {
+      "chain": "detector_i8",
+      "board": "m4-an386",
+      "instructions": 28266261,
+      "verdict": "PASS",
+      "command": "python3 .github/project/qa/kat/run_kat.py --chain detector_i8 --boards m4-an386 --count-instructions --no-variants"
+    },
+    "nms": {
+      "chain": "nms",
+      "board": "m4-an386",
+      "instructions": 147093,
+      "verdict": "PASS",
+      "command": "python3 .github/project/qa/kat/run_kat.py --chain nms --boards m4-an386 --count-instructions --no-variants"
+    },
+    "k8": {
+      "chain": "k8",
+      "board": "m4-an386",
+      "instructions": 1652346,
+      "verdict": "PASS",
+      "command": "python3 .github/project/qa/kat/run_kat.py --chain k8 --boards m4-an386 --count-instructions --no-variants"
+    }
+  },
+  "renode": {
+    "detector_i8_f1": {
+      "case": "detector_i8",
+      "board": "renode-m4-stm32f407",
+      "instructions": 48646710,
+      "source": "recorded A/B result"
+    }
+  },
+  "budgets": {
+    "clock_hz": 64000000,
+    "fps_30_budget_instructions": 2133333,
+    "audio_20ms_budget_instructions": 1280000
+  },
+  "audio": {
+    "window_ms": 30,
+    "hop_ms": 20,
+    "sample_rate_hz": 16000,
+    "input_height": 49,
+    "input_width": 40,
+    "input_channels": 1,
+    "classes": 4,
+    "expected_logits": [-128, 81, 99, 110]
+  },
+  "mcu_llm": {
+    "logits_worst_abs_diff": "6e-8",
+    "int8_static_bytes": 13468,
+    "fp32_static_bytes": 18860,
+    "arena_floats": 2448
+  }
+}
