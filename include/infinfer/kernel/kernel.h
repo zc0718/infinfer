@@ -196,9 +196,9 @@ typedef enum infr_quant_kind { /* NOLINT(performance-enum-size): these are C ABI
  * 正是 `vld4q_f32` 反交错的那一种。
  * @since 0.1.0
  */
-typedef enum infr_weight_layout {
-    INFR_WEIGHT_ROW_MAJOR = 0,    /**< `[row][element]`, the historical reading. */
-    INFR_WEIGHT_K_MAJOR_TILE4 = 1 /**< 4-row x 4-element tiles, `vld4q_f32` order. */
+typedef enum infr_weight_layout { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
+                                  INFR_WEIGHT_ROW_MAJOR = 0,    /**< `[row][element]`, the historical reading. */
+                                  INFR_WEIGHT_K_MAJOR_TILE4 = 1 /**< 4-row x 4-element tiles, `vld4q_f32` order. */
 } infr_weight_layout;
 
 typedef struct infr_quant {

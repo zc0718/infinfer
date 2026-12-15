@@ -281,17 +281,17 @@ uint32_t infr_container_crc32(const void *data, uint32_t len);
  *           方式。
  * @since 0.1.0
  */
-typedef enum infr_model_kind {
-    /**
+typedef enum infr_model_kind { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
+                               /**
      * @brief [en] The container carries a graph (`GRAPH` section).
      * @brief [zh] 容器携带一张图（`GRAPH` 段）。
      */
-    INFR_MODEL_KIND_GRAPH = 0,
-    /**
+                               INFR_MODEL_KIND_GRAPH = 0,
+                               /**
      * @brief [en] The container carries a sequence model (the `INFR_SEQ_MARKER` payload).
      * @brief [zh] 容器携带序列模型（带 `INFR_SEQ_MARKER` 标记的载荷）。
      */
-    INFR_MODEL_KIND_SEQUENCE = 1
+                               INFR_MODEL_KIND_SEQUENCE = 1
 } infr_model_kind;
 
 /**

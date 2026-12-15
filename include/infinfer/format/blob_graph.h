@@ -53,7 +53,10 @@ extern "C" {
  * @brief [zh] 槽最多几维，节点最多引用几个操作数。
  * @since 0.1.0
  */
-typedef enum infr_blob_limits { INFR_BLOB_MAX_DIMS = 4, INFR_BLOB_MAX_REFS = 16 } infr_blob_limits;
+typedef enum infr_blob_limits { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
+                                INFR_BLOB_MAX_DIMS = 4,
+                                INFR_BLOB_MAX_REFS = 16
+} infr_blob_limits;
 
 /**
  * @brief [en] One slot record, pointing into the image it was decoded from.
