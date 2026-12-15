@@ -8,15 +8,15 @@
  * order written, never as a fused multiply-add. Clang honours the standard
  * pragma, GCC needs its own spelling, and MSVC does not contract unless asked.
  * Without the pin, Apple clang on arm64 fuses the tail of a dot product and the
- * bitwise comparison against the training reference fails by one ulp (gaps
- * G-231); the build files are the template's surface, which is why this cannot
+ * bitwise comparison against the training reference fails by one ulp;
+ * the build files are the template's surface, which is why this cannot
  * be a compile flag here.
  *
  * fp32
  * 的求和顺序是契约的一部分，所以钉子下在源码里而不是构建里：每个内核与每个组合都按写下的顺序
  * 累加，绝不融成乘加。Clang 认标准 pragma，GCC 要它自己的写法，MSVC
  * 不主动融合。没有这个钉子， Apple clang 在 arm64 上会把点积尾部融成
- * FMA，与训练参考的逐位比较就差一个 ulp（gaps G-231）；
+ * FMA，与训练参考的逐位比较就差一个 ulp；
  * 构建文件属于模板的表面，这正是它不能在这里做成编译选项的原因。
  */
 #if defined(__clang__)
@@ -327,12 +327,12 @@ inline constexpr op_row kOps[] = {
      * input, which is the forward, and handing it to the reverse pass made it
      * copy the node's **value** into the gradient. That looked plausible -- a
      * gradient of the right shape with the right magnitude -- and the Python
-     * consumer found it on its first run (gaps G-184).
+     * consumer found it on its first run.
      *
      * `copy` 的偏导是 1、反向就是 `dy`
      * 本身，所以由训练单元自己算而不是查表：copy **内核**拷的是它的
      * 输入（那是前向），把它交给反向趟会让它把节点的**值**拷进梯度。那看起来很像——形状与量级都对的
-     * 梯度——而 Python 消费者第一次跑就抓到了它（gaps G-184）。 */
+     * 梯度——而 Python 消费者第一次跑就抓到了它。 */
     {"copy", nullptr, false, 1U},
     {"sum", nullptr, false, 1U},
     /* `max` is a node because the compositions that need it exist (`softmax` in
@@ -399,14 +399,14 @@ inline constexpr op_row kOps[] = {
      /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/true},
     /* `transpose` is the last layout row to become a node, and the only one
      * whose backward moves a model that has something to learn
-     * (`grad_coverage_gate --table`: 26 -> 28 usable). It walks a permutation,
+     * (the gradient-coverage report: 26 -> 28 usable). It walks a permutation,
      * so both directions need `infr_transpose_params` and the input's rank --
      * the same pair the routine needs, which is why the plan is shared rather
      * than re-derived.
      *
      * `transpose`
      * 是最后一个变成节点的布局行，也是唯一一个反向能推动"有东西可学"的模型的
-     * （`grad_coverage_gate --table`：可学 26 →
+     * （覆盖率报告：可学 26 →
      * 28）。它走的是一次置换，所以两个方向都需要 `infr_transpose_params`
      * 与输入的秩——与例程需要的同一对，这也是置换被共享而不是重推的原因。 */
     {"transpose", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true,
@@ -712,25 +712,25 @@ mute node to describe it;
      * body, and the slope is the second operand -- exactly the arrangement the
      * kernel contract states. Before this row a blob naming it was refused by
      * `infr_graph_init`, so the operator existed but the product could not
-     * reach it (gaps G-683).
+     * reach it.
      *
      * `leaky_relu`
      * 是带自己矩阵行的内核（`src/kernel/scalar/leaky_relu.c`），所以节点只加一个名字：
      * 通用分派把 `inputs[0]` 与 `inputs[1]`
      * 交给注册的体，斜率就是第二操作数——正是内核契约写下的
      * 安排。在这一行之前，点名它的 blob 会被 `infr_graph_init`
-     * 拒绝，于是算子存在、产品却够不到它 （gaps G-683）。 */
+     * 拒绝，于是算子存在、产品却够不到它。 */
     {"leaky_relu", "leaky_relu_grad", false, 2U},
     {"relu6", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
     {"hard_swish", nullptr, false, 1U, /*mixed_dtype=*/false, /*composed=*/true},
-    /* P1-7: the three structured operators a decoder needs. They were C APIs with matrix rows and
+    /* The three structured operators a decoder needs. They were C APIs with matrix rows and
      * no node, so a graph could not name them -- the superset audit found
      * that `minimind` only ran through the test-side interpreter. The node adds dispatch, not
-     * arithmetic: the routines themselves are unchanged (gaps G-685).
+     * arithmetic: the routines themselves are unchanged.
      *
-     * P1-7：解码器需要的三个结构化算子。它们一直是带矩阵行的 C API、却没有节点，于是图点不了名
+     * 解码器需要的三个结构化算子。它们一直是带矩阵行的 C API、却没有节点，于是图点不了名
      * ——超集对账发现 `minimind` 只靠测试侧解释器在跑。节点加的是分派，
-     * 不是算术：例程本身一字未改（gaps G-685）。 */
+     * 不是算术：例程本身一字未改。 */
     {"rms_norm", nullptr, false, 2U, /*mixed_dtype=*/false, /*composed=*/true},
     /* `layer_norm` is `rms_norm`'s sibling with the mean subtracted, and the difference that matters
      * to the node table is its **optional** second weight: the routine takes `(input, scale?, bias?)`,

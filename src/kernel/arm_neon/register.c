@@ -34,7 +34,7 @@ infr_status infr_kernel_register_arm_neon(void) {
    * 这一档覆盖哪些格由矩阵回答；行本身说不出的一件事是：`dot` 是量化卷积的累加器那一
    * 半，`fc` 顶不上的理由见 `scalar/dot.c`。 */
     static const infr_kernel_desc builtins[] = {
-        /* INFR-REGISTRY:GENERATED-BEGIN (from src/kernel/matrix.yml; run .github/project/registry_gate.py --write) */
+        /* INFR-REGISTRY:GENERATED-BEGIN (from src/kernel/matrix.yml; generated, do not edit) */
         {.name = "add",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,

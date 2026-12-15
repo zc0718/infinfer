@@ -42,7 +42,7 @@
  * 除法用 `scale` 乘倒数，每个切片只算一次：一次除法而不是每元素一次，且与 `mean` 用的是同
  * 一个内核。
  *
- * int8 does not use that chain, and that is the fourth decision (G-328). There is no int8 `exp`
+ * int8 does not use that chain, and that is the fourth decision. There is no int8 `exp`
  * primitive, and the composition above would have to grow one -- so instead this operator calls a
  * single row body, `softmax_row`, once per slice. The shape work (gather, stride, scatter) is the
  * same; only arithmetic moved, from five kernels to one. The body fixes the output convention at
@@ -50,7 +50,7 @@
  * against that and refuses a model that asks for a different one, rather than writing bytes that
  * mean something else.
  *
- * int8 不走那条链，这是第四个决定（G-328）。没有 int8 的 `exp` 原语，上面的组合就得长出一个——
+ * int8 不走那条链，这是第四个决定。没有 int8 的 `exp` 原语，上面的组合就得长出一个——
  * 所以这里改成每个切片调用一次行体 `softmax_row`。shape 的活（gather、步长、scatter）不变，
  * 变的只有算术：五个内核变成一个。行体把输出约定钉在 scale 1/256、零点 -128，所以本算子会
  * **检查**输出张量的量化是否如此，并对要求其它约定的模型拒绝执行，而不是写出含义不同的字节。
@@ -118,12 +118,12 @@ infr_status infr_softmax_f32(const infr_tensor* input, const infr_softmax_params
     }
 
     if (int8_path) {
-        /* The restricted cell from G-328: one row body per slice, and the output convention is a
+        /* The restricted cell: one row body per slice, and the output convention is a
          * precondition rather than a preference. `scale * 256 == 1` is tested with a whisker of
          * slack because exporters write 1/256 as a decimal; anything further away is a different
          * output encoding and cannot be served by this body.
          *
-         * G-328 的受限格：每个切片一次行体调用，且输出约定是**前置条件**而不是偏好。
+         * 受限格：每个切片一次行体调用，且输出约定是**前置条件**而不是偏好。
          * `scale * 256 == 1` 带一点余量地检查，因为导出器把 1/256 写成小数；再远就是另一种输出
          * 编码，这个体服务不了。 */
         if (input->quant.kind != INFR_QUANT_PER_TENSOR || !(input->quant.scale > 0.0F)) {
@@ -139,12 +139,12 @@ infr_status infr_softmax_f32(const infr_tensor* input, const infr_softmax_params
         /* The row body is the reference implementation's own arithmetic (`infr_softmax_i8`), not the
          * library's table-driven int8 softmax. On the detection head's records the two agree on 210
          * of 232 bytes and differ by one step on the other 22, and one step there is 294 of 1,024 box
-         * bytes downstream (G-373). The guards above already pin the convention this body assumes,
+         * bytes downstream. The guards above already pin the convention this body assumes,
          * so the table body is not kept as a fallback: it would be unreachable.
          *
          * 行体是**参考实现自己的算术**（`infr_softmax_i8`），不是库里的查表式 int8 softmax。在检测头
          * 自己的记录上，两者在 232 个字节里一致 210 个、其余 22 个差一步；而在那里差一步，下游就是
-         * 1,024 个框字节里的 294 个（G-373）。上面的守卫已经把本本体假定的约定钉死，所以查表本体
+         * 1,024 个框字节里的 294 个。上面的守卫已经把本本体假定的约定钉死，所以查表本体
          * **不**留作回落——它不可达。 */
         const size_t mark = infr_workspace_mark(workspace);
         void* scratch_raw = nullptr;

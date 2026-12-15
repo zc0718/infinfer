@@ -26,6 +26,8 @@
  *            厂商实现体对大多数算子做不到"直接当内核"，硬登记一条还会声称矩阵并未声明的格子。
  *            所以厂商侧通过这两个问题到达——"有没有后端""跑这一个操作"——由组合层决定何时询问。
  *            两个函数在两种配置下都存在，厂商库改变的只是它们回答什么。
+ * @note [en] Claim `vendor-board-boot` (L3), pinned by `k2_conv_micro` (board KAT chain `k2`).
+ * @note [zh] 主张 `vendor-board-boot`（L3），由 `k2_conv_micro`（板级 KAT 链 `k2`）钉住。
  * @since 0.1.0
  */
 
@@ -228,12 +230,12 @@ infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args);
  * @brief [zh] 一次 int8 全连接的实参。
  * @note [en] One call covers a whole row: `out_c` outputs from `terms` inputs.
  * That is precisely why this cannot be an `fc` kernel row -- the kernel
- * contract is one dot product and carries neither `terms` nor `out_c` (G-389).
+ * contract is one dot product and carries neither `terms` nor `out_c`.
  * The filter is `[out_c][terms]` row-major, which is the same layout the
  * reference keeps, so unlike the depthwise case nothing has to be restated.
  * @note [zh] 一次调用覆盖一整行：`terms` 个输入得到 `out_c`
  * 个输出。这正是它做不成 `fc` 内核行的 原因——内核契约是一次点积，既不带 `terms`
- * 也不带 `out_c`（G-389）。滤波是 `[out_c][terms]`
+ * 也不带 `out_c`。滤波是 `[out_c][terms]`
  * 行主序，与参考保持一致，所以与深卷积不同，这里没有需要重述的东西。
  * @note [en] The requantisation arrives as the resolved q31 pair rather than as
  * scales: the graph has already turned the ratio into that pair once, and a
@@ -315,11 +317,11 @@ uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c);
  * `x * w` with no zero-point correction -- centring is the graph layer's job --
  * while the vendor call applies its own `input_offset` internally, so this seam
  * passes zero. Measured: handing the zero point over made every channel differ
- * by full scale (G-388).
+ * by full scale.
  * @note [zh] 这里的输入**不做定心**。`infr_scalar_fc_i8` 累加 `x * w`
  * 时不做零点修正——定心是图层的 活——而厂商调用在内部应用自己的
  * `input_offset`，所以本接缝传 0。实测：把零点交出去会让每个通道
- * 差满量程（G-388）。
+ * 差满量程。
  * @since 0.1.0
  */
 infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args);

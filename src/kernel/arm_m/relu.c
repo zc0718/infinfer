@@ -42,11 +42,11 @@
  *            between them, so nothing may run in between. Written as two intrinsics, `-O0` puts
  *            four loads and stores between the `SADD8` and the `SEL` (measured); the block makes
  *            the coupling explicit and keeps the `-O0` ISA measurement honest, which is the
- *            optimisation level `isa_gate` uses for hand-written tiers.
+ *            optimisation level the ISA measurements use for hand-written tiers.
  * @note [zh] 为什么这两条指令放在同一个汇编块里：GE 标志就是它们之间的接口，中间不能插入任何
  *            东西。写成两条 intrinsic 时，`-O0` 会在 `SADD8` 与 `SEL` 之间塞进四条读写
  *            （实测）；写成一块既把耦合写明白，也让 `-O0` 的 ISA 测量保持诚实——那正是
- *            `isa_gate` 量手写档位所用的优化档位。
+ *            量手写档位所用的优化档位。
  * @note [en] Tail handling is scalar on purpose: the reference is element-wise, so four bytes per
  *            word leaves at most three, and a masked path would need a lane count the extension
  *            does not offer.

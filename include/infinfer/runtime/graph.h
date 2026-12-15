@@ -44,6 +44,8 @@ extern "C" {
  * @note [zh] 支持的子集写在这里，好让它**响亮失败**而不是悄悄降级：仅 fp32、仅非量化、
  *            batch 为 1、输入输出为 4 维 NHWC、滤波器按 OHWI 排列、`groups` 只允许 1
  *            或 `in_channels`。其余一律返回 INFR_ERR_UNSUPPORTED。
+ * @note [en] Claim `kat-cross-target` (L2), pinned by `k2_conv_micro` (KAT chain `k2`).
+ * @note [zh] 主张 `kat-cross-target`（L2），由 `k2_conv_micro`（KAT 链 `k2`）钉住。
  * @since 0.1.0
  */
 
@@ -54,13 +56,13 @@ extern "C" {
  *            sentinels -- `pad_bottom`/`pad_right` mean "same as `pad_h`/`pad_w`" when 0 -- so
  *            a caller that only assigns the near-side pads and leaves these two uninitialised
  *            hands the operator whatever was on the stack. That is not a theoretical hazard:
- *            it silently broke the `k2` chain for a whole day (gaps G-208), because every C++
+ *            it silently broke the `k2` chain for a whole day, because every C++
  *            caller in the test suite writes `params{}` and only the C chains did not.
  *            `infr_conv2d_params params = {0};` in C, `infr_conv2d_params params{};` in C++.
  * @note [zh] 请**先清零**这个结构体，再赋值你关心的字段。其中两个字段是哨兵——
  *            `pad_bottom`/`pad_right` 为 0 表示「与 `pad_h`/`pad_w` 相同」——所以只赋近端填充、
  *            把这两个留在未初始化的调用方，等于把栈上的内容交给算子。这不是理论风险：
- *            它让 `k2` 链静默坏了一整天（gaps G-208），因为测试套件里每个 C++ 调用方都写
+ *            它让 `k2` 链静默坏了一整天，因为测试套件里每个 C++ 调用方都写
  *            `params{}`，恰恰只有 C 链没有。C 里写 `infr_conv2d_params params = {0};`，
  *            C++ 里写 `infr_conv2d_params params{};`。
  * @since 0.1.0
@@ -187,14 +189,14 @@ infr_status infr_conv2d_output_shape(const infr_conv2d_params *params, const inf
  *            16 and at least eight output channels per group) and **1** everywhere else. The
  *            halo-staging copy and the packed-weight tiles are opportunistic: when they do not
  *            fit, the operator falls back to the border-checked gather and row-major weights
- *            with bit-identical output (gaps G-680).
+ *            with bit-identical output.
  * @param workspace [zh] 临时空间来源；任何返回路径上都会先回退。需求为
  *            `windows * (max(kernel_h * kernel_w * in_channels/groups, out_channels *
  *            kernel_h * kernel_w) + out_channels)` 个 float，其中 `windows` 在
  *            `infr_kernel_pairs_windows()` 对可成对形状（`groups == 1`、至少两列输出、窗口长度
  *            为 16 的整数倍、每组至少八个输出通道）回答非零的构建上为 **2**，其余一律为 **1**。
  *            边框暂存与打包权重小块是**机会性**的：放不下时算子退回带边界检查的 gather 与行主序
- *            权重，输出逐位相同（gaps G-680）。
+ *            权重，输出逐位相同。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, mismatched shapes,
  *         or a filter larger than the padded input; INFR_ERR_UNSUPPORTED for a dtype,
  *         quantisation or grouping outside the stated subset;
@@ -208,7 +210,7 @@ infr_status infr_conv2d_output_shape(const infr_conv2d_params *params, const inf
  * @note [en] A 3x3 window with one input channel per group takes the registered
  *            `dwconv3x3` instead: one call for a whole output pixel rather than one call
  *            per output channel, because a call cost more than the nine multiplications
- *            it performed (measured, gaps G-129). That path gathers one window per
+ *            it performed (measured). That path gathers one window per
  *            output channel, which is why the scratch requirement above is the larger of
  *            the two shapes. When the cell is absent the operator falls back to `fc`.
  * @note [zh] 内层循环是一次对已注册 `fc`（点积）的调用，偏置步是一次对已注册 `add`
@@ -216,7 +218,7 @@ infr_status infr_conv2d_output_shape(const infr_conv2d_params *params, const inf
  *            只有 gather 是依赖 shape 的活，它在本档是标量实现。
  * @note [zh] 每分组一个输入通道且窗口为 3×3 时，改走已注册的 `dwconv3x3`：一个输出像素
  *            一次调用，而不是每个输出通道一次——因为一次调用的成本高于它执行的九次乘法
- *            （实测，gaps G-129）。那条路径为**每个输出通道** gather 一个窗口，所以上面的
+ *            （实测）。那条路径为**每个输出通道** gather 一个窗口，所以上面的
  *            scratch 需求取两种形状里较大的那个。该格缺席时本算子退回 `fc`。
  * @since 0.1.0
  */
@@ -256,17 +258,16 @@ infr_status infr_conv2d_f32(const infr_tensor *input, const infr_tensor *filter,
  *            non-zero input zero point needs a further `out_channels * 4` bytes for the
  *            correction, and a per-channel filter a further `out_channels * 20` bytes (the
  *            resolved pairs plus the flattened form the kernel reads). The halo-staging copy is
- *            opportunistic (gaps G-680). The accumulator buffer exists so the requantisation can
+ *            opportunistic. The accumulator buffer exists so the requantisation can
  *            be one call over a whole pixel instead of one call per channel: a call costs more
- *            than the arithmetic it performs (measured, gaps G-121).
+ *            than the arithmetic it performs (measured).
  * @param workspace [zh] 临时空间来源；任何返回路径上都会先回退。需要
  *            `windows * kernel_h * kernel_w * in_channels/groups` 个**字节**装窗口，另加
  *            `windows * out_channels * 4` 字节装一个像素的累加器；`windows` 在
  *            `infr_kernel_pairs_windows()` 回答非零的构建上为 2，否则为 1。输入零点非零时另需
  *            `out_channels * 4` 字节装校正量；逐通道滤波器另需 `out_channels * 20` 字节（解析出的
- *            乘子对，加上内核读取的摊平形式）。边框暂存是机会性的（gaps G-680）。第二块缓冲区是为了
- *            让再量化能按整像素调用一次、而不是每通道一次：一次调用的成本高于它执行的算术（实测，
- *            gaps G-121）。
+ *            乘子对，加上内核读取的摊平形式）。边框暂存是机会性的。第二块缓冲区是为了
+ *            让再量化能按整像素调用一次、而不是每通道一次：一次调用的成本高于它执行的算术（实测）。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, mismatched shapes, a
  *         non-positive scale, or a filter larger than the padded input; INFR_ERR_UNSUPPORTED for a
  *         dtype, quantisation scheme or grouping outside the stated subset;
@@ -1056,11 +1057,11 @@ typedef struct infr_softmax_params {
  *            function because the operator never changes the shape.
  * @note [zh] 先减去最大值再 `exp`，所以 logit 超过约 88 时结果仍然有限；不减的话 `expf` 溢出、
  *            除法得到 NaN。没有 shape 函数，因为本算子从不改变形状。
- * @note [en] The int8 form is row-wise and restricted (G-328): it calls `softmax_row` once per
+ * @note [en] The int8 form is row-wise and restricted: it calls `softmax_row` once per
  *            slice, and that body owns a 256-entry fixed-point `exp` table. The output
  *            quantisation is checked rather than assumed, because a model asking for a different
  *            scale would otherwise get bytes that mean something else.
- * @note [zh] int8 形态是逐行且受限的（G-328）：每个切片调用一次 `softmax_row`，该体自带 256 项
+ * @note [zh] int8 形态是逐行且受限的：每个切片调用一次 `softmax_row`，该体自带 256 项
  *            定点 `exp` 表。输出量化是被**检查**的而不是假设的——否则要求其它 scale 的模型会拿到
  *            含义不同的字节。
  * @since 0.1.0
@@ -1973,12 +1974,12 @@ infr_status infr_embedding_output_shape(const infr_shape *table, const infr_embe
  * @note [zh] `max_output_size` 是答案的**形状**而不是建议：blob 的槽是静态的，所以一张图最多能留下
  *            多少个框必须是图的属性。TFLite 解决同一个问题用的是同一个办法，也正是输出要做成"定长下标
  *            槽（未用填 `0`）+ 一个计数"而不是变长列表的原因。
- * @note [en] **`0` and not `-1`, and that was measured rather than chosen** (G-298). The padding
+ * @note [en] **`0` and not `-1`, and that was measured rather than chosen**. The padding
  *            is TFLite's: `NON_MAX_SUPPRESSION_V4` with `pad_to_max_output_size` fills the tail
  *            with zero, and a model written against it may feed that slot straight into a `Gather`
  *            -- so a `-1` here would be a nicer sentinel and a wrong port. `selected_count` is what
  *            says where the real indices end, and it is the only thing that does.
- * @note [zh] **填 `0` 而不是 `-1`，而且是量出来的、不是选的**（G-298）。这是 TFLite 的填充值：带
+ * @note [zh] **填 `0` 而不是 `-1`，而且是量出来的、不是选的**。这是 TFLite 的填充值：带
  *            `pad_to_max_output_size` 的 `NON_MAX_SUPPRESSION_V4` 把尾巴填成零，而照它写的模型可能
  *            把这个槽直接喂给 `Gather`——所以在这里填 `-1` 是一个更漂亮的哨兵值和一个错误的移植。
  *            "真下标到哪儿为止"由 `selected_count` 说，也只有它说。

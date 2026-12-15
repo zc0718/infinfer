@@ -16,7 +16,7 @@
 
 /* Why this file is almost empty, and why that is the honest shape for it.
  *
- * `vendor_gate` proves two things about an optional backend and nothing else: with the option off
+ * The vendor check proves two things about an optional backend and nothing else: with the option off
  * the object defines none of its symbols, and with it on the object defines the marker below.
  * Those two facts cannot be proven by a file that has not been written yet, so the file exists as
  * soon as the option does -- otherwise the switch in `metadata.json` would name a translation unit
@@ -33,7 +33,7 @@
  *
  * 为什么这个文件几乎是空的，以及为什么这样才是诚实的写法。
  *
- * `vendor_gate` 对一个可选后端只证明两件事：选项关掉时目标文件不定义它的任何符号，打开时定义
+ * 厂商检查对一个可选后端只证明两件事：选项关掉时目标文件不定义它的任何符号，打开时定义
  * 下面这个标记。这两件事无法由一个还不存在的文件证明，所以文件与选项同时存在——否则
  * `metadata.json` 里的开关就指向一个不在那儿的翻译单元，而门禁仅有的两条规则根本跑不起来。
  *

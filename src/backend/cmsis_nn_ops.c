@@ -47,11 +47,11 @@ uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint
          * `[out_c][kh][kw][in_c / groups]`, which for a depthwise convolution is one tap per
          * (channel, position), while the vendor body reads `[kh][kw][C]` -- so the filter is copied
          * through this buffer rather than handed over as it lies. Measured: sharing the bytes is a
-         * full-scale difference, not a tolerance question (G-390).
+         * full-scale difference, not a tolerance question.
          *
          * 深卷积：同一块缓冲，外加重述滤波的空间。参考保持 `[out_c][kh][kw][in_c / groups]`，深卷积时
          * 是每个（通道, 位置）一个 tap，而厂商体读 `[kh][kw][C]`——所以滤波要穿过这块缓冲重排，而不是
-         * 原样交出去。实测：共用那批字节是满量程差异，不是容差问题（G-390）。 */
+         * 原样交出去。实测：共用那批字节是满量程差异，不是容差问题。 */
         return tables + (in_c * kernel_h * kernel_w);
     }
     if (groups != 1U) {
@@ -125,14 +125,14 @@ infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args) {
          * The 3x3 body is chosen by the same rule the vendor wrapper uses -- `ch_mult == 1`, one
          * batch, square dilation, 3x3, padding at most one. Reproducing the rule here instead of
          * linking the wrapper is a link fact, not a preference: the wrapper pulls
-         * `arm_depthwise_conv_s8_opt`, whose sizing unit needs an MVE-only symbol (G-390).
+         * `arm_depthwise_conv_s8_opt`, whose sizing unit needs an MVE-only symbol.
          *
          * 深卷积。厂商体把滤波读成 `[kh][kw][C]`，所以先把它重述到调用方缓冲的尾部；定尺寸查询
          * 算过这个尾部，这正是 out_c != in_c 的深卷积走不到这里的原因（查询返回 0，调用方落回）。
          *
          * 3x3 体由厂商 wrapper 的同一条规则选出——`ch_mult == 1`、单批、方形 dilation、3x3、
          * 填充至多 1。在这里复述规则而不链 wrapper 是链接事实而非偏好：wrapper 会拉进
-         * `arm_depthwise_conv_s8_opt`，而它的定尺寸件要一个 MVE-only 符号（G-390）。 */
+         * `arm_depthwise_conv_s8_opt`，而它的定尺寸件要一个 MVE-only 符号。 */
         int8_t *vendor_filter = (int8_t *)(shifts + args->out_c);
         const uint32_t taps = args->kernel_h * args->kernel_w;
         for (uint32_t c = 0; c < args->in_c; ++c) {
@@ -208,20 +208,20 @@ infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args) {
 }
 
 /* One row of the int8 fully-connected, and the reason it is a capability rather than an `fc` row: the
- * call needs `terms` and `out_c`, and the kernel contract carries neither (G-389).
+ * call needs `terms` and `out_c`, and the kernel contract carries neither.
  *
  * int8 全连接的一行，以及它为什么是**能力**而不是 `fc` 行：这次调用需要 `terms` 与 `out_c`，而
- * 内核契约两者都不带（G-389）。 */
+ * 内核契约两者都不带。 */
 uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c) {
     if (terms == 0U || out_c == 0U) {
         return 0U;
     }
     /* `filter_dims->n` is the reduction depth for this entry point, not the output count -- the same
      * field means the opposite thing next door in `arm_convolve_s8`, which is how the first build of
-     * the parity probe produced a full-scale difference (G-388).
+     * the parity probe produced a full-scale difference.
      *
      * 这个入口里 `filter_dims->n` 是**归约深度**而不是输出个数——同一个字段在隔壁 `arm_convolve_s8`
-     * 里意思相反，对拍量具第一次构建就是这么拿到满量程差异的（G-388）。 */
+     * 里意思相反，对拍量具第一次构建就是这么拿到满量程差异的。 */
     const cmsis_nn_dims filter_dims = {(int32_t)terms, 1, 1, (int32_t)out_c};
     const int32_t need = arm_fully_connected_s8_get_buffer_size(&filter_dims);
     return need > 0 ? (uint32_t)need : 0U;
@@ -246,7 +246,7 @@ infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args) {
 
     cmsis_nn_fc_params params;
     memset(&params, 0, sizeof(params));
-    /* Zero: the reference does not centre its input and this seam does not either (G-388). */
+    /* Zero: the reference does not centre its input and this seam does not either. */
     params.input_offset = 0;
     params.filter_offset = 0;
     params.output_offset = args->output_zero_point;

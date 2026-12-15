@@ -27,6 +27,8 @@ extern "C" {
  * this interface.
  * @brief [zh] 内核契约：内核是只认（指针、长度、dtype、quant）的纯函数；
  *            shape 与 stride 属于图层的职责，不得出现在本接口里。
+ * @note [en] Claim `kat-tier-parity` (L2), pinned by `k3_tier_parity` (KAT chain `k3`).
+ * @note [zh] 主张 `kat-tier-parity`（L2），由 `k3_tier_parity`（KAT 链 `k3`）钉住。
  * @since 0.1.0
  */
 
@@ -36,7 +38,7 @@ extern "C" {
  * @note [en] Every enum in this header carries `NOLINT(performance-enum-size)`, and the reason is a
  *            language limit rather than a preference. That check's advice is "use `std::uint8_t` as
  *            the base type", a C++-only spelling: `typedef enum : uint8_t` does not parse as C99,
- *            and this header is the C ABI -- `header_dialect_gate` holds it to C99 on purpose. The
+ *            and this header is the C ABI -- the C99 header check holds it to C99 on purpose. The
  *            only way to narrow an enum from C is `-fshort-enums`, which changes every enum at once
  *            and is therefore an ABI decision, not a per-enum one. Suppressing it here rather than
  *            in `.github/misc/.clang-tidy` is deliberate: that file belongs to the template, and a
@@ -44,7 +46,7 @@ extern "C" {
  *            slightly better.
  * @note [zh] 本头文件里每个枚举都带 `NOLINT(performance-enum-size)`，理由在语言限制而不在偏好。那条
  *            检查的建议是「用 `std::uint8_t` 作基类型」，这是 **C++ 专有**写法：`typedef enum :
- *            uint8_t` 在 C99 里不解析，而本头就是 C ABI——`header_dialect_gate` 是**故意**要求它按
+ *            uint8_t` 在 C99 里不解析，而本头就是 C ABI——C99 头文件检查是**故意**要求它按
  *            C99 过的。从 C 里把枚举变窄只剩 `-fshort-enums` 一条路，那是一次性改变所有枚举的 ABI
  *            决定，不是逐个枚举的决定。抑制写在这里而不是 `.github/misc/.clang-tidy` 是刻意的：那个
  *            文件属于模板，而「脚手架零变更」这份契约比一份读起来顺一点的 tidy 配置更值钱。
@@ -172,7 +174,7 @@ typedef enum infr_quant_kind { /* NOLINT(performance-enum-size): these are C ABI
  * 2026-12-10. `K_MAJOR_TILE4` is the packed form: the same rows re-ordered so a pass
  * reads four rows' vectors with one `vld4q_f32` instead of four scalar-vector loads.
  *
- *        Measured on cortex-a55 (G-621): the fp32 paired body spends 32 of its 104
+ *        Measured on cortex-a55: the fp32 paired body spends 32 of its 104
  * instructions per pass on weight loads, and packing cuts that to 8 -- 0.406 to 0.3125
  * instructions per MAC. The layout is data, not a build option: the importer names it,
  * the decoder reads the field, and a body that does not understand a value answers only
@@ -185,7 +187,7 @@ typedef enum infr_quant_kind { /* NOLINT(performance-enum-size): these are C ABI
  * 写，2026-12-10 之前的每个格子也只答这一种。`K_MAJOR_TILE4` 是打包形式：同样的行重新排序，
  * 让一轮用**一条** `vld4q_f32` 而不是四次向量装载把四行取回来。
  *
- *        在 cortex-a55 上实测（G-621）：fp32 成对体的每轮 104 条里有 32 条是权重装载，打包把它
+ *        在 cortex-a55 上实测：fp32 成对体的每轮 104 条里有 32 条是权重装载，打包把它
  * 降到 8 条——0.406 → 0.3125 条/MAC。布局是**数据**、不是构建选项：导入器写它、解码器读这个字段，
  * 不认识某个值的体会只答 `ROW_MAJOR`（注册表与 parity 骨架保证两条路相等）。
  *
@@ -275,12 +277,12 @@ typedef struct infr_quant {
    * because resolving a ratio costs a division and a Q0.31 conversion -- 528
    * instructions per pixel when a caller did it per pixel -- while a caller that
    * knows all three quantisation records can resolve every channel **once per
-   * call** and hand the results over as data (gaps G-562).
+   * call** and hand the results over as data.
    * @note [zh] 每通道两个 `int32_t`，按通道顺序：`[2c]` 是 Q0.31 乘子，`[2c + 1]`
    * 是它的移位，正是把 `(requant_multiplier_q31, requant_shift)` 收到单通道上的
    * 那对数。它存在的原因是解析一个比值要做一次除法加一次 Q0.31 转换——调用方逐像素
    * 做时实测 528 条/像素——而知道全部三条量化记录的调用方可以**每次调用**把每个通道
-   * 解析一次，再把结果当数据交过来（gaps G-562）。
+   * 解析一次，再把结果当数据交过来。
    * @note [en] `channel_count` says how many pairs the array holds; a NULL field
    * with a per-channel `kind` is legal and means "the scalar pair applies", which
    * is what a hand-filled record in a test gets.
@@ -481,11 +483,11 @@ typedef enum infr_activation { /* NOLINT(performance-enum-size): these are C ABI
    *            *activation code*, so a graph could say "this node's output is a sigmoid" instead of
    *            naming a second node. A detector is the first model here that needs exactly that: its
    *            class branch is `sigmoid(conv(x))`, and its SiLU is `x * sigmoid(x)` -- one fused
-   *            activation applied to a copy, not two nodes (gaps G-302).
+   *            activation applied to a copy, not two nodes.
    * @note [zh] **内核** `sigmoid` 从 LSTM 那批工作起就有；缺的是一个*激活码*，让一张图能说"这个节点
    *            的输出取 sigmoid"而不必再开一个节点。检测器是树里第一个正好需要它的模型：类分支是
    *            `sigmoid(conv(x))`，SiLU 是 `x * sigmoid(x)`——那是对一个拷贝施加的一个融合激活，不是
-   *            两个节点（gaps G-302）。
+   *            两个节点。
    * @since 0.1.0
    */
                                INFR_ACT_SIGMOID = 9,
@@ -498,11 +500,11 @@ typedef enum infr_activation { /* NOLINT(performance-enum-size): these are C ABI
 
 /* Install-only guard: this header is the ABI, so a C99 consumer must be able to
  * include it even though the library itself is built as C11.
- * `header_dialect_gate` holds that property; without the guard the include
+ * the C99 header check holds that property; without the guard the include
  * would not even parse.
  *
  * 装机头专用守卫：本头就是 ABI，因此即使是 C99 消费者也必须能 include
- * 它，尽管库 本身按 C11 构建。该属性由 `header_dialect_gate`
+ * 它，尽管库 本身按 C11 构建。该属性由 C99 头文件检查
  * 守住；没有守卫，他们连 include 都过不去。 */
 #if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
 _Static_assert(INFR_ACT_COUNT == 10, "activation codes are contract; extend the enum and the switch together");
@@ -560,9 +562,9 @@ typedef infr_status (*infr_act_i8_fn)(const int8_t *in, int8_t *out, uint32_t n,
  * @brief [zh] 查询某个融合激活的 int8 实现；没有时返回 NULL。
  * @note [en] The loader and the blob emitter both need this question answered before they write a
  *            file: an int8 graph whose node carries an activation with no int8 body is a runnable
- *            artefact that computes a different network (gaps G-359).
+ *            artefact that computes a different network.
  * @note [zh] 加载器与 blob 发射器都必须**先**把这个问题问清楚：节点带了一个没有 int8 本体的激活，
- *            那个产物能跑，但算的是另一张网络（gaps G-359）。
+ *            那个产物能跑，但算的是另一张网络。
  * @since 0.1.0
  */
 infr_act_i8_fn infr_activation_i8(infr_activation act);
@@ -673,12 +675,12 @@ infr_status infr_sub_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uin
  *            detection head's own records it agrees with the conversion toolchain on 210 of 232
  *            bytes and is one step off on the other 22. One step is enough to matter here: the DFL
  *            softmax feeds every box coordinate, and the 294 of 1,024 box bytes that part company
- *            (G-373) are downstream of it. This entry point reproduces the reference's fixed-point
+ *            are downstream of it. This entry point reproduces the reference's fixed-point
  *            arithmetic instead -- Q19.12 accumulation, a reciprocal built by Newton-Raphson from
  *            the row sum -- so the answers are the reference's answers, not near them.
  * @note [zh] 库里的 int8 softmax 建在自己的整数 `exp` 上；在检测头自己的记录上，232 个字节里它
  *            与转换工具链一致 210 个、另外 22 个差一步。这里一步就够要命：DFL 的 softmax 喂给每个
- *            框坐标，而分道扬镳的那 294 / 1,024 个框字节（G-373）就在它下游。本入口改为复现参考
+ *            框坐标，而分道扬镳的那 294 / 1,024 个框字节就在它下游。本入口改为复现参考
  *            实现的定点算术——Q19.12 累加、由行和经 Newton-Raphson 求倒数——所以给出来的就是
  *            参考实现的答案，而不是"接近"它。
  * @note [en] The output convention is the reference's own precondition: `scale == 1/256` and
@@ -798,7 +800,10 @@ void infr_quant_set_requant(infr_quant *quant, double ratio);
  * @param n [zh] 元素个数。
  * @param quant [en] Resolved parameters; `kind` must not be INFR_QUANT_NONE.
  * @param quant [zh] 已解析的参数；`kind` 不得为 INFR_QUANT_NONE。
- * @return INFR_OK on success; INFR_ERR_* otherwise.
+ * @return [en] INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL pointer, `kind` equal to
+ *         `INFR_QUANT_NONE`, or a scale that is not positive.
+ * @return [zh] INFR_OK；空指针、`kind` 为 `INFR_QUANT_NONE` 或 scale 非正时返回
+ *         INFR_ERR_INVALID_ARGUMENT。
  * @since 0.1.0
  */
 infr_status infr_quantize_i8(const float *in, int8_t *out, uint32_t n, const infr_quant *quant);
@@ -814,7 +819,10 @@ infr_status infr_quantize_i8(const float *in, int8_t *out, uint32_t n, const inf
  * @param n [zh] 元素个数。
  * @param quant [en] Resolved parameters; `kind` must not be INFR_QUANT_NONE.
  * @param quant [zh] 已解析的参数；`kind` 不得为 INFR_QUANT_NONE。
- * @return INFR_OK on success; INFR_ERR_* otherwise.
+ * @return [en] INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL pointer, `kind` equal to
+ *         `INFR_QUANT_NONE`, or a scale that is not positive.
+ * @return [zh] INFR_OK；空指针、`kind` 为 `INFR_QUANT_NONE` 或 scale 非正时返回
+ *         INFR_ERR_INVALID_ARGUMENT。
  * @since 0.1.0
  */
 infr_status infr_dequantize_i8(const int8_t *in, float *out, uint32_t n, const infr_quant *quant);
@@ -835,7 +843,10 @@ infr_status infr_dequantize_i8(const int8_t *in, float *out, uint32_t n, const i
  *               and `channel_scales` holds `ceil(n / group_size)` entries.
  * @param quant [zh] `kind` 必须是 `INFR_QUANT_PER_GROUP`；`channel_count` 是组大小，
  *               `channel_scales` 有 `ceil(n / group_size)` 项。
- * @return INFR_OK on success; INFR_ERR_* otherwise.
+ * @return [en] INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL pointer, a `kind` other than
+ *         `INFR_QUANT_PER_GROUP`, a zero group size, or a missing scale table.
+ * @return [zh] INFR_OK；空指针、`kind` 不是 `INFR_QUANT_PER_GROUP`、组大小为 0 或缺少
+ *         scale 表时返回 INFR_ERR_INVALID_ARGUMENT。
  * @since 0.1.0
  */
 infr_status infr_dequantize_i4(const uint8_t *in, float *out, uint32_t n, const infr_quant *quant);
@@ -966,7 +977,11 @@ const infr_kernel_desc *infr_kernel_find(const char *name, infr_dtype dtype, inf
  * @brief [en] Register every kernel tier this build compiled, and point the
  * default tier at the best of them.
  * @brief [zh] 注册本构建编译进来的全部档位，并把默认档指向其中最好的那一档。
- * @return INFR_OK, or the first registration error (see infr_kernel_register).
+ * @return [en] INFR_OK, or the first registration error: `INFR_ERR_BUFFER_TOO_SMALL` when the
+ *         fixed registry table is full, or `INFR_ERR_INVALID_ARGUMENT` on a conflicting row or
+ *         a NULL body.
+ * @return [zh] INFR_OK，或第一次登记错误：固定注册表满时为 `INFR_ERR_BUFFER_TOO_SMALL`，
+ *         行冲突或实现体为空时为 `INFR_ERR_INVALID_ARGUMENT`。
  * @note [en] Idempotent, and it also **resets the tier policy** to this build's
  * default, which is why a test can call it in `TearDown` to undo an
  * `infr_kernel_set_tier`.
@@ -976,8 +991,7 @@ const infr_kernel_desc *infr_kernel_find(const char *name, infr_dtype dtype, inf
  * so a tier is the default exactly when its bodies were compiled. It is **not**
  * a CPU probe: every tier in this library is covered by the baseline that built
  * it, and a build that disables the ISA (`-march=armv8-a+nosimd`) registers no
- * row for it and falls back per cell. See the note on runtime probing in gaps
- * G-125.
+ * row for it and falls back per cell.
  * @note [zh] 幂等；它还会把档位策略**重置**为本构建的默认值，所以测试可以在
  * `TearDown` 里调它来撤销 `infr_kernel_set_tier`。
  * @note [zh]
@@ -986,7 +1000,6 @@ const infr_kernel_desc *infr_kernel_find(const char *name, infr_dtype dtype, inf
  *            编进来了」。这**不是** CPU
  * 探测：本库的每一档都被构建它的基线覆盖，而关掉该 ISA
  * 的构建（`-march=armv8-a+nosimd`）根本登记不了那一行，于是按格退到 scalar。
- *            运行期探测的取舍见 gaps G-125。
  * @since 0.1.0
  */
 infr_status infr_kernel_init(void);
@@ -1107,7 +1120,7 @@ int infr_kernel_has(const char *name, infr_dtype dtype, infr_quant_kind quant, i
  *            extension, so there the pair degenerates into two serial windows plus bookkeeping.
  *            The earlier -18.2% / -32.7% figures are retracted: they came from a dot object that
  *            ignored `pixel_count` and therefore computed one window of each pair, so the number
- *            described half the convolution (gaps G-609). The rule therefore answers the fact
+ *            described half the convolution. The rule therefore answers the fact
  *            that decides it -- whether the extension is there -- and not how wide the register
  *            file is. It is a pure function of the build and of the core, not of the data, so it
  *            is safe to call per frame and needs no timing, no table and no I/O.
@@ -1124,7 +1137,7 @@ int infr_kernel_has(const char *name, infr_dtype dtype, infr_quant_kind quant, i
  *            **−4.5%**（0.3902 → 0.3726 指令/MAC），在 `cortex-a53` 上**倒赔 +3.9%**
  *            （0.7143 → 0.7425）——那颗核没有点积扩展，成对退化成两个串行窗口再加簿记。
  *            早先的 −18.2% / −32.7% 已作废：它们来自一个不认 `pixel_count` 的旧点积对象，
- *            每次只算一对里的一个窗口，量到的是一半的卷积（gaps G-609）。所以规则改为回答真正
+ *            每次只算一对里的一个窗口，量到的是一半的卷积。所以规则改为回答真正
  *            决定它的那个事实——扩展在不在——而不是寄存器文件有多宽。它是构建与核的纯函数、
  *            与数据无关，所以每帧调用都安全，不需要计时、不需要表、不碰 I/O。
  *
@@ -1140,7 +1153,11 @@ int infr_kernel_pairs_windows(void);
  * @brief [en] Register every scalar kernel compiled into this library
  * (idempotent).
  * @brief [zh] 注册本库内已编译的全部 scalar 内核（幂等）。
- * @return INFR_OK, or the first registration error (see infr_kernel_register).
+ * @return [en] INFR_OK, or the first registration error: `INFR_ERR_BUFFER_TOO_SMALL` when the
+ *         fixed registry table is full, or `INFR_ERR_INVALID_ARGUMENT` on a conflicting row or
+ *         a NULL body.
+ * @return [zh] INFR_OK，或第一次登记错误：固定注册表满时为 `INFR_ERR_BUFFER_TOO_SMALL`，
+ *         行冲突或实现体为空时为 `INFR_ERR_INVALID_ARGUMENT`。
  * @note [en] Exposed so a consumer (and the parity harness) can obtain the
  * reference implementations without knowing internal symbol names. A build that
  *            trims a scalar kernel also trims its row here.
@@ -1154,7 +1171,11 @@ infr_status infr_kernel_register_scalar(void);
  * @brief [en] Register the reverse (gradient) bodies this build contains;
  * idempotent.
  * @brief [zh] 注册本次构建包含的反向（梯度）体；幂等。
- * @return INFR_OK, or the first registration error (see infr_kernel_register).
+ * @return [en] INFR_OK, or the first registration error: `INFR_ERR_BUFFER_TOO_SMALL` when the
+ *         fixed registry table is full, or `INFR_ERR_INVALID_ARGUMENT` on a conflicting row or
+ *         a NULL body.
+ * @return [zh] INFR_OK，或第一次登记错误：固定注册表满时为 `INFR_ERR_BUFFER_TOO_SMALL`，
+ *         行冲突或实现体为空时为 `INFR_ERR_INVALID_ARGUMENT`。
  * @note [en] Deliberately **not** part of `infr_kernel_init`. A row that holds
  * the address of a body is a reference the linker cannot drop, so registering
  * the reverses at init would put every gradient body into an inference-only
@@ -1174,8 +1195,11 @@ infr_status infr_kernel_register_grad(void);
 /**
  * @brief [en] Register the Cortex-M DSP tier rows this build actually contains.
  * @brief [zh] 注册本次构建真正包含的 Cortex-M DSP 档位行。
- * @return [en] INFR_OK when every row registered (including the empty case).
- * @return [zh] 全部登记成功时返回 INFR_OK（空集也算成功）。
+ * @return [en] INFR_OK when every row registered (including the empty case);
+ *         `INFR_ERR_BUFFER_TOO_SMALL` when the registry table is full, or
+ *         `INFR_ERR_INVALID_ARGUMENT` on a conflicting row or a NULL body.
+ * @return [zh] 全部登记成功时返回 INFR_OK（空集也算成功）；注册表满时返回
+ *         `INFR_ERR_BUFFER_TOO_SMALL`，行冲突或实现体为空时返回 `INFR_ERR_INVALID_ARGUMENT`。
  * @note [en] On a target without `__ARM_FEATURE_DSP` this registers nothing and
  * returns INFR_OK: the tier is a capability of the build, not of the API, so a
  * caller does not have to know which core it runs on before asking.
@@ -1193,8 +1217,11 @@ infr_status infr_kernel_register_arm_m(void);
  * @brief [en] Register the AArch32/AArch64 NEON tier rows this build actually
  * contains.
  * @brief [zh] 注册本次构建真正包含的 AArch32/AArch64 NEON 档位行。
- * @return [en] INFR_OK when every row registered (including the empty case).
- * @return [zh] 全部登记成功时返回 INFR_OK（空集也算成功）。
+ * @return [en] INFR_OK when every row registered (including the empty case);
+ *         `INFR_ERR_BUFFER_TOO_SMALL` when the registry table is full, or
+ *         `INFR_ERR_INVALID_ARGUMENT` on a conflicting row or a NULL body.
+ * @return [zh] 全部登记成功时返回 INFR_OK（空集也算成功）；注册表满时返回
+ *         `INFR_ERR_BUFFER_TOO_SMALL`，行冲突或实现体为空时返回 `INFR_ERR_INVALID_ARGUMENT`。
  * @note [en] Same posture as the DSP tier: the tier is a capability of the
  * build. AArch64 always advertises `__ARM_NEON`, AArch32 only when the selected
  * FPU has it, so a build that cannot run the code cannot register the row
@@ -1219,8 +1246,11 @@ infr_status infr_kernel_register_arm_neon(void);
  * @brief [en] Register the RISC-V Vector tier rows this build actually
  * contains.
  * @brief [zh] 注册本次构建真正包含的 RISC-V Vector 档位行。
- * @return [en] INFR_OK when every row registered (including the empty case).
- * @return [zh] 全部登记成功时返回 INFR_OK（空集也算成功）。
+ * @return [en] INFR_OK when every row registered (including the empty case);
+ *         `INFR_ERR_BUFFER_TOO_SMALL` when the registry table is full, or
+ *         `INFR_ERR_INVALID_ARGUMENT` on a conflicting row or a NULL body.
+ * @return [zh] 全部登记成功时返回 INFR_OK（空集也算成功）；注册表满时返回
+ *         `INFR_ERR_BUFFER_TOO_SMALL`，行冲突或实现体为空时返回 `INFR_ERR_INVALID_ARGUMENT`。
  * @note [en] Same posture as the DSP and NEON tiers: the tier is a capability
  * of the build. GCC defines `__riscv_vector` only for `-march=...v...`, so a
  * build without the extension registers nothing and `infr_kernel_find` reports
@@ -1244,8 +1274,11 @@ infr_status infr_kernel_register_rvv(void);
 /**
  * @brief [en] Register the x86 (SSE2) tier rows this build actually contains.
  * @brief [zh] 注册本次构建真正包含的 x86（SSE2）档位行。
- * @return [en] INFR_OK when every row registered (including the empty case).
- * @return [zh] 全部登记成功时返回 INFR_OK（空集也算成功）。
+ * @return [en] INFR_OK when every row registered (including the empty case);
+ *         `INFR_ERR_BUFFER_TOO_SMALL` when the registry table is full, or
+ *         `INFR_ERR_INVALID_ARGUMENT` on a conflicting row or a NULL body.
+ * @return [zh] 全部登记成功时返回 INFR_OK（空集也算成功）；注册表满时返回
+ *         `INFR_ERR_BUFFER_TOO_SMALL`，行冲突或实现体为空时返回 `INFR_ERR_INVALID_ARGUMENT`。
  * @note [en] Same posture again, with one difference worth stating: SSE2 is
  * baseline on x86-64 but not on 32-bit x86, so the guard is the compiler's
  * answer and not an assumption about the machine the library happens to be
@@ -1265,6 +1298,11 @@ infr_status infr_kernel_register_x86(void);
  * @brief [en] Register the vendor rows; a no-op returning INFR_OK when no
  * vendor library is on.
  * @brief [zh] 注册厂商行；没有启用任何厂商库时是返回 INFR_OK 的空操作。
+ * @return [en] INFR_OK when no vendor library is configured or every row registered;
+ *         `INFR_ERR_BUFFER_TOO_SMALL` when the registry table is full, or
+ *         `INFR_ERR_INVALID_ARGUMENT` on a conflicting row or a NULL body.
+ * @return [zh] 未配置厂商库或全部登记成功时返回 INFR_OK；注册表满时返回
+ *         `INFR_ERR_BUFFER_TOO_SMALL`，行冲突或实现体为空时返回 `INFR_ERR_INVALID_ARGUMENT`。
  * @note [en] The tier exists in `infr_tier` whether or not a vendor library was
  * configured, so the call is unconditional like the other five: the registry,
  * not the caller, decides which rows exist.

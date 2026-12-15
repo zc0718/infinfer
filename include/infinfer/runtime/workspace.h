@@ -29,6 +29,8 @@ extern "C" {
  *            exists to make testable is an offset table that mixed the two units.
  * @note [zh] 偏移一律按字节、不按字。本契约要让其可测的参考缺陷，正是一张把两种
  *            单位混算的偏移表。
+ * @note [en] Claim `kat-cross-target` (L2), pinned by `k2_conv_micro` (KAT chain `k2`).
+ * @note [zh] 主张 `kat-cross-target`（L2），由 `k2_conv_micro`（KAT 链 `k2`）钉住。
  * @since 0.1.0
  */
 
@@ -160,10 +162,10 @@ infr_status infr_workspace_release(infr_workspace *ws, size_t mark);
  * @note [en] Why a hash and not a byte count: two layouts of the same total can differ in structure
  *           (a reordered slot, a different alignment), and a budget test comparing totals cannot see
  *           it. The order is part of the input on purpose -- swapping two slots changes the layout
- *           even when every size is identical (gaps G-681).
+ *           even when every size is identical.
  * @note [zh] 为什么是哈希而不是字节数：总数相同的两份布局可以结构不同（槽换了顺序、对齐变了），
  *           只比总数的预算测试看不见。顺序是**刻意的**输入——即使每个大小都一样，交换两个槽也算
- *           布局改变（gaps G-681）。
+ *           布局改变。
  * @since 0.1.0
  */
 uint32_t infr_workspace_layout_hash(const uint32_t *sizes_bytes, const uint32_t *alignments, uint32_t count);

@@ -12,12 +12,12 @@
  * this lambda alone grew by 667,714 instructions (cortex-a53, 3x3, C=64) while everything else
  * shrank -- pairing on a53 was a net loss for that one reason. Forcing it back in is worth -7.8% on
  * `cortex-a55` (0.3726 -> 0.3434 instructions per MAC) and -3.9% on `cortex-a53` (0.7425 ->
- * 0.7134), and the output is bit-identical (checksum -1610340897 on both grounds). gaps G-614.
+ * 0.7134), and the output is bit-identical (checksum -1610340897 on both grounds).
  *
  * gather 必须保持内联。`pixel_count` 给了它第二个调用点，GCC 于是不再内联：2026-12-10 逐符号差分
  * 实测，仅这个 lambda 就长了 667,714 条指令（cortex-a53，3×3，C=64），其余各项都在缩小——a53 上成对
  * 净亏的唯一原因就是它。强制内联回来值 **−7.8%**（a55，0.3726 → 0.3434 条/MAC）与 **−3.9%**
- * （a53，0.7425 → 0.7134），输出逐位相同（两腿校验和均为 −1610340897）。gaps G-614。 */
+ * （a53，0.7425 → 0.7134），输出逐位相同（两腿校验和均为 −1610340897）。 */
 #if defined(__GNUC__) || defined(__clang__)
 #define INFR_CONV2D_ALWAYS_INLINE __attribute__((always_inline))
 #else
@@ -381,10 +381,10 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
 #else
     /* The pair is an AArch64-only implementation, so the 32-bit build must not ask for it: the body
      * is compiled out there and asking anyway would leave the second window uncomputed -- the
-     * defect G-609 found in the int8 path's stale object. This is a build fact, not a second rule.
+     * defect found in the int8 path's stale object. This is a build fact, not a second rule.
      *
      * 成对是 **AArch64 专属**实现，32 位构建不能请求它：那里的体被编译掉了，请求它就会让第二个
-     * 窗口没人算——正是 G-609 在 int8 路径旧对象上发现的缺陷。这是构建事实，不是第二条规则。 */
+     * 窗口没人算——正是 int8 路径旧对象上发现的缺陷。这是构建事实，不是第二条规则。 */
     const uint32_t pair_slots = 1U;
 #endif
     const size_t window_floats =
@@ -447,11 +447,11 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
     /* Packed weights, once per call: the four-row tiles `vld4q_f32` wants, built from the rows the
      * caller handed us. The pack is O(out_c * window_len) once, against the O(MACs) the packed body
      * saves -- measured at 0.0012 instructions per MAC for the copy against 0.094 for the loads it
-     * removes (gaps G-621).
+     * removes.
      *
      * 打包权重，每次调用做一次：把调用方给的行重排成 `vld4q_f32` 想要的四行小块。打包是
      * O(out_c * window_len) 的一次开销，对的是打包体省下的 O(MACs)——实测拷贝值 0.0012 条/MAC，
-     * 而它去掉的装载值 0.094（gaps G-621）。 */
+     * 而它去掉的装载值 0.094。 */
     const float* packed_weights = nullptr;
 #if defined(__aarch64__)
     if ((!fused3x3) && (plan.groups == 1U) && (pair_slots == 2U) && ((plan.out_c % 8U) == 0U) &&
@@ -479,12 +479,12 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
 #if defined(__ARM_NEON) && !defined(__aarch64__)
     /* The 32-bit NEON tier reads the same tiles, one window per call (there is
      * no pair there: sixteen vector registers cannot hold sixteen
-     * accumulators, measured G-638). The tier check matters: a caller that
+     * accumulators, measured). The tier check matters: a caller that
      * forced the scalar row must not be handed a tiled buffer, because reading
      * it as rows would answer wrong numbers rather than fail.
      *
      * 32 位 NEON 档读同一套小块，一次一个窗口（那里没有成对：十六个向量寄存器
-     * 放不下十六个累加器，实测 G-638）。这里的档位判断是关键：强制选了标量行的
+     * 放不下十六个累加器，实测）。这里的档位判断是关键：强制选了标量行的
      * 调用者绝不能拿到分块缓冲——把它当行读会算出错的数字，而不是失败。 */
     if ((!fused3x3) && (plan.groups == 1U) && ((plan.out_c % 8U) == 0U) && ((plan.window_len % 4U) == 0U) &&
         (dot->tier == INFR_TIER_ARM_NEON)) {
@@ -495,11 +495,11 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
             const uint32_t k_tiles = plan.window_len / 4U;
             /* Row pointers hoisted out of the tile loop and the sixteen-element tile written as a
              * flat 4x4: the index expression form costs **twelve** instructions per float on this
-             * target (measured 0.036 instructions per MAC for the pack, G-643), which is a tenth of
+             * target (measured 0.036 instructions per MAC for the pack), which is a tenth of
              * what the packed body saves. Same permutation, three instructions per float.
              *
              * 行指针提到小块循环之外、十六个元素的块写成平铺的 4x4：下标表达式那种写法在这个
-             * 目标上每个 float 要**十二条**指令（实测打包占 0.036 条/MAC，G-643），是打包体省下
+             * 目标上每个 float 要**十二条**指令（实测打包占 0.036 条/MAC），是打包体省下
              * 的十分之一。同一个置换，每个 float 三条。 */
             for (uint32_t rb = 0U; rb < plan.out_c / 4U; ++rb) {
                 const float* r0 = weights + (static_cast<size_t>(rb) * 4U) * plan.window_len;
@@ -565,10 +565,10 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
 
             if (fused3x3) {
                 /* Depthwise: every channel owns its own window, so gather them all and
-         * let one call do the whole pixel (gaps G-129).
+         * let one call do the whole pixel.
          *
          * 深卷积：每个通道各有自己的窗口，所以全部 gather 好，一次调用算完整个
-         * 像素（gaps G-129）。 */
+         * 像素。 */
                 /* One window per **output** channel, not per group: with a single input
          * channel per group a dense convolution (`groups == 1`) and a depthwise
          * one (`groups == out_c`) differ only in which input channel each
@@ -582,12 +582,12 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
          * 通道读哪个输入通道，这个循环两种都覆盖。若按分组迭代，就只填了一个窗口、
          * 其余读到窗口之外——实测表现是 GraphConv2d 里「奇数输出元素为 0」。 */
                 /* Two gather paths, same result. Measured on the fused branch, the checked
-         * gather was ~4.5 ms of this layer's 4.9 ms once the calls were batched (gaps
-         * G-132); the split is now shared with the dense path below, where the same test
+         * gather was ~4.5 ms of this layer's 4.9 ms once the calls were batched; the split
+         * is now shared with the dense path below, where the same test
          * runs `kh * kw` times per output element rather than once per tap per channel.
          *
          * 两条 gather 路径，结果相同。在融合分支上实测：调用被批处理之后，带检查的 gather 占了
-         * 这一层 4.9 ms 里的约 4.5 ms（gaps G-132）；这个分叉现在与下面的稠密路径共用——在那里
+         * 这一层 4.9 ms 里的约 4.5 ms；这个分叉现在与下面的稠密路径共用——在那里
          * 同一次判断每个输出元素要跑 `kh * kw` 遍。 */
                 if (interior) {
                     for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
@@ -706,7 +706,7 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
                  * travels as `channel_count`, the weights of a group are contiguous
                  * (`out_per_group` rows of `window_len`), and the accumulators are contiguous too,
                  * so the activation vector is loaded once per blocked pass instead of once per
-                 * output channel. Measured on cortex-a55 (G-599): the fp32 operator goes from
+                 * output channel. Measured on cortex-a55: the fp32 operator goes from
                  * 1.194 to 0.9x instructions per MAC by this change alone.
                  *
                  * 整组一次调用，与下面的 int8 路径完全相同：行数走 `channel_count`，一组的权重是
@@ -838,10 +838,10 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                                (params->pad_right == 0U || params->pad_right == params->pad_w);
     const uint32_t in_c = input->shape.dims[3];
     /* Depthwise goes through the same seam: the runtime already spells it as a grouped convolution,
-     * and the backend owns the filter re-layout the vendor body needs (G-390). `out_c != in_c` is
+     * and the backend owns the filter re-layout the vendor body needs. `out_c != in_c` is
      * left out because that is a channel multiplier, and nothing has measured one yet.
      *
-     * 深卷积走同一个接缝：运行时本来就是把它写成分组卷积，而滤波重排由后端负责（G-390）。
+     * 深卷积走同一个接缝：运行时本来就是把它写成分组卷积，而滤波重排由后端负责。
      * `out_c != in_c` 暂未接入，因为那是通道倍数，目前一个也没量过。 */
     const bool groups_ok = params->groups == 1U || (params->groups == in_c && output->shape.dims[3] == in_c);
     /* LCOV_EXCL_START -- a build without a vendor library cannot enter this block: the size query
@@ -1053,23 +1053,23 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
      * has no zero point there is no array and the caller's bias goes through untouched. Before
      * this fold the correction was applied per pixel by a loop of its own -- 16,384 iterations,
      * 131,072 instructions, 7.1% of this operator -- to add a constant the requantiser adds
-     * anyway (gaps G-627).
+     * anyway.
      *
      * 上面那块数组现在连 bias 一起带着，再量化只加一次；输入没有零点时就没有这块数组，
      * 调用方的 bias 原样传下去。折叠之前，校正是靠一个逐像素循环加的——本形状 16,384 轮、
-     * 131,072 条指令、占本算子 7.1%——加的是再量化本来就会加的常量（gaps G-627）。 */
+     * 131,072 条指令、占本算子 7.1%——加的是再量化本来就会加的常量。 */
     const int32_t* eff_bias = (zero_fix != nullptr) ? zero_fix : bias;
 
     /* A per-channel filter's multiplier is resolved **once per call**, not once per output element.
      * `channel_multiplier` divides two doubles and converts the ratio to a Q0.31 pair, and the
      * measured cost of doing that per element was ~240 instructions per output element at C = 64
-     * (gaps G-518: 3,434 against 3,193 instructions per element, per-channel against per-tensor).
+     * (3,434 against 3,193 instructions per element, per-channel against per-tensor).
      * The pairs are 12 bytes per channel, which is the price of removing the division from the
      * inner loop; the caller's workspace is where that price is paid, and the header states it.
      *
      * 逐通道滤波器的乘子**每次调用解析一次**，而不是每个输出元素一次。`channel_multiplier` 要做
      * 一次双精度除法并把比值转成 Q0.31 对，而逐元素做这件事的实测代价在 C = 64 时约为**每个输出
-     * 元素 240 条指令**（gaps G-518：逐通道 3,434 对逐张量 3,193 条/元素）。每通道 12 字节就是
+     * 元素 240 条指令**（逐通道 3,434 对逐张量 3,193 条/元素）。每通道 12 字节就是
      * "把除法从内层循环里拿掉"的价钱；这笔钱付在调用方的工作区里，头文件写明了它。 */
     struct RequantPair {
         float multiplier;
@@ -1090,11 +1090,11 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
         /* The same pairs, flattened to the two-int32-per-channel form `requant` takes. Both arrays
          * are filled from one loop, so they cannot disagree, and `pair_flat` is what lets the
          * operator make **one** call per pixel instead of one per output channel: `infr_quant`
-         * documents the field, and the kernel reads it (gaps G-562).
+         * documents the field, and the kernel reads it.
          *
          * 同一批乘子对，摊成 `requant` 接受的"每通道两个 int32"形式。两个数组由同一个循环填出，
          * 不可能互相矛盾；正是 `pair_flat` 让算子能**每像素一次**调用而不是每输出通道一次：
-         * `infr_quant` 记录了这个字段，内核读它（gaps G-562）。 */
+         * `infr_quant` 记录了这个字段，内核读它。 */
         void* flat_raw = nullptr;
         status = infr_workspace_alloc(workspace, static_cast<size_t>(plan.out_c) * 2U * sizeof(int32_t),
                                       alignof(int32_t), &flat_raw);
@@ -1142,12 +1142,11 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
      * only on the three quantisation records, none of which changes inside the loops, and resolving
      * it costs a double division and a Q0.31 conversion -- measured at 528 instructions per pixel,
      * which made the "batched" per-tensor path slower than the per-channel one it was supposed to
-     * beat (250,037 against 216,246 instructions for the same convolution; gaps G-562).
+     * beat (250,037 against 216,246 instructions for the same convolution).
      *
      * 逐张量滤波器**每次调用**解析一次乘子，不是每像素一次。乘子只取决于三条量化记录，而它们在
      * 循环里都不变；解析它要一次 double 除法加一次 Q0.31 转换——实测 **528 条/像素**，正是它让
-     * "批处理"的逐张量路径比本该更贵的逐通道路径还慢（同一次卷积 250,037 对 216,246 条；
-     * gaps G-562）。 */
+     * "批处理"的逐张量路径比本该更贵的逐通道路径还慢（同一次卷积 250,037 对 216,246 条）。 */
     const bool per_tensor_filter = filter->quant.kind == INFR_QUANT_PER_TENSOR;
     infr_quant tensor_quant{};
     if (per_tensor_filter) {
@@ -1238,12 +1237,11 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                  * tap and independent of the channel, and on the interior there is nothing to test.
                  * With one group the window's `(ky, kx, ci)` order is the input's `(row, kx, ci)`
                  * order, so a whole window row is one contiguous byte run in the input and one
-                 * bulk move replaces `kw * in_c` scalar gathers (gaps G-555).
+                 * bulk move replaces `kw * in_c` scalar gathers.
                  *
                  * 与 fp32 路径同一个分叉、同一个理由：越界判断按抽头、与通道无关，而内部像素根本
                  * 没有可判的。只有一组时窗口的 `(ky, kx, ci)` 顺序就是输入的 `(行, kx, ci)` 顺序，
-                 * 于是一整行窗口在输入里是一段连续字节，一次批量移动代替 `kw * in_c` 次标量 gather
-                 * （gaps G-555）。 */
+                 * 于是一整行窗口在输入里是一段连续字节，一次批量移动代替 `kw * in_c` 次标量 gather。 */
                 gather_window(window, base_x, channel_base);
                 if (pw == 2U) {
                     gather_window(window + plan.window_len, base_x + static_cast<int32_t>(plan.stride_w), channel_base);
@@ -1252,13 +1250,13 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                 /* One call for the whole group: the row count travels as `channel_count`, which is
                  * how many output channels the call answers, and every tier's `dot` body loops rows
                  * outside its vector path. This is the call the earlier measurement priced at 41%
-                 * of the operator on the SoC (gaps G-558): the weights of a group are contiguous
+                 * of the operator on the SoC: the weights of a group are contiguous
                  * (`out_per_group` rows of `window_len`), and the accumulators are too, so nothing
                  * but the call boundary was ever between the two loops.
                  *
                  * 整组一次调用：行数走 `channel_count`（本次调用要答几个输出通道），每个档位的
                  * `dot` 体都在自己的向量路径**外面**套一层行循环。这就是早先测到在 SoC 上占算子
-                 * **41%** 的那个调用（gaps G-558）：一组的权重是连续的（`out_per_group` 行、
+                 * **41%** 的那个调用：一组的权重是连续的（`out_per_group` 行、
                  * 每行 `window_len`），累加器也是连续的，所以两个循环之间从来只隔着一个调用边界。 */
                 {
                     const uint32_t first = group * plan.out_per_group;
@@ -1316,17 +1314,16 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                     /* One call for the whole pixel, exactly like the per-tensor branch: the per-channel
                  * multipliers travel as data (`requant_pairs`), so batching no longer needs one call
                  * per output channel. Measured on the 8x8x4 -> 8 convolution: 216,246 -> 157,727
-                 * instructions, 27% of the operator, with the arithmetic and the rounding unchanged
-                 * (gaps G-562). What used to be here -- a zero-initialised 48-byte record, a double
+                 * instructions, 27% of the operator, with the arithmetic and the rounding unchanged.
+                 * What used to be here -- a zero-initialised 48-byte record, a double
                  * division and a Q0.31 conversion, per output element -- was ~240 instructions per
-                 * element before the pairs existed (gaps G-518).
+                 * element before the pairs existed.
                  *
                  * 整像素一次调用，和逐张量分支完全一样：逐通道乘子作为**数据**（`requant_pairs`）
                  * 一起过去，所以批处理不再需要"每输出通道一次调用"。8x8x4 → 8 通道的卷积实测：
-                 * 216,246 → 157,727 条指令，占整个算子 27%，而算术与舍入一个字都没变
-                 * （gaps G-562）。这里原来的做法——一条清零的 48 字节记录、一次双精度除法、一次
-                 * Q0.31 转换，每个输出元素一遍——在乘子对出现之前实测约 240 条指令/元素
-                 * （gaps G-518）。 */
+                 * 216,246 → 157,727 条指令，占整个算子 27%，而算术与舍入一个字都没变。
+                 * 这里原来的做法——一条清零的 48 字节记录、一次双精度除法、一次
+                 * Q0.31 转换，每个输出元素一遍——在乘子对出现之前实测约 240 条指令/元素。 */
                     const void* requant_inputs[2] = {accum_pw, eff_bias};
                     void* requant_outputs[1] = {pixel_pw};
                     status = requant->fn(requant_inputs, requant_outputs, plan.out_c, &element_quant);

@@ -7,12 +7,12 @@
  * every kernel and every composition accumulates in the order written, never as a fused
  * multiply-add. Clang honours the standard pragma, GCC needs its own spelling, and MSVC does not
  * contract unless asked. Without the pin, Apple clang on arm64 fuses the tail of a dot product and
- * the bitwise comparison against the training reference fails by one ulp (gaps G-231); the build
+ * the bitwise comparison against the training reference fails by one ulp; the build
  * files are the template's surface, which is why this cannot be a compile flag here.
  *
  * fp32 的求和顺序是契约的一部分，所以钉子下在源码里而不是构建里：每个内核与每个组合都按写下的顺序
  * 累加，绝不融成乘加。Clang 认标准 pragma，GCC 要它自己的写法，MSVC 不主动融合。没有这个钉子，
- * Apple clang 在 arm64 上会把点积尾部融成 FMA，与训练参考的逐位比较就差一个 ulp（gaps G-231）；
+ * Apple clang 在 arm64 上会把点积尾部融成 FMA，与训练参考的逐位比较就差一个 ulp；
  * 构建文件属于模板的表面，这正是它不能在这里做成编译选项的原因。
  */
 #if defined(__clang__)
@@ -271,9 +271,9 @@ infr_status infr_arm_neon_relu_i8(const void *const *inputs, void *const *output
 /**
  * @brief [en] int8 to fp32 dequantize: integer subtraction then one IEEE multiply, bitwise equal.
  * @brief [zh] int8 到 fp32 反量化：整数减法后一次 IEEE 乘法，逐位相等。
- * @note [en] The quantize direction is deliberately absent (gaps G-77): the reference divides and
+ * @note [en] The quantize direction is deliberately absent: the reference divides and
  *            AArch32 NEON has no IEEE divide, so a reciprocal body would be a different function.
- * @note [zh] 量化方向**故意缺席**（gaps G-77）：参考实现做除法，而 AArch32 NEON 没有 IEEE 除法，
+ * @note [zh] 量化方向**故意缺席**：参考实现做除法，而 AArch32 NEON 没有 IEEE 除法，
  *            用倒数写成的体会是另一个函数。
  * @since 0.1.0
  */
@@ -286,10 +286,9 @@ infr_status infr_arm_neon_dequantize_i8(const void *const *inputs, void *const *
  * @note [en] The cell was `na` while the row was called once per pixel, on the reasoning that a
  *            vector body would have to restate the double-domain rounding. It does not have to --
  *            each primitive has exactly one NEON counterpart -- and the scalar version costs 22.1%
- *            of the convolution's instructions (gaps G-615).
+ *            of the convolution's instructions.
  * @note [zh] 这一格曾长期记 `na`，理由是本行改为每像素一次调用后“剩下的只有访存”。但向量体并不需要
- *            重写舍入定义（每个原语恰好有一个 NEON 对应物），而标量体占了卷积 **22.1%** 的指令
- *            （gaps G-615）。
+ *            重写舍入定义（每个原语恰好有一个 NEON 对应物），而标量体占了卷积 **22.1%** 的指令。
  * @since 0.1.0
  */
 infr_status infr_arm_neon_requant_i32(const void *const *inputs, void *const *outputs, uint32_t element_count,
@@ -299,9 +298,9 @@ infr_status infr_arm_neon_requant_i32(const void *const *inputs, void *const *ou
  * @brief [en] int16 dot product with an int64 accumulator, bitwise identical to the reference.
  * @brief [zh] int64 累加的 int16 点积，与参考实现逐位相同。
  * @note [en] `vmlal_s16` accumulates in int32 and would wrap where the reference does not, so every
- *            product is widened to int64 before the add (gaps G-52).
+ *            product is widened to int64 before the add.
  * @note [zh] `vmlal_s16` 累加进 int32，会在参考实现不回绕的输入上回绕，所以每个乘积在相加前扩到
- *            int64（gaps G-52）。
+ *            int64。
  * @since 0.1.0
  */
 infr_status infr_arm_neon_fc_i16(const void *const *inputs, void *const *outputs, uint32_t element_count,

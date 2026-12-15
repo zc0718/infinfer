@@ -52,19 +52,19 @@
  * so the load share falls from 7.8% of the MACs to 7.0% -- and, more to the point, the sixteen
  * widening multiplies and their sixteen pairwise adds stay exactly the same per product. On
  * cortex-a53, where this body is the whole cost of the operator, the pass is 43 instructions for
- * 128 MAC against the four-row body's 25 for 64 (gaps G-635).
+ * 128 MAC against the four-row body's 25 for 64.
  *
  * The high half is `smull2` through `vmull_high_s8`; spelling it with two `vget_high_s8` calls
- * makes the compiler move each high half first (G-632). Same products into the same accumulators,
+ * makes the compiler move each high half first. Same products into the same accumulators,
  * so the answer is bitwise equal to the four-row body and to the scalar one.
  *
  * 八行一轮，给必须逐个手工加宽乘积的那条腿用。
  *
  * 四行用五次装载换六十四个乘积，八行用九次换一百二十八个，于是装载占比从 7.8% 降到 7.0%；
  * 更关键的是每个乘积仍然是一次加宽乘加配对加，一点没变。在**这条体就是整算子成本**的
- * cortex-a53 上，一轮 43 条答 128 次乘加，而四行体是 25 条答 64 次（gaps G-633）。
+ * cortex-a53 上，一轮 43 条答 128 次乘加，而四行体是 25 条答 64 次。
  *
- * 高半走 `vmull_high_s8`（即 `smull2`）；写成两次 `vget_high_s8` 会让编译器先搬高半（G-632）。
+ * 高半走 `vmull_high_s8`（即 `smull2`）；写成两次 `vget_high_s8` 会让编译器先搬高半。
  * 同样的乘积进同样的累加器，所以答案与四行体和标量体逐位相同。 */
 #if defined(__aarch64__)
 static void infr_arm_neon_dot_eight_block(const int8_t *x, const int8_t *w, uint32_t element_count, int32_t *out) {
@@ -149,12 +149,12 @@ static void infr_arm_neon_dot_four(const int8_t *x, const int8_t *w, uint32_t el
         /* The high half of a product is `smull2`, one instruction that takes both vectors whole.
          * Spelling it as `vmull_s8(vget_high_s8(a), vget_high_s8(b))` makes the compiler
          * materialise each high half first -- five `mov dN, vN.d[1]` per pass on this build --
-         * which is 16% of the pass and produces the same products (gaps G-632). ARMv7 NEON has
+         * which is 16% of the pass and produces the same products. ARMv7 NEON has
          * no `smull2`, so the 32-bit build keeps the extraction.
          *
          * 乘积的高半是用一条 `smull2` 就够的，它直接吃两个完整向量的高八位。写成
          * `vmull_s8(vget_high_s8(a), vget_high_s8(b))` 会让编译器先各自取高半——本构建上每轮
-         * 五条 `mov dN, vN.d[1]`，占一轮的 16%，而乘积完全相同（gaps G-632）。ARMv7 NEON 没有
+         * 五条 `mov dN, vN.d[1]`，占一轮的 16%，而乘积完全相同。ARMv7 NEON 没有
          * `smull2`，所以 32 位构建保留取半写法。 */
 #if defined(__aarch64__)
         acc0 = vpadalq_s16(acc0, vmull_s8(vget_low_s8(vx), vget_low_s8(b0)));
@@ -224,8 +224,8 @@ static void infr_arm_neon_dot_four(const int8_t *x, const int8_t *w, uint32_t el
  * once instead of twice. The first attempt at this (`measure_a7_dot_i8_shape.c`,
  * body D1) brought all eight weight vectors in first and measured 0.4996 -- the
  * eight live loads push the accumulators out of the register bank, the same
- * failure G-594 recorded for the fp32 block. Loading each vector where it is
- * used measures 0.4215 against the four-row body's 0.4470 (gaps G-644), so this
+ * failure recorded for the fp32 block. Loading each vector where it is
+ * used measures 0.4215 against the four-row body's 0.4470, so this
  * body is the second shape, not the first.
  *
  * Every accumulator still folds the same int16 products in the same sequence, so
@@ -235,8 +235,8 @@ static void infr_arm_neon_dot_four(const int8_t *x, const int8_t *w, uint32_t el
  *
  * 四行体一轮五条装载答 64 次乘加；八行是九条答 128 次，于是激活装载与这一轮自
  * 己的簿记从付两次变成付一次。第一版（原型里的 D1）先把八条权重全取进来，实测
- * 0.4996——八条同时活着会把累加器挤出寄存器堆，正是 G-594 在 fp32 块上记过一次
- * 的失败。改为"取来即用"后实测 0.4215，四行体是 0.4470（gaps G-644），所以这里
+ * 0.4996——八条同时活着会把累加器挤出寄存器堆，正是 fp32 块上记过的那一次
+ * 的失败。改为"取来即用"后实测 0.4215，四行体是 0.4470，所以这里
  * 写的是第二种形状，不是第一种。
  *
  * 每个累加器仍按同样次序吃同样的 int16 乘积，所以和与"八次四行"逐位相同。 */
@@ -255,13 +255,13 @@ static void infr_arm_neon_dot_eight32(const int8_t *x, const int8_t *w, uint32_t
 
     /* The loop below is assembly because the C shape of the same arithmetic
      * spends twenty integer instructions per pass on eight pointers the
-     * compiler will not keep in registers (G-645 measured the loop: 60
+     * compiler will not keep in registers (the loop measured 60
      * instructions for 128 MACs). Here the eight pointers live in r4-r11, every
      * load is post-indexed, and the pass is 1 + 8 x 5 + 2 = 43 instructions for
      * the same 128 MACs. Measured in `qa/measure/measure_a7_dot_i8_shape.c`
      * before it was written here: **0.36495** per MAC against the four-row
      * body's 0.44421, and every row checked against a scalar reference on a
-     * 16-element pass (gaps G-646).
+     * 16-element pass.
      *
      * The multiplication and the accumulation order are the ones the C body
      * used -- `vmull.s8` low half then high half, `vpadal.s16` into the same
@@ -272,10 +272,10 @@ static void infr_arm_neon_dot_eight32(const int8_t *x, const int8_t *w, uint32_t
      * counts that are a whole number of sixteen-element passes.
      *
      * 这段循环写成汇编，是因为同一份算术的 C 形状每轮要拿二十条整数指令去维护
-     * 编译器不肯留在寄存器里的八个指针（G-645 量过：60 条答 128 次乘加）。这里
+     * 编译器不肯留在寄存器里的八个指针（量过：60 条答 128 次乘加）。这里
      * 八个指针占 r4-r11、每条装载都是后索引，一轮只要 43 条。写进这里之前在
      * `qa/measure/measure_a7_dot_i8_shape.c` 里量过：**0.36495** 条/MAC，四行
-     * 体是 0.44421，且每一行都对着标量参考核过（gaps G-646）。乘积与累加次序
+     * 体是 0.44421，且每一行都对着标量参考核过。乘积与累加次序
      * 与 C 体相同，所以和逐位一致——parity 用例与 k3 链钉的就是这一条。
      *
      * 没有标量尾巴：上面的分派只在元素数是十六的整数倍时调用它。 */
@@ -393,12 +393,12 @@ infr_arm_neon_dot_four_dp(const int8_t *x, const int8_t *w, uint32_t element_cou
     /* `vaddvq_s32` is aarch64's `addv`: one instruction, no memory. The portable spelling it
      * replaces -- store the four lanes into an array and add them as scalars -- costs a
      * stack round trip per accumulator and measures 263 instructions of fixed cost per
-     * call in the paired body (G-626). Integer addition is associative and exact, so the
+     * call in the paired body. Integer addition is associative and exact, so the
      * result is bit-identical whichever order the hardware folds the lanes in.
      *
      * `vaddvq_s32` 是 aarch64 的 `addv`：一条指令、不碰的内存。它替掉的写法——把四个
      * 通道存进数组再按标量相加——每个累加器都要一次栈往返，在成对体里实测每次调用固定
-     * 263 条（G-626）。整数加法可结合且精确，所以硬件怎么折通道，结果都逐位相同。 */
+     * 263 条。整数加法可结合且精确，所以硬件怎么折通道，结果都逐 位相同。 */
     t0 = vaddvq_s32(acc0);
     t1 = vaddvq_s32(acc1);
     t2 = vaddvq_s32(acc2);
@@ -499,13 +499,13 @@ infr_arm_neon_dot_eight_dp(const int8_t *x, const int8_t *w, uint32_t element_co
 }
 /* Two windows per weight load: eight weight vectors feed sixteen dot products instead of eight.
  *
- * This is the lever G-603 priced: a window costs eight weight loads whether or not anything else
+ * This is the lever the measurement priced: a window costs eight weight loads whether or not anything else
  * wants them, so a second window rides along for eight more `sdot` and nothing else. Each row of
  * each window still takes its elements in ascending sixteen-wide steps into its own accumulator,
  * and `sdot` is exact for int8 into int32, so the answer is bitwise identical to the one-window
  * body.
  *
- * 一次权重装载服务两个窗口：八条权重向量喂十六个点积而不是八个。这正是 G-603 定价的那一档：
+ * 一次权重装载服务两个窗口：八条权重向量喂十六个点积而不是八个。这正是上面量到的那一档：
  * 一个窗口无论如何都要付八次权重装载，第二个窗口就只多八条 `sdot`。每个窗口的每一行仍按升序十六宽
  * 步进吃进自己的累加器，而 `sdot` 对 int8 是精确的，所以结果与单窗口体逐位相同。
  */
@@ -520,11 +520,11 @@ infr_arm_neon_dot_two_x_eight_dp(const int8_t *xa, const int8_t *xb, const int8_
      * the compiler keep a running offset in a register and spend four instructions per pass
      * (`sub`, `mov`, `add`, `cmp`) on it; advancing the pointers turns all ten loads into
      * post-indexed ones and the pass drops from 30 instructions to 27 for the 256 MAC it
-     * answers (G-631). Same products, same accumulators, same order.
+     * answers. Same products, same accumulators, same order.
      *
      * 指针推进，而不是用计数重算偏移。写成 `w1 + i` 会让编译器把一个游标寄存器维持着，每轮
      * 花四条指令（`sub`、`mov`、`add`、`cmp`）在它上面；改成推进之后十次装载全变成后索引
-     * 寻址，一轮从 30 条降到 27 条（它答的是 256 次乘加，G-631）。同样的乘积、同样的累加器、
+     * 寻址，一轮从 30 条降到 27 条（它答的是 256 次乘加）。同样的乘积、同样的累加器、
      * 同样的次序。 */
     const int8_t *px = xa;
     const int8_t *py = xb;
@@ -735,7 +735,7 @@ static void infr_arm_neon_dot_one_window(const int8_t *x, const int8_t *w, uint3
          * 32 位的八行体没有标量尾巴，所以只在元素数是十六的整数倍时用它；其它
          * 形状原样走四行路径。`r` 必须在 `if` **之前**归零：条件不成立时那一行
          * `for (r = 0U; ...)` 根本不执行，后面的四行循环就会从一个未初始化的行
-         * 号开始（k3 链当场在 `dot/int8` 长度 1 上抓到，G-644）。 */
+         * 号开始（k3 链当场在 `dot/int8` 长度 1 上抓到）。 */
         r = 0U;
         if ((element_count % 16U) == 0U) {
             for (r = 0U; r + 8U <= rows; r += 8U) {

@@ -32,6 +32,8 @@ extern "C" {
  *            reports three numbers, and this is the one that keeps growing when a program leaks.
  * @note [zh] 这里的字节**不**计入 `workspace` 或 `activation`：预算报三个数，而程序漏的时候一直
  *            在涨的就是这一个。
+ * @note [en] Claim `on-device-adaptation` (L2), pinned by `k7_adapt` (KAT chain `k7`).
+ * @note [zh] 主张 `on-device-adaptation`（L2），由 `k7_adapt`（KAT 链 `k7`）钉住。
  * @since 0.1.0
  */
 

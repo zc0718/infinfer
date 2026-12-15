@@ -45,19 +45,19 @@
  * `fmaf` here fuses **this** accumulation, in **this** body, and leaves every
  * other tier and every other expression on the two-rounding definition.
  *
- * The cost is real and is recorded as a gap (G-649): on an FPU M-profile target
+ * The cost is real: on an FPU M-profile target
  * the last bits of an fp32 dot product are no longer the two-rounding answer.
  * The measured benefit is the reason it was taken: 4.60 -> 3.60 instructions
  * per MAC on cortex-m4f (8 `vmul` + 8 `vadd` become 8 `vfma` per eight MACs).
  *
  * It is **opt-in** (`-DINFR_FMA`), and the default is the two-rounding body.
- * That is a correction to G-649, made after the first version of this change
+ * That is a correction, made after the first version of this change
  * turned the hard-float leg of the whole-MobileNetV3 chain red: `k2m` bakes its
  * expectation on the host, so the fused target answered exit 11 (expectation
  * mismatch) on `m4-an386:fpv4` while passing on the soft-float variant. The
  * price of the fusion was mispriced -- it is not "the last bits differ", it is
  * "every whole-model chain that compares bit for bit stops being able to". A
- * build that wants the 3.60 buys exactly that, knowingly (gaps G-650).
+ * build that wants the 3.60 buys exactly that, knowingly.
  *
  * Targets without a fused MAC -- the soft-float M0/M3 builds, x86-64 SSE2, and
  * every non-M platform -- keep `acc += x * w` unchanged, bit for bit, fused or
@@ -65,11 +65,11 @@
  *
  * 显式融合，只在一类目标上开：FPU 带融合乘加的 M 档核。
  *
- * 它是**可选**的（`-DINFR_FMA`），默认仍是两次舍入的体。这是对 G-649 的更正：
+ * 它是**可选**的（`-DINFR_FMA`），默认仍是两次舍入的体。这是对上一版做法的更正：
  * 那一版让整张 MobileNetV3 的硬浮点腿当场变红——`k2m` 的期望在宿主烘焙，融合后
  * 目标端回答 exit 11（期望不符），而 soft 变体照过。所以融合的价钱被估漏了：
  * 不是"末几位不同"，而是"所有逐位对拍的整网链都失去资格"。想要 3.60 的构建，
- * 就要**知情地**买下这一条（gaps G-650）。
+ * 就要**知情地**买下这一条。
  *
  * 为什么用显式 `fmaf` 而不是 `-ffp-contract=fast`：那个开关会让编译器在**每个**
  * 目标上**静默地**熔掉它愿意熔的任何表达式，于是"跨目标逐位相等"就变成编译器
@@ -77,7 +77,7 @@
  * `-ffp-contract=off` 时写的正是这条理由）。在这里写 `fmaf` 只熔**这一处**累加、
  * 只在这个体里，其它档位与其它表达式仍留在两次舍入的定义上。
  *
- * 代价是真的，并已记账（G-649）：在带 FPU 的 M 档目标上，fp32 点积的末几位不再
+ * 代价是真的：在带 FPU 的 M 档目标上，fp32 点积的末几位不再
  * 是两次舍入的答案。换来的是实测 4.60 -> 3.60 条/MAC（八次乘加里 8 `vmul` +
  * 8 `vadd` 变成 8 `vfma`）。
  *
@@ -102,12 +102,12 @@ static float infr_scalar_dot_f32(const float *x, const float *w, uint32_t elemen
      * is the loop test, which is two of the six instructions one MAC costs on a Cortex-M with the
      * FPU on (measured 6.00 instructions per MAC unrolled-by-one, 4.25 eight wide). It cannot buy
      * an `VMLA`: `FP_CONTRACT` is pinned off at the top of this file and fusing the multiply into
-     * the accumulate would change the rounding the reference is defined by (gaps G-231).
+     * the accumulate would change the rounding the reference is defined by.
      *
      * 循环体按八宽展开，**但不重组求和**：八条语句仍按升序累加进同一个累加器，于是每个部分和都是
      * 逐条循环会产生的那一个，结果逐位相同。展开买到的是循环判断——在开了 FPU 的 Cortex-M 上，一个
      * MAC 六条指令里有两条是它（实测逐条 6.00 条/MAC，八宽 **4.25**）。它买不到 `VMLA`：本文件顶部
-     * 把 `FP_CONTRACT` 钉成 off，把乘法融进累加会改掉参考定义的那个舍入（gaps G-231）。 */
+     * 把 `FP_CONTRACT` 钉成 off，把乘法融进累加会改掉参考定义的那个舍入。 */
     for (; i + 8U <= element_count; i += 8U) {
         INFR_SCALAR_F32_ACC(acc, x[i], w[i]);
         INFR_SCALAR_F32_ACC(acc, x[i + 1U], w[i + 1U]);

@@ -1,24 +1,87 @@
 /*!
- * @mainpage Introduction
+ * @mainpage infinfer C API reference
  *
- * Welcome to API documentation of this project!
+ * @section intro_sec [en] What this is
+ *     A portable C11/C++17 compute-graph runtime for embedded inference and
+ *     on-device adaptation. One C ABI reaches three faces: kernels (what a
+ *     computation is), the graph runtime (how tensors and lifetimes are
+ *     managed) and the backend capability hook (what a vendor library can
+ *     answer).
+ * @section intro_sec [zh] 这是什么
+ *     一个可移植的 C11/C++17 计算图运行时，面向嵌入式推理与端侧自适应。
+ *     一套 C ABI 到达三个面孔：内核（计算是什么）、图运行时（张量与生命周期
+ *     如何管理）和后端能力钩子（厂商库能回答什么）。
  *
- * @section intro_sec [en] demonstration
- *     This is simple demo main page
- * @section intro_sec [zh] 演示
- *     这是一个简单的演示主页
+ * @section faces_sec [en] Three faces
+ *     \li **Kernel**: a pure function of pointers, lengths, dtype and quant. It
+ *     carries no shape and no stride; the graph layer owns both.
+ *     \li **Graph runtime**: slots own storage, nodes name an operator and its
+ *     operand slots, and an execution mode (`INFR_GRAPH_EVAL`,
+ *     `INFR_GRAPH_GRAD`, `INFR_GRAPH_STEP`) decides which legs may allocate.
+ *     \li **Backend**: the compiled-in vendor library is reached through a
+ *     capability question and an operation call; the composed layers decide
+ *     when to ask.
+ * @section faces_sec [zh] 三个面孔
+ *     \li **内核**：只认指针、长度、dtype 与 quant 的纯函数，不带形状也不带
+ *     步长；形状与步长归图层所有。
+ *     \li **图运行时**：槽拥有存储，节点给出算子及其操作数槽，执行模式
+ *     （`INFR_GRAPH_EVAL`、`INFR_GRAPH_GRAD`、`INFR_GRAPH_STEP`）决定可以从
+ *     哪几条腿分配。
+ *     \li **后端**：编进来的厂商库通过一次能力询问与一次操作调用到达；何时
+ *     询问由组合层决定。
  *
- * @section features_sec features
- *     - cross-platform
- *     - modularization
- *     - integratable
+ * @section headers_sec [en] Header-to-entry map
+ *     | Header | Reach for it when |
+ *     |--------|-------------------|
+ *     | `infinfer.h` | the one include a consumer needs; it pulls in every public contract header |
+ *     | `kernel/kernel.h` | registering or finding a kernel, reading the dtype/quant/tier vocabulary |
+ *     | `format/container.h` | opening a `.infr` container and reading its sections |
+ *     | `format/blob_graph.h` | decoding the graph out of a `.infr` image |
+ *     | `runtime/tensor.h` | shapes, dtypes and tensor views |
+ *     | `runtime/workspace.h` | the reusable scratch leg |
+ *     | `runtime/state.h` | the persistent (parameter) leg |
+ *     | `runtime/activation.h` | the leg retained across modes |
+ *     | `runtime/graph.h` | the composed operators and their parameter records |
+ *     | `runtime/graph_exec.h` | initialising and running a graph in each mode |
+ *     | `runtime/backend.h` | asking what the compiled-in vendor backend can do |
+ *     | `runtime/kv_cache.h` | the key/value cache for decoder attention |
+ * @section headers_sec [zh] 头文件到入口的映射
+ *     | 头文件 | 什么时候找它 |
+ *     |--------|--------------|
+ *     | `infinfer.h` | 消费方唯一需要包含的头；它引入全部公开契约头 |
+ *     | `kernel/kernel.h` | 注册或查找内核，读 dtype/quant/tier 词表 |
+ *     | `format/container.h` | 打开 `.infr` 容器并读取它的段 |
+ *     | `format/blob_graph.h` | 从 `.infr` 映像里解码出图 |
+ *     | `runtime/tensor.h` | 形状、dtype 与张量视图 |
+ *     | `runtime/workspace.h` | 可复用暂存腿 |
+ *     | `runtime/state.h` | 持久（参数）腿 |
+ *     | `runtime/activation.h` | 跨模式保留腿 |
+ *     | `runtime/graph.h` | 组合算子及其参数记录 |
+ *     | `runtime/graph_exec.h` | 在各模式下初始化与运行图 |
+ *     | `runtime/backend.h` | 询问编进来的厂商后端能做什么 |
+ *     | `runtime/kv_cache.h` | 解码器注意力的键/值缓存 |
  *
- * @section usage_sec usage
- *     include headers in code:
- *     @code{.cpp}
- *     #include "mylib.h"
- *     @endcode
+ * @section status_sec [en] Status codes
+ *     Every fallible call returns `infr_status`. `INFR_OK` is zero; the four
+ *     refusals are `INFR_ERR_INVALID_ARGUMENT`, `INFR_ERR_UNSUPPORTED`,
+ *     `INFR_ERR_BUFFER_TOO_SMALL` and `INFR_ERR_NOT_IMPLEMENTED`. A refusal
+ *     is a contract answer, not a crash: callers branch on it and never
+ *     ignore it.
+ * @section status_sec [zh] 状态码词表
+ *     每个可失败的调用都返回 `infr_status`。`INFR_OK` 为零；四种拒绝是
+ *     `INFR_ERR_INVALID_ARGUMENT`、`INFR_ERR_UNSUPPORTED`、
+ *     `INFR_ERR_BUFFER_TOO_SMALL` 与 `INFR_ERR_NOT_IMPLEMENTED`。拒绝是契约
+ *     给出的答案，不是崩溃：调用方对它分支，绝不忽略。
  *
- * @author Chen Zhang <chen.zhang_06sept@foxmail.com>
- * @since 1.0
+ * @section scope_sec [en] What this reference does not cover
+ *     It does not say which model to ship, which tier wins on a given board,
+ *     or whether a quantised model is accurate enough. Those are task
+ *     decisions: they come from measurements and model evidence, not from the
+ *     API reference. This reference states the contract of each declaration.
+ * @section scope_sec [zh] 本参考不覆盖什么
+ *     它不回答该发布哪个模型、哪一档在给定板子上更快、量化后的模型精度是否
+ *     够用。这些是任务决策：来自测量与模型证据，而不是 API 参考。本参考只
+ *     陈述每个声明的契约。
+ *
+ * @since 0.1.0
  */

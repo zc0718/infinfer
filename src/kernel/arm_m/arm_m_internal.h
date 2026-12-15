@@ -7,12 +7,12 @@
  * every kernel and every composition accumulates in the order written, never as a fused
  * multiply-add. Clang honours the standard pragma, GCC needs its own spelling, and MSVC does not
  * contract unless asked. Without the pin, Apple clang on arm64 fuses the tail of a dot product and
- * the bitwise comparison against the training reference fails by one ulp (gaps G-231); the build
+ * the bitwise comparison against the training reference fails by one ulp; the build
  * files are the template's surface, which is why this cannot be a compile flag here.
  *
  * fp32 的求和顺序是契约的一部分，所以钉子下在源码里而不是构建里：每个内核与每个组合都按写下的顺序
  * 累加，绝不融成乘加。Clang 认标准 pragma，GCC 要它自己的写法，MSVC 不主动融合。没有这个钉子，
- * Apple clang 在 arm64 上会把点积尾部融成 FMA，与训练参考的逐位比较就差一个 ulp（gaps G-231）；
+ * Apple clang 在 arm64 上会把点积尾部融成 FMA，与训练参考的逐位比较就差一个 ulp；
  * 构建文件属于模板的表面，这正是它不能在这里做成编译选项的原因。
  */
 #if defined(__clang__)
@@ -39,7 +39,7 @@
  *            to the scalar loop: `SXTAB16`/`SXTB16` widen a **pair** of int8 lanes out of a 32-bit
  *            word in one instruction, where the old body paid `ldrsb` + `uxth` + `orr` per lane.
  *            Measured on `mps2-an386` at `-O2`: 6.00 instructions per MAC before, 3.25 after, and
- *            the scalar loop's own 5.00 (gaps G-543, G-549).
+ *            the scalar loop's own 5.00.
  * @note [en] Bit-exact by construction, not by luck: every product is an exact int8 x int8, and
  *            `SMLAD` adds two of them into the accumulator with the same 32-bit modular arithmetic
  *            the scalar `acc += x[i] * w[i]` performs, so the result cannot depend on the grouping.
@@ -70,7 +70,7 @@
  *            the one thing the intrinsics here cannot express: written as `v >> 8` the compiler
  *            emits a separate `ror`, which is exactly the two instructions per four lanes that
  *            separated this body from CMSIS-NN (measured 3.25 instructions per MAC written that
- *            way, 2.50 with this form, 2.375 for CMSIS-NN; gaps G-549/G-552). Four lines of
+ *            way, 2.50 with this form, 2.375 for CMSIS-NN). Four lines of
  *            inline assembly buy 23% of the kernel.
  * @note [en] Still a **pure integer** operation, so the result cannot depend on the spelling; `k3`
  *            re-checks that on the target rather than on the host.
@@ -78,7 +78,7 @@
  *            做同一条指令。这里的旋转**是一条指令**，因为编码把它当操作数（`SXTB16 rd, rm, ROR #8`），
  *            而这正是 intrinsic 表达不了的那一件事：写成 `v >> 8` 编译器会单独发一条 `ror`，那恰好
  *            就是这个体与 CMSIS-NN 之间每四个车道两条指令的差距（实测写成那样 3.25 条/MAC，本写法
- *            **2.50**，CMSIS-NN 2.375；gaps G-549/G-552）。四行内联汇编换来内核的 23%。
+ *            **2.50**，CMSIS-NN 2.375）。四行内联汇编换来内核的 23%。
  * @note [zh] 仍然是**纯整数**运算，结果不可能依赖写法；由 `k3` 在目标上而不是宿主上复核。
  * @param v [en] Four int8 values packed in one word.
  * @param v [zh] 打包在一个字里的四个 int8。
@@ -103,12 +103,12 @@ static inline int32_t infr_arm_m_mac4(const int8_t *x, const int8_t *w, int32_t 
      * [23:16] = b3, giving (b1, b3). Getting this wrong is silent: shifting by 16 instead puts a
      * zero in the high lane, so the pair sums x2*w2 twice and never adds x1*w1 or x3*w3 -- the
      * counts stay identical and only a bitwise comparison can see it (the `k3` tier parity did,
-     * exit 21 on the `fc` int8 cell; gaps G-549).
+     * exit 21 on the `fc` int8 cell).
      *
      * `SXTB16` 取的是 bit[7:0] **与 bit[23:16]**，不是 [7:0] 与 [15:8]：一次调用给出车道
      * (b0, b2)。所以第二次要右移 **8** 位，让 [7:0] = b1、[23:16] = b3，得到 (b1, b3)。写错是
      * 静默的：右移 16 会让高车道变成 0，于是 x2*w2 被加了两遍、x1*w1 与 x3*w3 一次都没加——指令数
-     * 一模一样，只有逐位比较看得见（`k3` 档位对拍就看见了，`fc` int8 格退出 21；gaps G-549）。 */
+     * 一模一样，只有逐位比较看得见（`k3` 档位对拍就看见了，`fc` int8 格退出 21）。 */
     acc = __smlad(__sxtb16(vx), __sxtb16(vw), acc);
     acc = __smlad(infr_arm_m_lanes_hi(vx), infr_arm_m_lanes_hi(vw), acc);
     return acc;
@@ -118,9 +118,9 @@ static inline int32_t infr_arm_m_mac4(const int8_t *x, const int8_t *w, int32_t 
  * @brief [zh] 八个 int8 乘积加进一个累加器：两组 `MAC4` 共用一次循环判断。
  * @note [en] The loop test is four instructions of the fifteen that one `MAC4` group costs, so
  *            doubling the group halves that share. Measured on `mps2-an386`: 4.00 instructions per
- *            MAC for the four-wide loop, 3.00 for the eight-wide one (gaps G-549).
+ *            MAC for the four-wide loop, 3.00 for the eight-wide one.
  * @note [zh] 一次循环判断是一条 `MAC4` 组十五条指令里的四条，所以把组加倍就把它摊薄一半。在
- *            `mps2-an386` 上实测：四宽循环 4.00 条/MAC，八宽 3.00 条/MAC（gaps G-549）。
+ *            `mps2-an386` 上实测：四宽循环 4.00 条/MAC，八宽 3.00 条/MAC。
  * @param x [en] Left operand, eight int8 values.
  * @param x [zh] 左操作数，八个 int8。
  * @param w [en] Right operand, eight int8 values.
@@ -142,10 +142,9 @@ static inline int32_t infr_arm_m_mac8(const int8_t *x, const int8_t *w, int32_t 
  * @note [en] The loop test is now one instruction per sixteen MACs (0.06), which is where this
  *            stops paying: the remaining cost is `ldr`+`SXTB16`+`SMLAD` arithmetic, and CMSIS-NN
  *            is at 2.375 with the same instruction set. Measured 2.75 per MAC with the eight-wide
- *            group (gaps G-552).
+ *            group.
  * @note [zh] 循环判断现在是每十六个 MAC 一条指令（0.06），也就到此为止：剩下的全是
- *            `ldr`+`SXTB16`+`SMLAD` 算术，而 CMSIS-NN 用同一套指令集是 2.375。八宽时实测 2.75 条/MAC
- *            （gaps G-552）。
+ *            `ldr`+`SXTB16`+`SMLAD` 算术，而 CMSIS-NN 用同一套指令集是 2.375。八宽时实测 2.75 条/MAC。
  * @param x [en] Left operand, sixteen int8 values.
  * @param x [zh] 左操作数，十六个 int8。
  * @param w [en] Right operand, sixteen int8 values.

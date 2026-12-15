@@ -31,6 +31,8 @@ extern "C" {
  *            the individual pieces.
  * @note [zh] 其余运行时头（graph/tensor/backend/postprocess）落地后会并入本文件；
  *            消费方应只包含本头，而不是各个分件。
+ * @note [en] Claim `kat-cross-target` (L2), pinned by `k2_conv_micro` (KAT chain `k2`).
+ * @note [zh] 主张 `kat-cross-target`（L2），由 `k2_conv_micro`（KAT 链 `k2`）钉住。
  * @since 0.1.0
  */
 

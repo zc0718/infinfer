@@ -65,6 +65,8 @@ extern "C" {
  *            反向都需要——`fc` 要 `(M, N, K)` 才知道每个偏导落在哪，`sum`
  * 要知道输入多大才能广播进去。 它们正确的依据不是这段注释，而是读 `grad[first]`
  * 的那个有限差分用例。
+ * @note [en] Claim `on-device-adaptation` (L2), pinned by `k7_adapt` (KAT chain `k7`).
+ * @note [zh] 主张 `on-device-adaptation`（L2），由 `k7_adapt`（KAT 链 `k7`）钉住。
  * @since 0.1.0
  */
 
@@ -502,9 +504,11 @@ infr_status infr_graph_forward(infr_graph *graph);
  * @param n_tokens [en] How many passes to run; `0` runs none.
  * @param n_tokens [zh] 要跑几遍；`0` 一遍也不跑。
  * @return [en] `INFR_OK` when every pass succeeded, `0` included; otherwise the first status
- *         `infr_graph_forward` answered.
+ *         `infr_graph_forward` answered: `INFR_ERR_INVALID_ARGUMENT` for a null or uninitialised
+ *         graph, or `INFR_ERR_UNSUPPORTED` when a node's kernel is not registered.
  * @return [zh] 每一遍都成功时 `INFR_OK`（含 `0` 遍）；否则是 `infr_graph_forward` 第一次答的那
- *         个状态。
+ *         个状态：图为空或未初始化时为 `INFR_ERR_INVALID_ARGUMENT`，节点内核未注册时为
+ *         `INFR_ERR_UNSUPPORTED`。
  * @note [en] This is a driver, not a second execution model: every pass is exactly
  *           `infr_graph_forward`, in the same order, with the same dispatch. The count is a
  *           **repetition count**, not a length the graph knows about -- nothing here reads which token

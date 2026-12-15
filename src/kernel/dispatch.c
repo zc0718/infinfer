@@ -9,10 +9,10 @@
  * @brief [zh] 档位选择：由这一处决定组合算子向注册表要哪一档。
  * @note [en] The composed operators used to name `INFR_TIER_SCALAR` at every call
  *            site, which made every hand-written vector body unreachable from the
- *            shipping path (gaps G-122). The tier is a property of the platform,
+ *            shipping path. The tier is a property of the platform,
  *            so it belongs in one place.
  * @note [zh] 组合算子此前在每个调用点都写死 `INFR_TIER_SCALAR`，于是所有手写向量体
- *            在出货路径上都不可达（gaps G-122）。档位是平台的属性，只该有一处决定。
+ *            在出货路径上都不可达。档位是平台的属性，只该有一处决定。
  * @since 0.1.0
  */
 
@@ -168,12 +168,12 @@ const infr_kernel_desc *infr_kernel_find_best(const char *name, infr_dtype dtype
     /* Vendor first because it is the only tier whose rows can be absent while the
      * build is otherwise complete: `platform_tier()` never returns VENDOR, so
      * without this step a registered vendor row is dead code on the shipping path
-     * (the same shape as G-122). The cost is one extra lookup per node, not per
+     * (the same shape as the dead-tier case above). The cost is one extra lookup per node, not per
      * element.
      *
      * 厂商档排在最前，因为它是唯一「构建完整但行可以缺席」的档：
      * `platform_tier()` 从不返回 VENDOR，没有这一步，登记好的厂商行在出货路径上
-     * 就是死代码（与 G-122 同形）。代价是每节点多一次查找，不是每元素。 */
+     * 就是死代码（与上面那一档同形）。代价是每节点多一次查找，不是每元素。 */
     const infr_kernel_desc *vendor = infr_kernel_find(name, dtype, quant, INFR_TIER_VENDOR);
     if (vendor != NULL) {
         return vendor;
@@ -214,14 +214,14 @@ int infr_kernel_pairs_windows(void) {
      * per MAC) and costs +3.9% on `cortex-a53` (0.7143 -> 0.7425), whose cores have no dot product
      * extension -- there the pair degenerates into two serial windows plus bookkeeping.
      *
-     * The earlier -18.2% / -32.7% figures are retracted (gaps G-609): they came from a dot object
+     * The earlier -18.2% / -32.7% figures are retracted: they came from a dot object
      * that ignored `pixel_count` and therefore computed one window of each pair, so the number
      * described half the convolution.
      *
      * The rule still answers the **build**, not the core: answering the core would make `can_pair`
      * a run-time value, and a run-time false keeps the general loop shape in the binary -- measured
      * on `cortex-a53`, where gating the pair at run time came out 0.7440 against 0.7425 for pairing
-     * (gaps G-610). The 3.9% that `cortex-a53` pays is real and is left open: it needs the inner
+     * on `cortex-a53`. The 3.9% that `cortex-a53` pays is real and is left open: it needs the inner
      * loop specialised on a compile-time window count, not a cheaper decision at the top.
      *
      * 成对是「一次调用覆盖两个窗口、共用权重装载」，所以只在有 `sdot` 的地方可能划算。2026-12-10 逐
@@ -229,12 +229,12 @@ int infr_kernel_pairs_windows(void) {
      * MAC），在 `cortex-a53` 上倒赔 **+3.9%**（0.7143 → 0.7425）——那颗核没有点积扩展，成对退化成
      * 两个串行窗口再加簿记。
      *
-     * 早先的 −18.2% / −32.7% 已作废（gaps G-609）：它们来自一个不认 `pixel_count` 的旧点积对象，
+     * 早先的 −18.2% / −32.7% 已作废：它们来自一个不认 `pixel_count` 的旧点积对象，
      * 每次只算一对里的一个窗口，量到的是一半的卷积。
      *
      * 规则仍然只回答**构建**、不回答核：回答核会把 `can_pair` 变成运行期值，而运行期的 false 会把
      * 通用循环形状留在二进制里——在 `cortex-a53` 上实测：运行期门控成对得 **0.7440**，而成对是
-     * 0.7425（gaps G-610）。`cortex-a53` 付的这 3.9% 是真实存在的，暂时**留在台账上**：它需要把内层
+     * 0.7425。`cortex-a53` 付的这 3.9% 是真实存在的，暂时**留在台账上**：它需要把内层
      * 循环按**编译期**窗口数特化，而不是在顶端做一个更便宜的判断。 */
 #if defined(__aarch64__)
     return 1;

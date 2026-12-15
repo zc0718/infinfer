@@ -1,55 +1,36 @@
-_`fcpp Project Documentation`
-=============================
+_`infinfer documentation`
+=========================
 
-_`Introduction`
----------------
+infinfer is a portable C11/C++17 compute-graph runtime for embedded inference and on-device
+adaptation. This site is the task and evidence side of the documentation; the symbol-level
+contract lives in the Doxygen reference built from the same tree.
 
-fcpp is a modern C/C++ library development framework that integrates advanced build systems, dependency
-management, and modular development support.
-
-_`Main Features`
-----------------
-
-- Support for mixed C and C++ programming
-- Built-in C++20 module support
-- Conan-based dependency management
-- Cross-platform build support (Windows/Linux/macOS)
-- Automated code generation and processing
-- Intelligent header and module conversion
-
-_`Quick Start`
+Where to start
 --------------
 
-.. code-block:: bash
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
 
-   # Install dependencies
-   conan install .
-   
-   # Build the project
-   conan build .
+   * - If you are...
+     - Read
+   * - New to the library
+     - :doc:`guides/infr-quickstart` — read a ``.infr`` file and run one forward pass
+   * - Deciding whether it fits
+     - :doc:`scope` (what it refuses to be) and :doc:`capability` (the matrix, generated)
+   * - Looking for a task
+     - the guides below — toolchain, on-board acceptance, execution determinism, model mapping
+   * - Auditing a claim
+     - :doc:`gallery` (claim + check + commit) and :doc:`evidence` (the numbers and how they are
+       recomputed)
 
-   # Create the package
-   conan create .
-
-_`Project Structure`
---------------------
-
-::
-
-   fcpp/
-   ├── include/         # Header files
-   ├── src/             # Source files
-   ├── CMakeLists.txt   # CMake build configuration
-   ├── conanfile.py     # Conan package configuration
-   ├── metadata.json    # Project metadata
-   └── LICENSE          # License file
-
-_`Detailed Settings`
---------------------
-
-For detailed settings in project-level meta, conan recipe, or cmake file, see:
+Contents
+--------
 
 .. toctree::
+   :maxdepth: 2
+   :numbered:
+
    CMakeList <components/cmake>
    Conanfile <components/conan>
    Metadata <components/meta>
@@ -66,10 +47,8 @@ For detailed settings in project-level meta, conan recipe, or cmake file, see:
    Performance (measured) <performance>
    Scope and boundaries <scope>
    Capability showcase <showcase/index>
-   :numbered:
-   :maxdepth: 2
 
-_`License`
-----------
+License
+-------
 
-This project is licensed under the Apache-2.0 License. See the LICENSE file for details.
+Apache-2.0. See ``LICENSE`` in the repository root.

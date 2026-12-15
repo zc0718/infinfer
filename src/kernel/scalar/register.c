@@ -38,8 +38,7 @@ infr_status infr_kernel_register_scalar(void) {
    *   - `copy` is the data-movement primitive: `concat`, `slice`, `resize` and
    *     `transpose` are all copies of runs into a different layout.
    *   - `dwconv3x3` is the fused depthwise window: one call per output pixel instead of
-   *     one per output element, which is where half of a depthwise convolution's time
-   *     went (gaps G-129).
+   *     one per output element, which is where half of a depthwise convolution's time went.
    *   - `fc` int16 is not a wider int8: its accumulator has to be int64 (one worst-case
    *     term is already about 2^30, so int32 overflows from the third), so the two
    *     quantized cells are separate rows rather than one body with a cast. The pair is
@@ -62,14 +61,14 @@ infr_status infr_kernel_register_scalar(void) {
    * 只写在这一处，因为生成出来
    * 的行带不了注释：`copy` 是搬运原语（`concat`/`slice`/`resize`/`transpose` 都是把若干
    * 段拷进另一种布局）；`dwconv3x3` 是融合的深卷积窗口（一个输出像素一次调用，深卷积
-   * 一半的时间花在那里，G-129）；`fc` int16 不是"更宽的 int8"（累加器必须是 int64，单项
+   * 一半的时间花在那里）；`fc` int16 不是"更宽的 int8"（累加器必须是 int64，单项
    * 最坏情况已约 2^30，int32 从第三项起就溢出），所以两个量化格是两行，而不是一个体加
    * 一次强制转换；`quantize`/`dequantize` 就是普通内核，图层必须能按名字要到它们；
    * `sigmoid`/`tanh` 是 LSTM 单元需要的两个激活，各自成一格（用 `exp` 拼要在图层里写死
    * 公式，把 `tanh` 写成 `2*sigmoid(2x) - 1` 恰好在候选值住的那一段损失精度）；
    * `dot` + `requant` 是量化卷积的两半，累加器是它们之间真实的接口，不是实现细节。 */
     static const infr_kernel_desc builtins[] = {
-        /* INFR-REGISTRY:GENERATED-BEGIN (from src/kernel/matrix.yml; run .github/project/registry_gate.py --write) */
+        /* INFR-REGISTRY:GENERATED-BEGIN (from src/kernel/matrix.yml; generated, do not edit) */
         {.name = "add",
          .dtype = INFR_DTYPE_F32,
          .quant = INFR_QUANT_NONE,

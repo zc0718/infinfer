@@ -90,13 +90,13 @@ static float infr_arm_neon_dot_f32_row(const float *x, const float *w, uint32_t 
 
 /* Eight output channels per pass, one activation load each four elements.
  *
- * This is the residual G-594 priced: the unblocked row spends two loads for four products, and the
+ * This is the residual priced above: the unblocked row spends two loads for four products, and the
  * activation load is re-paid once per output channel. Eight named accumulators (not an array -- an
  * `acc[8]` array put them in memory and measured 2.12 per MAC, worse than no blocking at all)
  * reuse one activation vector eight times. The per-row accumulation order is the same four-lane
  * ascending one as the single-row body, so results are unchanged lane for lane.
  *
- * 一次吃八个输出通道，每四个元素只装载一次激活。这是 G-594 定价的那个残余：不阻塞的行每四个乘积
+ * 一次吃八个输出通道，每四个元素只装载一次激活。这是上面定价的那个残余：不阻塞的行每四个乘积
  * 两次装载，而激活装载按输出通道重复付。八个**具名**累加器（不是数组——`acc[8]` 会把它们放进内存，
  * 实测 2.12 条/MAC，比完全不阻塞还差）让一条激活向量被复用八次。每行的累加次序与单行体相同的
  * 四车道升序，所以结果逐位不变。
@@ -226,13 +226,13 @@ static void infr_arm_neon_fc_block8(const float *x, const float *w, uint32_t ele
  * row-major body spends 32 `vld1` per pass on weights because each row sits
  * `element_count` away from the next; on AArch64 that is answered by pairing
  * two windows, but a 32-bit build has sixteen vector registers and no room for
- * sixteen accumulators, so the pair was measured to lose there (G-638). What is
+ * sixteen accumulators, so the pair was measured to lose there. What is
  * left is the load count itself: packed as 4-row x 4-element tiles, one
  * `vld4q_f32` de-interleaves four rows, so the same 32 vectors cost eight loads
  * (sixteen instructions on AArch32, where a 128-bit VLD4 is two).
  *
  * Measured in `qa/measure/measure_a7_fc_shape.c` before it was written here:
- * 0.871 -> 0.583 instructions per MAC for the block (gaps G-643). The products
+ * 0.871 -> 0.583 instructions per MAC for the block. The products
  * and their order are untouched -- every accumulator still takes the same tile
  * in ascending k -- so the answer is bit-identical to the row-major body, which
  * is what the parity case pins.
@@ -242,12 +242,12 @@ static void infr_arm_neon_fc_block8(const float *x, const float *w, uint32_t ele
  * 与 `infr_arm_neon_fc_block8` 同一份算术，不同的地址工作。行主序体每一轮要为
  * 权重花 32 条 `vld1`，因为相邻两行相差 `element_count`；AArch64 上用「成对」
  * 解决，而 32 位构建只有十六个向量寄存器、放不下十六个累加器，成对在那里实测
- * 是亏的（G-638）。剩下的是装载次数本身：按 4 行 x 4 元素打成小块后，一条
+ * 是亏的。剩下的是装载次数本身：按 4 行 x 4 元素打成小块后，一条
  * `vld4q_f32` 反交错出四行，同样的 32 个向量只要 8 条装载（AArch32 上 128 位
  * VLD4 是两条指令，所以十六条）。
  *
  * 写进这里之前在 `qa/measure/measure_a7_fc_shape.c` 里量过：块级 0.871 ->
- * 0.583 条/MAC（gaps G-643）。乘积与次序不变——每个累加器仍按 k 升序吃同样的
+ * 0.583 条/MAC。乘积与次序不变——每个累加器仍按 k 升序吃同样 的
  * 小块——所以答案与行主序体逐位相同，这正是 parity 用例钉住的那一条。 */
 static void infr_arm_neon_fc_block8_packed(const float *x, const float *wp, uint32_t k_tiles, float *out) {
     float lanes[32];
@@ -257,7 +257,7 @@ static void infr_arm_neon_fc_block8_packed(const float *x, const float *wp, uint
     const float *hi = wp + ((size_t)k_tiles * 16U);
     uint32_t n = k_tiles;
 
-    /* The loop is assembly for the same reason the int8 one is (G-646): the C
+    /* The loop is assembly for the same reason the int8 one is: the C
      * shape leaves the compiler re-deriving addresses every pass. The trace of
      * the C body shows 20 instructions for 32 MACs -- four `vld4.32`, eight
      * `vfma`, one `vld1` and **seven** integer instructions, because the second
@@ -265,18 +265,18 @@ static void infr_arm_neon_fc_block8_packed(const float *x, const float *wp, uint
      * are post-indexed and the pass is 15 instructions for the same 32 MACs.
      * Measured in `qa/measure/measure_a7_fc_shape.c` before it was written
      * here: **0.49676** per MAC against the C body's 0.58349, with all eight
-     * rows checked against a scalar reference (gaps G-647).
+     * rows checked against a scalar reference.
      *
      * The products, their order and the fused multiply-add are the ones the C
      * body used, so the answers are bit-identical; the lane reduction below is
      * the same `(0+1)+(2+3)` per accumulator.
      *
-     * 循环写成汇编的理由与 int8 那个相同（G-646）：C 形状让编译器每轮重算地址。
+     * 循环写成汇编的理由与 int8 那个相同：C 形状让编译器每轮重算 地址。
      * C 体的 trace 是 20 条答 32 次乘加——四条 `vld4.32`、八条 `vfma`、一条
      * `vld1`，外加**七条整数**，因为每个 128 位 VLD4 的后半要用一个临时基址。
      * 这里 `x`/`lo`/`hi` 都是后索引，一轮 15 条答同样的 32 次乘加。写进这里之前
      * 在原型里量过：**0.49676** 条/MAC，C 体是 0.58349，且八行都对着标量参考核
-     * 过（gaps G-647）。乘积、次序与融合乘加都与 C 体相同，所以答案逐位相同。 */
+     * 过。乘积、次序与融合乘加都与 C 体相同，所以答案逐位相 同。 */
     __asm__ volatile("veor q0, q0, q0\n\t"
                      "veor q1, q1, q1\n\t"
                      "veor q2, q2, q2\n\t"
@@ -342,7 +342,7 @@ static void infr_arm_neon_fc_one_window(const float *x, const float *w, uint32_t
  * is `element_count` away from the next. Packed as 4x4 tiles, four rows' vectors sit in sixteen
  * consecutive floats and `vld4q_f32` de-interleaves them into four registers with one instruction:
  * the same sixteen `vfmaq` per pass now cost two loads instead of eight, which is 0.406 -> 0.3125
- * instructions per MAC (measured, gaps G-621).
+ * instructions per MAC (measured).
  *
  * The layout is data, not a build flag: `infr_quant::weight_layout` names it, the importer writes
  * it, and a body that does not understand the value answers `ROW_MAJOR` only.
@@ -354,7 +354,7 @@ static void infr_arm_neon_fc_one_window(const float *x, const float *w, uint32_t
  *
  * 行主序体每一轮 104 条里有 32 条是权重装载，因为相邻两行相差 `element_count`。打成 4x4 小块后，
  * 四行的向量就落在连续十六个 float 里，`vld4q_f32` 用一条指令把它们反交错进四个寄存器：同样的十六
- * 条 `vfmaq`，装载从八条降到两条——0.406 → 0.3125 条/MAC（实测，G-621）。
+ * 条 `vfmaq`，装载从八条降到两条——0.406 → 0.3125 条/MAC（实测）。
  *
  * 布局是**数据**、不是构建开关：`infr_quant::weight_layout` 命名它、导入器写它，不认识该值的体
  * 只答 `ROW_MAJOR`。
@@ -377,12 +377,12 @@ static void infr_arm_neon_fc_two_x_block8_packed(const float *xa, const float *x
      * costs four instructions per pass (`ubfiz` plus three `add`s on this build) because the
      * compiler will not assume the base pointers stay in step; advancing them turns every load
      * into a post-indexed one and the pass drops from 27 instructions to 23 of the 64 MAC it
-     * answers (G-630). The arithmetic is untouched -- same products, same accumulator, same
+     * answers. The arithmetic is untouched -- same products, same accumulator, same
      * order.
      *
      * 指针推进，而不是每轮用 `k` 重算地址。`xv = xa + k * 4` 这种写法在本构建上每轮要四条
      * 地址指令（一条 `ubfiz` 加三条 `add`），因为编译器不能假设几个基指针同步走；改成推进
-     * 之后每个装载都成了后索引寻址，一轮从 27 条降到 23 条（它答的是 64 次乘加，G-630）。
+     * 之后每个装载都成了后索引寻址，一轮从 27 条降到 23 条（它答的是 64 次乘 加）。
      * 算术一个字没动——同样的乘积、同样的累加器、同样的次序。 */
     const float *pa = xa;
     const float *pb = xb;

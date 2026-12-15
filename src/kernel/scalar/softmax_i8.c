@@ -18,21 +18,21 @@
  *            right within one step and it is not the reference's arithmetic: on the detection head's
  *            own records it differs from TFLite on 22 of 232 bytes (all by one), and the DFL softmax
  *            sits upstream of every box coordinate, which is where 294 of 1,024 box bytes part
- *            company (G-373). This file reproduces the reference's integers instead -- the same
+ *            company. This file reproduces the reference's integers instead -- the same
  *            decision `infr_logistic_i8` makes for the logistic curve.
  * @note [zh] `softmax_row.c` 已经有一个 int8 softmax，建在它自己的整数 `exp` 表上。它差一步之内是对的，
  *            但**不是参考实现的算术**：在检测头自己的记录上，它与 TFLite 在 232 个字节里有 22 个不同
  *            （都差一步），而 DFL 的 softmax 是每个框坐标的上游——1,024 个框字节里那 294 个就分道在这
- *            里（G-373）。本文件改为复现参考实现的整数，与 `infr_logistic_i8` 对 logistic 曲线做的
+ *            里。本文件改为复现参考实现的整数，与 `infr_logistic_i8` 对 logistic 曲线做的
  *            是同一个决定。
  * @note [en] A transcription of `tensorflow/lite/micro/kernels/{softmax_common.cc,
  *            internal/reference/softmax.h, internal/fixedpoint.h, internal/common.h}` (Apache-2.0,
- *            vendored under `workspace/referential_repos`), constants included. `FixedPoint<int32, N>`
+ *            vendored reference), constants included. `FixedPoint<int32, N>`
  *            becomes a plain `int32_t` with `N` written in the comment: the arithmetic is what has to
  *            match, and a template layer would only hide which shift is which.
  * @note [zh] `tensorflow/lite/micro/kernels/{softmax_common.cc, internal/reference/softmax.h,
  *            internal/fixedpoint.h, internal/common.h}`（Apache-2.0，随仓在
- *            `workspace/referential_repos`）的转写，常数一并照抄。`FixedPoint<int32, N>` 变成裸
+ *            随仓参考实现）的转写，常数一并照抄。`FixedPoint<int32, N>` 变成裸
  *            `int32_t`、把 `N` 写在注释里：要对上的是算术，而一层模板只会把"哪一次是哪个移位"藏起来。
  * @since 0.1.0
  */

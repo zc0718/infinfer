@@ -463,6 +463,6 @@
     "3": "emulated vendor board (Renode): the same image boots a named board model with its flash base, RAM size and peripherals; deterministic, never a throughput number",
     "4": "silicon functional: the image runs on the chip and the chip reports the verdict",
     "5": "silicon measured: throughput/power on the chip against a vendor library",
-    "rule": "a level says what the evidence rules out, not how strong it feels; L3 never substitutes for L4 in a sentence that says 'on silicon', and no level below 5 may carry a performance number (claim_gate C10)"
+    "rule": "a level says what the evidence rules out, not how strong it feels; L3 never substitutes for L4 in a sentence that says 'on silicon', and no level below 5 may carry a performance number"
   }
 }

@@ -32,6 +32,8 @@ extern "C" {
  *            needs is how a `GRAD` program runs out of memory.
  * @note [zh] 这条腿**不**回答"保留哪些"：只有知道反向序的东西才能回答；而保留超过最长反向路径
  *            所需，正是 `GRAD` 程序耗尽内存的方式。
+ * @note [en] Claim `on-device-adaptation` (L2), pinned by `k7_adapt` (KAT chain `k7`).
+ * @note [zh] 主张 `on-device-adaptation`（L2），由 `k7_adapt`（KAT 链 `k7`）钉住。
  * @since 0.1.0
  */
 

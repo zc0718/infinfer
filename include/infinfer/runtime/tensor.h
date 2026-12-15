@@ -31,6 +31,8 @@ extern "C" {
  *            stored stride is a second source of truth for the same fact.
  * @note [zh] dims 行主序、最外层在前：4 维张量是 N,H,W,C，最内轴变化最快。步长
  *            一律不存——存下来的步长就是同一事实的第二份真相。
+ * @note [en] Claim `case-k2-blob-graph` (L2), pinned by `k2_conv_micro` (KAT chain `k2`).
+ * @note [zh] 主张 `case-k2-blob-graph`（L2），由 `k2_conv_micro`（KAT 链 `k2`）钉住。
  * @since 0.1.0
  */
 

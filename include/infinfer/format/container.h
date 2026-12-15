@@ -35,6 +35,8 @@ extern "C" {
  *            1,200 个容器单字节变异与 400 个重算 CRC 的图变异：其中十个图变异用恶意引用索引槽表，
  *            而原型容器还接受尾随字节、重叠的段，以及 `16 + 32 * section_count` 的 32 位回绕。
  *            它们各自对应下面一条具名检查，并各有一条负例用例。
+ * @note [en] Claim `case-k2-blob-graph` (L2), pinned by `k2_conv_micro` (KAT chain `k2`).
+ * @note [zh] 主张 `case-k2-blob-graph`（L2），由 `k2_conv_micro`（KAT 链 `k2`）钉住。
  * @since 0.1.0
  */
 
@@ -46,11 +48,11 @@ extern "C" {
  *           taught is **refused** (INFR_ERR_UNSUPPORTED), required or not -- skipping an unknown
  *           optional section would let a file that grew a meaning-changing section be read as a
  *           success. A new section therefore bumps the container version, which this reader
- *           refuses by version (gaps G-681).
+ *           refuses by version.
  * @note [zh] 今天只有 `GRAPH` 是必需的：元数据、arena 预算、状态与校验和三类段由写入方按需携带。
  *           本读取器没学过的**每一种**类型都拒绝（INFR_ERR_UNSUPPORTED），无论是否标了必需——
  *           跳过未知的可选段会让一个长出语义相关新段的文件被读成成功。所以新段必须抬容器版本，
- *           由版本检查拒绝（gaps G-681）。
+ *           由版本检查拒绝。
  * @since 0.1.0
  */
 typedef enum infr_section_type { /* NOLINT(performance-enum-size): C ABI enum and the header must parse as
@@ -83,10 +85,10 @@ typedef enum infr_section_type { /* NOLINT(performance-enum-size): C ABI enum an
      *            **sequence** model (the marker `infr_container_kind` reads). The marker is a
      *            payload convention inside an existing section rather than a new section type, so
      *            the wire layout is unchanged and a v0 reader that treats the plan as a hint ignores
-     *            it exactly as before (gaps G-686).
+     *            it exactly as before.
      * @note [zh] 载荷前八个字节为 `INFRSEQ` 加 NUL，则把文件标记为**序列**模型（这正是
      *            `infr_container_kind` 读的标记）。标记是**既有段内的载荷约定**而不是新段类型，
-     *            所以 wire 布局不变，把 plan 当提示的 v0 读取器与从前一样忽略它（gaps G-686）。
+     *            所以 wire 布局不变，把 plan 当提示的 v0 读取器与从前一样忽略它。
      */
                                  INFR_SECTION_PLAN = 4,
                                  /**
@@ -280,11 +282,15 @@ uint32_t infr_container_crc32(const void *data, uint32_t len);
  * @since 0.1.0
  */
 typedef enum infr_model_kind {
-    /** @brief [en] The container carries a graph (`GRAPH` section). @brief [zh] 容器携带一张图
-     * （`GRAPH` 段）。 */
+    /**
+     * @brief [en] The container carries a graph (`GRAPH` section).
+     * @brief [zh] 容器携带一张图（`GRAPH` 段）。
+     */
     INFR_MODEL_KIND_GRAPH = 0,
-    /** @brief [en] The container carries a sequence model (the `INFR_SEQ_MARKER` payload).
-     * @brief [zh] 容器携带序列模型（带 `INFR_SEQ_MARKER` 标记的载荷）。 */
+    /**
+     * @brief [en] The container carries a sequence model (the `INFR_SEQ_MARKER` payload).
+     * @brief [zh] 容器携带序列模型（带 `INFR_SEQ_MARKER` 标记的载荷）。
+     */
     INFR_MODEL_KIND_SEQUENCE = 1
 } infr_model_kind;
 

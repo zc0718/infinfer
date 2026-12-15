@@ -21,7 +21,7 @@ extern "C" {
  * @brief [zh] 解码器追加写入的键值缓存：`[layers][2][kv_heads][max_seq][head_dim]` 的 float 或
  * int8，装在**调用方**自己的缓冲区里。
  * @note [en] Three rules, borrowed from IE's `ie_kv_cache` because they are what makes a cache a
- * cache (ledger G-687):
+ * cache:
  *          1. **No allocation and no free.** `base`/`bytes` come from the caller; this module only
  *             adds and multiplies. A KV region that allocates is a region whose failure mode is
  *             "worked on the dev box".
@@ -30,8 +30,7 @@ extern "C" {
  *          3. **`reset` keeps the capacity.** It zeroes the region and sets the length back to 0;
  *             it does not free, shrink or re-derive anything. A cache that shrinks on reset makes
  *             every following decode re-pay the allocation.
- * @note [zh] 三条规矩借自 IE 的 `ie_kv_cache`，因为正是它们让缓存成为缓存
- *           （gaps G-687）：
+ * @note [zh] 三条规矩借自 IE 的 `ie_kv_cache`，因为正是它们让缓存成为缓存：
  *           1. **不分配、不释放。** `base`/`bytes` 来自调用方，本模块只做加法与乘法。会分配的 KV
  *              区，其失败模式是"在我机器上是好的"。
  *           2. **只做布局。** 量化与反量化是 attention 内核的事，所以这里的字节就是内核期望的
@@ -40,11 +39,15 @@ extern "C" {
  *              会在 reset 时缩容的缓存，让之后每一次解码都重新付一遍分配的账。
  * @note [en] Element sizes: `1` (int8) and `4` (fp32). `2` (fp16) is refused with
  *           `INFR_ERR_UNSUPPORTED` because the attention kernels do not carry a half-precision
- *           path yet -- P2-1 decides that, and accepting the size here would let a caller build a
- *           region nothing can read (ledger G-687).
+ *           path yet -- a later half-precision pass decides that, and accepting the size here
+ *           would let a caller build a region nothing can read.
  * @note [zh] 元素大小：`1`（int8）与 `4`（fp32）。`2`（fp16）返回 `INFR_ERR_UNSUPPORTED`，因为
- *           attention 内核还没有半精度通路——那件事由 P2-1 裁决，而在**这里**放行尺寸会让调用方
- *           造出一块谁也不能读的区域（gaps G-687）。
+ *           attention 内核还没有半精度通路——那件事由后续的半精度通路裁决，而在**这里**
+ *           放行尺寸会让调用方造出一块谁也不能读的区域。
+ * @note [en] Claim `decoder-executor-parity` (L1), pinned by
+ *            `GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit`.
+ * @note [zh] 主张 `decoder-executor-parity`（L1），由
+ *            `GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit` 钉住。
  * @since 0.1.0
  */
 

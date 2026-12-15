@@ -138,6 +138,20 @@
       "what": "docstring contract on include/ + src/ (D1-D8)"
     },
     {
+      "id": "demo",
+      "from": "project",
+      "status": "covered",
+      "by": "demo_gate.py",
+      "what": "every docs/doxygen/dox/demos/*.cxx example compiles as C++17 against the installed headers"
+    },
+    {
+      "id": "docidentity",
+      "from": "project",
+      "status": "covered",
+      "by": "docidentity_gate.py",
+      "what": "no template-identity residue (fcpp / MyLibrary / mylib.h / Chen Zhang / template titles) in README, the Doxygen tree or the Sphinx pages; per-group limits are ratchets"
+    },
+    {
       "id": "docdup",
       "from": "plan",
       "status": "deferred",

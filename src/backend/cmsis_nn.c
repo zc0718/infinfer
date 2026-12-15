@@ -13,24 +13,22 @@
  * @brief [zh]
  * 厂商后端槽位：只有当某个厂商库被打开时才编译，关闭时**一个符号都不产生**。
  * @note [en] Why an empty translation unit is the right shape for a
- * switched-off backend. The gate that guards this
- * (`.github/project/vendor_gate.py`) asserts that the archive contains none of
+ * switched-off backend. The vendor check asserts that the archive contains none of
  * this file's symbols when the option is off; if the file defined anything
  * unconditionally, that assertion would pass while the object still carried
  *            code -- a check that cannot fail is worse than no check.
- * @note [zh] 关闭状态下为什么应该是一个空翻译单元。守护这一点的门禁
- *            （`.github/project/vendor_gate.py`）断言：选项关闭时归档里不含本文件的任何符号；
+ * @note [zh] 关闭状态下为什么应该是一个空翻译单元。厂商检查断言：选项关闭时归档里不含本文件的任何符号；
  *            如果本文件无条件定义了任何东西，这条断言会通过而目标文件里其实带着代码——
  *            一条不可能失败的自检比没有自检更糟。
  * @note [en] What is deliberately absent: there are no kernel bodies here yet.
  * Registering rows at `INFR_TIER_VENDOR` without the vendor library would mean
- * claiming a cell the matrix has not declared, and `registry_gate` refuses an
+ * claiming a cell the matrix has not declared, and the registry check refuses an
  * orphan row -- correctly. So this increment delivers the slot and its proof;
  * the bodies arrive with the dependency, and that dependency belongs to the
  * first page of the task guides.
  * @note [zh] 这里**故意**还没有内核实现体。在没有厂商库的情况下就向
  * `INFR_TIER_VENDOR` 登记 行，等于声称一个矩阵并未声明的格子，而
- * `registry_gate` 会拒绝孤立行——那是对的。
+ * 注册表检查会拒绝孤立行——那是对的。
  *            所以这一增量只交付槽位与其证明；实现体随依赖一起到来，而那个依赖属于任务指南的
  *            第一页。
  * @since 0.1.0
