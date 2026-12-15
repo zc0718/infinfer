@@ -112,20 +112,22 @@ TEST_F(KernelDispatch, ThePolicyIsWhatPicksTheTier) {
 }
 
 TEST_F(KernelDispatch, ACellTheTierDoesNotCarryResolvesToTheReference) {
-    /* `requant` is the load-bearing case and not a made-up one: the matrix has it
-   * `done` on scalar and `na` on every vector tier (gaps G-121 measured why),
-   * so a quantised convolution resolves `dot` to the platform tier and
-   * `requant` to the reference **in the same node**. If this fell back to NULL
-   * instead, every int8 graph would stop with INFR_ERR_NOT_IMPLEMENTED the
-   * moment the policy stopped being scalar.
+    /* `dwconv3x3` is the load-bearing case and not a made-up one: the matrix has it
+   * `done` on scalar and `na` on every vector tier, so a depthwise convolution
+   * resolves `dwconv3x3` to the reference while neighbouring cells resolve to the
+   * platform tier. (`requant` used to serve as this example until the NEON row
+   * was implemented; a test that names a cell the platform now carries checks the
+   * opposite of what it claims.) If this fell back to NULL instead, every image
+   * would stop with INFR_ERR_NOT_IMPLEMENTED the moment the policy stopped being
+   * scalar.
    *
-   * `requant` 是真正承重的例子，不是编的：矩阵里它在 scalar 上是
-   * `done`、在所有向量档 上是 `na`（理由见 G-121
-   * 的实测），所以一个量化卷积会在同一个节点里把 `dot` 解析到 平台档、把
-   * `requant` 解析到参考档。若这里退成 NULL，那么策略一旦不是 scalar，每张 int8
-   * 图都会以 INFR_ERR_NOT_IMPLEMENTED 停下。 */
+   * `dwconv3x3` 是真正承重的例子，不是编的：矩阵里它在 scalar 上是 `done`、在所有
+   * 向量档上是 `na`，所以深度卷积会把 `dwconv3x3` 解析到参考档，而相邻的格子解析到
+   * 平台档。（`requant` 曾经充当这个例子，直到 NEON 行落地；点名平台已经携带的格子
+   * 检查的是相反的结论。）若这里退成 NULL，那么策略一旦不是 scalar，每张图都会以
+   * INFR_ERR_NOT_IMPLEMENTED 停下。 */
     ASSERT_EQ(INFR_OK, infr_kernel_set_tier(expected_platform_tier()));
-    const infr_kernel_desc* row = infr_kernel_find_best("requant", INFR_DTYPE_I32, INFR_QUANT_PER_TENSOR);
+    const infr_kernel_desc* row = infr_kernel_find_best("dwconv3x3", INFR_DTYPE_F32, INFR_QUANT_NONE);
     ASSERT_NE(nullptr, row) << "the fallback chain must end at the reference, not at NULL";
     EXPECT_EQ(INFR_TIER_SCALAR, row->tier);
 }

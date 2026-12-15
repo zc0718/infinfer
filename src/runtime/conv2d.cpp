@@ -374,8 +374,16 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
      * `window_len` 得是十六的整数倍、行数至少八。此时两个窗口在缓冲里相邻、累加器按窗口优先，
      * 一条权重向量只装载一次供两者共用——这就是全部目的（单窗口体每一轮有 47% 是权重装载）。 */
 #if defined(__aarch64__)
+    /* The pair body and the packed-weight layout live in the NEON `fc` row, not in the scalar
+     * reference: the reference ignores `pixel_count` and `weight_layout`, so a caller that pinned
+     * `INFR_TIER_SCALAR` must keep one window and the original row-major weights. The tier check
+     * is the same one the 32-bit path below carries for the same reason.
+     *
+     * 成对体与打包权重布局住在 NEON 的 `fc` 行里，不在标量参考里：参考实现不读
+     * `pixel_count` 与 `weight_layout`，所以显式钉住 `INFR_TIER_SCALAR` 的调用方必须保持
+     * 单窗口与原始行主序权重。这个档位判断与下面 32 位路径的理由相同。 */
     const uint32_t pair_slots = (!fused3x3 && plan.groups == 1U && plan.out_w >= 2U && (plan.window_len % 16U) == 0U &&
-                                 plan.out_per_group >= 8U)
+                                 plan.out_per_group >= 8U && (dot->tier == INFR_TIER_ARM_NEON))
                                     ? 2U
                                     : 1U;
 #else

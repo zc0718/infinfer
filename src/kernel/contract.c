@@ -38,11 +38,27 @@ infr_status infr_activation_from_code(uint32_t code, infr_activation *out) {
  * friendly), linear search over a table small enough that the cost is noise.
  * Registration happens at init time, single-threaded; see kernel.h.
  *
+ * The capacity has to cover every tier a build can register at once. Measured
+ * on 2026-12-14: scalar 34 rows + arm_neon 25 rows + scalar reverse 7 rows = 66
+ * on an AArch64 host, while the bare-metal combinations stay below 64 (scalar
+ * 34 + arm_m 4 + reverse 7 + vendor 2 = 47). A NEON build therefore gets a
+ * larger table; every other build keeps the previous size so the static RAM
+ * budget on a microcontroller does not grow.
+ *
  * 定容量注册表：只用静态存储（不动态分配，适配 MCU），线性查找。
  * 注册在初始化阶段单线程进行；见 kernel.h。
+ *
+ * 容量必须装下同一构建里所有档位登记的行。2026-12-14 实测：AArch64 宿主上
+ * scalar 34 行 + arm_neon 25 行 + scalar 反向 7 行 = 66，而裸机组合都在 64
+ * 以内（scalar 34 + arm_m 4 + 反向 7 + vendor 2 = 47）。因此 NEON 构建用更大
+ * 的表；其它构建保持原尺寸，微控制器上的静态 RAM 预算不因此增加。
  */
 
+#if defined(__ARM_NEON)
+#define INFR_KERNEL_TABLE_CAPACITY 80U
+#else
 #define INFR_KERNEL_TABLE_CAPACITY 64U
+#endif
 
 static infr_kernel_desc g_kernel_table[INFR_KERNEL_TABLE_CAPACITY];
 /* No initializer on purpose: `= 0U` would put this in `.data`, and on a bare-metal

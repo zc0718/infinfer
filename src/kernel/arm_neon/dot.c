@@ -599,25 +599,39 @@ infr_arm_neon_dot_two_x_eight_dp(const int8_t *xa, const int8_t *xb, const int8_
     ob[5] = vaddvq_s32(b5);
     ob[6] = vaddvq_s32(b6);
     ob[7] = vaddvq_s32(b7);
+    /* The vector loop advanced every pointer to the tail; the tail must read where they stopped,
+     * not index by `i` again (that read `xa + 2 * i`, past the row, and produced the detector's
+     * score blow-up whenever a paired call had a non-multiple-of-sixteen row).
+     *
+     * 向量循环已经把每个指针推进到尾巴处；尾巴要从停下的位置读，不能再用 `i` 下标（那会读
+     * `xa + 2 * i`、越过行尾，正是成对调用遇到非十六倍数的行时检测器分数炸掉的原因）。 */
     for (; i < element_count; ++i) {
-        const int32_t xa_k = (int32_t)px[i];
-        const int32_t xb_k = (int32_t)py[i];
-        oa[0] += xa_k * (int32_t)p0[i];
-        oa[1] += xa_k * (int32_t)p1[i];
-        oa[2] += xa_k * (int32_t)p2[i];
-        oa[3] += xa_k * (int32_t)p3[i];
-        oa[4] += xa_k * (int32_t)p4[i];
-        oa[5] += xa_k * (int32_t)p5[i];
-        oa[6] += xa_k * (int32_t)p6[i];
-        oa[7] += xa_k * (int32_t)p7[i];
-        ob[0] += xb_k * (int32_t)p0[i];
-        ob[1] += xb_k * (int32_t)p1[i];
-        ob[2] += xb_k * (int32_t)p2[i];
-        ob[3] += xb_k * (int32_t)p3[i];
-        ob[4] += xb_k * (int32_t)p4[i];
-        ob[5] += xb_k * (int32_t)p5[i];
-        ob[6] += xb_k * (int32_t)p6[i];
-        ob[7] += xb_k * (int32_t)p7[i];
+        const int32_t xa_k = (int32_t)*px++;
+        const int32_t xb_k = (int32_t)*py++;
+        const int32_t w0v = (int32_t)*p0++;
+        const int32_t w1v = (int32_t)*p1++;
+        const int32_t w2v = (int32_t)*p2++;
+        const int32_t w3v = (int32_t)*p3++;
+        const int32_t w4v = (int32_t)*p4++;
+        const int32_t w5v = (int32_t)*p5++;
+        const int32_t w6v = (int32_t)*p6++;
+        const int32_t w7v = (int32_t)*p7++;
+        oa[0] += xa_k * w0v;
+        oa[1] += xa_k * w1v;
+        oa[2] += xa_k * w2v;
+        oa[3] += xa_k * w3v;
+        oa[4] += xa_k * w4v;
+        oa[5] += xa_k * w5v;
+        oa[6] += xa_k * w6v;
+        oa[7] += xa_k * w7v;
+        ob[0] += xb_k * w0v;
+        ob[1] += xb_k * w1v;
+        ob[2] += xb_k * w2v;
+        ob[3] += xb_k * w3v;
+        ob[4] += xb_k * w4v;
+        ob[5] += xb_k * w5v;
+        ob[6] += xb_k * w6v;
+        ob[7] += xb_k * w7v;
     }
 }
 #endif /* aarch64 + attribute */

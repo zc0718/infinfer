@@ -98,6 +98,37 @@ TEST(KernelParityRequantNeon, NegativeShiftMatchesScalarBitwise) {
     expect_rows_agree(tensor_quant(1518500249, -3), nullptr);
 }
 
+TEST(KernelParityRequantNeon, NegativeHalfwayRoundsAwayFromZero) {
+    /* The corpus above happened to contain no negative tie for this multiplier and shift, so the
+     * old `vrshlq_s32` body passed it while rounding `-10.5` to `-10` instead of the reference's
+     * `-11`. A ratio of 1/4 resolves to multiplier 2^30 with shift -1, and accumulator -3 gives
+     * exactly that tie after the high multiply.
+     *
+     * 上面的语料在这个乘子与移位下恰好没有负的半值，于是旧的 `vrshlq_s32` 体通过了它，
+     * 却把 `-10.5` 舍入成 `-10` 而不是参考的 `-11`。比率 1/4 解析为乘子 2^30、移位 -1，
+     * 累加器 -3 在高位乘之后正好落在那个半值上。 */
+    const std::int32_t accumulators[8] = {-3, -1, -5, -7, 3, 1, 5, 7};
+    infr_kernel_register_scalar();
+    const infr_kernel_desc* ref = requant_row(INFR_TIER_SCALAR);
+    ASSERT_NE(nullptr, ref);
+    EXPECT_EQ(INFR_OK, infr_kernel_register_arm_neon());
+    const infr_kernel_desc* row = requant_row(INFR_TIER_ARM_NEON);
+    if (row == nullptr) {
+        GTEST_SKIP() << "this build carries no arm_neon requant row";
+    }
+    const infr_quant q = tensor_quant(1073741824, -1);
+    std::vector<std::int8_t> want(8U, 0);
+    std::vector<std::int8_t> got(8U, 0);
+    const void* inputs[2] = {accumulators, nullptr};
+    void* want_out[1] = {want.data()};
+    void* got_out[1] = {got.data()};
+    ASSERT_EQ(INFR_OK, ref->fn(inputs, want_out, 8U, &q));
+    ASSERT_EQ(INFR_OK, row->fn(inputs, got_out, 8U, &q));
+    for (std::size_t i = 0U; i < 8U; ++i) {
+        EXPECT_EQ(want[i], got[i]) << "accumulator " << accumulators[i];
+    }
+}
+
 TEST(KernelParityRequantNeon, PositiveShiftMatchesScalarBitwise) {
     /* The positive-shift branch multiplies before taking the high half, so it is
      * a different sequence and not a different rounding -- which is exactly why

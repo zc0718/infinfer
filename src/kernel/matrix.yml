@@ -256,15 +256,16 @@ kernels:
     #
     # That reasoning was measured and overturned (gaps G-615): requantisation is 22.1% of the int8
     # convolution's instructions, not "memory traffic smaller than the call overhead", and the
-    # vector body does **not** need a second definition of the rounding -- each of the four
-    # primitives has exactly one NEON counterpart (`vqrdmulhq_s32`, `vrshlq_s32`, `vqshlq_s32`, two
-    # `vqmovn`), so the correspondence is the proof. Both grounds still checksum to -1610340897, and
-    # the operator loses 19.2% (a55) / 9.2% (a53) / 11.0% (a7) of its instructions (gaps G-617).
+    # vector body does **not** need a second definition of the rounding -- the high multiply and
+    # pre-shift are `vqrdmulhq_s32` / `vqshlq_s32`, the right shift spells out the reference's
+    # half-away-from-zero threshold in integer lanes (the hardware rounding shift rounds a negative
+    # tie towards +infinity), and two `vqmovn` narrow with saturation. The operator loses 19.2%
+    # (a55) / 9.2% (a53) / 11.0% (a7) of its instructions (gaps G-617).
     #
     # 那条理由已被量掉（gaps G-615）：再量化占 int8 卷积 **22.1%** 的指令，不是“小于调用开销的
-    # 访存”；而向量体**不需要**第二份舍入定义——四个原语各自恰好有一个 NEON 对应物
-    # （`vqrdmulhq_s32`、`vrshlq_s32`、`vqshlq_s32`、两次 `vqmovn`），对应关系本身就是证明。
-    # 两条地面的校验和仍为 −1610340897，算子少了 19.2%（a55）/ 9.2%（a53）/ 11.0%（a7）的指令。
+    # 访存”；而向量体**不需要**第二份舍入定义——高位乘与预移位用 `vqrdmulhq_s32` /
+    # `vqshlq_s32`，右移把参考的半远离零阈值写成整数车道运算（硬件的舍入移位会把负的半值朝正
+    # 无穷舍入），两次 `vqmovn` 带饱和窄化。算子少了 19.2%（a55）/ 9.2%（a53）/ 11.0%（a7）的指令。
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: done, arm_m: na, rvv: na }
     grad: no-grad
     grad_why: >-

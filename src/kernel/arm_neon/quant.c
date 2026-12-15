@@ -14,16 +14,21 @@
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
 
-/* The four primitives of the reference rounding, one lane-parallel statement each. `shift > 0`
- * multiplies **before** the high multiply (the reference keeps the precision of a ratio above one
- * that way), so the left shift is saturating and the high multiply follows; every other shift
- * multiplies first and then rounds a right shift half away from zero, which is what `vrshlq_s32`
- * does when handed a negative count. Both branches are computed and selected so a per-channel
+/* The reference rounding, lane-parallel. `shift > 0` multiplies **before** the high multiply (the
+ * reference keeps the precision of a ratio above one that way), so the left shift is saturating
+ * and the high multiply follows; every other shift multiplies first and then rounds a right shift
+ * half away from zero. The rounding shift is spelled out in integer lanes rather than handed to
+ * `vrshlq_s32`: the instruction adds half and shifts towards negative infinity, so on a negative
+ * tie (`-10.5`) it answers `-10` where the reference's `round_shift_right` answers `-11`. The
+ * scalar tail below already calls the reference; the lane helper reproduces its exact threshold,
+ * including the `+1` for negative values. Both branches are computed and selected so a per-channel
  * record with mixed shifts needs no per-lane branching.
  *
- * 参考舍入的四个原语，每个一条车道并行语句。`shift > 0` 时“先乘后取高位”（参考实现用这种方式保住
- * 大于 1 的比率的精度），所以左移是饱和的、高位乘在后；其余移位先乘、再把右移按“半远离零”舍入，
- * 那正是 `vrshlq_s32` 收到负数时做的事。两条分支都算出来再选，于是混合移位的逐通道记录不需要按
+ * 参考舍入的车道并行版本。`shift > 0` 时“先乘后取高位”（参考实现用这种方式保住大于 1 的比率的
+ * 精度），所以左移是饱和的、高位乘在后；其余移位先乘、再把右移按“半远离零”舍入。舍入右移写成
+ * 整数车道运算而不是交给 `vrshlq_s32`：那条指令加半个后向负无穷舍入，于是负的半值（`-10.5`）它
+ * 答 `-10`，而参考的 `round_shift_right` 答 `-11`。下面的标量尾巴本来就调参考实现；车道辅助函数
+ * 复现它的精确阈值，包括负数那个 `+1`。两条分支都算出来再选，于是混合移位的逐通道记录不需要按
  * 车道分支。 */
 /* Narrow one int32 to int8 the way the vector path does: saturate, do not wrap.
  *
@@ -53,13 +58,39 @@ static int8_t infr_arm_neon_saturate_i8(int32_t value) {
     return (int8_t)value;
 }
 
+/* Round `x` right by `exponent` (carried as a non-positive lane) half away from zero, matching
+ * `round_shift_right()` in `scalar/quant.c` exactly:
+ *   mask = (1 << e) - 1; remainder = x & mask;
+ *   threshold = (mask >> 1) + (x < 0);
+ *   result = (x >> e) + (remainder > threshold);
+ * A zero shift returns `x` untouched. The shift is clamped to [-31, 0] by the quantizer, so
+ * `1 << e` stays in the signed range until the subtract wraps to the expected all-ones mask.
+ *
+ * 把 `x` 右移 `exponent`（以非正车道传入）并按半远离零舍入，与 `scalar/quant.c` 的
+ * `round_shift_right()` 逐位一致；零移位原样返回 `x`。量化器把移位夹在 [-31, 0]，所以
+ * `1 << e` 留在有符号范围内，减法回绕后得到预期的掩码。 */
+static int32x4_t infr_arm_neon_round_shift_right_lanes(int32x4_t x, int32x4_t shift) {
+    const int32x4_t zero = vdupq_n_s32(0);
+    const int32x4_t one = vdupq_n_s32(1);
+    const int32x4_t exponent = vsubq_s32(zero, shift);
+    const int32x4_t mask = vsubq_s32(vshlq_s32(one, exponent), one);
+    const int32x4_t remainder = vandq_s32(x, mask);
+    const int32x4_t half = vshrq_n_s32(mask, 1);
+    const uint32x4_t negative = vcltq_s32(x, zero);
+    const int32x4_t threshold = vaddq_s32(half, vbslq_s32(negative, one, zero));
+    const int32x4_t quotient = vshlq_s32(x, vnegq_s32(exponent));
+    const uint32x4_t above = vcgtq_s32(remainder, threshold);
+    return vaddq_s32(quotient, vbslq_s32(above, one, zero));
+}
+
 static int32x4_t infr_arm_neon_requant_lanes(int32x4_t x, int32x4_t mult, int32x4_t shift) {
     const int32x4_t zero = vdupq_n_s32(0);
     const int32x4_t pre = vqshlq_s32(x, shift);
     const int32x4_t hi_pre = vqrdmulhq_s32(pre, mult);
     const int32x4_t hi_raw = vqrdmulhq_s32(x, mult);
-    const int32x4_t right = vrshlq_s32(hi_raw, vminq_s32(shift, zero));
-    return vbslq_s32(vcgtq_s32(shift, zero), hi_pre, right);
+    const int32x4_t right = infr_arm_neon_round_shift_right_lanes(hi_raw, vminq_s32(shift, zero));
+    const uint32x4_t positive = vcgtq_s32(shift, zero);
+    return vbslq_s32(positive, hi_pre, right);
 }
 #endif
 
