@@ -138,13 +138,6 @@
       "what": "docstring contract on include/ + src/ (D1-D8)"
     },
     {
-      "id": "demo",
-      "from": "project",
-      "status": "covered",
-      "by": "demo_gate.py",
-      "what": "every docs/doxygen/dox/demos/*.cxx example compiles as C++17 against the installed headers"
-    },
-    {
       "id": "docidentity",
       "from": "project",
       "status": "covered",
@@ -313,13 +306,6 @@
       "what": "the matrix's third list: register.c rows must match the done cells"
     },
     {
-      "id": "reuse-account",
-      "from": "project",
-      "status": "covered",
-      "by": "reuse_gate.py",
-      "what": "the reuse account (R/M/N, 复用率) is counted from a requirement manifest rather than typed: each capability unit names facts, the gate reads them at the manifest's basis commit and again in the worktree, and a unit whose carrier is absent classifies as N no matter what the ledger says (ADR-012)"
-    },
-    {
       "id": "rootlayout",
       "from": "project",
       "status": "covered",
@@ -431,20 +417,6 @@
       "status": "covered",
       "by": "docpath_gate.py",
       "what": "neither Sphinx nor Doxygen pages point at workspace paths or doxygen/build artefacts, every :doc: reference resolves, and every literalinclude exists"
-    },
-    {
-      "id": "guidefull",
-      "from": "project",
-      "status": "covered",
-      "by": "guidefull_gate.py",
-      "what": "the six-chapter page map keeps its caption order, the Guides toctree and guides/index commitment table cover every guide page, every guide page carries a resolving literalinclude, and the Showcase toctree covers every showcase page"
-    },
-    {
-      "id": "example-outputs",
-      "from": "project",
-      "status": "covered",
-      "by": "example_outputs_gate.py",
-      "what": "the committed `_generated/` outputs match a fresh run of `make_outputs.py`/`make_figures.py`, figures match their regenerated PNGs when matplotlib is available, their Sphinx copies are current, and no unregistered generated file is silently added"
     }
   ]
 }

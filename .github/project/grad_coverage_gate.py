@@ -29,9 +29,9 @@ the flattering easy to repeat.
 
 `D` and `U` are recorded in the histogram file and must match exactly. A drop means
 a gradient was withdrawn; a rise means the recorded number is stale. Both are red,
-and both print the value to write down -- the same contract `reuse_gate.py` holds
-its ledger to, for the same reason: a number nobody re-derives drifts, and a number
-that may be edited to match reality is not a measurement.
+and both print the value to write down -- for the same reason: a number nobody
+re-derives drifts, and a number that may be edited to match reality is not a
+measurement.
 
 The histogram is cached in the tree on purpose. The corpus lives under
 `workspace/referential_repos/`, which is local-only, so a gate that read it
@@ -39,8 +39,7 @@ directly would either fail in CI or pass there by accident. `--refresh` regenera
 the cache from the corpus and prints the digest; the cache carries that digest and
 the model count, so a stale cache is visible rather than silent.
 
-ADR-012 要求"复用率"必须由门禁复算，而不是由感觉给。这条门禁对"图可微的半径"
-做同一件事：M6 之后"图可微"只是"矩阵里那些 `grad: done` 的行"的人话版本，而读者
+这条门禁对"图可微的半径"做同一件事：M6 之后"图可微"只是"矩阵里那些 `grad: done` 的行"的人话版本，而读者
 心里的那张图是 MLP——因为那十一个内核正好只覆盖 MLP。第一次实测是 **23/71**：能跑
 的模型里三分之二能执行、不能训，而没有任何东西说过这件事。
 
