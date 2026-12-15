@@ -137,7 +137,7 @@ static run_metrics simulate(int scenario, int adaptive, uint32_t seed, FILE *tra
             diverged = 1;
         }
         if (trace != NULL && scenario == 0) {
-            fprintf(trace, "setpoint_step,%s,%u,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n",
+            fprintf(trace, "setpoint_step,%s,%u,%.3f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f\n",
                     adaptive ? "adaptive" : "fixed", k, (double)t, (double)setpoint, (double)t_air,
                     (double)u, (double)kp, (double)ki, (double)kd);
         }
