@@ -142,7 +142,7 @@ static run_metrics simulate(int scenario, int adaptive, uint32_t seed, FILE *tra
             diverged = 1;
         }
         if (trace != NULL && scenario == 0) {
-            fprintf(trace, "step,%s,%u,%.4f,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g\n",
+            fprintf(trace, "step,%s,%u,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n",
                     adaptive ? "adaptive" : "fixed", k, (double)t, (double)sp, (double)y,
                     (double)u, (double)kp, (double)ki, (double)kd);
         }
