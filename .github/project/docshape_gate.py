@@ -15,8 +15,11 @@ admonition:
    **Not here:** ...
 
 Generated pages emit the same block from their generators; hand-written pages
-carry it themselves. ``--selftest`` proves that a missing admonition, a missing
-label and an empty scan are each red.
+carry it themselves. A second shape rule rejects a list-table whose first row
+has only one cell: that is what a ``* -`` on every cell produces, and it
+silently turns a generated multi-column table into a one-column list.
+``--selftest`` proves that a missing admonition, a missing label, a one-column
+list-table and an empty scan are each red.
 """
 
 import argparse
@@ -44,6 +47,35 @@ def block_after(lines, start):
     return "\n".join(body)
 
 
+def list_table_problems(path):
+    """Return problems for list-tables whose first row has no second cell."""
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    problems = []
+    for index, line in enumerate(lines):
+        if line.strip() != ".. list-table::":
+            continue
+        cursor = index + 1
+        while cursor < len(lines) and not re.match(r"^\s*\* - ", lines[cursor]):
+            cursor += 1
+        if cursor >= len(lines):
+            problems.append(f"{path}:{index + 1}: list-table has no row")
+            continue
+        row_indent = len(lines[cursor]) - len(lines[cursor].lstrip())
+        cells = 1
+        cursor += 1
+        while cursor < len(lines):
+            candidate = lines[cursor]
+            if (candidate.strip() and candidate.startswith(" " * (row_indent + 2))
+                    and candidate.lstrip().startswith("- ")):
+                cells += 1
+                cursor += 1
+                continue
+            break
+        if cells < 2:
+            problems.append(f"{path}:{index + 1}: list-table first row has one cell (cells must use ``* -`` then ``  -``)")
+    return problems
+
+
 def check_page(path):
     """Return a problem string for one page, or None."""
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -53,7 +85,8 @@ def check_page(path):
             missing = [label for label in LABELS if not re.search(re.escape(label) + r"\s*\S", body)]
             if missing:
                 return f"{path}: scope admonition misses {', '.join(missing)}"
-            return None
+            table = list_table_problems(path)
+            return "\n".join(table) if table else None
     return f"{path}: no '.. admonition:: Scope of this page' block"
 
 
@@ -104,6 +137,18 @@ def selftest():
                 failures += 1
                 print(f"[docshape:selftest] FAIL {label}: expected red={want_red}, got {problems}")
             path.unlink()
+
+        broken_table = pages / "broken-table.rst"
+        broken_table.write_text(
+            "Table\n=====\n\n" + good + "\n.. list-table::\n   :header-rows: 1\n\n"
+            "   * - a\n   * - b\n",
+            encoding="utf-8",
+        )
+        problems, _ = check(root)
+        if not any("list-table first row has one cell" in p for p in problems):
+            failures += 1
+            print(f"[docshape:selftest] FAIL a one-column list-table should fail, got {problems}")
+        broken_table.unlink()
 
         empty = root / "empty"
         empty.mkdir()

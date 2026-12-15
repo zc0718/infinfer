@@ -85,6 +85,13 @@ def render() -> str:
     lines: list[str] = []
     add = lines.append
 
+    def row(*cells_text):
+        """Append one list-table row: first cell ``* -``, the rest ``  -``."""
+        add(f"   * - {cells_text[0]}")
+        for cell in cells_text[1:]:
+            add(f"     - {cell}")
+
+
     add("Capability surface (generated)")
     add("===============================")
     add("")
@@ -110,27 +117,14 @@ def render() -> str:
     add("")
     add(".. list-table::")
     add("   :header-rows: 1")
+    add("   :widths: 12 10 6 7 5 7 6 5 6 10 12 14")
     add("")
-    add("   * - kernel")
-    add("   * - dtype / quant")
-    for tier in TIERS:
-        add(f"   * - {tier}")
-    # The front-end claims belong on this page too: "which model operators does this cell answer"
-    # is exactly the question a requirement reader asks, and leaving it out made the page a
-    # half-surface (measured: changing a kernel's TFLite claim left the page unchanged, so the
-    # drift guard could not see it).
-    #
-    # 前端声称也必须在这一页上：「这一格回答哪些模型算子」正是一个读需求的人会问的，漏掉它这一页
-    # 就只是半个支持面（实测：改一个内核的 TFLite 声称，页面纹丝不动，漂移守卫也看不见）。
-    add("   * - TFLite op")
-    add("   * - ONNX op")
-    add("   * - judged by")
+    row("kernel", "dtype / quant", *TIERS, "TFLite op", "ONNX op", "judged by")
     add("")
     for name, entry in sorted((matrix.get("kernels") or {}).items()):
         tiers = entry.get("tiers") or {}
         for dtype, quant in entry.get("dtype_quant") or []:
-            add(f"   * - ``{name}``")
-            add(f"   * - {dtype} / {quant}")
+            values = [f"``{name}``", f"{dtype} / {quant}"]
             for tier in TIERS:
                 state = tiers.get(tier, "—")
                 # A tier may carry one status for all its cells, or a map keyed `dtype/quant` when
@@ -140,10 +134,13 @@ def render() -> str:
                 # 写法都合法。
                 if isinstance(state, dict):
                     state = state.get(f"{dtype}/{quant}", "—")
-                add(f"   * - {MARK.get(state, state)}")
-            add(f"   * - {', '.join(entry.get('tflite') or []) or '—'}")
-            add(f"   * - {', '.join(_onnx_names(entry.get('onnx')) ) or '—'}")
-            add(f"   * - {evidence(name, f'{dtype}/{quant}', cells)}")
+                values.append(MARK.get(state, state))
+            values.extend([
+                ", ".join(entry.get("tflite") or []) or "—",
+                ", ".join(_onnx_names(entry.get("onnx"))) or "—",
+                evidence(name, f"{dtype}/{quant}", cells),
+            ])
+            row(*values)
     add("")
 
     add("Composed operators")
@@ -151,13 +148,9 @@ def render() -> str:
     add("")
     add(".. list-table::")
     add("   :header-rows: 1")
+    add("   :widths: 16 24 16 14 16 14")
     add("")
-    add("   * - operator")
-    add("   * - composed from")
-    add("   * - dtype / quant")
-    add("   * - TFLite op")
-    add("   * - ONNX op")
-    add("   * - on-target chain")
+    row("operator", "composed from", "dtype / quant", "TFLite op", "ONNX op", "on-target chain")
     add("")
     for name, entry in sorted((matrix.get("composed") or {}).items()):
         tflite = ", ".join(entry.get("tflite") or []) or "—"
@@ -170,12 +163,7 @@ def render() -> str:
         #
         # 调用方写下的那一对，也就是激活这一侧；滤波器可以另有自己的方案，矩阵里该行的注释写明了。
         pairs = ", ".join("/".join(str(token) for token in pair) for pair in (entry.get("dtype_quant") or []))
-        add(f"   * - ``{name}``")
-        add(f"   * - {uses}")
-        add(f"   * - {pairs or '—'}")
-        add(f"   * - {tflite}")
-        add(f"   * - {onnx}")
-        add(f"   * - {entry.get('kat') or '—'}")
+        row(f"``{name}``", uses, pairs or "—", tflite, onnx, entry.get("kat") or "—")
     add("")
 
     # The differentiability surface belongs on this page for the same reason the tiers do: the plan
@@ -205,11 +193,9 @@ def render() -> str:
     add("")
     add(".. list-table::")
     add("   :header-rows: 1")
+    add("   :widths: 18 10 10 62")
     add("")
-    add("   * - operator")
-    add("   * - surface")
-    add("   * - grad")
-    add("   * - evidence, or the reason there is none")
+    row("operator", "surface", "grad", "evidence, or the reason there is none")
     add("")
     for section, name, entry in graded:
         token = entry.get("grad") or "—"
@@ -221,10 +207,7 @@ def render() -> str:
             detail = (why.split(". ")[0] or "—")[:160]
         else:
             detail = "—"
-        add(f"   * - ``{name}``")
-        add(f"   * - {section}")
-        add(f"   * - {token}")
-        add(f"   * - {detail}")
+        row(f"``{name}``", section, token, detail)
     add("")
 
     # Capabilities come last and are **checked**, not narrated: every kernel cell a row names must be
@@ -247,12 +230,10 @@ def render() -> str:
         add("")
         add(".. list-table::")
         add("   :header-rows: 1")
+        add("   :widths: 12 32 24 16 16")
         add("")
-        add("   * - capability")
-        add("   * - what it means")
-        add("   * - kernel cells it stands on")
-        add("   * - composed operators it uses")
-        add("   * - judged end to end by")
+        row("capability", "what it means", "kernel cells it stands on",
+            "composed operators it uses", "judged end to end by")
         add("")
         for name, entry in sorted(capabilities.items()):
             what = " ".join(str(entry.get("what") or "").split())
@@ -261,11 +242,8 @@ def render() -> str:
                 kernel, dtype, quant = (list(item) + [None, None, None])[:3]
                 cells_named.append(f"``{kernel}`` {dtype}/{quant}")
             uses = ", ".join(f"``{u}``" for u in (entry.get("composed") or [])) or "—"
-            add(f"   * - ``{name}``")
-            add(f"   * - {what}")
-            add(f"   * - {'; '.join(cells_named) or '—'}")
-            add(f"   * - {uses}")
-            add(f"   * - ``{entry.get('kat')}`` on the host and on the emulated targets")
+            row(f"``{name}``", what, "; ".join(cells_named) or "—", uses,
+                f"``{entry.get('kat')}`` on the host and on the emulated targets")
         add("")
 
     # The training boundary is a policy statement, not per-operator data, so it is authored here
