@@ -185,6 +185,847 @@ uint32_t reshape_source_of(const infr_graph_node* nodes, uint32_t node_count, ui
     return UINT32_MAX;
 }
 
+/**
+ * @brief [en] Validate one node's operator-specific geometry and dtypes before allocation.
+ * @brief [zh] 在分配前校验单个节点的算子特定几何与 dtype。
+ * @param node [en] Node to validate.
+ * @param node [zh] 要校验的节点。
+ * @param slots [en] Slot table the node index refers to.
+ * @param slots [zh] 节点索引引用的槽表。
+ * @param out [en] Output slot id (`node.outputs[0]`).
+ * @param out [zh] 输出槽 id（`node.outputs[0]`）。
+ * @param retains [en] True in `GRAD`/`STEP` modes.
+ * @param retains [zh] `GRAD`/`STEP` 模式下为真。
+ * @return [en] `INFR_OK` when valid; otherwise the refusal status.
+ * @return [zh] 合法时为 `INFR_OK`；否则为拒绝状态。
+ * @since 0.1.0
+ */
+static infr_status validate_node_geometry(const infr_graph_node& node, const infr_graph_slot* slots, uint32_t out,
+                                          bool retains) {
+    if (same_name(node.op, "fc")) {
+        /* `fc` is the one node kind whose operand extents must be declared: (M,
+   * K) times (N, K) gives (M, N), and an element count alone cannot say
+   * which extent is which.
+   *
+   * `fc` 是唯一必须声明操作数尺寸的节点：(M, K) 乘 (N, K) 得 (M,
+   * N)，而只给元素数说不出 哪个是哪个。 */
+        const infr_graph_slot& x = slots[node.inputs[0]];
+        const infr_graph_slot& w = slots[node.inputs[1]];
+        const infr_graph_slot& y = slots[out];
+        if (x.rows == 0U || x.cols == 0U || w.rows == 0U || w.cols == 0U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (x.cols != w.cols || y.rows != x.rows || y.cols != w.rows) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        /* A third operand is the bias, and the graph adds it per output column after the dot
+         * product. The int8 path cannot take one yet -- the requantisation happens inside the
+         * kernel, so a bias would have to be added to an accumulator the graph never sees -- and
+         * saying UNSUPPORTED here is the honest answer for that combination rather than a
+         * silently missing term.
+         *
+         * 第三操作数是偏置，图层在点积之后按输出列加上。int8 路径还接不了它——再量化发生在
+         * 内核内部，偏置要加进一个图层根本看不见的累加器——所以对那种组合，这里说 UNSUPPORTED
+         * 才是诚实的，而不是静默地少一项。 */
+        if (node.input_count == 3U) {
+            if (slot_dtype(slots[node.inputs[2]]) != INFR_DTYPE_F32 || slot_dtype(slots[out]) != INFR_DTYPE_F32) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            if (slots[node.inputs[2]].elem_count != y.cols) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "slice")) {
+        /* A composed operator's geometry is checked here, before anything is allocated, for the
+         * same reason every other node kind is: a graph that only fails part-way through a
+         * forward has already overwritten half its slots with plausible numbers.
+         *
+         * 组合算子的几何在这里校验、在任何分配之前，理由与其它节点种类相同：跑到前向中途才失败的图，
+         * 已经用看似合理的数字覆盖了它一半的槽。 */
+        if (node.params == nullptr || node.input_count != 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+        const infr_shape y_shape = slot_shape(slots[out]);
+        infr_shape expected{};
+        if (infr_slice_output_shape(&x_shape, static_cast<const infr_slice_params*>(node.params), &expected) !=
+            INFR_OK) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U; a < expected.rank; ++a) {
+            if (y_shape.dims[a] != expected.dims[a]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "svdf")) {
+        /* The in-out contract, checked rather than assumed: `outputs[1]` must be **the same slot**
+         * as `inputs[3]`, because the routine reads the delay line and then writes it back. A
+         * node that named two different slots would leave the graph allocating a buffer nothing
+         * ever fills, and the caller would see a state that never advanced.
+         *
+         * 双向契约是**查出来的**而不是假定的：`outputs[1]` 必须与 `inputs[3]` 是**同一个槽**，因为
+         * 例程读那条延迟线、然后写回去。一个点名了两个不同槽的节点会让图分配一块永远没人填的缓冲，
+         * 而调用方会看到一个从不推进的状态。 */
+        if (node.params == nullptr || node.output_count != 2U || node.input_count < 4U ||
+            node.outputs[1] != node.inputs[3]) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        /* In a training graph the in-place slot is a hazard rather than a feature: the forward
+         * overwrites the state a reverse would have to read. `svdf` has no reverse either way, so
+         * refusing the combination costs nothing and keeps the rule "a GRAD graph never destroys
+         * an input".
+         *
+         * 在训练图里，就地槽是隐患而不是特性：前向会覆盖反向需要读的那个状态。`svdf` 本来也没有
+         * 反向，所以拒绝这个组合不花任何代价，同时守住了"GRAD 图绝不销毁输入"这条规则。 */
+        if (retains) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+    } else if (same_name(node.op, "split")) {
+        /* Two outputs, one operand, and an even axis: the geometry is the whole check, because
+         * the arithmetic is a copy and a copy cannot be wrong once the halves are right.
+         *
+         * 两个输出、一个操作数、一条偶数长度的轴：几何就是全部检查，因为算术是拷贝，而只要两半
+         * 分对了，拷贝不会错。 */
+        if (node.params == nullptr || node.input_count != 1U || node.output_count != 2U || retains) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const auto& split = *static_cast<const infr_split_params*>(node.params);
+        const infr_graph_slot& whole = slots[node.inputs[0]];
+        if (split.axis >= whole.shape.rank || (whole.shape.dims[split.axis] % 2U) != 0U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t half = 0U; half < 2U; ++half) {
+            const infr_graph_slot& part = slots[node.outputs[half]];
+            if (part.shape.rank != whole.shape.rank) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t axis = 0U; axis < whole.shape.rank; ++axis) {
+                const uint32_t want = axis == split.axis ? whole.shape.dims[axis] / 2U : whole.shape.dims[axis];
+                if (part.shape.dims[axis] != want) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
+        }
+    } else if (same_name(node.op, "lstm_fused")) {
+        /* Fifteen operands and one output, so the validation is the **output's** geometry: the
+         * routine cross-checks every weight against `params` on its first line, and repeating
+         * twelve matrix shapes here would be a second copy of that arithmetic. What the graph
+         * can say cheaply and the routine cannot is that this node was wired to a slot whose
+         * shape is not the answer.
+         *
+         * 十五个操作数、一个输出，所以校验看的是**输出**的几何：例程第一行就把每份权重与 `params`
+         * 对过，在这里重复十二个矩阵形状等于给那份算术抄第二份。图能便宜地说、而例程说不了的是：
+         * 这个节点被接到一个形状不是答案的槽上。
+         */
+        if (node.params == nullptr || node.input_count != 15U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const auto* fused = static_cast<const infr_lstm_fused_params*>(node.params);
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (y_shape.rank != 3U || y_shape.dims[0] != 1U || y_shape.dims[1] != fused->timesteps ||
+            y_shape.dims[2] != fused->hidden_size) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+    } else if (same_name(node.op, "shape")) {
+        /* The output is a **dims vector**: rank 1, `rank` elements, int32.
+   * Nothing about the input needs checking beyond its rank being
+   * representable -- the values written are the extents themselves.
+   *
+   * 输出是一条**各轴长度向量**：1 维、`rank`
+   * 个元素、int32。输入除了"秩能表示"之外没有别的
+   * 要查——写进去的值就是各轴长度本身。
+   */
+        if (node.input_count != 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (slot_dtype(slots[out]) != INFR_DTYPE_I32 || y_shape.rank != 1U || y_shape.dims[0] != x_shape.rank) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+    } else if (same_name(node.op, "lut")) {
+        /* A lookup table is `y[i] = table[x[i]]`, and the graph's job is the part the kernel
+         * cannot see: that the second operand **is** a 256-entry table and not just some other
+         * tensor of the same dtype. The count is the dtype's, not a parameter -- an int8 domain
+         * has exactly 256 values -- so what init checks is that the slot carries exactly those
+         * 256 bytes and nothing else.
+         *
+         * A table that is longer is refused as well as one that is shorter: a 512-byte slot
+         * would mean the caller is passing something else (two tables, or a table plus its
+         * inverse) and the kernel would silently use the first half.
+         *
+         * 查表就是 `y[i] = table[x[i]]`，而图负责的是内核看不见的那部分：第二个操作数**确实**
+         * 是一张 256 项的表，而不是另一个同 dtype 的张量。这个数目属于 dtype 而不是参数——int8
+         * 定义域恰好 256 个值——所以 init 检查的是该槽恰好装着 256 字节、不多不少。
+         *
+         * 比需要的长与比需要的短一样被拒：一个 512 字节的槽意味着调用方传的是别的东西（两张表、
+         * 或者一张表加它的逆），而内核会静静地只用前一半。 */
+        if (node.input_count != 2U || node.params != nullptr) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if ((slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_I8) ||
+            (slot_dtype(slots[node.inputs[1]]) != INFR_DTYPE_I8) || (slot_dtype(slots[out]) != INFR_DTYPE_I8)) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        if (slots[node.inputs[1]].elem_count != 256U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (slots[out].elem_count != slots[node.inputs[0]].elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+    } else if (same_name(node.op, "reshape")) {
+        /* A **view**: the same bytes under another shape, so the only thing to refuse is a
+         * reshape that would have to move data to be true. On a contiguous buffer every
+         * same-count reshape keeps the flat element order, which means the shape rule cannot be
+         * derived from the memory -- it is a **policy**, and the policy here is that a new axis
+         * boundary may only fall where an old one already fell. `[2,3] -> [1,6]` passes;
+         * `[2,3] -> [3,2]` does not, and that is the case the plan named: a caller who wanted a
+         * transpose gets a refusal instead of a silent reinterpretation it would read as the
+         * transpose it did not get.
+         *
+         * 一个**视图**：同一批字节换一个形状，于是唯一要拒的是"必须搬数据才能成立"的 reshape。
+         * 在连续缓冲上，任何等元素个数的 reshape 都保持扁平元素序，所以这条形状规则**推导不出**
+         * 内存里的事实——它是一条**策略**：新轴的边界只能落在旧边界已经落过的位置。
+         * `[2,3] -> [1,6]` 通过，`[2,3] -> [3,2]` 不通过——那正是计划点名的情形：想要转置的
+         * 调用方拿到的是拒绝，而不是一个会被它当成转置去读的静默重解释。
+         *
+         * A split (`[6] -> [2,3]`) is refused by the same rule, deliberately rather than by
+         * oversight: what this row accepts is "group the axes, do not cut them", the set a reader
+         * can verify from the two shapes alone. Widening it to admit splits is a decision with a
+         * named trigger -- the first decoder that needs a head split as a node
+         * (`[B,T,3H] -> [B,T,3,H]`) -- and today every attention routine takes the head count in
+         * its parameters, so no such model exists yet.
+         *
+         * 拆分（`[6] -> [2,3]`）被同一条规则拒掉，是有意而不是疏漏：本行接受的是"把轴分组、
+         * 不去切开"的那一族 reshape，也正是读者只看两个形状就能验证的那一族。放宽到允许拆分是
+         * 一个带具名触发条件的决定——第一个需要把按头拆分做成节点的解码器（`[B,T,3H] -> [B,T,3,H]`）
+         * ——而今天每个 attention 例程都把头数放在自己的参数里，所以这样的模型还不存在。 */
+        if (node.input_count != 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        /* A training graph cannot carry a view: the reverse pass would have to write the
+         * output's gradient into the input's buffer, and no row says it does. Refusing is
+         * honest; inventing a copy so GRAD works would put two operators under one name.
+         *
+         * 训练图带不了视图：反向趟得把输出的梯度写进输入的缓冲，而没有任何一行说它这么做。拒绝是
+         * 诚实的；造一份拷贝让 GRAD 能跑，只会让 `reshape` 一个名字底下住两个算子。 */
+        if (retains) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        /* A parameter slot owns bytes on the persist leg; a view owns nothing. Saying so here
+         * keeps `is_parameter` equal to what the budget report means by it.
+         *
+         * 参数槽拥有持久腿上的字节；视图什么也不拥有。在这里说出来，`is_parameter` 才继续等于
+         * 预算报告里那个意思。 */
+        if (slots[out].is_parameter != 0U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape view_in = slot_shape(slots[node.inputs[0]]);
+        const infr_shape view_out = slot_shape(slots[out]);
+        if ((slot_dtype(slots[out]) != slot_dtype(slots[node.inputs[0]])) ||
+            (view_out.elem_count != view_in.elem_count) || !boundaries_align(view_in, view_out)) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+    } else if (same_name(node.op, "pack")) {
+        /* A **new** axis, so the expected output shape is the operand's with one
+   * extent inserted -- the check is written as "the output minus that axis
+   * is the input", which is the same statement backwards and catches a
+   * wrong axis without a second formula. The parameters carry their own
+   * count for the reason `concat`'s do: accepting a node whose operand list
+   * disagrees with them would let the run walk read past the array.
+   *
+   * **新**轴，所以期望的输出形状是操作数的形状插进一条轴——这条检查写成"输出减去那条轴就是
+   * 输入"，是同一句话反过来讲，于是不用第二份公式也能抓住轴写错的情形。参数自带个数，理由与
+   * `concat`
+   * 的相同：接受一个操作数列表与它不一致的节点，会让运行趟读过数组末尾。 */
+        /* The operand count's bounds are the **table's** (`arity` 8, `arity_min` 1), refused
+         * before this branch runs, so they are not repeated here: a refusal no test can reach is
+         * not a refusal. What is left is the pair the table cannot know -- a missing `params`
+         * and a count that disagrees with the operand list.
+         *
+         * 操作数个数的上下界属于**表**（`arity` 8、`arity_min` 1），在这个分支之前就被拒了，所以
+         * 不在这里重复：测试到不了的拒绝不算拒绝。剩下的是表不可能知道的那一对——缺 `params`，以及
+         * 与操作数列表不一致的计数。 */
+        if (node.params == nullptr) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const auto* stack = static_cast<const infr_pack_params*>(node.params);
+        if (stack->values_count != node.input_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        /* `rank == INFR_TENSOR_MAX_RANK` is refused because the result would need one more axis
+         * than a shape can hold, and `stack->axis > rank` because the new axis has to land
+         * between existing ones or after the last (`axis == rank` is legal and tested).
+         *
+         * 秩等于 `INFR_TENSOR_MAX_RANK` 会被拒，因为结果需要比形状能装的多一条轴；`stack->axis >
+         * 秩` 也被拒，因为新轴必须落在既有轴之间或最后一条之后（`axis == rank` 合法且有测试）。 */
+        const infr_shape part_shape = slot_shape(slots[node.inputs[0]]);
+        if (part_shape.rank >= INFR_TENSOR_MAX_RANK || stack->axis > part_shape.rank) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t i = 1U; i < node.input_count; ++i) {
+            const infr_shape other = slot_shape(slots[node.inputs[i]]);
+            if (other.rank != part_shape.rank || other.elem_count != part_shape.elem_count) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            for (uint32_t a = 0U; a < part_shape.rank; ++a) {
+                if (other.dims[a] != part_shape.dims[a]) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
+        }
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (y_shape.rank != part_shape.rank + 1U || y_shape.dims[stack->axis] != stack->values_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U, b = 0U; a < y_shape.rank; ++a) {
+            if (a == stack->axis) {
+                continue;
+            }
+            if (y_shape.dims[a] != part_shape.dims[b]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            ++b;
+        }
+    } else if (same_name(node.op, "mean")) {
+        /* No `params` to check, so the whole validation is the two shapes: a rank-4 input and an
+         * output that is `[1,1,1,channels]` of it. The routine would refuse anything else in its
+         * first lines; doing it here keeps "this graph is well formed" a statement about the
+         * graph rather than about the order in which it happens to be exercised.
+         *
+         * 没有 `params` 要查，所以整个校验就是那两个形状：4 维输入，以及它的 `[1,1,1,通道数]` 输出。
+         * 别的情形例程头几行也会拒；放在这里，是让"这张图是良构的"成为一句关于图的话，而不是关于
+         * 它恰好被哪种顺序执行到的话。 */
+        if (node.input_count != 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (x_shape.rank != 4U || y_shape.rank != 4U || y_shape.dims[0] != 1U || y_shape.dims[1] != 1U ||
+            y_shape.dims[2] != 1U || y_shape.dims[3] != x_shape.dims[3]) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+    } else if (same_name(node.op, "transpose")) {
+        /* A permutation preserves the element count, so the check is "the output is the permuted
+         * input" -- and the expected shape comes from `infr_transpose_output_shape`, which is also
+         * what rejects a `perm` that repeats an axis or names one outside the rank. Writing the
+         * permutation rule a second time here would be a second place for it to be wrong.
+         *
+         * 置换保持元素数，所以校验是"输出就是被置换的输入"——期望形状来自
+         * `infr_transpose_output_shape`，它同时也拒绝重复或越界的 `perm`。在这里把置换规则写第二
+         * 遍，等于给它第二个出错的地方。 */
+        if (node.params == nullptr || node.input_count != 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+        infr_shape expected{};
+        if (infr_transpose_output_shape(&x_shape, static_cast<const infr_transpose_params*>(node.params), &expected) !=
+            INFR_OK) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U; a < expected.rank; ++a) {
+            if (y_shape.dims[a] != expected.dims[a]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "pad")) {
+        /* Same rule as `slice`: the shapes are checked against what the parameters imply before
+         * anything is allocated, so a graph with a mis-sized pad slot is refused rather than
+         * half-run.
+         *
+         * 与 `slice` 同一条规则：在任何分配之前就把形状与参数应有的结果对过，于是尺寸写错的 pad
+         * 槽会被拒掉，而不是跑到一半。 */
+        if (node.params == nullptr || node.input_count != 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        /* Shape only, no buffer: `infr_pad_output_shape` reads `input->shape` and nothing else,
+         * and `slot_view` refuses a null data pointer by design -- a view onto nothing is not a
+         * view. Building the descriptor directly keeps the validation honest about what it
+         * actually needs.
+         *
+         * 只要形状、不要缓冲：`infr_pad_output_shape` 只读 `input->shape`，而 `slot_view` 按设计
+         * 拒绝空数据指针——指向虚无的视图不是视图。直接构造描述符，让这次校验对"它真正需要什么"
+         * 保持诚实。 */
+        infr_tensor shape_only{};
+        shape_only.shape = slot_shape(slots[node.inputs[0]]);
+        shape_only.dtype = slot_dtype(slots[node.inputs[0]]);
+        infr_shape expected{};
+        if (infr_pad_output_shape(&shape_only, static_cast<const infr_pad_params*>(node.params), &expected) !=
+            INFR_OK) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U; a < expected.rank; ++a) {
+            if (y_shape.dims[a] != expected.dims[a]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "softmax")) {
+        /* The cheapest of the three composed validations: this operator preserves the shape, so
+         * there is nothing to compute -- only something to compare, and an axis to bounds-check.
+         * `infr_softmax_f32` would refuse a bad axis itself, but by then the graph would be
+         * half-allocated.
+         *
+         * 三个组合校验里最便宜的一个：该算子保持形状，所以没有东西要算——只有东西要比，外加一条
+         * 轴要查界。`infr_softmax_f32` 自己会拒绝坏轴，但到那时图已经分配了一半。 */
+        if (node.params == nullptr || node.input_count != 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (x_shape.rank == 0U || static_cast<const infr_softmax_params*>(node.params)->axis >= x_shape.rank) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (y_shape.rank != x_shape.rank || y_shape.elem_count != x_shape.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U; a < x_shape.rank; ++a) {
+            if (y_shape.dims[a] != x_shape.dims[a]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "relu6") || same_name(node.op, "hard_swish")) {
+        /* Both are shape-preserving fp32 activations built from registered kernels, so the
+         * validation is the same comparison twice: one input, one output, identical extents.
+         * The dtype gate is `UNSUPPORTED` rather than `INVALID_ARGUMENT` because the matrix
+         * row declares fp32 only -- the graph asked for a combination this build does not
+         * have, not for a malformed one.
+         *
+         * 两者都是保持形状的 fp32 激活、由已注册内核拼成，所以校验是同一次比较写两遍：
+         * 一个输入、一个输出、形状相同。dtype 门回答 `UNSUPPORTED` 而不是 `INVALID_ARGUMENT`，
+         * 因为矩阵行只声明了 fp32——图要的是一个本构建没有的组合，不是一个写错的组合。 */
+        if (node.input_count != 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (y_shape.rank != x_shape.rank || y_shape.elem_count != x_shape.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U; a < x_shape.rank; ++a) {
+            if (y_shape.dims[a] != x_shape.dims[a]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "rms_norm")) {
+        /* P1-7: the three structured operators a decoder needs had C APIs and matrix rows but
+         * no node, so the decoder graph could only run through the test-side interpreter. The
+         * geometry checks here are the cheapest ones the C API would repeat anyway -- the
+         * operator validates the last axis against the weight and refuses a bad one before
+         * touching memory, which is the rule every composed row follows.
+         *
+         * P1-7：解码器需要的三个结构化算子一直有 C API 和矩阵行、却没有节点，于是解码器图
+         * 只能靠测试侧解释器跑。这里的几何校验是 C API 反正也会重复的最便宜那几条——算子自己
+         * 会在碰内存之前把末轴与权重对一遍，这是每条组合行都遵守的规则。 */
+        if (node.params == nullptr || node.input_count != 2U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (y_shape.rank != x_shape.rank || y_shape.elem_count != x_shape.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U; a < x_shape.rank; ++a) {
+            if (y_shape.dims[a] != x_shape.dims[a]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "layer_norm")) {
+        /* Same shape of check as `rms_norm`'s, plus the one this operator has and that one does
+         * not: `axis` has to name a real axis. A `layer_norm` whose `axis` is past the rank would
+         * normalise nothing and return its input unchanged -- a graph that runs and is silently an
+         * identity -- and the routine only says so after the graph was already declared well
+         * formed, which is the wrong moment to find out.
+         *
+         * 与 `rms_norm` 同形的检查，加上这个算子有、那个没有的一条：`axis` 必须点名一条真实存在
+         * 的轴。`axis` 越过秩的 `layer_norm` 什么也不归一化、原样返回输入——一张能跑、却默默变成
+         * 恒等变换的图——而例程要等图已经被宣布合法之后才说这件事，那不是发现它的时机。 */
+        if (node.params == nullptr || node.input_count < 2U || node.input_count > 3U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape ln_shape = slot_shape(slots[node.inputs[0]]);
+        const auto* ln_params = static_cast<const infr_layer_norm_params*>(node.params);
+        if (ln_params->axis >= ln_shape.rank) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t i = 0U; i < node.input_count; ++i) {
+            if (slot_dtype(slots[node.inputs[i]]) != INFR_DTYPE_F32) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+        }
+        const infr_shape ln_out = slot_shape(slots[out]);
+        if (ln_out.rank != ln_shape.rank || ln_out.elem_count != ln_shape.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U; a < ln_shape.rank; ++a) {
+            if (ln_out.dims[a] != ln_shape.dims[a]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "attention")) {
+        if (node.params == nullptr || node.input_count != 3U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        for (uint32_t i = 0U; i < 3U; ++i) {
+            if (slot_shape(slots[node.inputs[i]]).rank != 3U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+        if (slot_shape(slots[out]).rank != 3U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+    } else if (same_name(node.op, "attention_cache")) {
+        if (node.params == nullptr || node.input_count != 5U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        for (uint32_t i = 0U; i < 5U; ++i) {
+            if (slot_shape(slots[node.inputs[i]]).rank != 3U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+        if (slot_shape(slots[out]).rank != 3U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+    } else if (same_name(node.op, "dequantize_i4")) {
+        /* The one check a body cannot make: an array carries no length, so "the table is
+         * `ceil(n / groups)` long" is answerable here and nowhere else.
+         *
+         * 实体做不了的那条检查：数组不带长度，所以"表长是 `ceil(n / groups)`"只能在这里
+         * 回答。 */
+        if (node.input_count != 2U || node.output_count != 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape packed_shape = slot_shape(slots[node.inputs[0]]);
+        const infr_shape table_shape = slot_shape(slots[node.inputs[1]]);
+        const infr_shape out_shape = slot_shape(slots[out]);
+        if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_I8 || slot_dtype(slots[node.inputs[1]]) != INFR_DTYPE_F32 ||
+            slot_dtype(slots[out]) != INFR_DTYPE_F32) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (table_shape.elem_count == 0U || table_shape.elem_count > out_shape.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if ((out_shape.elem_count % table_shape.elem_count) != 0U ||
+            (packed_shape.elem_count * 2U) != out_shape.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+    } else if (same_name(node.op, "fc_i4")) {
+        /* `(packed weights, activation, group scales)`. The group size is **derived** here, not
+         * carried: the packed extent counts bytes, the scale extent counts groups, and their
+         * quotient is how many values share a scale -- the same arithmetic `dequantize_i4`
+         * uses, applied to a weight matrix instead of a vector.
+         *
+         * `(打包权重, 激活, 组 scale)`。组大小在这里被**推出**而不是携带：打包范围数的是字节、
+         * scale 范围数的是组，商就是多少个值共用一个 scale——与 `dequantize_i4` 同一份算术，只是
+         * 作用在权重矩阵上而不是向量上。 */
+        if (node.input_count != 3U || node.output_count != 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_I8 || slot_dtype(slots[node.inputs[1]]) != INFR_DTYPE_F32 ||
+            slot_dtype(slots[node.inputs[2]]) != INFR_DTYPE_F32 || slot_dtype(slots[out]) != INFR_DTYPE_F32) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        {
+            const infr_graph_slot& xs = slots[node.inputs[1]];
+            const infr_graph_slot& ys = slots[out];
+            const uint64_t weight_values = (uint64_t)ys.cols * (uint64_t)xs.cols;
+            uint32_t group;
+            if (xs.rows == 0U || xs.cols == 0U || ys.rows != xs.rows || ys.cols == 0U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (weight_values == 0U || weight_values > 0xFFFFFFFFULL) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (slot_shape(slots[node.inputs[0]]).elem_count * 2U != (uint32_t)weight_values) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (slots[node.inputs[2]].elem_count == 0U || (weight_values % slots[node.inputs[2]].elem_count) != 0U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            group = (uint32_t)(weight_values / slots[node.inputs[2]].elem_count);
+            if (group == 0U || (xs.cols % group) != 0U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "conv2d") || same_name(node.op, "dwconv2d")) {
+        /* The expected shape comes from `infr_conv2d_output_shape`, not from a stride/"halo"
+         * formula written again here: a second copy of that arithmetic is a second definition, and
+         * the two would disagree exactly at the odd-padding cases where it matters.
+         *
+         * 期望形状来自 `infr_conv2d_output_shape`，而不是在这里重写一遍步长/"半核"公式：那份算术的
+         * 第二份拷贝就是第二个定义，而两者恰好会在真正要紧的奇填充情形上不同。 */
+        if (node.params == nullptr || node.input_count < 2U || node.input_count > 3U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+        infr_shape expected{};
+        if (infr_conv2d_output_shape(static_cast<const infr_conv2d_params*>(node.params), &x_shape, &expected) !=
+            INFR_OK) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U; a < expected.rank; ++a) {
+            if (y_shape.dims[a] != expected.dims[a]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "max_pool2d")) {
+        /* Expected shape from `infr_max_pool2d_output_shape`. The operand count is exactly one
+         * by the table's own `arity`, so a pool with weights is refused before this branch
+         * runs; `channels` in the parameters must equal the input's last extent, and that is the
+         * routine's own check -- doing it here as well would be a second definition of the same
+         * rule, so it is left where it is.
+         *
+         * 期望形状来自 `infr_max_pool2d_output_shape`，操作数恰好一个：池化没有权重，第二个操作数
+         * 会成为这个算子描述不了的图。参数里的 `channels` 必须等于输入最后一维，而那是例程自己的
+         * 检查——在这里再做一遍就是同一条规则的第二份定义，所以留给它。 */
+        if (node.params == nullptr) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+        infr_shape expected{};
+        if (infr_max_pool2d_output_shape(static_cast<const infr_pool_params*>(node.params), &x_shape, &expected) !=
+            INFR_OK) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U; a < expected.rank; ++a) {
+            if (y_shape.dims[a] != expected.dims[a]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "concat")) {
+        /* The parameters carry their own count, so a node whose operand count disagrees with it
+         * is refused here: accepting it would let the routine read past the array the graph
+         * built, and a read past an array is not a shape error that surfaces later.
+         *
+         * 参数自带一个计数，所以操作数个数与它不一致的节点在这里就被拒：接受它会让例程读过图搭出的
+         * 数组末尾，而读越界不是一个稍后才现身的形状错误。 */
+        if (node.params == nullptr || node.input_count < 2U || node.input_count > 8U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const auto* join = static_cast<const infr_concat_params*>(node.params);
+        if (join->input_count != node.input_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        infr_tensor tensor_storage[8] = {};
+        const infr_tensor* views[8] = {};
+        for (uint32_t i = 0U; i < node.input_count; ++i) {
+            tensor_storage[i].shape = slot_shape(slots[node.inputs[i]]);
+            tensor_storage[i].dtype = slot_dtype(slots[node.inputs[i]]);
+            tensor_storage[i].quant = slots[node.inputs[i]].quant;
+            views[i] = &tensor_storage[i];
+        }
+        infr_shape expected{};
+        if (infr_concat_output_shape(views, join, &expected) != INFR_OK) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U; a < expected.rank; ++a) {
+            if (y_shape.dims[a] != expected.dims[a]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "transpose_conv")) {
+        if (node.params == nullptr || node.input_count < 2U || node.input_count > 3U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+        infr_shape expected{};
+        if (infr_conv_transpose_output_shape(static_cast<const infr_conv_transpose_params*>(node.params), &x_shape,
+                                             &expected) != INFR_OK) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U; a < expected.rank; ++a) {
+            if (y_shape.dims[a] != expected.dims[a]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "embedding")) {
+        /* The only validation here that looks at an **input's dtype**: `inputs[1]` holds token
+         * ids, and reading a float slot as int32 would produce indices nobody wrote. The slot's
+         * declared dtype is the only place that promise is recorded, so it is checked against
+         * `INFR_DTYPE_I32` rather than trusted from the element count.
+         *
+         * 这里是唯一一处要**看输入 dtype** 的校验：`inputs[1]` 装的是 token 下标，而把一个浮点槽
+         * 当 int32 读会得到没人写过的下标。槽自己声明的 dtype 是那个承诺唯一被记录的地方，所以
+         * 它被拿来与 `INFR_DTYPE_I32` 比对，而不是靠元素数去猜。 */
+        if (node.params == nullptr || node.input_count != 2U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const auto* gather = static_cast<const infr_embedding_params*>(node.params);
+        const infr_graph_slot& table_slot = slots[node.inputs[0]];
+        const infr_graph_slot& index_slot = slots[node.inputs[1]];
+        if (slot_dtype(index_slot) != INFR_DTYPE_I32 || index_slot.elem_count != gather->tokens) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        infr_shape expected{};
+        const infr_shape table_shape = slot_shape(table_slot);
+        if (infr_embedding_output_shape(&table_shape, gather, &expected) != INFR_OK) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U; a < expected.rank; ++a) {
+            if (y_shape.dims[a] != expected.dims[a]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "matmul")) {
+        /* A product's geometry is the one thing an element count cannot say: `[M, K]` times
+         * `[K, N]` and `[M, K]` times `[N, K]` have the same operands and different answers, and
+         * the difference is decided by a parameter rather than by a shape. So the row is checked
+         * through the same function the operator uses -- a second copy of the extent arithmetic
+         * here is a second place for `K` to disagree with itself.
+         *
+         * 乘积的几何正是元素数说不出的那件事：`[M, K]` 乘 `[K, N]` 与乘 `[N, K]` 操作数相同、
+         * 答案不同，而这个差别由一个参数决定而不是由形状决定。所以这一行走算子自己用的同一个
+         * 函数——在这里再写一份尺寸换算，就是第二处让 `K` 与它自己分歧的地方。 */
+        if (node.params == nullptr || node.input_count != 2U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape a_shape = slot_shape(slots[node.inputs[0]]);
+        const infr_shape b_shape = slot_shape(slots[node.inputs[1]]);
+        infr_shape expected{};
+        if (infr_matmul_output_shape(&a_shape, &b_shape, static_cast<const infr_matmul_params*>(node.params),
+                                     &expected) != INFR_OK) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U; a < expected.rank; ++a) {
+            if (y_shape.dims[a] != expected.dims[a]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "rope")) {
+        /* `rope` preserves the shape, so -- as with `softmax` -- there is nothing to compute,
+         * only something to compare. The tables' own geometry (are there rows for
+         * `start + positions`, is `dim` even) is left to the routine: it is the same check it
+         * would run in the first microsecond of the forward, and duplicating it here would put
+         * a second copy of "how many rows does a table need" next to the first.
+         *
+         * `rope` 保持形状，所以——与 `softmax` 一样——没有东西要算，只有东西要比。表自身的几何
+         * （`start + positions` 行够不够、`dim` 是不是偶数）留给例程：那是它在前向的第一微秒就
+         * 会跑的同一个检查，在这里重复等于把"表需要多少行"抄成第二份。
+         */
+        if (node.params == nullptr || node.input_count != 3U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (x_shape.rank == 0U || y_shape.rank != x_shape.rank || y_shape.elem_count != x_shape.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U; a < x_shape.rank; ++a) {
+            if (y_shape.dims[a] != x_shape.dims[a]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "resize")) {
+        /* `resize` changes the extent, so it has to be named **before** the equal-extent rule at
+         * the end of this chain: that rule is what a node falls into when no other branch
+         * matched, and an upsample is precisely a node whose output is not its input's shape.
+         *
+         * The expected shape comes from `infr_resize_output_shape`, never from extents read out
+         * of `params` a second time here: a second reading of the same target extents is a
+         * second definition, and the two would disagree on the day one of them learned a new
+         * mode. The dtype rule is the operator's own, stated once: fp32 or int8, same on both
+         * sides -- a mixed pair would be the silent-garbage case `mixed_dtype` exists to refuse.
+         *
+         * `resize` 改变尺寸，所以必须在链末那条等长规则**之前**点名：那条规则是没有别的分支匹配
+         * 时节点掉进去的地方，而上采样恰恰是一个输出形状不等于输入形状的节点。
+         *
+         * 期望形状来自 `infr_resize_output_shape`，绝不在这里把 `params` 里的目标长度再读一遍：
+         * 对同一组目标长度的第二次读法就是第二个定义，两者会在其中一个学会新模式的当天分歧。dtype
+         * 规则是算子自己的、只写一次：fp32 或 int8，两侧相同——混合配对正是 `mixed_dtype` 存在
+         * 的理由所要拒绝的静默垃圾。 */
+        if (node.params == nullptr || node.input_count != 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        /* Only the dtype **set** is checked here; "one dtype per node" is the table rule above,
+         * and repeating it would be a second definition of the same fact. A dtype outside
+         * fp32/int8 is `UNSUPPORTED` rather than `INVALID_ARGUMENT` because it is the status
+         * `infr_resize_f32` itself returns for it: this version cannot express it, the caller
+         * did not build anything wrong.
+         *
+         * 这里只查 dtype 的**集合**；"一节点一 dtype"是上面那条表规则，在这里重说一遍等于给同一个
+         * 事实写第二个定义。fp32/int8 以外的类型返回 `UNSUPPORTED` 而不是 `INVALID_ARGUMENT`，
+         * 因为那正是 `infr_resize_f32` 对它的返回值：是这个版本表达不了，而不是调用方搭错了。 */
+        const infr_dtype dtype = slot_dtype(slots[out]);
+        if (dtype != INFR_DTYPE_F32 && dtype != INFR_DTYPE_I8) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
+        infr_shape expected{};
+        if (infr_resize_output_shape(&x_shape, static_cast<const infr_resize_params*>(node.params), &expected) !=
+            INFR_OK) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_shape y_shape = slot_shape(slots[out]);
+        if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        for (uint32_t a = 0U; a < expected.rank; ++a) {
+            if (y_shape.dims[a] != expected.dims[a]) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+    } else if (same_name(node.op, "sum") || same_name(node.op, "max")) {
+        /* A reduction's output is one element, and saying so here is what lets `max` exist as a
+         * node at all: without this branch the equal-extent rule below rejects it, because a
+         * 4-element input and a 1-element output is exactly what a reduction is.
+         *
+         * 归约的输出是一个元素，写明这一点正是让 `max` 能作为节点存在的原因：没有这个分支，
+         * 下面的等长规则会拒掉它，而 4 元素输入、1 元素输出正是归约的定义。 */
+        if (slots[out].elem_count != 1U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+    } else if (slots[node.inputs[0]].elem_count != slots[out].elem_count) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    return INFR_OK;
+}
+
 infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_graph_slot* slots, uint32_t slot_count,
                             const infr_graph_node* nodes, uint32_t node_count, infr_workspace* workspace,
                             infr_activation_region* activation, infr_state_region* state) {
@@ -458,828 +1299,9 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                 return INFR_ERR_INVALID_ARGUMENT;
             }
         }
-        if (same_name(node.op, "fc")) {
-            /* `fc` is the one node kind whose operand extents must be declared: (M,
-       * K) times (N, K) gives (M, N), and an element count alone cannot say
-       * which extent is which.
-       *
-       * `fc` 是唯一必须声明操作数尺寸的节点：(M, K) 乘 (N, K) 得 (M,
-       * N)，而只给元素数说不出 哪个是哪个。 */
-            const infr_graph_slot& x = slots[node.inputs[0]];
-            const infr_graph_slot& w = slots[node.inputs[1]];
-            const infr_graph_slot& y = slots[out];
-            if (x.rows == 0U || x.cols == 0U || w.rows == 0U || w.cols == 0U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            if (x.cols != w.cols || y.rows != x.rows || y.cols != w.rows) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            /* A third operand is the bias, and the graph adds it per output column after the dot
-             * product. The int8 path cannot take one yet -- the requantisation happens inside the
-             * kernel, so a bias would have to be added to an accumulator the graph never sees -- and
-             * saying UNSUPPORTED here is the honest answer for that combination rather than a
-             * silently missing term.
-             *
-             * 第三操作数是偏置，图层在点积之后按输出列加上。int8 路径还接不了它——再量化发生在
-             * 内核内部，偏置要加进一个图层根本看不见的累加器——所以对那种组合，这里说 UNSUPPORTED
-             * 才是诚实的，而不是静默地少一项。 */
-            if (node.input_count == 3U) {
-                if (slot_dtype(slots[node.inputs[2]]) != INFR_DTYPE_F32 || slot_dtype(slots[out]) != INFR_DTYPE_F32) {
-                    return INFR_ERR_UNSUPPORTED;
-                }
-                if (slots[node.inputs[2]].elem_count != y.cols) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "slice")) {
-            /* A composed operator's geometry is checked here, before anything is allocated, for the
-             * same reason every other node kind is: a graph that only fails part-way through a
-             * forward has already overwritten half its slots with plausible numbers.
-             *
-             * 组合算子的几何在这里校验、在任何分配之前，理由与其它节点种类相同：跑到前向中途才失败的图，
-             * 已经用看似合理的数字覆盖了它一半的槽。 */
-            if (node.params == nullptr || node.input_count != 1U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
-            const infr_shape y_shape = slot_shape(slots[out]);
-            infr_shape expected{};
-            if (infr_slice_output_shape(&x_shape, static_cast<const infr_slice_params*>(node.params), &expected) !=
-                INFR_OK) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U; a < expected.rank; ++a) {
-                if (y_shape.dims[a] != expected.dims[a]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "svdf")) {
-            /* The in-out contract, checked rather than assumed: `outputs[1]` must be **the same slot**
-             * as `inputs[3]`, because the routine reads the delay line and then writes it back. A
-             * node that named two different slots would leave the graph allocating a buffer nothing
-             * ever fills, and the caller would see a state that never advanced.
-             *
-             * 双向契约是**查出来的**而不是假定的：`outputs[1]` 必须与 `inputs[3]` 是**同一个槽**，因为
-             * 例程读那条延迟线、然后写回去。一个点名了两个不同槽的节点会让图分配一块永远没人填的缓冲，
-             * 而调用方会看到一个从不推进的状态。 */
-            if (node.params == nullptr || node.output_count != 2U || node.input_count < 4U ||
-                node.outputs[1] != node.inputs[3]) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            /* In a training graph the in-place slot is a hazard rather than a feature: the forward
-             * overwrites the state a reverse would have to read. `svdf` has no reverse either way, so
-             * refusing the combination costs nothing and keeps the rule "a GRAD graph never destroys
-             * an input".
-             *
-             * 在训练图里，就地槽是隐患而不是特性：前向会覆盖反向需要读的那个状态。`svdf` 本来也没有
-             * 反向，所以拒绝这个组合不花任何代价，同时守住了"GRAD 图绝不销毁输入"这条规则。 */
-            if (retains) {
-                return INFR_ERR_UNSUPPORTED;
-            }
-        } else if (same_name(node.op, "split")) {
-            /* Two outputs, one operand, and an even axis: the geometry is the whole check, because
-             * the arithmetic is a copy and a copy cannot be wrong once the halves are right.
-             *
-             * 两个输出、一个操作数、一条偶数长度的轴：几何就是全部检查，因为算术是拷贝，而只要两半
-             * 分对了，拷贝不会错。 */
-            if (node.params == nullptr || node.input_count != 1U || node.output_count != 2U || retains) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const auto& split = *static_cast<const infr_split_params*>(node.params);
-            const infr_graph_slot& whole = slots[node.inputs[0]];
-            if (split.axis >= whole.shape.rank || (whole.shape.dims[split.axis] % 2U) != 0U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t half = 0U; half < 2U; ++half) {
-                const infr_graph_slot& part = slots[node.outputs[half]];
-                if (part.shape.rank != whole.shape.rank) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-                for (uint32_t axis = 0U; axis < whole.shape.rank; ++axis) {
-                    const uint32_t want = axis == split.axis ? whole.shape.dims[axis] / 2U : whole.shape.dims[axis];
-                    if (part.shape.dims[axis] != want) {
-                        return INFR_ERR_INVALID_ARGUMENT;
-                    }
-                }
-            }
-        } else if (same_name(node.op, "lstm_fused")) {
-            /* Fifteen operands and one output, so the validation is the **output's** geometry: the
-             * routine cross-checks every weight against `params` on its first line, and repeating
-             * twelve matrix shapes here would be a second copy of that arithmetic. What the graph
-             * can say cheaply and the routine cannot is that this node was wired to a slot whose
-             * shape is not the answer.
-             *
-             * 十五个操作数、一个输出，所以校验看的是**输出**的几何：例程第一行就把每份权重与 `params`
-             * 对过，在这里重复十二个矩阵形状等于给那份算术抄第二份。图能便宜地说、而例程说不了的是：
-             * 这个节点被接到一个形状不是答案的槽上。
-             */
-            if (node.params == nullptr || node.input_count != 15U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const auto* fused = static_cast<const infr_lstm_fused_params*>(node.params);
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (y_shape.rank != 3U || y_shape.dims[0] != 1U || y_shape.dims[1] != fused->timesteps ||
-                y_shape.dims[2] != fused->hidden_size) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-        } else if (same_name(node.op, "shape")) {
-            /* The output is a **dims vector**: rank 1, `rank` elements, int32.
-       * Nothing about the input needs checking beyond its rank being
-       * representable -- the values written are the extents themselves.
-       *
-       * 输出是一条**各轴长度向量**：1 维、`rank`
-       * 个元素、int32。输入除了"秩能表示"之外没有别的
-       * 要查——写进去的值就是各轴长度本身。
-       */
-            if (node.input_count != 1U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (slot_dtype(slots[out]) != INFR_DTYPE_I32 || y_shape.rank != 1U || y_shape.dims[0] != x_shape.rank) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-        } else if (same_name(node.op, "lut")) {
-            /* A lookup table is `y[i] = table[x[i]]`, and the graph's job is the part the kernel
-             * cannot see: that the second operand **is** a 256-entry table and not just some other
-             * tensor of the same dtype. The count is the dtype's, not a parameter -- an int8 domain
-             * has exactly 256 values -- so what init checks is that the slot carries exactly those
-             * 256 bytes and nothing else.
-             *
-             * A table that is longer is refused as well as one that is shorter: a 512-byte slot
-             * would mean the caller is passing something else (two tables, or a table plus its
-             * inverse) and the kernel would silently use the first half.
-             *
-             * 查表就是 `y[i] = table[x[i]]`，而图负责的是内核看不见的那部分：第二个操作数**确实**
-             * 是一张 256 项的表，而不是另一个同 dtype 的张量。这个数目属于 dtype 而不是参数——int8
-             * 定义域恰好 256 个值——所以 init 检查的是该槽恰好装着 256 字节、不多不少。
-             *
-             * 比需要的长与比需要的短一样被拒：一个 512 字节的槽意味着调用方传的是别的东西（两张表、
-             * 或者一张表加它的逆），而内核会静静地只用前一半。 */
-            if (node.input_count != 2U || node.params != nullptr) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            if ((slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_I8) ||
-                (slot_dtype(slots[node.inputs[1]]) != INFR_DTYPE_I8) || (slot_dtype(slots[out]) != INFR_DTYPE_I8)) {
-                return INFR_ERR_UNSUPPORTED;
-            }
-            if (slots[node.inputs[1]].elem_count != 256U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            if (slots[out].elem_count != slots[node.inputs[0]].elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-        } else if (same_name(node.op, "reshape")) {
-            /* A **view**: the same bytes under another shape, so the only thing to refuse is a
-             * reshape that would have to move data to be true. On a contiguous buffer every
-             * same-count reshape keeps the flat element order, which means the shape rule cannot be
-             * derived from the memory -- it is a **policy**, and the policy here is that a new axis
-             * boundary may only fall where an old one already fell. `[2,3] -> [1,6]` passes;
-             * `[2,3] -> [3,2]` does not, and that is the case the plan named: a caller who wanted a
-             * transpose gets a refusal instead of a silent reinterpretation it would read as the
-             * transpose it did not get.
-             *
-             * 一个**视图**：同一批字节换一个形状，于是唯一要拒的是"必须搬数据才能成立"的 reshape。
-             * 在连续缓冲上，任何等元素个数的 reshape 都保持扁平元素序，所以这条形状规则**推导不出**
-             * 内存里的事实——它是一条**策略**：新轴的边界只能落在旧边界已经落过的位置。
-             * `[2,3] -> [1,6]` 通过，`[2,3] -> [3,2]` 不通过——那正是计划点名的情形：想要转置的
-             * 调用方拿到的是拒绝，而不是一个会被它当成转置去读的静默重解释。
-             *
-             * A split (`[6] -> [2,3]`) is refused by the same rule, deliberately rather than by
-             * oversight: what this row accepts is "group the axes, do not cut them", the set a reader
-             * can verify from the two shapes alone. Widening it to admit splits is a decision with a
-             * named trigger -- the first decoder that needs a head split as a node
-             * (`[B,T,3H] -> [B,T,3,H]`) -- and today every attention routine takes the head count in
-             * its parameters, so no such model exists yet.
-             *
-             * 拆分（`[6] -> [2,3]`）被同一条规则拒掉，是有意而不是疏漏：本行接受的是"把轴分组、
-             * 不去切开"的那一族 reshape，也正是读者只看两个形状就能验证的那一族。放宽到允许拆分是
-             * 一个带具名触发条件的决定——第一个需要把按头拆分做成节点的解码器（`[B,T,3H] -> [B,T,3,H]`）
-             * ——而今天每个 attention 例程都把头数放在自己的参数里，所以这样的模型还不存在。 */
-            if (node.input_count != 1U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            /* A training graph cannot carry a view: the reverse pass would have to write the
-             * output's gradient into the input's buffer, and no row says it does. Refusing is
-             * honest; inventing a copy so GRAD works would put two operators under one name.
-             *
-             * 训练图带不了视图：反向趟得把输出的梯度写进输入的缓冲，而没有任何一行说它这么做。拒绝是
-             * 诚实的；造一份拷贝让 GRAD 能跑，只会让 `reshape` 一个名字底下住两个算子。 */
-            if (retains) {
-                return INFR_ERR_UNSUPPORTED;
-            }
-            /* A parameter slot owns bytes on the persist leg; a view owns nothing. Saying so here
-             * keeps `is_parameter` equal to what the budget report means by it.
-             *
-             * 参数槽拥有持久腿上的字节；视图什么也不拥有。在这里说出来，`is_parameter` 才继续等于
-             * 预算报告里那个意思。 */
-            if (slots[out].is_parameter != 0U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape view_in = slot_shape(slots[node.inputs[0]]);
-            const infr_shape view_out = slot_shape(slots[out]);
-            if ((slot_dtype(slots[out]) != slot_dtype(slots[node.inputs[0]])) ||
-                (view_out.elem_count != view_in.elem_count) || !boundaries_align(view_in, view_out)) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-        } else if (same_name(node.op, "pack")) {
-            /* A **new** axis, so the expected output shape is the operand's with one
-       * extent inserted -- the check is written as "the output minus that axis
-       * is the input", which is the same statement backwards and catches a
-       * wrong axis without a second formula. The parameters carry their own
-       * count for the reason `concat`'s do: accepting a node whose operand list
-       * disagrees with them would let the run walk read past the array.
-       *
-       * **新**轴，所以期望的输出形状是操作数的形状插进一条轴——这条检查写成"输出减去那条轴就是
-       * 输入"，是同一句话反过来讲，于是不用第二份公式也能抓住轴写错的情形。参数自带个数，理由与
-       * `concat`
-       * 的相同：接受一个操作数列表与它不一致的节点，会让运行趟读过数组末尾。 */
-            /* The operand count's bounds are the **table's** (`arity` 8, `arity_min` 1), refused
-             * before this branch runs, so they are not repeated here: a refusal no test can reach is
-             * not a refusal. What is left is the pair the table cannot know -- a missing `params`
-             * and a count that disagrees with the operand list.
-             *
-             * 操作数个数的上下界属于**表**（`arity` 8、`arity_min` 1），在这个分支之前就被拒了，所以
-             * 不在这里重复：测试到不了的拒绝不算拒绝。剩下的是表不可能知道的那一对——缺 `params`，以及
-             * 与操作数列表不一致的计数。 */
-            if (node.params == nullptr) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const auto* stack = static_cast<const infr_pack_params*>(node.params);
-            if (stack->values_count != node.input_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            /* `rank == INFR_TENSOR_MAX_RANK` is refused because the result would need one more axis
-             * than a shape can hold, and `stack->axis > rank` because the new axis has to land
-             * between existing ones or after the last (`axis == rank` is legal and tested).
-             *
-             * 秩等于 `INFR_TENSOR_MAX_RANK` 会被拒，因为结果需要比形状能装的多一条轴；`stack->axis >
-             * 秩` 也被拒，因为新轴必须落在既有轴之间或最后一条之后（`axis == rank` 合法且有测试）。 */
-            const infr_shape part_shape = slot_shape(slots[node.inputs[0]]);
-            if (part_shape.rank >= INFR_TENSOR_MAX_RANK || stack->axis > part_shape.rank) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t i = 1U; i < node.input_count; ++i) {
-                const infr_shape other = slot_shape(slots[node.inputs[i]]);
-                if (other.rank != part_shape.rank || other.elem_count != part_shape.elem_count) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-                for (uint32_t a = 0U; a < part_shape.rank; ++a) {
-                    if (other.dims[a] != part_shape.dims[a]) {
-                        return INFR_ERR_INVALID_ARGUMENT;
-                    }
-                }
-            }
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (y_shape.rank != part_shape.rank + 1U || y_shape.dims[stack->axis] != stack->values_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U, b = 0U; a < y_shape.rank; ++a) {
-                if (a == stack->axis) {
-                    continue;
-                }
-                if (y_shape.dims[a] != part_shape.dims[b]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-                ++b;
-            }
-        } else if (same_name(node.op, "mean")) {
-            /* No `params` to check, so the whole validation is the two shapes: a rank-4 input and an
-             * output that is `[1,1,1,channels]` of it. The routine would refuse anything else in its
-             * first lines; doing it here keeps "this graph is well formed" a statement about the
-             * graph rather than about the order in which it happens to be exercised.
-             *
-             * 没有 `params` 要查，所以整个校验就是那两个形状：4 维输入，以及它的 `[1,1,1,通道数]` 输出。
-             * 别的情形例程头几行也会拒；放在这里，是让"这张图是良构的"成为一句关于图的话，而不是关于
-             * 它恰好被哪种顺序执行到的话。 */
-            if (node.input_count != 1U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (x_shape.rank != 4U || y_shape.rank != 4U || y_shape.dims[0] != 1U || y_shape.dims[1] != 1U ||
-                y_shape.dims[2] != 1U || y_shape.dims[3] != x_shape.dims[3]) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-        } else if (same_name(node.op, "transpose")) {
-            /* A permutation preserves the element count, so the check is "the output is the permuted
-             * input" -- and the expected shape comes from `infr_transpose_output_shape`, which is also
-             * what rejects a `perm` that repeats an axis or names one outside the rank. Writing the
-             * permutation rule a second time here would be a second place for it to be wrong.
-             *
-             * 置换保持元素数，所以校验是"输出就是被置换的输入"——期望形状来自
-             * `infr_transpose_output_shape`，它同时也拒绝重复或越界的 `perm`。在这里把置换规则写第二
-             * 遍，等于给它第二个出错的地方。 */
-            if (node.params == nullptr || node.input_count != 1U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
-            infr_shape expected{};
-            if (infr_transpose_output_shape(&x_shape, static_cast<const infr_transpose_params*>(node.params),
-                                            &expected) != INFR_OK) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U; a < expected.rank; ++a) {
-                if (y_shape.dims[a] != expected.dims[a]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "pad")) {
-            /* Same rule as `slice`: the shapes are checked against what the parameters imply before
-             * anything is allocated, so a graph with a mis-sized pad slot is refused rather than
-             * half-run.
-             *
-             * 与 `slice` 同一条规则：在任何分配之前就把形状与参数应有的结果对过，于是尺寸写错的 pad
-             * 槽会被拒掉，而不是跑到一半。 */
-            if (node.params == nullptr || node.input_count != 1U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            /* Shape only, no buffer: `infr_pad_output_shape` reads `input->shape` and nothing else,
-             * and `slot_view` refuses a null data pointer by design -- a view onto nothing is not a
-             * view. Building the descriptor directly keeps the validation honest about what it
-             * actually needs.
-             *
-             * 只要形状、不要缓冲：`infr_pad_output_shape` 只读 `input->shape`，而 `slot_view` 按设计
-             * 拒绝空数据指针——指向虚无的视图不是视图。直接构造描述符，让这次校验对"它真正需要什么"
-             * 保持诚实。 */
-            infr_tensor shape_only{};
-            shape_only.shape = slot_shape(slots[node.inputs[0]]);
-            shape_only.dtype = slot_dtype(slots[node.inputs[0]]);
-            infr_shape expected{};
-            if (infr_pad_output_shape(&shape_only, static_cast<const infr_pad_params*>(node.params), &expected) !=
-                INFR_OK) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U; a < expected.rank; ++a) {
-                if (y_shape.dims[a] != expected.dims[a]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "softmax")) {
-            /* The cheapest of the three composed validations: this operator preserves the shape, so
-             * there is nothing to compute -- only something to compare, and an axis to bounds-check.
-             * `infr_softmax_f32` would refuse a bad axis itself, but by then the graph would be
-             * half-allocated.
-             *
-             * 三个组合校验里最便宜的一个：该算子保持形状，所以没有东西要算——只有东西要比，外加一条
-             * 轴要查界。`infr_softmax_f32` 自己会拒绝坏轴，但到那时图已经分配了一半。 */
-            if (node.params == nullptr || node.input_count != 1U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (x_shape.rank == 0U || static_cast<const infr_softmax_params*>(node.params)->axis >= x_shape.rank) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            if (y_shape.rank != x_shape.rank || y_shape.elem_count != x_shape.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U; a < x_shape.rank; ++a) {
-                if (y_shape.dims[a] != x_shape.dims[a]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "relu6") || same_name(node.op, "hard_swish")) {
-            /* Both are shape-preserving fp32 activations built from registered kernels, so the
-             * validation is the same comparison twice: one input, one output, identical extents.
-             * The dtype gate is `UNSUPPORTED` rather than `INVALID_ARGUMENT` because the matrix
-             * row declares fp32 only -- the graph asked for a combination this build does not
-             * have, not for a malformed one.
-             *
-             * 两者都是保持形状的 fp32 激活、由已注册内核拼成，所以校验是同一次比较写两遍：
-             * 一个输入、一个输出、形状相同。dtype 门回答 `UNSUPPORTED` 而不是 `INVALID_ARGUMENT`，
-             * 因为矩阵行只声明了 fp32——图要的是一个本构建没有的组合，不是一个写错的组合。 */
-            if (node.input_count != 1U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
-                return INFR_ERR_UNSUPPORTED;
-            }
-            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (y_shape.rank != x_shape.rank || y_shape.elem_count != x_shape.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U; a < x_shape.rank; ++a) {
-                if (y_shape.dims[a] != x_shape.dims[a]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "rms_norm")) {
-            /* P1-7: the three structured operators a decoder needs had C APIs and matrix rows but
-             * no node, so the decoder graph could only run through the test-side interpreter. The
-             * geometry checks here are the cheapest ones the C API would repeat anyway -- the
-             * operator validates the last axis against the weight and refuses a bad one before
-             * touching memory, which is the rule every composed row follows.
-             *
-             * P1-7：解码器需要的三个结构化算子一直有 C API 和矩阵行、却没有节点，于是解码器图
-             * 只能靠测试侧解释器跑。这里的几何校验是 C API 反正也会重复的最便宜那几条——算子自己
-             * 会在碰内存之前把末轴与权重对一遍，这是每条组合行都遵守的规则。 */
-            if (node.params == nullptr || node.input_count != 2U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
-                return INFR_ERR_UNSUPPORTED;
-            }
-            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (y_shape.rank != x_shape.rank || y_shape.elem_count != x_shape.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U; a < x_shape.rank; ++a) {
-                if (y_shape.dims[a] != x_shape.dims[a]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "layer_norm")) {
-            /* Same shape of check as `rms_norm`'s, plus the one this operator has and that one does
-             * not: `axis` has to name a real axis. A `layer_norm` whose `axis` is past the rank would
-             * normalise nothing and return its input unchanged -- a graph that runs and is silently an
-             * identity -- and the routine only says so after the graph was already declared well
-             * formed, which is the wrong moment to find out.
-             *
-             * 与 `rms_norm` 同形的检查，加上这个算子有、那个没有的一条：`axis` 必须点名一条真实存在
-             * 的轴。`axis` 越过秩的 `layer_norm` 什么也不归一化、原样返回输入——一张能跑、却默默变成
-             * 恒等变换的图——而例程要等图已经被宣布合法之后才说这件事，那不是发现它的时机。 */
-            if (node.params == nullptr || node.input_count < 2U || node.input_count > 3U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape ln_shape = slot_shape(slots[node.inputs[0]]);
-            const auto* ln_params = static_cast<const infr_layer_norm_params*>(node.params);
-            if (ln_params->axis >= ln_shape.rank) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t i = 0U; i < node.input_count; ++i) {
-                if (slot_dtype(slots[node.inputs[i]]) != INFR_DTYPE_F32) {
-                    return INFR_ERR_UNSUPPORTED;
-                }
-            }
-            const infr_shape ln_out = slot_shape(slots[out]);
-            if (ln_out.rank != ln_shape.rank || ln_out.elem_count != ln_shape.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U; a < ln_shape.rank; ++a) {
-                if (ln_out.dims[a] != ln_shape.dims[a]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "attention")) {
-            if (node.params == nullptr || node.input_count != 3U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
-                return INFR_ERR_UNSUPPORTED;
-            }
-            for (uint32_t i = 0U; i < 3U; ++i) {
-                if (slot_shape(slots[node.inputs[i]]).rank != 3U) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-            if (slot_shape(slots[out]).rank != 3U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-        } else if (same_name(node.op, "attention_cache")) {
-            if (node.params == nullptr || node.input_count != 5U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
-                return INFR_ERR_UNSUPPORTED;
-            }
-            for (uint32_t i = 0U; i < 5U; ++i) {
-                if (slot_shape(slots[node.inputs[i]]).rank != 3U) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-            if (slot_shape(slots[out]).rank != 3U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-        } else if (same_name(node.op, "dequantize_i4")) {
-            /* The one check a body cannot make: an array carries no length, so "the table is
-             * `ceil(n / groups)` long" is answerable here and nowhere else.
-             *
-             * 实体做不了的那条检查：数组不带长度，所以"表长是 `ceil(n / groups)`"只能在这里
-             * 回答。 */
-            if (node.input_count != 2U || node.output_count != 1U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape packed_shape = slot_shape(slots[node.inputs[0]]);
-            const infr_shape table_shape = slot_shape(slots[node.inputs[1]]);
-            const infr_shape out_shape = slot_shape(slots[out]);
-            if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_I8 ||
-                slot_dtype(slots[node.inputs[1]]) != INFR_DTYPE_F32 || slot_dtype(slots[out]) != INFR_DTYPE_F32) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            if (table_shape.elem_count == 0U || table_shape.elem_count > out_shape.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            if ((out_shape.elem_count % table_shape.elem_count) != 0U ||
-                (packed_shape.elem_count * 2U) != out_shape.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-        } else if (same_name(node.op, "fc_i4")) {
-            /* `(packed weights, activation, group scales)`. The group size is **derived** here, not
-             * carried: the packed extent counts bytes, the scale extent counts groups, and their
-             * quotient is how many values share a scale -- the same arithmetic `dequantize_i4`
-             * uses, applied to a weight matrix instead of a vector.
-             *
-             * `(打包权重, 激活, 组 scale)`。组大小在这里被**推出**而不是携带：打包范围数的是字节、
-             * scale 范围数的是组，商就是多少个值共用一个 scale——与 `dequantize_i4` 同一份算术，只是
-             * 作用在权重矩阵上而不是向量上。 */
-            if (node.input_count != 3U || node.output_count != 1U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_I8 ||
-                slot_dtype(slots[node.inputs[1]]) != INFR_DTYPE_F32 ||
-                slot_dtype(slots[node.inputs[2]]) != INFR_DTYPE_F32 || slot_dtype(slots[out]) != INFR_DTYPE_F32) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            {
-                const infr_graph_slot& xs = slots[node.inputs[1]];
-                const infr_graph_slot& ys = slots[out];
-                const uint64_t weight_values = (uint64_t)ys.cols * (uint64_t)xs.cols;
-                uint32_t group;
-                if (xs.rows == 0U || xs.cols == 0U || ys.rows != xs.rows || ys.cols == 0U) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-                if (weight_values == 0U || weight_values > 0xFFFFFFFFULL) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-                if (slot_shape(slots[node.inputs[0]]).elem_count * 2U != (uint32_t)weight_values) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-                if (slots[node.inputs[2]].elem_count == 0U ||
-                    (weight_values % slots[node.inputs[2]].elem_count) != 0U) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-                group = (uint32_t)(weight_values / slots[node.inputs[2]].elem_count);
-                if (group == 0U || (xs.cols % group) != 0U) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "conv2d") || same_name(node.op, "dwconv2d")) {
-            /* The expected shape comes from `infr_conv2d_output_shape`, not from a stride/"halo"
-             * formula written again here: a second copy of that arithmetic is a second definition, and
-             * the two would disagree exactly at the odd-padding cases where it matters.
-             *
-             * 期望形状来自 `infr_conv2d_output_shape`，而不是在这里重写一遍步长/"半核"公式：那份算术的
-             * 第二份拷贝就是第二个定义，而两者恰好会在真正要紧的奇填充情形上不同。 */
-            if (node.params == nullptr || node.input_count < 2U || node.input_count > 3U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
-            infr_shape expected{};
-            if (infr_conv2d_output_shape(static_cast<const infr_conv2d_params*>(node.params), &x_shape, &expected) !=
-                INFR_OK) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U; a < expected.rank; ++a) {
-                if (y_shape.dims[a] != expected.dims[a]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "max_pool2d")) {
-            /* Expected shape from `infr_max_pool2d_output_shape`. The operand count is exactly one
-             * by the table's own `arity`, so a pool with weights is refused before this branch
-             * runs; `channels` in the parameters must equal the input's last extent, and that is the
-             * routine's own check -- doing it here as well would be a second definition of the same
-             * rule, so it is left where it is.
-             *
-             * 期望形状来自 `infr_max_pool2d_output_shape`，操作数恰好一个：池化没有权重，第二个操作数
-             * 会成为这个算子描述不了的图。参数里的 `channels` 必须等于输入最后一维，而那是例程自己的
-             * 检查——在这里再做一遍就是同一条规则的第二份定义，所以留给它。 */
-            if (node.params == nullptr) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
-            infr_shape expected{};
-            if (infr_max_pool2d_output_shape(static_cast<const infr_pool_params*>(node.params), &x_shape, &expected) !=
-                INFR_OK) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U; a < expected.rank; ++a) {
-                if (y_shape.dims[a] != expected.dims[a]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "concat")) {
-            /* The parameters carry their own count, so a node whose operand count disagrees with it
-             * is refused here: accepting it would let the routine read past the array the graph
-             * built, and a read past an array is not a shape error that surfaces later.
-             *
-             * 参数自带一个计数，所以操作数个数与它不一致的节点在这里就被拒：接受它会让例程读过图搭出的
-             * 数组末尾，而读越界不是一个稍后才现身的形状错误。 */
-            if (node.params == nullptr || node.input_count < 2U || node.input_count > 8U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const auto* join = static_cast<const infr_concat_params*>(node.params);
-            if (join->input_count != node.input_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            infr_tensor tensor_storage[8] = {};
-            const infr_tensor* views[8] = {};
-            for (uint32_t i = 0U; i < node.input_count; ++i) {
-                tensor_storage[i].shape = slot_shape(slots[node.inputs[i]]);
-                tensor_storage[i].dtype = slot_dtype(slots[node.inputs[i]]);
-                tensor_storage[i].quant = slots[node.inputs[i]].quant;
-                views[i] = &tensor_storage[i];
-            }
-            infr_shape expected{};
-            if (infr_concat_output_shape(views, join, &expected) != INFR_OK) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U; a < expected.rank; ++a) {
-                if (y_shape.dims[a] != expected.dims[a]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "transpose_conv")) {
-            if (node.params == nullptr || node.input_count < 2U || node.input_count > 3U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
-            infr_shape expected{};
-            if (infr_conv_transpose_output_shape(static_cast<const infr_conv_transpose_params*>(node.params), &x_shape,
-                                                 &expected) != INFR_OK) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U; a < expected.rank; ++a) {
-                if (y_shape.dims[a] != expected.dims[a]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "embedding")) {
-            /* The only validation here that looks at an **input's dtype**: `inputs[1]` holds token
-             * ids, and reading a float slot as int32 would produce indices nobody wrote. The slot's
-             * declared dtype is the only place that promise is recorded, so it is checked against
-             * `INFR_DTYPE_I32` rather than trusted from the element count.
-             *
-             * 这里是唯一一处要**看输入 dtype** 的校验：`inputs[1]` 装的是 token 下标，而把一个浮点槽
-             * 当 int32 读会得到没人写过的下标。槽自己声明的 dtype 是那个承诺唯一被记录的地方，所以
-             * 它被拿来与 `INFR_DTYPE_I32` 比对，而不是靠元素数去猜。 */
-            if (node.params == nullptr || node.input_count != 2U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const auto* gather = static_cast<const infr_embedding_params*>(node.params);
-            const infr_graph_slot& table_slot = slots[node.inputs[0]];
-            const infr_graph_slot& index_slot = slots[node.inputs[1]];
-            if (slot_dtype(index_slot) != INFR_DTYPE_I32 || index_slot.elem_count != gather->tokens) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            infr_shape expected{};
-            const infr_shape table_shape = slot_shape(table_slot);
-            if (infr_embedding_output_shape(&table_shape, gather, &expected) != INFR_OK) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U; a < expected.rank; ++a) {
-                if (y_shape.dims[a] != expected.dims[a]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "matmul")) {
-            /* A product's geometry is the one thing an element count cannot say: `[M, K]` times
-             * `[K, N]` and `[M, K]` times `[N, K]` have the same operands and different answers, and
-             * the difference is decided by a parameter rather than by a shape. So the row is checked
-             * through the same function the operator uses -- a second copy of the extent arithmetic
-             * here is a second place for `K` to disagree with itself.
-             *
-             * 乘积的几何正是元素数说不出的那件事：`[M, K]` 乘 `[K, N]` 与乘 `[N, K]` 操作数相同、
-             * 答案不同，而这个差别由一个参数决定而不是由形状决定。所以这一行走算子自己用的同一个
-             * 函数——在这里再写一份尺寸换算，就是第二处让 `K` 与它自己分歧的地方。 */
-            if (node.params == nullptr || node.input_count != 2U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape a_shape = slot_shape(slots[node.inputs[0]]);
-            const infr_shape b_shape = slot_shape(slots[node.inputs[1]]);
-            infr_shape expected{};
-            if (infr_matmul_output_shape(&a_shape, &b_shape, static_cast<const infr_matmul_params*>(node.params),
-                                         &expected) != INFR_OK) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U; a < expected.rank; ++a) {
-                if (y_shape.dims[a] != expected.dims[a]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "rope")) {
-            /* `rope` preserves the shape, so -- as with `softmax` -- there is nothing to compute,
-             * only something to compare. The tables' own geometry (are there rows for
-             * `start + positions`, is `dim` even) is left to the routine: it is the same check it
-             * would run in the first microsecond of the forward, and duplicating it here would put
-             * a second copy of "how many rows does a table need" next to the first.
-             *
-             * `rope` 保持形状，所以——与 `softmax` 一样——没有东西要算，只有东西要比。表自身的几何
-             * （`start + positions` 行够不够、`dim` 是不是偶数）留给例程：那是它在前向的第一微秒就
-             * 会跑的同一个检查，在这里重复等于把"表需要多少行"抄成第二份。
-             */
-            if (node.params == nullptr || node.input_count != 3U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (x_shape.rank == 0U || y_shape.rank != x_shape.rank || y_shape.elem_count != x_shape.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U; a < x_shape.rank; ++a) {
-                if (y_shape.dims[a] != x_shape.dims[a]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "resize")) {
-            /* `resize` changes the extent, so it has to be named **before** the equal-extent rule at
-             * the end of this chain: that rule is what a node falls into when no other branch
-             * matched, and an upsample is precisely a node whose output is not its input's shape.
-             *
-             * The expected shape comes from `infr_resize_output_shape`, never from extents read out
-             * of `params` a second time here: a second reading of the same target extents is a
-             * second definition, and the two would disagree on the day one of them learned a new
-             * mode. The dtype rule is the operator's own, stated once: fp32 or int8, same on both
-             * sides -- a mixed pair would be the silent-garbage case `mixed_dtype` exists to refuse.
-             *
-             * `resize` 改变尺寸，所以必须在链末那条等长规则**之前**点名：那条规则是没有别的分支匹配
-             * 时节点掉进去的地方，而上采样恰恰是一个输出形状不等于输入形状的节点。
-             *
-             * 期望形状来自 `infr_resize_output_shape`，绝不在这里把 `params` 里的目标长度再读一遍：
-             * 对同一组目标长度的第二次读法就是第二个定义，两者会在其中一个学会新模式的当天分歧。dtype
-             * 规则是算子自己的、只写一次：fp32 或 int8，两侧相同——混合配对正是 `mixed_dtype` 存在
-             * 的理由所要拒绝的静默垃圾。 */
-            if (node.params == nullptr || node.input_count != 1U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            /* Only the dtype **set** is checked here; "one dtype per node" is the table rule above,
-             * and repeating it would be a second definition of the same fact. A dtype outside
-             * fp32/int8 is `UNSUPPORTED` rather than `INVALID_ARGUMENT` because it is the status
-             * `infr_resize_f32` itself returns for it: this version cannot express it, the caller
-             * did not build anything wrong.
-             *
-             * 这里只查 dtype 的**集合**；"一节点一 dtype"是上面那条表规则，在这里重说一遍等于给同一个
-             * 事实写第二个定义。fp32/int8 以外的类型返回 `UNSUPPORTED` 而不是 `INVALID_ARGUMENT`，
-             * 因为那正是 `infr_resize_f32` 对它的返回值：是这个版本表达不了，而不是调用方搭错了。 */
-            const infr_dtype dtype = slot_dtype(slots[out]);
-            if (dtype != INFR_DTYPE_F32 && dtype != INFR_DTYPE_I8) {
-                return INFR_ERR_UNSUPPORTED;
-            }
-            const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
-            infr_shape expected{};
-            if (infr_resize_output_shape(&x_shape, static_cast<const infr_resize_params*>(node.params), &expected) !=
-                INFR_OK) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            const infr_shape y_shape = slot_shape(slots[out]);
-            if (y_shape.rank != expected.rank || y_shape.elem_count != expected.elem_count) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-            for (uint32_t a = 0U; a < expected.rank; ++a) {
-                if (y_shape.dims[a] != expected.dims[a]) {
-                    return INFR_ERR_INVALID_ARGUMENT;
-                }
-            }
-        } else if (same_name(node.op, "sum") || same_name(node.op, "max")) {
-            /* A reduction's output is one element, and saying so here is what lets `max` exist as a
-             * node at all: without this branch the equal-extent rule below rejects it, because a
-             * 4-element input and a 1-element output is exactly what a reduction is.
-             *
-             * 归约的输出是一个元素，写明这一点正是让 `max` 能作为节点存在的原因：没有这个分支，
-             * 下面的等长规则会拒掉它，而 4 元素输入、1 元素输出正是归约的定义。 */
-            if (slots[out].elem_count != 1U) {
-                return INFR_ERR_INVALID_ARGUMENT;
-            }
-        } else if (slots[node.inputs[0]].elem_count != slots[out].elem_count) {
-            return INFR_ERR_INVALID_ARGUMENT;
+        const infr_status geometry_status = validate_node_geometry(node, slots, out, retains);
+        if (geometry_status != INFR_OK) {
+            return geometry_status;
         }
         /* Only the two elementwise pairs must have equal extents. `scale` and
      * `shift` read a single scalar from `inputs[1]`, so requiring equality
