@@ -85,9 +85,11 @@ typedef enum infr_status { /* NOLINT(performance-enum-size): these are C ABI enu
  * @brief [zh] 内核可被实例化的元素类型。
  * @note [en] The set is closed on purpose: the legal dtype x quant pairs live
  * in `src/kernel/matrix.yml`, and a pair declared there without a test case is
- * a defect rather than a detail.
+ * a defect rather than a detail. Numeric values are stable; new scalar dtypes
+ * are appended only.
  * @note [zh] 该集合刻意封闭：合法的 dtype x quant 组合只声明在
- *            `src/kernel/matrix.yml`，声明了却没有用例就是缺陷。
+ *            `src/kernel/matrix.yml`，声明了却没有用例就是缺陷。数值编号
+ *            保持稳定，新标量 dtype 只追加。
  * @since 0.1.0
  */
 typedef enum infr_dtype { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
@@ -115,7 +117,17 @@ typedef enum infr_dtype { /* NOLINT(performance-enum-size): these are C ABI enum
    * @brief [en] Signed 32-bit integer.
    * @brief [zh] 有符号 32 位整数。
    */
-                          INFR_DTYPE_I32 = 5
+                          INFR_DTYPE_I32 = 5,
+                          /**
+   * @brief [en] IEEE-754 binary16 (half precision).
+   * @brief [zh] IEEE-754 binary16（半精度）。
+   */
+                          INFR_DTYPE_F16 = 6,
+                          /**
+   * @brief [en] bfloat16 (8-bit exponent, 7-bit significand).
+   * @brief [zh] bfloat16（8 位指数、7 位有效数）。
+   */
+                          INFR_DTYPE_BF16 = 7
 } infr_dtype;
 
 /**
@@ -1312,6 +1324,54 @@ infr_status infr_kernel_register_x86(void);
  * @since 0.1.0
  */
 infr_status infr_kernel_register_vendor(void);
+
+/**
+ * @brief [en] Convert an IEEE-754 binary32 value to the nearest binary16 bit
+ * pattern.
+ * @brief [zh] 把 IEEE-754 binary32 值转换为最近的 binary16 位模式。
+ * @param value [en] Value to convert.
+ * @param value [zh] 要转换的值。
+ * @return [en] The binary16 bit pattern, round-to-nearest-even, subnormals
+ * preserved; NaN stays NaN.
+ * @return [zh] binary16 位模式，就近偶数舍入并保留次正规数；NaN 仍为 NaN。
+ * @since 0.1.0
+ */
+uint16_t infr_f16_from_f32(float value);
+
+/**
+ * @brief [en] Convert a binary16 bit pattern to its exact binary32 value.
+ * @brief [zh] 把 binary16 位模式转换为精确的 binary32 值。
+ * @param bits [en] Binary16 bit pattern.
+ * @param bits [zh] binary16 位模式。
+ * @return [en] The exact binary32 value.
+ * @return [zh] 精确的 binary32 值。
+ * @since 0.1.0
+ */
+float infr_f16_to_f32(uint16_t bits);
+
+/**
+ * @brief [en] Convert an IEEE-754 binary32 value to the nearest bfloat16 bit
+ * pattern.
+ * @brief [zh] 把 IEEE-754 binary32 值转换为最近的 bfloat16 位模式。
+ * @param value [en] Value to convert.
+ * @param value [zh] 要转换的值。
+ * @return [en] The bfloat16 bit pattern, round-to-nearest-even; NaN stays
+ * NaN.
+ * @return [zh] bfloat16 位模式，就近偶数舍入；NaN 仍为 NaN。
+ * @since 0.1.0
+ */
+uint16_t infr_bf16_from_f32(float value);
+
+/**
+ * @brief [en] Convert a bfloat16 bit pattern to its exact binary32 value.
+ * @brief [zh] 把 bfloat16 位模式转换为精确的 binary32 值。
+ * @param bits [en] bfloat16 bit pattern.
+ * @param bits [zh] bfloat16 位模式。
+ * @return [en] The exact binary32 value.
+ * @return [zh] 精确的 binary32 值。
+ * @since 0.1.0
+ */
+float infr_bf16_to_f32(uint16_t bits);
 
 /**
  * @brief [en] Stable, non-NULL name of a status code (safe in log format

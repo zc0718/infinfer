@@ -2,6 +2,8 @@
 #include <infinfer/runtime/tensor.h>
 // Conan::ImportEnd
 
+#include "dtype_internal.h"
+
 /*!
  * @ingroup group_runtime
  * @file
@@ -12,34 +14,20 @@
 
 /* Nothing here allocates, and nothing here stores a stride: `elem_count` and the
  * offsets are both derived from `dims`, so there is exactly one description of the
- * layout in memory. The dtype sizes are spelled out rather than computed from a
- * table so that adding a dtype without a test is a compile-time omission instead of
- * a silent zero size.
+ * layout in memory. The dtype facts live in one internal table (`dtype.c`) so a
+ * new scalar dtype is one row plus its conversion and tests, not another switch
+ * in every runtime file.
  *
  * 这里不分配内存，也不保存步长：`elem_count` 与偏移都由 `dims` 推导，因此内存布局
- * 只有一份描述。各 dtype 的宽度是逐个写出来的，而不是查表算出来的——这样"加了
- * dtype 却没写测试"会变成一处显眼的遗漏，而不是一个静默的 0。 */
+ * 只有一份描述。dtype 事实放在唯一的内部表（`dtype.c`）里，于是新增一个标量
+ * dtype 只需要一行加转换与测试，而不是在每个运行时文件里再长一个 switch。 */
 
 /**
  * @brief [en] Bytes per element for a dtype; 0 for an unknown dtype.
  * @brief [zh] 某 dtype 每个元素的字节数；未知 dtype 返回 0。
  * @since 0.1.0
  */
-size_t infr_dtype_size(infr_dtype dtype) {
-    switch (dtype) {
-    case INFR_DTYPE_F32:
-        return sizeof(float);
-    case INFR_DTYPE_I8:
-    case INFR_DTYPE_U8:
-        return 1U;
-    case INFR_DTYPE_I16:
-        return 2U;
-    case INFR_DTYPE_I32:
-        return 4U;
-    default:
-        return 0U;
-    }
-}
+size_t infr_dtype_size(infr_dtype dtype) { return infr_detail_dtype_size(dtype); }
 
 /**
  * @brief [en] Fill a shape from a rank and its dims, deriving `elem_count`.

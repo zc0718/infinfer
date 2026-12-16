@@ -157,6 +157,13 @@ def sources():
     about.
     """
     found = (sorted((ROOT / "src" / "kernel").rglob("*.c"))
+             # The runtime contains both C and C++ translation units: `kv_cache.c` and `dtype.c`
+             # are C, and leaving the C half out made `tensor.cpp`'s reference to the shared
+             # dtype facts an unresolved symbol the moment the table moved into `dtype.c`.
+             #
+             # 运行时同时有 C 与 C++ 翻译单元：`kv_cache.c` 与 `dtype.c` 是 C，只收 `.cpp`
+             # 会在共享 dtype 事实表搬进 `dtype.c` 的那一刻让 `tensor.cpp` 的引用变成未定义符号。
+             + sorted((ROOT / "src" / "runtime").rglob("*.c"))
              + sorted((ROOT / "src" / "runtime").rglob("*.cpp"))
              # The backend is part of the library: off, it compiles to stubs that the runtime
              # calls unconditionally, so leaving it out is a link error rather than a smaller

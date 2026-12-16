@@ -4,6 +4,8 @@
 #include <infinfer/runtime/kv_cache.h>
 // Conan::ImportEnd
 
+#include "dtype_internal.h"
+
 /* The arithmetic, in one place. Every size in this file is derived from it, so a shape either fits
  * in 32 bits or does not exist -- there is no path where the byte count and the pointer strides
  * disagree because they were computed twice.
@@ -116,94 +118,16 @@ infr_status infr_kv_cache_reset(infr_kv_cache *cache) {
     return INFR_OK;
 }
 
-/* fp16 <-> fp32, written out rather than pulled from a library: this file links on a Cortex-M with no
- * libm, and the two conversions are the whole of what a storage format needs.
+/* The conversion math lives in `dtype.c` so the graph kernels and this storage
+ * path cannot drift apart. The KV policy is the one exception worth naming:
+ * stores flush binary16 subnormals to zero (an activation below 6.1e-5 is below
+ * the noise a model was trained in), while reads convert every stored bit
+ * pattern exactly -- including subnormals a caller may have placed by hand.
  *
- * Round-to-nearest-even, denormals flushed to zero. The flush is a decision, not an oversight: a KV
- * activation below 6.1e-5 is below the noise the model was trained in, and supporting denormals
- * would put a branch in the decode's inner loop for an exponent range nothing reads.
- *
- * 手写而不是从库里拿：这个文件要链到没有 libm 的 Cortex-M 上，而一个存储格式需要的全部就是这两个
- * 转换。就近偶数舍入，非规格化数刷成零。刷零是决定而不是疏漏：低于 6.1e-5 的 KV 激活低于模型训练
- * 时的噪声，而支持非规格化数要在解码内层循环里为一个没人读的指数区间加分支。
- */
-static uint16_t f32_to_f16_bits(float value) {
-    uint32_t bits;
-    uint32_t sign;
-    uint32_t exponent;
-    uint32_t mantissa;
-    /* Fixed-size bit copy (type punning), not a buffer move.
-     * 固定长度的位拷贝（类型双关），不是缓冲区搬运。 */
-    (void)memcpy(&bits, &value, sizeof bits); /* DevSkim: ignore DS121708 */
-    sign = (bits >> 16) & 0x8000U;
-    exponent = (bits >> 23) & 0xFFU;
-    mantissa = bits & 0x7FFFFFU;
-    if (exponent == 0xFFU) {
-        /* Infinity keeps a zero mantissa; a NaN keeps one bit of it so it stays a NaN.
-         *
-         * 无穷保留零尾数；NaN 保留尾数的一位，好让它仍然是 NaN。 */
-        return (uint16_t)(sign | 0x7C00U | (mantissa != 0U ? 0x0200U : 0U));
-    }
-    if (exponent == 0U) {
-        return (uint16_t)sign; /* a float denormal: flushed */
-    }
-    {
-        const int32_t rebiased = (int32_t)exponent - 127 + 15;
-        uint32_t half_exponent;
-        uint32_t rounded;
-        if (rebiased <= 0) {
-            return (uint16_t)sign; /* below the smallest normal half: flushed */
-        }
-        if (rebiased >= 0x1F) {
-            return (uint16_t)(sign | 0x7C00U); /* saturates to infinity */
-        }
-        /* Round the mantissa from 23 bits to 10: add half an ulp plus the bit that makes it
-         * nearest-even, then let the carry into the exponent happen by itself.
-         *
-         * 把尾数从 23 位舍到 10 位：加上半个 ulp 再加"就近偶数"的那一位，进位自己会走到指数上。 */
-        rounded = mantissa + 0x1000U + ((mantissa >> 13) & 1U);
-        half_exponent = (uint32_t)rebiased + ((rounded >> 23) & 1U);
-        if (half_exponent >= 0x1FU) {
-            return (uint16_t)(sign | 0x7C00U);
-        }
-        return (uint16_t)(sign | (half_exponent << 10) | ((rounded >> 13) & 0x3FFU));
-    }
-}
-
-static float f16_bits_to_f32(uint16_t half) {
-    const uint32_t sign = ((uint32_t)half & 0x8000U) << 16;
-    const uint32_t exponent = ((uint32_t)half >> 10) & 0x1FU;
-    const uint32_t mantissa = (uint32_t)half & 0x3FFU;
-    uint32_t bits;
-    float out;
-    if (exponent == 0U) {
-        if (mantissa == 0U) {
-            bits = sign;
-        } else {
-            /* A denormal half is a normal float: shift its mantissa up until the implicit bit
-             * appears, and the shift count is what the exponent loses. The writer flushes these,
-             * but a caller may have filled the region by hand and this routine reads what is there.
-             *
-             * 半个非规格化数是规格化的 float：把尾数上移直到隐含位出现，移位次数就是指数要减掉的量。
-             * 写入方会刷零，但调用方可能亲手填过这块区域，而这个例程读的是那里的东西。 */
-            uint32_t shift = 0U;
-            uint32_t m = mantissa;
-            while ((m & 0x400U) == 0U) {
-                m <<= 1;
-                ++shift;
-            }
-            bits = sign | ((127U - 15U - shift) << 23) | ((m & 0x3FFU) << 13);
-        }
-    } else if (exponent == 0x1FU) {
-        bits = sign | 0x7F800000U | (mantissa << 13);
-    } else {
-        bits = sign | ((exponent - 15U + 127U) << 23) | (mantissa << 13);
-    }
-    /* Same fixed-size type punning in the reverse direction.
-     * 反方向的同类固定长度类型双关。 */
-    (void)memcpy(&out, &bits, sizeof out); /* DevSkim: ignore DS121708 */
-    return out;
-}
+ * 转换算术住在 `dtype.c`，这样图内核与这条存储路径不会各自漂移。KV 唯一值得
+ * 点名的策略例外是：写入把 binary16 次正规数刷成零（低于 6.1e-5 的激活低于模型
+ * 训练时的噪声），而读取精确转换每一种存储位模式——包括调用方亲手填入的
+ * 次正规数。 */
 
 static uint32_t plane_elements_of(const infr_kv_cache *cache) {
     if ((cache == NULL) || (cache->max_seq == 0U) || (cache->head_dim == 0U)) {
@@ -232,7 +156,7 @@ infr_status infr_kv_cache_plane_store_f32(const infr_kv_cache *cache, void *plan
     if (cache->elem_size == 2U) {
         uint16_t *out = (uint16_t *)plane;
         for (i = 0U; i < count; ++i) {
-            out[i] = f32_to_f16_bits(values[i]);
+            out[i] = infr_detail_f16_from_f32_flush(values[i]);
         }
         return INFR_OK;
     }
@@ -263,7 +187,7 @@ infr_status infr_kv_cache_plane_load_f32(const infr_kv_cache *cache, const void 
     if (cache->elem_size == 2U) {
         const uint16_t *in = (const uint16_t *)plane;
         for (i = 0U; i < count; ++i) {
-            values[i] = f16_bits_to_f32(in[i]);
+            values[i] = infr_f16_to_f32(in[i]);
         }
         return INFR_OK;
     }
