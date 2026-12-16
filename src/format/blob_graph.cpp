@@ -216,15 +216,7 @@ const ActRow* find_act(const char* name) {
     return nullptr;
 }
 
-uint32_t element_width(infr_dtype dtype) {
-    if (dtype == INFR_DTYPE_I8) {
-        return kBytesPerI8;
-    }
-    if (dtype == INFR_DTYPE_I32) {
-        return kBytesPerI32;
-    }
-    return kBytesPerFloat;
-}
+uint32_t element_width(infr_dtype dtype) { return static_cast<uint32_t>(infr_dtype_size(dtype)); }
 
 uint32_t align_up(uint32_t value, uint32_t alignment) { return (value + (alignment - 1U)) & ~(alignment - 1U); }
 

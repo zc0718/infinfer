@@ -323,7 +323,7 @@ infr_status infr_resize_f32(const infr_tensor* input, const infr_resize_params* 
      * 指针用元素宽度，查表用 dtype。下面所有偏移都保持**按元素**——包括 `run_start` 与
      * `run_length`，内核也是按元素计数——所以宽度只在两处形成指针的地方各乘一次。 */
     const infr_dtype element_dtype = output->dtype;
-    const size_t element_bytes = element_dtype == INFR_DTYPE_I8 ? 1U : sizeof(float);
+    const size_t element_bytes = infr_dtype_size(element_dtype);
     const infr_kernel_desc* copy = infr_kernel_find_best("copy", element_dtype, INFR_QUANT_NONE);
     if (copy == nullptr) {
         return INFR_ERR_NOT_IMPLEMENTED;

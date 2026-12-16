@@ -43,6 +43,11 @@ size_t infr_detail_dtype_size(infr_dtype dtype) {
     return (info == NULL) ? 0U : (size_t)info->size;
 }
 
+int infr_detail_dtype_is_float(infr_dtype dtype) {
+    const infr_dtype_info *info = infr_detail_dtype_info(dtype);
+    return (info == NULL) ? 0 : info->is_float;
+}
+
 /* Shift `value` right by `shift` with round-to-nearest-even. Used only for
  * narrowing an integer significand of at most 24 bits, so shift is 1..24.
  *

@@ -152,3 +152,22 @@ TEST(ContractDtypeConversion, BFloat16ExhaustiveRoundTrip) {
         }
     }
 }
+
+TEST(ContractDtypeConversion, TensorBytesUseTheSameFactsTable) {
+    infr_shape shape{};
+    const std::uint32_t dims[1] = {3U};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&shape, 1U, dims));
+
+    const infr_dtype dtypes[] = {INFR_DTYPE_F32, INFR_DTYPE_F16, INFR_DTYPE_BF16, INFR_DTYPE_I8,
+                                 INFR_DTYPE_U8,  INFR_DTYPE_I16, INFR_DTYPE_I32};
+    const std::size_t expected[] = {12U, 6U, 6U, 3U, 3U, 6U, 12U};
+    unsigned char storage[16] = {};
+    for (std::size_t i = 0U; i < (sizeof(dtypes) / sizeof(dtypes[0])); ++i) {
+        infr_tensor tensor{};
+        ASSERT_EQ(INFR_OK, infr_tensor_init(&tensor, storage, dtypes[i], &shape));
+        EXPECT_EQ(expected[i], infr_tensor_bytes(&tensor)) << "dtype index " << i;
+    }
+
+    infr_tensor invalid{};
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_tensor_init(&invalid, storage, static_cast<infr_dtype>(99), &shape));
+}

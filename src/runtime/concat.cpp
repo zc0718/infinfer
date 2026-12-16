@@ -253,7 +253,7 @@ infr_status infr_concat_f32(const infr_tensor* const* inputs, const infr_concat_
     }
 
     auto* dst = static_cast<unsigned char*>(output->data);
-    const size_t element_bytes = element_dtype == INFR_DTYPE_I8 ? 1U : sizeof(float);
+    const size_t element_bytes = infr_dtype_size(element_dtype);
     uint32_t axis_offset = 0U;
     for (uint32_t i = 0U; i < params->input_count; ++i) {
         const auto* src = static_cast<const unsigned char*>(inputs[i]->data);

@@ -187,7 +187,7 @@ infr_status infr_transpose_f32(const infr_tensor* input, const infr_transpose_pa
      * 内核按输出张量的 dtype 选；下面的偏移都是元素计数、统一乘一个因子，两种 dtype 因此共用同一
      * 套算术。 */
     const infr_dtype element_dtype = output->dtype;
-    const size_t element_bytes = element_dtype == INFR_DTYPE_I8 ? 1U : sizeof(float);
+    const size_t element_bytes = infr_dtype_size(element_dtype);
     const infr_kernel_desc* copy = infr_kernel_find_best("copy", element_dtype, INFR_QUANT_NONE);
     if (copy == nullptr) {
         return INFR_ERR_NOT_IMPLEMENTED;

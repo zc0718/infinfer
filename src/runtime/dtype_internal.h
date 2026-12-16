@@ -77,6 +77,18 @@ const infr_dtype_info *infr_detail_dtype_info(infr_dtype dtype);
 size_t infr_detail_dtype_size(infr_dtype dtype);
 
 /**
+ * @brief [en] 1 for a float dtype (f32/f16/bf16), 0 for an integer or unknown
+ * dtype.
+ * @brief [zh] 浮点 dtype（f32/f16/bf16）为 1，整数或未知 dtype 为 0。
+ * @param dtype [en] Dtype value.
+ * @param dtype [zh] dtype 值。
+ * @return [en] 1 when the dtype is a float class, 0 otherwise.
+ * @return [zh] 是浮点类别时为 1，否则为 0。
+ * @since 0.1.0
+ */
+int infr_detail_dtype_is_float(infr_dtype dtype);
+
+/**
  * @brief [en] Storage-policy binary16 store used by the KV cache: denormals
  * flush to zero.
  * @brief [zh] KV cache 使用的存储策略 binary16 写入：次正规数刷零。

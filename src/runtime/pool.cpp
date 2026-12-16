@@ -189,7 +189,7 @@ infr_status infr_max_pool2d_f32(const infr_tensor* input, const infr_pool_params
      * 指针用一个元素宽度，查表用一个 dtype：`max` 内核按元素收计数，所以下面的 gather
      * 只说字节，内核保持原样。 */
     const infr_dtype element_dtype = output->dtype;
-    const size_t element_bytes = element_dtype == INFR_DTYPE_I8 ? 1U : sizeof(float);
+    const size_t element_bytes = infr_dtype_size(element_dtype);
     const infr_kernel_desc* reduce = infr_kernel_find_best("max", element_dtype, INFR_QUANT_NONE);
     if (reduce == nullptr) {
         return INFR_ERR_NOT_IMPLEMENTED;

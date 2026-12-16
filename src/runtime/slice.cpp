@@ -214,7 +214,7 @@ infr_status infr_slice_f32(const infr_tensor* input, const infr_slice_params* pa
      * 内核按输出张量的 dtype 选，下面每个偏移都乘元素宽度；plan 里的偏移是元素计数，所以一个因子
      * 对两种 dtype 都成立。 */
     const infr_dtype element_dtype = output->dtype;
-    const size_t element_bytes = element_dtype == INFR_DTYPE_I8 ? 1U : sizeof(float);
+    const size_t element_bytes = infr_dtype_size(element_dtype);
     const infr_kernel_desc* copy = infr_kernel_find_best("copy", element_dtype, INFR_QUANT_NONE);
     if (copy == nullptr) {
         return INFR_ERR_NOT_IMPLEMENTED;

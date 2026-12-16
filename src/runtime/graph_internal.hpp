@@ -1,6 +1,8 @@
 // Conan::ImportStart
 #include <infinfer/runtime/graph.h>
 #include <infinfer/runtime/graph_exec.h>
+
+#include "dtype_internal.h"
 // Conan::ImportEnd
 
 /* The fp32 order is part of the contract, so it is pinned in the source rather
@@ -83,14 +85,16 @@ inline infr_dtype slot_dtype(const infr_graph_slot& slot) { return slot.dtype ==
  * @brief [en] The slot's quantisation kind, forced to `NONE` for a float slot.
  * @brief [zh] 槽的量化种类，浮点槽一律为 `NONE`。
  * @note [en] The pair `(dtype, kind)` is one decision, and letting a stale
- * `kind` on an f32 slot pick a quantised kernel is the failure this function
- * makes impossible.
- * @note [zh] `(dtype, kind)` 是**一个**决定，而让 f32 槽上残留的 `kind`
- * 去挑一个量化内核，正是这个 函数要让它不可能发生的那种失败。
+ * `kind` on a float slot pick a quantised kernel is the failure this function
+ * makes impossible; the float class comes from the shared dtype facts table
+ * rather than a hard-coded f32 comparison.
+ * @note [zh] `(dtype, kind)` 是**一个**决定，而让浮点槽上残留的 `kind`
+ * 去挑一个量化内核，正是这个 函数要让它不可能发生的那种失败；浮点类别来自共享
+ * dtype 事实表，而不是写死的 f32 比较。
  * @since 0.1.0
  */
 inline infr_quant_kind slot_quant(const infr_graph_slot& slot) {
-    return slot_dtype(slot) == INFR_DTYPE_F32 ? INFR_QUANT_NONE : slot.quant.kind;
+    return infr_detail_dtype_is_float(slot_dtype(slot)) != 0 ? INFR_QUANT_NONE : slot.quant.kind;
 }
 
 /**

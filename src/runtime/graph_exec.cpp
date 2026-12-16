@@ -58,18 +58,6 @@ const infr_kernel_desc* find_body(const char* op, infr_dtype dtype, infr_quant_k
     return body;
 }
 
-std::size_t element_bytes(infr_dtype dtype) {
-    switch (dtype) {
-    case INFR_DTYPE_I8:
-    case INFR_DTYPE_U8:
-        return 1U;
-    case INFR_DTYPE_I16:
-        return 2U;
-    default:
-        return 4U; /* f32 and i32 */
-    }
-}
-
 /* A tensor view onto a slot's buffer. The quantisation record is copied in, because a composed
  * operator such as `slice` moves bytes and refuses when the two sides disagree about the mapping.
  *
@@ -228,7 +216,8 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
          * 内核内部，偏置要加进一个图层根本看不见的累加器——所以对那种组合，这里说 UNSUPPORTED
          * 才是诚实的，而不是静默地少一项。 */
         if (node.input_count == 3U) {
-            if (slot_dtype(slots[node.inputs[2]]) != INFR_DTYPE_F32 || slot_dtype(slots[out]) != INFR_DTYPE_F32) {
+            const infr_dtype out_dtype = slot_dtype(slots[out]);
+            if (infr_detail_dtype_is_float(out_dtype) == 0 || slot_dtype(slots[node.inputs[2]]) != out_dtype) {
                 return INFR_ERR_UNSUPPORTED;
             }
             if (slots[node.inputs[2]].elem_count != y.cols) {
@@ -607,7 +596,7 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
         if (node.input_count != 1U) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
-        if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
+        if (infr_detail_dtype_is_float(slot_dtype(slots[node.inputs[0]])) == 0) {
             return INFR_ERR_UNSUPPORTED;
         }
         const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
@@ -633,7 +622,7 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
         if (node.params == nullptr || node.input_count != 2U) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
-        if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
+        if (infr_detail_dtype_is_float(slot_dtype(slots[node.inputs[0]])) == 0) {
             return INFR_ERR_UNSUPPORTED;
         }
         const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
@@ -665,7 +654,7 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
             return INFR_ERR_INVALID_ARGUMENT;
         }
         for (uint32_t i = 0U; i < node.input_count; ++i) {
-            if (slot_dtype(slots[node.inputs[i]]) != INFR_DTYPE_F32) {
+            if (infr_detail_dtype_is_float(slot_dtype(slots[node.inputs[i]])) == 0) {
                 return INFR_ERR_UNSUPPORTED;
             }
         }
@@ -682,7 +671,7 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
         if (node.params == nullptr || node.input_count != 3U) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
-        if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
+        if (infr_detail_dtype_is_float(slot_dtype(slots[node.inputs[0]])) == 0) {
             return INFR_ERR_UNSUPPORTED;
         }
         for (uint32_t i = 0U; i < 3U; ++i) {
@@ -697,7 +686,7 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
         if (node.params == nullptr || node.input_count != 5U) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
-        if (slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32) {
+        if (infr_detail_dtype_is_float(slot_dtype(slots[node.inputs[0]])) == 0) {
             return INFR_ERR_UNSUPPORTED;
         }
         for (uint32_t i = 0U; i < 5U; ++i) {
@@ -992,7 +981,7 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
          * 事实写第二个定义。fp32/int8 以外的类型返回 `UNSUPPORTED` 而不是 `INVALID_ARGUMENT`，
          * 因为那正是 `infr_resize_f32` 对它的返回值：是这个版本表达不了，而不是调用方搭错了。 */
         const infr_dtype dtype = slot_dtype(slots[out]);
-        if (dtype != INFR_DTYPE_F32 && dtype != INFR_DTYPE_I8) {
+        if (infr_detail_dtype_is_float(dtype) == 0 && dtype != INFR_DTYPE_I8) {
             return INFR_ERR_UNSUPPORTED;
         }
         const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
@@ -1076,6 +1065,9 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
     uint32_t widest = 0U;
     for (uint32_t s = 0U; s < slot_count; ++s) {
         if (slots[s].elem_count == 0U) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (infr_detail_dtype_size(slot_dtype(slots[s])) == 0U) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
         if (slots[s].is_parameter != 0U && state == nullptr) {
@@ -1232,7 +1224,8 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
          *
          * **下标输出**是"整数槽需要 scale"的第二处例外：一条各轴长度不是量化激活，没有任何东西需要
          * scale 来描述。其它每一个整数槽仍然要说清它的 scale 从哪来。 */
-        if (node_dtype != INFR_DTYPE_F32 && slots[out].quant.kind == INFR_QUANT_NONE && !row->index_output) {
+        if (infr_detail_dtype_is_float(node_dtype) == 0 && slots[out].quant.kind == INFR_QUANT_NONE &&
+            !row->index_output) {
             /* An integer slot with no quantisation record has no scale, so every kernel that reads
              * one would reject it at run time -- after the graph was declared well formed. Refusing
              * it here keeps `infr_graph_init` the one place that says whether a graph is runnable.
@@ -1241,7 +1234,7 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
              * 合法之后。在这里拒绝它，才能让 `infr_graph_init` 成为"这张图能不能跑"的唯一说法。 */
             return INFR_ERR_INVALID_ARGUMENT;
         }
-        if (row->mixed_dtype && slot_dtype(slots[node.inputs[0]]) != INFR_DTYPE_F32 &&
+        if (row->mixed_dtype && infr_detail_dtype_is_float(slot_dtype(slots[node.inputs[0]])) == 0 &&
             slots[node.inputs[0]].quant.kind == INFR_QUANT_NONE) {
             /* `dequantize` reads an integer slot, so the record it needs is on the **input** side
              * and the check above (which looks at the output) does not see it. A missing scale
@@ -1344,7 +1337,7 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
          *
          * 按槽自己的元素宽度定尺寸。这一行之前每个槽都按每元素四字节分配，对 int8 激活就是 4 倍
          * 过量占用：在宿主上无害，在 128 KiB 的片子上是"装得下"与"装不下"的差别。 */
-        const size_t bytes = static_cast<size_t>(slots[s].elem_count) * element_bytes(slot_dtype(slots[s]));
+        const size_t bytes = static_cast<size_t>(slots[s].elem_count) * infr_detail_dtype_size(slot_dtype(slots[s]));
         infr_status status;
         if (slots[s].is_parameter != 0U) {
             status = infr_state_alloc(state, bytes, alignof(float), &graph->data[s]);
@@ -1456,7 +1449,7 @@ infr_status infr_graph_forward(infr_graph* graph) {
          * `row->mixed_dtype` 推出来，于是再加一个边界算子不需要第三条规则。 */
         const bool mixed = row != nullptr && row->mixed_dtype;
         const infr_graph_slot& quant_slot =
-            (mixed && slot_dtype(out_slot) == INFR_DTYPE_F32) ? graph->slots[node.inputs[0]] : out_slot;
+            (mixed && infr_detail_dtype_is_float(slot_dtype(out_slot)) != 0) ? graph->slots[node.inputs[0]] : out_slot;
         const infr_dtype dtype = mixed ? slot_dtype(graph->slots[node.inputs[0]]) : slot_dtype(out_slot);
         const infr_quant_kind quant_kind = slot_quant(quant_slot);
         const infr_quant* quant = quant_kind == INFR_QUANT_NONE ? nullptr : &quant_slot.quant;
@@ -1973,7 +1966,7 @@ infr_status infr_graph_forward(infr_graph* graph) {
             for (uint32_t axis = split.axis + 1U; axis < whole.shape.rank; ++axis) {
                 after *= whole.shape.dims[axis];
             }
-            const size_t bytes = graph->slots[node.inputs[0]].dtype == INFR_DTYPE_I8 ? 1U : sizeof(float);
+            const size_t bytes = infr_detail_dtype_size(slot_dtype(graph->slots[node.inputs[0]]));
             for (uint32_t out_index = 0U; out_index < 2U; ++out_index) {
                 auto* target = static_cast<unsigned char*>(graph->data[node.outputs[out_index]]);
                 for (uint32_t outer = 0U; outer < before; ++outer) {
@@ -2119,7 +2112,7 @@ infr_status infr_graph_forward(infr_graph* graph) {
             if (body == nullptr) {
                 return INFR_ERR_NOT_IMPLEMENTED;
             }
-            const std::size_t width = element_bytes(dtype);
+            const std::size_t width = infr_detail_dtype_size(dtype);
             const infr_shape part_shape = slot_shape(graph->slots[node.inputs[0]]);
             size_t outer = 1U;
             size_t inner = 1U;
@@ -2247,14 +2240,9 @@ infr_status infr_graph_forward(infr_graph* graph) {
              */
             if (mixed && quant != nullptr && quant->kind == INFR_QUANT_PER_CHANNEL) {
                 const uint32_t channels = quant->channel_count;
-                const uint32_t in_dtype = static_cast<uint32_t>(slot_dtype(graph->slots[node.inputs[0]]));
-                const uint32_t out_dtype = static_cast<uint32_t>(slot_dtype(out_slot));
-                const auto width_of = [](uint32_t kind) -> std::size_t {
-                    return (kind == static_cast<uint32_t>(INFR_DTYPE_F32) ||
-                            kind == static_cast<uint32_t>(INFR_DTYPE_I32))
-                               ? sizeof(float)
-                               : 1U;
-                };
+                const infr_dtype in_dtype = slot_dtype(graph->slots[node.inputs[0]]);
+                const infr_dtype out_dtype = slot_dtype(out_slot);
+                const auto width_of = [](infr_dtype kind) -> std::size_t { return infr_detail_dtype_size(kind); };
                 if (channels == 0U || quant->channel_scales == nullptr || (count % channels) != 0U) {
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
