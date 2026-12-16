@@ -62,6 +62,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - ADD
      - Add
      - **no test named yet**
+   * - ``add``
+     - fp16 / none
+     - ✅
+     - —
+     - …
+     - …
+     - —
+     - …
+     - …
+     - ADD
+     - Add
+     - **no test named yet**
    * - ``copy``
      - fp32 / none
      - ✅
@@ -76,6 +88,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - **no test named yet**
    * - ``copy``
      - int8 / none
+     - ✅
+     - —
+     - —
+     - —
+     - —
+     - —
+     - —
+     - —
+     - —
+     - **no test named yet**
+   * - ``copy``
+     - fp16 / none
      - ✅
      - —
      - —
@@ -122,6 +146,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - DIV
      - Div
      - **no test named yet**
+   * - ``div``
+     - fp16 / none
+     - ✅
+     - —
+     - …
+     - …
+     - —
+     - …
+     - —
+     - DIV
+     - Div
+     - **no test named yet**
    * - ``dot``
      - int8 / tensor
      - ✅
@@ -146,6 +182,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - **no test named yet**
+   * - ``dwconv3x3``
+     - fp16 / none
+     - ✅
+     - —
+     - —
+     - —
+     - —
+     - —
+     - —
+     - —
+     - —
+     - **no test named yet**
    * - ``exp``
      - fp32 / none
      - ✅
@@ -154,6 +202,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - ✅
      - —
      - ✅
+     - —
+     - —
+     - —
+     - **no test named yet**
+   * - ``exp``
+     - fp16 / none
+     - ✅
+     - —
+     - —
+     - …
+     - —
+     - …
      - —
      - —
      - —
@@ -206,6 +266,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - FULLY_CONNECTED
      - Gemm, MatMul
      - **no test named yet**
+   * - ``fc``
+     - fp16 / none
+     - ✅
+     - —
+     - …
+     - …
+     - —
+     - …
+     - —
+     - FULLY_CONNECTED
+     - Gemm, MatMul
+     - **no test named yet**
    * - ``fc_i4``
      - int8 / group
      - ✅
@@ -226,6 +298,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - ✅
      - —
      - ✅
+     - —
+     - LEAKY_RELU
+     - LeakyRelu
+     - **no test named yet**
+   * - ``leaky_relu``
+     - fp16 / none
+     - ✅
+     - —
+     - …
+     - …
+     - —
+     - …
      - —
      - LEAKY_RELU
      - LeakyRelu
@@ -278,6 +362,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - REDUCE_MAX
      - ReduceMax
      - **no test named yet**
+   * - ``max``
+     - fp16 / none
+     - ✅
+     - —
+     - …
+     - …
+     - —
+     - …
+     - —
+     - REDUCE_MAX
+     - ReduceMax
+     - **no test named yet**
    * - ``maximum``
      - fp32 / none
      - ✅
@@ -286,6 +382,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - ✅
      - —
      - ✅
+     - —
+     - MAXIMUM
+     - Max
+     - **no test named yet**
+   * - ``maximum``
+     - fp16 / none
+     - ✅
+     - —
+     - …
+     - …
+     - —
+     - …
      - —
      - MAXIMUM
      - Max
@@ -314,6 +422,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - MINIMUM
      - Min
      - **no test named yet**
+   * - ``minimum``
+     - fp16 / none
+     - ✅
+     - —
+     - …
+     - …
+     - —
+     - …
+     - —
+     - MINIMUM
+     - Min
+     - **no test named yet**
    * - ``mul``
      - fp32 / none
      - ✅
@@ -328,6 +448,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - **no test named yet**
    * - ``mul``
      - int8 / tensor
+     - ✅
+     - —
+     - …
+     - …
+     - —
+     - …
+     - …
+     - MUL
+     - Mul
+     - **no test named yet**
+   * - ``mul``
+     - fp16 / none
      - ✅
      - —
      - …
@@ -386,6 +518,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - RELU
      - Relu
      - **no test named yet**
+   * - ``relu``
+     - fp16 / none
+     - ✅
+     - —
+     - …
+     - …
+     - —
+     - …
+     - —
+     - RELU
+     - Relu
+     - **no test named yet**
    * - ``relu_grad``
      - fp32 / none
      - ✅
@@ -422,6 +566,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - **no test named yet**
+   * - ``rsqrt``
+     - fp16 / none
+     - ✅
+     - —
+     - —
+     - …
+     - —
+     - …
+     - —
+     - —
+     - —
+     - **no test named yet**
    * - ``rsqrt_grad``
      - fp32 / none
      - ✅
@@ -446,6 +602,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - MUL
      - Mul
      - **no test named yet**
+   * - ``scale``
+     - fp16 / none
+     - ✅
+     - —
+     - …
+     - …
+     - —
+     - …
+     - —
+     - MUL
+     - Mul
+     - **no test named yet**
    * - ``shift``
      - fp32 / none
      - ✅
@@ -454,6 +622,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - ✅
      - —
      - ✅
+     - —
+     - —
+     - —
+     - **no test named yet**
+   * - ``shift``
+     - fp16 / none
+     - ✅
+     - —
+     - —
+     - …
+     - —
+     - …
      - —
      - —
      - —
@@ -472,6 +652,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - **no test named yet**
    * - ``sigmoid``
      - int8 / tensor
+     - ✅
+     - —
+     - —
+     - …
+     - —
+     - —
+     - —
+     - —
+     - —
+     - **no test named yet**
+   * - ``sigmoid``
+     - fp16 / none
      - ✅
      - —
      - —
@@ -530,6 +722,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - SUB
      - Sub
      - **no test named yet**
+   * - ``sub``
+     - fp16 / none
+     - ✅
+     - —
+     - …
+     - …
+     - —
+     - …
+     - —
+     - SUB
+     - Sub
+     - **no test named yet**
    * - ``sum``
      - fp32 / none
      - ✅
@@ -542,6 +746,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - SUM
      - ReduceSum
      - **no test named yet**
+   * - ``sum``
+     - fp16 / none
+     - ✅
+     - —
+     - …
+     - …
+     - —
+     - …
+     - —
+     - SUM
+     - ReduceSum
+     - **no test named yet**
    * - ``tanh``
      - fp32 / none
      - ✅
@@ -550,6 +766,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - ✅
      - —
      - ✅
+     - —
+     - —
+     - —
+     - **no test named yet**
+   * - ``tanh``
+     - fp16 / none
+     - ✅
+     - —
+     - —
+     - …
+     - —
+     - …
      - —
      - —
      - —

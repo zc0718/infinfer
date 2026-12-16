@@ -505,6 +505,63 @@
     ],
     "leaky_relu_grad/fp32/none/scalar": [
       "GradLeakyRelu/MatchesCentralDifference"
+    ],
+    "copy/fp16/none/scalar": [
+      "KernelFp16Reference/ParameterizedAndCopyCellsMatchF32Oracle"
+    ],
+    "relu/fp16/none/scalar": [
+      "KernelFp16Reference/UnaryCellsMatchF32Oracle"
+    ],
+    "exp/fp16/none/scalar": [
+      "KernelFp16Reference/UnaryCellsMatchF32Oracle"
+    ],
+    "rsqrt/fp16/none/scalar": [
+      "KernelFp16Reference/UnaryCellsMatchF32Oracle"
+    ],
+    "sigmoid/fp16/none/scalar": [
+      "KernelFp16Reference/UnaryCellsMatchF32Oracle"
+    ],
+    "tanh/fp16/none/scalar": [
+      "KernelFp16Reference/UnaryCellsMatchF32Oracle"
+    ],
+    "add/fp16/none/scalar": [
+      "KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle"
+    ],
+    "sub/fp16/none/scalar": [
+      "KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle"
+    ],
+    "mul/fp16/none/scalar": [
+      "KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle"
+    ],
+    "div/fp16/none/scalar": [
+      "KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle"
+    ],
+    "maximum/fp16/none/scalar": [
+      "KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle"
+    ],
+    "minimum/fp16/none/scalar": [
+      "KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle"
+    ],
+    "leaky_relu/fp16/none/scalar": [
+      "KernelFp16Reference/ParameterizedAndCopyCellsMatchF32Oracle"
+    ],
+    "scale/fp16/none/scalar": [
+      "KernelFp16Reference/ParameterizedAndCopyCellsMatchF32Oracle"
+    ],
+    "shift/fp16/none/scalar": [
+      "KernelFp16Reference/ParameterizedAndCopyCellsMatchF32Oracle"
+    ],
+    "sum/fp16/none/scalar": [
+      "KernelFp16Reference/ReductionCellsMatchF32Oracle"
+    ],
+    "max/fp16/none/scalar": [
+      "KernelFp16Reference/ReductionCellsMatchF32Oracle"
+    ],
+    "fc/fp16/none/scalar": [
+      "KernelFp16Reference/FcAndDwconvCellsMatchF32Oracle"
+    ],
+    "dwconv3x3/fp16/none/scalar": [
+      "KernelFp16Reference/FcAndDwconvCellsMatchF32Oracle"
     ]
   },
   "schema": 1

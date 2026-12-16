@@ -599,7 +599,7 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
             return INFR_ERR_INVALID_ARGUMENT;
         }
         const infr_dtype activation_dtype = slot_dtype(slots[node.inputs[0]]);
-        if (infr_detail_dtype_is_float(activation_dtype) == 0 && activation_dtype != INFR_DTYPE_I8) {
+        if (activation_dtype != INFR_DTYPE_F32 && activation_dtype != INFR_DTYPE_I8) {
             return INFR_ERR_UNSUPPORTED;
         }
         const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
@@ -2414,6 +2414,31 @@ infr_status infr_graph_forward(infr_graph* graph) {
                     const void* inputs[2] = {xi + (r * xs.cols), wi + (c * xs.cols)};
                     void* outputs[1] = {yi + (r * ys.cols + c)};
                     const infr_status status = body->fn(inputs, outputs, xs.cols, quant);
+                    if (status != INFR_OK) {
+                        return status;
+                    }
+                }
+            }
+            continue;
+        }
+        if (dtype == INFR_DTYPE_F16) {
+            if (node.input_count == 3U) {
+                /* The f16 dot body has no bias operand and rounding the dot before adding a
+                 * bias would add a second RNE step. Refuse until a fused f32-accumulating
+                 * path exists rather than return a value that disagrees with the reference.
+                 *
+                 * f16 点积体没有偏置操作数；先把点积舍成 f16 再加偏置会多一次 RNE。
+                 * 在存在融合的 f32 累加路径之前按名拒绝，而不是返回一个与参考不符的值。 */
+                return INFR_ERR_UNSUPPORTED;
+            }
+            const auto* xh = static_cast<const uint16_t*>(graph->data[node.inputs[0]]);
+            const auto* wh = static_cast<const uint16_t*>(graph->data[node.inputs[1]]);
+            auto* yh = static_cast<uint16_t*>(graph->data[out]);
+            for (uint32_t r = 0U; r < ys.rows; ++r) {
+                for (uint32_t c = 0U; c < ys.cols; ++c) {
+                    const void* inputs[2] = {xh + (r * xs.cols), wh + (c * xs.cols)};
+                    void* outputs[1] = {yh + (r * ys.cols + c)};
+                    const infr_status status = body->fn(inputs, outputs, xs.cols, nullptr);
                     if (status != INFR_OK) {
                         return status;
                     }

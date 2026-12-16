@@ -20,42 +20,42 @@
   "cells": {
     "micro-speech": {
       "f32": {"status": "planned", "gap": "the committed model is int8; no fp32 baseline claim"},
-      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "f16": {"status": "planned", "gap": "FP16 scalar reference cells landed (G-769); no FP16 model/KAT/claim yet"},
       "int8": {"status": "proven", "claim": "micro-speech-real-model", "proof": "local-package-track"}
     },
     "keyword-spotting": {
       "f32": {"status": "proven", "claim": "speech-block-numerics", "proof": "model_block_gate.py:speech"},
-      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "f16": {"status": "planned", "gap": "FP16 scalar reference cells landed (G-769); no FP16 model/KAT/claim yet"},
       "int8": {"status": "planned", "gap": "DS-CNN/VGG blocks are proven in fp32; no int8 model claim yet"}
     },
     "mobilenetv3-small": {
       "f32": {"status": "proven", "claim": "mbv3-real-model-numerics", "proof": "torch-export:mbv3-real-model-numerics"},
-      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "f16": {"status": "planned", "gap": "FP16 scalar reference cells landed (G-769); conv/pool/mean FP16 runtime and model claim still open"},
       "int8": {"status": "partial", "gap": "int8 sigmoid/mul/minimum scalar cells plus relu6/hard_swish graph paths landed (G-768); mean/scale/matmul int8 cells, per-channel/zero-point boundary suite and full model proof still open"}
     },
     "resnet": {
       "f32": {"status": "proven", "claim": "resnet-block-numerics", "proof": "model_block_gate.py:resnet"},
-      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "f16": {"status": "planned", "gap": "FP16 scalar reference cells landed (G-769); conv/pool/mean FP16 runtime and model claim still open"},
       "int8": {"status": "partial", "gap": "int8 path on conv/mean/fc needs full model proof"}
     },
     "yolo-detector": {
       "f32": {"status": "proven", "claim": "detector-neck-numerics", "proof": "model_block_gate.py:detector"},
-      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "f16": {"status": "planned", "gap": "FP16 scalar reference cells landed (G-769); conv/pool/softmax/decode FP16 runtime and model claim still open"},
       "int8": {"status": "partial", "gap": "int8 sigmoid/mul and relu6/hard_swish graph paths landed (G-768); softmax/decode boundary and full detector int8 proof still open"}
     },
     "segmentation": {
       "f32": {"status": "proven", "claim": "segmentation-block-numerics", "proof": "model_block_gate.py:segmentation"},
-      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "f16": {"status": "planned", "gap": "FP16 scalar reference cells landed (G-769); conv/transpose_conv/resize FP16 runtime and model claim still open"},
       "int8": {"status": "partial", "gap": "int8 matmul/conv/resize chain not yet proven"}
     },
     "sequence-models": {
       "f32": {"status": "proven", "claim": "sequence-lstm-real", "proof": "lstm_real"},
-      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "f16": {"status": "planned", "gap": "FP16 scalar reference cells landed (G-769); LSTM/SVDF FP16 runtime and model claim still open"},
       "int8": {"status": "planned", "gap": "no int8 sequence-model claim; waiting for model/hardware demand"}
     },
     "minimind-decode": {
       "f32": {"status": "proven", "claim": "decoder-executor-parity", "proof": "minimind_blob, kvdecode"},
-      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "f16": {"status": "planned", "gap": "FP16 scalar reference cells and no-bias FC graph dispatch landed (G-769); embedding/norm/rope/attention/matmul FP16 runtime and model claim still open"},
       "bf16": {"status": "planned", "gap": "BF16 is second phase (dtype vocabulary and conversion first)"},
       "int8": {"status": "partial", "gap": "q8 decode fixture exists; attention/norm/rope/embedding int8 cells and whole-model claim absent"},
       "int4": {"status": "partial", "gap": "fc_i4/dequantize_i4 fixture exists; no complete decode-loop claim; batch-1 decode cost measured"}

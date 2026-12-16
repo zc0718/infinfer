@@ -59,20 +59,20 @@ kernels:
   relu:
     tflite: [RELU]
     onnx: [{op: Relu}]
-    dtype_quant: [[fp32, none], [int8, none]]
+    dtype_quant: [[fp32, none], [int8, none], [fp16, none]]
     # Per-pair (gaps G-51): the NEON row is the fp32 select; int8/none has no NEON
     # row yet. A flat `done` would claim it.
     tiers:
       scalar: done
       autovec: na
       # Per-pair: two declared pairs, one built -- a flat `done` would claim int8/none.
-      x86: { fp32/none: done, int8/none: done }
-      arm_neon: { fp32/none: done, int8/none: done }
+      x86: { fp32/none: done, int8/none: done, fp16/none: todo }
+      arm_neon: { fp32/none: done, int8/none: done, fp16/none: todo }
       # Per-pair: the DSP extension does have 8-bit SIMD ops, so int8 has a real
       # lever (`SADD8` sets the GE flags per byte, `SEL` picks by them); fp32 has
       # none on a nofp profile (gaps G-79).
-      arm_m: { fp32/none: na, int8/none: done }
-      rvv: { fp32/none: done, int8/none: done }
+      arm_m: { fp32/none: na, int8/none: done, fp16/none: na }
+      rvv: { fp32/none: done, int8/none: done, fp16/none: todo }
     grad: done
     grad_tests: [GradRelu/MatchesCentralDifference]
     landing:
@@ -116,7 +116,7 @@ kernels:
     # 权重的情形（`Gemm` 形状），`matmul` 是第二操作数为动态、或按归约轴在前送来的情形。于是
     # 模型的 `MatMul` 无论如何都落到一行上，而这两行是同一个乘积的两种实现，不是一个东西的两个名字。
     onnx: [{op: Gemm}, {op: MatMul, where: "the second operand is a static [out][in] weight"}]
-    dtype_quant: [[fp32, none], [int8, tensor], [int16, tensor]]
+    dtype_quant: [[fp32, none], [int8, tensor], [int16, tensor], [fp16, none]]
     # Per-pair on purpose (gaps G-51): the DSP path is the dot product, and it
     # exists for both quantized element types -- int8 with packed lanes, int16
     # natively (`SMLALD` into a 64-bit accumulator), which is the shape the
@@ -132,13 +132,13 @@ kernels:
       autovec: na
       # Per-pair for the same reason as the tiers below: this kernel declares three
       # pairs, so a flat `done` would claim the two quantized ones as well.
-      x86: { fp32/none: done, int8/tensor: done, int16/tensor: done }
+      x86: { fp32/none: done, int8/tensor: done, int16/tensor: done, fp16/none: todo }
       # Per-pair (gaps G-51): the NEON row is the fp32 dot product. The quantized
       # pairs stay open -- int8 has a DSP path on Cortex-M and no NEON row yet, and a
       # flat `done` here would claim them.
-      arm_neon: { fp32/none: done, int8/tensor: done, int16/tensor: done }
-      arm_m: { fp32/none: na, int8/tensor: done, int16/tensor: done }
-      rvv: { fp32/none: done, int8/tensor: done, int16/tensor: done }
+      arm_neon: { fp32/none: done, int8/tensor: done, int16/tensor: done, fp16/none: todo }
+      arm_m: { fp32/none: na, int8/tensor: done, int16/tensor: done, fp16/none: na }
+      rvv: { fp32/none: done, int8/tensor: done, int16/tensor: done, fp16/none: todo }
       # `na`, and the decision has to be read precisely: it says **no kernel row can exist here**,
       # not that the vendor library cannot do a fully-connected. CMSIS-NN's
       # `arm_fully_connected_s8` computes every output channel in one call, so it has to be told
@@ -171,7 +171,7 @@ kernels:
       # 目标文件里引用 `arm_fully_connected_f32` **0** 处，带上后 2 处），而 `with_cmsis_nn` 并不设
       # 它——所以"体已存在"是关于源文本的陈述，不是关于出厂二进制的。反转条件：若 CMSIS-NN 或
       # XNNPACK 将来给出逐行点积的入口，这里改回 `todo` 并值得写行。
-      vendor: { fp32/none: na, int8/tensor: na, int16/tensor: na }
+      vendor: { fp32/none: na, int8/tensor: na, int16/tensor: na, fp16/none: na }
     # No body of its own: `dX = dy W` and `dW = dy^T x` are two contractions whose
     # shapes the kernel contract does not carry, so the graph layer computes them.
     # The claim rests on a trained three-layer MLP rather than on one node.
@@ -397,7 +397,7 @@ kernels:
     #
     # `scalar: done` 是本批的主张。向量档记 `todo` 而不是 `na`：int8 向量加法就是同样三行换个循环。
     # `vendor` 同理记 `todo`，但**2026-12-08 更正**：CMSIS-NN 8.0 里没有 `arm_add_q7`（旧 API 已移除），现名是 `arm_elementwise_add_s8`，而且是**带再量化**的 16 参数签名（两个输入各有 offset/mult/shift、输出另有 offset/mult/shift）。要登记它得先把 `clamp(a + b - zp)` 映射成那组参数并**实测**，不是补一行。
-    dtype_quant: [[fp32, none], [int8, tensor]]
+    dtype_quant: [[fp32, none], [int8, tensor], [fp16, none]]
     tiers:
       scalar: done
       autovec: na
@@ -426,11 +426,11 @@ kernels:
       # `arm_elementwise_add_s8`，一个 16 参数的**再量化**调用，要拿它服务这一行得先把
       # `clamp(a + b - z)` 映射到三组 (offset, mult, shift) 并**实测**那个映射。那是另一个算子的
       # 工作量，不是一行登记。
-      x86: { fp32/none: done, int8/tensor: done }
-      arm_neon: { fp32/none: done, int8/tensor: done }
+      x86: { fp32/none: done, int8/tensor: done, fp16/none: todo }
+      arm_neon: { fp32/none: done, int8/tensor: done, fp16/none: todo }
       arm_m: na
-      rvv: { fp32/none: done, int8/tensor: todo }
-      vendor: { fp32/none: done, int8/tensor: na }
+      rvv: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
+      vendor: { fp32/none: done, int8/tensor: na, fp16/none: todo }
     grad: done
     grad_tests: [GradAdd/MatchesCentralDifference]
     landing:
@@ -445,15 +445,15 @@ kernels:
     # int8 joined in D5: the registry cell shares one (scale, zero_point) across a/b/y (same
     # precondition as `add`); the general three-record requantising form is `infr_mul_i8_requant`
     # and is selected by the graph layer when the slot records differ.
-    dtype_quant: [[fp32, none], [int8, tensor]]
+    dtype_quant: [[fp32, none], [int8, tensor], [fp16, none]]
     tiers:
       scalar: done
       autovec: na
-      x86: { fp32/none: done, int8/tensor: todo }
-      arm_neon: { fp32/none: done, int8/tensor: todo }
+      x86: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
+      arm_neon: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
       arm_m: na
-      rvv: { fp32/none: done, int8/tensor: todo }
-      vendor: { fp32/none: done, int8/tensor: todo }
+      rvv: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
+      vendor: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
     grad: done
     grad_tests: [GradMul/MatchesCentralDifference]
   # B1 (gaps G-200's census of 149 models): the four elemental operators a real network needs
@@ -496,14 +496,14 @@ kernels:
     #
     # int8 于 2026-12-03 加入（G-327），与 `add` 同批：共用 `(scale, 零点)` 并饱和，但零点要**加**
     # （`qa - qb + z`），因为实值差把两个偏移消掉了。向量档与 `add` 同理记 `todo`。
-    dtype_quant: [[fp32, none], [int8, tensor]]
+    dtype_quant: [[fp32, none], [int8, tensor], [fp16, none]]
     tiers:
       scalar: done
       autovec: na
-      x86: { fp32/none: todo, int8/tensor: todo }
-      arm_neon: { fp32/none: done, int8/tensor: todo }
+      x86: { fp32/none: todo, int8/tensor: todo, fp16/none: todo }
+      arm_neon: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
       arm_m: na
-      rvv: { fp32/none: done, int8/tensor: todo }
+      rvv: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
       vendor: na
     # Reversed by the training unit, not by a registered body: `d/da = +1`, `d/db = -1`, which is a
     # sign and not an arithmetic definition. Same arrangement as `add`, whose reverse is also not a
@@ -553,8 +553,15 @@ kernels:
   maximum:
     tflite: [MAXIMUM]
     onnx: [{op: Max}]
-    dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: done, arm_m: na, rvv: done, vendor: na }
+    dtype_quant: [[fp32, none], [fp16, none]]
+    tiers:
+      scalar: done
+      autovec: na
+      x86: todo
+      arm_neon: { fp32/none: done, fp16/none: todo }
+      arm_m: na
+      rvv: { fp32/none: done, fp16/none: todo }
+      vendor: na
     # The gradient is `dy` on whichever operand the forward chose, so it is a masked copy of `dy`
     # rather than a new arithmetic: the training unit holds both operands and the mask is the
     # forward's own predicate. A tie goes to `inputs[0]`, the side the output's value came from.
@@ -571,14 +578,14 @@ kernels:
     onnx: [{op: Min}]
     # int8 joined in D5: order-preserving, so shared-record min is a byte comparison -- the
     # clamp half of the quantised `relu6` path.
-    dtype_quant: [[fp32, none], [int8, none]]
+    dtype_quant: [[fp32, none], [int8, none], [fp16, none]]
     tiers:
       scalar: done
       autovec: na
-      x86: { fp32/none: todo, int8/none: todo }
-      arm_neon: { fp32/none: done, int8/none: todo }
+      x86: { fp32/none: todo, int8/none: todo, fp16/none: todo }
+      arm_neon: { fp32/none: done, int8/none: todo, fp16/none: todo }
       arm_m: na
-      rvv: { fp32/none: done, int8/none: todo }
+      rvv: { fp32/none: done, int8/none: todo, fp16/none: todo }
       vendor: na
     # Same mask as `maximum`, with the comparison flipped; the tie still goes to `inputs[0]`.
     #
@@ -591,8 +598,15 @@ kernels:
   div:
     tflite: [DIV]
     onnx: [{op: Div}]
-    dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: done, arm_m: na, rvv: done, vendor: na }
+    dtype_quant: [[fp32, none], [fp16, none]]
+    tiers:
+      scalar: done
+      autovec: na
+      x86: todo
+      arm_neon: { fp32/none: done, fp16/none: todo }
+      arm_m: na
+      rvv: { fp32/none: done, fp16/none: todo }
+      vendor: na
     # The quotient rule is **asymmetric** -- `d/da = 1/b` against `d/db = -a/b^2` -- so one body with
     # one output cannot express both sides, and this row stays without a kernel for the same reason
     # `mul`'s two partials could not share one call. The training unit has `a`, `b` and `dy`.
@@ -623,14 +637,21 @@ kernels:
     #
     # 这一行本身存在的理由是该算子属于本库的能力面：直接点名它的调用方拿得到它，而一个没人注册的内核
     # 等于一个没人找得到的内核。
-    dtype_quant: [[fp32, none]]
+    dtype_quant: [[fp32, none], [fp16, none]]
     # `alpha` is `inputs[1][0]`, not a parameter of the body: `infr_act_f32_fn` is `(in, out, n)` and
     # adding a fourth argument there would change every activation body in every tier. Same
     # arrangement as `scale`'s factor.
     #
     # `alpha` 取自 `inputs[1][0]`，不是体内的参数：`infr_act_f32_fn` 是 `(in, out, n)`，给它加第四个
     # 参数会改动每一档里每一个激活体的签名。与 `scale` 的因子同一种安排。
-    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: done, arm_m: na, rvv: done, vendor: na }
+    tiers:
+      scalar: done
+      autovec: na
+      x86: todo
+      arm_neon: { fp32/none: done, fp16/none: todo }
+      arm_m: na
+      rvv: { fp32/none: done, fp16/none: todo }
+      vendor: na
     # No reverse yet: the partial is `dy * (x >= 0 ? 1 : alpha)`, which needs `x`, `alpha` and `dy`
     # -- three operands where a reverse body takes two, the same reason the B1 rows reverse in the
     # training unit instead. Left `todo` rather than claimed.
@@ -738,7 +759,7 @@ kernels:
     # int8 于 2026-12-03 加入（G-330）：布局算子本质是若干段 `copy`，所以这里一个 int8 拼写就是
     # int8 `concat`/`slice`/`resize`/`transpose` 的前提。用 `none` 而不是 `tensor`：拷贝只搬字节，
     # 从不看 scale。
-    dtype_quant: [[fp32, none], [int8, none]]
+    dtype_quant: [[fp32, none], [int8, none], [fp16, none]]
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
     grad: no-grad
     grad_why: >-
@@ -770,8 +791,14 @@ kernels:
   exp:
     tflite: []
     onnx: []
-    dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: na, arm_neon: done, arm_m: na, rvv: done }
+    dtype_quant: [[fp32, none], [fp16, none]]
+    tiers:
+      scalar: done
+      autovec: na
+      x86: na
+      arm_neon: { fp32/none: done, fp16/none: todo }
+      arm_m: na
+      rvv: { fp32/none: done, fp16/none: todo }
     grad: done
     grad_tests: [GradExp/MatchesCentralDifference]
     landing:
@@ -794,8 +821,14 @@ kernels:
   shift:
     tflite: []
     onnx: []
-    dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: na, arm_neon: done, arm_m: na, rvv: done }
+    dtype_quant: [[fp32, none], [fp16, none]]
+    tiers:
+      scalar: done
+      autovec: na
+      x86: na
+      arm_neon: { fp32/none: done, fp16/none: todo }
+      arm_m: na
+      rvv: { fp32/none: done, fp16/none: todo }
     grad: done
     grad_tests: [GradShift/MatchesCentralDifference]
   # The G-328 cell: int8 softmax is **row-wise** and owns its own 256-entry fixed-point `exp`
@@ -846,8 +879,14 @@ kernels:
   rsqrt:
     tflite: []
     onnx: []
-    dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: na, arm_neon: done, arm_m: na, rvv: done }
+    dtype_quant: [[fp32, none], [fp16, none]]
+    tiers:
+      scalar: done
+      autovec: na
+      x86: na
+      arm_neon: { fp32/none: done, fp16/none: todo }
+      arm_m: na
+      rvv: { fp32/none: done, fp16/none: todo }
     grad: done
     grad_tests: [GradRsqrt/MatchesCentralDifference]
     landing:
@@ -871,12 +910,12 @@ kernels:
     onnx: []
     # int8 joined in D5: the quantised body preserves the input's record; non-scalar tiers stay
     # fp32-only because a curve still needs its own accuracy contract (ADR-007).
-    dtype_quant: [[fp32, none], [int8, tensor]]
+    dtype_quant: [[fp32, none], [int8, tensor], [fp16, none]]
     tiers:
       scalar: done
       autovec: na
       x86: na
-      arm_neon: { fp32/none: done, int8/tensor: todo }
+      arm_neon: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
       arm_m: na
       rvv: na
     grad: done
@@ -905,8 +944,14 @@ kernels:
   tanh:
     tflite: []
     onnx: []
-    dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: na, arm_neon: done, arm_m: na, rvv: done }
+    dtype_quant: [[fp32, none], [fp16, none]]
+    tiers:
+      scalar: done
+      autovec: na
+      x86: na
+      arm_neon: { fp32/none: done, fp16/none: todo }
+      arm_m: na
+      rvv: { fp32/none: done, fp16/none: todo }
     grad: done
     grad_tests: [GradTanh/MatchesCentralDifference]
     landing:
@@ -929,7 +974,7 @@ kernels:
   dwconv3x3:
     tflite: []
     onnx: []
-    dtype_quant: [[fp32, none]]
+    dtype_quant: [[fp32, none], [fp16, none]]
     tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na }
     grad: no-grad
     grad_why: >-
@@ -942,8 +987,14 @@ kernels:
   sum:
     tflite: [SUM]
     onnx: [{op: ReduceSum}]
-    dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: na, rvv: done }
+    dtype_quant: [[fp32, none], [fp16, none]]
+    tiers:
+      scalar: done
+      autovec: na
+      x86: { fp32/none: done, fp16/none: todo }
+      arm_neon: { fp32/none: done, fp16/none: todo }
+      arm_m: na
+      rvv: { fp32/none: done, fp16/none: todo }
     # Broadcasting the seed costs no arithmetic, so there is nothing for a body to
     # do; what the claim stands on is the MLP's loss, whose scalar seed has to
     # reach every term before any of its weights can move.
@@ -955,8 +1006,14 @@ kernels:
   scale:
     tflite: [MUL]
     onnx: [{op: Mul, where: "one operand is a scalar"}]
-    dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: na, rvv: done }
+    dtype_quant: [[fp32, none], [fp16, none]]
+    tiers:
+      scalar: done
+      autovec: na
+      x86: { fp32/none: done, fp16/none: todo }
+      arm_neon: { fp32/none: done, fp16/none: todo }
+      arm_m: na
+      rvv: { fp32/none: done, fp16/none: todo }
     grad: done
     grad_tests: [GradScale/MatchesCentralDifference]
     landing:
@@ -972,19 +1029,19 @@ kernels:
     #
     # int8 于 2026-12-03 加入（G-335）：量化保序，所以在共用一组量化参数时字节最大值就是
     # 实值最大值——也正因如此，池化窗口的"负无穷"必须是 INT8_MIN 而不是 0。
-    dtype_quant: [[fp32, none], [int8, none]]
-    # Per-pair now that a second pair exists: the vector tiers have the fp32 body only, so the int8
-    # cells there are `todo` -- the same three lines with a different loop, not an `na`.
+    dtype_quant: [[fp32, none], [int8, none], [fp16, none]]
+    # Per-pair now that a third pair exists: the vector tiers have the fp32 body only, so the int8
+    # and fp16 cells there are `todo` -- the same three lines with a different loop, not an `na`.
     #
-    # 有了第二组 pair 之后改按 pair 写：向量档只有 fp32 体，所以那些 int8 格记 `todo`——同样是三行
-    # 换个循环，不是 `na`。
+    # 有了第三组 pair 之后改按 pair 写：向量档只有 fp32 体，所以那些 int8/fp16 格记 `todo`——同样是
+    # 三行换个循环，不是 `na`。
     tiers:
       scalar: done
       autovec: na
-      x86: { fp32/none: done, int8/none: todo }
-      arm_neon: { fp32/none: done, int8/none: done }
+      x86: { fp32/none: done, int8/none: todo, fp16/none: todo }
+      arm_neon: { fp32/none: done, int8/none: done, fp16/none: todo }
       arm_m: na
-      rvv: { fp32/none: done, int8/none: done }
+      rvv: { fp32/none: done, int8/none: done, fp16/none: todo }
     grad: no-grad
     grad_why: >-
       this reduce-max returns the value, not the index, so a subgradient has no target to

@@ -538,3 +538,51 @@ infr_status infr_scalar_requant_i32(const void *const *inputs, void *const *outp
  */
 infr_status infr_scalar_softmax_row_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                        const infr_quant *quant);
+
+/**
+ * @brief [en] Binary16 scalar reference cells: fp32 arithmetic with an RNE binary16 store.
+ * @brief [zh] binary16 标量参考格：fp32 算术 + RNE binary16 存储。
+ * @note [en] The element type is `uint16_t` because the kernel signature carries pointers; every
+ *            body converts through `infr_f16_to_f32()` / `infr_f16_from_f32()`.
+ * @note [zh] 元素类型是 `uint16_t`，因为内核签名只带指针；每个体都经
+ *            `infr_f16_to_f32()` / `infr_f16_from_f32()` 转换。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_copy_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);
+infr_status infr_scalar_relu_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);
+infr_status infr_scalar_exp_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                const infr_quant *quant);
+infr_status infr_scalar_rsqrt_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                  const infr_quant *quant);
+infr_status infr_scalar_sigmoid_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                    const infr_quant *quant);
+infr_status infr_scalar_tanh_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);
+infr_status infr_scalar_add_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                const infr_quant *quant);
+infr_status infr_scalar_sub_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                const infr_quant *quant);
+infr_status infr_scalar_mul_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                const infr_quant *quant);
+infr_status infr_scalar_div_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                const infr_quant *quant);
+infr_status infr_scalar_maximum_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                    const infr_quant *quant);
+infr_status infr_scalar_minimum_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                    const infr_quant *quant);
+infr_status infr_scalar_leaky_relu_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                       const infr_quant *quant);
+infr_status infr_scalar_scale_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                  const infr_quant *quant);
+infr_status infr_scalar_shift_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                  const infr_quant *quant);
+infr_status infr_scalar_sum_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                const infr_quant *quant);
+infr_status infr_scalar_max_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                const infr_quant *quant);
+infr_status infr_scalar_fc_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                               const infr_quant *quant);
+infr_status infr_scalar_dwconv3x3_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                      const infr_quant *quant);

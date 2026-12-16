@@ -38,23 +38,25 @@ infr_status infr_activation_from_code(uint32_t code, infr_activation *out) {
  * friendly), linear search over a table small enough that the cost is noise.
  * Registration happens at init time, single-threaded; see kernel.h.
  *
- * The capacity has to cover every tier a build can register at once. Measured
- * on 2026-12-14: scalar 34 rows + arm_neon 25 rows + scalar reverse 7 rows = 66
- * on an AArch64 host, while the bare-metal combinations stay below 64 (scalar
- * 34 + arm_m 4 + reverse 7 + vendor 2 = 47). A NEON build therefore gets a
- * larger table; every other build keeps the previous size so the static RAM
- * budget on a microcontroller does not grow.
+ * The capacity has to cover every tier a build can register at once. After the
+ * FP16 cell batch the scalar table holds 56 rows, so host and vector builds
+ * need room for scalar plus their vector rows: AArch64 scalar+neon = 81,
+ * RISC-V scalar+rvv = 79, x86 scalar+x86 = 68. The bare-metal combination
+ * remains scalar 56 + arm_m 4 + vendor 2 = 62, below the previous 64-row
+ * budget, so the microcontroller static RAM keeps its existing size.
  *
  * 定容量注册表：只用静态存储（不动态分配，适配 MCU），线性查找。
  * 注册在初始化阶段单线程进行；见 kernel.h。
  *
- * 容量必须装下同一构建里所有档位登记的行。2026-12-14 实测：AArch64 宿主上
- * scalar 34 行 + arm_neon 25 行 + scalar 反向 7 行 = 66，而裸机组合都在 64
- * 以内（scalar 34 + arm_m 4 + 反向 7 + vendor 2 = 47）。因此 NEON 构建用更大
- * 的表；其它构建保持原尺寸，微控制器上的静态 RAM 预算不因此增加。
+ * 容量必须装下同一构建里所有档位登记的行。FP16 格批次之后 scalar 表为 56 行，
+ * 于是宿主与向量构建要能装下 scalar 加本档向量行：AArch64 56+25=81、RISC-V
+ * 56+23=79、x86 56+12=68。裸机组合仍是 scalar 56 + arm_m 4 + vendor 2 = 62，
+ * 不超过原有 64 行预算，因此微控制器上的静态 RAM 不增加。
  */
 
-#if defined(__ARM_NEON)
+#if defined(__ARM_NEON) || defined(__riscv_vector)
+#define INFR_KERNEL_TABLE_CAPACITY 96U
+#elif defined(__SSE2__)
 #define INFR_KERNEL_TABLE_CAPACITY 80U
 #else
 #define INFR_KERNEL_TABLE_CAPACITY 64U
