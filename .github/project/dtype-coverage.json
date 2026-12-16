@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "_comment": "Model x dtype coverage ledger. Targets are the plan's per-family decisions; proven cells name a claim-basis id and a proof (chain/test/gate). Open cells state their gap. Checked by dtype_coverage_gate.py.",
+  "families": {
+    "tiny": ["micro-speech", "keyword-spotting"],
+    "vision-classification": ["mobilenetv3-small", "resnet"],
+    "detection-segmentation": ["yolo-detector", "segmentation"],
+    "sequence": ["sequence-models"],
+    "llm": ["minimind-decode"],
+    "adaptation": ["mobilenetv3-tail-finetune"]
+  },
+  "targets": {
+    "tiny": {"f32": "required", "f16": "should", "bf16": "na", "int8": "required", "int4": "na"},
+    "vision-classification": {"f32": "required", "f16": "required", "bf16": "na", "int8": "required", "int4": "na"},
+    "detection-segmentation": {"f32": "required", "f16": "required", "bf16": "na", "int8": "required", "int4": "na"},
+    "sequence": {"f32": "required", "f16": "should", "bf16": "na", "int8": "should", "int4": "na"},
+    "llm": {"f32": "required", "f16": "required", "bf16": "required", "int8": "required", "int4": "required"},
+    "adaptation": {"f32": "required", "f16": "na", "bf16": "na", "int8": "na", "int4": "na"}
+  },
+  "cells": {
+    "micro-speech": {
+      "f32": {"status": "planned", "gap": "the committed model is int8; no fp32 baseline claim"},
+      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "int8": {"status": "proven", "claim": "micro-speech-real-model", "proof": "local-package-track"}
+    },
+    "keyword-spotting": {
+      "f32": {"status": "proven", "claim": "speech-block-numerics", "proof": "model_block_gate.py:speech"},
+      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "int8": {"status": "planned", "gap": "DS-CNN/VGG blocks are proven in fp32; no int8 model claim yet"}
+    },
+    "mobilenetv3-small": {
+      "f32": {"status": "proven", "claim": "mbv3-real-model-numerics", "proof": "torch-export:mbv3-real-model-numerics"},
+      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "int8": {"status": "partial", "gap": "classic classification int8 gaps: relu6/hard_swish/mean/mul/sigmoid/scale cells and zero-point checks"}
+    },
+    "resnet": {
+      "f32": {"status": "proven", "claim": "resnet-block-numerics", "proof": "model_block_gate.py:resnet"},
+      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "int8": {"status": "partial", "gap": "int8 path on conv/mean/fc needs full model proof"}
+    },
+    "yolo-detector": {
+      "f32": {"status": "proven", "claim": "detector-neck-numerics", "proof": "model_block_gate.py:detector"},
+      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "int8": {"status": "partial", "gap": "int8 sigmoid/mul/softmax chain and graph decode boundary not yet proven"}
+    },
+    "segmentation": {
+      "f32": {"status": "proven", "claim": "segmentation-block-numerics", "proof": "model_block_gate.py:segmentation"},
+      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "int8": {"status": "partial", "gap": "int8 matmul/conv/resize chain not yet proven"}
+    },
+    "sequence-models": {
+      "f32": {"status": "proven", "claim": "sequence-lstm-real", "proof": "lstm_real"},
+      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "int8": {"status": "planned", "gap": "no int8 sequence-model claim; waiting for model/hardware demand"}
+    },
+    "minimind-decode": {
+      "f32": {"status": "proven", "claim": "decoder-executor-parity", "proof": "minimind_blob, kvdecode"},
+      "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
+      "bf16": {"status": "planned", "gap": "BF16 is second phase (dtype vocabulary and conversion first)"},
+      "int8": {"status": "partial", "gap": "q8 decode fixture exists; attention/norm/rope/embedding int8 cells and whole-model claim absent"},
+      "int4": {"status": "partial", "gap": "fc_i4/dequantize_i4 fixture exists; no complete decode-loop claim; batch-1 decode cost measured"}
+    },
+    "mobilenetv3-tail-finetune": {
+      "f32": {"status": "proven", "claim": "on-device-adaptation", "proof": "k7_adapt"}
+    }
+  }
+}

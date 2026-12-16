@@ -166,6 +166,13 @@
       "what": "no development-domain vocabulary (INV-n / Pn.n / plan wording) in the shipped surface"
     },
     {
+      "id": "dtype-coverage",
+      "from": "project",
+      "status": "covered",
+      "by": "dtype_coverage_gate.py",
+      "what": "the model x dtype coverage ledger names the family of every landing model, gives every family a target decision for all five dtype columns, requires every target cell to exist, and requires every proven cell to name an existing claim id plus a proof while every open cell names its gap"
+    },
+    {
       "id": "evidence",
       "from": "plan",
       "status": "covered",
