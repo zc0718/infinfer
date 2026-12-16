@@ -62,11 +62,13 @@ count. This keeps the kernel matrix small and portable; layout and extent decisi
 with the graph planner and the tensor descriptions.
 
 Element types and quantization are first-class slot fields. The schema covers fp32,
-int8, u8, int16 and int32, with no quantization, per-tensor, per-channel and grouped
-quantization records. A model is allowed to store int8 weights and widen them to fp32
-operands at a boundary node; that is a byte-size decision, not a promise of a faster dot
-product. The runtime refuses a dtype/quantization pair that is not declared in the
-kernel matrix.
+fp16, bf16, int8, u8, int16 and int32, with no quantization, per-tensor, per-channel and
+grouped quantization records. fp16 and bf16 are storage/IO dtypes (the v7 blob format
+can carry them, and the scalar conversion helpers are public); no kernel cell for them is
+declared yet, so the kernel matrix still refuses them for arithmetic. A model is allowed to
+store int8 weights and widen them to fp32 operands at a boundary node; that is a byte-size
+decision, not a promise of a faster dot product. The runtime refuses a dtype/quantization
+pair that is not declared in the kernel matrix.
 
 Three memory legs, three execution modes
 ----------------------------------------

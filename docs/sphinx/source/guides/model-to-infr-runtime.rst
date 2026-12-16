@@ -129,8 +129,8 @@ draw the slot table as nodes and arrows; a view is an arrow, not a new buffer.
 5. Element types and quantization
 ---------------------------------
 
-The graph schema covers fp32, int8, u8, int16 and int32. A slot carries one dtype and
-one quantization record:
+The graph schema covers fp32, fp16, bf16, int8, u8, int16 and int32. A slot carries one
+dtype and one quantization record:
 
 - ``INFR_QUANT_NONE`` — no quantization record;
 - ``INFR_QUANT_PER_TENSOR`` — one scale and zero point for the whole slot;
@@ -138,6 +138,11 @@ one quantization record:
   owned by the parameter arena;
 - ``INFR_QUANT_PER_GROUP`` — grouped scales over a packed payload (typically for 4-bit
   weights).
+
+fp16 and bf16 are accepted as storage/IO dtypes — the v7 blob format can carry them and
+the scalar conversion helpers are public — but no kernel cell for them is declared yet,
+so the kernel matrix still refuses them for arithmetic. Storage width is not arithmetic
+width.
 
 The kernel matrix declares which dtype × quantization combinations a kernel supports.
 If a cell is not declared, the runtime refuses it. This is important during import:

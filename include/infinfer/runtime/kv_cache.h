@@ -17,9 +17,9 @@ extern "C" {
  * @file kv_cache.h
  *
  * @brief [en] The key/value cache a decoder appends to: `[layers][2][kv_heads][max_seq][head_dim]`
- *            floats or int8s inside a buffer the **caller** owns.
- * @brief [zh] 解码器追加写入的键值缓存：`[layers][2][kv_heads][max_seq][head_dim]` 的 float 或
- * int8，装在**调用方**自己的缓冲区里。
+ *            floats, fp16 halves or int8 bytes inside a buffer the **caller** owns.
+ * @brief [zh] 解码器追加写入的键值缓存：`[layers][2][kv_heads][max_seq][head_dim]` 的 float、
+ * fp16 半精度或 int8 字节，装在**调用方**自己的缓冲区里。
  * @note [en] Three rules, borrowed from IE's `ie_kv_cache` because they are what makes a cache a
  * cache:
  *          1. **No allocation and no free.** `base`/`bytes` come from the caller; this module only
@@ -37,13 +37,15 @@ extern "C" {
  *              字节，本模块从不看它们的内容。
  *           3. **`reset` 保留容量。** 它清零该区并把长度归零；不释放、不缩容、不重算任何东西。
  *              会在 reset 时缩容的缓存，让之后每一次解码都重新付一遍分配的账。
- * @note [en] Element sizes: `1` (int8) and `4` (fp32). `2` (fp16) is refused with
- *           `INFR_ERR_UNSUPPORTED` because the attention kernels do not carry a half-precision
- *           path yet -- a later half-precision pass decides that, and accepting the size here
- *           would let a caller build a region nothing can read.
- * @note [zh] 元素大小：`1`（int8）与 `4`（fp32）。`2`（fp16）返回 `INFR_ERR_UNSUPPORTED`，因为
- *           attention 内核还没有半精度通路——那件事由后续的半精度通路裁决，而在**这里**
- *           放行尺寸会让调用方造出一块谁也不能读的区域。
+ * @note [en] Element sizes: `1` (int8), `2` (fp16) and `4` (fp32). fp16 is **storage**, not
+ *           arithmetic: stores round to nearest even and flush binary16 subnormals to zero, while
+ *           reads decode every stored bit pattern exactly (including hand-filled subnormals).
+ *           `infr_kv_cache_plane_store_f32`/`infr_kv_cache_plane_load_f32` convert through f32; an
+ *           int8 region still has no scale here, so those converters refuse it.
+ * @note [zh] 元素大小：`1`（int8）、`2`（fp16）与 `4`（fp32）。fp16 是**存储**不是算术：写入按
+ *           就近偶数舍入并把 binary16 非规格化数刷成零，读取精确解码每一种存储位模式（包括调用方
+ *           手填的非规格化数）。`infr_kv_cache_plane_store_f32`/`infr_kv_cache_plane_load_f32`
+ *           经 f32 转换；int8 区在本模块仍没有 scale，所以那些转换例程拒绝它。
  * @note [en] Claim `decoder-executor-parity` (L1), pinned by
  *            `GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit`.
  * @note [zh] 主张 `decoder-executor-parity`（L1），由
@@ -88,8 +90,8 @@ typedef struct infr_kv_cache {
      */
     uint32_t max_seq;
     /**
-     * @brief [en] Bytes per element: 1 (int8) or 4 (fp32).
-     * @brief [zh] 每个元素的字节数：1（int8）或 4（fp32）。
+     * @brief [en] Bytes per element: 1 (int8), 2 (fp16) or 4 (fp32).
+     * @brief [zh] 每个元素的字节数：1（int8）、2（fp16）或 4（fp32）。
      */
     uint32_t elem_size;
     /**

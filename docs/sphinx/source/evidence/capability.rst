@@ -905,7 +905,7 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
    * - ``lstm``
      - composed
      - no-grad
-     - one cell needs at least seventeen nodes against the graph's cap of sixteen (four gates of fc + bias, three sigmoids, two tanhs, three products, one add -- measu
+     - this row has no node of its own and no fused body (its forward is assembled from fc/add/mul/sigmoid/tanh), and a reverse would have to run the recurrence backwa
    * - ``lstm_fused``
      - composed
      - no-grad

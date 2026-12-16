@@ -1152,6 +1152,12 @@ composed:
     # 算子以那条理由记在 `tflite_subset.DEFERRED` 里，而不是在这里被声称。
     onnx: [{op: Split, where: "two equal halves along one axis"}]
     uses: [copy]
+    # The executor has the branch and `graph_internal.hpp` has the row (`graph_split.cpp` drives
+    # it); omitting this field made the matrix under-report a dispatchable node (E1 audit).
+    #
+    # 执行器有分支、`graph_internal.hpp` 也有这一行（`graph_split.cpp` 驱动它）；漏掉这个字段会让
+    # 矩阵少报一个可派发节点（E1 对账）。
+    node: true
     # No KAT chain of its own: the node is judged by a graph-level unit test that compares both
     # halves against a direct copy, and `pending` is the matrix's word for "no committed fixture
     # path", which is not the same as an empty claim.
@@ -1829,10 +1835,11 @@ composed:
     dtype_quant: [[fp32, none]]
     grad: no-grad
     grad_why: >-
-      one cell needs at least seventeen nodes against the graph's cap of sixteen (four gates of
-      fc + bias, three sigmoids, two tanhs, three products, one add -- measured, see gaps G-178),
-      so it is not expressible as nodes today and has no body of its own. The work item is a node
-      of its own with a BPTT-style reverse, not a formula somebody forgot
+      this row has no node of its own and no fused body (its forward is assembled from
+      fc/add/mul/sigmoid/tanh), and a reverse would have to run the recurrence backwards over a
+      sequence the graph does not keep -- the same R6 boundary as `lstm_fused`. The old
+      "seventeen nodes against the graph's cap of sixteen" rationale is obsolete because the cap
+      is 256 nodes; the work item is a stateful recurrence reverse, not a formula somebody forgot
 
   # ---- The decoder's five words (P4.7, 2026-12-02) -------------------------------------------
   # A transformer block is these five operators and nothing else, so they belong on the surface
