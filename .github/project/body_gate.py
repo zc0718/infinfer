@@ -74,8 +74,10 @@ ROOT = Path(__file__).resolve().parents[2]
 # 闭集合在这里重述而不是 import：两个门禁是同级脚本，不是包，import 会让一个门禁的行为取决于另一个
 # 先被加载过。权威副本在 `census_gate`，这里只需与它一致；不一致时 B6a 会响。
 TREES = ("scalar", "x86", "arm_neon", "arm_m", "rvv", "vendor")
-DTMAP = {"fp32": "f32", "int8": "i8", "int16": "i16", "u8": "u8", "i32": "i32"}
-CTYPE = {"f32": "float", "i8": "int8_t", "i16": "int16_t", "u8": "uint8_t", "i32": "int32_t"}
+DTMAP = {"fp32": "f32", "int8": "i8", "int16": "i16", "u8": "u8", "i32": "i32",
+         "fp16": "f16", "bf16": "bf16"}
+CTYPE = {"f32": "float", "i8": "int8_t", "i16": "int16_t", "u8": "uint8_t", "i32": "int32_t",
+         "f16": "uint16_t", "bf16": "uint16_t"}
 # The spellings a body may legitimately use for its own dtype. `float32_t`/`q7_t`/`q15_t` are
 # the CMSIS-NN aliases, and `copy` names its element type only through `sizeof`.
 #
@@ -87,6 +89,8 @@ FAMILY = {
     "i16": ("int16_t", "q15_t"),
     "u8": ("uint8_t",),
     "i32": ("int32_t",),
+    "f16": ("uint16_t", "_Float16", "float16_t"),
+    "bf16": ("uint16_t",),
 }
 FIRST_INPUT_CAST = re.compile(r"\(\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\*\s*\)\s*inputs\s*\[\s*0\s*\]")
 
@@ -101,7 +105,7 @@ DECLARED = {
 }
 
 DEF_RE = re.compile(r"^infr_status\s+(infr_\w+)\s*\(([^)]*)\)\s*\{", re.M)
-DT_SUFFIX = re.compile(r"_(f32|i8|i16|u8|i32)$")
+DT_SUFFIX = re.compile(r"_(f32|f16|bf16|i8|i16|u8|i32)$")
 FORBIDDEN = ("shape", "stride", "batch", "dims")
 
 

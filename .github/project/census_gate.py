@@ -115,7 +115,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MATRIX = ROOT / "src" / "kernel" / "matrix.yml"
 CENSUS = Path(__file__).resolve().with_name("census.json")
 
-DTYPES = ("fp32", "int8", "int16", "u8", "i32")
+DTYPES = ("fp32", "int8", "int16", "u8", "i32", "fp16", "bf16")
 #: The quantisation readings a matrix row may name. `group` arrived with the four-bit decoder
 #: (B-4) and was missing here for one round: `registry_gate.py` had learned the token (it needs it
 #: to emit `INFR_QUANT_PER_GROUP`) while this list had not, so the two gates disagreed about the

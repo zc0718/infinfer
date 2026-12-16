@@ -62,6 +62,8 @@ DTYPE_ENUM = {
     "int8": "INFR_DTYPE_I8",
     "int16": "INFR_DTYPE_I16",
     "i32": "INFR_DTYPE_I32",
+    "fp16": "INFR_DTYPE_F16",
+    "bf16": "INFR_DTYPE_BF16",
 }
 QUANT_ENUM = {
     "none": "INFR_QUANT_NONE",
@@ -78,7 +80,8 @@ QUANT_ENUM = {
     # 组合的唯一来源；矩阵拼不出来的读法，就是树里认领不了的读法。
     "group": "INFR_QUANT_PER_GROUP",
 }
-DTYPE_SUFFIX = {"fp32": "f32", "int8": "i8", "int16": "i16", "i32": "i32"}
+DTYPE_SUFFIX = {"fp32": "f32", "int8": "i8", "int16": "i16", "i32": "i32",
+                "fp16": "f16", "bf16": "bf16"}
 
 ROW_RE = re.compile(
     r"\{\.name = \"([a-z0-9_]+)\"\s*,\s*"

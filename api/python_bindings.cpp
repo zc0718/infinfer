@@ -67,6 +67,39 @@ const char* status_name(infr_status status) {
 }
 
 /*!
+ * @brief [en] The numpy dtype matching a slot's `infr_dtype`.
+ * @brief [zh] 与槽的 `infr_dtype` 对应的 numpy dtype。
+ * @since 0.1.0
+ *
+ * @note [en] NumPy has no standard bfloat16 dtype, so BF16 is exposed as `uint16` raw 16-bit
+ *           bits: the array is still a zero-copy view of the leg, and converting those bits to
+ *           float32 is `infr_bf16_to_f32`'s job, not a silent reinterpretation here.
+ * @note [zh] NumPy 没有标准 bfloat16 dtype，所以 BF16 以 `uint16` 原始 16 位比特暴露：数组仍
+ *           是那条腿的零拷贝视图，把这些比特转成 float32 是 `infr_bf16_to_f32` 的事，而不是这里
+ *           的静默重解释。
+ */
+py::dtype numpy_dtype_for(infr_dtype dtype) {
+    switch (dtype) {
+    case INFR_DTYPE_F32:
+        return py::dtype("float32");
+    case INFR_DTYPE_F16:
+        return py::dtype("float16");
+    case INFR_DTYPE_BF16:
+        return py::dtype("uint16");
+    case INFR_DTYPE_I8:
+        return py::dtype("int8");
+    case INFR_DTYPE_U8:
+        return py::dtype("uint8");
+    case INFR_DTYPE_I16:
+        return py::dtype("int16");
+    case INFR_DTYPE_I32:
+        return py::dtype("int32");
+    default:
+        throw py::value_error("slot dtype has no numpy representation");
+    }
+}
+
+/*!
  * @brief [en] One graph plus the storage its tables and legs point into.
  * @brief [zh] 一张图，以及它的表与腿所指向的存储。
  * @since 0.1.0
@@ -459,10 +492,18 @@ private:
         if (data == nullptr) {
             throw py::value_error("this slot has no buffer in this mode");
         }
+        /* `dtype == 0` is the legacy spelling for f32, exactly as `infr_graph_init` reads it. */
+        const infr_dtype dtype = slot.dtype == static_cast<infr_dtype>(0) ? INFR_DTYPE_F32 : slot.dtype;
+        const std::size_t width = infr_dtype_size(dtype);
+        if (width == 0U) {
+            throw py::value_error("slot has an unknown dtype");
+        }
+        py::dtype numpy_dtype = numpy_dtype_for(dtype);
         const auto* hold = new std::shared_ptr<Storage>(store_);
         py::capsule base(hold, [](void* owned) { delete static_cast<std::shared_ptr<Storage>*>(owned); });
-        return py::array_t<float>({static_cast<py::ssize_t>(slot.elem_count)}, {static_cast<py::ssize_t>(sizeof(float))},
-                                  static_cast<const float*>(data), base);
+        const std::vector<py::ssize_t> shape{static_cast<py::ssize_t>(slot.elem_count)};
+        const std::vector<py::ssize_t> strides{static_cast<py::ssize_t>(width)};
+        return py::array(numpy_dtype, shape, strides, static_cast<const void*>(data), base);
     }
 
     std::shared_ptr<Storage> store_;

@@ -17,7 +17,7 @@ only prove that one implementation agrees with itself.
 Layout (little endian):
 
     "INFRKAT\\0"   8 B
-    u32 version = 2
+    u32 version = 2..7
     u32 node_count
     u32 slot_count
     u32 reserved = 0
@@ -32,8 +32,20 @@ Layout (little endian):
         u32 refs[10]     (in_count inputs, then out_count outputs)
         u32 p[4]
 
+    per node, 84 B (v5) / 92 B (v6 and v7):
+        v5 widens refs to 16; v6 appends u32 dilation_h, dilation_w;
+        v7 keeps v6's record shape unchanged.
+
     per slot:
         char name[16], u32 dtype, u32 rank, u32 dims[4], u32 byte_len, payload
+
+    stored slot dtype codes:
+        1 = F32, 2 = I8, 3 = I32 (v3+; v2 carries F32 only)
+        4 = F16, 5 = BF16 (v7 only; older readers refuse them by slot name)
+
+    v7 is the incremental wire version for the two narrow floating-point dtypes. It keeps every
+    v6 record shape and byte layout, appends only the two stored dtype codes, and leaves all
+    v2-v6 blobs readable and byte-reproducible.
 
 For a binary node (`mul` / `add`) `in_slot` and `w_slot` are the two operands and `p[0]`
 says how they combine: 0 means element-wise over equal extents, 1 means the right operand
@@ -108,13 +120,39 @@ VERSION_V5 = 5
 # v6 就是 v5 的记录多两个词（扩张卷积用）：引用宽度相同、长八个字节。版本说的是文件里有
 # 什么，不是谁写的。
 VERSION_V6 = 6
+# v7 is v6's records plus two stored dtype codes for narrow floating point: 4=F16 and 5=BF16.
+# Nothing else moves -- slot headers and node records keep their v6 sizes -- so an existing v6
+# reader can reject a v7 image by version without guessing at a different layout. Only v7 may
+# carry the new codes; a v2-v6 image that claims one is refused rather than reinterpreted.
+#
+# v7 就是 v6 的记录加两个窄浮点存储码：4=F16、5=BF16。别的都不动——槽头与节点记录保持 v6
+# 的大小——于是既有 v6 读器可以按版本拒收 v7 映像，而不用猜布局。只有 v7 能携带新码；
+# v2-v6 映像若声称自己是新码，直接拒绝而不是重新解释。
+VERSION_V7 = 7
 NODE_SIZE_V5 = 84
-NODE_SIZE_V6 = 92  # v5's 84 B plus `dilation_h` and `dilation_w`  # 4-byte header, sixteen 32-bit references, four parameters
+NODE_SIZE_V6 = 92  # v5's 84 B plus `dilation_h` and `dilation_w`
+NODE_SIZE_V7 = 92  # v7 keeps v6's records; only stored dtype codes 4/5 are new
 REF_MAX_V5 = 16
 DTYPE_F32 = 1
 DTYPE_I8 = 2
 DTYPE_I32 = 3
-ELEM_SIZE = {DTYPE_F32: 4, DTYPE_I8: 1, DTYPE_I32: 4}
+DTYPE_F16 = 4
+DTYPE_BF16 = 5
+ELEM_SIZE = {DTYPE_F32: 4, DTYPE_I8: 1, DTYPE_I32: 4, DTYPE_F16: 2, DTYPE_BF16: 2}
+SUPPORTED_VERSIONS = (VERSION_V2, VERSION, VERSION_V4, VERSION_V5, VERSION_V6, VERSION_V7)
+
+
+def node_size_for(version: int) -> int:
+    """Fixed node-record size for a supported graph version."""
+    if version >= VERSION_V7:
+        return NODE_SIZE_V7
+    if version == VERSION_V6:
+        return NODE_SIZE_V6
+    if version == VERSION_V5:
+        return NODE_SIZE_V5
+    if version == VERSION_V4:
+        return NODE_SIZE_V4
+    return NODE_SIZE
 QUANT = {"none": 0, "tensor": 1, "channel": 2,
          # A **packed** payload: one int8 element holds two values, and the scale
          # table travels in a slot of its own. The record says only "four bits
@@ -497,8 +535,13 @@ def slot(name: str, dims, payload: bytes, dtype: int = DTYPE_F32, quant=None,
         raise SystemExit(f"blobfmt: slot name too long even after shortening: {name}")
     if len(dims) > 4:
         raise SystemExit(f"blobfmt: slot {name} has rank {len(dims)}, max 4")
+    if version not in SUPPORTED_VERSIONS:
+        raise SystemExit(f"blobfmt: unsupported version {version}")
     if dtype not in ELEM_SIZE:
         raise SystemExit(f"blobfmt: slot {name} has unknown dtype {dtype}")
+    if dtype in (DTYPE_F16, DTYPE_BF16) and version != VERSION_V7:
+        raise SystemExit(f"blobfmt: slot {name} has dtype {dtype} (F16/BF16), which needs "
+                         f"v{VERSION_V7} (got v{version})")
     count = 1
     for axis in dims:
         count *= axis
@@ -549,7 +592,9 @@ def encode_node(index_of, node, version: int = VERSION_V2) -> bytes:
         name = node.get(key)
         return NO_SLOT if name is None else index_of[name]
 
-    if version in (VERSION_V4, VERSION_V5, VERSION_V6):
+    if version not in SUPPORTED_VERSIONS:
+        raise SystemExit(f"blobfmt: unsupported version {version}")
+    if version >= VERSION_V4:
         # `>=` and not `==`: v6 has v5's sixteen references. Spelling it as equality is what gave
         # v6 ten of them in the first attempt -- a 68-byte record no reader size matched.
         #
@@ -614,7 +659,7 @@ def encode_node(index_of, node, version: int = VERSION_V2) -> bytes:
         refs = [index_of[name] for name in inputs] + [index_of[name] for name in outputs]
         refs += [NO_SLOT] * (limit - len(refs))
         tail = struct.pack("<4I", *node.get("p", (0, 0, 0, 0)))
-        if version == VERSION_V6:
+        if version >= VERSION_V6:
             tail += struct.pack("<2I", *node.get("dil", (1, 1)))
         return (struct.pack("<BBBB", OP[node["op"]], ACT[node.get("act", "none")], len(inputs), len(outputs)) +
                 struct.pack(f"<{limit}I", *refs) + tail)
@@ -630,6 +675,8 @@ def build(slot_specs, nodes, version: int = VERSION_V2) -> bytes:
 
     v3 的槽规格多两项：`(name, dims, payload, dtype, quant)`。
     """
+    if version not in SUPPORTED_VERSIONS:
+        raise SystemExit(f"blobfmt: unsupported version {version}")
     index_of = {spec[0]: i for i, spec in enumerate(slot_specs)}
     parts = []
     for spec in slot_specs:
@@ -661,15 +708,13 @@ def walk_slots(data: bytes):
     if len(data) < HEADER_SIZE or data[:8] != MAGIC:
         raise SystemExit("blobfmt: not an INFRKAT blob")
     version, node_count, slot_count, reserved = struct.unpack_from("<IIII", data, 8)
-    if version not in (VERSION_V2, VERSION, VERSION_V4, VERSION_V5, VERSION_V6):
-        raise SystemExit(f"blobfmt: unsupported version {version} (this reader is "
-                         f"v{VERSION_V2}, v{VERSION}, v{VERSION_V4} or v{VERSION_V5})")
+    if version not in SUPPORTED_VERSIONS:
+        raise SystemExit(f"blobfmt: unsupported version {version} (this reader knows v2, v3, v4, "
+                         f"v5, v{VERSION_V6} and v{VERSION_V7})")
     if reserved != 0:
         raise SystemExit("blobfmt: header reserved field is not zero")
     header = SLOT_HEADER_SIZE if version == VERSION_V2 else SLOT_HEADER_SIZE_V3
-    node_stride = (NODE_SIZE_V6 if version == VERSION_V6 else
-                   NODE_SIZE_V5 if version == VERSION_V5 else
-                   NODE_SIZE_V4 if version == VERSION_V4 else NODE_SIZE)
+    node_stride = node_size_for(version)
     offset = HEADER_SIZE
     if offset + node_count * node_stride > len(data):
         raise SystemExit("blobfmt: node table runs past the end of the blob")
@@ -683,7 +728,7 @@ def walk_slots(data: bytes):
         dims = list(struct.unpack_from("<4I", data, offset + 24))
         (byte_len,) = struct.unpack_from("<I", data, offset + 40)
         quant = {"kind": "none", "scale": 0.0, "zero_point": 0, "channel_scales": [], "flags": 0}
-        if version in (VERSION, VERSION_V4, VERSION_V5):
+        if version >= VERSION:
             kind, flags, _r1, _r2, scale, zero_point, channel_count = struct.unpack_from(
                 "<BBBBfiI", data, offset + 44)
             quant = {
@@ -707,6 +752,11 @@ def walk_slots(data: bytes):
             offset += channel_count * 4
         if dtype not in ELEM_SIZE:
             raise SystemExit(f"blobfmt: slot {name} has unknown dtype {dtype}")
+        if version < VERSION_V7 and dtype in (DTYPE_F16, DTYPE_BF16):
+            raise SystemExit(f"blobfmt: slot {name} has dtype {dtype} (F16/BF16), which needs "
+                             f"v{VERSION_V7}; v{version} predates it")
+        if version == VERSION_V2 and dtype != DTYPE_F32:
+            raise SystemExit(f"blobfmt: slot {name} has dtype {dtype}, but v2 carries F32 only")
         count = 1
         for axis in range(rank):
             count *= dims[axis]
@@ -758,13 +808,12 @@ def nodes(data: bytes):
     # 条带两个操作数列表的记录里读四个具名字段，于是每个引用都出自错的偏移。与 `conv-dilation-blob`
     # （G-731）找到的 v6 **读取器**是同一个缺陷、隔了一个文件——Python 侧与 C++ 侧各有一个读取器晚学
     # 会了 v6。
-    wide = version in (VERSION_V4, VERSION_V5, VERSION_V6)
+    wide = version >= VERSION_V4
     decoded = []
     for index in range(node_count):
         if wide:
             limit = REF_MAX_V5 if version >= VERSION_V5 else REF_MAX
-            stride = (NODE_SIZE_V6 if version == VERSION_V6 else
-                      NODE_SIZE_V5 if version == VERSION_V5 else NODE_SIZE_V4)
+            stride = node_size_for(version)
             base = HEADER_SIZE + (index * stride)
             op, act, in_count, out_count = struct.unpack_from("<BBBB", data, base)
             op_name = {code: name for name, code in OP.items()}.get(op, f"<{op}>")
@@ -870,9 +919,9 @@ def rebuild(data: bytes, transform=None) -> bytes:
     # 一个长度相等、却静静忘掉这个版本唯一新增字段的往返是最糟的那种，所以这里自己解它，而不是靠写器
     # 的默认值。
     dilations = []
-    if version == VERSION_V6:
+    if version >= VERSION_V6:
         for index in range(node_total):
-            base = HEADER_SIZE + (index * NODE_SIZE_V6)
+            base = HEADER_SIZE + (index * node_size_for(version))
             dilations.append(struct.unpack_from("<2I", data, base + 4 + (REF_MAX_V5 * 4) + 16))
     decoded = []
     for position, (op, act, inputs, outputs, params) in enumerate(nodes(data)):
@@ -881,7 +930,7 @@ def rebuild(data: bytes, transform=None) -> bytes:
                  "p": tuple(params)}
         if dilations:
             spell["dil"] = dilations[position]
-        if version in (VERSION_V4, VERSION_V5, VERSION_V6):
+        if version >= VERSION_V4:
             spell["inputs"] = [index_to_name[ref] for ref in inputs]
             spell["outputs"] = [index_to_name[ref] for ref in outputs]
         else:
@@ -1021,23 +1070,23 @@ def layout(data: bytes):
     # A four-byte element is one float as far as an arena lane is concerned, so an int32 slot --
     # the embedding index list -- is counted exactly like an fp32 one. Refusing it was right while
     # "every slot is fp32" was true, and it stopped being true when a decoder's index channel
-    # arrived; an int8 slot still has to ask `layout_bytes`, because there its element width is
+    # arrived; a narrower slot still has to ask `layout_bytes`, because there its element width is
     # genuinely a different unit.
     #
     # 四字节的元素在 arena 通道的意义上就是一个 float，所以 int32 槽——嵌入的下标表——与 fp32 槽
     # 一样计数。拒绝它在"每个槽都是 fp32"成立时是对的，而解码器带来下标通道之后那句话不再成立；
-    # int8 槽仍然必须去问 `layout_bytes`，因为那里的元素宽度确实是另一个单位。
+    # 更窄的槽仍然必须去问 `layout_bytes`，因为那里的元素宽度确实是另一个单位。
     for entry in slots:
         if entry["dtype"] not in (DTYPE_F32, DTYPE_I32):
-            # An int8 **constant** is flash only: it never takes an arena lane, so the float count
-            # does not depend on its width. A runtime int8 slot is the case this refusal is for --
-            # an fp32 arena cannot be planned in elements for one of those -- and the mixed-width
-            # question has to go to `layout_bytes`.
+            # A narrow **constant** (int8, F16, BF16) is flash only: it never takes an arena lane,
+            # so the float count does not depend on its width. A runtime narrow slot is the case
+            # this refusal is for -- an fp32 arena cannot be planned in elements for one of those
+            # -- and the mixed-width question has to go to `layout_bytes`.
             #
-            # int8 **常量**只占 flash：它从不占 arena 通道，所以 float 计数与它的宽度无关。这条拒绝
-            # 针对的是运行期 int8 槽——fp32 的 arena 没法把那种东西按元素数规划——而混宽度的账要
-            # 去问 `layout_bytes`。
-            if entry["dtype"] == DTYPE_I8 and entry["byte_len"]:
+            # 窄 **常量**（int8、F16、BF16）只占 flash：它从不占 arena 通道，所以 float 计数与它的
+            # 宽度无关。这条拒绝针对的是运行期窄槽——fp32 的 arena 没法把那种东西按元素数规划——
+            # 而混宽度的账要去问 `layout_bytes`。
+            if entry["byte_len"]:
                 continue
             raise SystemExit(f"blobfmt: slot {entry['name']} is {entry['dtype']}, neither fp32 nor "
                              "int32; a blob with mismatched element widths has to be sized in bytes")
@@ -1325,6 +1374,71 @@ def container_from_graph(graph: bytes, meta: bytes = b"") -> bytes:
     ])
 
 
+def dtype_selftest() -> int:
+    """v7 F16/BF16 round trip, plus the version gate on the new stored dtype codes.
+
+    The committed v7 fixture is covered by `rebuild_check`; this case names the new rule
+    directly: v7 accepts 4=F16 and 5=BF16, an unknown stored code is refused by slot name,
+    and an older version refuses the new codes instead of interpreting them.
+    """
+    failures = 0
+
+    def check(condition, label):
+        nonlocal failures
+        if condition:
+            print(f"[blobfmt:selftest] PASS {label}")
+        else:
+            print(f"[blobfmt:selftest] FAIL {label}")
+            failures += 1
+
+    v7 = build(
+        [
+            ("x_f16", [2], b"", DTYPE_F16, None),
+            ("w_bf16", [2], struct.pack("<HH", 0x3F80, 0x4000), DTYPE_BF16, None),
+        ],
+        [{"op": "input", "inputs": [], "outputs": ["x_f16"]}],
+        version=VERSION_V7,
+    )
+    version, node_count, _slot_count, slots = walk_slots(v7)
+    check(version == VERSION_V7, "v7 is decoded as version 7")
+    check([slot["dtype"] for slot in slots] == [DTYPE_F16, DTYPE_BF16],
+          "v7 carries stored dtype codes 4 (F16) and 5 (BF16)")
+    check(rebuild(v7) == v7, "v7 F16/BF16 blob rebuilds byte-identically")
+    slot_bytes, slot_dtypes, _refs, _ops = layout_bytes(v7)
+    check(slot_bytes == [4, None] and slot_dtypes == [DTYPE_F16, DTYPE_BF16],
+          "layout_bytes sizes F16 runtime slots in bytes and keeps BF16 constants in flash")
+
+    first_slot = HEADER_SIZE + (node_size_for(VERSION_V7) * node_count)
+    bad = bytearray(v7)
+    struct.pack_into("<I", bad, first_slot + 16, 6)
+    try:
+        walk_slots(bytes(bad))
+    except SystemExit as exc:
+        check("x_f16" in str(exc) and "unknown dtype 6" in str(exc),
+              "an unknown stored dtype code is refused by slot name")
+    else:
+        check(False, "an unknown stored dtype code is refused by slot name")
+
+    old = bytearray(v7)
+    struct.pack_into("<I", old, 8, VERSION_V6)
+    try:
+        walk_slots(bytes(old))
+    except SystemExit as exc:
+        check("x_f16" in str(exc) and "needs v7" in str(exc),
+              "v6 refuses the v7-only F16/BF16 codes")
+    else:
+        check(False, "v6 refuses the v7-only F16/BF16 codes")
+
+    try:
+        slot("x_f16", [1], b"", DTYPE_F16, None, version=VERSION_V6)
+    except SystemExit as exc:
+        check("needs v7" in str(exc), "the v6 writer refuses F16 slots")
+    else:
+        check(False, "the v6 writer refuses F16 slots")
+
+    return failures
+
+
 def container_selftest() -> int:
     """Rebuild every committed `.infr` from its own sections and require identical bytes.
 
@@ -1379,6 +1493,7 @@ def container_selftest() -> int:
     # 读-改-写这条路径对着每个已提交的 blob 检查，而不是对着本文件自己造的夹具：写器和读器可以
     # 共享同一个误解，而那正是这个检查值得存在的唯一理由。
     failures += rebuild_check()
+    failures += dtype_selftest()
 
     if failures:
         print(f"[blobfmt:selftest] FAIL ({failures} problem(s))")

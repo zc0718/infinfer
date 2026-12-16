@@ -108,6 +108,46 @@ def test_slots_are_views_not_copies():
     check(float(graph.slot(1)[0]) == 42.0, "a write through the view is visible on the next read")
 
 
+def test_dtype_views_use_each_slots_numpy_type():
+    """`slot(i)` must expose the slot's own dtype and stride, not always float32.
+
+    The binding used to return `py::array_t<float>` for every slot, which silently reinterpreted
+    int8/uint8/int16 fields and gave a stride four times too large. The extra slots below are not
+    read by the relu node -- they exist to check the view mapping for every dtype the C ABI knows.
+    BF16 is mapped to raw `uint16` bits because NumPy has no standard bfloat16 dtype; converting
+    those bits to float is `infr_bf16_to_f32`'s job, not the view's.
+    """
+    slots = [
+        {"elem_count": 2},
+        {"elem_count": 2},
+        {"elem_count": 2, "dtype": 2},  # I8
+        {"elem_count": 2, "dtype": 3},  # U8
+        {"elem_count": 2, "dtype": 4},  # I16
+        {"elem_count": 2, "dtype": 5},  # I32
+        {"elem_count": 2, "dtype": 6},  # F16
+        {"elem_count": 2, "dtype": 7},  # BF16 (raw bits)
+    ]
+    graph = infr.Graph(slots, [{"op": "relu", "inputs": [0], "outputs": [1]}], "EVAL", 512, 0, 0)
+    expected = {
+        0: np.float32, 1: np.float32, 2: np.int8, 3: np.uint8,
+        4: np.int16, 5: np.int32, 6: np.float16, 7: np.uint16,
+    }
+    for index, dtype in expected.items():
+        view = graph.slot(index)
+        check(view.dtype == np.dtype(dtype),
+              f"slot {index} view dtype {view.dtype} == {np.dtype(dtype)}")
+        check(view.shape == (2,) and view.itemsize == np.dtype(dtype).itemsize,
+              f"slot {index} view has 2 elements of {np.dtype(dtype).itemsize} B")
+    graph.slot(6)[:] = np.array([1.5, -0.25], dtype=np.float16)
+    check(list(graph.slot(6)) == [np.float16(1.5), np.float16(-0.25)],
+          "f16 view preserves narrow float values")
+    graph.slot(7)[:] = np.array([0x3F80, 0x4000], dtype=np.uint16)
+    check(list(graph.slot(7)) == [0x3F80, 0x4000],
+          "bf16 view exposes the raw 16-bit payload as uint16")
+    graph.slot(2)[:] = np.array([-128, 127], dtype=np.int8)
+    check(list(graph.slot(2)) == [-128, 127], "i8 view round-trips its bytes")
+
+
 def test_one_sgd_step_matches_the_closed_form():
     """A single `fc` layer over one sample: dW = dy x^T, dX = W^T dy, both in closed form."""
     x = [0.5, -1.0, 0.25]
@@ -625,13 +665,14 @@ def main():
     check_onnx_round_trip()
     test_forward_matches_a_third_implementation()
     test_slots_are_views_not_copies()
+    test_dtype_views_use_each_slots_numpy_type()
     test_one_sgd_step_matches_the_closed_form()
     test_the_loop_converges()
     test_the_adaptation_loop_converges()
     if FAILURES:
         print(f"[python] {len(FAILURES)} check(s) FAILED", file=sys.stderr)
         return 1
-    print("[python] OK (five checks, each able to fail on its own)")
+    print("[python] OK (each check is able to fail on its own)")
     return 0
 
 

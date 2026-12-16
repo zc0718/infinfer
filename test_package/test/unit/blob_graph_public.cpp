@@ -214,3 +214,73 @@ TEST(BlobGraphPublic, AV6ImageReportsTheDilationItsRecordCarries) {
     EXPECT_EQ(2U, conv.params[2]);
     EXPECT_EQ(1U, conv.params[3]);
 }
+
+/* A v7 image carries the new stored dtype codes 4=F16 and 5=BF16 while keeping v6's record shapes.
+ * The fixture is written by `blobfmt.py` and rebuilt byte-for-byte by its self-test, so this test
+ * pins the C++ reader to the same bytes the Python writer produced rather than to a local struct.
+ *
+ * v7 映像携带新的存储 dtype 码 4=F16 与 5=BF16，同时保持 v6 的记录形状。夹具由 `blobfmt.py`
+ * 写出，并由其自检逐字节重拼，所以本测试把 C++ 读器钉在 Python 写器产生的同一份字节上，而不是
+ * 本地手搭的结构上。 */
+TEST(BlobGraphPublic, AV7ImageReportsF16AndBf16Slots) {
+    const std::vector<unsigned char> bytes =
+        read_bytes(std::string(RESOURCES_PATH) + "/kat/dtype_v7/dtype_v7.blob");
+    ASSERT_FALSE(bytes.empty());
+
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<uint32_t>(bytes.size()), &blob));
+    EXPECT_EQ(7U, blob.version);
+    EXPECT_EQ(2U, blob.node_count);
+    EXPECT_EQ(3U, blob.slot_count);
+
+    infr_blob_slot x_f16{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_slot(&blob, 0U, &x_f16));
+    EXPECT_STREQ("x_f16", x_f16.name);
+    EXPECT_EQ(INFR_DTYPE_F16, x_f16.dtype);
+    EXPECT_EQ(0U, x_f16.byte_len);
+
+    infr_blob_slot w_bf16{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_slot(&blob, 1U, &w_bf16));
+    EXPECT_STREQ("w_bf16", w_bf16.name);
+    EXPECT_EQ(INFR_DTYPE_BF16, w_bf16.dtype);
+    EXPECT_EQ(4U, w_bf16.byte_len);
+    ASSERT_NE(nullptr, w_bf16.payload);
+    EXPECT_EQ(0x80U, w_bf16.payload[0]);
+    EXPECT_EQ(0x3FU, w_bf16.payload[1]);
+    EXPECT_EQ(0x00U, w_bf16.payload[2]);
+    EXPECT_EQ(0x40U, w_bf16.payload[3]);
+
+    infr_blob_slot y_f16{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_slot(&blob, 2U, &y_f16));
+    EXPECT_STREQ("y_f16", y_f16.name);
+    EXPECT_EQ(INFR_DTYPE_F16, y_f16.dtype);
+
+    infr_blob_node conv{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_node(&blob, 1U, &conv));
+    ASSERT_STREQ("conv2d", conv.op);
+    EXPECT_EQ(2U, conv.dilation_h);
+    EXPECT_EQ(3U, conv.dilation_w);
+}
+
+TEST(BlobGraphPublic, AV7SlotRefusesUnknownOrPreV7DtypeCodes) {
+    const std::vector<unsigned char> bytes =
+        read_bytes(std::string(RESOURCES_PATH) + "/kat/dtype_v7/dtype_v7.blob");
+    ASSERT_FALSE(bytes.empty());
+    constexpr uint32_t kSlot0 = 24U + (2U * 92U);
+
+    std::vector<unsigned char> unknown = bytes;
+    unknown[kSlot0 + 16U] = 6U;
+    infr_blob_graph unknown_blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(unknown.data(), static_cast<uint32_t>(unknown.size()),
+                                            &unknown_blob));
+    infr_blob_slot slot{};
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_slot(&unknown_blob, 0U, &slot));
+
+    std::vector<unsigned char> old = bytes;
+    old[8U] = 6U; /* version 6: same node stride, but it predates stored codes 4 and 5 */
+    infr_blob_graph old_blob{};
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_open(old.data(), static_cast<uint32_t>(old.size()), &old_blob));
+    EXPECT_EQ(6U, old_blob.version);
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_slot(&old_blob, 0U, &slot));
+}

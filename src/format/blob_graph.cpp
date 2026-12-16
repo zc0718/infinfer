@@ -35,6 +35,10 @@ constexpr uint32_t kNodeSizeV5 = 84U;
  *
  * v6 就是 v5 多两个词（扩张卷积用）：八个字节，别的都不变。 */
 constexpr uint32_t kNodeSizeV6 = 92U;
+/* v7 keeps v6's records; it only adds the stored dtype codes 4=F16 and 5=BF16.
+ *
+ * v7 保持 v6 的记录，只追加存储 dtype 码 4=F16 与 5=BF16。 */
+constexpr uint32_t kNodeSizeV7 = 92U;
 constexpr uint32_t kSlotHeaderV2 = 44U;
 constexpr uint32_t kSlotHeaderV3 = 60U;
 constexpr uint32_t kRefMax = 10U;
@@ -55,12 +59,15 @@ struct DtypeRow {
 };
 
 constexpr DtypeRow kDtypes[] = {
-    {1U, 4U, INFR_DTYPE_F32}, /* fp32 */
-    {2U, 1U, INFR_DTYPE_I8},  /* int8 */
-    {3U, 4U, INFR_DTYPE_I32}, /* int32 */
+    {1U, 4U, INFR_DTYPE_F32},  /* fp32 */
+    {2U, 1U, INFR_DTYPE_I8},   /* int8 */
+    {3U, 4U, INFR_DTYPE_I32},  /* int32 */
+    {4U, 2U, INFR_DTYPE_F16},  /* f16 (v7 only) */
+    {5U, 2U, INFR_DTYPE_BF16}, /* bf16 (v7 only) */
 };
 
 constexpr uint32_t kDtypeCount = sizeof(kDtypes) / sizeof(kDtypes[0]);
+constexpr uint32_t kDtypeCountV6 = 3U;
 
 /* The operator table, in the file's numbering. Names are the ones this library registers; turning
  * a decoded record into runnable `infr_graph_node`s is what `infr_blob_graph_plan` and
@@ -1097,7 +1104,7 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
     const uint32_t version = read_u32(graph + 8U);
     const uint32_t node_count = read_u32(graph + 12U);
     const uint32_t slot_count = read_u32(graph + 16U);
-    if ((version < 2U) || (version > 6U)) {
+    if ((version < 2U) || (version > 7U)) {
         return INFR_ERR_UNSUPPORTED;
     }
 
@@ -1114,6 +1121,8 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
         node_size = kNodeSizeV5;
     } else if (version == 6U) {
         node_size = kNodeSizeV6;
+    } else if (version == 7U) {
+        node_size = kNodeSizeV7;
     }
 
     uint64_t extent = kHeaderSize;
@@ -1164,6 +1173,8 @@ infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, in
         node_size = kNodeSizeV5;
     } else if (blob->version == 6U) {
         node_size = kNodeSizeV6;
+    } else if (blob->version == 7U) {
+        node_size = kNodeSizeV7;
     }
     uint64_t at = kHeaderSize + (static_cast<uint64_t>(blob->node_count) * node_size);
     for (uint32_t i = 0U; i < index; ++i) {
@@ -1186,7 +1197,8 @@ infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, in
 
     const uint32_t stored = read_u32(slot_at + 16U);
     out->rank = read_u32(slot_at + 20U);
-    if ((out->rank > INFR_BLOB_MAX_DIMS) || (stored == 0U) || (stored > 3U)) {
+    if ((out->rank > INFR_BLOB_MAX_DIMS) || (stored == 0U) || (stored > kDtypeCount) ||
+        ((blob->version == 2U) && (stored != 1U)) || ((stored > kDtypeCountV6) && (blob->version < 7U))) {
         return INFR_ERR_UNSUPPORTED;
     }
     out->dtype = kDtypes[stored - 1U].mapped;
@@ -1273,6 +1285,10 @@ infr_status infr_blob_graph_node(const infr_blob_graph* blob, uint32_t index, in
          * v6 就是 v5 多两个词，所以引用上限是 v5 的十六——不是 v2 的十。只写版本检查、把 6 落下，
          * 正是 v6 映像里每个偏移都错的原因。 */
         node_size = kNodeSizeV6;
+        ref_max = kRefMaxV5;
+    } else if (blob->version == 7U) {
+        /* v7 keeps v6's record shape and reference limit; only the stored dtype codes grew. */
+        node_size = kNodeSizeV7;
         ref_max = kRefMaxV5;
     }
     const uint8_t* at = blob->graph + kHeaderSize + (static_cast<uint64_t>(index) * node_size);

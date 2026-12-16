@@ -270,9 +270,9 @@ typedef struct infr_blob_plan {
  * @brief [zh] 在 `.infr` 容器里找到图并校验其头。
  * @return [en] INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL pointer or an image shorter than
  *         the fixed header; INFR_ERR_UNSUPPORTED when no graph section is found, the magic is
- *         wrong, the version is outside 2..6, or the record extent does not match the section.
+ *         wrong, the version is outside 2..7, or the record extent does not match the section.
  * @return [zh] INFR_OK；空指针或映像短于固定头部时返回 INFR_ERR_INVALID_ARGUMENT；找不到图段、
- *         魔数不对、版本不在 2..6、或记录总长与段长不符时返回 INFR_ERR_UNSUPPORTED。
+ *         魔数不对、版本不在 2..7、或记录总长与段长不符时返回 INFR_ERR_UNSUPPORTED。
  * @since 0.1.0
  *
  * @note [en] Both shapes are accepted: a container (what `.infr` files are) and a bare graph image
@@ -280,6 +280,14 @@ typedef struct infr_blob_plan {
  *            comparison, not a guess.
  * @note [zh] 两种形态都接受：容器（`.infr` 就是）与裸图映像（ONNX 导入器包容器之前写的东西）。
  *           区分靠魔数比较，不靠猜。
+ *
+ * @note [en] v7 keeps v6's slot and node record shapes and appends stored dtype codes `4=F16` and
+ *            `5=BF16`; v2 accepts only `F32`, v3..v6 accept codes 1..3 (`F32`, `I8`, `I32`), and a
+ *            slot that claims a code its version predates is refused as unsupported rather than
+ *            reinterpreted.
+ * @note [zh] v7 保持 v6 的槽与节点记录形状，只追加存储 dtype 码 `4=F16` 与 `5=BF16`；v2 只接受
+ *           `F32`，v3..v6 接受 1..3（`F32`、`I8`、`I32`），声称版本不支持的码的槽会按不支持拒绝
+ *           而不是被重新解释。
  */
 infr_status infr_blob_graph_open(const void *bytes, uint32_t byte_len, infr_blob_graph *out);
 

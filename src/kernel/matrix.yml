@@ -31,7 +31,7 @@
 # `composed` has to name the kernels it uses, and a graph-level KAT has to exercise
 # it -- that is where conv2d is judged, not in a per-kernel parity test.
 #
-# dtype tokens: fp32 | int8 | int16 | u8 | i32
+# dtype tokens: fp32 | int8 | int16 | u8 | i32 | fp16 | bf16
 # quant tokens: none | tensor | channel
 # tier tokens:  scalar | autovec | arm_neon | arm_m | rvv
 # tier/grad status: todo | done | na | no-grad

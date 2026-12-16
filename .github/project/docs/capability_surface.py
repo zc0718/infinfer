@@ -49,7 +49,7 @@ MATRIX = ROOT / "src" / "kernel" / "matrix.yml"
 #
 # 词表就是矩阵头部自己列的那份（`dtype tokens:` / `quant tokens:`），在这里作为数据重复一遍，
 # 因为本文件必须拒绝一个"生成器造不出来"的 token。
-DTYPES = ("fp32", "int8", "int16", "u8", "i32")
+DTYPES = ("fp32", "int8", "int16", "u8", "i32", "fp16", "bf16")
 QUANTS = ("none", "tensor", "channel")
 CENSUS = ROOT / ".github" / "project" / "census.json"
 TARGET = ROOT / "docs" / "sphinx" / "source" / "evidence" / "capability.rst"
