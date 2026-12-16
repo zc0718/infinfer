@@ -207,12 +207,20 @@ TEST(ContractActivationI8, SigmoidAndSiluSitWithinHalfAStepOfTheirFp32Bodies) {
 
     const infr_act_i8_fn sigmoid = infr_activation_i8(INFR_ACT_SIGMOID);
     const infr_act_i8_fn silu = infr_activation_i8(INFR_ACT_SILU);
+    const infr_act_i8_fn relu6 = infr_activation_i8(INFR_ACT_RELU6);
+    const infr_act_i8_fn hard_swish = infr_activation_i8(INFR_ACT_HARD_SWISH);
     ASSERT_NE(nullptr, sigmoid);
     ASSERT_NE(nullptr, silu);
+    ASSERT_NE(nullptr, relu6);
+    ASSERT_NE(nullptr, hard_swish);
     const infr_act_f32_fn sigmoid_ref = infr_activation_f32(INFR_ACT_SIGMOID);
     const infr_act_f32_fn silu_ref = infr_activation_f32(INFR_ACT_SILU);
+    const infr_act_f32_fn relu6_ref = infr_activation_f32(INFR_ACT_RELU6);
+    const infr_act_f32_fn hard_swish_ref = infr_activation_f32(INFR_ACT_HARD_SWISH);
     ASSERT_NE(nullptr, sigmoid_ref);
     ASSERT_NE(nullptr, silu_ref);
+    ASSERT_NE(nullptr, relu6_ref);
+    ASSERT_NE(nullptr, hard_swish_ref);
 
     std::int8_t input[256];
     std::int8_t out[256];
@@ -221,7 +229,9 @@ TEST(ContractActivationI8, SigmoidAndSiluSitWithinHalfAStepOfTheirFp32Bodies) {
         const std::size_t index = static_cast<std::size_t>(q + 128);
         input[index] = static_cast<std::int8_t>(q);
         for (const auto& pair : {std::pair<infr_act_i8_fn, infr_act_f32_fn>{sigmoid, sigmoid_ref},
-                                 std::pair<infr_act_i8_fn, infr_act_f32_fn>{silu, silu_ref}}) {
+                                 std::pair<infr_act_i8_fn, infr_act_f32_fn>{silu, silu_ref},
+                                 std::pair<infr_act_i8_fn, infr_act_f32_fn>{relu6, relu6_ref},
+                                 std::pair<infr_act_i8_fn, infr_act_f32_fn>{hard_swish, hard_swish_ref}}) {
             out[index] = 0;
             ASSERT_EQ(INFR_OK, pair.first(&input[index], &out[index], 1U, &quant));
             const float value = static_cast<float>(q) * quant.scale;
@@ -244,10 +254,11 @@ TEST(ContractActivationI8, ACodesWithoutABodyAreNullAndAMissingStepIsRefused) {
      * `none`，正是因为没人能问这个问题（G-359）。 */
     EXPECT_NE(nullptr, infr_activation_i8(INFR_ACT_NONE));
     EXPECT_NE(nullptr, infr_activation_i8(INFR_ACT_RELU));
+    EXPECT_NE(nullptr, infr_activation_i8(INFR_ACT_RELU6));
     EXPECT_NE(nullptr, infr_activation_i8(INFR_ACT_SILU));
     EXPECT_NE(nullptr, infr_activation_i8(INFR_ACT_SIGMOID));
+    EXPECT_NE(nullptr, infr_activation_i8(INFR_ACT_HARD_SWISH));
     EXPECT_EQ(nullptr, infr_activation_i8(INFR_ACT_TANH));
-    EXPECT_EQ(nullptr, infr_activation_i8(INFR_ACT_HARD_SWISH));
     EXPECT_EQ(nullptr, infr_activation_i8(INFR_ACT_COUNT));
 
     std::int8_t one = 12;

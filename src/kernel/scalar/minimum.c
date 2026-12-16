@@ -54,3 +54,33 @@ infr_status infr_scalar_minimum_f32(const void *const *inputs, void *const *outp
     }
     return INFR_OK;
 }
+
+/**
+ * @brief [en] y[i] = min(a[i], b[i]) over `element_count` int8 elements.
+ * @brief [zh] 对 `element_count` 个 int8 元素计算 y[i] = min(a[i], b[i])。
+ * @note [en] Quantisation preserves order, so under a shared `(scale, zero_point)` the byte
+ *            comparison is the real-value comparison; the tie goes to `inputs[0]` like the fp32
+ *            body. The cell therefore declares `int8/none` and needs no record.
+ * @note [zh] 量化保序，所以共用一组 `(scale, zero_point)` 时字节大小关系就是实值大小关系；平局
+ *            与 fp32 体一样归 `inputs[0]`。因此该格声明 `int8/none`，不需要量化记录。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_minimum_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                   const infr_quant *quant) {
+    const int8_t *a;
+    const int8_t *b;
+    int8_t *y;
+    uint32_t i;
+
+    (void)quant; /* Order-preserving: the byte comparison is the real-value comparison. */
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    a = (const int8_t *)inputs[0];
+    b = (const int8_t *)inputs[1];
+    y = (int8_t *)outputs[0];
+    for (i = 0; i < element_count; ++i) {
+        y[i] = (a[i] <= b[i]) ? a[i] : b[i];
+    }
+    return INFR_OK;
+}

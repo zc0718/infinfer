@@ -45,6 +45,49 @@ infr_status infr_scalar_mul_f32(const void *const *inputs, void *const *outputs,
 }
 
 /**
+ * @brief [en] Shared-record int8 multiply: `y[i] = requant((a[i] - z) * (b[i] - z))`.
+ * @brief [zh] 共用记录的 int8 乘法：`y[i] = requant((a[i] - z) * (b[i] - z))`。
+ * @note [en] The single `infr_quant` is the shared `(scale, zero_point)` of `a`, `b` and `y`, the
+ *            same precondition `add`/`sub` state. The multiplier is the shared output step itself:
+ *            `(s*(a-z)) * (s*(b-z)) / s = s*(a-z)*(b-z)`. A general three-record multiply is
+ *            `infr_mul_i8_requant`, which the graph layer uses when the input steps differ.
+ * @note [zh] 单份 `infr_quant` 是 `a`、`b`、`y` 共用的 `(scale, zero_point)`，与 `add`/`sub`
+ *            同一条前提。乘子就是共用的输出步长本身：`(s*(a-z)) * (s*(b-z)) / s = s*(a-z)*(b-z)`。
+ *            三份记录的通例是 `infr_mul_i8_requant`，输入步长不同时由图层调用它。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_mul_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                               const infr_quant *quant) {
+    const int8_t *a;
+    const int8_t *b;
+    int8_t *y;
+    infr_quant ratio;
+    int32_t zero_point;
+    uint32_t i;
+
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (quant == NULL || quant->kind != INFR_QUANT_PER_TENSOR || !(quant->scale > 0.0F)) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    ratio = *quant;
+    infr_quant_set_requant(&ratio, (double)quant->scale);
+    if (ratio.requant_multiplier_q31 == 0 && ratio.requant_multiplier == 0.0F) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    a = (const int8_t *)inputs[0];
+    b = (const int8_t *)inputs[1];
+    y = (int8_t *)outputs[0];
+    zero_point = quant->zero_point;
+    for (i = 0; i < element_count; ++i) {
+        const int32_t product = ((int32_t)a[i] - zero_point) * ((int32_t)b[i] - zero_point);
+        y[i] = infr_scalar_requantize_i32(product, &ratio);
+    }
+    return INFR_OK;
+}
+
+/**
  * @brief [en] y[i] = requant((a[i] - za) * (b[i] - zb)): the int8 multiply, three records wide.
  * @brief [zh] y[i] = requant((a[i] - za) * (b[i] - zb))：int8 乘法，三份记录宽。
  * @note [en] Why this is not a row in `matrix.yml`: an `infr_kernel_fn` sees **one** `infr_quant`,

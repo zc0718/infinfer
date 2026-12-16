@@ -248,6 +248,19 @@ infr_status infr_scalar_mul_f32(const void *const *inputs, void *const *outputs,
                                 const infr_quant *quant);
 
 /**
+ * @brief [en] Shared-record int8 multiply: `y = saturate(round(scale * (a - z)(b - z)) + z)`.
+ * @brief [zh] 共用量化记录的 int8 乘法：`y = saturate(round(scale * (a - z)(b - z)) + z)`。
+ * @note [en] Like `add`/`sub`, the row's one `infr_quant` is the shared record of all three
+ *            tensors; a general three-record multiply is `infr_mul_i8_requant`, which the graph
+ *            layer calls when the input scales differ.
+ * @note [zh] 与 `add`/`sub` 一样，矩阵行的单份 `infr_quant` 是三个张量共用的记录；三份记录的
+ *            通例是 `infr_mul_i8_requant`，输入 scale 不同时由图层次调用它。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_mul_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                               const infr_quant *quant);
+
+/**
  * @brief [en] Elementwise binary subtract over `element_count` floats; `inputs[0] - inputs[1]`.
  * @brief [zh] 对 `element_count` 个 float 做逐元素二元减法；`inputs[0] - inputs[1]`。
  * @since 0.1.0
@@ -270,6 +283,14 @@ infr_status infr_scalar_maximum_f32(const void *const *inputs, void *const *outp
  */
 infr_status infr_scalar_minimum_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                     const infr_quant *quant);
+
+/**
+ * @brief [en] Scalar int8 elementwise minimum: order-preserving under a shared quantisation.
+ * @brief [zh] 标量 int8 逐元素取小：共用一组量化参数时保序。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_minimum_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                   const infr_quant *quant);
 
 /**
  * @brief [en] Leaky ReLU: `y = x >= 0 ? x : alpha * x`, with alpha at `inputs[1][0]`.
@@ -420,6 +441,14 @@ infr_status infr_scalar_rsqrt_f32(const void *const *inputs, void *const *output
  */
 infr_status infr_scalar_sigmoid_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                     const infr_quant *quant);
+
+/**
+ * @brief [en] Quantised int8 sigmoid in the input's own record: `clamp(round(f((q-z)*s)/s)+z)`.
+ * @brief [zh] 输入自身量化记录下的 int8 sigmoid：`clamp(round(f((q-z)*s)/s)+z)`。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_sigmoid_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                   const infr_quant *quant);
 
 /**
  * @brief [en] Hyperbolic tangent over `element_count` floats.

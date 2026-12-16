@@ -584,19 +584,22 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
             }
         }
     } else if (same_name(node.op, "relu6") || same_name(node.op, "hard_swish")) {
-        /* Both are shape-preserving fp32 activations built from registered kernels, so the
-         * validation is the same comparison twice: one input, one output, identical extents.
-         * The dtype gate is `UNSUPPORTED` rather than `INVALID_ARGUMENT` because the matrix
-         * row declares fp32 only -- the graph asked for a combination this build does not
-         * have, not for a malformed one.
+        /* Both are shape-preserving activations: fp32 is composed from registered kernels,
+         * while int8 uses the quantised fused-activation table with the input's record
+         * preserved. The validation is the same comparison twice: one input, one output,
+         * identical extents. The dtype gate is `UNSUPPORTED` rather than `INVALID_ARGUMENT`
+         * because a dtype outside the row's declaration is a combination this build does
+         * not have, not a malformed node.
          *
-         * 两者都是保持形状的 fp32 激活、由已注册内核拼成，所以校验是同一次比较写两遍：
-         * 一个输入、一个输出、形状相同。dtype 门回答 `UNSUPPORTED` 而不是 `INVALID_ARGUMENT`，
-         * 因为矩阵行只声明了 fp32——图要的是一个本构建没有的组合，不是一个写错的组合。 */
+         * 两者都是保持形状的激活：fp32 由已注册内核拼成，int8 则走量化融合激活表并保持
+         * 输入的量化记录。校验是同一次比较写两遍：一个输入、一个输出、形状相同。dtype 门
+         * 回答 `UNSUPPORTED` 而不是 `INVALID_ARGUMENT`，因为行声明之外的 dtype 是本构建
+         * 没有的组合，而不是一个写错的节点。 */
         if (node.input_count != 1U) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
-        if (infr_detail_dtype_is_float(slot_dtype(slots[node.inputs[0]])) == 0) {
+        const infr_dtype activation_dtype = slot_dtype(slots[node.inputs[0]]);
+        if (infr_detail_dtype_is_float(activation_dtype) == 0 && activation_dtype != INFR_DTYPE_I8) {
             return INFR_ERR_UNSUPPORTED;
         }
         const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
@@ -1783,6 +1786,26 @@ infr_status infr_graph_forward(infr_graph* graph) {
              * 归还。`hard_swish` 另需一块 n 元素的 sigmoid 临时区；两笔分配都写在该算子文档化的
              * 工作区需求里。 */
             const bool hard = same_name(node.op, "hard_swish");
+            if (dtype == INFR_DTYPE_I8) {
+                const infr_quant* in_quant = &graph->slots[node.inputs[0]].quant;
+                const infr_act_i8_fn body = infr_activation_i8(hard ? INFR_ACT_HARD_SWISH : INFR_ACT_RELU6);
+                if (quant == nullptr) {
+                    return INFR_ERR_UNSUPPORTED;
+                }
+                if (in_quant->kind != quant->kind || in_quant->scale != quant->scale ||
+                    in_quant->zero_point != quant->zero_point) {
+                    return INFR_ERR_UNSUPPORTED;
+                }
+                if (body == nullptr) {
+                    return INFR_ERR_NOT_IMPLEMENTED;
+                }
+                const infr_status active_i8 = body(static_cast<const int8_t*>(graph->data[node.inputs[0]]),
+                                                   static_cast<int8_t*>(graph->data[out]), out_slot.elem_count, quant);
+                if (active_i8 != INFR_OK) {
+                    return active_i8;
+                }
+                continue;
+            }
             const infr_kernel_desc* relu_body = find_body("relu", INFR_DTYPE_F32, INFR_QUANT_NONE);
             const infr_kernel_desc* min_body = find_body("minimum", INFR_DTYPE_F32, INFR_QUANT_NONE);
             const infr_kernel_desc* shift_body = hard ? find_body("shift", INFR_DTYPE_F32, INFR_QUANT_NONE) : nullptr;
@@ -2190,6 +2213,46 @@ infr_status infr_graph_forward(infr_graph* graph) {
                 infr_slice_f32(&input_view, static_cast<const infr_slice_params*>(node.params), &output_view, scratch);
             if (sliced != INFR_OK) {
                 return sliced;
+            }
+            continue;
+        }
+
+        if (dtype == INFR_DTYPE_I8 &&
+            (same_name(node.op, "add") || same_name(node.op, "sub") || same_name(node.op, "mul"))) {
+            /* The registry cell for these three takes one shared record; a model quantised by
+             * another converter has one step per operand and one for the output. The three-record
+             * tail already exists (`infr_add/sub/mul_i8_requant`), so resolve it here instead of
+             * silently reusing the output step for both inputs. Per-channel is refused rather than
+             * guessed at: that is a different loop, not a scale the body was given.
+             *
+             * 这三个算子的注册表格只收一份共用记录；别人的转换器量化出来的模型每个操作数各有一步、
+             * 输出还有一步。三记录尾部早已存在（`infr_add/sub/mul_i8_requant`），所以在这里解析，
+             * 而不是悄悄拿输出步长当两个输入的步长。逐通道按名拒绝而不是猜：那是另一种循环，不是
+             * 本体拿到的一个 scale。 */
+            if (node.input_count != 2U) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            const infr_quant* qa = &graph->slots[node.inputs[0]].quant;
+            const infr_quant* qb = &graph->slots[node.inputs[1]].quant;
+            const infr_quant* qy = &out_slot.quant;
+            const auto* a = static_cast<const int8_t*>(graph->data[node.inputs[0]]);
+            const auto* b = static_cast<const int8_t*>(graph->data[node.inputs[1]]);
+            auto* y = static_cast<int8_t*>(graph->data[out]);
+            const uint32_t count = out_slot.elem_count;
+            infr_status status;
+            if (qa->kind != INFR_QUANT_PER_TENSOR || qb->kind != INFR_QUANT_PER_TENSOR ||
+                qy->kind != INFR_QUANT_PER_TENSOR) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            if (same_name(node.op, "mul")) {
+                status = infr_mul_i8_requant(a, b, y, count, qa, qb, qy);
+            } else if (same_name(node.op, "sub")) {
+                status = infr_sub_i8_requant(a, b, y, count, qa, qb, qy);
+            } else {
+                status = infr_add_i8_requant(a, b, y, count, qa, qb, qy);
+            }
+            if (status != INFR_OK) {
+                return status;
             }
             continue;
         }

@@ -119,8 +119,14 @@
     "composed/relu6/fp32/none": [
       "GraphRelu6/MatchesTheDefinition"
     ],
+    "composed/relu6/int8/tensor": [
+      "GraphI8Activation/Relu6MatchesQuantizedDefinition"
+    ],
     "composed/hard_swish/fp32/none": [
       "GraphHardSwish/MatchesTheDefinition"
+    ],
+    "composed/hard_swish/int8/tensor": [
+      "GraphI8Activation/HardSwishMatchesQuantizedDefinition"
     ],
     "composed/shape/fp32/none": [
       "GraphShapeNode/TheExtentsComeOutAsInt32"
@@ -315,6 +321,9 @@
       "KernelParityElemental/MinimumMatchesDoubleReference",
       "KernelParityElemental/MinimumPropagatesNaN"
     ],
+    "minimum/int8/none/scalar": [
+      "KernelParityElemental/MinimumInt8KeepsOrdering"
+    ],
     "lut/int8/tensor/scalar": [
       "LutKernel/MatchesTheGeneratedTable",
       "LutKernel/TheIndexIsUnsigned"
@@ -327,6 +336,9 @@
     ],
     "mul/fp32/none/scalar": [
       "KernelParityMul/ScalarFp32MatchesDoubleReference"
+    ],
+    "mul/int8/tensor/scalar": [
+      "KernelParityMul/Int8SharedRecordMatchesRequantizingHelper"
     ],
     "mul/fp32/none/vendor": [
       "KernelParityVendor/MulFp32MatchesScalarBitwise"
@@ -419,6 +431,9 @@
     ],
     "sigmoid/fp32/none/scalar": [
       "KernelParitySigmoidTanh/ScalarFp32MatchesDoubleReference"
+    ],
+    "sigmoid/int8/tensor/scalar": [
+      "KernelParitySigmoidTanh/Int8MatchesQuantizedReference"
     ],
     "sigmoid_grad/fp32/none/scalar": [
       "GradSigmoid/MatchesCentralDifference"

@@ -54,3 +54,47 @@ infr_status infr_scalar_sigmoid_f32(const void *const *inputs, void *const *outp
     }
     return INFR_OK;
 }
+
+static int8_t sigmoid_i8_from_real(float value, const infr_quant *quant) {
+    float scaled = roundf(value / quant->scale) + (float)quant->zero_point;
+
+    if (scaled <= -128.0F) {
+        return (int8_t)-128;
+    }
+    if (scaled >= 127.0F) {
+        return (int8_t)127;
+    }
+    return (int8_t)scaled;
+}
+
+/**
+ * @brief [en] Quantised sigmoid: the input's `(scale, zero_point)` is preserved by the output.
+ * @brief [zh] 量化 sigmoid：输出沿用输入的 `(scale, zero_point)`。
+ * @note [en] Same formula as `infr_activation_i8(INFR_ACT_SIGMOID)` but as a registry body so a
+ *            `sigmoid` graph node can dispatch on an int8 slot; the record must be per-tensor with
+ *            a positive scale because a curve cannot change the tensor's mapping with one record.
+ * @note [zh] 与 `infr_activation_i8(INFR_ACT_SIGMOID)` 同一公式，但作为注册表本体，让 `sigmoid`
+ *            图节点能在 int8 槽上派发；记录必须是逐张量且 scale 为正，因为一份记录无法让曲线改变
+ *            张量映射。
+ * @since 0.1.0
+ */
+infr_status infr_scalar_sigmoid_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                   const infr_quant *quant) {
+    const int8_t *in;
+    int8_t *out;
+    uint32_t i;
+
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (quant == NULL || quant->kind != INFR_QUANT_PER_TENSOR || !(quant->scale > 0.0F)) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    in = (const int8_t *)inputs[0];
+    out = (int8_t *)outputs[0];
+    for (i = 0; i < element_count; ++i) {
+        const float value = ((float)in[i] - (float)quant->zero_point) * quant->scale;
+        out[i] = sigmoid_i8_from_real(1.0F / (1.0F + expf(-value)), quant);
+    }
+    return INFR_OK;
+}

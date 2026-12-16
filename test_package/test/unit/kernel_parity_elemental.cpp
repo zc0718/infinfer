@@ -168,6 +168,30 @@ TEST(KernelParityElemental, MinimumPropagatesNaN) {
     EXPECT_TRUE(std::isnan(got[1])) << "NaN second operand was swallowed";
 }
 
+TEST(KernelParityElemental, MinimumInt8KeepsOrdering) {
+    EXPECT_EQ(INFR_OK, infr_kernel_init());
+    const infr_kernel_desc* row =
+        infr_kernel_find("minimum", INFR_DTYPE_I8, INFR_QUANT_NONE, INFR_TIER_SCALAR);
+    ASSERT_NE(nullptr, row) << "minimum/int8/none/scalar is not registered";
+
+    const std::int8_t a[6] = {127, -128, 0, 5, -7, 42};
+    const std::int8_t b[6] = {-128, 127, -1, 5, 3, -9};
+    std::int8_t got[6] = {};
+    const void* inputs[2] = {a, b};
+    void* outputs[1] = {got};
+    ASSERT_EQ(INFR_OK, row->fn(inputs, outputs, 6U, nullptr));
+    for (int i = 0; i < 6; ++i) {
+        const std::int8_t expected = a[i] <= b[i] ? a[i] : b[i];
+        EXPECT_EQ(static_cast<int>(expected), static_cast<int>(got[i])) << "element " << i;
+    }
+    EXPECT_EQ(5, static_cast<int>(got[3])) << "a tie goes to inputs[0]";
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, row->fn(nullptr, outputs, 6U, nullptr));
+    const void* no_b[2] = {a, nullptr};
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, row->fn(no_b, outputs, 6U, nullptr));
+    void* no_output[1] = {nullptr};
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, row->fn(inputs, no_output, 6U, nullptr));
+}
+
 TEST(KernelParityElemental, DivMatchesDoubleReference) {
     const infr_kernel_desc* row = scalar_row("div");
     ASSERT_NE(nullptr, row) << "div/fp32/none/scalar is not registered";

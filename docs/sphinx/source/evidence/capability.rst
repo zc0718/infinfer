@@ -302,6 +302,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - MINIMUM
      - Min
      - **no test named yet**
+   * - ``minimum``
+     - int8 / none
+     - ✅
+     - —
+     - …
+     - …
+     - —
+     - …
+     - —
+     - MINIMUM
+     - Min
+     - **no test named yet**
    * - ``mul``
      - fp32 / none
      - ✅
@@ -311,6 +323,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - ✅
      - ✅
+     - MUL
+     - Mul
+     - **no test named yet**
+   * - ``mul``
+     - int8 / tensor
+     - ✅
+     - —
+     - …
+     - …
+     - —
+     - …
+     - …
      - MUL
      - Mul
      - **no test named yet**
@@ -440,6 +464,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - ✅
+     - —
+     - —
+     - —
+     - —
+     - —
+     - **no test named yet**
+   * - ``sigmoid``
+     - int8 / tensor
+     - ✅
+     - —
+     - —
+     - …
      - —
      - —
      - —
@@ -583,7 +619,7 @@ Composed operators
      - decoder
    * - ``hard_swish``
      - ``shift``, ``relu``, ``minimum``, ``scale``, ``mul``
-     - fp32/none
+     - fp32/none, int8/tensor
      - —
      - HardSwish
      - GraphHardSwish/MatchesTheDefinition
@@ -643,7 +679,7 @@ Composed operators
      - GraphPad/MatchesAnIndependentReference
    * - ``relu6``
      - ``relu``, ``minimum``
-     - fp32/none
+     - fp32/none, int8/tensor
      - —
      - Clip
      - GraphRelu6/MatchesTheDefinition

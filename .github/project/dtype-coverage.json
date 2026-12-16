@@ -31,7 +31,7 @@
     "mobilenetv3-small": {
       "f32": {"status": "proven", "claim": "mbv3-real-model-numerics", "proof": "torch-export:mbv3-real-model-numerics"},
       "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
-      "int8": {"status": "partial", "gap": "classic classification int8 gaps: relu6/hard_swish/mean/mul/sigmoid/scale cells and zero-point checks"}
+      "int8": {"status": "partial", "gap": "int8 sigmoid/mul/minimum scalar cells plus relu6/hard_swish graph paths landed (G-768); mean/scale/matmul int8 cells, per-channel/zero-point boundary suite and full model proof still open"}
     },
     "resnet": {
       "f32": {"status": "proven", "claim": "resnet-block-numerics", "proof": "model_block_gate.py:resnet"},
@@ -41,7 +41,7 @@
     "yolo-detector": {
       "f32": {"status": "proven", "claim": "detector-neck-numerics", "proof": "model_block_gate.py:detector"},
       "f16": {"status": "planned", "gap": "F16 dtype and scalar cells not yet implemented"},
-      "int8": {"status": "partial", "gap": "int8 sigmoid/mul/softmax chain and graph decode boundary not yet proven"}
+      "int8": {"status": "partial", "gap": "int8 sigmoid/mul and relu6/hard_swish graph paths landed (G-768); softmax/decode boundary and full detector int8 proof still open"}
     },
     "segmentation": {
       "f32": {"status": "proven", "claim": "segmentation-block-numerics", "proof": "model_block_gate.py:segmentation"},

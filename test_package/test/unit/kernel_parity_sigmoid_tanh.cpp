@@ -65,6 +65,45 @@ TEST(KernelParitySigmoidTanh, ScalarFp32MatchesDoubleReference) {
     }
 }
 
+TEST(KernelParitySigmoidTanh, Int8MatchesQuantizedReference) {
+    EXPECT_EQ(INFR_OK, infr_kernel_init());
+    const infr_kernel_desc* cell =
+        infr_kernel_find("sigmoid", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
+    ASSERT_NE(nullptr, cell) << "sigmoid/int8/tensor/scalar is not registered";
+    ASSERT_NE(nullptr, cell->fn);
+
+    infr_quant quant{};
+    quant.kind = INFR_QUANT_PER_TENSOR;
+    quant.scale = 0.0165F;
+    quant.zero_point = -37;
+    std::vector<std::int8_t> in(256U);
+    std::vector<std::int8_t> out(256U, 0);
+    for (int q = -128; q <= 127; ++q) {
+        in[static_cast<std::size_t>(q + 128)] = static_cast<std::int8_t>(q);
+    }
+    const void* inputs[1] = {in.data()};
+    void* outputs[1] = {out.data()};
+    ASSERT_EQ(INFR_OK, cell->fn(inputs, outputs, static_cast<std::uint32_t>(in.size()), &quant));
+    for (int q = -128; q <= 127; ++q) {
+        const std::size_t index = static_cast<std::size_t>(q + 128);
+        const float value =
+            (static_cast<float>(q) - static_cast<float>(quant.zero_point)) * quant.scale;
+        const float y = 1.0F / (1.0F + std::exp(-value));
+        const float scaled = std::roundf(y / quant.scale) + static_cast<float>(quant.zero_point);
+        const int expected = scaled <= -128.0F ? -128 : (scaled >= 127.0F ? 127 : static_cast<int>(scaled));
+        EXPECT_EQ(expected, static_cast<int>(out[index])) << "at q = " << q;
+    }
+
+    infr_quant per_channel = quant;
+    per_channel.kind = INFR_QUANT_PER_CHANNEL;
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, cell->fn(inputs, outputs, 4U, nullptr));
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, cell->fn(inputs, outputs, 4U, &per_channel));
+    infr_quant zero_scale = quant;
+    zero_scale.scale = 0.0F;
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, cell->fn(inputs, outputs, 4U, &zero_scale));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, cell->fn(nullptr, outputs, 4U, &quant));
+}
+
 TEST(KernelParitySigmoidTanh, InPlaceAndNullArguments) {
     /* In place is what the LSTM does to its gate rows, so it is pinned here rather than discovered
      * later.

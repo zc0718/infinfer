@@ -269,6 +269,41 @@ static infr_status act_sigmoid_i8(const int8_t *in, int8_t *out, uint32_t n, con
     return INFR_OK;
 }
 
+static infr_status act_relu6_i8(const int8_t *in, int8_t *out, uint32_t n, const infr_quant *quant) {
+    uint32_t i;
+    if (i8_quant_usable(quant) == 0) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    for (i = 0; i < n; ++i) {
+        float value = ((float)in[i] - (float)quant->zero_point) * quant->scale;
+        if (value < 0.0F) {
+            value = 0.0F;
+        } else if (value > 6.0F) {
+            value = 6.0F;
+        }
+        out[i] = i8_from_real(value, quant);
+    }
+    return INFR_OK;
+}
+
+static infr_status act_hard_swish_i8(const int8_t *in, int8_t *out, uint32_t n, const infr_quant *quant) {
+    uint32_t i;
+    if (i8_quant_usable(quant) == 0) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    for (i = 0; i < n; ++i) {
+        const float value = ((float)in[i] - (float)quant->zero_point) * quant->scale;
+        float shifted = value + 3.0F;
+        if (shifted < 0.0F) {
+            shifted = 0.0F;
+        } else if (shifted > 6.0F) {
+            shifted = 6.0F;
+        }
+        out[i] = i8_from_real(value * shifted / 6.0F, quant);
+    }
+    return INFR_OK;
+}
+
 static infr_status act_silu_i8(const int8_t *in, int8_t *out, uint32_t n, const infr_quant *quant) {
     uint32_t i;
     if (i8_quant_usable(quant) == 0) {
@@ -289,16 +324,16 @@ static infr_status act_silu_i8(const int8_t *in, int8_t *out, uint32_t n, const 
  * 填满的理由：激活没有本体的节点必须被拒绝，而不是当成没有激活来算。
  */
 static const infr_act_i8_fn ACT_TABLE_I8[INFR_ACT_COUNT] = {
-    act_none_i8,    /* INFR_ACT_NONE */
-    act_relu_i8,    /* INFR_ACT_RELU */
-    NULL,           /* INFR_ACT_RELU_N1_TO_1 */
-    NULL,           /* INFR_ACT_RELU6 */
-    NULL,           /* INFR_ACT_TANH */
-    NULL,           /* INFR_ACT_SIGN_BIT */
-    NULL,           /* INFR_ACT_HARD_SWISH */
-    NULL,           /* INFR_ACT_HARD_SIGMOID */
-    act_silu_i8,    /* INFR_ACT_SILU */
-    act_sigmoid_i8, /* INFR_ACT_SIGMOID */
+    act_none_i8,       /* INFR_ACT_NONE */
+    act_relu_i8,       /* INFR_ACT_RELU */
+    NULL,              /* INFR_ACT_RELU_N1_TO_1 */
+    act_relu6_i8,      /* INFR_ACT_RELU6 */
+    NULL,              /* INFR_ACT_TANH */
+    NULL,              /* INFR_ACT_SIGN_BIT */
+    act_hard_swish_i8, /* INFR_ACT_HARD_SWISH */
+    NULL,              /* INFR_ACT_HARD_SIGMOID */
+    act_silu_i8,       /* INFR_ACT_SILU */
+    act_sigmoid_i8,    /* INFR_ACT_SIGMOID */
 };
 
 _Static_assert(sizeof(ACT_TABLE_I8) / sizeof(ACT_TABLE_I8[0]) == (size_t)INFR_ACT_COUNT,

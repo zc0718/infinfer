@@ -442,8 +442,18 @@ kernels:
   mul:
     tflite: [MUL]
     onnx: [{op: Mul, where: "both operands are tensors of the same shape"}]
-    dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: done, arm_neon: done, arm_m: na, rvv: done, vendor: done }
+    # int8 joined in D5: the registry cell shares one (scale, zero_point) across a/b/y (same
+    # precondition as `add`); the general three-record requantising form is `infr_mul_i8_requant`
+    # and is selected by the graph layer when the slot records differ.
+    dtype_quant: [[fp32, none], [int8, tensor]]
+    tiers:
+      scalar: done
+      autovec: na
+      x86: { fp32/none: done, int8/tensor: todo }
+      arm_neon: { fp32/none: done, int8/tensor: todo }
+      arm_m: na
+      rvv: { fp32/none: done, int8/tensor: todo }
+      vendor: { fp32/none: done, int8/tensor: todo }
     grad: done
     grad_tests: [GradMul/MatchesCentralDifference]
   # B1 (gaps G-200's census of 149 models): the four elemental operators a real network needs
@@ -559,8 +569,17 @@ kernels:
   minimum:
     tflite: [MINIMUM]
     onnx: [{op: Min}]
-    dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: done, arm_m: na, rvv: done, vendor: na }
+    # int8 joined in D5: order-preserving, so shared-record min is a byte comparison -- the
+    # clamp half of the quantised `relu6` path.
+    dtype_quant: [[fp32, none], [int8, none]]
+    tiers:
+      scalar: done
+      autovec: na
+      x86: { fp32/none: todo, int8/none: todo }
+      arm_neon: { fp32/none: done, int8/none: todo }
+      arm_m: na
+      rvv: { fp32/none: done, int8/none: todo }
+      vendor: na
     # Same mask as `maximum`, with the comparison flipped; the tie still goes to `inputs[0]`.
     #
     # 与 `maximum` 同一张掩码、比较方向相反；平局同样归 `inputs[0]`。
@@ -850,8 +869,16 @@ kernels:
   sigmoid:
     tflite: []
     onnx: []
-    dtype_quant: [[fp32, none]]
-    tiers: { scalar: done, autovec: na, x86: na, arm_neon: done, arm_m: na, rvv: na }
+    # int8 joined in D5: the quantised body preserves the input's record; non-scalar tiers stay
+    # fp32-only because a curve still needs its own accuracy contract (ADR-007).
+    dtype_quant: [[fp32, none], [int8, tensor]]
+    tiers:
+      scalar: done
+      autovec: na
+      x86: na
+      arm_neon: { fp32/none: done, int8/tensor: todo }
+      arm_m: na
+      rvv: na
     grad: done
     grad_tests: [GradSigmoid/MatchesCentralDifference]
     landing:
@@ -985,7 +1012,7 @@ kernels:
     landing:
       - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
       - {model: minimind-decode, role: backbone, status: planned}
-activation_i8: [none, relu, silu, sigmoid]
+activation_i8: [none, relu, relu6, silu, sigmoid, hard_swish]
 
 # The three int8 entry points the registry cannot hold: a requantising `add`, `sub` or `mul` takes
 # **three** records (two operand steps and the output step), and `infr_kernel_fn` carries one. They
@@ -2078,7 +2105,9 @@ composed:
     uses: [relu, minimum]
     kat: GraphRelu6/MatchesTheDefinition
     node: true
-    dtype_quant: [[fp32, none]]
+    # int8 joined in D5 through the quantised fused-activation body (`infr_activation_i8`); the
+    # node and the fused activation share that one definition instead of a second curve.
+    dtype_quant: [[fp32, none], [int8, tensor]]
     grad: done
     grad_tests: [ComposedGrad/Relu6IsDifferentiableAsItsMask]
     grad_why: >-
@@ -2101,7 +2130,8 @@ composed:
     uses: [shift, relu, minimum, scale, mul]
     kat: GraphHardSwish/MatchesTheDefinition
     node: true
-    dtype_quant: [[fp32, none]]
+    # int8 joined in D5 through `infr_activation_i8(INFR_ACT_HARD_SWISH)`; see `relu6`.
+    dtype_quant: [[fp32, none], [int8, tensor]]
     grad: done
     grad_tests: [ComposedGrad/HardSwishIsDifferentiableAsItsOwnArithmetic]
     grad_why: >-

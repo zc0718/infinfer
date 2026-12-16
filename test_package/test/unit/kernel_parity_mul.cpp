@@ -81,6 +81,46 @@ TEST(KernelParityMul, RejectsMissingBuffers) {
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, row->fn(inputs, no_output, 2, nullptr));
 }
 
+TEST(KernelParityMul, Int8SharedRecordMatchesRequantizingHelper) {
+    EXPECT_EQ(INFR_OK, infr_kernel_init());
+    const infr_kernel_desc* row =
+        infr_kernel_find("mul", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
+    ASSERT_NE(nullptr, row) << "mul/int8/tensor/scalar is not registered";
+
+    infr_quant quant{};
+    quant.kind = INFR_QUANT_PER_TENSOR;
+    quant.scale = 0.125F;
+    quant.zero_point = -4;
+    const std::int8_t a[6] = {3, 10, -128, 127, 0, -7};
+    const std::int8_t b[6] = {5, -2, -10, 1, -4, -7};
+    std::int8_t got[6] = {};
+    std::int8_t want[6] = {};
+    const void* inputs[2] = {a, b};
+    void* got_out[1] = {got};
+    void* want_out[1] = {want};
+    ASSERT_EQ(INFR_OK, row->fn(inputs, got_out, 6U, &quant));
+    ASSERT_EQ(INFR_OK, infr_mul_i8_requant(a, b, want, 6U, &quant, &quant, &quant));
+    for (int i = 0; i < 6; ++i) {
+        EXPECT_EQ(static_cast<int>(want[i]), static_cast<int>(got[i])) << "element " << i;
+    }
+
+    std::int8_t alias[3] = {4, -4, 10};
+    const std::int8_t factor[3] = {4, 4, 4};
+    const void* alias_inputs[2] = {alias, factor};
+    void* alias_outputs[1] = {alias};
+    ASSERT_EQ(INFR_OK, row->fn(alias_inputs, alias_outputs, 3U, &quant));
+    const std::int8_t alias_want[3] = {4, -4, 10};
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_EQ(static_cast<int>(alias_want[i]), static_cast<int>(alias[i])) << "alias element " << i;
+    }
+
+    infr_quant per_channel = quant;
+    per_channel.kind = INFR_QUANT_PER_CHANNEL;
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, row->fn(inputs, got_out, 4U, nullptr));
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, row->fn(inputs, got_out, 4U, &per_channel));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, row->fn(nullptr, got_out, 4U, &quant));
+}
+
 TEST(KernelParityMulNeon, Fp32MatchesScalarBitwise) {
     EXPECT_EQ(INFR_OK, infr_kernel_register_scalar());
     EXPECT_EQ(INFR_OK, infr_kernel_register_arm_neon());
