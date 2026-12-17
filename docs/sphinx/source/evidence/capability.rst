@@ -883,7 +883,7 @@ Composed operators
      - graph_kat_k2_conv_micro
    * - ``mean``
      - ``sum``, ``scale``
-     - fp32/none, fp16/none
+     - fp32/none, fp16/none, int8/tensor
      - MEAN
      - ReduceMean
      - graph_kat_k2_conv_micro

@@ -1814,7 +1814,7 @@ composed:
     # ——每个输入元素收到 `dy / (H*W)`——而除数取自**输入**形状，因为输出不带 `H`/`W`；这也是它不能
     # 做成内核的原因。
     node: true
-    dtype_quant: [[fp32, none], [fp16, none]]
+    dtype_quant: [[fp32, none], [fp16, none], [int8, tensor]]
     grad: done
     grad_tests: [ComposedGrad/MeanIsDifferentiableAsSumThenScale, ComposedGrad/MeanNodeIsDifferentiableAsAUniformBroadcast]
 

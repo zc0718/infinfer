@@ -502,11 +502,14 @@ infr_status infr_max_pool2d_f32(const infr_tensor *input, const infr_pool_params
 /**
  * @brief [en] Global average pooling: mean over H and W, per channel.
  * @brief [zh] 全局平均池化：对 H、W 求均值，逐通道。
- * @param input [en] Rank-4 NHWC input, `[1, in_h, in_w, channels]`, fp32 or fp16.
- * @param input [zh] 4 维 NHWC 输入，`[1, in_h, in_w, channels]`，fp32 或 fp16。
+ * @param input [en] Rank-4 NHWC input, `[1, in_h, in_w, channels]`, fp32/fp16 or int8 with a
+ *            per-tensor quantisation.
+ * @param input [zh] 4 维 NHWC 输入，`[1, in_h, in_w, channels]`，fp32/fp16 或带逐张量量化的
+ *            int8。
  * @param output [en] Rank-4 NHWC output that must already be `[1, 1, 1, channels]` and match
- *            the input dtype.
- * @param output [zh] 4 维 NHWC 输出，必须已等于 `[1, 1, 1, channels]` 且 dtype 与输入相同。
+ *            the input dtype (and quantisation mapping for int8).
+ * @param output [zh] 4 维 NHWC 输出，必须已等于 `[1, 1, 1, channels]` 且 dtype 与输入相同
+ *            （int8 时量化映射也必须相同）。
  * @param workspace [en] Scratch source; rewound before returning, on every path.
  * @param workspace [zh] 临时空间来源；任何返回路径上都会先回退。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a non-rank-4 tensor,

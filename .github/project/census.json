@@ -149,6 +149,9 @@
     "composed/mean/fp16/none": [
       "GraphFp16Layout/MeanAccumulatesInF32ThenRounds"
     ],
+    "composed/mean/int8/tensor": [
+      "GraphI8Mean/MatchesQuantizedReference"
+    ],
     "composed/softmax/fp16/none": [
       "GraphFp16Layout/SoftmaxMatchesF32ThenRounds"
     ],

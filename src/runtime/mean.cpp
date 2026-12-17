@@ -1,4 +1,6 @@
 // Conan::ImportStart
+#include <cmath>
+
 #include <infinfer/runtime/graph.h>
 
 #include "shape_internal.hpp"
@@ -36,8 +38,19 @@ infr_status infr_mean_hw_f32(const infr_tensor* input, infr_tensor* output, infr
     }
     const bool f32_pair = infr_detail::is_f32(input) && infr_detail::is_f32(output);
     const bool f16_pair = input->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
-    if (!f32_pair && !f16_pair) {
+    const bool i8_pair = input->dtype == INFR_DTYPE_I8 && output->dtype == INFR_DTYPE_I8;
+    if (!f32_pair && !f16_pair && !i8_pair) {
         return INFR_ERR_UNSUPPORTED;
+    }
+    float quant_scale = 1.0F;
+    int32_t quant_zero = 0;
+    if (i8_pair) {
+        if (input->quant.kind != INFR_QUANT_PER_TENSOR || output->quant.kind != INFR_QUANT_PER_TENSOR ||
+            !(input->quant.scale > 0.0F) || !infr_detail::same_quant_mapping(input->quant, output->quant)) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        quant_scale = input->quant.scale;
+        quant_zero = input->quant.zero_point;
     }
     if (input->shape.dims[0] != 1U || output->shape.dims[0] != 1U) {
         return INFR_ERR_UNSUPPORTED;
@@ -70,10 +83,12 @@ infr_status infr_mean_hw_f32(const infr_tensor* input, infr_tensor* output, infr
     }
 
     auto* plane = static_cast<float*>(plane_raw);
-    const auto* in = f16_pair ? nullptr : static_cast<const float*>(input->data);
+    const auto* in = f16_pair ? nullptr : (i8_pair ? nullptr : static_cast<const float*>(input->data));
     const auto* in16 = f16_pair ? static_cast<const uint16_t*>(input->data) : nullptr;
-    auto* out = f16_pair ? nullptr : static_cast<float*>(output->data);
+    const auto* in8 = i8_pair ? static_cast<const int8_t*>(input->data) : nullptr;
+    auto* out = f16_pair ? nullptr : (i8_pair ? nullptr : static_cast<float*>(output->data));
     auto* out16 = f16_pair ? static_cast<uint16_t*>(output->data) : nullptr;
+    auto* out8 = i8_pair ? static_cast<int8_t*>(output->data) : nullptr;
     /* One division per channel, not one per element: the reciprocal is computed once
      * and both kernels then see only a multiply. */
     const float factor = 1.0F / static_cast<float>(plane_len);
@@ -81,7 +96,13 @@ infr_status infr_mean_hw_f32(const infr_tensor* input, infr_tensor* output, infr
     for (uint32_t channel = 0U; channel < channels; ++channel) {
         for (uint32_t i = 0U; i < plane_len; ++i) {
             const size_t at = (static_cast<size_t>(i) * channels) + channel;
-            plane[i] = f16_pair ? infr_f16_to_f32(in16[at]) : in[at];
+            if (i8_pair) {
+                plane[i] = (static_cast<float>(in8[at]) - static_cast<float>(quant_zero)) * quant_scale;
+            } else if (f16_pair) {
+                plane[i] = infr_f16_to_f32(in16[at]);
+            } else {
+                plane[i] = in[at];
+            }
         }
 
         float total = 0.0F;
@@ -101,7 +122,16 @@ infr_status infr_mean_hw_f32(const infr_tensor* input, infr_tensor* output, infr
             (void)infr_workspace_release(workspace, mark);
             return status;
         }
-        if (f16_pair) {
+        if (i8_pair) {
+            const float quantized = roundf(scaled / quant_scale) + static_cast<float>(quant_zero);
+            if (quantized <= -128.0F) {
+                out8[channel] = static_cast<int8_t>(-128);
+            } else if (quantized >= 127.0F) {
+                out8[channel] = static_cast<int8_t>(127);
+            } else {
+                out8[channel] = static_cast<int8_t>(quantized);
+            }
+        } else if (f16_pair) {
             out16[channel] = infr_f16_from_f32(scaled);
         } else {
             out[channel] = scaled;
