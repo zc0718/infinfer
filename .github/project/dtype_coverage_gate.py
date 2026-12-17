@@ -23,6 +23,10 @@ enthusiasm:
      and a non-empty proof (chain/test/gate)
   C6 every non-proven cell states its `gap` -- a planned or partial cell with
      no gap is a wish without a work item
+  C7 every `proven` cell has an `evidence` entry naming the same claim, a KAT
+     chain/test, the claim's host and date, and at least one structural quantity
+     (blob bytes, arena/stack/workspace bytes, nodes, slots, tensors); stale
+     evidence for a non-proven cell is red
 
 `--selftest` gives each rule its own fixture and asserts on that rule's report.
 
@@ -36,6 +40,7 @@ import argparse
 import copy
 import json
 import pathlib
+import re
 import sys
 import tempfile
 
@@ -46,6 +51,9 @@ CLAIMS = ".github/project/claim-basis.json"
 DTYPES = ("f32", "f16", "bf16", "int8", "int4")
 TARGETS = ("required", "should", "na")
 STATUSES = ("proven", "partial", "planned", "gap")
+STRUCTURE_KEYS = ("blob_bytes", "arena_bytes", "stack_bytes", "workspace_bytes",
+                  "state_bytes", "nodes", "slots", "tensors", "parameters", "records")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def load_json(path):
@@ -77,6 +85,11 @@ def check(root, data_path=None, landing_path=None, claims_path=None):
         problems.append("dtype-coverage: landing.json lists no models")
         return problems, reported
     claim_ids = {item.get("id") for item in claims.get("claims", []) if item.get("id")}
+    claims_by_id = {item.get("id"): item for item in claims.get("claims", []) if item.get("id")}
+    evidence = data.get("evidence")
+    if evidence is not None and not isinstance(evidence, dict):
+        problems.append("dtype-coverage: 'evidence' must be an object")
+        evidence = None
 
     families = data.get("families")
     targets = data.get("targets")
@@ -182,6 +195,52 @@ def check(root, data_path=None, landing_path=None, claims_path=None):
                     problems.append(
                         f"dtype-coverage: proven cell '{model}/{dtype}' has no proof"
                     )
+                key = f"{model}/{dtype}"
+                item = evidence.get(key) if isinstance(evidence, dict) else None
+                if not isinstance(item, dict):
+                    problems.append(
+                        f"dtype-coverage: proven cell '{key}' has no evidence entry"
+                    )
+                else:
+                    if item.get("claim") != claim:
+                        problems.append(
+                            f"dtype-coverage: evidence '{key}' claim {item.get('claim')!r} "
+                            f"does not match cell claim {claim!r}"
+                        )
+                    claim_obj = claims_by_id.get(claim, {}) if isinstance(claim, str) else {}
+                    for field in ("kat", "host", "date"):
+                        value = item.get(field)
+                        if not isinstance(value, str) or not value.strip():
+                            problems.append(
+                                f"dtype-coverage: evidence '{key}' has no {field}"
+                            )
+                    if isinstance(item.get("date"), str) and not DATE_RE.match(item["date"]):
+                        problems.append(
+                            f"dtype-coverage: evidence '{key}' date {item['date']!r} is not YYYY-MM-DD"
+                        )
+                    if claim_obj.get("host") and item.get("host") != claim_obj.get("host"):
+                        problems.append(
+                            f"dtype-coverage: evidence '{key}' host differs from claim '{claim}'"
+                        )
+                    if claim_obj.get("date") and item.get("date") != claim_obj.get("date"):
+                        problems.append(
+                            f"dtype-coverage: evidence '{key}' date differs from claim '{claim}'"
+                        )
+                    structure = item.get("structure")
+                    if not isinstance(structure, dict) or not structure.get("kind"):
+                        problems.append(
+                            f"dtype-coverage: evidence '{key}' has no structure kind"
+                        )
+                    elif not any(
+                        key_name in structure
+                        and not (isinstance(structure[key_name], str) and not structure[key_name].strip())
+                        and structure[key_name] is not None
+                        for key_name in STRUCTURE_KEYS
+                    ):
+                        problems.append(
+                            f"dtype-coverage: evidence '{key}' has no structural quantity "
+                            f"(one of {', '.join(STRUCTURE_KEYS)})"
+                        )
             else:
                 gap = cell.get("gap")
                 if not isinstance(gap, str) or not gap.strip():
@@ -189,6 +248,20 @@ def check(root, data_path=None, landing_path=None, claims_path=None):
                         f"dtype-coverage: non-proven cell '{model}/{dtype}' "
                         f"({status}) has no gap"
                     )
+
+    if isinstance(evidence, dict):
+        proven_keys = {
+            f"{model}/{dtype}"
+            for model, row in cells.items()
+            if isinstance(row, dict)
+            for dtype, cell in row.items()
+            if isinstance(cell, dict) and cell.get("status") == "proven"
+        }
+        for key in sorted(evidence):
+            if key not in proven_keys:
+                problems.append(
+                    f"dtype-coverage: evidence entry '{key}' does not name a proven cell"
+                )
 
     for model in model_ids:
         family = seen_models.get(model)
@@ -230,7 +303,7 @@ def selftest():
         project = root / ".github/project"
         project.mkdir(parents=True)
         landing = {"schema": 3, "models": [{"id": "m1"}, {"id": "m2"}]}
-        claims = {"schema": 1, "claims": [{"id": "c1"}]}
+        claims = {"schema": 1, "claims": [{"id": "c1", "host": "host-A", "date": "2026-12-17"}]}
         good = {
             "schema": 1,
             "families": {"f1": ["m1"], "f2": ["m2"]},
@@ -241,6 +314,15 @@ def selftest():
             "cells": {
                 "m1": {"f32": {"status": "proven", "claim": "c1", "proof": "test/m1"}},
                 "m2": {"f32": {"status": "planned", "gap": "not started"}},
+            },
+            "evidence": {
+                "m1/f32": {
+                    "claim": "c1",
+                    "kat": "k1",
+                    "host": "host-A",
+                    "date": "2026-12-17",
+                    "structure": {"kind": "block", "nodes": 1, "slots": 2},
+                }
             },
         }
         (project / "landing.json").write_text(json.dumps(landing), encoding="utf-8")
@@ -255,7 +337,7 @@ def selftest():
 
         problems = run(lambda _: None)
         if not problems:
-            print("[dtype-coverage:selftest] PASS C1..C6 a complete ledger is green")
+            print("[dtype-coverage:selftest] PASS C1..C7 a complete ledger is green")
         else:
             failures += 1
             print(f"[dtype-coverage:selftest] FAIL expected a clean run, got {problems}")
@@ -339,6 +421,69 @@ def selftest():
         else:
             failures += 1
             print(f"[dtype-coverage:selftest] FAIL C3 expected the missing-target report, got {problems}")
+
+        def missing_evidence(data):
+            del data["evidence"]["m1/f32"]
+
+        problems = run(missing_evidence)
+        if any("has no evidence entry" in p for p in problems):
+            print("[dtype-coverage:selftest] PASS C7 a proven cell without evidence is red")
+        else:
+            failures += 1
+            print(f"[dtype-coverage:selftest] FAIL C7 expected the missing-evidence report, got {problems}")
+
+        def evidence_claim_mismatch(data):
+            data["evidence"]["m1/f32"]["claim"] = "c2"
+
+        problems = run(evidence_claim_mismatch)
+        if any("does not match cell claim" in p for p in problems):
+            print("[dtype-coverage:selftest] PASS C7 evidence claim mismatch is red")
+        else:
+            failures += 1
+            print(f"[dtype-coverage:selftest] FAIL C7 expected the claim-mismatch report, got {problems}")
+
+        def evidence_bad_date(data):
+            data["evidence"]["m1/f32"]["date"] = "17/12/2026"
+
+        problems = run(evidence_bad_date)
+        if any("is not YYYY-MM-DD" in p for p in problems):
+            print("[dtype-coverage:selftest] PASS C7 a malformed evidence date is red")
+        else:
+            failures += 1
+            print(f"[dtype-coverage:selftest] FAIL C7 expected the date report, got {problems}")
+
+        def evidence_host_mismatch(data):
+            data["evidence"]["m1/f32"]["host"] = "other-host"
+
+        problems = run(evidence_host_mismatch)
+        if any("host differs from claim" in p for p in problems):
+            print("[dtype-coverage:selftest] PASS C7 evidence host mismatch is red")
+        else:
+            failures += 1
+            print(f"[dtype-coverage:selftest] FAIL C7 expected the host-mismatch report, got {problems}")
+
+        def evidence_no_structure(data):
+            data["evidence"]["m1/f32"]["structure"] = {"kind": "block", "note": "none"}
+
+        problems = run(evidence_no_structure)
+        if any("has no structural quantity" in p for p in problems):
+            print("[dtype-coverage:selftest] PASS C7 evidence without a structural quantity is red")
+        else:
+            failures += 1
+            print(f"[dtype-coverage:selftest] FAIL C7 expected the structural report, got {problems}")
+
+        def stale_evidence(data):
+            data["cells"]["m1"]["f32"]["status"] = "planned"
+            data["cells"]["m1"]["f32"].pop("claim")
+            data["cells"]["m1"]["f32"].pop("proof")
+            data["cells"]["m1"]["f32"]["gap"] = "downgraded"
+
+        problems = run(stale_evidence)
+        if any("does not name a proven cell" in p for p in problems):
+            print("[dtype-coverage:selftest] PASS C7 stale evidence is red")
+        else:
+            failures += 1
+            print(f"[dtype-coverage:selftest] FAIL C7 expected the stale-evidence report, got {problems}")
 
     if failures:
         print(f"[dtype-coverage:selftest] FAIL ({failures} fixture(s))", file=sys.stderr)
