@@ -1,0 +1,10 @@
+# M1 non-ABI LLM end-to-end example golden.
+# Toy tokenizer/chat template/sampler live in test_package/test/unit/llm_end_to_end.cpp;
+# the model is the committed closed minimind_decode blob (tokens [1, 5, 9]).
+model=kat/minimind_decode/model.blob
+prompt=hi
+template=<|im_start|> user {prompt}
+prompt_tokens=1,5,9
+sampler=greedy-argmax
+decode_tokens=1,5,9
+decode_text=<|im_start|> user hi
