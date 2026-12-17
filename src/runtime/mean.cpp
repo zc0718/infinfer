@@ -34,7 +34,9 @@ infr_status infr_mean_hw_f32(const infr_tensor* input, infr_tensor* output, infr
     if (input->shape.rank != 4U || output->shape.rank != 4U) {
         return INFR_ERR_UNSUPPORTED;
     }
-    if (!infr_detail::is_f32(input) || !infr_detail::is_f32(output)) {
+    const bool f32_pair = infr_detail::is_f32(input) && infr_detail::is_f32(output);
+    const bool f16_pair = input->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
+    if (!f32_pair && !f16_pair) {
         return INFR_ERR_UNSUPPORTED;
     }
     if (input->shape.dims[0] != 1U || output->shape.dims[0] != 1U) {
@@ -68,15 +70,18 @@ infr_status infr_mean_hw_f32(const infr_tensor* input, infr_tensor* output, infr
     }
 
     auto* plane = static_cast<float*>(plane_raw);
-    const auto* in = static_cast<const float*>(input->data);
-    auto* out = static_cast<float*>(output->data);
+    const auto* in = f16_pair ? nullptr : static_cast<const float*>(input->data);
+    const auto* in16 = f16_pair ? static_cast<const uint16_t*>(input->data) : nullptr;
+    auto* out = f16_pair ? nullptr : static_cast<float*>(output->data);
+    auto* out16 = f16_pair ? static_cast<uint16_t*>(output->data) : nullptr;
     /* One division per channel, not one per element: the reciprocal is computed once
      * and both kernels then see only a multiply. */
     const float factor = 1.0F / static_cast<float>(plane_len);
 
     for (uint32_t channel = 0U; channel < channels; ++channel) {
         for (uint32_t i = 0U; i < plane_len; ++i) {
-            plane[i] = in[(static_cast<size_t>(i) * channels) + channel];
+            const size_t at = (static_cast<size_t>(i) * channels) + channel;
+            plane[i] = f16_pair ? infr_f16_to_f32(in16[at]) : in[at];
         }
 
         float total = 0.0F;
@@ -88,12 +93,18 @@ infr_status infr_mean_hw_f32(const infr_tensor* input, infr_tensor* output, infr
             return status;
         }
 
+        float scaled = 0.0F;
         const void* scale_inputs[2] = {&total, &factor};
-        void* scale_output[1] = {&out[channel]};
+        void* scale_output[1] = {&scaled};
         status = scale->fn(scale_inputs, scale_output, 1U, nullptr);
         if (status != INFR_OK) {
             (void)infr_workspace_release(workspace, mark);
             return status;
+        }
+        if (f16_pair) {
+            out16[channel] = infr_f16_from_f32(scaled);
+        } else {
+            out[channel] = scaled;
         }
     }
 

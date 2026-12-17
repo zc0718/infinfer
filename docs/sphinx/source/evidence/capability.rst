@@ -871,7 +871,7 @@ Composed operators
      - pending
    * - ``matmul``
      - ``fc``
-     - fp32/none
+     - fp32/none, fp16/none
      - —
      - MatMul
      - matmul
@@ -883,7 +883,7 @@ Composed operators
      - graph_kat_k2_conv_micro
    * - ``mean``
      - ``sum``, ``scale``
-     - fp32/none
+     - fp32/none, fp16/none
      - MEAN
      - ReduceMean
      - graph_kat_k2_conv_micro
@@ -901,7 +901,7 @@ Composed operators
      - pending
    * - ``pad``
      - ``copy``
-     - fp32/none, int8/tensor
+     - fp32/none, int8/tensor, fp16/none
      - PAD, PADV2
      - Pad
      - GraphPad/MatchesAnIndependentReference

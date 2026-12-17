@@ -1,5 +1,6 @@
 // Conan::ImportStart
 #include <cstdint>
+#include <cstring>
 
 #include <infinfer/runtime/graph.h>
 
@@ -133,9 +134,13 @@ infr_status infr_matmul_f32(const infr_tensor* a, const infr_tensor* b, const in
         a->data == nullptr || b->data == nullptr || out->data == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (!infr_detail::is_f32(a) || !infr_detail::is_f32(b) || !infr_detail::is_f32(out)) {
+    const bool f32_pair = infr_detail::is_f32(a) && infr_detail::is_f32(b) && infr_detail::is_f32(out);
+    const bool f16_pair = a->dtype == INFR_DTYPE_F16 && b->dtype == INFR_DTYPE_F16 && out->dtype == INFR_DTYPE_F16;
+    if (!f32_pair && !f16_pair) {
         return INFR_ERR_UNSUPPORTED;
     }
+    const infr_dtype element_dtype = f16_pair ? INFR_DTYPE_F16 : INFR_DTYPE_F32;
+    const size_t element_bytes = f16_pair ? sizeof(uint16_t) : sizeof(float);
     infr_shape expected{};
     const infr_status shaped = infr_matmul_output_shape(&a->shape, &b->shape, params, &expected);
     if (shaped != INFR_OK) {
@@ -166,9 +171,9 @@ infr_status infr_matmul_f32(const infr_tensor* a, const infr_tensor* b, const in
    * 的一列在后继输出还在写的时候会被反复读—— 所以与被任一操作数重叠的 `out`
    * 会产出"看起来像乘积、实际不是"的数字。拒绝它是响亮的失败；
    * 另一条路是让调用方去调试一段其实没有错的算术。 */
-    const size_t out_bytes = static_cast<size_t>(m) * n * sizeof(float);
-    if (overlaps(out->data, out_bytes, a->data, static_cast<size_t>(a->shape.elem_count) * sizeof(float)) ||
-        overlaps(out->data, out_bytes, b->data, static_cast<size_t>(b->shape.elem_count) * sizeof(float))) {
+    const size_t out_bytes = static_cast<size_t>(m) * n * element_bytes;
+    if (overlaps(out->data, out_bytes, a->data, static_cast<size_t>(a->shape.elem_count) * element_bytes) ||
+        overlaps(out->data, out_bytes, b->data, static_cast<size_t>(b->shape.elem_count) * element_bytes)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
 
@@ -181,30 +186,31 @@ infr_status infr_matmul_f32(const infr_tensor* a, const infr_tensor* b, const in
    *
    * 组合才是重点：点积来自注册表，所以 `fc`
    * 赢下的那一档就是这个算子运行的那一档。 */
-    const infr_kernel_desc* dot = infr_kernel_find_best("fc", INFR_DTYPE_F32, INFR_QUANT_NONE);
+    const infr_kernel_desc* dot = infr_kernel_find_best("fc", element_dtype, INFR_QUANT_NONE);
     if (dot == nullptr) {
         return INFR_ERR_NOT_IMPLEMENTED;
     }
 
-    const float* a_data = static_cast<const float*>(a->data);
-    const float* b_data = static_cast<const float*>(b->data);
-    float* out_data = static_cast<float*>(out->data);
+    const auto* a_data = static_cast<const unsigned char*>(a->data);
+    const auto* b_data = static_cast<const unsigned char*>(b->data);
+    auto* out_data = static_cast<unsigned char*>(out->data);
 
     /* Borrow scratch and hand it back on every path: `EVAL` must not grow with
    * the number of nodes executed.
    *
    * 借临时空间，并在每条返回路径上还回去：`EVAL` 不得随执行的节点数变胖。 */
     const size_t mark = infr_workspace_mark(workspace);
-    const float* rows = b_data;
+    const unsigned char* rows = b_data;
     void* transposed_raw = nullptr;
     if (params->transpose_b == 0U) {
-        const infr_status got = infr_workspace_alloc(workspace, static_cast<size_t>(n) * k * sizeof(float),
-                                                     alignof(float), &transposed_raw);
+        const size_t transposed_bytes = static_cast<size_t>(n) * k * element_bytes;
+        const size_t alignment = f16_pair ? alignof(uint16_t) : alignof(float);
+        const infr_status got = infr_workspace_alloc(workspace, transposed_bytes, alignment, &transposed_raw);
         if (got != INFR_OK) {
             (void)infr_workspace_release(workspace, mark);
             return got;
         }
-        auto* transposed = static_cast<float*>(transposed_raw);
+        auto* transposed = static_cast<unsigned char*>(transposed_raw);
         /* `b` is `[K, N]` and the dot needs `[N, K]`, so this is the one
      * shape-dependent pass in the operator. It runs once per call, not once per
      * output element.
@@ -212,9 +218,10 @@ infr_status infr_matmul_f32(const infr_tensor* a, const infr_tensor* b, const in
      * `b` 是 `[K, N]`，而点积要 `[N, K]`，所以这是本算子里唯一依赖 shape
      * 的一趟。 它每次调用跑一遍，不是每个输出元素跑一遍。 */
         for (uint32_t kk = 0U; kk < k; ++kk) {
-            const float* row = b_data + (static_cast<size_t>(kk) * n);
+            const unsigned char* row = b_data + (static_cast<size_t>(kk) * n * element_bytes);
             for (uint32_t nn = 0U; nn < n; ++nn) {
-                transposed[(static_cast<size_t>(nn) * k) + kk] = row[nn];
+                std::memcpy(transposed + ((static_cast<size_t>(nn) * k) + kk) * element_bytes,
+                            row + (static_cast<size_t>(nn) * element_bytes), element_bytes);
             }
         }
         rows = transposed;
@@ -222,10 +229,10 @@ infr_status infr_matmul_f32(const infr_tensor* a, const infr_tensor* b, const in
 
     infr_status status = INFR_OK;
     for (uint32_t mm = 0U; mm < m && status == INFR_OK; ++mm) {
-        const float* a_row = a_data + (static_cast<size_t>(mm) * k);
+        const unsigned char* a_row = a_data + (static_cast<size_t>(mm) * k * element_bytes);
         for (uint32_t nn = 0U; nn < n; ++nn) {
-            const void* dot_inputs[2] = {a_row, rows + (static_cast<size_t>(nn) * k)};
-            void* dot_output[1] = {out_data + ((static_cast<size_t>(mm) * n) + nn)};
+            const void* dot_inputs[2] = {a_row, rows + (static_cast<size_t>(nn) * k * element_bytes)};
+            void* dot_output[1] = {out_data + ((static_cast<size_t>(mm) * n) + nn) * element_bytes};
             status = dot->fn(dot_inputs, dot_output, k, nullptr);
             if (status != INFR_OK) {
                 break;

@@ -1204,7 +1204,7 @@ composed:
     # 节点也可以点名这个算子：`infr_pad_params` 随节点的 `params` 到达，各轴长度随槽的 shape 到达。
     # 例程本身什么都没变——它不需要工作区，这也是它第二个而不是第一个变成节点的原因。
     node: true
-    dtype_quant: [[fp32, none], [int8, tensor]]
+    dtype_quant: [[fp32, none], [int8, tensor], [fp16, none]]
     # `done`, and what stood here said otherwise for a reason that no longer holds: "padding has no
     # weight behind it ... declaring a backward pass here would claim a second implementation of
     # what `slice` already provides". Both halves were wrong. **No own weight is not no gradient**
@@ -1814,7 +1814,7 @@ composed:
     # ——每个输入元素收到 `dy / (H*W)`——而除数取自**输入**形状，因为输出不带 `H`/`W`；这也是它不能
     # 做成内核的原因。
     node: true
-    dtype_quant: [[fp32, none]]
+    dtype_quant: [[fp32, none], [fp16, none]]
     grad: done
     grad_tests: [ComposedGrad/MeanIsDifferentiableAsSumThenScale, ComposedGrad/MeanNodeIsDifferentiableAsAUniformBroadcast]
 
@@ -2108,7 +2108,7 @@ composed:
     uses: [fc]
     kat: matmul
     node: true
-    dtype_quant: [[fp32, none]]
+    dtype_quant: [[fp32, none], [fp16, none]]
     # `todo`, not `no-grad`: unlike `nms` or `resize`, this operator really does have a derivative
     # (two of them, one per operand), so saying "no gradient" would be a false statement about
     # mathematics rather than a statement about what is built. It is not built because the reverse

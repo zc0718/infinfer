@@ -365,14 +365,16 @@ infr_status infr_matmul_output_shape(const infr_shape *a_shape, const infr_shape
 /**
  * @brief [en] Rank-2 matrix product `out[M,N] = a[M,K] * b`, as an L2 composition of `fc`.
  * @brief [zh] 秩 2 矩阵乘 `out[M,N] = a[M,K] * b`，作为 `fc` 的 L2 组合。
- * @param a [en] Rank-2 fp32 `[M, K]`; must not be NULL.
- * @param a [zh] 秩 2 fp32 `[M, K]`；不得为 NULL。
- * @param b [en] Rank-2 fp32 `[K, N]`, or `[N, K]` when `transpose_b` is 1.
- * @param b [zh] 秩 2 fp32 `[K, N]`；`transpose_b` 为 1 时是 `[N, K]`。
+ * @param a [en] Rank-2 fp32 or fp16 `[M, K]`; must not be NULL.
+ * @param a [zh] 秩 2 fp32 或 fp16 `[M, K]`；不得为 NULL。
+ * @param b [en] Rank-2 fp32 or fp16 `[K, N]`, or `[N, K]` when `transpose_b` is 1.
+ * @param b [zh] 秩 2 fp32 或 fp16 `[K, N]`；`transpose_b` 为 1 时是 `[N, K]`。
  * @param params [en] Layout selector; must not be NULL.
  * @param params [zh] 布局选择；不得为 NULL。
- * @param out [en] Rank-2 fp32 `[M, N]`, already the shape `infr_matmul_output_shape` returns.
- * @param out [zh] 秩 2 fp32 `[M, N]`，形状已等于 `infr_matmul_output_shape` 的返回值。
+ * @param out [en] Rank-2 fp32 or fp16 `[M, N]` with the input dtype, already the shape
+ *            `infr_matmul_output_shape` returns.
+ * @param out [zh] 秩 2 fp32 或 fp16 `[M, N]`（dtype 与输入相同），形状已等于
+ *            `infr_matmul_output_shape` 的返回值。
  * @param workspace [en] Scratch. With `transpose_b == 1` nothing is taken; with `transpose_b == 0`
  *            it needs `N * K * sizeof(float)` bytes to hold `b` transposed once, which turns
  *            `M * N * K` strided reads into `N * K` of them. The cursor is rewound on every path.
@@ -500,10 +502,11 @@ infr_status infr_max_pool2d_f32(const infr_tensor *input, const infr_pool_params
 /**
  * @brief [en] Global average pooling: mean over H and W, per channel.
  * @brief [zh] 全局平均池化：对 H、W 求均值，逐通道。
- * @param input [en] Rank-4 NHWC input, `[1, in_h, in_w, channels]`.
- * @param input [zh] 4 维 NHWC 输入，`[1, in_h, in_w, channels]`。
- * @param output [en] Rank-4 NHWC output that must already be `[1, 1, 1, channels]`.
- * @param output [zh] 4 维 NHWC 输出，必须已等于 `[1, 1, 1, channels]`。
+ * @param input [en] Rank-4 NHWC input, `[1, in_h, in_w, channels]`, fp32 or fp16.
+ * @param input [zh] 4 维 NHWC 输入，`[1, in_h, in_w, channels]`，fp32 或 fp16。
+ * @param output [en] Rank-4 NHWC output that must already be `[1, 1, 1, channels]` and match
+ *            the input dtype.
+ * @param output [zh] 4 维 NHWC 输出，必须已等于 `[1, 1, 1, channels]` 且 dtype 与输入相同。
  * @param workspace [en] Scratch source; rewound before returning, on every path.
  * @param workspace [zh] 临时空间来源；任何返回路径上都会先回退。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a non-rank-4 tensor,
@@ -866,12 +869,12 @@ infr_status infr_pad_output_shape(const infr_tensor *input, const infr_pad_param
 /**
  * @brief [en] Copy `input` into `output` and fill the rest with `params->value`.
  * @brief [zh] 把 `input` 拷进 `output`，其余位置填 `params->value`。
- * @param input [en] fp32 input; must not be NULL.
- * @param input [zh] fp32 输入；不得为 NULL。
+ * @param input [en] fp32 or fp16 input; must not be NULL.
+ * @param input [zh] fp32 或 fp16 输入；不得为 NULL。
  * @param params [en] Padding; must not be NULL.
  * @param params [zh] 填充参数；不得为 NULL。
- * @param output [en] fp32 output whose shape must equal `infr_pad_output_shape`.
- * @param output [zh] fp32 输出，其形状必须等于 `infr_pad_output_shape`。
+ * @param output [en] output with the same dtype and shape `infr_pad_output_shape`.
+ * @param output [zh] 与输入 dtype 相同、形状等于 `infr_pad_output_shape` 的输出。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for a null or non-fp32 argument, a rank mismatch,
  *         or an output whose shape is not the padded one; INFR_ERR_NOT_IMPLEMENTED when the
  *         `copy` kernel is missing.

@@ -49,6 +49,12 @@ void fill(int8_t* row, uint32_t count, int8_t value) {
     }
 }
 
+void fill(uint16_t* row, uint32_t count, uint16_t value) {
+    for (uint32_t i = 0U; i < count; ++i) {
+        row[i] = value;
+    }
+}
+
 /* The byte a quantised pad writes: in the quantised domain "zero" is the **zero point**, not the
  * byte `0`. Writing `0` into a tensor whose zero point is `-1` (this detector's input) would fill
  * the border with a real value one step away from zero, and the first convolution would see a
@@ -192,6 +198,15 @@ infr_status infr_pad_output_shape(const infr_tensor* input, const infr_pad_param
 }
 
 infr_status infr_pad_f32(const infr_tensor* input, const infr_pad_params* params, infr_tensor* output) {
+    if (input == nullptr || params == nullptr || output == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (input->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16) {
+        if (!infr_detail::same_quant_mapping(input->quant, output->quant)) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        return pad_body<uint16_t>(input, params, output, infr_f16_from_f32(params->value), INFR_DTYPE_F16);
+    }
     return pad_body<float>(input, params, output, params->value, INFR_DTYPE_F32);
 }
 

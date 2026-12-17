@@ -251,3 +251,73 @@ TEST(GraphFp16Layout, SplitKeepsRawBits) {
         EXPECT_EQ(input[p * 4U + 3U], half1[p * 2U + 1U]);
     }
 }
+
+TEST(GraphFp16Layout, MatmulUsesFp16Fc) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t a_dims[2] = {1U, 2U};
+    const uint32_t b_dims[2] = {2U, 2U};
+    const uint32_t out_dims[2] = {1U, 2U};
+    uint16_t a_data[2] = {f16(2.0F), f16(-1.0F)};
+    uint16_t b_data[4] = {f16(0.5F), f16(3.0F), f16(-2.0F), f16(4.0F)};
+    uint16_t out_data[2] = {};
+    infr_tensor a = make_f16_tensor(a_data, a_dims, 2U);
+    infr_tensor b = make_f16_tensor(b_data, b_dims, 2U);
+    infr_tensor output = make_f16_tensor(out_data, out_dims, 2U);
+    infr_matmul_params params{};
+    params.transpose_b = 0U;
+    alignas(8) uint8_t workspace_bytes[512] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    ASSERT_EQ(INFR_OK, infr_matmul_f32(&a, &b, &params, &output, &workspace));
+    EXPECT_EQ(f16(3.0F), out_data[0]);
+    EXPECT_EQ(f16(2.0F), out_data[1]);
+
+    params.transpose_b = 1U;
+    ASSERT_EQ(INFR_OK, infr_matmul_f32(&a, &b, &params, &output, &workspace));
+    EXPECT_EQ(f16(-2.0F), out_data[0]);
+    EXPECT_EQ(f16(-8.0F), out_data[1]);
+}
+
+TEST(GraphFp16Layout, PadCopiesF16AndRoundsFill) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t in_dims[1] = {2U};
+    const uint32_t out_dims[1] = {4U};
+    uint16_t in_data[2] = {f16(1.5F), f16(-2.0F)};
+    uint16_t out_data[4] = {};
+    infr_tensor input = make_f16_tensor(in_data, in_dims, 1U);
+    infr_tensor output = make_f16_tensor(out_data, out_dims, 1U);
+    infr_pad_params params{};
+    params.rank = 1U;
+    params.before[0] = 1U;
+    params.after[0] = 1U;
+    params.value = -1.5F;
+    ASSERT_EQ(INFR_OK, infr_pad_f32(&input, &params, &output));
+    EXPECT_EQ(f16(-1.5F), out_data[0]);
+    EXPECT_EQ(in_data[0], out_data[1]);
+    EXPECT_EQ(in_data[1], out_data[2]);
+    EXPECT_EQ(f16(-1.5F), out_data[3]);
+}
+
+TEST(GraphFp16Layout, MeanAccumulatesInF32ThenRounds) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t in_dims[4] = {1U, 2U, 2U, 1U};
+    const uint32_t out_dims[4] = {1U, 1U, 1U, 1U};
+    const float values[4] = {1.5F, -0.25F, 3.0F, 0.125F};
+    uint16_t in_data[4] = {};
+    for (std::size_t i = 0U; i < 4U; ++i) {
+        in_data[i] = f16(values[i]);
+    }
+    uint16_t out_data[1] = {};
+    infr_tensor input = make_f16_tensor(in_data, in_dims, 4U);
+    infr_tensor output = make_f16_tensor(out_data, out_dims, 4U);
+    alignas(8) uint8_t workspace_bytes[256] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    ASSERT_EQ(INFR_OK, infr_mean_hw_f32(&input, &output, &workspace));
+    float total = 0.0F;
+    for (std::size_t i = 0U; i < 4U; ++i) {
+        total += infr_f16_to_f32(in_data[i]);
+    }
+    const float expected = total * (1.0F / 4.0F);
+    EXPECT_EQ(static_cast<unsigned>(f16(expected)), static_cast<unsigned>(out_data[0]));
+}
