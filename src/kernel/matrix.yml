@@ -1659,7 +1659,7 @@ composed:
     # 那条——`infr_conv_transpose_i8` 存在而**没有东西判它**——而填上它要三件事而不是两件：那个
     # 测试、让 int32 偏置能与 int8 输出并列的 `i32_operand` 格，以及节点里的 dtype 分支（它原先
     # 无条件调用 fp32 例程，于是那个能力就在一次调用之外却不可达）。
-    dtype_quant: [[fp32, none], [int8, tensor]]
+    dtype_quant: [[fp32, none], [fp16, none], [int8, tensor]]
     # `no-grad`, but not for the reason that stood here. "The reverse is itself a convolution with a
     # flipped filter -- a different operator, not a derivative of this one" is right about the shape
     # of the arithmetic and wrong about whether we could do it: `infr_conv2d_f32` **is** that

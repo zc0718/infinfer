@@ -1514,10 +1514,12 @@ infr_status infr_conv_transpose_output_shape(const infr_conv_transpose_params *p
                                              infr_shape *out_shape);
 
 /**
- * @brief [en] fp32 transpose convolution over an NHWC tensor.
- * @brief [zh] 在 NHWC 张量上做 fp32 转置卷积。
- * @param input [en] Rank-4 NHWC input, `[1, in_h, in_w, in_channels]`.
- * @param input [zh] 4 维 NHWC 输入，`[1, in_h, in_w, in_channels]`。
+ * @brief [en] fp32/fp16 transpose convolution over an NHWC tensor.
+ * @brief [zh] 在 NHWC 张量上做 fp32/fp16 转置卷积。
+ * @param input [en] Rank-4 NHWC fp32/fp16 input, `[1, in_h, in_w, in_channels]`; input, filter
+ *             and output must share fp32 or fp16 dtype.
+ * @param input [zh] 4 维 NHWC fp32/fp16 输入，`[1, in_h, in_w, in_channels]`；输入、滤波器与
+ *            输出必须同为 fp32 或同为 fp16。
  * @param filter [en] OHWI filter, `[out_channels, kernel_h, kernel_w, in_channels]` -- the same
  *             layout the forward convolution reads, which is also the one TFLite stores. Measured
  *             rather than assumed: two real models carry `[64, 3, 4, 64]` and `[32, 3, 4, 32]`
@@ -1529,15 +1531,22 @@ infr_status infr_conv_transpose_output_shape(const infr_conv_transpose_params *p
  * @param bias [zh] 可选的 `[out_channels]`；NULL 表示无偏置。每个输出像素应用一次。
  * @param params [en] Geometry; cross-checked against the tensors, never trusted.
  * @param params [zh] 几何参数；与张量核对，绝不直接相信。
- * @param output [en] fp32 `[1, out_h, out_w, out_channels]`; every element is written.
- * @param output [zh] fp32 `[1, out_h, out_w, out_channels]`；每个元素都会被写。
- * @param workspace [en] Scratch source; must hold `out_channels + in_channels` floats (one
- *             accumulator and one gathered input row).
- * @param workspace [zh] 临时空间来源；需能放下 `out_channels + in_channels` 个 float（一份累加器与
- *            一行 gather 到的输入）。
+ * @param output [en] fp32/fp16 `[1, out_h, out_w, out_channels]`; every element is written.
+ * @param output [zh] fp32/fp16 `[1, out_h, out_w, out_channels]`；每个元素都会被写。
+ * @param workspace [en] Scratch source; must hold `out_channels + in_channels` floats for fp32
+ *             (one accumulator and one gathered input row), or `2 * (out_channels + in_channels)`
+ *             floats for fp16 (plus a converted filter row and f32 output pixel).
+ * @param workspace [zh] 临时空间来源；fp32 需 `out_channels + in_channels` 个 float（一份累加器与
+ *            一行 gather 到的输入），fp16 需 `2 * (out_channels + in_channels)` 个 float（再加
+ *            一行展开后的滤波器与 f32 输出像素）。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments or a shape that disagrees with
- *         `params`; INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_BUFFER_TOO_SMALL when the
- *         workspace is short; INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ *         `params`; INFR_ERR_UNSUPPORTED for mixed or non-fp32/fp16 tensors;
+ *         INFR_ERR_BUFFER_TOO_SMALL when the workspace is short;
+ *         INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ * @note [en] fp16 is storage/IO only: input/filter rows are widened to f32 for the registered
+ *            `fc`/`add` cells and each output pixel rounds once with `infr_f16_from_f32`.
+ * @note [zh] fp16 仅作存储/IO：输入/滤波器行先扩成 f32 交给已注册的 `fc`/`add` 格，每个输出像素
+ *            最后用 `infr_f16_from_f32` 舍入一次。
  * @note [en] The loop is written from the **output's** point of view: a stride greater than one would
  *            leave holes in any input-driven formulation, so each output pixel asks which filter taps
  *            land on a real input pixel and which do not. The dot products are calls to the

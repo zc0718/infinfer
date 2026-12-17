@@ -973,7 +973,7 @@ Composed operators
      - k5_composed
    * - ``transpose_conv``
      - ``fc``, ``add``
-     - fp32/none, int8/tensor
+     - fp32/none, fp16/none, int8/tensor
      - TRANSPOSE_CONV
      - ConvTranspose
      - pending

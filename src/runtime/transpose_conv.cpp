@@ -148,7 +148,10 @@ infr_status infr_conv_transpose_f32(const infr_tensor* input, const infr_tensor*
      *
      * dtype 检查排在几何之前，理由与前向卷积相同：契约说"不支持的 dtype 回答 UNSUPPORTED"，而张量
      * 类型错了的调用方不该先被告知滤波器形状有问题。 */
-    if (!infr_detail::is_f32(input) || !infr_detail::is_f32(filter) || !infr_detail::is_f32(output)) {
+    const bool f32_pair = infr_detail::is_f32(input) && infr_detail::is_f32(filter) && infr_detail::is_f32(output);
+    const bool f16_pair =
+        input->dtype == INFR_DTYPE_F16 && filter->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
+    if (!f32_pair && !f16_pair) {
         return INFR_ERR_UNSUPPORTED;
     }
     transpose_plan plan{};
@@ -184,6 +187,86 @@ infr_status infr_conv_transpose_f32(const infr_tensor* input, const infr_tensor*
     }
     float* acc = (float*)acc_raw;
     float* row = (float*)row_raw;
+    if (f16_pair) {
+        void* weight_raw = nullptr;
+        void* pixel_raw = nullptr;
+        if (infr_workspace_alloc(workspace, (size_t)plan.in_c * sizeof(float), sizeof(float), &weight_raw) != INFR_OK ||
+            infr_workspace_alloc(workspace, (size_t)plan.out_c * sizeof(float), sizeof(float), &pixel_raw) != INFR_OK) {
+            (void)infr_workspace_release(workspace, mark);
+            return INFR_ERR_BUFFER_TOO_SMALL;
+        }
+        auto* weight_buf = (float*)weight_raw;
+        auto* pixel_buf = (float*)pixel_raw;
+        const auto* input_rows16 = (const uint16_t*)input->data;
+        const auto* taps16 = (const uint16_t*)filter->data;
+        auto* out16 = (uint16_t*)output->data;
+        for (uint32_t oh = 0U; oh < plan.out_h; ++oh) {
+            for (uint32_t ow = 0U; ow < plan.out_w; ++ow) {
+                std::memset(pixel_buf, 0, (size_t)plan.out_c * sizeof(float));
+                if (bias != nullptr) {
+                    const void* sources[2] = {bias, pixel_buf};
+                    void* dest = pixel_buf;
+                    status = sum_vec->fn(sources, &dest, plan.out_c, nullptr);
+                    if (status != INFR_OK) {
+                        goto f16_cleanup;
+                    }
+                }
+                for (uint32_t kh = 0U; kh < plan.kh; ++kh) {
+                    const long long numerator_h = (long long)oh + (long long)plan.pad_top - (long long)kh;
+                    if (numerator_h < 0 || (numerator_h % (long long)plan.stride_h) != 0) {
+                        continue;
+                    }
+                    const long long ih = numerator_h / (long long)plan.stride_h;
+                    if (ih < 0 || (uint64_t)ih >= plan.in_h) {
+                        continue;
+                    }
+                    for (uint32_t kw = 0U; kw < plan.kw; ++kw) {
+                        const long long numerator_w = (long long)ow + (long long)plan.pad_left - (long long)kw;
+                        if (numerator_w < 0 || (numerator_w % (long long)plan.stride_w) != 0) {
+                            continue;
+                        }
+                        const long long iw = numerator_w / (long long)plan.stride_w;
+                        if (iw < 0 || (uint64_t)iw >= plan.in_w) {
+                            continue;
+                        }
+                        const uint16_t* source16 = input_rows16 + ((((size_t)ih * plan.in_w) + (size_t)iw) * plan.in_c);
+                        for (uint32_t ic = 0U; ic < plan.in_c; ++ic) {
+                            row[ic] = infr_f16_to_f32(source16[ic]);
+                        }
+                        for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
+                            const uint16_t* weight16 =
+                                taps16 + (((((size_t)oc * plan.kh) + kh) * plan.kw) + kw) * plan.in_c;
+                            for (uint32_t ic = 0U; ic < plan.in_c; ++ic) {
+                                weight_buf[ic] = infr_f16_to_f32(weight16[ic]);
+                            }
+                            const void* sources[2] = {row, weight_buf};
+                            void* dest = &acc[oc];
+                            status = dot->fn(sources, &dest, plan.in_c, nullptr);
+                            if (status != INFR_OK) {
+                                goto f16_cleanup;
+                            }
+                        }
+                        {
+                            const void* sources[2] = {acc, pixel_buf};
+                            void* dest = pixel_buf;
+                            status = sum_vec->fn(sources, &dest, plan.out_c, nullptr);
+                            if (status != INFR_OK) {
+                                goto f16_cleanup;
+                            }
+                        }
+                    }
+                }
+                uint16_t* pixel16 = out16 + (((size_t)oh * plan.out_w) + ow) * plan.out_c;
+                for (uint32_t oc = 0U; oc < plan.out_c; ++oc) {
+                    pixel16[oc] = infr_f16_from_f32(pixel_buf[oc]);
+                }
+            }
+        }
+        status = INFR_OK;
+    f16_cleanup:
+        (void)infr_workspace_release(workspace, mark);
+        return status;
+    }
     const float* input_rows = (const float*)input->data;
     const float* taps = (const float*)filter->data;
     float* out = (float*)output->data;
