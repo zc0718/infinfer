@@ -151,6 +151,39 @@ TEST(GraphFp16Layout, NearestResizeKeepsRawBits) {
     }
 }
 
+TEST(GraphFp16Layout, BilinearResizeMatchesF32ThenRounds) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t in_dims[4] = {1U, 2U, 2U, 1U};
+    const uint32_t out_dims[4] = {1U, 3U, 3U, 1U};
+    const float in_values[4] = {1.0F, 2.0F, 3.0F, 4.0F};
+    uint16_t src_data[4] = {};
+    float src_f32[4] = {};
+    for (std::size_t i = 0U; i < 4U; ++i) {
+        src_data[i] = f16(in_values[i]);
+        src_f32[i] = infr_f16_to_f32(src_data[i]);
+    }
+    uint16_t dst_data[9] = {};
+    float dst_f32[9] = {};
+    infr_tensor input16 = make_f16_tensor(src_data, in_dims, 4U);
+    infr_tensor output16 = make_f16_tensor(dst_data, out_dims, 4U);
+    infr_tensor input32 = make_f32_tensor(src_f32, in_dims, 4U);
+    infr_tensor output32 = make_f32_tensor(dst_f32, out_dims, 4U);
+    infr_resize_params params{};
+    params.rank = 4U;
+    params.mode = INFR_RESIZE_BILINEAR;
+    for (uint32_t a = 0U; a < 4U; ++a) {
+        params.out_dims[a] = out_dims[a];
+    }
+    infr_shape expected{};
+    ASSERT_EQ(INFR_OK, infr_resize_output_shape(&input16.shape, &params, &expected));
+    EXPECT_EQ(9U, expected.elem_count);
+    ASSERT_EQ(INFR_OK, infr_resize_f32(&input32, &params, &output32));
+    ASSERT_EQ(INFR_OK, infr_resize_f32(&input16, &params, &output16));
+    for (std::size_t i = 0U; i < 9U; ++i) {
+        EXPECT_EQ(infr_f16_from_f32(dst_f32[i]), dst_data[i]) << "element " << i;
+    }
+}
+
 TEST(GraphFp16Layout, MaxPoolUsesF16NegInfPad) {
     ASSERT_EQ(INFR_OK, infr_kernel_init());
     const uint32_t in_dims[4] = {1U, 3U, 3U, 1U};

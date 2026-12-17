@@ -993,11 +993,13 @@ infr_status infr_resize_output_shape(const infr_shape *input_shape, const infr_r
                                      infr_shape *out_shape);
 
 /**
- * @brief [en] Nearest resize: the input walked in output order, one `copy` per run, in fp32 or
+ * @brief [en] Resize: nearest walks the input in output order with one `copy` per run; bilinear
+ *        interpolates H/W with ONNX `half_pixel` weights. Supports fp32, fp16 and (nearest only)
  *        int8.
- * @brief [zh] 最近邻缩放：按输出顺序走输入，每一段一次 `copy`，支持 fp32 或 int8。
- * @param input [en] fp32 unquantised or int8 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
- * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32 未量化或 int8 张量。
+ * @brief [zh] 缩放：最近邻按输出顺序走输入，每一段一次 `copy`；双线性在 H/W 上使用 ONNX
+ *        `half_pixel` 权重插值。支持 fp32、fp16 以及（仅最近邻）int8。
+ * @param input [en] fp32/fp16 unquantised or int8 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
+ * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32/fp16 未量化或 int8 张量。
  * @param params [en] Target extents and the interpolation rule.
  * @param params [zh] 目标长度与插值规则。
  * @param output [en] Output with the input's dtype whose shape must already equal
@@ -1005,20 +1007,22 @@ infr_status infr_resize_output_shape(const infr_shape *input_shape, const infr_r
  * @param output [zh] 与输入同 dtype 的输出，形状必须已等于 `infr_resize_output_shape`；
  *               数据会被覆盖。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a rank or shape mismatch, or an
- *         extent below 1; INFR_ERR_UNSUPPORTED for a dtype other than fp32/int8, a mixed-dtype
- *         pair, an unimplemented mode, or more than `UINT32_MAX` outputs; INFR_ERR_NOT_IMPLEMENTED
- *         when `copy` is not registered.
- * @note [en] No workspace: the integer mapping is monotone, so the output is written straight
- *            from the input in order. An integer upscale of `s` costs one call per `s` outputs;
- *            a downscale costs one call per output, and that is stated rather than optimised
- *            away, because those outputs really do read non-adjacent inputs.
- * @note [zh] 不需要工作区：整数映射单调，输出按顺序直接从输入写出。整数上采样 `s` 倍时
- *            每 `s` 个输出一次调用；降采样每输出一次，这一点写出来而不是「优化掉」，
+ *         extent below 1; INFR_ERR_UNSUPPORTED for a dtype other than fp32/fp16/int8, a mixed-
+ *         dtype pair, bilinear on int8 or a non-NHWC/incompatible shape, an unimplemented mode,
+ *         or more than `UINT32_MAX` outputs; INFR_ERR_NOT_IMPLEMENTED when `copy` is not
+ *         registered.
+ * @note [en] Nearest needs no workspace: the integer mapping is monotone, so the output is
+ *            written straight from the input in order. An integer upscale of `s` costs one call
+ *            per `s` outputs; a downscale costs one call per output, and that is stated rather
+ *            than optimised away, because those outputs really do read non-adjacent inputs.
+ * @note [zh] 最近邻不需要工作区：整数映射单调，输出按顺序直接从输入写出。整数上采样 `s`
+ *            倍时每 `s` 个输出一次调用；降采样每输出一次，这一点写出来而不是「优化掉」，
  *            因为那些输出读的确实是不同邻的输入。
- * @note [en] Bilinear is a separate row, not a flag here: it reads four neighbours per output
- *            and needs arithmetic over a window, which is a different kernel set.
- * @note [zh] 双线性是单独一行，而不是这里的一个开关：它每个输出读四个邻点并做带权求和，
- *            需要的是另一套内核。
+ * @note [en] Bilinear is a separate path for fp32/fp16 NHWC rank-4 tensors: it reads four
+ *            neighbours per output, accumulates in fp32, and for fp16 rounds once with
+ *            `infr_f16_from_f32`. Int8 bilinear is refused rather than approximated.
+ * @note [zh] 双线性是 fp32/fp16 NHWC 四维张量的单独路径：每个输出读四个邻点，在 fp32 中
+ *            累加，fp16 最后用 `infr_f16_from_f32` 舍入一次。int8 双线性一律拒绝而不是近似。
  * @since 0.1.0
  */
 infr_status infr_resize_f32(const infr_tensor *input, const infr_resize_params *params, infr_tensor *output);

@@ -35,10 +35,12 @@
  * nearest never needs a gather, because the mapping is monotone. The output is
  * written once, in order, straight from the input.
  *
- * Bilinear is deliberately absent. It reads four neighbours per output and sums
- * them with weights, which is arithmetic over a window -- the shape `conv2d`
- * has (`fc` + `add`), not the shape a `copy` has. Folding it in here would make
- * this file two operators and would hide that it needs a different kernel set.
+ * Bilinear is a separate path inside this function rather than a flag on nearest:
+ * it reads four neighbours per output and sums them with weights, which is
+ * arithmetic over a window -- the shape `conv2d` has (`fc` + `add`), not the
+ * shape a `copy` has. Its fp16 pair converts the neighbours to f32, accumulates
+ * in the fp32 weight order, then rounds once with `infr_f16_from_f32`, matching
+ * the scalar reference rule.
  *
  * 决定这个算子的有两点，且都不是布局问题而是算术问题。
  *
@@ -278,19 +280,24 @@ infr_status infr_resize_f32(const infr_tensor* input, const infr_resize_params* 
          * batch and channel extents are unchanged. Along H and W the value is the separable
          * weighted sum of the four neighbours; every other axis is copied. Anything else is
          * refused rather than approximated, because a resize that silently interpolates the
-         * channel axis would change a model's numbers in a way no shape check would catch.
+         * channel axis would change a model's numbers in a way no shape check would catch. Both
+         * fp32 and fp16 pairs are accepted; fp16 does the weighted sum in f32 and rounds once.
          *
          * 插值，以及它允许插成的形状：NHWC 四维张量、且批次与通道长度不变。在 H 与 W 上，值是四个
          * 邻居的可分离加权和；其余轴直接拷贝。别的形状一律拒绝而不是近似——一个悄悄对通道轴插值的
          * 缩放，会用任何形状检查都抓不到的方式改变一个模型的数字。 */
-        if (input->dtype != INFR_DTYPE_F32 || output->dtype != INFR_DTYPE_F32) {
+        const bool f16_pair = input->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
+        const bool f32_pair = input->dtype == INFR_DTYPE_F32 && output->dtype == INFR_DTYPE_F32;
+        if (!f16_pair && !f32_pair) {
             return INFR_ERR_UNSUPPORTED;
         }
         if (plan.rank != 4U || plan.in_dims[0] != plan.out_dims[0] || plan.in_dims[3] != plan.out_dims[3]) {
             return INFR_ERR_UNSUPPORTED;
         }
-        const auto* in = static_cast<const float*>(input->data);
-        auto* out = static_cast<float*>(output->data);
+        const auto* in = f16_pair ? nullptr : static_cast<const float*>(input->data);
+        const auto* in16 = f16_pair ? static_cast<const uint16_t*>(input->data) : nullptr;
+        auto* out = f16_pair ? nullptr : static_cast<float*>(output->data);
+        auto* out16 = f16_pair ? static_cast<uint16_t*>(output->data) : nullptr;
         const uint32_t height = plan.in_dims[1];
         const uint32_t width = plan.in_dims[2];
         const uint32_t channels = plan.in_dims[3];
@@ -310,8 +317,14 @@ infr_status infr_resize_f32(const infr_tensor* input, const infr_resize_params* 
                 const size_t col1 = static_cast<size_t>(tx.hi) * channels;
                 const size_t dst = ((static_cast<size_t>(y) * out_width) + x) * channels;
                 for (uint32_t c = 0U; c < channels; ++c) {
-                    out[dst + c] = (w00 * in[row0 + col0 + c]) + (w01 * in[row0 + col1 + c]) +
-                                   (w10 * in[row1 + col0 + c]) + (w11 * in[row1 + col1 + c]);
+                    const auto load = [&](size_t at) -> float { return f16_pair ? infr_f16_to_f32(in16[at]) : in[at]; };
+                    const float value = (w00 * load(row0 + col0 + c)) + (w01 * load(row0 + col1 + c)) +
+                                        (w10 * load(row1 + col0 + c)) + (w11 * load(row1 + col1 + c));
+                    if (f16_pair) {
+                        out16[dst + c] = infr_f16_from_f32(value);
+                    } else {
+                        out[dst + c] = value;
+                    }
                 }
             }
         }

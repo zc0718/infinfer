@@ -138,7 +138,8 @@
       "GraphFp16Layout/TransposeKeepsRawBits"
     ],
     "composed/resize/fp16/none": [
-      "GraphFp16Layout/NearestResizeKeepsRawBits"
+      "GraphFp16Layout/NearestResizeKeepsRawBits",
+      "GraphFp16Layout/BilinearResizeMatchesF32ThenRounds"
     ],
     "composed/matmul/fp16/none": [
       "GraphFp16Layout/MatmulUsesFp16Fc"
