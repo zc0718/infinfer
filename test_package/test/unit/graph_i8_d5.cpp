@@ -178,6 +178,32 @@ TEST(GraphI8Arith, AddAndSubRequantiseWithSlotRecords) {
     EXPECT_EQ((std::vector<std::int8_t>{8, -24, 12}), difference);
 }
 
+TEST(GraphI8Arith, AsymmetricZeroPointsSurviveThreeRecordAddSubMulAndSat) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    /* Ratio one for add/sub: each term is scaled by its own record, only the sum clamps. */
+    const infr_quant qa = per_tensor(0.25F, -100);
+    const infr_quant qb = per_tensor(0.25F, 50);
+    const infr_quant qy = per_tensor(0.25F, -10);
+    const std::vector<std::int8_t> a = {-128, 100, 0, 10, -100};
+    const std::vector<std::int8_t> b = {127, -128, 50, 20, -100};
+    std::vector<std::int8_t> sum;
+    std::vector<std::int8_t> difference;
+    ASSERT_EQ(INFR_OK, run_i8_binary("add", qa, qb, qy, a, b, &sum));
+    ASSERT_EQ(INFR_OK, run_i8_binary("sub", qa, qb, qy, a, b, &difference));
+    EXPECT_EQ((std::vector<std::int8_t>{39, 12, 90, 70, -128}), sum);
+    EXPECT_EQ((std::vector<std::int8_t>{-115, 127, 90, 127, 127}), difference);
+
+    /* Mul ratio = 0.5 * 0.5 / 0.25 = 1, with both input zero points non-zero. */
+    const infr_quant ma = per_tensor(0.5F, -20);
+    const infr_quant mb = per_tensor(0.5F, 40);
+    const infr_quant my = per_tensor(0.25F, -7);
+    const std::vector<std::int8_t> left = {127, -128, 0, 5, 10};
+    const std::vector<std::int8_t> right = {127, -128, 40, 50, 10};
+    std::vector<std::int8_t> product;
+    ASSERT_EQ(INFR_OK, run_i8_binary("mul", ma, mb, my, left, right, &product));
+    EXPECT_EQ((std::vector<std::int8_t>{127, 127, -7, 127, -128}), product);
+}
+
 TEST(GraphI8Activation, Relu6MatchesQuantizedDefinition) {
     ASSERT_EQ(INFR_OK, infr_kernel_init());
     const infr_quant q = per_tensor(0.05F, -100);
