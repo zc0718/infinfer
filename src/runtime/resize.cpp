@@ -236,8 +236,9 @@ infr_status infr_resize_f32(const infr_tensor* input, const infr_resize_params* 
      *
      * 与 `max_pool2d` 相同：int8 配任意量化都接受，因为最近邻缩放从不比较或合并值——它只
      * 复制——所以不需要量化性质，拒绝一个记录只会把本算子能服务的张量挡在门外。 */
-    const bool input_ok = infr_detail::is_f32(input) || input->dtype == INFR_DTYPE_I8;
-    const bool output_ok = infr_detail::is_f32(output) || output->dtype == INFR_DTYPE_I8;
+    const bool input_ok = infr_detail::is_f32(input) || input->dtype == INFR_DTYPE_I8 || input->dtype == INFR_DTYPE_F16;
+    const bool output_ok =
+        infr_detail::is_f32(output) || output->dtype == INFR_DTYPE_I8 || output->dtype == INFR_DTYPE_F16;
     if (!input_ok || !output_ok || input->dtype != output->dtype) {
         return INFR_ERR_UNSUPPORTED;
     }

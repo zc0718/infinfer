@@ -1153,7 +1153,7 @@ composed:
     onnx: [{op: Transpose}]
     uses: [copy]
     kat: k5_composed
-    dtype_quant: [[fp32, none], [int8, none]]
+    dtype_quant: [[fp32, none], [int8, none], [fp16, none]]
     # `node: true` and `done`, and the note this row shared with its siblings was wrong in both
     # clauses. "Layout is not arithmetic ... nothing to update behind it" conflated "no own weight"
     # with "no gradient": a transpose in the middle of a graph still owes its input the permutation
@@ -1249,7 +1249,7 @@ composed:
     # 没有自己的 KAT 链：这个节点由图层单元测试判定（两半都与直接拷贝对照），而 `pending` 是矩阵里
     # "没有已提交的夹具路径"那个词，它不等于一个空主张。
     kat: pending
-    dtype_quant: [[fp32, none], [int8, none]]
+    dtype_quant: [[fp32, none], [int8, none], [fp16, none]]
     grad: no-grad
     grad_why: >-
       the reverse of a split is a concat, and `concat` has no reverse either: attributing a gradient
@@ -1272,7 +1272,7 @@ composed:
     # 随 `infr_graph_slot.shape` 到达。这是第一行"组合"不再等于"图���不到"——所以普查读这个键，
     # 而不是继续假定按节划分还能回答那个问题。
     node: true
-    dtype_quant: [[fp32, none], [int8, none]]
+    dtype_quant: [[fp32, none], [int8, none], [fp16, none]]
     # `STRIDED_SLICE` is claimed on this row rather than as a new operator because `step` is
     # already part of the slice contract -- a strided slice is a slice whose `step` is not 1, and
     # a second row would be two names for one body. The one thing TFLite allows and this contract
@@ -1326,7 +1326,7 @@ composed:
     uses: [copy]
     kat: k5_composed
     node: true
-    dtype_quant: [[fp32, none], [int8, none]]
+    dtype_quant: [[fp32, none], [int8, none], [fp16, none]]
     grad: no-grad
     grad_why: >-
       the derivative depends on the sampling mode (nearest has no unique derivative where two
@@ -1451,7 +1451,7 @@ composed:
     uses: [copy]
     kat: pending
     node: true
-    dtype_quant: [[fp32, none], [int8, none]]
+    dtype_quant: [[fp32, none], [int8, none], [fp16, none]]
     grad: no-grad
     grad_why: >-
       the output is the inputs rearranged, so the reverse is the same runs read back in: it exists,
@@ -1476,7 +1476,7 @@ composed:
     # `params.axis` 拼接。节点模型本来就带输入数组，所以没有新东西——但参数自带一个计数，而图会拒绝两者
     # 不一致，而不是让例程读过它拿到的数组末尾。
     node: true
-    dtype_quant: [[fp32, none], [int8, none]]
+    dtype_quant: [[fp32, none], [int8, none], [fp16, none]]
     # Layout is not arithmetic and none of these three carries a weight, so a model that
     # adapts has nothing to update behind it. The reverse pass has no node for them either:
     # they are executor-level calls, and a layout operator only becomes differentiable once
@@ -1699,7 +1699,7 @@ composed:
     # 可派发的也都齐了，只差这一个，于是图只能靠调例程才能到它。
     node: true
     kat: graph_kat_k2_conv_micro
-    dtype_quant: [[fp32, none], [int8, none]]
+    dtype_quant: [[fp32, none], [int8, none], [fp16, none]]
     grad: no-grad
     grad_why: >-
       the same decision as the `max` kernel it is built from: this operator returns the pooled

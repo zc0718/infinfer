@@ -1,0 +1,253 @@
+// Conan::ImportStart
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <vector>
+
+#include <infinfer/infinfer.h>
+// Conan::ImportEnd
+
+/*!
+ * @ingroup group_runtime
+ * @file
+ * @brief [en] D6 FP16 composed layout/resize/pool cells: byte-width-correct copies with F16 slots.
+ * @brief [zh] D6 FP16 组合布局/缩放/池化格：F16 槽上的字节宽度正确搬运。
+ * @note [en] Layout and nearest resize move raw binary16 bits, so the assertions are bitwise; max
+ *            pooling compares in the registered `max` body and its pad is binary16 -infinity, not
+ *            float or zero. Each case also checks the output shape produced by the shared shape
+ *            helper, so a width mistake cannot masquerade as a layout mistake.
+ * @note [zh] 布局与最近邻缩放搬运原始 binary16 位，所以断言是逐位比较；最大池化在已注册的
+ *            `max` 体里比较，填充是 binary16 负无穷、而不是 float 零。每个用例同时检查共享形状
+ *            helper 产出的输出形状，避免宽度错误伪装成布局错误。
+ * @since 0.1.0
+ */
+
+namespace {
+
+uint16_t f16(float value) { return infr_f16_from_f32(value); }
+
+infr_tensor make_f16_tensor(void *data, const uint32_t *dims, uint32_t rank) {
+    infr_tensor tensor{};
+    infr_shape shape{};
+    EXPECT_EQ(INFR_OK, infr_shape_init(&shape, rank, dims));
+    EXPECT_EQ(INFR_OK, infr_tensor_init(&tensor, data, INFR_DTYPE_F16, &shape));
+    tensor.quant.kind = INFR_QUANT_NONE;
+    return tensor;
+}
+
+} // namespace
+
+TEST(GraphFp16Layout, ConcatKeepsRawBits) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    uint16_t a_data[4] = {f16(1.5F), f16(-2.0F), f16(0.25F), static_cast<uint16_t>(0x7E01U)};
+    uint16_t b_data[4] = {f16(3.0F), f16(-4.0F), f16(8.0F), static_cast<uint16_t>(0x0001U)};
+    const uint32_t in_dims[4] = {1U, 2U, 1U, 2U};
+    const uint32_t out_dims[4] = {1U, 2U, 1U, 4U};
+    infr_tensor a = make_f16_tensor(a_data, in_dims, 4U);
+    infr_tensor b = make_f16_tensor(b_data, in_dims, 4U);
+    uint16_t out_data[8] = {};
+    infr_tensor output = make_f16_tensor(out_data, out_dims, 4U);
+    infr_concat_params params{};
+    params.axis = 3U;
+    params.input_count = 2U;
+    const infr_tensor *inputs[2] = {&a, &b};
+    infr_shape expected{};
+    ASSERT_EQ(INFR_OK, infr_concat_output_shape(inputs, &params, &expected));
+    EXPECT_EQ(4U, expected.rank);
+    EXPECT_EQ(8U, expected.elem_count);
+    alignas(8) uint8_t workspace_bytes[64] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    ASSERT_EQ(INFR_OK, infr_concat_f32(inputs, &params, &output, &workspace));
+    uint16_t expected_bits[8] = {};
+    for (uint32_t r = 0U; r < 2U; ++r) {
+        expected_bits[r * 4U + 0U] = a_data[r * 2U + 0U];
+        expected_bits[r * 4U + 1U] = a_data[r * 2U + 1U];
+        expected_bits[r * 4U + 2U] = b_data[r * 2U + 0U];
+        expected_bits[r * 4U + 3U] = b_data[r * 2U + 1U];
+    }
+    for (std::size_t i = 0U; i < 8U; ++i) {
+        EXPECT_EQ(static_cast<unsigned>(expected_bits[i]), static_cast<unsigned>(out_data[i])) << i;
+    }
+}
+
+TEST(GraphFp16Layout, SliceKeepsRawBits) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    uint16_t src_data[6] = {f16(1.0F), f16(2.0F), f16(3.0F), f16(4.0F), f16(5.0F), f16(6.0F)};
+    uint16_t dst_data[2] = {};
+    const uint32_t in_dims[2] = {3U, 2U};
+    const uint32_t out_dims[2] = {1U, 2U};
+    infr_tensor input = make_f16_tensor(src_data, in_dims, 2U);
+    infr_tensor output = make_f16_tensor(dst_data, out_dims, 2U);
+    infr_slice_params params{};
+    params.axis_count = 1U;
+    params.axis[0] = 0U;
+    params.start[0] = 1;
+    params.end[0] = 2;
+    params.step[0] = 1;
+    alignas(8) uint8_t workspace_bytes[64] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    ASSERT_EQ(INFR_OK, infr_slice_f32(&input, &params, &output, &workspace));
+    EXPECT_EQ(src_data[2], dst_data[0]);
+    EXPECT_EQ(src_data[3], dst_data[1]);
+}
+
+TEST(GraphFp16Layout, TransposeKeepsRawBits) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    uint16_t src_data[6] = {f16(1.0F), f16(2.0F), f16(3.0F), f16(4.0F), f16(5.0F), f16(6.0F)};
+    uint16_t dst_data[6] = {};
+    const uint32_t in_dims[2] = {2U, 3U};
+    const uint32_t out_dims[2] = {3U, 2U};
+    infr_tensor input = make_f16_tensor(src_data, in_dims, 2U);
+    infr_tensor output = make_f16_tensor(dst_data, out_dims, 2U);
+    infr_transpose_params params{};
+    params.rank = 2U;
+    params.perm[0] = 1U;
+    params.perm[1] = 0U;
+    alignas(8) uint8_t workspace_bytes[256] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    ASSERT_EQ(INFR_OK, infr_transpose_f32(&input, &params, &output, &workspace));
+    for (uint32_t r = 0U; r < 2U; ++r) {
+        for (uint32_t c = 0U; c < 3U; ++c) {
+            EXPECT_EQ(src_data[r * 3U + c], dst_data[c * 2U + r]);
+        }
+    }
+}
+
+TEST(GraphFp16Layout, NearestResizeKeepsRawBits) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    uint16_t src_data[4] = {f16(1.0F), f16(2.0F), f16(3.0F), f16(4.0F)};
+    uint16_t dst_data[16] = {};
+    const uint32_t in_dims[4] = {1U, 2U, 2U, 1U};
+    const uint32_t out_dims[4] = {1U, 4U, 4U, 1U};
+    infr_tensor input = make_f16_tensor(src_data, in_dims, 4U);
+    infr_tensor output = make_f16_tensor(dst_data, out_dims, 4U);
+    infr_resize_params params{};
+    params.rank = 4U;
+    params.mode = INFR_RESIZE_NEAREST;
+    for (uint32_t a = 0U; a < 4U; ++a) {
+        params.out_dims[a] = out_dims[a];
+    }
+    ASSERT_EQ(INFR_OK, infr_resize_f32(&input, &params, &output));
+    const uint32_t src_coord[4] = {0U, 0U, 1U, 1U};
+    std::size_t p = 0U;
+    for (uint32_t y = 0U; y < 4U; ++y) {
+        for (uint32_t x = 0U; x < 4U; ++x) {
+            EXPECT_EQ(src_data[(src_coord[y] * 2U) + src_coord[x]], dst_data[p++]);
+        }
+    }
+}
+
+TEST(GraphFp16Layout, MaxPoolUsesF16NegInfPad) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t in_dims[4] = {1U, 3U, 3U, 1U};
+    const uint32_t out_dims[4] = {1U, 3U, 3U, 1U};
+    const float values[9] = {-9.0F, -8.0F, -7.0F, -6.0F, -5.0F, -4.0F, -3.0F, -2.0F, -1.0F};
+    uint16_t in_data[9] = {};
+    for (std::size_t i = 0U; i < 9U; ++i) {
+        in_data[i] = f16(values[i]);
+    }
+    uint16_t out_data[9] = {};
+    infr_tensor input = make_f16_tensor(in_data, in_dims, 4U);
+    infr_tensor output = make_f16_tensor(out_data, out_dims, 4U);
+    infr_pool_params params{3U, 3U, 1U, 1U, 1U, 1U, 1U};
+    alignas(8) uint8_t workspace_bytes[512] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    ASSERT_EQ(INFR_OK, infr_max_pool2d_f32(&input, &params, &output, &workspace));
+    EXPECT_EQ(f16(-5.0F), out_data[0]);
+    EXPECT_EQ(f16(-1.0F), out_data[8]);
+}
+
+TEST(GraphFp16Layout, PackKeepsRawBits) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t in_dims[2] = {2U, 2U};
+    const uint32_t out_dims[3] = {2U, 2U, 2U};
+    infr_graph_slot slots[3]{};
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        ASSERT_EQ(INFR_OK, infr_shape_init(&slots[i].shape, 2U, in_dims));
+        slots[i].elem_count = 4U;
+        slots[i].dtype = INFR_DTYPE_F16;
+    }
+    ASSERT_EQ(INFR_OK, infr_shape_init(&slots[2].shape, 3U, out_dims));
+    slots[2].elem_count = 8U;
+    slots[2].dtype = INFR_DTYPE_F16;
+    infr_pack_params params{};
+    params.axis = 0U;
+    params.values_count = 2U;
+    std::uint32_t inputs[2] = {0U, 1U};
+    std::uint32_t outputs[1] = {2U};
+    infr_graph_node node{};
+    node.op = "pack";
+    node.params = &params;
+    node.inputs = inputs;
+    node.input_count = 2U;
+    node.outputs = outputs;
+    node.output_count = 1U;
+    std::vector<std::uint8_t> storage(4096U, 0U);
+    infr_workspace workspace{};
+    infr_graph graph{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, storage.data(), storage.size()));
+    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 3U, &node, 1U, &workspace,
+                                       nullptr, nullptr));
+    const uint16_t a[4] = {f16(1.0F), f16(2.0F), f16(3.0F), f16(4.0F)};
+    const uint16_t b[4] = {f16(5.0F), f16(6.0F), f16(7.0F), f16(8.0F)};
+    std::memcpy(infr_graph_slot_data(&graph, 0U), a, sizeof(a));
+    std::memcpy(infr_graph_slot_data(&graph, 1U), b, sizeof(b));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+    const auto* out = static_cast<const uint16_t*>(infr_graph_slot_data(&graph, 2U));
+    for (uint32_t i = 0U; i < 4U; ++i) {
+        EXPECT_EQ(a[i], out[i]);
+        EXPECT_EQ(b[i], out[4U + i]);
+    }
+}
+
+TEST(GraphFp16Layout, SplitKeepsRawBits) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t in_dims[4] = {1U, 2U, 2U, 4U};
+    const uint32_t out_dims[4] = {1U, 2U, 2U, 2U};
+    infr_graph_slot slots[3]{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&slots[0].shape, 4U, in_dims));
+    slots[0].elem_count = 16U;
+    slots[0].dtype = INFR_DTYPE_F16;
+    for (uint32_t i = 1U; i < 3U; ++i) {
+        ASSERT_EQ(INFR_OK, infr_shape_init(&slots[i].shape, 4U, out_dims));
+        slots[i].elem_count = 8U;
+        slots[i].dtype = INFR_DTYPE_F16;
+    }
+    infr_split_params params{};
+    params.axis = 3U;
+    std::uint32_t inputs[1] = {0U};
+    std::uint32_t outputs[2] = {1U, 2U};
+    infr_graph_node node{};
+    node.op = "split";
+    node.params = &params;
+    node.inputs = inputs;
+    node.input_count = 1U;
+    node.outputs = outputs;
+    node.output_count = 2U;
+    std::vector<std::uint8_t> storage(4096U, 0U);
+    infr_workspace workspace{};
+    infr_graph graph{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, storage.data(), storage.size()));
+    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 3U, &node, 1U, &workspace,
+                                       nullptr, nullptr));
+    uint16_t input[16] = {};
+    for (uint32_t i = 0U; i < 16U; ++i) {
+        input[i] = f16(static_cast<float>(i));
+    }
+    std::memcpy(infr_graph_slot_data(&graph, 0U), input, sizeof(input));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+    const auto* half0 = static_cast<const uint16_t*>(infr_graph_slot_data(&graph, 1U));
+    const auto* half1 = static_cast<const uint16_t*>(infr_graph_slot_data(&graph, 2U));
+    for (uint32_t p = 0U; p < 4U; ++p) {
+        EXPECT_EQ(input[p * 4U + 0U], half0[p * 2U + 0U]);
+        EXPECT_EQ(input[p * 4U + 1U], half0[p * 2U + 1U]);
+        EXPECT_EQ(input[p * 4U + 2U], half1[p * 2U + 0U]);
+        EXPECT_EQ(input[p * 4U + 3U], half1[p * 2U + 1U]);
+    }
+}

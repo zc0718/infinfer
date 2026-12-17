@@ -141,7 +141,8 @@ infr_status infr_transpose_f32(const infr_tensor* input, const infr_transpose_pa
      *
      * fp32 或 int8，且两端必须一致：转置搬的是若干段的置换，中间插进转换就成了另一个算子。 */
     if ((!infr_detail::is_f32(input) || !infr_detail::is_f32(output)) &&
-        (input->dtype != INFR_DTYPE_I8 || output->dtype != INFR_DTYPE_I8)) {
+        !((input->dtype == INFR_DTYPE_I8 && output->dtype == INFR_DTYPE_I8) ||
+          (input->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16))) {
         return INFR_ERR_UNSUPPORTED;
     }
     if (!infr_detail::same_quant_mapping(input->quant, output->quant)) {

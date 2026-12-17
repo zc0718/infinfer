@@ -128,6 +128,27 @@
     "composed/hard_swish/int8/tensor": [
       "GraphI8Activation/HardSwishMatchesQuantizedDefinition"
     ],
+    "composed/concat/fp16/none": [
+      "GraphFp16Layout/ConcatKeepsRawBits"
+    ],
+    "composed/slice/fp16/none": [
+      "GraphFp16Layout/SliceKeepsRawBits"
+    ],
+    "composed/transpose/fp16/none": [
+      "GraphFp16Layout/TransposeKeepsRawBits"
+    ],
+    "composed/resize/fp16/none": [
+      "GraphFp16Layout/NearestResizeKeepsRawBits"
+    ],
+    "composed/max_pool2d/fp16/none": [
+      "GraphFp16Layout/MaxPoolUsesF16NegInfPad"
+    ],
+    "composed/pack/fp16/none": [
+      "GraphFp16Layout/PackKeepsRawBits"
+    ],
+    "composed/split/fp16/none": [
+      "GraphFp16Layout/SplitKeepsRawBits"
+    ],
     "composed/shape/fp32/none": [
       "GraphShapeNode/TheExtentsComeOutAsInt32"
     ],

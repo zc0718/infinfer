@@ -823,7 +823,7 @@ Composed operators
      - decoder
    * - ``concat``
      - ``copy``
-     - fp32/none, int8/none
+     - fp32/none, int8/none, fp16/none
      - CONCATENATION
      - Concat
      - k5_composed
@@ -877,7 +877,7 @@ Composed operators
      - matmul
    * - ``max_pool2d``
      - ``max``
-     - fp32/none, int8/none
+     - fp32/none, int8/none, fp16/none
      - MAX_POOL_2D
      - MaxPool
      - graph_kat_k2_conv_micro
@@ -895,7 +895,7 @@ Composed operators
      - nms
    * - ``pack``
      - ``copy``
-     - fp32/none, int8/none
+     - fp32/none, int8/none, fp16/none
      - PACK
      - —
      - pending
@@ -919,7 +919,7 @@ Composed operators
      - graph_reshape_view
    * - ``resize``
      - ``copy``
-     - fp32/none, int8/none
+     - fp32/none, int8/none, fp16/none
      - RESIZE_NEAREST_NEIGHBOR
      - Resize
      - k5_composed
@@ -943,7 +943,7 @@ Composed operators
      - pending
    * - ``slice``
      - ``copy``
-     - fp32/none, int8/none
+     - fp32/none, int8/none, fp16/none
      - SLICE, STRIDED_SLICE
      - Slice
      - k4_slice
@@ -955,7 +955,7 @@ Composed operators
      - k5_composed
    * - ``split``
      - ``copy``
-     - fp32/none, int8/none
+     - fp32/none, int8/none, fp16/none
      - —
      - Split
      - pending
@@ -967,7 +967,7 @@ Composed operators
      - pending
    * - ``transpose``
      - ``copy``
-     - fp32/none, int8/none
+     - fp32/none, int8/none, fp16/none
      - TRANSPOSE
      - Transpose
      - k5_composed

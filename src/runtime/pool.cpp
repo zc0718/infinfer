@@ -74,8 +74,9 @@ infr_status build_plan(const infr_tensor* input, const infr_pool_params* params,
      * fp32 未量化，或 int8 配任意保序量化。int8 这一支**故意**不看 `quant`：窗口只在
      * 同一个通道内比较，而逐张量与逐通道量化在那里都保序，所以两种情况下字节最大值都是
      * 实值最大值。拒绝一个本来就没人读的量化记录，等于把这个算子本该池化的张量挡在门外。 */
-    const bool input_ok = infr_detail::is_f32(input) || input->dtype == INFR_DTYPE_I8;
-    const bool output_ok = infr_detail::is_f32(output) || output->dtype == INFR_DTYPE_I8;
+    const bool input_ok = infr_detail::is_f32(input) || input->dtype == INFR_DTYPE_I8 || input->dtype == INFR_DTYPE_F16;
+    const bool output_ok =
+        infr_detail::is_f32(output) || output->dtype == INFR_DTYPE_I8 || output->dtype == INFR_DTYPE_F16;
     if (!input_ok || !output_ok || input->dtype != output->dtype) {
         return INFR_ERR_UNSUPPORTED;
     }
@@ -214,8 +215,11 @@ infr_status infr_max_pool2d_f32(const infr_tensor* input, const infr_pool_params
      * fp32 用 `-inf`，int8 用 `INT8_MIN`（绝不用 0——见文件顶部的说明）。 */
     const float pad_f32 = -std::numeric_limits<float>::infinity();
     const int8_t pad_i8 = std::numeric_limits<int8_t>::min();
-    const auto* pad = element_dtype == INFR_DTYPE_I8 ? reinterpret_cast<const unsigned char*>(&pad_i8)
-                                                     : reinterpret_cast<const unsigned char*>(&pad_f32);
+    const uint16_t pad_f16 = infr_f16_from_f32(-std::numeric_limits<float>::infinity());
+    const auto* pad = element_dtype == INFR_DTYPE_I8
+                          ? reinterpret_cast<const unsigned char*>(&pad_i8)
+                          : (element_dtype == INFR_DTYPE_F16 ? reinterpret_cast<const unsigned char*>(&pad_f16)
+                                                             : reinterpret_cast<const unsigned char*>(&pad_f32));
 
     for (uint32_t oy = 0U; oy < plan.out_h; ++oy) {
         const int32_t base_y = static_cast<int32_t>(oy * plan.stride_h) - static_cast<int32_t>(plan.pad_h);

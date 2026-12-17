@@ -106,7 +106,7 @@ infr_status build_concat_plan(const infr_tensor* const* inputs, const infr_conca
          *
          * 两种 dtype，且都在矩阵里声明过：拼接搬的是段，所以 `copy` 有了一字节宽度之后 int8 就
          * 可以加入。其它 dtype 依旧按名拒绝，而不是悄悄重新解释。 */
-        if (!infr_detail::is_f32(in) && in->dtype != INFR_DTYPE_I8) {
+        if (!infr_detail::is_f32(in) && in->dtype != INFR_DTYPE_I8 && in->dtype != INFR_DTYPE_F16) {
             return INFR_ERR_UNSUPPORTED;
         }
         if (in->dtype != inputs[0]->dtype) {
