@@ -374,27 +374,35 @@ infr_status infr_matmul_output_shape(const infr_shape *a_shape, const infr_shape
 /**
  * @brief [en] Rank-2 matrix product `out[M,N] = a[M,K] * b`, as an L2 composition of `fc`.
  * @brief [zh] 秩 2 矩阵乘 `out[M,N] = a[M,K] * b`，作为 `fc` 的 L2 组合。
- * @param a [en] Rank-2 fp32 or fp16 `[M, K]`; must not be NULL.
- * @param a [zh] 秩 2 fp32 或 fp16 `[M, K]`；不得为 NULL。
- * @param b [en] Rank-2 fp32 or fp16 `[K, N]`, or `[N, K]` when `transpose_b` is 1.
- * @param b [zh] 秩 2 fp32 或 fp16 `[K, N]`；`transpose_b` 为 1 时是 `[N, K]`。
+ * @param a [en] Rank-2 fp32/fp16/int8 `[M, K]`; int8 must be per-tensor with zero point 0.
+ * @param a [zh] 秩 2 fp32/fp16/int8 `[M, K]`；int8 必须逐张量量化且零点为 0。
+ * @param b [en] Rank-2 `[K, N]`, or `[N, K]` when `transpose_b` is 1; same dtype as `a`,
+ *            and int8 likewise per-tensor with zero point 0.
+ * @param b [zh] 秩 2 `[K, N]`；`transpose_b` 为 1 时是 `[N, K]`；dtype 与 `a` 相同，int8
+ *            同样逐张量量化且零点为 0。
  * @param params [en] Layout selector; must not be NULL.
  * @param params [zh] 布局选择；不得为 NULL。
- * @param out [en] Rank-2 fp32 or fp16 `[M, N]` with the input dtype, already the shape
- *            `infr_matmul_output_shape` returns.
- * @param out [zh] 秩 2 fp32 或 fp16 `[M, N]`（dtype 与输入相同），形状已等于
- *            `infr_matmul_output_shape` 的返回值。
+ * @param out [en] Rank-2 `[M, N]` with the input dtype, already the shape
+ *            `infr_matmul_output_shape` returns; int8 output is per-tensor with any zero point.
+ * @param out [zh] 秩 2 `[M, N]`（dtype 与输入相同），形状已等于
+ *            `infr_matmul_output_shape` 的返回值；int8 输出逐张量量化、零点任意。
  * @param workspace [en] Scratch. With `transpose_b == 1` nothing is taken; with `transpose_b == 0`
- *            it needs `N * K * sizeof(float)` bytes to hold `b` transposed once, which turns
+ *            it needs `N * K * sizeof(element)` bytes to hold `b` transposed once, which turns
  *            `M * N * K` strided reads into `N * K` of them. The cursor is rewound on every path.
  * @param workspace [zh] 临时空间。`transpose_b == 1` 时不取；`transpose_b == 0` 时需要
- *            `N * K * sizeof(float)` 字节把 `b` 一次性转置，从而把 `M * N * K` 次跨步读变成
+ *            `N * K * sizeof(element)` 字节把 `b` 一次性转置，从而把 `M * N * K` 次跨步读变成
  *            `N * K` 次。任何返回路径上都会回退游标。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a rank other than 2, mismatched
  *         reduction extents, a shape the output does not match, or aliased operands;
- *         INFR_ERR_UNSUPPORTED for a dtype or quantisation outside the stated subset;
- *         INFR_ERR_BUFFER_TOO_SMALL when the workspace cannot hold the transpose;
- *         INFR_ERR_NOT_IMPLEMENTED when no registered tier supplies `fc`.
+ *         INFR_ERR_UNSUPPORTED for a dtype, mixed dtypes, or quantisation outside the stated
+ *         subset (including int8 asymmetric inputs); INFR_ERR_BUFFER_TOO_SMALL when the workspace
+ *         cannot hold the transpose; INFR_ERR_NOT_IMPLEMENTED when no registered tier supplies
+ *         `fc`.
+ * @note [en] int8 is symmetric per-tensor on both inputs (the registered `fc` cell computes raw
+ *            byte dots) and requantises once per output element through `fc`'s `requant` record;
+ *            the output zero point is applied by that record.
+ * @note [zh] int8 两个输入均为对称逐张量量化（已注册 `fc` 格计算原始字节点积），每个输出元素
+ *            通过 `fc` 的 `requant` 记录再量化一次；输出零点由该记录施加。
  * @note [en] There is no arithmetic in this file: every output element is one call to the
  *            registered `fc` body over `K` contiguous values. That is the same composition rule
  *            `conv2d` follows, and it is why this row can be `uses: [fc]` in `matrix.yml` --

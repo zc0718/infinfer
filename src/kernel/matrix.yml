@@ -2108,7 +2108,7 @@ composed:
     uses: [fc]
     kat: matmul
     node: true
-    dtype_quant: [[fp32, none], [fp16, none]]
+    dtype_quant: [[fp32, none], [int8, tensor], [fp16, none]]
     # `todo`, not `no-grad`: unlike `nms` or `resize`, this operator really does have a derivative
     # (two of them, one per operand), so saying "no gradient" would be a false statement about
     # mathematics rather than a statement about what is built. It is not built because the reverse

@@ -136,11 +136,19 @@ infr_status infr_matmul_f32(const infr_tensor* a, const infr_tensor* b, const in
     }
     const bool f32_pair = infr_detail::is_f32(a) && infr_detail::is_f32(b) && infr_detail::is_f32(out);
     const bool f16_pair = a->dtype == INFR_DTYPE_F16 && b->dtype == INFR_DTYPE_F16 && out->dtype == INFR_DTYPE_F16;
-    if (!f32_pair && !f16_pair) {
+    const bool i8_triple = a->dtype == INFR_DTYPE_I8 && b->dtype == INFR_DTYPE_I8 && out->dtype == INFR_DTYPE_I8;
+    if (!f32_pair && !f16_pair && !i8_triple) {
         return INFR_ERR_UNSUPPORTED;
     }
-    const infr_dtype element_dtype = f16_pair ? INFR_DTYPE_F16 : INFR_DTYPE_F32;
-    const size_t element_bytes = f16_pair ? sizeof(uint16_t) : sizeof(float);
+    if (i8_triple) {
+        if (a->quant.kind != INFR_QUANT_PER_TENSOR || b->quant.kind != INFR_QUANT_PER_TENSOR ||
+            out->quant.kind != INFR_QUANT_PER_TENSOR || !(a->quant.scale > 0.0F) || !(b->quant.scale > 0.0F) ||
+            !(out->quant.scale > 0.0F) || a->quant.zero_point != 0 || b->quant.zero_point != 0) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+    }
+    const infr_dtype element_dtype = i8_triple ? INFR_DTYPE_I8 : (f16_pair ? INFR_DTYPE_F16 : INFR_DTYPE_F32);
+    const size_t element_bytes = i8_triple ? sizeof(int8_t) : (f16_pair ? sizeof(uint16_t) : sizeof(float));
     infr_shape expected{};
     const infr_status shaped = infr_matmul_output_shape(&a->shape, &b->shape, params, &expected);
     if (shaped != INFR_OK) {
@@ -186,7 +194,20 @@ infr_status infr_matmul_f32(const infr_tensor* a, const infr_tensor* b, const in
    *
    * 组合才是重点：点积来自注册表，所以 `fc`
    * 赢下的那一档就是这个算子运行的那一档。 */
-    const infr_kernel_desc* dot = infr_kernel_find_best("fc", element_dtype, INFR_QUANT_NONE);
+    infr_quant requant{};
+    const infr_quant* dot_quant = nullptr;
+    if (i8_triple) {
+        requant.kind = INFR_QUANT_PER_TENSOR;
+        requant.zero_point = out->quant.zero_point;
+        infr_quant_set_requant(&requant, (static_cast<double>(a->quant.scale) * static_cast<double>(b->quant.scale)) /
+                                             static_cast<double>(out->quant.scale));
+        if (!(requant.requant_multiplier > 0.0F)) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        dot_quant = &requant;
+    }
+    const infr_kernel_desc* dot =
+        infr_kernel_find_best("fc", element_dtype, i8_triple ? INFR_QUANT_PER_TENSOR : INFR_QUANT_NONE);
     if (dot == nullptr) {
         return INFR_ERR_NOT_IMPLEMENTED;
     }
@@ -204,7 +225,7 @@ infr_status infr_matmul_f32(const infr_tensor* a, const infr_tensor* b, const in
     void* transposed_raw = nullptr;
     if (params->transpose_b == 0U) {
         const size_t transposed_bytes = static_cast<size_t>(n) * k * element_bytes;
-        const size_t alignment = f16_pair ? alignof(uint16_t) : alignof(float);
+        const size_t alignment = i8_triple ? alignof(int8_t) : (f16_pair ? alignof(uint16_t) : alignof(float));
         const infr_status got = infr_workspace_alloc(workspace, transposed_bytes, alignment, &transposed_raw);
         if (got != INFR_OK) {
             (void)infr_workspace_release(workspace, mark);
@@ -233,7 +254,7 @@ infr_status infr_matmul_f32(const infr_tensor* a, const infr_tensor* b, const in
         for (uint32_t nn = 0U; nn < n; ++nn) {
             const void* dot_inputs[2] = {a_row, rows + (static_cast<size_t>(nn) * k * element_bytes)};
             void* dot_output[1] = {out_data + ((static_cast<size_t>(mm) * n) + nn) * element_bytes};
-            status = dot->fn(dot_inputs, dot_output, k, nullptr);
+            status = dot->fn(dot_inputs, dot_output, k, dot_quant);
             if (status != INFR_OK) {
                 break;
             }

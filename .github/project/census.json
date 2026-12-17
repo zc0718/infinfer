@@ -82,6 +82,9 @@
       "LstmFused/RefusesAShapeThatDisagreesOrAWorkspaceThatIsShort",
       "GraphBlobLstmFused/RunsThroughTheVersionFiveRecord"
     ],
+    "composed/matmul/int8/tensor": [
+      "GraphI8Matmul/SymmetricPerTensorMatchesIntegerReferenceBothLayouts"
+    ],
     "composed/matmul/fp32/none": [
       "Matmul/NodeMultipliesThroughTheGraph",
       "GraphBlobMatmul/RunsTheProductInsideTheGraphAndAnswersInTheDeclaredSlot"

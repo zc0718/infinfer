@@ -871,7 +871,7 @@ Composed operators
      - pending
    * - ``matmul``
      - ``fc``
-     - fp32/none, fp16/none
+     - fp32/none, int8/tensor, fp16/none
      - —
      - MatMul
      - matmul
