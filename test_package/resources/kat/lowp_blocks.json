@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "note": "Tolerance metadata for the FP16/INT8 model-family low-precision block tests. The test reads these values from the fixture instead of hard-coding them; INT8 expectations are exact integer/quantised comparisons, while FP16 runs compare against the f32 reference chain of the same decoded inputs.",
+  "fp16_max_abs": 0.001,
+  "fp16_max_rel": 0.002,
+  "measured_host_worst_abs": 0.000271,
+  "measured_host_scope": "ModelFamilyLowp FP16 speech/vision/detection-segmentation/decoder blocks, host scalar+SSE2 run"
+}

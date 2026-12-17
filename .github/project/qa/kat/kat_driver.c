@@ -90,8 +90,13 @@
 #if defined(KAT_CHAIN_K8)
 #include "kat_chain_k8.h"
 #endif
+#if defined(KAT_CHAIN_FP16)
+#include "kat_chain_fp16.h"
+#endif
 #if !defined(KAT_EMIT) && !defined(KAT_CHAIN_K3)
-#if defined(KAT_CHAIN_K2M)
+#if defined(KAT_CHAIN_FP16)
+/* self-comparing: tolerance and reference travel in the chain, not a baked image */
+#elif defined(KAT_CHAIN_K2M)
 #include "generated/kat_k2m_image.h"
 #elif defined(KAT_CHAIN_K4)
 #include "generated/kat_k4_image.h"
@@ -192,7 +197,13 @@
  * pair it calls. Everything downstream compares bytes and reports an exit code.
  *
  * 一个驱动、两条链：差别只在调哪一对 run/expect。下游一律比字节、用退出码报告。 */
-#if defined(KAT_CHAIN_K8)
+#if defined(KAT_CHAIN_FP16)
+/* k9 compares FP16 blocks against the f32 chain over the same decoded inputs; the tolerance
+ * is read from fixture metadata and emitted into the image, so the target owns its verdict. */
+#define KAT_SELFCOMPARING 1
+typedef kat_fp16_result kat_result;
+#define kat_run kat_fp16_run
+#elif defined(KAT_CHAIN_K8)
 /* k8 owns its expectation no less than k7 does, and for a stronger reason: it runs a real
  * pretrained model, so the only expectation worth comparing against is the one an independent
  * implementation of the definition produced. Nothing here was baked by a host run of this
@@ -425,7 +436,8 @@ typedef kat_k0_result kat_result;
 #if defined(KAT_CHAIN_K2) || defined(KAT_CHAIN_K2M) || defined(KAT_CHAIN_K2I8) || defined(KAT_CHAIN_HELLOI8) ||        \
     defined(KAT_CHAIN_LSTMREAL) || defined(KAT_CHAIN_TRANSCONV) || defined(KAT_CHAIN_SVDF) ||                          \
     defined(KAT_CHAIN_NMS) || defined(KAT_CHAIN_KVDECODE) || defined(KAT_CHAIN_DETECTOR) ||                            \
-    defined(KAT_CHAIN_DETECTOR_I8) || defined(KAT_CHAIN_K4) || defined(KAT_CHAIN_K7)
+    defined(KAT_CHAIN_DETECTOR_I8) || defined(KAT_CHAIN_K4) || defined(KAT_CHAIN_K7) ||        \
+    defined(KAT_CHAIN_FP16)
 static int kat_pin_reference_tier(void) { return infr_kernel_set_tier(KAT_TIER) == INFR_OK ? 0 : 1; }
 #else
 /* `k0`/`k1`/`k3` look their kernels up by name and never reach a composed
