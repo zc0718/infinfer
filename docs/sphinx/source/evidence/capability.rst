@@ -829,13 +829,13 @@ Composed operators
      - k5_composed
    * - ``conv2d``
      - ``fc``, ``add``
-     - fp32/none, int8/tensor
+     - fp32/none, fp16/none, int8/tensor
      - CONV_2D
      - Conv
      - graph_kat_k2_conv_micro
    * - ``dwconv2d``
      - ``fc``, ``add``
-     - fp32/none, int8/tensor
+     - fp32/none, fp16/none, int8/tensor
      - DEPTHWISE_CONV_2D
      - Conv
      - graph_kat_k2_conv_micro

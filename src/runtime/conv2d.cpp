@@ -1,4 +1,5 @@
 // Conan::ImportStart
+#include <cstdint>
 #include <cstring>
 
 #include <infinfer/runtime/backend.h>
@@ -268,13 +269,108 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
    * contract says an unsupported dtype answers UNSUPPORTED, and a caller whose
    * tensor is the wrong type should not first be told its filter shape is
    * wrong. That order is a promise the f32 tests already pin. */
-    if (!infr_detail::is_f32(input) || !infr_detail::is_f32(filter) || !infr_detail::is_f32(output)) {
+    const bool f32_pair = infr_detail::is_f32(input) && infr_detail::is_f32(filter) && infr_detail::is_f32(output);
+    const bool f16_pair =
+        input->dtype == INFR_DTYPE_F16 && filter->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
+    if (!f32_pair && !f16_pair) {
         return INFR_ERR_UNSUPPORTED;
     }
 
     infr_detail::conv_plan plan{};
     infr_status status = infr_detail::build_conv_plan(input, filter, params, output, &plan);
     if (status != INFR_OK) {
+        return status;
+    }
+
+    if (f16_pair) {
+        /* FP16 is storage/IO only: gather each window into f32, expand the matching filter
+         * rows into f32, let the registered f32 `fc`/`add` cells do the arithmetic, and round
+         * each output element once. A per-channel loop covers dense, depthwise and dilated
+         * geometry without duplicating the f32 path's batching tiers.
+         *
+         * FP16 仅作存储/IO：把窗口 gather 到 f32、把对应滤波器行展开到 f32，交给已注册的
+         * f32 `fc`/`add` 格计算，最后每个输出元素只舍入一次。逐输出通道循环覆盖稠密、
+         * 深卷积与扩张几何，而不复制 f32 路径的批量档位。 */
+        status = infr_kernel_init();
+        if (status != INFR_OK) {
+            return status;
+        }
+        const infr_kernel_desc* dot = infr_kernel_find_best("fc", INFR_DTYPE_F32, INFR_QUANT_NONE);
+        const infr_kernel_desc* sum_vec =
+            bias == nullptr ? nullptr : infr_kernel_find_best("add", INFR_DTYPE_F32, INFR_QUANT_NONE);
+        if (dot == nullptr || (bias != nullptr && sum_vec == nullptr)) {
+            return INFR_ERR_NOT_IMPLEMENTED;
+        }
+        const std::size_t mark = infr_workspace_mark(workspace);
+        void* window_raw = nullptr;
+        void* weight_raw = nullptr;
+        if (infr_workspace_alloc(workspace, static_cast<std::size_t>(plan.window_len) * sizeof(float), alignof(float),
+                                 &window_raw) != INFR_OK ||
+            infr_workspace_alloc(workspace, static_cast<std::size_t>(plan.window_len) * sizeof(float), alignof(float),
+                                 &weight_raw) != INFR_OK) {
+            (void)infr_workspace_release(workspace, mark);
+            return INFR_ERR_BUFFER_TOO_SMALL;
+        }
+        auto* window = static_cast<float*>(window_raw);
+        auto* weight = static_cast<float*>(weight_raw);
+        const auto* in16 = static_cast<const uint16_t*>(input->data);
+        const auto* filter16 = static_cast<const uint16_t*>(filter->data);
+        auto* out16 = static_cast<uint16_t*>(output->data);
+        for (uint32_t oy = 0U; oy < plan.out_h && status == INFR_OK; ++oy) {
+            for (uint32_t ox = 0U; ox < plan.out_w && status == INFR_OK; ++ox) {
+                const std::int32_t base_y =
+                    static_cast<std::int32_t>(oy * plan.stride_h) - static_cast<std::int32_t>(plan.pad_h);
+                const std::int32_t base_x =
+                    static_cast<std::int32_t>(ox * plan.stride_w) - static_cast<std::int32_t>(plan.pad_w);
+                for (uint32_t group = 0U; group < plan.groups; ++group) {
+                    uint32_t slot = 0U;
+                    for (uint32_t ky = 0U; ky < plan.kh; ++ky) {
+                        for (uint32_t kx = 0U; kx < plan.kw; ++kx) {
+                            const std::int32_t iy = base_y + static_cast<std::int32_t>(ky * plan.dilation_h);
+                            const std::int32_t ix = base_x + static_cast<std::int32_t>(kx * plan.dilation_w);
+                            for (uint32_t ci = 0U; ci < plan.in_per_group; ++ci) {
+                                const uint32_t channel = (group * plan.in_per_group) + ci;
+                                if (iy < 0 || ix < 0 || iy >= static_cast<std::int32_t>(plan.in_h) ||
+                                    ix >= static_cast<std::int32_t>(plan.in_w)) {
+                                    window[slot++] = 0.0F;
+                                } else {
+                                    const std::size_t at =
+                                        (((static_cast<std::size_t>(iy) * plan.in_w) + static_cast<std::size_t>(ix)) *
+                                         plan.in_c) +
+                                        channel;
+                                    window[slot++] = infr_f16_to_f32(in16[at]);
+                                }
+                            }
+                        }
+                    }
+                    const uint32_t first = group * plan.out_per_group;
+                    for (uint32_t local = 0U; local < plan.out_per_group && status == INFR_OK; ++local) {
+                        const uint32_t oc = first + local;
+                        const uint16_t* weight16 = filter16 + (static_cast<std::size_t>(oc) * plan.window_len);
+                        for (uint32_t i = 0U; i < plan.window_len; ++i) {
+                            weight[i] = infr_f16_to_f32(weight16[i]);
+                        }
+                        float value = 0.0F;
+                        const void* dot_inputs[2] = {window, weight};
+                        void* dot_output[1] = {&value};
+                        status = dot->fn(dot_inputs, dot_output, plan.window_len, nullptr);
+                        if (status == INFR_OK && bias != nullptr) {
+                            float biased = 0.0F;
+                            const void* add_inputs[2] = {&value, &bias[oc]};
+                            void* add_output[1] = {&biased};
+                            status = sum_vec->fn(add_inputs, add_output, 1U, nullptr);
+                            value = biased;
+                        }
+                        if (status == INFR_OK) {
+                            const std::size_t out_at =
+                                (((static_cast<std::size_t>(oy) * plan.out_w) + ox) * plan.out_c) + oc;
+                            out16[out_at] = infr_f16_from_f32(value);
+                        }
+                    }
+                }
+            }
+        }
+        (void)infr_workspace_release(workspace, mark);
         return status;
     }
 

@@ -169,10 +169,12 @@ infr_status infr_conv2d_output_shape(const infr_conv2d_params *params, const inf
                                      infr_shape *out_shape);
 
 /**
- * @brief [en] fp32 convolution (dense or depthwise) over an NHWC tensor.
- * @brief [zh] 在 NHWC 张量上做 fp32 卷积（普通或逐通道）。
- * @param input [en] Rank-4 NHWC input, `[1, in_h, in_w, in_channels]`.
- * @param input [zh] 4 维 NHWC 输入，`[1, in_h, in_w, in_channels]`。
+ * @brief [en] fp32/fp16 convolution (dense or depthwise) over an NHWC tensor.
+ * @brief [zh] 在 NHWC 张量上做 fp32/fp16 卷积（普通或逐通道）。
+ * @param input [en] Rank-4 NHWC fp32/fp16 input, `[1, in_h, in_w, in_channels]`; input, filter
+ *             and output must share fp32 or fp16 dtype.
+ * @param input [zh] 4 维 NHWC fp32/fp16 输入，`[1, in_h, in_w, in_channels]`；输入、滤波器与
+ *            输出必须同为 fp32 或同为 fp16。
  * @param filter [en] OHWI filter, `[out_channels, kernel_h, kernel_w, in_channels/groups]`.
  * @param filter [zh] OHWI 滤波器，`[out_channels, kernel_h, kernel_w, in_channels/groups]`。
  * @param bias [en] `out_channels` per-channel offsets, or NULL for none.
@@ -181,8 +183,10 @@ infr_status infr_conv2d_output_shape(const infr_conv2d_params *params, const inf
  * @param params [zh] 几何参数；`in_channels`/`out_channels` 必须与张量一致。
  * @param output [en] Rank-4 NHWC output whose shape must already equal `infr_conv2d_output_shape`; the data is overwritten.
  * @param output [zh] 4 维 NHWC 输出，其形状必须已等于 `infr_conv2d_output_shape`；数据会被覆盖。
- * @param workspace [en] Scratch source; rewound before returning, on every path. The requirement
- *            is `windows * (max(kernel_h * kernel_w * in_channels/groups, out_channels *
+ * @param workspace [en] Scratch source; rewound before returning, on every path. For fp16 it needs
+ *            `2 * kernel_h * kernel_w * (in_channels/groups)` floats (gathered window plus
+ *            expanded filter row). For fp32 the requirement is
+ *            `windows * (max(kernel_h * kernel_w * in_channels/groups, out_channels *
  *            kernel_h * kernel_w) + out_channels)` floats, where `windows` is **2** on a build
  *            whose `infr_kernel_pairs_windows()` answers non-zero for a pairable shape
  *            (`groups == 1`, at least two output columns, a window length that is a multiple of
@@ -199,10 +203,15 @@ infr_status infr_conv2d_output_shape(const infr_conv2d_params *params, const inf
  *            权重，输出逐位相同。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, mismatched shapes,
  *         or a filter larger than the padded input; INFR_ERR_UNSUPPORTED for a dtype,
- *         quantisation or grouping outside the stated subset;
+ *         quantisation or grouping outside the stated subset, or mixed fp32/fp16 tensors;
  *         INFR_ERR_BUFFER_TOO_SMALL when the workspace cannot hold the scratch
- *         (`max(kernel_h * kernel_w * in_channels/groups, out_channels * kernel_h * kernel_w) +
- *         out_channels` floats).
+ *         (`2 * kernel_h * kernel_w * in_channels/groups` floats for fp16, or
+ *         `max(kernel_h * kernel_w * in_channels/groups, out_channels * kernel_h * kernel_w) +
+ *         out_channels` floats for fp32).
+ * @note [en] fp16 is storage/IO only: input/filter windows are widened to f32 for the registered
+ *            `fc`/`add` cells and each output element rounds once with `infr_f16_from_f32`.
+ * @note [zh] fp16 仅作存储/IO：输入/滤波器窗口先扩成 f32 交给已注册的 `fc`/`add` 格，每个输出
+ *            元素最后用 `infr_f16_from_f32` 舍入一次。
  * @note [en] The inner loop is a call to the registered `fc` (dot product) and the
  *            bias step is a call to the registered `add`, so a faster tier of those
  *            two kernels speeds this operator up without touching this file. The

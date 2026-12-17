@@ -1522,7 +1522,7 @@ composed:
     # 第三个操作数**——这也正是 `op_row` 长出最小元数、而不是往每个没有偏置的模型里塞一个填零偏置槽
     # 的原因。
     node: true
-    dtype_quant: [[fp32, none], [int8, tensor]]
+    dtype_quant: [[fp32, none], [fp16, none], [int8, tensor]]
     # `done`, and the reason that stood here -- "the reverse needs a scatter-add over patches and no
     # node expresses one" -- answered a question that was never the right one. The reverse needs no
     # node at all: it needs `dy`, the operands and the geometry, all of which the training unit
@@ -1582,7 +1582,7 @@ composed:
     # （`1` 对 `in_channels`）。两行是因为矩阵必须说清它们各自服务哪个 TFLite 算子；一个节点分支是因为
     # 库里只有一个例程，第二个分支等于给"派发一次卷积"添第二份定义。
     node: true
-    dtype_quant: [[fp32, none], [int8, tensor]]
+    dtype_quant: [[fp32, none], [fp16, none], [int8, tensor]]
     # `done`, and the reason that stood here -- "the reverse needs a scatter-add over patches and no
     # node expresses one" -- answered a question that was never the right one. The reverse needs no
     # node at all: it needs `dy`, the operands and the geometry, all of which the training unit

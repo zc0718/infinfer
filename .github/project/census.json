@@ -44,12 +44,18 @@
     "composed/concat/int8/none": [
       "GraphConcatI8/BytesLandAtTheSameOffsetsAsFloatsWould"
     ],
+    "composed/conv2d/fp16/none": [
+      "GraphFp16Conv/DenseMatchesF32ThenRounds"
+    ],
     "composed/conv2d/fp32/none": [
       "GraphConv2d/DenseMatchesDoubleReference"
     ],
     "composed/conv2d/int8/tensor": [
       "GraphConv2dI8/PerChannelScalesAndZeroPointAreBothApplied",
       "GraphConv2dI8Node/DispatchesTheInt8RoutineAndHoldsTheByteToTheArithmetic"
+    ],
+    "composed/dwconv2d/fp16/none": [
+      "GraphFp16Conv/DepthwiseMatchesF32ThenRounds"
     ],
     "composed/dwconv2d/fp32/none": [
       "GraphConv2d/DepthwiseUsesOneFilterRowPerChannel"
