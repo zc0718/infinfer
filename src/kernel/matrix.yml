@@ -1006,14 +1006,16 @@ kernels:
   scale:
     tflite: [MUL]
     onnx: [{op: Mul, where: "one operand is a scalar"}]
-    dtype_quant: [[fp32, none], [fp16, none]]
+    # int8 joined in D5: the scalar cell shares one (scale, zero_point) across the vector, factor
+    # and output; the general three-record requantising form is `infr_scale_i8_requant`.
+    dtype_quant: [[fp32, none], [int8, tensor], [fp16, none]]
     tiers:
       scalar: done
       autovec: na
-      x86: { fp32/none: done, fp16/none: todo }
-      arm_neon: { fp32/none: done, fp16/none: todo }
+      x86: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
+      arm_neon: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
       arm_m: na
-      rvv: { fp32/none: done, fp16/none: todo }
+      rvv: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
     grad: done
     grad_tests: [GradScale/MatchesCentralDifference]
     landing:

@@ -43,6 +43,26 @@ TEST(KernelParityScale, ScalarFp32MatchesDoubleReference) {
     infr_test::expect_float_buffers_near(want, got, 5, "scale fp32");
 }
 
+TEST(KernelParityScale, ScalarInt8MatchesSharedRecordReference) {
+    ASSERT_EQ(INFR_OK, infr_kernel_register_scalar());
+    const infr_kernel_desc* row = infr_kernel_find("scale", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_SCALAR);
+    ASSERT_NE(nullptr, row) << "scale/int8/tensor/scalar is not registered";
+    infr_quant quant{};
+    quant.kind = INFR_QUANT_PER_TENSOR;
+    quant.scale = 1.0F;
+    quant.zero_point = -3;
+    const int8_t in[4] = {-4, 0, 1, 2};
+    const int8_t factor = 2;
+    int8_t got[4] = {};
+    const void* inputs[2] = {in, &factor};
+    void* outputs[1] = {got};
+    ASSERT_EQ(INFR_OK, row->fn(inputs, outputs, 4U, &quant));
+    const int8_t want[4] = {-8, 12, 17, 22};
+    for (std::size_t i = 0U; i < 4U; ++i) {
+        EXPECT_EQ(static_cast<int>(want[i]), static_cast<int>(got[i])) << i;
+    }
+}
+
 TEST(KernelParityScale, FactorIsReadOnceSoAliasingIsSafe) {
     /* A mean over a buffer that also holds the factor must not see the factor change
      * underneath it: the value read before the loop is the value used. */

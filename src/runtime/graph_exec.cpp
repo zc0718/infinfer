@@ -2257,6 +2257,31 @@ infr_status infr_graph_forward(infr_graph* graph) {
             continue;
         }
 
+        if (dtype == INFR_DTYPE_I8 && same_name(node.op, "scale")) {
+            /* A scalar multiply has its scalar in a one-element slot, so the generic elementwise
+             * path would read `element_count` factors past that byte. Resolve the three per-tensor
+             * records here and read the factor once, exactly as `infr_mul_i8_requant` does for
+             * two vectors.
+             *
+             * 标量乘法的标量住在一个单元素槽里，通用逐元素路径会越过那个字节读 `element_count`
+             * 个因子。在这里解析三份逐张量记录并在循环前只读一次因子，与 `infr_mul_i8_requant`
+             * 对两个向量的做法完全相同。 */
+            if (node.input_count != 2U || graph->slots[node.inputs[1]].elem_count != 1U ||
+                slot_dtype(graph->slots[node.inputs[0]]) != INFR_DTYPE_I8 ||
+                slot_dtype(graph->slots[node.inputs[1]]) != INFR_DTYPE_I8) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const int8_t factor = *static_cast<const int8_t*>(graph->data[node.inputs[1]]);
+            const infr_status status = infr_scale_i8_requant(static_cast<const int8_t*>(graph->data[node.inputs[0]]),
+                                                             factor, static_cast<int8_t*>(graph->data[out]),
+                                                             out_slot.elem_count, &graph->slots[node.inputs[0]].quant,
+                                                             &graph->slots[node.inputs[1]].quant, &out_slot.quant);
+            if (status != INFR_OK) {
+                return status;
+            }
+            continue;
+        }
+
         if (!same_name(node.op, "fc")) {
             /* A per-channel record on a boundary node is resolved into one per-tensor call per
              * slice, so the body is looked up as per-tensor -- the same reason `conv2d` asks the

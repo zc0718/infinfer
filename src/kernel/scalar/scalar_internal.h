@@ -380,6 +380,8 @@ infr_status infr_scalar_max_i8(const void *const *inputs, void *const *outputs, 
  */
 infr_status infr_scalar_scale_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                   const infr_quant *quant);
+infr_status infr_scalar_scale_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);
 
 /* The fc contract in one line: `inputs[0]` against `inputs[1]`, one float into
  * `outputs[0]`; the graph layer loops over rows, because shape stays outside

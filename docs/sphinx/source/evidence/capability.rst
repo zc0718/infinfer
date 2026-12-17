@@ -603,6 +603,18 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - Mul
      - **no test named yet**
    * - ``scale``
+     - int8 / tensor
+     - ✅
+     - —
+     - …
+     - …
+     - —
+     - …
+     - —
+     - MUL
+     - Mul
+     - **no test named yet**
+   * - ``scale``
      - fp16 / none
      - ✅
      - —

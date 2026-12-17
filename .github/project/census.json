@@ -615,6 +615,9 @@
     "scale/fp16/none/scalar": [
       "KernelFp16Reference/ParameterizedAndCopyCellsMatchF32Oracle"
     ],
+    "scale/int8/tensor/scalar": [
+      "KernelParityScale/ScalarInt8MatchesSharedRecordReference"
+    ],
     "shift/fp16/none/scalar": [
       "KernelFp16Reference/ParameterizedAndCopyCellsMatchF32Oracle"
     ],

@@ -622,6 +622,36 @@ infr_status infr_mul_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uin
                                 const infr_quant *a_quant, const infr_quant *b_quant, const infr_quant *y_quant);
 
 /**
+ * @brief [en] The requantising int8 scalar multiply: `y[i] = requant((a[i] - za) * (factor - zf))`.
+ * @brief [zh] 需要再量化的 int8 标量乘法：`y[i] = requant((a[i] - za) * (factor - zf))`。
+ * @note [en] Same three-record shape and rationale as `infr_mul_i8_requant()`; the scalar factor
+ *            is one byte, read once before the loop.
+ * @note [zh] 与 `infr_mul_i8_requant()` 同一种三记录形状与理由；标量因子是一个字节，循环前读
+ *            一次。
+ * @param a [en] Input vector; must not be NULL.
+ * @param a [zh] 输入向量；不得为 NULL。
+ * @param factor [en] Quantised scalar factor byte.
+ * @param factor [zh] 量化标量因子字节。
+ * @param y [en] Output; must not be NULL and may alias `a`.
+ * @param y [zh] 输出；不得为 NULL，可与 `a` 同区。
+ * @param element_count [en] Elements in `a` and `y`.
+ * @param element_count [zh] `a` 与 `y` 的元素数。
+ * @param a_quant [en] Input's per-tensor record; must not be NULL.
+ * @param a_quant [zh] 输入的逐张量记录；不得为 NULL。
+ * @param factor_quant [en] Factor's per-tensor record; must not be NULL.
+ * @param factor_quant [zh] 因子的逐张量记录；不得为 NULL。
+ * @param y_quant [en] Output's per-tensor record; its zero point is added back.
+ * @param y_quant [zh] 输出的逐张量记录；其零点被加回。
+ * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for a null buffer; INFR_ERR_UNSUPPORTED for absent or
+ *         per-channel records, or a requantisation ratio the fixed-point pair cannot hold.
+ * @return INFR_OK；缓冲为空时 INFR_ERR_INVALID_ARGUMENT；记录缺失或逐通道、或再量化比率定点对
+ *         装不下时返回 INFR_ERR_UNSUPPORTED。
+ * @since 0.1.0
+ */
+infr_status infr_scale_i8_requant(const int8_t *a, int8_t factor, int8_t *y, uint32_t element_count,
+                                  const infr_quant *a_quant, const infr_quant *factor_quant, const infr_quant *y_quant);
+
+/**
  * @brief [en] The requantising int8 add: `y = scale(a - za) + scale(b - zb) + zy`.
  * @brief [zh] 需要再量化的 int8 加法：`y = scale(a - za) + scale(b - zb) + zy`。
  * @note [en] Same three-record shape and same rationale as `infr_mul_i8_requant()`: the row's body
