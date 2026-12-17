@@ -1805,10 +1805,11 @@ typedef struct infr_attention_params {
 } infr_attention_params;
 
 /**
- * @brief [en] fp32 scaled dot-product attention over `[heads, positions, dim]`, one head at a time.
- * @brief [zh] 在 `[heads, positions, dim]` 上逐头做 fp32 缩放点积注意力。
- * @param query [en] `[heads, tq, dim]`.
- * @param query [zh] `[heads, tq, dim]`。
+ * @brief [en] fp32/fp16 scaled dot-product attention over `[heads, positions, dim]`, one head at a
+ *        time.
+ * @brief [zh] 在 `[heads, positions, dim]` 上逐头做 fp32/fp16 缩放点积注意力。
+ * @param query [en] `[heads, tq, dim]`; all four tensors must share fp32 or fp16 dtype.
+ * @param query [zh] `[heads, tq, dim]`；四个张量必须同为 fp32 或同为 fp16。
  * @param key [en] `[kv_heads, tkv, dim]`, with `heads % kv_heads == 0`.
  * @param key [zh] `[kv_heads, tkv, dim]`，且 `heads % kv_heads == 0`。
  * @param value [en] `[kv_heads, tkv, dim]`, the same shape as `key`.
@@ -1817,12 +1818,18 @@ typedef struct infr_attention_params {
  * @param params [zh] 头数、缩放系数，以及掩码是否因果。
  * @param output [en] `[heads, tq, dim]`; every element is written.
  * @param output [zh] `[heads, tq, dim]`；每个元素都会被写。
- * @param workspace [en] Scratch source; needs `tkv + dim` floats.
- * @param workspace [zh] 临时空间来源；需能放下 `tkv + dim` 个 float。
+ * @param workspace [en] Scratch source; needs `tkv + dim` floats for fp32 or `tkv + 4 * dim`
+ *               floats for fp16.
+ * @param workspace [zh] 临时空间来源；fp32 需 `tkv + dim` 个 float，fp16 需
+ *               `tkv + 4 * dim` 个 float。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a rank other than 3, an extent
- *         mismatch or a head count that does not divide; INFR_ERR_UNSUPPORTED for a non-fp32
- *         tensor; INFR_ERR_BUFFER_TOO_SMALL when the workspace is short; INFR_ERR_NOT_IMPLEMENTED
- *         when a required kernel is missing.
+ *         mismatch or a head count that does not divide; INFR_ERR_UNSUPPORTED for mixed or
+ *         non-fp32/fp16 tensors; INFR_ERR_BUFFER_TOO_SMALL when the workspace is short;
+ *         INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ * @note [en] fp16 is storage/IO only: rows are widened to f32 for the registered cells and the
+ *            weighted result rounds once with `infr_f16_from_f32`.
+ * @note [zh] fp16 仅作存储/IO：行先扩成 f32 交给已注册的格，加权结果最后用 `infr_f16_from_f32`
+ *            舍入一次。
  * @note [en] Grouped-query attention is handled by **mapping**, not by copying: when the key has
  *            fewer heads than the query, query head `h` reads key head `h / (heads / kv_heads)`.
  *            `repeat_kv` in a decoder materialises a copy of every key head; this operator does not
@@ -1874,8 +1881,9 @@ typedef struct infr_attention_cache_params {
 /**
  * @brief [en] One decode step: append the new key and value to the cache, then attend over it.
  * @brief [zh] 一步解码：把新的键与值追加进缓存，然后在缓存上做一次注意力。
- * @param query [en] `[heads, 1, dim]`, the new token's query.
- * @param query [zh] `[heads, 1, dim]`，新词的查询。
+ * @param query [en] `[heads, 1, dim]`, the new token's query; all six tensors must share fp32 or
+ *              fp16 dtype.
+ * @param query [zh] `[heads, 1, dim]`，新词的查询；六个张量必须同为 fp32 或同为 fp16。
  * @param key [en] `[kv_heads, 1, dim]`, the new token's key.
  * @param key [zh] `[kv_heads, 1, dim]`，新词的键。
  * @param value [en] `[kv_heads, 1, dim]`, the new token's value.
@@ -1888,12 +1896,20 @@ typedef struct infr_attention_cache_params {
  * @param params [zh] 头数、本词占的槽位，以及分数缩放系数。
  * @param output [en] `[heads, 1, dim]`; every element is written.
  * @param output [zh] `[heads, 1, dim]`；每个元素都会被写。
- * @param workspace [en] Scratch source; needs `capacity + dim` floats.
- * @param workspace [zh] 临时空间来源；需能放下 `capacity + dim` 个 float。
+ * @param workspace [en] Scratch source; needs `capacity + dim` floats for fp32 or
+ *               `capacity + 4 * dim` floats for fp16.
+ * @param workspace [zh] 临时空间来源；fp32 需 `capacity + dim` 个 float，fp16 需
+ *               `capacity + 4 * dim` 个 float。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a rank other than 3, an extent
  *         mismatch, a head count that does not divide, or a `position` outside the cache;
- *         INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_BUFFER_TOO_SMALL when the workspace
- *         is short; INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ *         INFR_ERR_UNSUPPORTED for mixed or non-fp32/fp16 tensors; INFR_ERR_BUFFER_TOO_SMALL
+ *         when the workspace is short; INFR_ERR_NOT_IMPLEMENTED when a required kernel is
+ *         missing.
+ * @note [en] fp16 is storage/IO only: cache appends copy raw binary16 bits, rows are widened to f32
+ *            for the registered cells, and the weighted result rounds once with
+ *            `infr_f16_from_f32`.
+ * @note [zh] fp16 仅作存储/IO：缓存追加复制原始 binary16 位，行扩成 f32 交给已注册的格，加权
+ *            结果最后用 `infr_f16_from_f32` 舍入一次。
  * @note [en] Appending and attending are **one** call on purpose. A decoder that appends in one step and
  *            attends in another has two places to get the slot index wrong, and a wrong slot produces a
  *            model that runs, answers, and is subtly worse. Here the index is read once.

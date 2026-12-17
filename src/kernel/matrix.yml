@@ -2021,7 +2021,7 @@ composed:
     uses: [fc, max, shift, exp, sum, scale, div, add, copy]
     kat: minimind
     node: true
-    dtype_quant: [[fp32, none]]
+    dtype_quant: [[fp32, none], [fp16, none]]
     grad: done
     grad_tests: [ComposedGrad/AttentionIsDifferentiableThroughTheSoftmaxShift]
     landing:
@@ -2032,7 +2032,7 @@ composed:
     uses: [fc, max, shift, exp, sum, scale, div, add, copy]
     kat: minimind
     node: true
-    dtype_quant: [[fp32, none]]
+    dtype_quant: [[fp32, none], [fp16, none]]
     grad: done
     grad_tests: [ComposedGrad/AttentionCacheBacksGradientIntoTheKeys]
 

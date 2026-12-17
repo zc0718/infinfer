@@ -24,9 +24,15 @@
     "add/int8/tensor/x86": [
       "KernelParityX86/AddInt8MatchesScalarBitwise"
     ],
+    "composed/attention/fp16/none": [
+      "GraphFp16Attention/AttentionMatchesF32ThenRounds"
+    ],
     "composed/attention/fp32/none": [
       "GraphBlobMinimind/OneBlobDecodesTheWholeDecoderToTheModelsOwnLogits",
       "GraphBlobMinimindExecutor/MatchesTheInterpreterBitForBit"
+    ],
+    "composed/attention_cache/fp16/none": [
+      "GraphFp16Attention/AttentionCacheMatchesF32ThenRounds"
     ],
     "composed/attention_cache/fp32/none": [
       "GraphBlobMinimind/DecodeStepsOverACacheEqualThePassTheyPrefix",

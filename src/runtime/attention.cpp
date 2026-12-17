@@ -84,27 +84,13 @@ infr_status find_cells(attention_cells* cells) {
     return INFR_OK;
 }
 
-/* One query row against `limit` key rows: score, scale, softmax, weighted sum.
+/* Turn one row of scores into softmax weights in place: scale, subtract the row maximum, exponentiate,
+ * divide by the sum. Kept separate from the dot-product loop because both the f32 and the f16 row
+ * readers feed the same f32 score buffer into this chain.
  *
- * The weights come from the same five steps `softmax.cpp` takes, including the subtraction of the row
- * maximum -- which is also why the reciprocal below needs no guard: one score in the row *is* the
- * maximum, so its exponential is exactly 1 and the sum is at least 1.
- *
- * 一条查询行对 `limit` 条键行：分数、缩放、softmax、加权求和。
- *
- * 权重走的是与 `softmax.cpp` 相同的五步，包括减去行最大值——这也是下面的倒数不需要兜底的原因：行内
- * 必有一个分数正是最大值，它的指数精确为 1，所以和至少是 1。 */
-infr_status attend_row(const attention_cells& cells, const float* query_row, const float* keys, const float* values,
-                       std::uint32_t limit, std::uint32_t dim, float scale, float* scores, float* weighted,
-                       float* out_row) {
-    for (std::uint32_t j = 0U; j < limit; ++j) {
-        const void* dot_in[2] = {query_row, keys + ((std::size_t)j * dim)};
-        void* dot_out[1] = {&scores[j]};
-        const infr_status status = cells.product->fn(dot_in, dot_out, dim, nullptr);
-        if (status != INFR_OK) {
-            return status;
-        }
-    }
+ * 把一行分数就地变成 softmax 权重：乘系数、减去行最大值、取指数、除以总和。它与点积循环分开，
+ * 因为 f32 与 f16 两种行读取器都把这同一块 f32 分数缓冲区喂进这条链。 */
+infr_status normalize_scores(const attention_cells& cells, float* scores, std::uint32_t limit, float scale) {
     const void* scale_in[2] = {scores, &scale};
     void* scale_out[1] = {scores};
     const void* peak_in[1] = {scores};
@@ -153,6 +139,31 @@ infr_status attend_row(const attention_cells& cells, const float* query_row, con
     if (status == INFR_OK) {
         status = cells.scaled->fn(norm_in, norm_out, limit, nullptr);
     }
+    return status;
+}
+
+/* One query row against `limit` key rows: score, scale, softmax, weighted sum.
+ *
+ * The weights come from the same five steps `softmax.cpp` takes, including the subtraction of the row
+ * maximum -- which is also why the reciprocal below needs no guard: one score in the row *is* the
+ * maximum, so its exponential is exactly 1 and the sum is at least 1.
+ *
+ * 一条查询行对 `limit` 条键行：分数、缩放、softmax、加权求和。
+ *
+ * 权重走的是与 `softmax.cpp` 相同的五步，包括减去行最大值——这也是下面的倒数不需要兜底的原因：行内
+ * 必有一个分数正是最大值，它的指数精确为 1，所以和至少是 1。 */
+infr_status attend_row(const attention_cells& cells, const float* query_row, const float* keys, const float* values,
+                       std::uint32_t limit, std::uint32_t dim, float scale, float* scores, float* weighted,
+                       float* out_row) {
+    for (std::uint32_t j = 0U; j < limit; ++j) {
+        const void* dot_in[2] = {query_row, keys + ((std::size_t)j * dim)};
+        void* dot_out[1] = {&scores[j]};
+        const infr_status status = cells.product->fn(dot_in, dot_out, dim, nullptr);
+        if (status != INFR_OK) {
+            return status;
+        }
+    }
+    infr_status status = normalize_scores(cells, scores, limit, scale);
     /* Weighted sum, one key row at a time: the first row is written straight into the output row,
      * every later one lands in scratch and is `add`ed. The alternative -- a transposed copy of the
      * values plus one `fc` per output element -- needs a layout pass and more calls at these sizes.
@@ -166,6 +177,48 @@ infr_status attend_row(const attention_cells& cells, const float* query_row, con
         if (status == INFR_OK && j != 0U) {
             const void* accumulate_in[2] = {out_row, weighted};
             void* accumulate_out[1] = {out_row};
+            status = cells.plus->fn(accumulate_in, accumulate_out, dim, nullptr);
+        }
+    }
+    return status;
+}
+
+/* FP16 row reader: binary16 is storage/IO only, so every operand is widened to f32 for the registered
+ * cells and the weighted result is rounded once by the caller at the final store. `row_buf` is reused
+ * for key and value rows because the two loops never overlap.
+ *
+ * FP16 行读取器：binary16 只作存储/IO，因此每个操作数都扩成 f32 再交给已注册的格，加权结果由调用方
+ * 在最终写回时只舍入一次。`row_buf` 在键行与值行之间复用，因为两段循环不重叠。 */
+infr_status attend_row_f16(const attention_cells& cells, const std::uint16_t* query_row, const std::uint16_t* keys,
+                           const std::uint16_t* values, std::uint32_t limit, std::uint32_t dim, float scale,
+                           float* scores, float* weighted, float* query_buf, float* row_buf, float* out_buf) {
+    for (std::uint32_t i = 0U; i < dim; ++i) {
+        query_buf[i] = infr_f16_to_f32(query_row[i]);
+    }
+    for (std::uint32_t j = 0U; j < limit; ++j) {
+        const std::uint16_t* key_row = keys + ((std::size_t)j * dim);
+        for (std::uint32_t i = 0U; i < dim; ++i) {
+            row_buf[i] = infr_f16_to_f32(key_row[i]);
+        }
+        const void* dot_in[2] = {query_buf, row_buf};
+        void* dot_out[1] = {&scores[j]};
+        const infr_status status = cells.product->fn(dot_in, dot_out, dim, nullptr);
+        if (status != INFR_OK) {
+            return status;
+        }
+    }
+    infr_status status = normalize_scores(cells, scores, limit, scale);
+    for (std::uint32_t j = 0U; j < limit && status == INFR_OK; ++j) {
+        const std::uint16_t* value_row = values + ((std::size_t)j * dim);
+        for (std::uint32_t i = 0U; i < dim; ++i) {
+            row_buf[i] = infr_f16_to_f32(value_row[i]);
+        }
+        const void* term_in[2] = {row_buf, &scores[j]};
+        void* term_out[1] = {j == 0U ? out_buf : weighted};
+        status = cells.scaled->fn(term_in, term_out, dim, nullptr);
+        if (status == INFR_OK && j != 0U) {
+            const void* accumulate_in[2] = {out_buf, weighted};
+            void* accumulate_out[1] = {out_buf};
             status = cells.plus->fn(accumulate_in, accumulate_out, dim, nullptr);
         }
     }
@@ -223,8 +276,11 @@ infr_status infr_attention_f32(const infr_tensor* query, const infr_tensor* key,
         output->data == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (!infr_detail::is_f32(query) || !infr_detail::is_f32(key) || !infr_detail::is_f32(value) ||
-        !infr_detail::is_f32(output)) {
+    const bool f32_all = infr_detail::is_f32(query) && infr_detail::is_f32(key) && infr_detail::is_f32(value) &&
+                         infr_detail::is_f32(output);
+    const bool f16_all = query->dtype == INFR_DTYPE_F16 && key->dtype == INFR_DTYPE_F16 &&
+                         value->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
+    if (!f32_all && !f16_all) {
         return INFR_ERR_UNSUPPORTED;
     }
     attention_plan plan{};
@@ -250,6 +306,38 @@ infr_status infr_attention_f32(const infr_tensor* query, const infr_tensor* key,
     }
     auto* scores = static_cast<float*>(scores_raw);
     auto* weighted = static_cast<float*>(weighted_raw);
+    if (f16_all) {
+        void* extra_raw = nullptr;
+        if (infr_workspace_alloc(workspace, static_cast<std::size_t>(plan.dim) * 3U * sizeof(float), alignof(float),
+                                 &extra_raw) != INFR_OK) {
+            (void)infr_workspace_release(workspace, mark);
+            return INFR_ERR_BUFFER_TOO_SMALL;
+        }
+        auto* query_buf = static_cast<float*>(extra_raw);
+        auto* row_buf = query_buf + plan.dim;
+        auto* out_buf = row_buf + plan.dim;
+        const auto* q16 = static_cast<const std::uint16_t*>(query->data);
+        const auto* k16 = static_cast<const std::uint16_t*>(key->data);
+        const auto* v16 = static_cast<const std::uint16_t*>(value->data);
+        auto* out16 = static_cast<std::uint16_t*>(output->data);
+        const std::uint32_t offset = plan.keys > queries ? plan.keys - queries : 0U;
+        for (std::uint32_t head = 0U; head < plan.heads && status == INFR_OK; ++head) {
+            const std::size_t kv_base = static_cast<std::size_t>(head / plan.repeat) * plan.keys * plan.dim;
+            for (std::uint32_t row = 0U; row < queries && status == INFR_OK; ++row) {
+                const std::size_t q_base = ((static_cast<std::size_t>(head) * queries) + row) * plan.dim;
+                const std::uint32_t limit = params->causal != 0U ? (offset + row + 1U) : plan.keys;
+                status = attend_row_f16(cells, q16 + q_base, k16 + kv_base, v16 + kv_base, limit, plan.dim,
+                                        params->scale, scores, weighted, query_buf, row_buf, out_buf);
+                if (status == INFR_OK) {
+                    for (std::uint32_t i = 0U; i < plan.dim; ++i) {
+                        out16[q_base + i] = infr_f16_from_f32(out_buf[i]);
+                    }
+                }
+            }
+        }
+        (void)infr_workspace_release(workspace, mark);
+        return status;
+    }
     const auto* q = static_cast<const float*>(query->data);
     const auto* k = static_cast<const float*>(key->data);
     const auto* v = static_cast<const float*>(value->data);
@@ -296,8 +384,13 @@ infr_status infr_attention_cache_f32(const infr_tensor* query, const infr_tensor
         output->data == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (!infr_detail::is_f32(query) || !infr_detail::is_f32(key) || !infr_detail::is_f32(value) ||
-        !infr_detail::is_f32(key_cache) || !infr_detail::is_f32(value_cache) || !infr_detail::is_f32(output)) {
+    const bool f32_all = infr_detail::is_f32(query) && infr_detail::is_f32(key) && infr_detail::is_f32(value) &&
+                         infr_detail::is_f32(key_cache) && infr_detail::is_f32(value_cache) &&
+                         infr_detail::is_f32(output);
+    const bool f16_all = query->dtype == INFR_DTYPE_F16 && key->dtype == INFR_DTYPE_F16 &&
+                         value->dtype == INFR_DTYPE_F16 && key_cache->dtype == INFR_DTYPE_F16 &&
+                         value_cache->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
+    if (!f32_all && !f16_all) {
         return INFR_ERR_UNSUPPORTED;
     }
     if (key_cache->shape.rank != 3U || value_cache->shape.rank != 3U) {
@@ -339,13 +432,52 @@ infr_status infr_attention_cache_f32(const infr_tensor* query, const infr_tensor
     }
     auto* scores = static_cast<float*>(scores_raw);
     auto* weighted = static_cast<float*>(weighted_raw);
+    const std::uint32_t kv_heads = key->shape.dims[0];
+    if (f16_all) {
+        void* extra_raw = nullptr;
+        if (infr_workspace_alloc(workspace, static_cast<std::size_t>(plan.dim) * 3U * sizeof(float), alignof(float),
+                                 &extra_raw) != INFR_OK) {
+            (void)infr_workspace_release(workspace, mark);
+            return INFR_ERR_BUFFER_TOO_SMALL;
+        }
+        auto* query_buf = static_cast<float*>(extra_raw);
+        auto* row_buf = query_buf + plan.dim;
+        auto* out_buf = row_buf + plan.dim;
+        const auto* q16 = static_cast<const std::uint16_t*>(query->data);
+        const auto* k_new16 = static_cast<const std::uint16_t*>(key->data);
+        const auto* v_new16 = static_cast<const std::uint16_t*>(value->data);
+        auto* k_cache16 = static_cast<std::uint16_t*>(key_cache->data);
+        auto* v_cache16 = static_cast<std::uint16_t*>(value_cache->data);
+        auto* out16 = static_cast<std::uint16_t*>(output->data);
+        for (std::uint32_t head = 0U; head < kv_heads; ++head) {
+            const std::size_t slot = ((static_cast<std::size_t>(head) * capacity) + params->position) * plan.dim;
+            const std::size_t fresh = static_cast<std::size_t>(head) * plan.dim;
+            for (std::uint32_t i = 0U; i < plan.dim; ++i) {
+                k_cache16[slot + i] = k_new16[fresh + i];
+                v_cache16[slot + i] = v_new16[fresh + i];
+            }
+        }
+        for (std::uint32_t head = 0U; head < plan.heads && status == INFR_OK; ++head) {
+            const std::size_t kv_base = static_cast<std::size_t>(head / plan.repeat) * capacity * plan.dim;
+            const std::size_t q_base = static_cast<std::size_t>(head) * plan.dim;
+            status =
+                attend_row_f16(cells, q16 + q_base, k_cache16 + kv_base, v_cache16 + kv_base, params->position + 1U,
+                               plan.dim, params->scale, scores, weighted, query_buf, row_buf, out_buf);
+            if (status == INFR_OK) {
+                for (std::uint32_t i = 0U; i < plan.dim; ++i) {
+                    out16[q_base + i] = infr_f16_from_f32(out_buf[i]);
+                }
+            }
+        }
+        (void)infr_workspace_release(workspace, mark);
+        return status;
+    }
     const auto* q = static_cast<const float*>(query->data);
     const auto* k_new = static_cast<const float*>(key->data);
     const auto* v_new = static_cast<const float*>(value->data);
     auto* k_cache = static_cast<float*>(key_cache->data);
     auto* v_cache = static_cast<float*>(value_cache->data);
     auto* out = static_cast<float*>(output->data);
-    const std::uint32_t kv_heads = key->shape.dims[0];
 
     /* The append happens first, for every key head, before any attention: a half-appended cache that
      * attention had already read would be a state nobody asked for, and one `copy` per head makes the

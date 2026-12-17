@@ -811,13 +811,13 @@ Composed operators
 
    * - ``attention``
      - ``fc``, ``max``, ``shift``, ``exp``, ``sum``, ``scale``, ``div``, ``add``, ``copy``
-     - fp32/none
+     - fp32/none, fp16/none
      - —
      - —
      - decoder
    * - ``attention_cache``
      - ``fc``, ``max``, ``shift``, ``exp``, ``sum``, ``scale``, ``div``, ``add``, ``copy``
-     - fp32/none
+     - fp32/none, fp16/none
      - —
      - —
      - decoder
