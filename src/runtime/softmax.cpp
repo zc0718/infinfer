@@ -80,7 +80,9 @@ infr_status infr_softmax_f32(const infr_tensor* input, const infr_softmax_params
         return INFR_ERR_INVALID_ARGUMENT;
     }
     const bool int8_path = input->dtype == INFR_DTYPE_I8;
-    if (!int8_path && (!infr_detail::is_f32(input) || !infr_detail::is_f32(output))) {
+    const bool f32_pair = infr_detail::is_f32(input) && infr_detail::is_f32(output);
+    const bool f16_pair = input->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
+    if (!int8_path && !f32_pair && !f16_pair) {
         return INFR_ERR_UNSUPPORTED;
     }
     if (input->dtype != output->dtype) {
@@ -198,14 +200,17 @@ infr_status infr_softmax_f32(const infr_tensor* input, const infr_softmax_params
     auto* slice = static_cast<float*>(slice_raw);
     auto* peak = slice + length;        /* one reduced scalar */
     auto* factor = slice + length + 1U; /* the reciprocal of the sum */
-    const auto* in = static_cast<const float*>(input->data);
-    auto* out = static_cast<float*>(output->data);
+    const auto* in = f16_pair ? nullptr : static_cast<const float*>(input->data);
+    const auto* in16 = f16_pair ? static_cast<const uint16_t*>(input->data) : nullptr;
+    auto* out = f16_pair ? nullptr : static_cast<float*>(output->data);
+    auto* out16 = f16_pair ? static_cast<uint16_t*>(output->data) : nullptr;
 
     for (size_t o = 0U; o < outer; ++o) {
         for (size_t i = 0U; i < inner; ++i) {
             const size_t base = (o * static_cast<size_t>(length) * inner) + i;
             for (uint32_t k = 0U; k < length; ++k) {
-                slice[k] = in[base + (static_cast<size_t>(k) * inner)];
+                const size_t at = base + (static_cast<size_t>(k) * inner);
+                slice[k] = f16_pair ? infr_f16_to_f32(in16[at]) : in[at];
             }
 
             const void* reduce_inputs[1] = {slice};
@@ -247,7 +252,12 @@ infr_status infr_softmax_f32(const infr_tensor* input, const infr_softmax_params
             }
 
             for (uint32_t k = 0U; k < length; ++k) {
-                out[base + (static_cast<size_t>(k) * inner)] = slice[k];
+                const size_t at = base + (static_cast<size_t>(k) * inner);
+                if (f16_pair) {
+                    out16[at] = infr_f16_from_f32(slice[k]);
+                } else {
+                    out[at] = slice[k];
+                }
             }
         }
     }

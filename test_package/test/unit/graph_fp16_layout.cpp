@@ -37,6 +37,15 @@ infr_tensor make_f16_tensor(void *data, const uint32_t *dims, uint32_t rank) {
     return tensor;
 }
 
+infr_tensor make_f32_tensor(void *data, const uint32_t *dims, uint32_t rank) {
+    infr_tensor tensor{};
+    infr_shape shape{};
+    EXPECT_EQ(INFR_OK, infr_shape_init(&shape, rank, dims));
+    EXPECT_EQ(INFR_OK, infr_tensor_init(&tensor, data, INFR_DTYPE_F32, &shape));
+    tensor.quant.kind = INFR_QUANT_NONE;
+    return tensor;
+}
+
 } // namespace
 
 TEST(GraphFp16Layout, ConcatKeepsRawBits) {
@@ -320,4 +329,36 @@ TEST(GraphFp16Layout, MeanAccumulatesInF32ThenRounds) {
     }
     const float expected = total * (1.0F / 4.0F);
     EXPECT_EQ(static_cast<unsigned>(f16(expected)), static_cast<unsigned>(out_data[0]));
+}
+
+TEST(GraphFp16Layout, SoftmaxMatchesF32ThenRounds) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t dims[2] = {2U, 3U};
+    const float values[6] = {1.0F, 2.0F, -1.0F, 0.5F, -2.0F, 3.0F};
+    const uint32_t rank = 2U;
+    uint16_t in16[6] = {};
+    float in32[6] = {};
+    for (std::size_t i = 0U; i < 6U; ++i) {
+        in16[i] = f16(values[i]);
+        in32[i] = infr_f16_to_f32(in16[i]);
+    }
+    uint16_t out16[6] = {};
+    float out32[6] = {};
+    infr_tensor input16 = make_f16_tensor(in16, dims, rank);
+    infr_tensor output16 = make_f16_tensor(out16, dims, rank);
+    infr_tensor input32 = make_f32_tensor(in32, dims, rank);
+    infr_tensor output32 = make_f32_tensor(out32, dims, rank);
+    infr_softmax_params params{};
+    params.axis = 1U;
+    alignas(8) uint8_t ws16_bytes[256] = {};
+    alignas(8) uint8_t ws32_bytes[256] = {};
+    infr_workspace ws16{};
+    infr_workspace ws32{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&ws16, ws16_bytes, sizeof(ws16_bytes)));
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&ws32, ws32_bytes, sizeof(ws32_bytes)));
+    ASSERT_EQ(INFR_OK, infr_softmax_f32(&input32, &params, &output32, &ws32));
+    ASSERT_EQ(INFR_OK, infr_softmax_f32(&input16, &params, &output16, &ws16));
+    for (std::size_t i = 0U; i < 6U; ++i) {
+        EXPECT_EQ(static_cast<unsigned>(f16(out32[i])), static_cast<unsigned>(out16[i])) << i;
+    }
 }

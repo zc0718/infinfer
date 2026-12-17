@@ -1359,7 +1359,7 @@ composed:
     # 节点可以点名这个算子：`infr_softmax_params`（一条轴）随节点的 `params` 到达，形状随槽到达。
     # softmax 保持形状，所以图层不需要知道算子内部任何事就能把输出与输入对上。
     node: true
-    dtype_quant: [[fp32, none], [int8, tensor]]
+    dtype_quant: [[fp32, none], [int8, tensor], [fp16, none]]
     grad: done
     grad_tests: [ComposedGrad/SoftmaxIsDifferentiableAsExpSumRsqrtMulScale]
     landing:

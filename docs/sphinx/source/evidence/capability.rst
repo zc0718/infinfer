@@ -949,7 +949,7 @@ Composed operators
      - k4_slice
    * - ``softmax``
      - ``max``, ``shift``, ``exp``, ``sum``, ``scale``, ``softmax_row``
-     - fp32/none, int8/tensor
+     - fp32/none, int8/tensor, fp16/none
      - SOFTMAX
      - Softmax
      - k5_composed

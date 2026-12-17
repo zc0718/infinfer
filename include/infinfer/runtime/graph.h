@@ -1034,11 +1034,11 @@ typedef struct infr_softmax_params {
 } infr_softmax_params;
 
 /**
- * @brief [en] Softmax over one axis, in fp32 (max, `exp`, `sum`, `scale`) or int8 (one row body).
- * @brief [zh] 对一条轴做 softmax，fp32 走（max、`exp`、`sum`、`scale`）组合，int8 走单个行体。
- * @param input [en] fp32 unquantised tensor, or an int8 tensor quantised per tensor, of rank
+ * @brief [en] Softmax over one axis, in fp32/fp16 (max, `exp`, `sum`, `scale`) or int8 (one row body).
+ * @brief [zh] 对一条轴做 softmax，fp32/fp16 走（max、`exp`、`sum`、`scale`）组合，int8 走单个行体。
+ * @param input [en] fp32/fp16 unquantised tensor, or an int8 tensor quantised per tensor, of rank
  *              1..`INFR_TENSOR_MAX_RANK`.
- * @param input [zh] rank 1..`INFR_TENSOR_MAX_RANK` 的 fp32 未量化张量，或逐张量量化的 int8 张量。
+ * @param input [zh] rank 1..`INFR_TENSOR_MAX_RANK` 的 fp32/fp16 未量化张量，或逐张量量化的 int8 张量。
  * @param params [en] The axis to normalise over.
  * @param params [zh] 被归一化的那条轴。
  * @param output [en] Output with the input's shape and dtype; the data is overwritten. The int8
@@ -1046,12 +1046,12 @@ typedef struct infr_softmax_params {
  *               `scale == 1/256`, which is the convention the int8 body emits.
  * @param output [zh] 与输入同形状、同 dtype 的输出；数据会被覆盖。int8 输出必须逐张量量化，且
  *               `zero_point == -128`、`scale == 1/256`——这正是 int8 体写出的约定。
- * @param workspace [en] Scratch source; `dim(axis) + 2` floats for fp32, `2 * dim(axis)` bytes
- *                  for int8.
- * @param workspace [zh] 临时空间来源；fp32 需 `dim(axis) + 2` 个 float，int8 需
+ * @param workspace [en] Scratch source; `dim(axis) + 2` floats for fp32/fp16, `2 * dim(axis)`
+ *                  bytes for int8.
+ * @param workspace [zh] 临时空间来源；fp32/fp16 需 `dim(axis) + 2` 个 float，int8 需
  *                  `2 * dim(axis)` 个字节。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, an axis out of range or a shape
- *         mismatch; INFR_ERR_UNSUPPORTED for a dtype outside fp32/int8, a mixed pair, or an int8
+ *         mismatch; INFR_ERR_UNSUPPORTED for a dtype outside fp32/fp16/int8, a mixed pair, or an int8
  *         pair whose quantisation does not match the stated convention; INFR_ERR_BUFFER_TOO_SMALL
  *         when the workspace is too small; INFR_ERR_NOT_IMPLEMENTED when a required kernel is
  *         missing.

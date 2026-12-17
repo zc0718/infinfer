@@ -149,6 +149,9 @@
     "composed/mean/fp16/none": [
       "GraphFp16Layout/MeanAccumulatesInF32ThenRounds"
     ],
+    "composed/softmax/fp16/none": [
+      "GraphFp16Layout/SoftmaxMatchesF32ThenRounds"
+    ],
     "composed/max_pool2d/fp16/none": [
       "GraphFp16Layout/MaxPoolUsesF16NegInfPad"
     ],
