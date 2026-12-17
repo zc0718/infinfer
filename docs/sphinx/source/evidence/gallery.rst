@@ -408,3 +408,117 @@ _decoder-executor-parity
      - 2026-12-14 on zc Linux, CPU
    * - reproduce
      - ``recorded local chain for the int8 decoder graph (not a clean-clone requirement)``
+
+_fp16-model-family-blocks
+-------------------------
+
+**Claim.** FP16 speech, vision, detection/segmentation and decoder blocks run in f16 and match the same decoded inputs through the f32 reference chain within the tolerance read from fixture metadata; the self-comparing k9_fp16_blocks chain passes on the host and on four aarch64-linux QEMU cells
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``kat-chains``
+   * - recorded
+     - 2026-12-17 on zc Linux, QEMU 8.2.2
+   * - fp16blocks
+     - PASS on host + aarch64-linux (base, -Os, no-autovec, no-simd); tolerance fp16_max_abs=0.001 / fp16_max_rel=0.002 comes from test_package/resources/kat/lowp_blocks.json; host worst measured abs was 2.71e-4 before the threshold was set
+   * - targets
+     - aarch64-linux, aarch64-linux:os, aarch64-linux:no-autovec, aarch64-linux:no-simd
+   * - scope
+     - local only: the reproduce line needs toolchains a clean clone does not have
+   * - not claimed
+     - no full pretrained FP16 model asset or accuracy claim (blocks use fixed deterministic values); no silicon timing; tiny/sequence FP16 are `should` cells and remain open except the speech host block check; BF16 is untouched
+   * - reproduce
+     - ``python3 .github/project/qa/kat/run_kat.py --chain fp16blocks --boards aarch64-linux && conan create . -s build_type=Debug --build=missing && ctest -R ModelFamilyLowp``
+
+_speech-int8-shared-chain
+-------------------------
+
+**Claim.** the DS-CNN keyword-spotting INT8 block path is exercised through the shared cells: asymmetric per-tensor activations and per-channel weights on dense/depthwise conv2d, quantised relu6/hard_swish, mean, matmul, scale and embedding, with the three-record add/sub/mul requantisation helper boundary suite; together with the micro-speech real-model claim this closes the tiny family INT8 target cells at block level
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``ctest``
+   * - recorded
+     - 2026-12-17 on zc Linux, CPU
+   * - not claimed
+     - no committed full DS-CNN int8 model asset or accuracy number; the claim is the representative block cell path and its per-channel/zero-point boundaries
+   * - reproduce
+     - ``conan create . -s build_type=Debug --build=missing && ctest -R 'GraphConv2dI8\|GraphI8D5\|GraphI8Mean\|GraphI8Matmul\|GraphI8Scale\|GraphI8Embedding\|I8BoundarySemantics'``
+
+_vision-int8-shared-chain
+-------------------------
+
+**Claim.** the MobileNetV3-small and ResNet INT8 block paths are exercised through the shared cells: dense/depthwise conv2d with asymmetric zero points and per-channel weights, quantised relu6/hard_swish, mean, matmul, scale and three-record add/sub/mul requantisation
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``ctest``
+   * - recorded
+     - 2026-12-17 on zc Linux, CPU
+   * - not claimed
+     - no committed full MobileNetV3/ResNet int8 model asset or accuracy number; the claim covers the shared representative path and its per-channel/zero-point semantics
+   * - reproduce
+     - ``conan create . -s build_type=Debug --build=missing && ctest -R 'GraphConv2dI8\|GraphI8D5\|GraphI8Mean\|GraphI8Matmul\|GraphI8Scale\|I8BoundarySemantics'``
+
+_detector-int8-real-blob
+------------------------
+
+**Claim.** the imported TFLite-int8 detector blob runs end to end through the product blob reader and graph executor, and its int8 boxes and scores agree with the fp32 graph over thirty-two inputs; a separate assertion reports the first slot where int8 and fp32 diverge
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``ctest``
+   * - recorded
+     - 2026-12-17 on zc Linux, CPU
+   * - not claimed
+     - no detection accuracy claim on a labelled dataset and no silicon timing; the fixture is the committed int8 detector blob, not a new model export
+   * - reproduce
+     - ``conan create . -s build_type=Debug --build=missing && ctest -R 'GraphBlobI8\|GraphBlobDetectorImportedI8'``
+
+_segmentation-int8-shared-chain
+-------------------------------
+
+**Claim.** the segmentation INT8 block path is exercised through the shared cells: int8 conv2d, per-channel transpose_conv_i8, int8 nearest/bilinear resize, int8 concat with matching quantisation mapping, int8 max_pool2d and int8 mean
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``ctest``
+   * - recorded
+     - 2026-12-17 on zc Linux, CPU
+   * - not claimed
+     - no committed full segmentation model int8 asset or accuracy number; the claim covers the representative structural and arithmetic cells
+   * - reproduce
+     - ``conan create . -s build_type=Debug --build=missing && ctest -R 'GraphBlobTransposeConvI8\|GraphConcatI8\|GraphResizeInt8\|GraphMaxPool2d\|GraphI8Mean\|GraphConv2dI8'``
+
+_llm-int8-shared-chain
+----------------------
+
+**Claim.** the decoderdecode INT8 target path has two proven halves: the committed weight-only q8 decoder fixture runs through the product executor (int8-weights-fp32-activations), and the INT8 shared chain cells for embedding, rms_norm, layer_norm, rope, attention, attention_cache, matmul, scale, three-record arithmetic and softmax are exercised by the named ctest cases; the int8 norm/rope/attention cells compute by dequantise-to-f32 then requantise once
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``ctest``
+   * - recorded
+     - 2026-12-17 on zc Linux, CPU
+   * - not claimed
+     - no full quantised-activation whole-model asset and no target KAT for that chain; the weight-only q8 fixture leaves activations in f32, and the int8 shared chain uses dequantise-f32-requantise semantics rather than a fixed-point approximation; no accuracy or performance claim
+   * - reproduce
+     - ``recorded local chain for the int8 decoder graph (not a clean-clone requirement)``
