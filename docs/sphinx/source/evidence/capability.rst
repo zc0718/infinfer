@@ -823,13 +823,13 @@ Composed operators
 
    * - ``attention``
      - ``fc``, ``max``, ``shift``, ``exp``, ``sum``, ``scale``, ``div``, ``add``, ``copy``
-     - fp32/none, fp16/none
+     - fp32/none, int8/tensor, fp16/none
      - —
      - —
      - decoder
    * - ``attention_cache``
      - ``fc``, ``max``, ``shift``, ``exp``, ``sum``, ``scale``, ``div``, ``add``, ``copy``
-     - fp32/none, fp16/none
+     - fp32/none, int8/tensor, fp16/none
      - —
      - —
      - decoder
@@ -865,7 +865,7 @@ Composed operators
      - GraphHardSwish/MatchesTheDefinition
    * - ``layer_norm``
      - ``copy``, ``sum``, ``shift``, ``mul``, ``rsqrt``, ``scale``, ``add``
-     - fp32/none, fp16/none
+     - fp32/none, int8/tensor, fp16/none
      - —
      - LayerNormalization
      - k5_composed
@@ -937,13 +937,13 @@ Composed operators
      - k5_composed
    * - ``rms_norm``
      - ``copy``, ``sum``, ``mul``, ``rsqrt``, ``scale``, ``add``
-     - fp32/none, fp16/none
+     - fp32/none, int8/tensor, fp16/none
      - —
      - —
      - decoder
    * - ``rope``
      - ``mul``, ``add``, ``scale``
-     - fp32/none, fp16/none
+     - fp32/none, int8/tensor, fp16/none
      - —
      - —
      - decoder

@@ -66,13 +66,19 @@ infr_status infr_rms_norm_f32(const infr_tensor* input, const infr_tensor* weigh
     const bool f32_pair = infr_detail::is_f32(input) && infr_detail::is_f32(weight) && infr_detail::is_f32(output);
     const bool f16_pair =
         input->dtype == INFR_DTYPE_F16 && weight->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
-    if (!f32_pair && !f16_pair) {
+    const bool i8_triple =
+        input->dtype == INFR_DTYPE_I8 && weight->dtype == INFR_DTYPE_I8 && output->dtype == INFR_DTYPE_I8;
+    if (!f32_pair && !f16_pair && !i8_triple) {
         return INFR_ERR_UNSUPPORTED;
     }
     rms_plan plan{};
     infr_status status = build_plan(input, weight, output, &plan);
     if (status != INFR_OK) {
         return status;
+    }
+    if (i8_triple && (!infr_detail::per_tensor_i8_ok(input->quant) || !infr_detail::per_tensor_i8_ok(output->quant) ||
+                      !infr_detail::affine_i8_ok(weight->quant, plan.last))) {
+        return INFR_ERR_UNSUPPORTED;
     }
     status = infr_kernel_init();
     if (status != INFR_OK) {
@@ -98,7 +104,7 @@ infr_status infr_rms_norm_f32(const infr_tensor* input, const infr_tensor* weigh
      * 增长。 */
     const std::size_t mark = infr_workspace_mark(workspace);
     void* scratch_raw = nullptr;
-    const std::size_t scratch_floats = (f16_pair ? 2U : 1U) * static_cast<std::size_t>(plan.last);
+    const std::size_t scratch_floats = ((f16_pair || i8_triple) ? 2U : 1U) * static_cast<std::size_t>(plan.last);
     if (infr_workspace_alloc(workspace, scratch_floats * sizeof(float), alignof(float), &scratch_raw) != INFR_OK) {
         (void)infr_workspace_release(workspace, mark);
         return INFR_ERR_BUFFER_TOO_SMALL;
@@ -158,6 +164,68 @@ infr_status infr_rms_norm_f32(const infr_tensor* input, const infr_tensor* weigh
             if (status == INFR_OK) {
                 for (uint32_t i = 0U; i < plan.last; ++i) {
                     dest16[i] = infr_f16_from_f32(tmp[i]);
+                }
+            }
+        }
+        (void)infr_workspace_release(workspace, mark);
+        return status;
+    }
+    if (i8_triple) {
+        auto* row = scratch;
+        auto* tmp = scratch + plan.last;
+        const auto* in8 = static_cast<const int8_t*>(input->data);
+        const auto* gain8 = static_cast<const int8_t*>(weight->data);
+        auto* out8 = static_cast<int8_t*>(output->data);
+        const float inverse8 = 1.0F / static_cast<float>(plan.last);
+        status = INFR_OK;
+        for (uint32_t r = 0U; r < plan.rows && status == INFR_OK; ++r) {
+            const int8_t* source8 = in8 + (static_cast<size_t>(r) * plan.last);
+            int8_t* dest8 = out8 + (static_cast<size_t>(r) * plan.last);
+            for (uint32_t i = 0U; i < plan.last; ++i) {
+                row[i] = infr_detail::dequantize_i8(source8[i], input->quant);
+            }
+            float sum = 0.0F;
+            float mean = 0.0F;
+            float reciprocal = 0.0F;
+            const void* square_in[2] = {row, row};
+            const void* mean_in[2] = {&sum, &inverse8};
+            const void* plus_in[2] = {&mean, &params->epsilon};
+            const void* row_in[2] = {row, &reciprocal};
+            const void* total_in[1] = {tmp};
+            const void* root_in[1] = {&sum};
+            void* tmp_out = tmp;
+            void* sum_out = &sum;
+            void* mean_out = &mean;
+            void* reciprocal_out = &reciprocal;
+            status = multiply->fn(square_in, &tmp_out, plan.last, nullptr);
+            if (status == INFR_OK) {
+                status = total->fn(total_in, &sum_out, plan.last, nullptr);
+            }
+            if (status == INFR_OK) {
+                status = scaled->fn(mean_in, &mean_out, 1U, nullptr);
+            }
+            if (status == INFR_OK) {
+                status = plus->fn(plus_in, &sum_out, 1U, nullptr);
+            }
+            if (status == INFR_OK) {
+                status = root->fn(root_in, &reciprocal_out, 1U, nullptr);
+            }
+            if (status == INFR_OK) {
+                status = scaled->fn(row_in, &tmp_out, plan.last, nullptr);
+            }
+            if (status == INFR_OK) {
+                for (uint32_t i = 0U; i < plan.last; ++i) {
+                    const float gain_scale = infr_detail::quant_channel_scale(weight->quant, i);
+                    const int32_t gain_zero = infr_detail::quant_channel_zero(weight->quant, i);
+                    row[i] = (static_cast<float>(gain8[i]) - static_cast<float>(gain_zero)) * gain_scale;
+                }
+                const void* weighted_in[2] = {tmp, row};
+                void* weighted_out[1] = {tmp};
+                status = multiply->fn(weighted_in, weighted_out, plan.last, nullptr);
+            }
+            if (status == INFR_OK) {
+                for (uint32_t i = 0U; i < plan.last; ++i) {
+                    dest8[i] = infr_detail::quantize_i8(tmp[i], output->quant);
                 }
             }
         }

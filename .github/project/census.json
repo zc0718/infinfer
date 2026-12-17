@@ -24,12 +24,18 @@
     "add/int8/tensor/x86": [
       "KernelParityX86/AddInt8MatchesScalarBitwise"
     ],
+    "composed/attention/int8/tensor": [
+      "GraphI8Llm/AttentionMatchesDequantisedF32ThenQuantises"
+    ],
     "composed/attention/fp16/none": [
       "GraphFp16Attention/AttentionMatchesF32ThenRounds"
     ],
     "composed/attention/fp32/none": [
       "GraphBlobMinimind/OneBlobDecodesTheWholeDecoderToTheModelsOwnLogits",
       "GraphBlobMinimindExecutor/MatchesTheInterpreterBitForBit"
+    ],
+    "composed/attention_cache/int8/tensor": [
+      "GraphI8Llm/AttentionCacheMatchesDequantisedF32ThenQuantises"
     ],
     "composed/attention_cache/fp16/none": [
       "GraphFp16Attention/AttentionCacheMatchesF32ThenRounds"
@@ -68,6 +74,9 @@
     ],
     "composed/embedding/fp32/none": [
       "GraphBlobMinimind/OneBlobDecodesTheWholeDecoderToTheModelsOwnLogits"
+    ],
+    "composed/layer_norm/int8/tensor": [
+      "GraphI8Llm/LayerNormMatchesDequantisedF32ThenQuantises"
     ],
     "composed/layer_norm/fp16/none": [
       "GraphFp16Layout/LayerNormMatchesF32ThenRounds"
@@ -130,9 +139,15 @@
       "GraphResizeInt8/UpscaleByTwoRepeatsEachSourceByte",
       "GraphResizeNode/Int8MovesBytesAndDoesNotTouchThem"
     ],
+    "composed/rms_norm/int8/tensor": [
+      "GraphI8Llm/RmsNormMatchesDequantisedF32ThenQuantises"
+    ],
     "composed/rms_norm/fp32/none": [
       "GraphBlobMinimind/EveryBlockIntermediateNamesWhereTheBlobPathDisagrees",
       "GraphBlobMinimindExecutor/MatchesTheInterpreterBitForBit"
+    ],
+    "composed/rope/int8/tensor": [
+      "GraphI8Llm/RopeMatchesDequantisedF32ThenQuantises"
     ],
     "composed/rope/fp32/none": [
       "GraphBlobMinimind/OneBlobDecodesTheWholeDecoderToTheModelsOwnLogits"

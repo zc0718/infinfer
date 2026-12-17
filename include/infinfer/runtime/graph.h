@@ -1116,29 +1116,38 @@ typedef struct infr_layer_norm_params {
 } infr_layer_norm_params;
 
 /**
- * @brief [en] fp32/fp16 layer normalisation over the trailing axes, with optional scale and bias.
- * @brief [zh] 在末尾那些轴上做 fp32/fp16 layer normalization，`scale` 与 `bias` 可选。
- * @param input [en] fp32/fp16 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
- * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32/fp16 张量。
+ * @brief [en] fp32/fp16/int8 layer normalisation over the trailing axes, with optional scale and bias.
+ * @brief [zh] 在末尾那些轴上做 fp32/fp16/int8 layer normalization，`scale` 与 `bias` 可选。
+ * @param input [en] fp32/fp16/int8 tensor of rank 1..`INFR_TENSOR_MAX_RANK`; int8 input/output
+ *              are per-tensor with positive scale.
+ * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32/fp16/int8 张量；int8 输入/输出逐张量
+ *              量化且 scale 为正。
  * @param scale [en] Optional tensor whose element count equals the normalised extent (ONNX
- *              `Scale`), same dtype as `input`; NULL skips that multiply.
+ *              `Scale`), same dtype as `input`; for int8 per-tensor or per-channel over the
+ *              block; NULL skips that multiply.
  * @param scale [zh] 可选的张量，元素个数等于被归一化的长度（ONNX 的 `Scale`），dtype 与
- *              `input` 相同；传 NULL 即跳过这一步乘法。
- * @param bias [en] Optional tensor of the same length and dtype as `input` (ONNX `B`); NULL
- *             skips that add.
- * @param bias [zh] 同长度且与 `input` 同 dtype 的可选张量（ONNX 的 `B`）；传 NULL 即跳过加法。
+ *              `input` 相同；int8 可为逐张量或对块逐通道；传 NULL 即跳过这一步乘法。
+ * @param bias [en] Optional tensor of the same length and dtype as `input` (ONNX `B`), with the
+ *             same int8 quantisation rule as `scale`; NULL skips that add.
+ * @param bias [zh] 同长度且与 `input` 同 dtype 的可选张量（ONNX 的 `B`），int8 量化规则同
+ *             `scale`；传 NULL 即跳过加法。
  * @param params [en] First normalised axis and epsilon.
  * @param params [zh] 被归一化的第一条轴与 epsilon。
  * @param output [en] Output with the input's shape and dtype; the data is overwritten.
  * @param output [zh] 形状与 dtype 均与输入相同的输出；数据会被覆盖。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, an axis out of range, a shape
  *         mismatch, or a scale/bias length that is not the normalised extent;
- *         INFR_ERR_UNSUPPORTED for a dtype other than fp32/fp16 or mixed affine dtypes;
- *         INFR_ERR_NOT_IMPLEMENTED when a required f32 kernel is missing.
+ *         INFR_ERR_UNSUPPORTED for a dtype other than fp32/fp16/int8, mixed affine dtypes, or
+ *         unusable int8 quantisation records; INFR_ERR_NOT_IMPLEMENTED when a required f32 kernel is
+ *         missing.
  * @note [en] FP16 computes in f32 and rounds once with `infr_f16_from_f32` at the output; it
  *            does not round intermediate deviations or variance to binary16.
  * @note [zh] FP16 在 f32 中计算，只在输出处用 `infr_f16_from_f32` 舍入一次；中间偏差与方差
  *            不会提前舍成 binary16。
+ * @note [en] INT8 dequantises inputs and affine weights into f32, runs the same two-pass normalisation,
+ *            and quantises each output element once with `round + zero_point` and saturation.
+ * @note [zh] INT8 把输入与仿射权重反量化到 f32，走同样的两遍归一化，再对每个输出元素做一次
+ *            `round + zero_point` 与饱和。
  * @note [en] The normalised axes are the trailing ones, so every block is contiguous: no gather and
  *            no workspace. Ten kernel calls per block (plus one per optional tensor), independent
  *            of the block length; the block is materialised twice because squaring it in place
@@ -1711,23 +1720,32 @@ typedef struct infr_rms_norm_params {
 } infr_rms_norm_params;
 
 /**
- * @brief [en] fp32/fp16 root-mean-square normalisation over the **last** axis, with a per-element weight.
- * @brief [zh] 在**末轴**上的 fp32/fp16 均方根归一化，带逐元素权重。
- * @param input [en] fp32 or fp16, any rank; each row along the last axis is normalised on its own.
- * @param input [zh] fp32 或 fp16，任意秩；沿末轴的每一行各自归一化。
- * @param weight [en] fp32 or fp16 (matching the input) with exactly the last axis's extent.
- * @param weight [zh] fp32 或 fp16（与输入同 dtype），长度恰为末轴长度。
+ * @brief [en] fp32/fp16/int8 root-mean-square normalisation over the **last** axis, with a
+ *        per-element weight.
+ * @brief [zh] 在**末轴**上的 fp32/fp16/int8 均方根归一化，带逐元素权重。
+ * @param input [en] fp32/fp16/int8, any rank; each row along the last axis is normalised on its own.
+ *             int8 input/output are per-tensor with positive scale.
+ * @param input [zh] fp32/fp16/int8，任意秩；沿末轴的每一行各自归一化。int8 输入/输出逐张量量化
+ *             且 scale 为正。
+ * @param weight [en] Matching dtype with exactly the last axis's extent; for int8 per-tensor or
+ *             per-channel over the last axis.
+ * @param weight [zh] 与输入同 dtype，长度恰为末轴长度；int8 为逐张量或沿末轴逐通道。
  * @param params [en] Geometry; must not be NULL.
  * @param params [zh] 几何参数；不得为 NULL。
- * @param output [en] Same shape as `input`; every element is written.
- * @param output [zh] 与 `input` 同形状；每个元素都会被写。
- * @param workspace [en] Scratch source; must hold `rows * last * 3` floats (squares, the scaled row
- *             and one temporary scalar block).
- * @param workspace [zh] 临时空间来源；需能放下 `rows * last * 3` 个 float（平方、缩放后的行，以及一块
- *            标量临时区）。
+ * @param output [en] Same shape and dtype as `input`; every element is written.
+ * @param output [zh] 与 `input` 同形状同 dtype；每个元素都会被写。
+ * @param workspace [en] Scratch source; fp32 needs `last` floats, fp16 and int8 need `2 * last`
+ *             floats (the row and one temporary block).
+ * @param workspace [zh] 临时空间来源；fp32 需 `last` 个 float，fp16 与 int8 需 `2 * last` 个
+ *             float（一行与一块临时区）。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments or a weight whose extent disagrees
- *         with the last axis; INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_BUFFER_TOO_SMALL
- *         when the workspace is short; INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ *         with the last axis; INFR_ERR_UNSUPPORTED for an unsupported dtype or unusable int8
+ *         quantisation record; INFR_ERR_BUFFER_TOO_SMALL when the workspace is short;
+ *         INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ * @note [en] INT8 dequantises each row and weight into f32, runs the same f32 chain, and quantises
+ *            the output once with `round + zero_point` and saturation.
+ * @note [zh] INT8 把每行与权重重化到 f32，走同样的 f32 链，再对输出做一次
+ *            `round + zero_point` 与饱和。
  * @note [en] Composed from registered cells -- `mul` for the squares, `sum` for their total, `scale`
  *            for the mean and for the broadcast of the single factor, `add` for epsilon, `rsqrt` for
  *            the reciprocal root and `mul` again for the weight -- so the arithmetic has one
@@ -1776,23 +1794,32 @@ typedef struct infr_rope_params {
 } infr_rope_params;
 
 /**
- * @brief [en] fp32/fp16 rotary position embedding over `[positions, heads, dim]`.
- * @brief [zh] 在 `[positions, heads, dim]` 上的 fp32/fp16 旋转位置编码。
- * @param input [en] Rank-3 `[positions, heads, dim]`; `dim` must be even; fp32 or fp16.
- * @param input [zh] 3 维 `[positions, heads, dim]`；`dim` 必须是偶数；fp32 或 fp16。
- * @param cos_table [en] `[positions, dim]`, the cosine of each position's angles.
- * @param cos_table [zh] `[positions, dim]`，每个位置的角的余弦。
- * @param sin_table [en] `[positions, dim]`, the sines of the same angles.
- * @param sin_table [zh] `[positions, dim]`，同一组角的正弦。
+ * @brief [en] fp32/fp16/int8 rotary position embedding over `[positions, heads, dim]`.
+ * @brief [zh] 在 `[positions, heads, dim]` 上的 fp32/fp16/int8 旋转位置编码。
+ * @param input [en] Rank-3 `[positions, heads, dim]`; `dim` must be even; fp32/fp16/int8.
+ * @param input [zh] 3 维 `[positions, heads, dim]`；`dim` 必须是偶数；fp32/fp16/int8。
+ * @param cos_table [en] `[positions, dim]`, the cosine of each position's angles; for int8 it is
+ *             per-tensor quantised.
+ * @param cos_table [zh] `[positions, dim]`，每个位置的角的余弦；int8 时逐张量量化。
+ * @param sin_table [en] `[positions, dim]`, the sines of the same angles; for int8 it is
+ *             per-tensor quantised.
+ * @param sin_table [zh] `[positions, dim]`，同一组角的正弦；int8 时逐张量量化。
  * @param params [en] Geometry; cross-checked against the tensors, never trusted.
  * @param params [zh] 几何参数；与张量核对，绝不直接相信。
- * @param output [en] Same shape as `input`; every element is written.
- * @param output [zh] 与 `input` 同形状；每个元素都会被写。
- * @param workspace [en] Scratch source; must hold `dim` floats (the two rotated halves).
- * @param workspace [zh] 临时空间来源；需能放下 `dim` 个 float（旋转后的两个半区）。
+ * @param output [en] Same shape and dtype as `input`; every element is written.
+ * @param output [zh] 与 `input` 同形状同 dtype；每个元素都会被写。
+ * @param workspace [en] Scratch source; fp32 needs `dim` floats (the two rotated halves), fp16 and
+ *             int8 need `5 * dim` floats.
+ * @param workspace [zh] 临时空间来源；fp32 需 `dim` 个 float（旋转后的两个半区），fp16 与 int8
+ *             需 `5 * dim` 个 float。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, an odd `dim`, or a table whose
- *         shape disagrees; INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_BUFFER_TOO_SMALL
- *         when the workspace is short; INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ *         shape disagrees; INFR_ERR_UNSUPPORTED for an unsupported dtype or unusable int8
+ *         quantisation record; INFR_ERR_BUFFER_TOO_SMALL when the workspace is short;
+ *         INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ * @note [en] INT8 dequantises the input row and both table rows into f32, runs the same rotation, and
+ *            quantises the result once with `round + zero_point` and saturation.
+ * @note [zh] INT8 把输入行与两张表行反量化到 f32，走同样的旋转，再把结果做一次
+ *            `round + zero_point` 与饱和。
  * @note [en] The rotation is the "rotate half" convention a decoder uses: the first half is turned
  *            against the second half, so element `i` of the lower half mixes with element `i` of
  *            the upper half and not with its neighbour. The interleaved convention produces the
@@ -1831,11 +1858,13 @@ typedef struct infr_attention_params {
 } infr_attention_params;
 
 /**
- * @brief [en] fp32/fp16 scaled dot-product attention over `[heads, positions, dim]`, one head at a
- *        time.
- * @brief [zh] 在 `[heads, positions, dim]` 上逐头做 fp32/fp16 缩放点积注意力。
- * @param query [en] `[heads, tq, dim]`; all four tensors must share fp32 or fp16 dtype.
- * @param query [zh] `[heads, tq, dim]`；四个张量必须同为 fp32 或同为 fp16。
+ * @brief [en] fp32/fp16/int8 scaled dot-product attention over `[heads, positions, dim]`, one head
+ *        at a time.
+ * @brief [zh] 在 `[heads, positions, dim]` 上逐头做 fp32/fp16/int8 缩放点积注意力。
+ * @param query [en] `[heads, tq, dim]`; all four tensors must share fp32, fp16 or int8 dtype; int8
+ *             records are per-tensor with positive scale.
+ * @param query [zh] `[heads, tq, dim]`；四个张量必须同为 fp32、fp16 或 int8；int8 记录逐张量
+ *             量化且 scale 为正。
  * @param key [en] `[kv_heads, tkv, dim]`, with `heads % kv_heads == 0`.
  * @param key [zh] `[kv_heads, tkv, dim]`，且 `heads % kv_heads == 0`。
  * @param value [en] `[kv_heads, tkv, dim]`, the same shape as `key`.
@@ -1845,17 +1874,19 @@ typedef struct infr_attention_params {
  * @param output [en] `[heads, tq, dim]`; every element is written.
  * @param output [zh] `[heads, tq, dim]`；每个元素都会被写。
  * @param workspace [en] Scratch source; needs `tkv + dim` floats for fp32 or `tkv + 4 * dim`
- *               floats for fp16.
- * @param workspace [zh] 临时空间来源；fp32 需 `tkv + dim` 个 float，fp16 需
+ *               floats for fp16/int8.
+ * @param workspace [zh] 临时空间来源；fp32 需 `tkv + dim` 个 float，fp16/int8 需
  *               `tkv + 4 * dim` 个 float。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a rank other than 3, an extent
  *         mismatch or a head count that does not divide; INFR_ERR_UNSUPPORTED for mixed or
- *         non-fp32/fp16 tensors; INFR_ERR_BUFFER_TOO_SMALL when the workspace is short;
- *         INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
+ *         unsupported dtypes or unusable int8 records; INFR_ERR_BUFFER_TOO_SMALL when the workspace
+ *         is short; INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
  * @note [en] fp16 is storage/IO only: rows are widened to f32 for the registered cells and the
- *            weighted result rounds once with `infr_f16_from_f32`.
+ *            weighted result rounds once with `infr_f16_from_f32`. int8 dequantises rows with each
+ *            tensor's per-tensor record and quantises the result once with `round + zero_point`.
  * @note [zh] fp16 仅作存储/IO：行先扩成 f32 交给已注册的格，加权结果最后用 `infr_f16_from_f32`
- *            舍入一次。
+ *            舍入一次。int8 用各张量自己的逐张量记录反量化行，再把结果做一次
+ *            `round + zero_point`。
  * @note [en] Grouped-query attention is handled by **mapping**, not by copying: when the key has
  *            fewer heads than the query, query head `h` reads key head `h / (heads / kv_heads)`.
  *            `repeat_kv` in a decoder materialises a copy of every key head; this operator does not
@@ -1907,9 +1938,10 @@ typedef struct infr_attention_cache_params {
 /**
  * @brief [en] One decode step: append the new key and value to the cache, then attend over it.
  * @brief [zh] 一步解码：把新的键与值追加进缓存，然后在缓存上做一次注意力。
- * @param query [en] `[heads, 1, dim]`, the new token's query; all six tensors must share fp32 or
- *              fp16 dtype.
- * @param query [zh] `[heads, 1, dim]`，新词的查询；六个张量必须同为 fp32 或同为 fp16。
+ * @param query [en] `[heads, 1, dim]`, the new token's query; all six tensors must share fp32,
+ *              fp16 or int8 dtype. For int8 the cache must share the new key/value mapping.
+ * @param query [zh] `[heads, 1, dim]`，新词的查询；六个张量必须同为 fp32、fp16 或 int8。int8 时
+ *              缓存必须与新键/值共用一份量化映射。
  * @param key [en] `[kv_heads, 1, dim]`, the new token's key.
  * @param key [zh] `[kv_heads, 1, dim]`，新词的键。
  * @param value [en] `[kv_heads, 1, dim]`, the new token's value.
@@ -1923,19 +1955,21 @@ typedef struct infr_attention_cache_params {
  * @param output [en] `[heads, 1, dim]`; every element is written.
  * @param output [zh] `[heads, 1, dim]`；每个元素都会被写。
  * @param workspace [en] Scratch source; needs `capacity + dim` floats for fp32 or
- *               `capacity + 4 * dim` floats for fp16.
- * @param workspace [zh] 临时空间来源；fp32 需 `capacity + dim` 个 float，fp16 需
+ *               `capacity + 4 * dim` floats for fp16/int8.
+ * @param workspace [zh] 临时空间来源；fp32 需 `capacity + dim` 个 float，fp16/int8 需
  *               `capacity + 4 * dim` 个 float。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a rank other than 3, an extent
  *         mismatch, a head count that does not divide, or a `position` outside the cache;
- *         INFR_ERR_UNSUPPORTED for mixed or non-fp32/fp16 tensors; INFR_ERR_BUFFER_TOO_SMALL
- *         when the workspace is short; INFR_ERR_NOT_IMPLEMENTED when a required kernel is
- *         missing.
+ *         INFR_ERR_UNSUPPORTED for mixed or unsupported dtypes, unusable int8 records, or int8
+ *         cache records that differ from the new key/value; INFR_ERR_BUFFER_TOO_SMALL when the
+ *         workspace is short; INFR_ERR_NOT_IMPLEMENTED when a required kernel is missing.
  * @note [en] fp16 is storage/IO only: cache appends copy raw binary16 bits, rows are widened to f32
  *            for the registered cells, and the weighted result rounds once with
- *            `infr_f16_from_f32`.
+ *            `infr_f16_from_f32`. int8 appends raw bytes under a matching mapping, dequantises rows
+ *            and quantises the result once with `round + zero_point`.
  * @note [zh] fp16 仅作存储/IO：缓存追加复制原始 binary16 位，行扩成 f32 交给已注册的格，加权
- *            结果最后用 `infr_f16_from_f32` 舍入一次。
+ *            结果最后用 `infr_f16_from_f32` 舍入一次。int8 在映射一致时拷贝原始字节，反量化行并
+ *            对结果做一次 `round + zero_point`。
  * @note [en] Appending and attending are **one** call on purpose. A decoder that appends in one step and
  *            attends in another has two places to get the slot index wrong, and a wrong slot produces a
  *            model that runs, answers, and is subtly worse. Here the index is read once.

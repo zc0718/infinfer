@@ -1427,7 +1427,7 @@ composed:
     # 而图点不了它的名。它的第二份权重可选，所以这一行是唯一一条元数是一个区间而不是一个数的
     # 组合行。
     node: true
-    dtype_quant: [[fp32, none], [fp16, none]]
+    dtype_quant: [[fp32, none], [int8, tensor], [fp16, none]]
     grad: done
     grad_tests: [ComposedGrad/LayerNormIsDifferentiableAsItsOwnArithmetic]
     landing:
@@ -2001,7 +2001,7 @@ composed:
     uses: [copy, sum, mul, rsqrt, scale, add]
     kat: minimind
     node: true
-    dtype_quant: [[fp32, none], [fp16, none]]
+    dtype_quant: [[fp32, none], [int8, tensor], [fp16, none]]
     grad: done
     grad_tests: [ComposedGrad/RmsNormIsDifferentiableAsItsOwnArithmetic]
     landing:
@@ -2012,7 +2012,7 @@ composed:
     uses: [mul, add, scale]
     kat: minimind
     node: true
-    dtype_quant: [[fp32, none], [fp16, none]]
+    dtype_quant: [[fp32, none], [int8, tensor], [fp16, none]]
     grad: done
     grad_tests: [ComposedGrad/RopeIsDifferentiableAsTheTransposedRotation]
     landing:
@@ -2023,7 +2023,7 @@ composed:
     uses: [fc, max, shift, exp, sum, scale, div, add, copy]
     kat: minimind
     node: true
-    dtype_quant: [[fp32, none], [fp16, none]]
+    dtype_quant: [[fp32, none], [int8, tensor], [fp16, none]]
     grad: done
     grad_tests: [ComposedGrad/AttentionIsDifferentiableThroughTheSoftmaxShift]
     landing:
@@ -2034,7 +2034,7 @@ composed:
     uses: [fc, max, shift, exp, sum, scale, div, add, copy]
     kat: minimind
     node: true
-    dtype_quant: [[fp32, none], [fp16, none]]
+    dtype_quant: [[fp32, none], [int8, tensor], [fp16, none]]
     grad: done
     grad_tests: [ComposedGrad/AttentionCacheBacksGradientIntoTheKeys]
 

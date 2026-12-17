@@ -1,5 +1,6 @@
 // Conan::ImportStart
 #pragma once
+#include <cmath>
 #include <cstddef>
 #include <stdint.h>
 
@@ -99,6 +100,82 @@ inline infr_status out_extent_asym(uint32_t in, uint32_t kernel, uint32_t pad_lo
  */
 inline bool is_f32(const infr_tensor* tensor) {
     return tensor->dtype == INFR_DTYPE_F32 && tensor->quant.kind == INFR_QUANT_NONE;
+}
+
+/**
+ * @brief [en] Whether a quantisation record is a usable per-tensor INT8 record.
+ * @brief [zh] 量化记录是否为可用的逐张量 INT8 记录。
+ * @since 0.1.0
+ */
+inline bool per_tensor_i8_ok(const infr_quant& quant) {
+    return quant.kind == INFR_QUANT_PER_TENSOR && quant.scale > 0.0F;
+}
+
+/**
+ * @brief [en] Decode one INT8 byte with a per-tensor record into its real value.
+ * @brief [zh] 用逐张量记录把一个 INT8 字节解成实值。
+ * @since 0.1.0
+ */
+inline float dequantize_i8(int8_t value, const infr_quant& quant) {
+    return (static_cast<float>(value) - static_cast<float>(quant.zero_point)) * quant.scale;
+}
+
+/**
+ * @brief [en] Quantise one real value with a per-tensor record: round half away from zero, add
+ *            the zero point, saturate to int8.
+ * @brief [zh] 用逐张量记录把实值量化：半远离零舍入、加零点、饱和到 int8。
+ * @since 0.1.0
+ */
+inline int8_t quantize_i8(float value, const infr_quant& quant) {
+    const float scaled = std::round(value / quant.scale) + static_cast<float>(quant.zero_point);
+    if (scaled <= -128.0F) {
+        return static_cast<int8_t>(-128);
+    }
+    if (scaled >= 127.0F) {
+        return static_cast<int8_t>(127);
+    }
+    return static_cast<int8_t>(scaled);
+}
+
+/**
+ * @brief [en] Scale for one channel of a per-tensor or per-channel record.
+ * @brief [zh] 逐张量或逐通道记录中某一路的 scale。
+ * @since 0.1.0
+ */
+inline float quant_channel_scale(const infr_quant& quant, uint32_t channel) {
+    return quant.kind == INFR_QUANT_PER_CHANNEL && quant.channel_scales != nullptr ? quant.channel_scales[channel]
+                                                                                   : quant.scale;
+}
+
+/**
+ * @brief [en] Zero point for one channel of a per-tensor or per-channel record.
+ * @brief [zh] 逐张量或逐通道记录中某一路的 zero point。
+ * @since 0.1.0
+ */
+inline int32_t quant_channel_zero(const infr_quant& quant, uint32_t channel) {
+    return quant.kind == INFR_QUANT_PER_CHANNEL && quant.channel_zero_points != nullptr
+               ? quant.channel_zero_points[channel]
+               : quant.zero_point;
+}
+
+/**
+ * @brief [en] Whether an affine INT8 record is usable for a vector of `count` channels.
+ * @brief [zh] 仿射 INT8 记录是否可用于 `count` 路向量。
+ * @since 0.1.0
+ */
+inline bool affine_i8_ok(const infr_quant& quant, size_t count) {
+    if (quant.kind == INFR_QUANT_PER_TENSOR) {
+        return quant.scale > 0.0F;
+    }
+    if (quant.kind != INFR_QUANT_PER_CHANNEL || quant.channel_scales == nullptr || quant.channel_count != count) {
+        return false;
+    }
+    for (size_t i = 0U; i < count; ++i) {
+        if (!(quant.channel_scales[i] > 0.0F)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /**

@@ -77,7 +77,14 @@ infr_status infr_rope_f32(const infr_tensor* input, const infr_tensor* cos_table
                           infr_detail::is_f32(sin_table) && infr_detail::is_f32(output);
     const bool f16_pair = input->dtype == INFR_DTYPE_F16 && cos_table->dtype == INFR_DTYPE_F16 &&
                           sin_table->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
-    if (!f32_pair && !f16_pair) {
+    const bool i8_quad = input->dtype == INFR_DTYPE_I8 && cos_table->dtype == INFR_DTYPE_I8 &&
+                         sin_table->dtype == INFR_DTYPE_I8 && output->dtype == INFR_DTYPE_I8;
+    if (!f32_pair && !f16_pair && !i8_quad) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (i8_quad &&
+        (!infr_detail::per_tensor_i8_ok(input->quant) || !infr_detail::per_tensor_i8_ok(cos_table->quant) ||
+         !infr_detail::per_tensor_i8_ok(sin_table->quant) || !infr_detail::per_tensor_i8_ok(output->quant))) {
         return INFR_ERR_UNSUPPORTED;
     }
     rope_plan plan{};
@@ -97,7 +104,7 @@ infr_status infr_rope_f32(const infr_tensor* input, const infr_tensor* cos_table
     }
     const std::size_t mark = infr_workspace_mark(workspace);
     void* scratch_raw = nullptr;
-    const std::size_t scratch_floats = (f16_pair ? 5U : 1U) * static_cast<std::size_t>(plan.dim);
+    const std::size_t scratch_floats = ((f16_pair || i8_quad) ? 5U : 1U) * static_cast<std::size_t>(plan.dim);
     if (infr_workspace_alloc(workspace, scratch_floats * sizeof(float), alignof(float), &scratch_raw) != INFR_OK) {
         (void)infr_workspace_release(workspace, mark);
         return INFR_ERR_BUFFER_TOO_SMALL;
@@ -162,6 +169,72 @@ infr_status infr_rope_f32(const infr_tensor* input, const infr_tensor* cos_table
                 if (status == INFR_OK) {
                     for (std::uint32_t k = 0U; k < plan.dim; ++k) {
                         dest16[k] = infr_f16_from_f32(obuf[k]);
+                    }
+                }
+            }
+        }
+        (void)infr_workspace_release(workspace, mark);
+        return status;
+    }
+    if (i8_quad) {
+        auto* row = scratch;
+        auto* cbuf = scratch + plan.dim;
+        auto* sbuf = scratch + (2U * plan.dim);
+        auto* obuf = scratch + (3U * plan.dim);
+        auto* tmp = scratch + (4U * plan.dim);
+        const auto* in8 = static_cast<const int8_t*>(input->data);
+        const auto* cos8 = static_cast<const int8_t*>(cos_table->data);
+        const auto* sin8 = static_cast<const int8_t*>(sin_table->data);
+        auto* out8 = static_cast<int8_t*>(output->data);
+        const float minus_one = -1.0F;
+        status = INFR_OK;
+        for (std::uint32_t position = 0U; position < plan.positions && status == INFR_OK; ++position) {
+            const int8_t* cos8_row = cos8 + ((std::size_t)(plan.start + position) * plan.dim);
+            const int8_t* sin8_row = sin8 + ((std::size_t)(plan.start + position) * plan.dim);
+            for (std::uint32_t k = 0U; k < plan.dim; ++k) {
+                cbuf[k] = infr_detail::dequantize_i8(cos8_row[k], cos_table->quant);
+                sbuf[k] = infr_detail::dequantize_i8(sin8_row[k], sin_table->quant);
+            }
+            for (std::uint32_t head = 0U; head < plan.heads && status == INFR_OK; ++head) {
+                const int8_t* source8 = in8 + ((((std::size_t)position * plan.heads) + head) * plan.dim);
+                int8_t* dest8 = out8 + ((((std::size_t)position * plan.heads) + head) * plan.dim);
+                for (std::uint32_t k = 0U; k < plan.dim; ++k) {
+                    row[k] = infr_detail::dequantize_i8(source8[k], input->quant);
+                }
+                const void* first_in[2] = {row, cbuf};
+                const void* second_in[2] = {row + plan.half, sbuf};
+                const void* negate_in[2] = {tmp, &minus_one};
+                const void* lower_sum[2] = {obuf, tmp};
+                const void* third_in[2] = {row + plan.half, cbuf + plan.half};
+                const void* fourth_in[2] = {row, sbuf + plan.half};
+                const void* upper_sum[2] = {obuf + plan.half, tmp};
+                void* lower_out = obuf;
+                void* tmp_out = tmp;
+                void* tmp_again = tmp;
+                void* upper_out = obuf + plan.half;
+                void* tmp_fourth = tmp;
+                status = multiply->fn(first_in, &lower_out, plan.half, nullptr);
+                if (status == INFR_OK) {
+                    status = multiply->fn(second_in, &tmp_out, plan.half, nullptr);
+                }
+                if (status == INFR_OK) {
+                    status = scaled->fn(negate_in, &tmp_again, plan.half, nullptr);
+                }
+                if (status == INFR_OK) {
+                    status = plus->fn(lower_sum, &lower_out, plan.half, nullptr);
+                }
+                if (status == INFR_OK) {
+                    status = multiply->fn(third_in, &upper_out, plan.half, nullptr);
+                }
+                if (status == INFR_OK) {
+                    status = multiply->fn(fourth_in, &tmp_fourth, plan.half, nullptr);
+                }
+                if (status == INFR_OK) {
+                    status = plus->fn(upper_sum, &upper_out, plan.half, nullptr);
+                }
+                if (status == INFR_OK) {
+                    for (std::uint32_t k = 0U; k < plan.dim; ++k) {
+                        dest8[k] = infr_detail::quantize_i8(obuf[k], output->quant);
                     }
                 }
             }

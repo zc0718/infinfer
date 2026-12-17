@@ -79,7 +79,11 @@ infr_status infr_layer_norm_f32(const infr_tensor* input, const infr_tensor* sca
     }
     const bool f32_pair = infr_detail::is_f32(input) && infr_detail::is_f32(output);
     const bool f16_pair = input->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
-    if (!f32_pair && !f16_pair) {
+    const bool i8_triple = input->dtype == INFR_DTYPE_I8 && output->dtype == INFR_DTYPE_I8;
+    if (!f32_pair && !f16_pair && !i8_triple) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (i8_triple && (!infr_detail::per_tensor_i8_ok(input->quant) || !infr_detail::per_tensor_i8_ok(output->quant))) {
         return INFR_ERR_UNSUPPORTED;
     }
     const uint32_t rank = input->shape.rank;
@@ -113,6 +117,9 @@ infr_status infr_layer_norm_f32(const infr_tensor* input, const infr_tensor* sca
             return INFR_OK;
         }
         if (optional->dtype != input->dtype) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        if (optional->dtype == INFR_DTYPE_I8 && !infr_detail::affine_i8_ok(optional->quant, block)) {
             return INFR_ERR_UNSUPPORTED;
         }
         if (static_cast<size_t>(optional->shape.elem_count) != block) {
@@ -175,6 +182,46 @@ infr_status infr_layer_norm_f32(const infr_tensor* input, const infr_tensor* sca
                     value += infr_f16_to_f32(beta16[i]);
                 }
                 block_out[i] = infr_f16_from_f32(value);
+            }
+        }
+        return INFR_OK;
+    }
+    if (i8_triple) {
+        const auto* in8 = static_cast<const int8_t*>(input->data);
+        const auto* gamma8 = scale == nullptr ? nullptr : static_cast<const int8_t*>(scale->data);
+        const auto* beta8 = bias == nullptr ? nullptr : static_cast<const int8_t*>(bias->data);
+        auto* out8 = static_cast<int8_t*>(output->data);
+        for (size_t o = 0U; o < outer; ++o) {
+            const int8_t* block_in = in8 + (o * block);
+            int8_t* block_out = out8 + (o * block);
+            float total = 0.0F;
+            for (size_t i = 0U; i < block; ++i) {
+                total += infr_detail::dequantize_i8(block_in[i], input->quant);
+            }
+            const float negated_mean = -(total * reciprocal);
+            float squares = 0.0F;
+            for (size_t i = 0U; i < block; ++i) {
+                const float deviation = infr_detail::dequantize_i8(block_in[i], input->quant) + negated_mean;
+                squares += deviation * deviation;
+            }
+            const float variance = (squares * reciprocal) + eps;
+            const float inverse_deviation = 1.0F / std::sqrt(variance);
+            for (size_t i = 0U; i < block; ++i) {
+                float value =
+                    (infr_detail::dequantize_i8(block_in[i], input->quant) + negated_mean) * inverse_deviation;
+                if (gamma8 != nullptr) {
+                    const uint32_t channel = static_cast<uint32_t>(i);
+                    const float gain_scale = infr_detail::quant_channel_scale(scale->quant, channel);
+                    const int32_t gain_zero = infr_detail::quant_channel_zero(scale->quant, channel);
+                    value *= (static_cast<float>(gamma8[i]) - static_cast<float>(gain_zero)) * gain_scale;
+                }
+                if (beta8 != nullptr) {
+                    const uint32_t channel = static_cast<uint32_t>(i);
+                    const float bias_scale = infr_detail::quant_channel_scale(bias->quant, channel);
+                    const int32_t bias_zero = infr_detail::quant_channel_zero(bias->quant, channel);
+                    value += (static_cast<float>(beta8[i]) - static_cast<float>(bias_zero)) * bias_scale;
+                }
+                block_out[i] = infr_detail::quantize_i8(value, output->quant);
             }
         }
         return INFR_OK;

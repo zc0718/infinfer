@@ -225,6 +225,48 @@ infr_status attend_row_f16(const attention_cells& cells, const std::uint16_t* qu
     return status;
 }
 
+/* INT8 row reader: bytes are dequantised with their own per-tensor records into the same f32 row
+ * buffers the registered cells operate on, and the caller quantises the weighted result once.
+ *
+ * INT8 行读取器：字节按各自的逐张量记录解到已注册格操作的那些 f32 行缓冲，调用方在加权结果
+ * 处量化一次。 */
+infr_status attend_row_i8(const attention_cells& cells, const std::int8_t* query_row, const infr_quant& query_quant,
+                          const std::int8_t* keys, const infr_quant& key_quant, const std::int8_t* values,
+                          const infr_quant& value_quant, std::uint32_t limit, std::uint32_t dim, float scale,
+                          float* scores, float* weighted, float* query_buf, float* row_buf, float* out_buf) {
+    for (std::uint32_t i = 0U; i < dim; ++i) {
+        query_buf[i] = infr_detail::dequantize_i8(query_row[i], query_quant);
+    }
+    for (std::uint32_t j = 0U; j < limit; ++j) {
+        const std::int8_t* key_row = keys + ((std::size_t)j * dim);
+        for (std::uint32_t i = 0U; i < dim; ++i) {
+            row_buf[i] = infr_detail::dequantize_i8(key_row[i], key_quant);
+        }
+        const void* dot_in[2] = {query_buf, row_buf};
+        void* dot_out[1] = {&scores[j]};
+        const infr_status status = cells.product->fn(dot_in, dot_out, dim, nullptr);
+        if (status != INFR_OK) {
+            return status;
+        }
+    }
+    infr_status status = normalize_scores(cells, scores, limit, scale);
+    for (std::uint32_t j = 0U; j < limit && status == INFR_OK; ++j) {
+        const std::int8_t* value_row = values + ((std::size_t)j * dim);
+        for (std::uint32_t i = 0U; i < dim; ++i) {
+            row_buf[i] = infr_detail::dequantize_i8(value_row[i], value_quant);
+        }
+        const void* term_in[2] = {row_buf, &scores[j]};
+        void* term_out[1] = {j == 0U ? out_buf : weighted};
+        status = cells.scaled->fn(term_in, term_out, dim, nullptr);
+        if (status == INFR_OK && j != 0U) {
+            const void* accumulate_in[2] = {out_buf, weighted};
+            void* accumulate_out[1] = {out_buf};
+            status = cells.plus->fn(accumulate_in, accumulate_out, dim, nullptr);
+        }
+    }
+    return status;
+}
+
 struct attention_plan {
     std::uint32_t heads;
     std::uint32_t repeat;
@@ -280,7 +322,13 @@ infr_status infr_attention_f32(const infr_tensor* query, const infr_tensor* key,
                          infr_detail::is_f32(output);
     const bool f16_all = query->dtype == INFR_DTYPE_F16 && key->dtype == INFR_DTYPE_F16 &&
                          value->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
-    if (!f32_all && !f16_all) {
+    const bool i8_all = query->dtype == INFR_DTYPE_I8 && key->dtype == INFR_DTYPE_I8 && value->dtype == INFR_DTYPE_I8 &&
+                        output->dtype == INFR_DTYPE_I8;
+    if (!f32_all && !f16_all && !i8_all) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (i8_all && (!infr_detail::per_tensor_i8_ok(query->quant) || !infr_detail::per_tensor_i8_ok(key->quant) ||
+                   !infr_detail::per_tensor_i8_ok(value->quant) || !infr_detail::per_tensor_i8_ok(output->quant))) {
         return INFR_ERR_UNSUPPORTED;
     }
     attention_plan plan{};
@@ -331,6 +379,39 @@ infr_status infr_attention_f32(const infr_tensor* query, const infr_tensor* key,
                 if (status == INFR_OK) {
                     for (std::uint32_t i = 0U; i < plan.dim; ++i) {
                         out16[q_base + i] = infr_f16_from_f32(out_buf[i]);
+                    }
+                }
+            }
+        }
+        (void)infr_workspace_release(workspace, mark);
+        return status;
+    }
+    if (i8_all) {
+        void* extra_raw = nullptr;
+        if (infr_workspace_alloc(workspace, static_cast<std::size_t>(plan.dim) * 3U * sizeof(float), alignof(float),
+                                 &extra_raw) != INFR_OK) {
+            (void)infr_workspace_release(workspace, mark);
+            return INFR_ERR_BUFFER_TOO_SMALL;
+        }
+        auto* query_buf = static_cast<float*>(extra_raw);
+        auto* row_buf = query_buf + plan.dim;
+        auto* out_buf = row_buf + plan.dim;
+        const auto* q8 = static_cast<const int8_t*>(query->data);
+        const auto* k8 = static_cast<const int8_t*>(key->data);
+        const auto* v8 = static_cast<const int8_t*>(value->data);
+        auto* out8 = static_cast<int8_t*>(output->data);
+        const std::uint32_t offset = plan.keys > queries ? plan.keys - queries : 0U;
+        for (std::uint32_t head = 0U; head < plan.heads && status == INFR_OK; ++head) {
+            const std::size_t kv_base = static_cast<std::size_t>(head / plan.repeat) * plan.keys * plan.dim;
+            for (std::uint32_t row = 0U; row < queries && status == INFR_OK; ++row) {
+                const std::size_t q_base = ((static_cast<std::size_t>(head) * queries) + row) * plan.dim;
+                const std::uint32_t limit = params->causal != 0U ? (offset + row + 1U) : plan.keys;
+                status = attend_row_i8(cells, q8 + q_base, query->quant, k8 + kv_base, key->quant, v8 + kv_base,
+                                       value->quant, limit, plan.dim, params->scale, scores, weighted, query_buf,
+                                       row_buf, out_buf);
+                if (status == INFR_OK) {
+                    for (std::uint32_t i = 0U; i < plan.dim; ++i) {
+                        out8[q_base + i] = infr_detail::quantize_i8(out_buf[i], output->quant);
                     }
                 }
             }
@@ -390,7 +471,18 @@ infr_status infr_attention_cache_f32(const infr_tensor* query, const infr_tensor
     const bool f16_all = query->dtype == INFR_DTYPE_F16 && key->dtype == INFR_DTYPE_F16 &&
                          value->dtype == INFR_DTYPE_F16 && key_cache->dtype == INFR_DTYPE_F16 &&
                          value_cache->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
-    if (!f32_all && !f16_all) {
+    const bool i8_all = query->dtype == INFR_DTYPE_I8 && key->dtype == INFR_DTYPE_I8 && value->dtype == INFR_DTYPE_I8 &&
+                        key_cache->dtype == INFR_DTYPE_I8 && value_cache->dtype == INFR_DTYPE_I8 &&
+                        output->dtype == INFR_DTYPE_I8;
+    if (!f32_all && !f16_all && !i8_all) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (i8_all &&
+        (!infr_detail::per_tensor_i8_ok(query->quant) || !infr_detail::per_tensor_i8_ok(key->quant) ||
+         !infr_detail::per_tensor_i8_ok(value->quant) || !infr_detail::per_tensor_i8_ok(key_cache->quant) ||
+         !infr_detail::per_tensor_i8_ok(value_cache->quant) || !infr_detail::per_tensor_i8_ok(output->quant) ||
+         !infr_detail::same_quant_mapping(key->quant, key_cache->quant) ||
+         !infr_detail::same_quant_mapping(value->quant, value_cache->quant))) {
         return INFR_ERR_UNSUPPORTED;
     }
     if (key_cache->shape.rank != 3U || value_cache->shape.rank != 3U) {
@@ -466,6 +558,45 @@ infr_status infr_attention_cache_f32(const infr_tensor* query, const infr_tensor
             if (status == INFR_OK) {
                 for (std::uint32_t i = 0U; i < plan.dim; ++i) {
                     out16[q_base + i] = infr_f16_from_f32(out_buf[i]);
+                }
+            }
+        }
+        (void)infr_workspace_release(workspace, mark);
+        return status;
+    }
+    if (i8_all) {
+        void* extra_raw = nullptr;
+        if (infr_workspace_alloc(workspace, static_cast<std::size_t>(plan.dim) * 3U * sizeof(float), alignof(float),
+                                 &extra_raw) != INFR_OK) {
+            (void)infr_workspace_release(workspace, mark);
+            return INFR_ERR_BUFFER_TOO_SMALL;
+        }
+        auto* query_buf = static_cast<float*>(extra_raw);
+        auto* row_buf = query_buf + plan.dim;
+        auto* out_buf = row_buf + plan.dim;
+        const auto* q8 = static_cast<const int8_t*>(query->data);
+        const auto* k_new8 = static_cast<const int8_t*>(key->data);
+        const auto* v_new8 = static_cast<const int8_t*>(value->data);
+        auto* k_cache8 = static_cast<int8_t*>(key_cache->data);
+        auto* v_cache8 = static_cast<int8_t*>(value_cache->data);
+        auto* out8 = static_cast<int8_t*>(output->data);
+        for (std::uint32_t head = 0U; head < kv_heads; ++head) {
+            const std::size_t slot = ((static_cast<std::size_t>(head) * capacity) + params->position) * plan.dim;
+            const std::size_t fresh = static_cast<std::size_t>(head) * plan.dim;
+            for (std::uint32_t i = 0U; i < plan.dim; ++i) {
+                k_cache8[slot + i] = k_new8[fresh + i];
+                v_cache8[slot + i] = v_new8[fresh + i];
+            }
+        }
+        for (std::uint32_t head = 0U; head < plan.heads && status == INFR_OK; ++head) {
+            const std::size_t kv_base = static_cast<std::size_t>(head / plan.repeat) * capacity * plan.dim;
+            const std::size_t q_base = static_cast<std::size_t>(head) * plan.dim;
+            status = attend_row_i8(cells, q8 + q_base, query->quant, k_cache8 + kv_base, key_cache->quant,
+                                   v_cache8 + kv_base, value_cache->quant, params->position + 1U, plan.dim,
+                                   params->scale, scores, weighted, query_buf, row_buf, out_buf);
+            if (status == INFR_OK) {
+                for (std::uint32_t i = 0U; i < plan.dim; ++i) {
+                    out8[q_base + i] = infr_detail::quantize_i8(out_buf[i], output->quant);
                 }
             }
         }

@@ -625,7 +625,8 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
         if (node.params == nullptr || node.input_count != 2U) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
-        if (infr_detail_dtype_is_float(slot_dtype(slots[node.inputs[0]])) == 0) {
+        const infr_dtype rms_dtype = slot_dtype(slots[node.inputs[0]]);
+        if (infr_detail_dtype_is_float(rms_dtype) == 0 && rms_dtype != INFR_DTYPE_I8) {
             return INFR_ERR_UNSUPPORTED;
         }
         const infr_shape x_shape = slot_shape(slots[node.inputs[0]]);
@@ -657,7 +658,8 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
             return INFR_ERR_INVALID_ARGUMENT;
         }
         for (uint32_t i = 0U; i < node.input_count; ++i) {
-            if (infr_detail_dtype_is_float(slot_dtype(slots[node.inputs[i]])) == 0) {
+            const infr_dtype operand_dtype = slot_dtype(slots[node.inputs[i]]);
+            if (infr_detail_dtype_is_float(operand_dtype) == 0 && operand_dtype != INFR_DTYPE_I8) {
                 return INFR_ERR_UNSUPPORTED;
             }
         }
@@ -674,7 +676,8 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
         if (node.params == nullptr || node.input_count != 3U) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
-        if (infr_detail_dtype_is_float(slot_dtype(slots[node.inputs[0]])) == 0) {
+        const infr_dtype attn_dtype = slot_dtype(slots[node.inputs[0]]);
+        if (infr_detail_dtype_is_float(attn_dtype) == 0 && attn_dtype != INFR_DTYPE_I8) {
             return INFR_ERR_UNSUPPORTED;
         }
         for (uint32_t i = 0U; i < 3U; ++i) {
@@ -689,7 +692,8 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
         if (node.params == nullptr || node.input_count != 5U) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
-        if (infr_detail_dtype_is_float(slot_dtype(slots[node.inputs[0]])) == 0) {
+        const infr_dtype cache_dtype = slot_dtype(slots[node.inputs[0]]);
+        if (infr_detail_dtype_is_float(cache_dtype) == 0 && cache_dtype != INFR_DTYPE_I8) {
             return INFR_ERR_UNSUPPORTED;
         }
         for (uint32_t i = 0U; i < 5U; ++i) {
