@@ -1988,7 +1988,7 @@ composed:
     uses: [copy]
     kat: minimind
     node: true
-    dtype_quant: [[fp32, none]]
+    dtype_quant: [[fp32, none], [fp16, none]]
     grad: done
     grad_tests: [ComposedGrad/EmbeddingIsDifferentiableAsAnAccumulatingScatter]
     landing:

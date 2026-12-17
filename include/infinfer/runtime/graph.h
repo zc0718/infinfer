@@ -1916,14 +1916,14 @@ typedef struct infr_embedding_params {
 /**
  * @brief [en] Row gather: `output[i] = table[indices[i]]`, one `copy` per token.
  * @brief [zh] 行收集：`output[i] = table[indices[i]]`，每个词一次 `copy`。
- * @param table [en] fp32 `[vocab, dim]`; the rows that can be named.
- * @param table [zh] fp32 `[vocab, dim]`；可以被点名的行。
+ * @param table [en] fp32 or fp16 `[vocab, dim]`; the rows that can be named.
+ * @param table [zh] fp32 或 fp16 `[vocab, dim]`；可以被点名的行。
  * @param indices [en] `params->tokens` int32 values, each in `[0, vocab)`.
  * @param indices [zh] `params->tokens` 个 int32 值，每个都在 `[0, vocab)` 内。
  * @param params [en] How many indices to read.
  * @param params [zh] 读几个下标。
- * @param output [en] fp32 `[tokens, dim]`; every element is written.
- * @param output [zh] fp32 `[tokens, dim]`；每个元素都会被写。
+ * @param output [en] `[tokens, dim]` with the table dtype; every element is written.
+ * @param output [zh] 与表同 dtype 的 `[tokens, dim]`；每个元素都会被写。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a shape that is not
  *         `[vocab, dim]`-by-`[tokens, dim]`, a negative or out-of-range index, or a count that
  *         disagrees; INFR_ERR_UNSUPPORTED for a table that is not fp32; INFR_ERR_NOT_IMPLEMENTED

@@ -362,3 +362,22 @@ TEST(GraphFp16Layout, SoftmaxMatchesF32ThenRounds) {
         EXPECT_EQ(static_cast<unsigned>(f16(out32[i])), static_cast<unsigned>(out16[i])) << i;
     }
 }
+
+TEST(GraphFp16Layout, EmbeddingCopiesF16Rows) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t table_dims[2] = {3U, 2U};
+    const uint32_t out_dims[2] = {2U, 2U};
+    uint16_t table_data[6] = {f16(1.0F), f16(2.0F), f16(3.0F),
+                             f16(4.0F), static_cast<uint16_t>(0x7E01U), f16(-2.0F)};
+    uint16_t out_data[4] = {};
+    infr_tensor table = make_f16_tensor(table_data, table_dims, 2U);
+    infr_tensor output = make_f16_tensor(out_data, out_dims, 2U);
+    const int32_t indices[2] = {2, 0};
+    infr_embedding_params params{};
+    params.tokens = 2U;
+    ASSERT_EQ(INFR_OK, infr_embedding_f32(&table, indices, &params, &output));
+    EXPECT_EQ(table_data[4], out_data[0]);
+    EXPECT_EQ(table_data[5], out_data[1]);
+    EXPECT_EQ(table_data[0], out_data[2]);
+    EXPECT_EQ(table_data[1], out_data[3]);
+}

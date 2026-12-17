@@ -152,6 +152,9 @@
     "composed/softmax/fp16/none": [
       "GraphFp16Layout/SoftmaxMatchesF32ThenRounds"
     ],
+    "composed/embedding/fp16/none": [
+      "GraphFp16Layout/EmbeddingCopiesF16Rows"
+    ],
     "composed/max_pool2d/fp16/none": [
       "GraphFp16Layout/MaxPoolUsesF16NegInfPad"
     ],

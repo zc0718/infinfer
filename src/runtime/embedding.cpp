@@ -60,7 +60,9 @@ infr_status infr_embedding_f32(const infr_tensor* table, const int32_t* indices,
         output->data == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (!infr_detail::is_f32(table) || !infr_detail::is_f32(output)) {
+    const bool f32_pair = infr_detail::is_f32(table) && infr_detail::is_f32(output);
+    const bool f16_pair = table->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
+    if (!f32_pair && !f16_pair) {
         return INFR_ERR_UNSUPPORTED;
     }
     if (table->shape.rank != 2U || output->shape.rank != 2U) {
@@ -86,15 +88,18 @@ infr_status infr_embedding_f32(const infr_tensor* table, const int32_t* indices,
     if (init != INFR_OK) {
         return init;
     }
-    const infr_kernel_desc* copy = infr_kernel_find_best("copy", INFR_DTYPE_F32, INFR_QUANT_NONE);
+    const infr_dtype element_dtype = f16_pair ? INFR_DTYPE_F16 : INFR_DTYPE_F32;
+    const size_t element_bytes = f16_pair ? sizeof(uint16_t) : sizeof(float);
+    const infr_kernel_desc* copy = infr_kernel_find_best("copy", element_dtype, INFR_QUANT_NONE);
     if (copy == nullptr) {
         return INFR_ERR_NOT_IMPLEMENTED;
     }
-    const auto* rows = static_cast<const float*>(table->data);
-    auto* out = static_cast<float*>(output->data);
+    const auto* rows = static_cast<const unsigned char*>(table->data);
+    auto* out = static_cast<unsigned char*>(output->data);
     for (std::uint32_t token = 0U; token < params->tokens; ++token) {
-        const void* copy_in[1] = {rows + ((std::size_t)(static_cast<std::uint32_t>(indices[token]) * dim))};
-        void* copy_out[1] = {out + ((std::size_t)token * dim)};
+        const void* copy_in[1] = {rows +
+                                  ((std::size_t)(static_cast<std::uint32_t>(indices[token]) * dim) * element_bytes)};
+        void* copy_out[1] = {out + ((std::size_t)token * dim * element_bytes)};
         const infr_status status = copy->fn(copy_in, copy_out, dim, nullptr);
         if (status != INFR_OK) {
             return status;
