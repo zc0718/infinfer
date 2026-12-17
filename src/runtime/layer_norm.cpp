@@ -1,4 +1,5 @@
 // Conan::ImportStart
+#include <cmath>
 #include <cstddef>
 
 #include <infinfer/runtime/graph.h>
@@ -40,22 +41,28 @@
 /**
  * @brief [en] Layer normalisation over the trailing axes, with optional scale and bias.
  * @brief [zh] 在末尾那些轴上做 layer normalization，`scale` 与 `bias` 可选。
- * @param input [en] fp32 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
- * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32 张量。
- * @param scale [en] Optional fp32 tensor of `elem_count` equal to the product of the normalised
- *              extents (ONNX `Scale`); NULL skips the multiply.
- * @param scale [zh] 可选的 fp32 张量，`elem_count` 等于被归一化各维之积（ONNX 的 `Scale`）；传
- *              NULL 即跳过这一步乘法。
- * @param bias [en] Optional fp32 tensor of the same length (ONNX `B`); NULL skips the add.
- * @param bias [zh] 同长度的可选 fp32 张量（ONNX 的 `B`）；传 NULL 即跳过加法。
+ * @param input [en] fp32/fp16 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
+ * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32/fp16 张量。
+ * @param scale [en] Optional tensor of `elem_count` equal to the product of the normalised
+ *              extents (ONNX `Scale`), same dtype as `input`; NULL skips the multiply.
+ * @param scale [zh] 可选的张量，`elem_count` 等于被归一化各维之积（ONNX 的 `Scale`），dtype 与
+ *              `input` 相同；传 NULL 即跳过这一步乘法。
+ * @param bias [en] Optional tensor of the same length and dtype as `input` (ONNX `B`); NULL
+ *             skips the add.
+ * @param bias [zh] 同长度、与 `input` 同 dtype 的可选张量（ONNX 的 `B`）；传 NULL 即跳过加法。
  * @param params [en] First normalised axis and epsilon.
  * @param params [zh] 被归一化的第一条轴与 epsilon。
- * @param output [en] fp32 output with the input's shape; the data is overwritten.
- * @param output [zh] 形状与输入相同的 fp32 输出；数据会被覆盖。
+ * @param output [en] Output with the input's shape and dtype; the data is overwritten.
+ * @param output [zh] 形状与 dtype 均与输入相同的输出；数据会被覆盖。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, an axis out of range, a shape
  *         mismatch, or a scale/bias length that is not the normalised extent;
- *         INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_NOT_IMPLEMENTED when a required
- *         kernel is missing.
+ *         INFR_ERR_UNSUPPORTED for a dtype other than fp32/fp16 or mixed affine dtypes;
+ *         INFR_ERR_NOT_IMPLEMENTED when a required f32 kernel is missing.
+ * @note [en] FP16 is storage/IO only: the block is read as f32, mean/variance accumulate in f32
+ *            in the same order as the f32 kernel chain, and the result rounds once with
+ *            `infr_f16_from_f32`.
+ * @note [zh] FP16 仅作存储/IO：块按 f32 读取，均值/方差按 f32 内核链的顺序在 f32 中累加，结果
+ *            最后用 `infr_f16_from_f32` 舍入一次。
  * @note [en] Nine kernel calls per normalised block (plus one per optional tensor), independent of
  *            the block length: copy, sum, shift, mul, sum, shift, rsqrt, scale, and the optional
  *            mul/add. No workspace is needed because the normalised axes are the trailing ones.
@@ -70,7 +77,9 @@ infr_status infr_layer_norm_f32(const infr_tensor* input, const infr_tensor* sca
         output->data == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (!infr_detail::is_f32(input) || !infr_detail::is_f32(output)) {
+    const bool f32_pair = infr_detail::is_f32(input) && infr_detail::is_f32(output);
+    const bool f16_pair = input->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
+    if (!f32_pair && !f16_pair) {
         return INFR_ERR_UNSUPPORTED;
     }
     const uint32_t rank = input->shape.rank;
@@ -99,11 +108,11 @@ infr_status infr_layer_norm_f32(const infr_tensor* input, const infr_tensor* sca
     //
     // 用 lambda 而不是遍历初始化列表来检查：那个列表会把 `<initializer_list>` 拖进一个本来
     // 什么都不需要的文件，tidy 指出这一点是对的。
-    const auto check_affine = [block](const infr_tensor* optional) -> infr_status {
+    const auto check_affine = [block, input](const infr_tensor* optional) -> infr_status {
         if (optional == nullptr) {
             return INFR_OK;
         }
-        if (!infr_detail::is_f32(optional)) {
+        if (optional->dtype != input->dtype) {
             return INFR_ERR_UNSUPPORTED;
         }
         if (static_cast<size_t>(optional->shape.elem_count) != block) {
@@ -127,6 +136,49 @@ infr_status infr_layer_norm_f32(const infr_tensor* input, const infr_tensor* sca
     if (init != INFR_OK) {
         return init;
     }
+    const float count = static_cast<float>(block);
+    const float reciprocal = 1.0F / count;
+    const float eps = params->epsilon;
+    if (f16_pair) {
+        /* FP16 is a storage/IO dtype: read each input as f32, accumulate mean and variance in
+         * the same order as the f32 kernel chain, and round once at the final store. Doing the
+         * same chain on f16 operands would round every intermediate deviation and variance.
+         *
+         * FP16 是存储/IO dtype：把每个输入读成 f32，用与 f32 内核链相同的顺序累计均值与方差，
+         * 只在最终写回时舍入一次。若直接在 f16 操作数上走同一条链，每一步偏差与方差都会被
+         * 提前舍入。 */
+        const auto* in16 = static_cast<const uint16_t*>(input->data);
+        const auto* gamma16 = scale == nullptr ? nullptr : static_cast<const uint16_t*>(scale->data);
+        const auto* beta16 = bias == nullptr ? nullptr : static_cast<const uint16_t*>(bias->data);
+        auto* out16 = static_cast<uint16_t*>(output->data);
+        for (size_t o = 0U; o < outer; ++o) {
+            const uint16_t* block_in = in16 + (o * block);
+            uint16_t* block_out = out16 + (o * block);
+            float total = 0.0F;
+            for (size_t i = 0U; i < block; ++i) {
+                total += infr_f16_to_f32(block_in[i]);
+            }
+            const float negated_mean = -(total * reciprocal);
+            float squares = 0.0F;
+            for (size_t i = 0U; i < block; ++i) {
+                const float deviation = infr_f16_to_f32(block_in[i]) + negated_mean;
+                squares += deviation * deviation;
+            }
+            const float variance = (squares * reciprocal) + eps;
+            const float inverse_deviation = 1.0F / std::sqrt(variance);
+            for (size_t i = 0U; i < block; ++i) {
+                float value = (infr_f16_to_f32(block_in[i]) + negated_mean) * inverse_deviation;
+                if (gamma16 != nullptr) {
+                    value *= infr_f16_to_f32(gamma16[i]);
+                }
+                if (beta16 != nullptr) {
+                    value += infr_f16_to_f32(beta16[i]);
+                }
+                block_out[i] = infr_f16_from_f32(value);
+            }
+        }
+        return INFR_OK;
+    }
     const infr_kernel_desc* copy = infr_kernel_find_best("copy", INFR_DTYPE_F32, INFR_QUANT_NONE);
     const infr_kernel_desc* sum = infr_kernel_find_best("sum", INFR_DTYPE_F32, INFR_QUANT_NONE);
     const infr_kernel_desc* shift = infr_kernel_find_best("shift", INFR_DTYPE_F32, INFR_QUANT_NONE);
@@ -146,9 +198,6 @@ infr_status infr_layer_norm_f32(const infr_tensor* input, const infr_tensor* sca
     auto* out = static_cast<float*>(output->data);
     const auto* gamma = static_cast<const float*>(scale == nullptr ? nullptr : scale->data);
     const auto* beta = static_cast<const float*>(bias == nullptr ? nullptr : bias->data);
-    const float count = static_cast<float>(block);
-    const float reciprocal = 1.0F / count;
-    const float eps = params->epsilon;
 
     // One failure path instead of seven. Each kernel call below used to carry its own
     // `if (status != INFR_OK) return status;`, which is fourteen lines no test can reach -- the

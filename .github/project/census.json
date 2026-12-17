@@ -54,6 +54,9 @@
     "composed/embedding/fp32/none": [
       "GraphBlobMinimind/OneBlobDecodesTheWholeDecoderToTheModelsOwnLogits"
     ],
+    "composed/layer_norm/fp16/none": [
+      "GraphFp16Layout/LayerNormMatchesF32ThenRounds"
+    ],
     "composed/layer_norm/fp32/none": [
       "GraphLayerNormF32/NormalisesTheLastAxisWithoutAffine",
       "GraphLayerNormNode/MatchesTheRoutineWithScaleAndBias"

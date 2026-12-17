@@ -1099,24 +1099,29 @@ typedef struct infr_layer_norm_params {
 } infr_layer_norm_params;
 
 /**
- * @brief [en] fp32 layer normalisation over the trailing axes, with optional scale and bias.
- * @brief [zh] 在末尾那些轴上做 fp32 layer normalization，`scale` 与 `bias` 可选。
- * @param input [en] fp32 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
- * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32 张量。
- * @param scale [en] Optional fp32 tensor whose element count equals the normalised extent (ONNX
- *              `Scale`); NULL skips that multiply.
- * @param scale [zh] 可选的 fp32 张量，元素个数等于被归一化的长度（ONNX 的 `Scale`）；传 NULL
- *              即跳过这一步乘法。
- * @param bias [en] Optional fp32 tensor of the same length (ONNX `B`); NULL skips that add.
- * @param bias [zh] 同长度的可选 fp32 张量（ONNX 的 `B`）；传 NULL 即跳过加法。
+ * @brief [en] fp32/fp16 layer normalisation over the trailing axes, with optional scale and bias.
+ * @brief [zh] 在末尾那些轴上做 fp32/fp16 layer normalization，`scale` 与 `bias` 可选。
+ * @param input [en] fp32/fp16 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
+ * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32/fp16 张量。
+ * @param scale [en] Optional tensor whose element count equals the normalised extent (ONNX
+ *              `Scale`), same dtype as `input`; NULL skips that multiply.
+ * @param scale [zh] 可选的张量，元素个数等于被归一化的长度（ONNX 的 `Scale`），dtype 与
+ *              `input` 相同；传 NULL 即跳过这一步乘法。
+ * @param bias [en] Optional tensor of the same length and dtype as `input` (ONNX `B`); NULL
+ *             skips that add.
+ * @param bias [zh] 同长度且与 `input` 同 dtype 的可选张量（ONNX 的 `B`）；传 NULL 即跳过加法。
  * @param params [en] First normalised axis and epsilon.
  * @param params [zh] 被归一化的第一条轴与 epsilon。
- * @param output [en] fp32 output with the input's shape; the data is overwritten.
- * @param output [zh] 形状与输入相同的 fp32 输出；数据会被覆盖。
+ * @param output [en] Output with the input's shape and dtype; the data is overwritten.
+ * @param output [zh] 形状与 dtype 均与输入相同的输出；数据会被覆盖。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, an axis out of range, a shape
  *         mismatch, or a scale/bias length that is not the normalised extent;
- *         INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_NOT_IMPLEMENTED when a required
- *         kernel is missing.
+ *         INFR_ERR_UNSUPPORTED for a dtype other than fp32/fp16 or mixed affine dtypes;
+ *         INFR_ERR_NOT_IMPLEMENTED when a required f32 kernel is missing.
+ * @note [en] FP16 computes in f32 and rounds once with `infr_f16_from_f32` at the output; it
+ *            does not round intermediate deviations or variance to binary16.
+ * @note [zh] FP16 在 f32 中计算，只在输出处用 `infr_f16_from_f32` 舍入一次；中间偏差与方差
+ *            不会提前舍成 binary16。
  * @note [en] The normalised axes are the trailing ones, so every block is contiguous: no gather and
  *            no workspace. Ten kernel calls per block (plus one per optional tensor), independent
  *            of the block length; the block is materialised twice because squaring it in place

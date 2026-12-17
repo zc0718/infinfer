@@ -184,6 +184,49 @@ TEST(GraphFp16Layout, BilinearResizeMatchesF32ThenRounds) {
     }
 }
 
+TEST(GraphFp16Layout, LayerNormMatchesF32ThenRounds) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t in_dims[2] = {2U, 4U};
+    const uint32_t affine_dims[1] = {4U};
+    const float values[8] = {0.5F, -1.25F, 1.5F, -0.75F, 2.0F, 0.25F, -0.5F, 1.0F};
+    const float gamma_values[4] = {0.75F, 1.25F, -0.5F, 1.5F};
+    const float beta_values[4] = {0.125F, -0.25F, 0.5F, -0.375F};
+    uint16_t in16_data[8] = {};
+    uint16_t gamma16_data[4] = {};
+    uint16_t beta16_data[4] = {};
+    float in32_data[8] = {};
+    float gamma32_data[4] = {};
+    float beta32_data[4] = {};
+    for (std::size_t i = 0U; i < 8U; ++i) {
+        in16_data[i] = f16(values[i]);
+        in32_data[i] = infr_f16_to_f32(in16_data[i]);
+    }
+    for (std::size_t i = 0U; i < 4U; ++i) {
+        gamma16_data[i] = f16(gamma_values[i]);
+        beta16_data[i] = f16(beta_values[i]);
+        gamma32_data[i] = infr_f16_to_f32(gamma16_data[i]);
+        beta32_data[i] = infr_f16_to_f32(beta16_data[i]);
+    }
+    uint16_t out16_data[8] = {};
+    float out32_data[8] = {};
+    infr_tensor input16 = make_f16_tensor(in16_data, in_dims, 2U);
+    infr_tensor scale16 = make_f16_tensor(gamma16_data, affine_dims, 1U);
+    infr_tensor bias16 = make_f16_tensor(beta16_data, affine_dims, 1U);
+    infr_tensor output16 = make_f16_tensor(out16_data, in_dims, 2U);
+    infr_tensor input32 = make_f32_tensor(in32_data, in_dims, 2U);
+    infr_tensor scale32 = make_f32_tensor(gamma32_data, affine_dims, 1U);
+    infr_tensor bias32 = make_f32_tensor(beta32_data, affine_dims, 1U);
+    infr_tensor output32 = make_f32_tensor(out32_data, in_dims, 2U);
+    infr_layer_norm_params params{};
+    params.axis = 1U;
+    params.epsilon = 1e-5F;
+    ASSERT_EQ(INFR_OK, infr_layer_norm_f32(&input32, &scale32, &bias32, &params, &output32));
+    ASSERT_EQ(INFR_OK, infr_layer_norm_f32(&input16, &scale16, &bias16, &params, &output16));
+    for (std::size_t i = 0U; i < 8U; ++i) {
+        EXPECT_EQ(infr_f16_from_f32(out32_data[i]), out16_data[i]) << "element " << i;
+    }
+}
+
 TEST(GraphFp16Layout, MaxPoolUsesF16NegInfPad) {
     ASSERT_EQ(INFR_OK, infr_kernel_init());
     const uint32_t in_dims[4] = {1U, 3U, 3U, 1U};

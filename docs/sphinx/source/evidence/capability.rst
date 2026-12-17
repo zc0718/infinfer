@@ -853,7 +853,7 @@ Composed operators
      - GraphHardSwish/MatchesTheDefinition
    * - ``layer_norm``
      - ``copy``, ``sum``, ``shift``, ``mul``, ``rsqrt``, ``scale``, ``add``
-     - fp32/none
+     - fp32/none, fp16/none
      - —
      - LayerNormalization
      - k5_composed

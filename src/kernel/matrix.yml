@@ -1425,7 +1425,7 @@ composed:
     # 而图点不了它的名。它的第二份权重可选，所以这一行是唯一一条元数是一个区间而不是一个数的
     # 组合行。
     node: true
-    dtype_quant: [[fp32, none]]
+    dtype_quant: [[fp32, none], [fp16, none]]
     grad: done
     grad_tests: [ComposedGrad/LayerNormIsDifferentiableAsItsOwnArithmetic]
     landing:
