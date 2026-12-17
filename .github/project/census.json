@@ -63,6 +63,9 @@
     "composed/dwconv2d/int8/tensor": [
       "GraphConv2dI8/DepthwiseWithPaddingMatchesIntegerReference"
     ],
+    "composed/embedding/int8/none": [
+      "GraphI8Embedding/GathersRowsAndRequiresMatchingMapping"
+    ],
     "composed/embedding/fp32/none": [
       "GraphBlobMinimind/OneBlobDecodesTheWholeDecoderToTheModelsOwnLogits"
     ],

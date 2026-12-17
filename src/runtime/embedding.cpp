@@ -62,7 +62,11 @@ infr_status infr_embedding_f32(const infr_tensor* table, const int32_t* indices,
     }
     const bool f32_pair = infr_detail::is_f32(table) && infr_detail::is_f32(output);
     const bool f16_pair = table->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
-    if (!f32_pair && !f16_pair) {
+    const bool i8_pair = table->dtype == INFR_DTYPE_I8 && output->dtype == INFR_DTYPE_I8;
+    if (!f32_pair && !f16_pair && !i8_pair) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (i8_pair && !infr_detail::same_quant_mapping(table->quant, output->quant)) {
         return INFR_ERR_UNSUPPORTED;
     }
     if (table->shape.rank != 2U || output->shape.rank != 2U) {
@@ -88,8 +92,8 @@ infr_status infr_embedding_f32(const infr_tensor* table, const int32_t* indices,
     if (init != INFR_OK) {
         return init;
     }
-    const infr_dtype element_dtype = f16_pair ? INFR_DTYPE_F16 : INFR_DTYPE_F32;
-    const size_t element_bytes = f16_pair ? sizeof(uint16_t) : sizeof(float);
+    const infr_dtype element_dtype = i8_pair ? INFR_DTYPE_I8 : (f16_pair ? INFR_DTYPE_F16 : INFR_DTYPE_F32);
+    const size_t element_bytes = i8_pair ? sizeof(int8_t) : (f16_pair ? sizeof(uint16_t) : sizeof(float));
     const infr_kernel_desc* copy = infr_kernel_find_best("copy", element_dtype, INFR_QUANT_NONE);
     if (copy == nullptr) {
         return INFR_ERR_NOT_IMPLEMENTED;

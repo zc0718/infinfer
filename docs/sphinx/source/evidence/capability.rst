@@ -853,7 +853,7 @@ Composed operators
      - graph_kat_k2_conv_micro
    * - ``embedding``
      - ``copy``
-     - fp32/none, fp16/none
+     - fp32/none, int8/none, fp16/none
      - —
      - —
      - decoder

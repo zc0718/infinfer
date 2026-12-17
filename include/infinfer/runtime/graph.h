@@ -1970,8 +1970,10 @@ typedef struct infr_embedding_params {
 /**
  * @brief [en] Row gather: `output[i] = table[indices[i]]`, one `copy` per token.
  * @brief [zh] 行收集：`output[i] = table[indices[i]]`，每个词一次 `copy`。
- * @param table [en] fp32 or fp16 `[vocab, dim]`; the rows that can be named.
- * @param table [zh] fp32 或 fp16 `[vocab, dim]`；可以被点名的行。
+ * @param table [en] fp32/fp16/int8 `[vocab, dim]`; the rows that can be named. For int8 the
+ *             table's quantisation mapping must equal the output's.
+ * @param table [zh] fp32/fp16/int8 `[vocab, dim]`；可以被点名的行。int8 时表的量化映射必须
+ *            与输出相同。
  * @param indices [en] `params->tokens` int32 values, each in `[0, vocab)`.
  * @param indices [zh] `params->tokens` 个 int32 值，每个都在 `[0, vocab)` 内。
  * @param params [en] How many indices to read.
@@ -1980,8 +1982,9 @@ typedef struct infr_embedding_params {
  * @param output [zh] 与表同 dtype 的 `[tokens, dim]`；每个元素都会被写。
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a shape that is not
  *         `[vocab, dim]`-by-`[tokens, dim]`, a negative or out-of-range index, or a count that
- *         disagrees; INFR_ERR_UNSUPPORTED for a table that is not fp32; INFR_ERR_NOT_IMPLEMENTED
- *         when the `copy` cell is missing.
+ *         disagrees; INFR_ERR_UNSUPPORTED for mixed or other table dtypes, or int8 with a
+ *         different quantisation mapping; INFR_ERR_NOT_IMPLEMENTED when the `copy` cell is
+ *         missing.
  * @note [en] There is no arithmetic here, which is the point: an embedding lookup is a row copy, and
  *            writing it as a matrix product against a one-hot row would do `vocab` multiplies to
  *            produce a copy. The indices are **checked**, because an out-of-range index is the one
