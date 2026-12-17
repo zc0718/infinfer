@@ -1673,12 +1673,12 @@ typedef struct infr_rms_norm_params {
 } infr_rms_norm_params;
 
 /**
- * @brief [en] fp32 root-mean-square normalisation over the **last** axis, with a per-element weight.
- * @brief [zh] 在**末轴**上的 fp32 均方根归一化，带逐元素权重。
- * @param input [en] fp32, any rank; each row along the last axis is normalised on its own.
- * @param input [zh] fp32，任意秩；沿末轴的每一行各自归一化。
- * @param weight [en] fp32 with exactly the last axis's extent.
- * @param weight [zh] fp32，长度恰为末轴长度。
+ * @brief [en] fp32/fp16 root-mean-square normalisation over the **last** axis, with a per-element weight.
+ * @brief [zh] 在**末轴**上的 fp32/fp16 均方根归一化，带逐元素权重。
+ * @param input [en] fp32 or fp16, any rank; each row along the last axis is normalised on its own.
+ * @param input [zh] fp32 或 fp16，任意秩；沿末轴的每一行各自归一化。
+ * @param weight [en] fp32 or fp16 (matching the input) with exactly the last axis's extent.
+ * @param weight [zh] fp32 或 fp16（与输入同 dtype），长度恰为末轴长度。
  * @param params [en] Geometry; must not be NULL.
  * @param params [zh] 几何参数；不得为 NULL。
  * @param output [en] Same shape as `input`; every element is written.

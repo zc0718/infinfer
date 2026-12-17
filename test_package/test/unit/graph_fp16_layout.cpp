@@ -381,3 +381,44 @@ TEST(GraphFp16Layout, EmbeddingCopiesF16Rows) {
     EXPECT_EQ(table_data[0], out_data[2]);
     EXPECT_EQ(table_data[1], out_data[3]);
 }
+
+TEST(GraphFp16Layout, RmsNormMatchesF32ThenRounds) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t input_dims[2] = {2U, 4U};
+    const uint32_t weight_dims[1] = {4U};
+    const float input_values[8] = {1.0F, -2.0F, 3.0F, -4.0F, 0.5F, 0.25F, -0.125F, 2.0F};
+    const float weight_values[4] = {1.0F, 0.5F, -1.0F, 2.0F};
+    uint16_t in16[8] = {};
+    float in32[8] = {};
+    uint16_t w16[4] = {};
+    float w32[4] = {};
+    for (std::size_t i = 0U; i < 8U; ++i) {
+        in16[i] = f16(input_values[i]);
+        in32[i] = infr_f16_to_f32(in16[i]);
+    }
+    for (std::size_t i = 0U; i < 4U; ++i) {
+        w16[i] = f16(weight_values[i]);
+        w32[i] = infr_f16_to_f32(w16[i]);
+    }
+    uint16_t out16[8] = {};
+    float out32[8] = {};
+    infr_tensor input16 = make_f16_tensor(in16, input_dims, 2U);
+    infr_tensor weight16 = make_f16_tensor(w16, weight_dims, 1U);
+    infr_tensor output16 = make_f16_tensor(out16, input_dims, 2U);
+    infr_tensor input32 = make_f32_tensor(in32, input_dims, 2U);
+    infr_tensor weight32 = make_f32_tensor(w32, weight_dims, 1U);
+    infr_tensor output32 = make_f32_tensor(out32, input_dims, 2U);
+    infr_rms_norm_params params{};
+    params.epsilon = 1e-5F;
+    alignas(8) uint8_t ws16_bytes[256] = {};
+    alignas(8) uint8_t ws32_bytes[256] = {};
+    infr_workspace ws16{};
+    infr_workspace ws32{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&ws16, ws16_bytes, sizeof(ws16_bytes)));
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&ws32, ws32_bytes, sizeof(ws32_bytes)));
+    ASSERT_EQ(INFR_OK, infr_rms_norm_f32(&input32, &weight32, &params, &output32, &ws32));
+    ASSERT_EQ(INFR_OK, infr_rms_norm_f32(&input16, &weight16, &params, &output16, &ws16));
+    for (std::size_t i = 0U; i < 8U; ++i) {
+        EXPECT_EQ(static_cast<unsigned>(f16(out32[i])), static_cast<unsigned>(out16[i])) << i;
+    }
+}

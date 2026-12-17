@@ -1999,7 +1999,7 @@ composed:
     uses: [copy, sum, mul, rsqrt, scale, add]
     kat: minimind
     node: true
-    dtype_quant: [[fp32, none]]
+    dtype_quant: [[fp32, none], [fp16, none]]
     grad: done
     grad_tests: [ComposedGrad/RmsNormIsDifferentiableAsItsOwnArithmetic]
     landing:

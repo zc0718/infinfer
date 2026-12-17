@@ -63,7 +63,10 @@ infr_status infr_rms_norm_f32(const infr_tensor* input, const infr_tensor* weigh
         input->data == nullptr || weight->data == nullptr || output->data == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (!infr_detail::is_f32(input) || !infr_detail::is_f32(weight) || !infr_detail::is_f32(output)) {
+    const bool f32_pair = infr_detail::is_f32(input) && infr_detail::is_f32(weight) && infr_detail::is_f32(output);
+    const bool f16_pair =
+        input->dtype == INFR_DTYPE_F16 && weight->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
+    if (!f32_pair && !f16_pair) {
         return INFR_ERR_UNSUPPORTED;
     }
     rms_plan plan{};
@@ -95,12 +98,72 @@ infr_status infr_rms_norm_f32(const infr_tensor* input, const infr_tensor* weigh
      * 增长。 */
     const std::size_t mark = infr_workspace_mark(workspace);
     void* scratch_raw = nullptr;
-    if (infr_workspace_alloc(workspace, (std::size_t)plan.last * sizeof(float), alignof(float), &scratch_raw) !=
-        INFR_OK) {
+    const std::size_t scratch_floats = (f16_pair ? 2U : 1U) * static_cast<std::size_t>(plan.last);
+    if (infr_workspace_alloc(workspace, scratch_floats * sizeof(float), alignof(float), &scratch_raw) != INFR_OK) {
         (void)infr_workspace_release(workspace, mark);
         return INFR_ERR_BUFFER_TOO_SMALL;
     }
     auto* scratch = static_cast<float*>(scratch_raw);
+    if (f16_pair) {
+        auto* row = scratch;
+        auto* tmp = scratch + plan.last;
+        const auto* in16 = static_cast<const uint16_t*>(input->data);
+        const auto* gain16 = static_cast<const uint16_t*>(weight->data);
+        auto* out16 = static_cast<uint16_t*>(output->data);
+        const float inverse16 = 1.0F / static_cast<float>(plan.last);
+        status = INFR_OK;
+        for (uint32_t r = 0U; r < plan.rows && status == INFR_OK; ++r) {
+            const uint16_t* source16 = in16 + (static_cast<size_t>(r) * plan.last);
+            uint16_t* dest16 = out16 + (static_cast<size_t>(r) * plan.last);
+            for (uint32_t i = 0U; i < plan.last; ++i) {
+                row[i] = infr_f16_to_f32(source16[i]);
+            }
+            float sum = 0.0F;
+            float mean = 0.0F;
+            float reciprocal = 0.0F;
+            const void* square_in[2] = {row, row};
+            const void* mean_in[2] = {&sum, &inverse16};
+            const void* plus_in[2] = {&mean, &params->epsilon};
+            const void* row_in[2] = {row, &reciprocal};
+            const void* total_in[1] = {tmp};
+            const void* root_in[1] = {&sum};
+            void* tmp_out = tmp;
+            void* sum_out = &sum;
+            void* mean_out = &mean;
+            void* reciprocal_out = &reciprocal;
+            status = multiply->fn(square_in, &tmp_out, plan.last, nullptr);
+            if (status == INFR_OK) {
+                status = total->fn(total_in, &sum_out, plan.last, nullptr);
+            }
+            if (status == INFR_OK) {
+                status = scaled->fn(mean_in, &mean_out, 1U, nullptr);
+            }
+            if (status == INFR_OK) {
+                status = plus->fn(plus_in, &sum_out, 1U, nullptr);
+            }
+            if (status == INFR_OK) {
+                status = root->fn(root_in, &reciprocal_out, 1U, nullptr);
+            }
+            if (status == INFR_OK) {
+                status = scaled->fn(row_in, &tmp_out, plan.last, nullptr);
+            }
+            if (status == INFR_OK) {
+                for (uint32_t i = 0U; i < plan.last; ++i) {
+                    row[i] = infr_f16_to_f32(gain16[i]);
+                }
+                const void* weighted_in[2] = {tmp, row};
+                void* weighted_out[1] = {tmp};
+                status = multiply->fn(weighted_in, weighted_out, plan.last, nullptr);
+            }
+            if (status == INFR_OK) {
+                for (uint32_t i = 0U; i < plan.last; ++i) {
+                    dest16[i] = infr_f16_from_f32(tmp[i]);
+                }
+            }
+        }
+        (void)infr_workspace_release(workspace, mark);
+        return status;
+    }
     const auto* in = static_cast<const float*>(input->data);
     const auto* gain = static_cast<const float*>(weight->data);
     auto* out = static_cast<float*>(output->data);

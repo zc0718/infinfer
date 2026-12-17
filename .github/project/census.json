@@ -155,6 +155,9 @@
     "composed/embedding/fp16/none": [
       "GraphFp16Layout/EmbeddingCopiesF16Rows"
     ],
+    "composed/rms_norm/fp16/none": [
+      "GraphFp16Layout/RmsNormMatchesF32ThenRounds"
+    ],
     "composed/max_pool2d/fp16/none": [
       "GraphFp16Layout/MaxPoolUsesF16NegInfPad"
     ],

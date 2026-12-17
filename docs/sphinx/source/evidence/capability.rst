@@ -925,7 +925,7 @@ Composed operators
      - k5_composed
    * - ``rms_norm``
      - ``copy``, ``sum``, ``mul``, ``rsqrt``, ``scale``, ``add``
-     - fp32/none
+     - fp32/none, fp16/none
      - —
      - —
      - decoder
