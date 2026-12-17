@@ -158,6 +158,9 @@
     "composed/rms_norm/fp16/none": [
       "GraphFp16Layout/RmsNormMatchesF32ThenRounds"
     ],
+    "composed/rope/fp16/none": [
+      "GraphFp16Layout/RopeMatchesF32ThenRounds"
+    ],
     "composed/max_pool2d/fp16/none": [
       "GraphFp16Layout/MaxPoolUsesF16NegInfPad"
     ],

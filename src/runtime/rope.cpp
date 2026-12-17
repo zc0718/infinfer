@@ -73,8 +73,11 @@ infr_status infr_rope_f32(const infr_tensor* input, const infr_tensor* cos_table
         output->data == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (!infr_detail::is_f32(input) || !infr_detail::is_f32(cos_table) || !infr_detail::is_f32(sin_table) ||
-        !infr_detail::is_f32(output)) {
+    const bool f32_pair = infr_detail::is_f32(input) && infr_detail::is_f32(cos_table) &&
+                          infr_detail::is_f32(sin_table) && infr_detail::is_f32(output);
+    const bool f16_pair = input->dtype == INFR_DTYPE_F16 && cos_table->dtype == INFR_DTYPE_F16 &&
+                          sin_table->dtype == INFR_DTYPE_F16 && output->dtype == INFR_DTYPE_F16;
+    if (!f32_pair && !f16_pair) {
         return INFR_ERR_UNSUPPORTED;
     }
     rope_plan plan{};
@@ -94,12 +97,78 @@ infr_status infr_rope_f32(const infr_tensor* input, const infr_tensor* cos_table
     }
     const std::size_t mark = infr_workspace_mark(workspace);
     void* scratch_raw = nullptr;
-    if (infr_workspace_alloc(workspace, (std::size_t)plan.dim * sizeof(float), alignof(float), &scratch_raw) !=
-        INFR_OK) {
+    const std::size_t scratch_floats = (f16_pair ? 5U : 1U) * static_cast<std::size_t>(plan.dim);
+    if (infr_workspace_alloc(workspace, scratch_floats * sizeof(float), alignof(float), &scratch_raw) != INFR_OK) {
         (void)infr_workspace_release(workspace, mark);
         return INFR_ERR_BUFFER_TOO_SMALL;
     }
     auto* scratch = static_cast<float*>(scratch_raw);
+    if (f16_pair) {
+        auto* row = scratch;
+        auto* cbuf = scratch + plan.dim;
+        auto* sbuf = scratch + (2U * plan.dim);
+        auto* obuf = scratch + (3U * plan.dim);
+        auto* tmp = scratch + (4U * plan.dim);
+        const auto* in16 = static_cast<const uint16_t*>(input->data);
+        const auto* cos16 = static_cast<const uint16_t*>(cos_table->data);
+        const auto* sin16 = static_cast<const uint16_t*>(sin_table->data);
+        auto* out16 = static_cast<uint16_t*>(output->data);
+        const float minus_one = -1.0F;
+        status = INFR_OK;
+        for (std::uint32_t position = 0U; position < plan.positions && status == INFR_OK; ++position) {
+            const uint16_t* cos16_row = cos16 + ((std::size_t)(plan.start + position) * plan.dim);
+            const uint16_t* sin16_row = sin16 + ((std::size_t)(plan.start + position) * plan.dim);
+            for (std::uint32_t k = 0U; k < plan.dim; ++k) {
+                cbuf[k] = infr_f16_to_f32(cos16_row[k]);
+                sbuf[k] = infr_f16_to_f32(sin16_row[k]);
+            }
+            for (std::uint32_t head = 0U; head < plan.heads && status == INFR_OK; ++head) {
+                const uint16_t* source16 = in16 + ((((std::size_t)position * plan.heads) + head) * plan.dim);
+                uint16_t* dest16 = out16 + ((((std::size_t)position * plan.heads) + head) * plan.dim);
+                for (std::uint32_t k = 0U; k < plan.dim; ++k) {
+                    row[k] = infr_f16_to_f32(source16[k]);
+                }
+                const void* first_in[2] = {row, cbuf};
+                const void* second_in[2] = {row + plan.half, sbuf};
+                const void* negate_in[2] = {tmp, &minus_one};
+                const void* lower_sum[2] = {obuf, tmp};
+                const void* third_in[2] = {row + plan.half, cbuf + plan.half};
+                const void* fourth_in[2] = {row, sbuf + plan.half};
+                const void* upper_sum[2] = {obuf + plan.half, tmp};
+                void* lower_out = obuf;
+                void* tmp_out = tmp;
+                void* tmp_again = tmp;
+                void* upper_out = obuf + plan.half;
+                void* tmp_fourth = tmp;
+                status = multiply->fn(first_in, &lower_out, plan.half, nullptr);
+                if (status == INFR_OK) {
+                    status = multiply->fn(second_in, &tmp_out, plan.half, nullptr);
+                }
+                if (status == INFR_OK) {
+                    status = scaled->fn(negate_in, &tmp_again, plan.half, nullptr);
+                }
+                if (status == INFR_OK) {
+                    status = plus->fn(lower_sum, &lower_out, plan.half, nullptr);
+                }
+                if (status == INFR_OK) {
+                    status = multiply->fn(third_in, &upper_out, plan.half, nullptr);
+                }
+                if (status == INFR_OK) {
+                    status = multiply->fn(fourth_in, &tmp_fourth, plan.half, nullptr);
+                }
+                if (status == INFR_OK) {
+                    status = plus->fn(upper_sum, &upper_out, plan.half, nullptr);
+                }
+                if (status == INFR_OK) {
+                    for (std::uint32_t k = 0U; k < plan.dim; ++k) {
+                        dest16[k] = infr_f16_from_f32(obuf[k]);
+                    }
+                }
+            }
+        }
+        (void)infr_workspace_release(workspace, mark);
+        return status;
+    }
     const auto* in = static_cast<const float*>(input->data);
     const auto* cosine = static_cast<const float*>(cos_table->data);
     const auto* sine = static_cast<const float*>(sin_table->data);

@@ -1738,10 +1738,10 @@ typedef struct infr_rope_params {
 } infr_rope_params;
 
 /**
- * @brief [en] fp32 rotary position embedding over `[positions, heads, dim]`.
- * @brief [zh] 在 `[positions, heads, dim]` 上的 fp32 旋转位置编码。
- * @param input [en] Rank-3 `[positions, heads, dim]`; `dim` must be even.
- * @param input [zh] 3 维 `[positions, heads, dim]`；`dim` 必须是偶数。
+ * @brief [en] fp32/fp16 rotary position embedding over `[positions, heads, dim]`.
+ * @brief [zh] 在 `[positions, heads, dim]` 上的 fp32/fp16 旋转位置编码。
+ * @param input [en] Rank-3 `[positions, heads, dim]`; `dim` must be even; fp32 or fp16.
+ * @param input [zh] 3 维 `[positions, heads, dim]`；`dim` 必须是偶数；fp32 或 fp16。
  * @param cos_table [en] `[positions, dim]`, the cosine of each position's angles.
  * @param cos_table [zh] `[positions, dim]`，每个位置的角的余弦。
  * @param sin_table [en] `[positions, dim]`, the sines of the same angles.

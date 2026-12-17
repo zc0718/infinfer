@@ -931,7 +931,7 @@ Composed operators
      - decoder
    * - ``rope``
      - ``mul``, ``add``, ``scale``
-     - fp32/none
+     - fp32/none, fp16/none
      - —
      - —
      - decoder

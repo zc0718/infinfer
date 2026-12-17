@@ -422,3 +422,50 @@ TEST(GraphFp16Layout, RmsNormMatchesF32ThenRounds) {
         EXPECT_EQ(static_cast<unsigned>(f16(out32[i])), static_cast<unsigned>(out16[i])) << i;
     }
 }
+
+TEST(GraphFp16Layout, RopeMatchesF32ThenRounds) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const uint32_t input_dims[3] = {2U, 1U, 4U};
+    const uint32_t table_dims[2] = {2U, 4U};
+    const float input_values[8] = {1.0F, 2.0F, -3.0F, 0.5F, -1.5F, 0.25F, 2.0F, -0.5F};
+    const float cos_values[8] = {1.0F, 0.5F, 1.0F, 0.5F, 0.8F, -0.6F, 0.8F, -0.6F};
+    const float sin_values[8] = {0.0F, 0.25F, 0.0F, 0.25F, 0.6F, 0.8F, 0.6F, 0.8F};
+    uint16_t in16[8] = {};
+    float in32[8] = {};
+    uint16_t c16[8] = {};
+    float c32[8] = {};
+    uint16_t s16[8] = {};
+    float s32[8] = {};
+    for (std::size_t i = 0U; i < 8U; ++i) {
+        in16[i] = f16(input_values[i]);
+        in32[i] = infr_f16_to_f32(in16[i]);
+        c16[i] = f16(cos_values[i]);
+        c32[i] = infr_f16_to_f32(c16[i]);
+        s16[i] = f16(sin_values[i]);
+        s32[i] = infr_f16_to_f32(s16[i]);
+    }
+    uint16_t out16[8] = {};
+    float out32[8] = {};
+    infr_tensor input16 = make_f16_tensor(in16, input_dims, 3U);
+    infr_tensor cos16 = make_f16_tensor(c16, table_dims, 2U);
+    infr_tensor sin16 = make_f16_tensor(s16, table_dims, 2U);
+    infr_tensor output16 = make_f16_tensor(out16, input_dims, 3U);
+    infr_tensor input32 = make_f32_tensor(in32, input_dims, 3U);
+    infr_tensor cos32 = make_f32_tensor(c32, table_dims, 2U);
+    infr_tensor sin32 = make_f32_tensor(s32, table_dims, 2U);
+    infr_tensor output32 = make_f32_tensor(out32, input_dims, 3U);
+    infr_rope_params params{};
+    params.positions = 2U;
+    params.start = 0U;
+    alignas(8) uint8_t ws16_bytes[256] = {};
+    alignas(8) uint8_t ws32_bytes[256] = {};
+    infr_workspace ws16{};
+    infr_workspace ws32{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&ws16, ws16_bytes, sizeof(ws16_bytes)));
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&ws32, ws32_bytes, sizeof(ws32_bytes)));
+    ASSERT_EQ(INFR_OK, infr_rope_f32(&input32, &cos32, &sin32, &params, &output32, &ws32));
+    ASSERT_EQ(INFR_OK, infr_rope_f32(&input16, &cos16, &sin16, &params, &output16, &ws16));
+    for (std::size_t i = 0U; i < 8U; ++i) {
+        EXPECT_EQ(static_cast<unsigned>(f16(out32[i])), static_cast<unsigned>(out16[i])) << i;
+    }
+}
