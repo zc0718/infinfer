@@ -271,6 +271,13 @@
       "what": "the names a graph can dispatch are declared once: every name the executor dispatches by name is a row of matrix.yml, every composed row carrying node: true has a branch, and every dispatched name is in the executor's own row table"
     },
     {
+      "id": "op-dod",
+      "from": "project",
+      "status": "covered",
+      "by": "op_dod_gate.py",
+      "what": "every manifest op has the complete H-07 DoD path: descriptor/handler classification, executable test evidence, rendered documentation row or Sphinx mention, and a landing/claim decision; missing handler, test, documentation or claim is red, with a selftest for each"
+    },
+    {
       "id": "notes-leak",
       "from": "project",
       "status": "covered",
