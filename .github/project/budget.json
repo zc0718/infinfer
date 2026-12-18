@@ -92,6 +92,36 @@
         "BudgetMlp2/EvalLegsUseWorkspaceWithoutGradients"
       ],
       "note": "The same 3->4->2 MLP under EVAL: the 20 parameter floats (80 B) persist, the 13 non-parameter floats (52 B) move to the reusable workspace, and no gradient buffer exists; the eval test asserts workspace_used == 52 and backward is refused."
+    },
+    {
+      "id": "embedding-lookup",
+      "mode": "train",
+      "parameters": 12,
+      "persist_bytes": 48,
+      "retain_bytes": 160,
+      "activation_bytes": 32,
+      "gradient_bytes": 80,
+      "scratch_bytes": 48,
+      "workspace_bytes": 0,
+      "evidence": [
+        "BudgetEmbedding/TrainLegsAreExactAndForwardBackwardRun"
+      ],
+      "note": "A [4,3] embedding table (12 parameters = 48 B) with two token indices: forward non-parameter slots are the int32 index slot (8 B) plus the [2,3] output (6 f32 = 24 B), 32 B activation; gradients cover table (48 B), indices (8 B) and output (24 B) = 80 B; scratch is the widest slot (12 floats = 48 B); retain is 32+80+48=160 B. The train case runs forward, backward and one step with these exact leg sizes."
+    },
+    {
+      "id": "embedding-lookup",
+      "mode": "eval",
+      "parameters": 12,
+      "persist_bytes": 48,
+      "retain_bytes": 0,
+      "activation_bytes": 32,
+      "gradient_bytes": 0,
+      "scratch_bytes": 0,
+      "workspace_bytes": 32,
+      "evidence": [
+        "BudgetEmbedding/EvalLegsUseWorkspaceWithoutGradients"
+      ],
+      "note": "The same embedding lookup under EVAL: the 12 table floats (48 B) persist, the int32 index slot (8 B) and [2,3] output (24 B) move to the reusable workspace (32 B), and no gradient buffer exists; the eval test asserts workspace_used == 32 and backward is refused."
     }
   ]
 }
