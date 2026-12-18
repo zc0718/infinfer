@@ -405,11 +405,124 @@ typedef struct infr_graph {
 } infr_graph;
 
 /**
+ * @brief [en] Version stamped into one typed operator-attribute record.
+ * @brief [zh] 写入单个类型化算子属性记录的版本号。
+ * @since 0.1.0
+ */
+#define INFR_ATTR_RECORD_VERSION 1U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+
+/**
+ * @brief [en] Version stamped into a typed operator-attribute set.
+ * @brief [zh] 写入类型化算子属性集合的版本号。
+ * @since 0.1.0
+ */
+#define INFR_OP_ATTRS_VERSION 1U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+
+/**
+ * @brief [en] One typed attribute value attached to a graph node through `params`.
+ * @brief [zh] 通过 `params` 挂在图节点上的一个类型化属性值。
+ * @note [en] `name` chooses the schema entry from `infr_attr_get_info`; `type`
+ *       must match that entry. Numeric types carry an exact-size array in
+ *       `data` (`element_count` elements, `data_bytes` bytes); `ACTIVATION` and
+ *       `ENUM` carry a bounded NUL-terminated string whose terminator must lie
+ *       inside `data_bytes`. All pointers are borrowed and must outlive the
+ *       validation or handler call that reads them.
+ * @note [zh] `name` 选择 `infr_attr_get_info` 中的 schema 条目，`type` 必须与
+ *       该条目一致。数值类型在 `data` 中携带定长数组（`element_count` 个元素、
+ *       `data_bytes` 字节）；`ACTIVATION` 与 `ENUM` 携带长度有界的 NUL 结尾字符串，
+ *       终止符必须落在 `data_bytes` 范围内。所有指针都是借用的，必须比读取它们的
+ *       校验或处理器调用活得更久。
+ * @since 0.1.0
+ */
+typedef struct infr_attr_record {
+    /** @brief [en] Size of this structure in bytes. @brief [zh] 本结构的字节数。 */
+    uint32_t struct_size;
+    /** @brief [en] Record contract version (`INFR_ATTR_RECORD_VERSION`). @brief [zh] 记录契约版本（`INFR_ATTR_RECORD_VERSION`）。 */
+    uint32_t version;
+    /** @brief [en] NUL-terminated attribute name from the generated schema. @brief [zh] 生成 schema 中以 NUL 结尾的属性名。 */
+    const char *name;
+    /** @brief [en] Attribute value type declared by the schema. @brief [zh] schema 声明的属性值类型。 */
+    infr_attr_type type;
+    /** @brief [en] Number of elements in `data` (1 for scalars and strings). @brief [zh] `data` 中元素个数（标量与字符串为 1）。 */
+    uint32_t element_count;
+    /** @brief [en] Borrowed read-only payload. @brief [zh] 借用的只读载荷。 */
+    const void *data;
+    /** @brief [en] Payload length in bytes; also the bound for string values. @brief [zh] 载荷字节数；也是字符串值的边界。 */
+    uint32_t data_bytes;
+} infr_attr_record;
+
+/**
+ * @brief [en] A borrowed, heap-free set of typed operator attributes.
+ * @brief [zh] 借用式、无堆的类型化算子属性集合。
+ * @note [en] A custom operator handler may store a pointer to this set in
+ *       `infr_graph_node.params` and call `infr_op_attrs_validate` from its
+ *       `validate` hook. Existing handlers that treat `params` as an opaque
+ *       operator-specific block keep working unchanged.
+ * @note [zh] 自定义算子处理器可以把本集合的指针放入 `infr_graph_node.params`，
+ *       并在自己的 `validate` 钩子里调用 `infr_op_attrs_validate`。把 `params`
+ *       当作算子专用不透明块的既有处理器保持原行为不变。
+ * @since 0.1.0
+ */
+typedef struct infr_op_attrs {
+    /** @brief [en] Size of this structure in bytes. @brief [zh] 本结构的字节数。 */
+    uint32_t struct_size;
+    /** @brief [en] Attribute set contract version (`INFR_OP_ATTRS_VERSION`). @brief [zh] 属性集合契约版本（`INFR_OP_ATTRS_VERSION`）。 */
+    uint32_t version;
+    /** @brief [en] Borrowed array of `record_count` records. @brief [zh] 借用的 `record_count` 条记录数组。 */
+    const infr_attr_record *records;
+    /** @brief [en] Number of records in `records`. @brief [zh] `records` 中的记录条数。 */
+    uint32_t record_count;
+} infr_op_attrs;
+
+/**
+ * @brief [en] Validate a typed attribute set against the generated op and attr schema.
+ * @brief [zh] 按生成的算子/属性 schema 校验一个类型化属性集合。
+ * @param op [en] Operator name whose descriptor declares the allowed attributes.
+ * @param op [zh] 其描述符声明允许属性的算子名。
+ * @param attrs [en] Attribute set to validate; NULL or zero records is legal
+ *              only when the operator declares no required attributes.
+ * @param attrs [zh] 要校验的属性集合；仅当算子没有必需属性时，NULL 或零条记录才合法。
+ * @param why [en] Optional static refusal reason; set to NULL on success.
+ * @param why [zh] 可选的静态拒绝理由；成功时置为 NULL。
+ * @return [en] `INFR_OK` when the set matches the schema;
+ *         `INFR_ERR_INVALID_ARGUMENT` for malformed records, duplicate names,
+ *         type/size mismatches, disallowed enum/activation values or missing
+ *         required attributes; `INFR_ERR_UNSUPPORTED` for an unknown operator
+ *         or an attribute that is not declared by that operator.
+ * @return [zh] 属性集合与 schema 一致时返回 `INFR_OK`；记录畸形、重名、类型/尺寸不匹配、
+ *         enum/activation 值不允许或缺失必需属性返回 `INFR_ERR_INVALID_ARGUMENT`；
+ *         未知算子或算子未声明的属性返回 `INFR_ERR_UNSUPPORTED`。
+ * @note [en] The unknown-attribute rule is fail-closed: every record must be
+ *       declared by `infr_op_descriptor.attrs`; optional attributes may be
+ *       omitted, required attributes may not. Validation never allocates and
+ *       never mutates the borrowed bytes.
+ * @note [zh] 未知属性规则是 fail-closed 的：每条记录都必须由
+ *       `infr_op_descriptor.attrs` 声明；可选属性可以省略，必需属性不可省略。
+ *       校验过程不分配内存，也不修改借用的字节。
+ * @since 0.1.0
+ */
+infr_status infr_op_attrs_validate(const char *op, const infr_op_attrs *attrs, const char **why);
+
+/**
  * @brief [en] Version stamped into the public operator handler contract.
  * @brief [zh] 写入公开算子处理器契约的版本号。
  * @since 0.1.0
  */
-#define INFR_OP_HANDLER_VERSION 1U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+#define INFR_OP_HANDLER_VERSION 2U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+
+/**
+ * @brief [en] `param_kind` value: `node->params` is an opaque operator-specific block.
+ * @brief [zh] `param_kind` 取值：`node->params` 是算子专用的不透明块。
+ * @since 0.1.0
+ */
+#define INFR_OP_HANDLER_PARAM_OPAQUE 0U /* NOLINT(cppcoreguidelines-macro-usage) */
+
+/**
+ * @brief [en] `param_kind` value: `node->params` is an `infr_op_attrs` set.
+ * @brief [zh] `param_kind` 取值：`node->params` 是一个 `infr_op_attrs` 集合。
+ * @since 0.1.0
+ */
+#define INFR_OP_HANDLER_PARAM_ATTRS 1U /* NOLINT(cppcoreguidelines-macro-usage) */
 
 /**
  * @brief [en] Optional validation callback for a registered operator handler.
@@ -461,9 +574,15 @@ typedef infr_status (*infr_op_handler_execute_fn)(infr_graph *graph, const infr_
  *       request a per-call workspace scratch, and execute it; reverse modes
  *       remain on the built-in training path in this version. `arity_min == 0`
  *       means "exactly `arity`", matching the built-in row convention.
+ *       `param_kind == INFR_OP_HANDLER_PARAM_ATTRS` makes `infr_graph_init`
+ *       validate `node->params` as an `infr_op_attrs` set before any hook runs;
+ *       `INFR_OP_HANDLER_PARAM_OPAQUE` keeps the old opaque interpretation.
  * @note [zh] 注册表保存本描述符及其名字的副本；回调代码与 `node->params` 字节仍归调用方。
  *       处理器刻意保持窄面：它可校验/规划一个 `EVAL` 节点、申请每次调用的工作区 scratch 并执行它；
  *       反向模式在本版本仍走内置训练路径。`arity_min == 0` 表示"恰好 `arity`"，与内置行约定一致。
+ *       `param_kind == INFR_OP_HANDLER_PARAM_ATTRS` 时，`infr_graph_init` 会在任何钩子运行前
+ *       把 `node->params` 当作 `infr_op_attrs` 校验；`INFR_OP_HANDLER_PARAM_OPAQUE` 保持旧的
+ *       不透明解释。
  * @since 0.1.0
  */
 typedef struct infr_op_handler {
@@ -489,6 +608,8 @@ typedef struct infr_op_handler {
     infr_op_handler_plan_fn plan;
     /** @brief [en] Required execution hook; `scratch` is null when `scratch_bytes` is zero. @brief [zh] 必需执行钩子；`scratch_bytes` 为 0 时 `scratch` 为空。 */
     infr_op_handler_execute_fn execute;
+    /** @brief [en] How `infr_graph_node.params` is interpreted (`INFR_OP_HANDLER_PARAM_*`). @brief [zh] `infr_graph_node.params` 的解释方式（`INFR_OP_HANDLER_PARAM_*`）。 */
+    uint32_t param_kind;
 } infr_op_handler;
 
 /**
@@ -508,9 +629,12 @@ typedef struct infr_op_handler {
  * @note [en] The registry is static and heap-free. A registered handler is a
  *       custom execution path for `EVAL`; built-in operator rows stay
  *       unchanged, and a registered name shadows a built-in name only if the
- *       caller chooses to register it.
+ *       caller chooses to register it. A legacy v1 descriptor whose
+ *       `struct_size` ends before `param_kind` is accepted and normalized to
+ *       `INFR_OP_HANDLER_PARAM_OPAQUE`.
  * @note [zh] 注册表是静态且无堆的。已注册处理器是 `EVAL` 的自定义执行路径；内置算子行保持不变，
- *       已注册名字只会在调用方主动注册同名处理器时遮蔽内置名字。
+ *       已注册名字只会在调用方主动注册同名处理器时遮蔽内置名字。旧版 v1 描述符若其
+ *       `struct_size` 截止于 `param_kind` 之前，会被接受并归一化为 `INFR_OP_HANDLER_PARAM_OPAQUE`。
  * @since 0.1.0
  */
 infr_status infr_op_handler_register(const infr_op_handler *handler, const char **why);

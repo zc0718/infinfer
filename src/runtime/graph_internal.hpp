@@ -126,6 +126,45 @@ inline infr_shape slot_shape(const infr_graph_slot& slot) {
 }
 
 /**
+ * @brief [en] Compare two shapes field by field, including their element counts.
+ * @brief [zh] 逐字段比较两个形状，包括元素数。
+ * @param actual [en] Shape to test.
+ * @param actual [zh] 待测试的形状。
+ * @param expected [en] Shape the first must equal.
+ * @param expected [zh] 第一个形状必须等于的形状。
+ * @return [en] True when rank, dimensions and element count all match.
+ * @return [zh] 秩、各维与元素数全部相同时为真。
+ * @since 0.1.0
+ */
+inline bool shape_matches(const infr_shape& actual, const infr_shape& expected) {
+    if (actual.rank != expected.rank || actual.elem_count != expected.elem_count) {
+        return false;
+    }
+    for (uint32_t axis = 0U; axis < expected.rank; ++axis) {
+        if (actual.dims[axis] != expected.dims[axis]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief [en] A tensor view onto a slot's buffer, with its quantisation record copied in.
+ * @brief [zh] 指向槽缓冲的张量视图，并拷入其量化记录。
+ * @param slot [en] Slot metadata describing the tensor.
+ * @param slot [zh] 描述该张量的槽元数据。
+ * @param data [en] Slot buffer; must not be null.
+ * @param data [zh] 槽缓冲；不得为空。
+ * @return [en] The initialised tensor view.
+ * @return [zh] 初始化后的张量视图。
+ * @note [en] The quantisation record is copied because a composed operator such as
+ * `slice` moves bytes and refuses when the two sides disagree about the mapping.
+ * @note [zh] 量化记录一并拷入：`slice` 这类组合算子只搬字节，两侧映射不一致时会拒绝。
+ * @since 0.1.0
+ */
+infr_tensor slot_view(const infr_graph_slot& slot, void* data);
+
+/**
  * @brief [en] What each operator needs from the graph, in one table.
  * @brief [zh] 每个算子需要图提供什么，集中在一张表里。
  *

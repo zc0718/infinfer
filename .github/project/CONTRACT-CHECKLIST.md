@@ -28,6 +28,18 @@ Decisions: `G-76`, `G-565`
 | 6 | `default_value` | `G-811` | borrowed canonical default text or empty | ☐ |
 | 7 | `values` | `G-811` | borrowed comma-joined enum/activation names | ☐ |
 
+## `infr_attr_record`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-827` | sizes the typed attribute record for additive ABI evolution | ☐ |
+| 2 | `version` | `G-827` | typed attribute record contract version | ☐ |
+| 3 | `name` | `G-827` | attribute name resolved against the generated attr schema | ☐ |
+| 4 | `type` | `G-827` | attribute value type checked against the schema descriptor | ☐ |
+| 5 | `element_count` | `G-827` | number of scalar elements checked against the type shape | ☐ |
+| 6 | `data` | `G-827` | borrowed read-only numeric payload or bounded string value | ☐ |
+| 7 | `data_bytes` | `G-827` | exact numeric payload size or bounded string length | ☐ |
+
 ## `infr_backend_call`
 
 | # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
@@ -233,6 +245,15 @@ Decisions: `G-76`, `G-565`
 | 6 | `payload_len` | `G-792` | opaque extension payload length | ☐ |
 | 7 | `payload` | `G-792` | borrowed opaque extension payload slice inside the opened image | ☐ |
 
+## `infr_op_attrs`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-827` | sizes the typed attribute set for additive ABI evolution | ☐ |
+| 2 | `version` | `G-827` | typed attribute set contract version | ☐ |
+| 3 | `records` | `G-827` | borrowed array of typed attribute records | ☐ |
+| 4 | `record_count` | `G-827` | number of records validated against the generated schema | ☐ |
+
 ## `infr_op_descriptor`
 
 | # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
@@ -273,6 +294,7 @@ Decisions: `G-76`, `G-565`
 | 9 | `scratch` | `G-816` | optional per-call workspace scratch request hook | ☐ |
 | 10 | `plan` | `G-816` | optional pre-allocation plan hook | ☐ |
 | 11 | `execute` | `G-816` | required execution hook for the custom operator | ☐ |
+| 12 | `param_kind` | `G-828` | declares whether node params is opaque or a typed attrs set validated at init | ☐ |
 
 ## `infr_plan_hint`
 

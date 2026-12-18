@@ -8,13 +8,15 @@ both pairs. What it did not have was a dispatch branch, and **no gate could have
 when it was missing, and not on the day someone wrote `node: true` without writing the branch. The
 two facts lived in two files with nothing comparing them.
 
-Three properties, all mechanical:
+Seven properties, all mechanical:
 
   N1 every name `graph_exec.cpp` dispatches **by name** is a row of `matrix.yml`
-  N2 every composed row carrying `node: true` is dispatched **by name**
+  N2 every composed row carrying `node: true` is dispatched **by name** (or by the builtin table)
   N3 every dispatched name is in the executor's own row table (`kOps`), because `infr_graph_init`
      looks a node's name up there and refuses what it does not know -- a branch for an unknown name
      is dead code that reads like a feature
+  N6 every `kOps` row has an entry in `kBuiltinHandlers[]`, so built-in operators cannot fall
+     back to a hand-written branch (the complete migration is checked mechanically)
 
 N2 needs the "by name" qualifier, and that qualifier is the whole subtlety: a **kernel row needs no
 branch at all**. The executor ends in `find_body(node.op, dtype, quant)`, so any name with a
@@ -71,6 +73,8 @@ IMPORTERS = (
 # 派发表并让一切通过——正是本文件要避免的那种失效方式。
 DISPATCH = re.compile(r'same_name\(node\.op, "([a-z0-9_]+)"\)')
 DISPATCH_HEAD = "same_name(node.op"
+BUILTIN_BLOCK = "kBuiltinHandlers[]"
+BUILTIN_ENTRY = re.compile(r'\{"([a-z0-9_]+)",\s*builtin_')
 # Every call to the comparison, whatever it compares. `heads` catches a renamed variable (the head
 # stops matching while the call is still there); `matches` catches a changed argument shape.
 #
@@ -92,6 +96,18 @@ def dispatch_names(text: str) -> tuple:
     真正能抓到的是"某个头部的实参本模式已经解析不了"——正是 N0 存在的理由。"""
     matches = DISPATCH.findall(text)
     return set(matches), len(matches), text.count(DISPATCH_HEAD), text.count(SAME_NAME)
+
+
+def builtin_dispatch_names(text: str) -> set:
+    """Names in the executor's builtin handler table, bounded to its initializer."""
+    start = text.find(BUILTIN_BLOCK)
+    if start < 0:
+        return set()
+    brace = text.find("{", start)
+    end = text.find("\n};", brace) if brace >= 0 else -1
+    if brace < 0 or end < 0:
+        return set()
+    return set(BUILTIN_ENTRY.findall(text[brace:end]))
 
 
 def row_table_names(text: str) -> set:
@@ -150,6 +166,8 @@ def check(source_root: pathlib.Path = ROOT) -> list:
 
     executor_text = (source_root / EXECUTOR).read_text(encoding="utf-8")
     dispatched, matched, heads, calls = dispatch_names(executor_text)
+    builtins = builtin_dispatch_names(executor_text)
+    dispatched |= builtins
     if heads != matched or calls != heads:
         # Not a drift between two files: the gate can no longer read one of them. Reported as a
         # problem rather than a crash, because a crash in CI reads like an infrastructure fault.
@@ -173,6 +191,10 @@ def check(source_root: pathlib.Path = ROOT) -> list:
         problems.append(
             f"N3 '{name}' is dispatched by name but is not in `kOps`, so `infr_graph_init` refuses "
             "the node before the branch can ever run")
+    for name in sorted(table - builtins):
+        problems.append(
+            f"N6 '{name}' is in `kOps` but has no entry in `kBuiltinHandlers[]` -- every built-in "
+            "operator must dispatch through the handler table")
 
     descriptors = load_descriptors(source_root / MANIFEST)
     for name, descriptor in sorted(descriptors.items()):
@@ -196,9 +218,9 @@ def check(source_root: pathlib.Path = ROOT) -> list:
 
 
 def selftest() -> int:
-    """Four mutations, each of which must be reported.
+    """Seven mutations, each of which must be reported.
 
-    四处改动，每一处都必须被报出来。"""
+    七处改动，每一处都必须被报出来。"""
     import shutil
     import tempfile
 
@@ -226,20 +248,35 @@ def selftest() -> int:
             failures.append("a composed row claiming a node it does not have was accepted")
         matrix_file.write_text(good_matrix, encoding="utf-8")
 
-        # 2: the branch disappears -- **every** occurrence, because one name appears once in the
-        # validation pass and once in the run pass, and deleting one of the two is not a deletion.
+        # 2: a builtin handler entry is renamed: the old name loses its dispatch, the new name is
+        # invented, and the kOps row without a handler is reported by N6.
         executor_file = root / EXECUTOR
         good_executor = executor_file.read_text(encoding="utf-8")
         executor_file.write_text(
-            good_executor.replace('same_name(node.op, "mean")', 'same_name(node.op, "nope")'),
+            good_executor.replace('{"mean", builtin_validate_mean, builtin_execute_mean, 0U},',
+                                  '{"nope", builtin_validate_mean, builtin_execute_mean, 0U},', 1),
             encoding="utf-8")
         reported = check(root)
         if not any("N2 composed 'mean'" in p for p in reported):
-            failures.append("a deleted branch was accepted")
+            failures.append("a deleted handler entry was accepted")
         if not any("N1 'nope'" in p for p in reported):
             failures.append("an invented dispatch name was accepted")
+        if not any("N6 'mean'" in p for p in reported):
+            failures.append("a missing builtin handler entry was accepted")
         executor_file.write_text(good_executor, encoding="utf-8")
 
+        # 2b: a builtin handler entry disappears; the composed row must be reported as undispatched.
+        executor_file.write_text(
+            good_executor.replace('{"shape", builtin_shape_validate, builtin_shape_execute, 0U},', '', 1),
+            encoding="utf-8")
+        reported = check(root)
+        if not any("N2 composed 'shape'" in p for p in reported):
+            failures.append("a deleted builtin handler entry was accepted")
+        if not any("N6 'shape'" in p for p in reported):
+            failures.append("a kOps row without a builtin handler entry was accepted")
+        executor_file.write_text(good_executor, encoding="utf-8")
+
+        # 3: the row exists and is dispatched, but the row table never heard of it.
         # 3: the row exists and is dispatched, but the row table never heard of it.
         table_file = root / ROW_TABLE
         good_table = table_file.read_text(encoding="utf-8")
@@ -249,10 +286,13 @@ def selftest() -> int:
             failures.append("a dispatched name missing from `kOps` was accepted")
         table_file.write_text(good_table, encoding="utf-8")
 
-        # 4: the dispatch spelling changes and the gate stops reading it.
+        # 4: a `same_name(` call that the dispatch parser cannot read is still caught.
         executor_file.write_text(
-            good_executor.replace('same_name(node.op, "mean")',
-                                  'same_name(node->op, "mean")', 1), encoding="utf-8")
+            good_executor.replace(
+                'const builtin_handler_entry* find_builtin_handler(const char* op) {',
+                'const builtin_handler_entry* find_builtin_handler(const char* op) {\n'
+                '    (void)same_name(op, "drift");', 1),
+            encoding="utf-8")
         if not any("N0 the executor has" in p for p in check(root)):
             failures.append("a changed dispatch spelling went unnoticed")
         executor_file.write_text(good_executor, encoding="utf-8")
@@ -278,8 +318,8 @@ def selftest() -> int:
         print(f"[node-vocab:selftest] FAIL {line}")
     if failures:
         return 1
-    print("[node-vocab:selftest] OK (an unwired node, a deleted branch, an invented name, a missing "
-          "row and a changed spelling are each reported)")
+    print("[node-vocab:selftest] OK (an unwired node, a deleted branch or builtin entry, an invented "
+          "name, a missing row and a changed spelling are each reported)")
     return 0
 
 
@@ -297,10 +337,13 @@ def main() -> int:
               "than once, or one copy has drifted from the other")
         return 1
     kernels, composed, nodes = load_matrix(ROOT / MATRIX)
-    dispatched, _, _, _ = dispatch_names((ROOT / EXECUTOR).read_text(encoding="utf-8"))
-    print(f"[node-vocab] OK (3 check(s): {len(kernels)} kernel row(s) dispatch through their bodies, "
+    executor_text = (ROOT / EXECUTOR).read_text(encoding="utf-8")
+    dispatched, _, _, _ = dispatch_names(executor_text)
+    builtins = builtin_dispatch_names(executor_text)
+    print(f"[node-vocab] OK (6 check(s): {len(kernels)} kernel row(s) dispatch through their bodies, "
           f"{len(nodes)} of {len(composed)} composed row(s) are dispatched by name, "
-          f"{len(dispatched)} name(s) in the dispatch table)")
+          f"{len(dispatched | builtins)} name(s) in the dispatch table "
+          f"({len(builtins)} builtin handler(s))")
     return 0
 
 

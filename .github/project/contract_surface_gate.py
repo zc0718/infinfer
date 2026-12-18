@@ -54,6 +54,8 @@ DEFAULT_STRUCTS = {
     "infr_plan_preflight": ROOT / "include" / "infinfer" / "format" / "blob_graph.h",
     "infr_blob_slot": ROOT / "include" / "infinfer" / "format" / "blob_graph.h",
     "infr_graph_slot": ROOT / "include" / "infinfer" / "runtime" / "graph_exec.h",
+    "infr_attr_record": ROOT / "include" / "infinfer" / "runtime" / "graph_exec.h",
+    "infr_op_attrs": ROOT / "include" / "infinfer" / "runtime" / "graph_exec.h",
     "infr_op_handler": ROOT / "include" / "infinfer" / "runtime" / "graph_exec.h",
     "infr_meta_record": ROOT / "include" / "infinfer" / "format" / "container.h",
     "infr_capability_gap": ROOT / "include" / "infinfer" / "format" / "container.h",

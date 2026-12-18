@@ -708,6 +708,25 @@
         {"field": "release", "decision": "G-803", "why": "optional release callback for the caller-owned handle"}
       ]
     },
+    "infr_attr_record": {
+      "fields": [
+        {"field": "struct_size", "decision": "G-827", "why": "sizes the typed attribute record for additive ABI evolution"},
+        {"field": "version", "decision": "G-827", "why": "typed attribute record contract version"},
+        {"field": "name", "decision": "G-827", "why": "attribute name resolved against the generated attr schema"},
+        {"field": "type", "decision": "G-827", "why": "attribute value type checked against the schema descriptor"},
+        {"field": "element_count", "decision": "G-827", "why": "number of scalar elements checked against the type shape"},
+        {"field": "data", "decision": "G-827", "why": "borrowed read-only numeric payload or bounded string value"},
+        {"field": "data_bytes", "decision": "G-827", "why": "exact numeric payload size or bounded string length"}
+      ]
+    },
+    "infr_op_attrs": {
+      "fields": [
+        {"field": "struct_size", "decision": "G-827", "why": "sizes the typed attribute set for additive ABI evolution"},
+        {"field": "version", "decision": "G-827", "why": "typed attribute set contract version"},
+        {"field": "records", "decision": "G-827", "why": "borrowed array of typed attribute records"},
+        {"field": "record_count", "decision": "G-827", "why": "number of records validated against the generated schema"}
+      ]
+    },
     "infr_op_handler": {
       "fields": [
         {"field": "struct_size", "decision": "G-816", "why": "sizes the public operator handler descriptor"},
@@ -720,7 +739,8 @@
         {"field": "deduce", "decision": "G-816", "why": "optional pre-allocation deduction hook"},
         {"field": "scratch", "decision": "G-816", "why": "optional per-call workspace scratch request hook"},
         {"field": "plan", "decision": "G-816", "why": "optional pre-allocation plan hook"},
-        {"field": "execute", "decision": "G-816", "why": "required execution hook for the custom operator"}
+        {"field": "execute", "decision": "G-816", "why": "required execution hook for the custom operator"},
+        {"field": "param_kind", "decision": "G-828", "why": "declares whether node params is opaque or a typed attrs set validated at init"}
       ]
     },
     "infr_backend_platform_info": {
