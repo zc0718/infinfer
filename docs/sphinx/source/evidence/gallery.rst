@@ -46,6 +46,8 @@ _kat-cross-target
      - m3-an385, m4-an386, m7-an500, m33-an505, rv32-virt, rv64-virt, aarch64-linux, armv7hf-linux
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
+   * - recorded verdicts
+     - 2026-12-18 rerun on current worktree: k2 and int8_decoder_chain pass 15 target/variant cells each (m33-an505 SKIPs on its 32K FLASH ceiling); k3 passes every declared tier build; k2i8 and k7 pass 15 cells each but m33-an505 overflows FLASH by 12,816 B / 79,140 B (G-382, board ceiling remains).
    * - reproduce
      - ``python3 .github/project/qa/kat/run_kat.py --chain all  (needs the house cross toolchains and qemu, which the project-gates job does not have -- see toolchains.json:heavy_checks)``
 
@@ -88,6 +90,8 @@ _case-k2-blob-graph
      - m3-an385, m4-an386, m7-an500, m33-an505, rv32-virt, rv64-virt, aarch64-linux, armv7hf-linux
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
+   * - recorded verdicts
+     - 2026-12-18 rerun: k2 PASS on 15 target/variant cells; m33-an505 SKIPs because k2 exceeds its declared 32K FLASH chain ceiling (G-382 territory, not claimed as a pass).
    * - reproduce
      - ``python3 .github/project/qa/kat/run_kat.py --chain k2  (needs the house cross toolchains and qemu, which the project-gates job does not have)``
 
@@ -144,6 +148,8 @@ _int8-conv-bit-exact
      - PASS on all twelve target cells; the fixture is two nodes (dense conv then per-channel conv), the intermediate is a real int8 slot, and both executors are compared byte for byte against the generator's own integer implementation
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
+   * - recorded verdicts
+     - 2026-12-18 rerun: k2i8 PASS on 15 target/variant cells; m33-an505 cannot link (FLASH overflow 12,816 B, G-382), so it is not claimed as a pass and the board ceiling remains recorded.
    * - not claimed
      - precision. Any 8-bit scheme on the measured backbone lands near 0.6 feature cosine, and the control that explains it is that 0.4% random weight perturbation of the same magnitude already gives 39% relative L2 -- the model's conditioning at that operating point, not this library's arithmetic. A precision claim needs a task head and labels, which this tree does not have (gaps G-112)
    * - reproduce
@@ -184,6 +190,8 @@ _on-device-adaptation
      - PASS on twelve target cells: one SGD step and then forty, compared with `emit_k7_fixture.py`'s own float32 reference; the two legs are asserted at 288 B and 752 B on the target
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
+   * - recorded verdicts
+     - 2026-12-18 rerun: k7 PASS on 15 target/variant cells; m33-an505 cannot link (FLASH overflow 79,140 B, G-382), so it is not claimed as a pass and the board ceiling remains recorded.
    * - not claimed
      - that the objective runs on the device: the target chain trains against a baked target, and a real adaptive objective has to be self-supervised because the device has inputs but not labels
    * - reproduce
@@ -304,6 +312,8 @@ _int8-weights-fp32-activations
      - PASS on the host and all fourteen target cells (eight boards and six compile-option variants), m4-an386 included: 32 nodes, one `dequantize` per quantised matrix, logits compared within 1e-5 of a reference the emitter computed from the very bytes in the blob; the same chain also passes on `renode-m4-stm32f407` (semihosting exit 0), which is the level-3 leg
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
+   * - recorded verdicts
+     - 2026-12-18 rerun: int8_decoder_chain PASS on 15 target/variant cells; m33-an505 SKIPs on its declared 32K FLASH ceiling.
    * - not claimed
      - int8 arithmetic or precision. The dot products are fp32 -- what is int8 is the storage, dequantised a row at a time -- and the fixture is the 1-layer nano model, so nothing here says anything about a task. The accuracy question was measured once on trained weights (per-channel 499/512 argmax agreement on 512 positions, recorded in the development archive) and that measurement is explicitly not a public claim
    * - reproduce
