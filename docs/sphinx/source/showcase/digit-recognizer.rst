@@ -9,6 +9,14 @@ A 37 KB .infr reads handwritten digits on MCU and SoC
    **Not here:** camera/ADC preprocessing, production OCR accuracy, or
    physical-board timing and power measurements.
 
+.. note::
+
+   **Asset status (not-yet).** The 37,160 B digit fixture, its generator and the
+   ``digit`` KAT chain are not shipped in this repository after the showcase
+   cleanup. The figures on this page are historical recordings from that fixture,
+   not a current reproducible claim; treat the page as a design story until the
+   fixture is restored.
+
 **A 9,098-parameter CNN reads handwritten MNIST digits from one 37,160 B ``.infr``
 artifact on a Cortex-M4 model and an AArch64 Linux target, with 98.21% accuracy on the
 10,000-image held-out test set.**

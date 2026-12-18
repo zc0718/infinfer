@@ -42,7 +42,7 @@ At a glance
      - ``host`` + simulated plant; physical motor **not yet**
    * - :doc:`digit-recognizer`
      - The same 37,160 B ``.infr`` reads handwritten digits on a Cortex-M4 model and
-       an AArch64 Linux target.
+       an AArch64 Linux target (historical asset not shipped; see the page's not-yet note).
      - ``host`` + ``emulated``; physical board **not yet**
    * - :doc:`yolo-object-recognition`
      - A real YOLOX-Nano model finds bears, beds, people and skis in COCO images; a

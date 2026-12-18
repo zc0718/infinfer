@@ -106,13 +106,18 @@ structure and prints the effective profile:
    python3 .github/project/profile_gate.py --dump-effective cortex-m23-32k
    conan create . -s build_type=Debug -o '&:build_profile=cortex-m23-32k'
 
-A consumer can read the compiled profile identity and limits at run time with
-`infr_runtime_limits` (`infr_runtime_profile.profile_id`, `profile_hash`,
-`graph_max_slots`, `graph_max_nodes`, kernel-table capacity and tensor rank).
-Profiles own only non-wire capacities and feature choices: ABI/wire constants
-(`INFR_TENSOR_MAX_RANK`, `INFR_BLOB_MAX_DIMS`, `INFR_BLOB_MAX_REFS`, container
-stride/header/section limits and contract version constants) stay fixed and
-`profile_gate.py` rejects profile defines that try to override them.
+A consumer can read the compiled profile identity, limits, budgets and feature
+snapshot at run time with `infr_runtime_limits` (`infr_runtime_profile.profile_id`,
+`profile_hash`, `graph_max_slots`, `graph_max_nodes`, kernel-table capacity and
+tensor rank, plus `arena_budget_bytes`, `stack_budget_bytes`, `flash_budget_bytes`,
+`feature_tier`, `feature_backends`, `feature_isa` and `feature_vlen_bits`).  The
+budget/feature lookup is generated from `metadata.json:build_profiles` into
+`src/runtime/profile_table_generated.inc`; `profile_gate.py` fails when that
+generated table drifts from the committed profiles.  Profiles own only non-wire
+capacities, budgets and feature choices: ABI/wire constants (`INFR_TENSOR_MAX_RANK`,
+`INFR_BLOB_MAX_DIMS`, `INFR_BLOB_MAX_REFS`, container stride/header/section limits
+and contract version constants) stay fixed and `profile_gate.py` rejects profile
+defines that try to override them.
 `infr_graph_init_profile` verifies the caller's compile-time
 `HET_PROFILE_ID`/`HET_PROFILE_HASH` against the library before touching the graph
 or its memory legs, so a header/library profile mismatch is refused at init and a

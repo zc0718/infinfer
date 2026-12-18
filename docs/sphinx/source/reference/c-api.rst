@@ -27,9 +27,10 @@ guards:
   memory legs.
 - ``runtime/tensor.h``, ``runtime/kv_cache.h``, ``runtime/backend.h`` -- tensor helpers, KV cache,
   and backend/tier descriptors, capability queries and vendor seams.
-- ``runtime/profile.h`` -- effective build-profile identity and compiled capacity limits
-  (``infr_runtime_profile``, ``infr_runtime_limits``) and profile-checked graph
-  initialisation (``infr_graph_init_profile``).
+- ``runtime/profile.h`` -- effective build-profile identity, compiled capacity limits,
+  profile budgets and feature snapshot (``infr_runtime_profile``,
+  ``infr_runtime_limits``) and profile-checked graph initialisation
+  (``infr_graph_init_profile``).
 - ``format/container.h`` -- ``.infr`` container reading, self-description records,
   extension descriptor decoding, optional external-weight table declarations
   (``infr_container_external_*``) and advisory plan hints
