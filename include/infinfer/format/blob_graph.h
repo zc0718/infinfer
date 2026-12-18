@@ -339,16 +339,19 @@ typedef struct infr_plan_preflight {
 /**
  * @brief [en] Find the graph inside an `.infr` container and validate its header.
  * @brief [zh] 在 `.infr` 容器里找到图并校验其头。
- * @return [en] INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL pointer or an image shorter than
- *         the fixed header; INFR_ERR_UNSUPPORTED when no graph section is found, the magic is
- *         wrong, the version is outside 2..7, or the record extent does not match the section.
+ * @return [en] INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL pointer, an image shorter than
+ *         the fixed header, or a malformed plan-hint section; INFR_ERR_UNSUPPORTED when no graph
+ *         section is found, the magic is wrong, the version is outside 2..8, or the record extent
+ *         does not match the section.
  * @return [zh] INFR_OK；空指针或映像短于固定头部时返回 INFR_ERR_INVALID_ARGUMENT；找不到图段、
  *         魔数不对、版本不在 2..7、或记录总长与段长不符时返回 INFR_ERR_UNSUPPORTED。
  * @since 0.1.0
  *
  * @note [en] Both shapes are accepted: a container (what `.infr` files are) and a bare graph image
  *            (what the ONNX importer writes before it is wrapped). Telling them apart is a magic
- *            comparison, not a guess.
+ *            comparison, not a guess. A container's advisory plan-hint section is validated when it
+ *            is present: malformed/duplicate/bad-CRC hints are refused, while an absent, empty,
+ *            legacy or unknown-schema hint remains advisory and does not block opening.
  * @note [zh] 两种形态都接受：容器（`.infr` 就是）与裸图映像（ONNX 导入器包容器之前写的东西）。
  *           区分靠魔数比较，不靠猜。
  *

@@ -1008,6 +1008,21 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
         }
         graph = section.data;
         graph_len = section.size;
+
+        /* The plan hint is advisory, but a malformed plan-hint section is still malformed container
+         * data: refuse it at open so an image cannot carry a corrupt hint that every consumer
+         * silently ignores. UNSUPPORTED means "no structured hint" (empty, legacy INFRSEQ or an
+         * unknown schema), which stays advisory and does not block the graph.
+         *
+         * plan hint 是 advisory，但畸形的 plan-hint 段仍是畸形容器数据：在 open 时拒绝，避免映像带着
+         * 坏提示被所有消费者默默忽略。UNSUPPORTED 表示"没有结构化提示"（空、旧式 INFRSEQ 或未知
+         * schema），仍作为提示性内容，不阻止图打开。 */
+        infr_plan_hint hint{};
+        hint.struct_size = sizeof(hint);
+        const char* hint_why = nullptr;
+        if (infr_container_plan_hint(&container, &hint, &hint_why) == INFR_ERR_INVALID_ARGUMENT) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
     }
 
     if ((graph == nullptr) || (graph_len < kHeaderSize) || (memcmp(graph, kMagic, sizeof(kMagic)) != 0)) {
