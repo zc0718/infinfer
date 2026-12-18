@@ -92,7 +92,10 @@ What each step owns:
   have more slots and nodes than the raw image: a fused activation becomes an explicit
   kernel chain, and a legacy alias (for example a mean-pool alias) becomes a canonical
   node. `param_bytes`, `state_bytes` and `workspace_bytes` are floors for the caller's
-  buffers.
+  buffers. `infr_blob_graph_plan_preflight` reports the same needs against the
+  compiled profile's slot/node capacities, including exact deficits when the
+  compiled profile is too small; `infr_runtime_limits` reports those capacities and
+  the profile id/hash.
 - `infr_blob_graph_build` fills caller-provided arrays; every node parameter and
   per-channel scale table points into the `params` arena, so that buffer must outlive
   the graph.
@@ -190,7 +193,7 @@ The executor has three caller-owned legs and three modes.
      - Memory consequence
    * - ``INFR_GRAPH_EVAL``
      - Forward only; ``backward`` is refused
-     - Reusable activation region, no gradient buffers
+     - Workspace leg for non-parameter slots (allocated at init; not reused), no gradient buffers
    * - ``INFR_GRAPH_GRAD``
      - Forward plus reverse
      - Retained activation values; per-slot gradient buffers
@@ -200,8 +203,9 @@ The executor has three caller-owned legs and three modes.
 
 The mode is chosen when the graph is initialised. It is a memory decision first; a
 gradient is not enabled merely because a caller might want one. On a small part, the
-difference between reused and retained activations is often the difference between
-fitting and not fitting.
+difference between the workspace leg and the activation leg is often the difference
+between fitting and not fitting; the current executor allocates per-slot buffers
+without reuse on either leg.
 
 `infr_workspace`, `infr_activation_region` and `infr_state_region` are region
 allocators over caller buffers. The runtime does not allocate them for you. A good

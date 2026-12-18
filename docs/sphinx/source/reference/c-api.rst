@@ -16,18 +16,42 @@ The public headers live under ``include/infinfer/`` and are C99/C11-clean with `
 guards:
 
 - ``infinfer.h`` -- umbrella header that includes the public surface.
-- ``kernel/kernel.h`` -- status codes, dtype and quantisation enums, kernel descriptor and
-  registry calls.
+- ``kernel/kernel.h`` -- status codes, dtype and quantisation enums, generated dtype/quant
+  facts, generated operator/attribute descriptor queries and extension descriptor queries,
+  kernel descriptor and registry calls.
 - ``runtime/graph.h`` -- shapes, graph slots, nodes, typed operator parameter records and the
   ``infr_graph_*`` entry points.
 - ``runtime/graph_exec.h`` -- graph execution modes, initialisation, forward/backward/step and
   slot accessors.
 - ``runtime/workspace.h``, ``runtime/state.h``, ``runtime/activation.h`` -- the three caller-owned
   memory legs.
-- ``runtime/tensor.h``, ``runtime/kv_cache.h``, ``runtime/backend.h`` -- tensor helpers, KV cache
-  and backend capability interfaces.
-- ``format/container.h`` -- ``.infr`` container reading.
-- ``format/blob_graph.h`` -- graph image decoding, planning and translation into graph tables.
+- ``runtime/tensor.h``, ``runtime/kv_cache.h``, ``runtime/backend.h`` -- tensor helpers, KV cache,
+  and backend/tier descriptors, capability queries and vendor seams.
+- ``runtime/profile.h`` -- effective build-profile identity and compiled capacity limits
+  (``infr_runtime_profile``, ``infr_runtime_limits``) and profile-checked graph
+  initialisation (``infr_graph_init_profile``).
+- ``format/container.h`` -- ``.infr`` container reading, self-description records,
+  extension descriptor decoding, optional external-weight table declarations
+  (``infr_container_external_*``) and advisory plan hints
+  (``infr_container_plan_hint``; see :doc:`../architecture/adr-e3-v8-external-weights`).
+- ``format/blob_graph.h`` -- graph image decoding, planning, needs-vs-caps preflight
+  (``infr_blob_graph_plan_preflight``) and translation into graph tables.
+
+Operator vocabulary
+-------------------
+
+The stable wire op codes, activation codes, dtype facts and operator descriptors live in
+``src/spec/vocab.yml``.  ``.github/project/vocab_gen.py`` validates that manifest against
+``src/kernel/matrix.yml`` and generates the C++ reader table, the Python writer tables and
+``OP_DESCRIPTORS``; the product blob reader consumes the generated lowering/handler fields,
+so an op added to the manifest but declined or missing a reader fails by name instead of
+reaching a hand-written branch.  The op descriptor schema is versioned by
+``op_schema_version``; matrix typing, ONNX/TFLite mappings, gradient status and test/claim
+keys are linked from the matrix row named by each descriptor's ``matrix`` field.
+``infr_op_get_info`` / ``infr_op_get_info_by_name`` expose those facts through the public C
+ABI, while ``infr_attr_get_info`` / ``infr_attr_count`` expose the ``attr_schema`` types and
+defaults; both tables are generated into ``src/kernel/op_generated.inc`` rather than
+maintained by hand.
 
 Symbol reference
 ----------------

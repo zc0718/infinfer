@@ -49,7 +49,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - ✅
      - ADD
      - Add
-     - **no test named yet**
+     - scalar: ``KernelParityAdd/ScalarFp32MatchesDoubleReference``; x86: ``KernelParityX86/AddFp32MatchesScalarBitwise``; arm_neon: ``KernelParityAddNeon/Fp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/AddFp32MatchesScalarBitwise``; vendor: ``KernelParityVendor/AddFp32MatchesScalarBitwise``
    * - ``add``
      - int8 / tensor
      - ✅
@@ -61,7 +61,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - ADD
      - Add
-     - **no test named yet**
+     - scalar: ``KernelParityAdd/ScalarInt8MatchesWiderIntegerReference``; x86: ``KernelParityX86/AddInt8MatchesScalarBitwise``; arm_neon: ``KernelParityAddNeon/Int8MatchesScalarBitwise``
    * - ``add``
      - fp16 / none
      - ✅
@@ -73,7 +73,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - …
      - ADD
      - Add
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``
    * - ``copy``
      - fp32 / none
      - ✅
@@ -85,7 +85,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelParityCopy/CopiesTheRunExactly``; scalar: ``KernelParityCopy/CountsOnlyWhatItIsTold``
    * - ``copy``
      - int8 / none
      - ✅
@@ -97,7 +97,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelParityCopy/ScalarInt8CopiesBytesNotWords``
    * - ``copy``
      - fp16 / none
      - ✅
@@ -109,7 +109,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/ParameterizedAndCopyCellsMatchF32Oracle``
    * - ``dequantize``
      - int8 / tensor
      - ✅
@@ -121,7 +121,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - DEQUANTIZE
      - DequantizeLinear
-     - **no test named yet**
+     - scalar: ``KernelParityQuant/ScalarDequantizeMatchesDefinition``; arm_neon: ``KernelParityQuantNeon/DequantizeInt8MatchesScalarBitwise``; rvv: ``KernelParityRvv/DequantizeInt8MatchesScalarBitwise``
    * - ``dequantize_i4``
      - int8 / group
      - ✅
@@ -133,7 +133,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelDequantizeI4/DecodesTwoGroupsWithTheBoundaryInsideTheVector``; scalar: ``KernelDequantizeI4/EveryCodeLandsOnItsOffset``; scalar: ``KernelDequantizeI4/RefusesARecordWithoutAGroupSize``; scalar: ``KernelDequantizeI4/DecodesMoreGroupsThanValuesPerGroup``; scalar: ``DequantizeI4Node/MatchesTheDecodeComputedHere``; scalar: ``DequantizeI4Node/TheGraphRefusesWhatItCannotDecode``; scalar: ``GraphBlobFcI4Group/DecodesThePackedWeightsAndMultipliesThem``; scalar: ``GraphBlobFcI4Group/ThePayloadIsPackedAndCarriesItsOwnTerms``
    * - ``div``
      - fp32 / none
      - ✅
@@ -145,7 +145,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - DIV
      - Div
-     - **no test named yet**
+     - scalar: ``KernelParityElemental/DivMatchesDoubleReference``; scalar: ``KernelParityElemental/DivHasIeeeEdges``; arm_neon: ``KernelParityG7a/DivFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/DivFp32MatchesScalarBitwise``
    * - ``div``
      - fp16 / none
      - ✅
@@ -157,7 +157,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - DIV
      - Div
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``
    * - ``dot``
      - int8 / tensor
      - ✅
@@ -169,7 +169,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelParityDot/ScalarI8MatchesInt32Reference``; x86: ``KernelParityX86/DotInt8MatchesScalarBitwise``; arm_neon: ``KernelParityDotNeon/Int8MatchesScalarBitwise``; arm_m: ``KernelParityDotArmM/Int8MatchesScalarBitwise``; rvv: ``KernelParityRvv/DotInt8MatchesScalarBitwise``
    * - ``dwconv3x3``
      - fp32 / none
      - ✅
@@ -181,7 +181,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelParityDwconv3x3/ScalarFp32MatchesDoubleReference``; scalar: ``KernelParityDwconv3x3/RefusesAMissingPointer``
    * - ``dwconv3x3``
      - fp16 / none
      - ✅
@@ -193,7 +193,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/FcAndDwconvCellsMatchF32Oracle``
    * - ``exp``
      - fp32 / none
      - ✅
@@ -205,7 +205,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelParityExp/ScalarFp32MatchesDoubleReference``; arm_neon: ``KernelParityG7a/ExpFp32MatchesDoubleReference``; rvv: ``KernelParityRvv/ExpFp32MatchesScalarWithinWindow``
    * - ``exp``
      - fp16 / none
      - ✅
@@ -217,7 +217,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/UnaryCellsMatchF32Oracle``
    * - ``exp_grad``
      - fp32 / none
      - ✅
@@ -229,7 +229,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``GradExp/MatchesCentralDifference``
    * - ``fc``
      - fp32 / none
      - ✅
@@ -241,7 +241,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - FULLY_CONNECTED
      - Gemm, MatMul
-     - **no test named yet**
+     - scalar: ``KernelParityFc/ScalarFp32MatchesDoubleReference``; x86: ``KernelParityX86/FcFp32MatchesScalarWithinAFloatWindow``; arm_neon: ``KernelParityFcNeon/Fp32MatchesScalarWithinAFloatWindow``; rvv: ``KernelParityRvv/FcFp32MatchesScalarWithinAFloatWindow``
    * - ``fc``
      - int8 / tensor
      - ✅
@@ -253,7 +253,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - FULLY_CONNECTED
      - Gemm, MatMul
-     - **no test named yet**
+     - scalar: ``KernelParityFcInt8/ScalarInt8MatchesDefinition``; x86: ``KernelParityX86/FcInt8MatchesScalarBitwise``; arm_neon: ``KernelParityFcNeon/Int8MatchesScalarBitwise``; arm_m: ``KernelParityFcArmM/Int8MatchesScalarBitwise``; rvv: ``KernelParityRvv/FcInt8MatchesScalarBitwise``
    * - ``fc``
      - int16 / tensor
      - ✅
@@ -265,7 +265,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - FULLY_CONNECTED
      - Gemm, MatMul
-     - **no test named yet**
+     - scalar: ``KernelParityFcInt16/ScalarInt16MatchesDefinition``; x86: ``KernelParityX86/FcInt16MatchesScalarBitwise``; arm_neon: ``KernelParityFcNeon/Int16MatchesScalarBitwise``; arm_m: ``KernelParityFcArmM/Int16MatchesScalarBitwise``; rvv: ``KernelParityRvv/FcInt16MatchesScalarBitwise``
    * - ``fc``
      - fp16 / none
      - ✅
@@ -277,7 +277,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - FULLY_CONNECTED
      - Gemm, MatMul
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/FcAndDwconvCellsMatchF32Oracle``
    * - ``fc_i4``
      - int8 / group
      - ✅
@@ -289,7 +289,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelFcI4/TheFusedDotAgreesWithDecodingFirst``; scalar: ``KernelFcI4/TheGroupAxisIsLoadBearing``; scalar: ``KernelFcI4/RefusesTheArgumentsItCannotCheck``; scalar: ``GraphFcI4/TheNodeRunsTheFusedDotAndAgreesWithThePacking``; scalar: ``GraphFcI4/TheGraphRefusesAScaleTableThatDoesNotDivideTheWeights``
    * - ``leaky_relu``
      - fp32 / none
      - ✅
@@ -301,7 +301,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - LEAKY_RELU
      - LeakyRelu
-     - **no test named yet**
+     - scalar: ``LeakyReluKernel/MatchesTheTwoNodeLoweringBitForBit``; scalar: ``LeakyReluKernel/ANegativeSlopeActuallyLeaks``; scalar: ``LeakyReluKernel/InPlaceIsSafe``; scalar: ``LeakyReluKernel/ANaNInputStaysNaN``; scalar: ``LeakyReluKernel/AMissingAlphaIsRefused``; arm_neon: ``KernelParityG7a/LeakyReluFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/LeakyReluFp32MatchesScalarBitwise``
    * - ``leaky_relu``
      - fp16 / none
      - ✅
@@ -313,7 +313,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - LEAKY_RELU
      - LeakyRelu
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/ParameterizedAndCopyCellsMatchF32Oracle``
    * - ``leaky_relu_grad``
      - fp32 / none
      - ✅
@@ -325,7 +325,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``GradLeakyRelu/MatchesCentralDifference``
    * - ``lut``
      - int8 / tensor
      - ✅
@@ -337,7 +337,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``LutKernel/MatchesTheGeneratedTable``; scalar: ``LutKernel/TheIndexIsUnsigned``
    * - ``max``
      - fp32 / none
      - ✅
@@ -349,7 +349,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - REDUCE_MAX
      - ReduceMax
-     - **no test named yet**
+     - scalar: ``KernelParityMax/ScalarFp32MatchesDefinition``; x86: ``KernelParityX86/MaxFp32MatchesScalarBitwise``; arm_neon: ``KernelParityMaxNeon/Fp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/MaxFp32MatchesScalarBitwise``
    * - ``max``
      - int8 / none
      - ✅
@@ -361,7 +361,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - REDUCE_MAX
      - ReduceMax
-     - **no test named yet**
+     - scalar: ``KernelParityMax/ScalarInt8KeepsTheOrdering``; arm_neon: ``KernelParityG7a/MaxInt8MatchesScalarBitwise``; rvv: ``KernelParityRvv/MaxInt8MatchesScalarBitwise``
    * - ``max``
      - fp16 / none
      - ✅
@@ -373,7 +373,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - REDUCE_MAX
      - ReduceMax
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/ReductionCellsMatchF32Oracle``
    * - ``maximum``
      - fp32 / none
      - ✅
@@ -385,7 +385,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - MAXIMUM
      - Max
-     - **no test named yet**
+     - scalar: ``KernelParityElemental/MaximumMatchesDoubleReference``; scalar: ``KernelParityElemental/MaximumPropagatesNaN``; arm_neon: ``KernelParityG7a/MaximumFp32MatchesScalarBitwise``; arm_neon: ``KernelParityG7a/MaximumAndMinimumPropagateNaN``; rvv: ``KernelParityRvv/MaximumFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/MaximumAndMinimumPropagateNaN``
    * - ``maximum``
      - fp16 / none
      - ✅
@@ -397,7 +397,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - MAXIMUM
      - Max
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``
    * - ``minimum``
      - fp32 / none
      - ✅
@@ -409,7 +409,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - MINIMUM
      - Min
-     - **no test named yet**
+     - scalar: ``KernelParityElemental/MinimumMatchesDoubleReference``; scalar: ``KernelParityElemental/MinimumPropagatesNaN``; arm_neon: ``KernelParityG7a/MinimumFp32MatchesScalarBitwise``; arm_neon: ``KernelParityG7a/MaximumAndMinimumPropagateNaN``; rvv: ``KernelParityRvv/MinimumFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/MaximumAndMinimumPropagateNaN``
    * - ``minimum``
      - int8 / none
      - ✅
@@ -421,7 +421,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - MINIMUM
      - Min
-     - **no test named yet**
+     - scalar: ``KernelParityElemental/MinimumInt8KeepsOrdering``
    * - ``minimum``
      - fp16 / none
      - ✅
@@ -433,7 +433,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - MINIMUM
      - Min
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``
    * - ``mul``
      - fp32 / none
      - ✅
@@ -445,7 +445,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - ✅
      - MUL
      - Mul
-     - **no test named yet**
+     - scalar: ``KernelParityMul/ScalarFp32MatchesDoubleReference``; x86: ``KernelParityX86/MulFp32MatchesScalarBitwise``; arm_neon: ``KernelParityMulNeon/Fp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/MulFp32MatchesScalarBitwise``; vendor: ``KernelParityVendor/MulFp32MatchesScalarBitwise``
    * - ``mul``
      - int8 / tensor
      - ✅
@@ -457,7 +457,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - …
      - MUL
      - Mul
-     - **no test named yet**
+     - scalar: ``KernelParityMul/Int8SharedRecordMatchesRequantizingHelper``
    * - ``mul``
      - fp16 / none
      - ✅
@@ -469,7 +469,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - …
      - MUL
      - Mul
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``
    * - ``mul_grad``
      - fp32 / none
      - ✅
@@ -481,7 +481,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``GradMul/MatchesCentralDifference``
    * - ``quantize``
      - fp32 / tensor
      - ✅
@@ -493,7 +493,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - QUANTIZE
      - QuantizeLinear
-     - **no test named yet**
+     - scalar: ``KernelParityQuant/ScalarQuantizeMatchesDefinition``; rvv: ``KernelParityRvv/QuantizeFp32MatchesScalarBitwise``
    * - ``relu``
      - fp32 / none
      - ✅
@@ -505,7 +505,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - RELU
      - Relu
-     - **no test named yet**
+     - scalar: ``KernelParityRelu/ScalarFp32MatchesDefinition``; x86: ``KernelParityX86/ReluFp32MatchesScalarBitwise``; arm_neon: ``KernelParityReluNeon/Fp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/ReluFp32MatchesScalarBitwise``
    * - ``relu``
      - int8 / none
      - ✅
@@ -517,7 +517,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - RELU
      - Relu
-     - **no test named yet**
+     - scalar: ``KernelParityRelu/ScalarInt8MatchesDefinition``; x86: ``KernelParityX86/ReluInt8MatchesScalarBitwise``; arm_neon: ``KernelParityReluNeon/Int8MatchesScalarBitwise``; arm_m: ``KernelParityReluArmM/Int8MatchesScalarBitwise``; rvv: ``KernelParityRvv/ReluInt8MatchesScalarBitwise``
    * - ``relu``
      - fp16 / none
      - ✅
@@ -529,7 +529,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - RELU
      - Relu
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/UnaryCellsMatchF32Oracle``
    * - ``relu_grad``
      - fp32 / none
      - ✅
@@ -541,7 +541,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``GradRelu/MatchesCentralDifference``
    * - ``requant``
      - i32 / tensor
      - ✅
@@ -553,7 +553,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelParityRequant/ScalarI32MatchesWrittenRule``; arm_neon: ``KernelParityRequantNeon/NegativeShiftMatchesScalarBitwise``; arm_neon: ``KernelParityRequantNeon/PositiveShiftMatchesScalarBitwise``; arm_neon: ``KernelParityRequantNeon/MixedPerChannelPairsMatchScalarBitwise``
    * - ``rsqrt``
      - fp32 / none
      - ✅
@@ -565,7 +565,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelParityRsqrt/ScalarFp32MatchesDoubleReference``; arm_neon: ``KernelParityG7a/RsqrtFp32MatchesDoubleReference``; rvv: ``KernelParityRvv/RsqrtFp32MatchesScalarBitwise``
    * - ``rsqrt``
      - fp16 / none
      - ✅
@@ -577,7 +577,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/UnaryCellsMatchF32Oracle``
    * - ``rsqrt_grad``
      - fp32 / none
      - ✅
@@ -589,7 +589,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``GradRsqrt/MatchesCentralDifference``
    * - ``scale``
      - fp32 / none
      - ✅
@@ -601,7 +601,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - MUL
      - Mul
-     - **no test named yet**
+     - scalar: ``KernelParityScale/ScalarFp32MatchesDoubleReference``; x86: ``KernelParityX86/ScaleFp32MatchesScalarBitwise``; arm_neon: ``KernelParityScaleNeon/Fp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/ScaleFp32MatchesScalarBitwise``
    * - ``scale``
      - int8 / tensor
      - ✅
@@ -613,7 +613,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - MUL
      - Mul
-     - **no test named yet**
+     - scalar: ``KernelParityScale/ScalarInt8MatchesSharedRecordReference``
    * - ``scale``
      - fp16 / none
      - ✅
@@ -625,7 +625,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - MUL
      - Mul
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/ParameterizedAndCopyCellsMatchF32Oracle``
    * - ``shift``
      - fp32 / none
      - ✅
@@ -637,7 +637,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelParityShift/ScalarFp32MatchesDoubleReference``; arm_neon: ``KernelParityG7a/ShiftFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/ShiftFp32MatchesScalarBitwise``
    * - ``shift``
      - fp16 / none
      - ✅
@@ -649,7 +649,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/ParameterizedAndCopyCellsMatchF32Oracle``
    * - ``sigmoid``
      - fp32 / none
      - ✅
@@ -661,7 +661,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelParitySigmoidTanh/ScalarFp32MatchesDoubleReference``; arm_neon: ``KernelParitySigmoidTanh/NeonFp32MatchesScalarWithin1e7``
    * - ``sigmoid``
      - int8 / tensor
      - ✅
@@ -673,7 +673,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelParitySigmoidTanh/Int8MatchesQuantizedReference``
    * - ``sigmoid``
      - fp16 / none
      - ✅
@@ -685,7 +685,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/UnaryCellsMatchF32Oracle``
    * - ``sigmoid_grad``
      - fp32 / none
      - ✅
@@ -697,7 +697,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``GradSigmoid/MatchesCentralDifference``
    * - ``softmax_row``
      - int8 / tensor
      - ✅
@@ -709,7 +709,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelParitySoftmaxRow/Int8MatchesReferenceBitwise``; scalar: ``KernelParitySoftmaxRow/Int8PutsTheMassOnTheMaximum``
    * - ``sub``
      - fp32 / none
      - ✅
@@ -721,7 +721,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - SUB
      - Sub
-     - **no test named yet**
+     - scalar: ``KernelParityElemental/SubMatchesDoubleReference``; scalar: ``KernelParityElemental/SubIsNotCommutative``; arm_neon: ``KernelParityG7a/SubFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/SubFp32MatchesScalarBitwise``
    * - ``sub``
      - int8 / tensor
      - ✅
@@ -733,7 +733,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - SUB
      - Sub
-     - **no test named yet**
+     - scalar: ``KernelParitySub/ScalarInt8AddsTheZeroPointBack``
    * - ``sub``
      - fp16 / none
      - ✅
@@ -745,7 +745,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - SUB
      - Sub
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``
    * - ``sum``
      - fp32 / none
      - ✅
@@ -757,7 +757,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - SUM
      - ReduceSum
-     - **no test named yet**
+     - scalar: ``KernelParitySum/ScalarFp32MatchesDoubleReference``; x86: ``KernelParityX86/SumFp32WithinTheFloatWindow``; arm_neon: ``KernelParitySumNeon/Fp32WithinTheFloatWindow``; rvv: ``KernelParityRvv/SumFp32WithinTheFloatWindow``
    * - ``sum``
      - fp16 / none
      - ✅
@@ -769,7 +769,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - SUM
      - ReduceSum
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/ReductionCellsMatchF32Oracle``
    * - ``tanh``
      - fp32 / none
      - ✅
@@ -781,7 +781,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelParitySigmoidTanh/ScalarFp32MatchesDoubleReference``; arm_neon: ``KernelParityG7a/TanhFp32MatchesDoubleReference``; rvv: ``KernelParityRvv/TanhFp32MatchesScalarWithinWindow``
    * - ``tanh``
      - fp16 / none
      - ✅
@@ -793,7 +793,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``KernelFp16Reference/UnaryCellsMatchF32Oracle``
    * - ``tanh_grad``
      - fp32 / none
      - ✅
@@ -805,7 +805,7 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - —
      - —
      - —
-     - **no test named yet**
+     - scalar: ``GradTanh/MatchesCentralDifference``
 
 Composed operators
 ------------------

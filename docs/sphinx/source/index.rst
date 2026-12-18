@@ -73,6 +73,8 @@ Contents
    architecture/principles
    architecture/graph-and-memory
    architecture/kernels-and-adaptation
+   architecture/model-structure-extensions
+   architecture/adr-e3-v8-external-weights
 
 .. toctree::
    :maxdepth: 1

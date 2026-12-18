@@ -86,13 +86,17 @@ Three memory legs, three execution modes
 The executor recognises three caller-provided legs:
 
 ``workspace``
-   Short-lived scratch used by operators that need temporary storage inside one call.
-   It is marked and released around the operation.
+   The leg for every non-parameter slot in ``INFR_GRAPH_EVAL``, plus short-lived
+   scratch operators need inside one call. Slots are allocated once at ``infr_graph_init``
+   and the current executor never reuses them; per-call scratch is marked and released
+   around the operation. ``infr_blob_graph_plan``'s ``workspace_bytes`` is that
+   per-slot floor and does not include forward scratch.
 
 ``activation``
-   Non-parameter intermediate tensors. In ``INFR_GRAPH_EVAL`` the executor may reuse
-   this area across nodes. In ``INFR_GRAPH_GRAD`` and ``INFR_GRAPH_STEP`` the
-   intermediate values needed by the reverse pass must be retained.
+   Non-parameter slots in ``INFR_GRAPH_GRAD`` and ``INFR_GRAPH_STEP``, including the
+   intermediate values the reverse pass must retain. The current bump allocator never
+   reuses a previous reservation; the distinction is workspace versus retained bytes,
+   not an implemented reuse policy.
 
 ``state``
    Persistent parameters and buffers that outlive one call — weights, adapted
@@ -102,7 +106,8 @@ The executor recognises three caller-provided legs:
 The execution mode is chosen when the graph is initialised:
 
 ``INFR_GRAPH_EVAL``
-   Forward only. The graph uses the reusable activation leg and refuses ``backward``.
+   Forward only. Non-parameter slots come from the workspace leg (allocated at init;
+   not reused) and ``backward`` is refused.
 
 ``INFR_GRAPH_GRAD``
    Forward plus reverse. Non-parameter slots live in the retain leg and each gradient

@@ -88,6 +88,36 @@ variables:
    cc -O2 -std=c11 -I"$INFER_INCLUDE" app.c -L"$INFER_LIB" -linfinfer -lm -o app
    ./app
 
+Build profiles
+--------------
+
+`metadata.json` is the single source for build profiles. `default_build_profile`
+selects the profile a clean checkout builds with, and `build_profiles` holds named
+entries whose generic fields are `extends`, `defines`, `cflags`, `cxxflags`,
+`cmake_variables` and an opaque `metadata` object owned by the project. The recipe
+resolves the `extends` chain deterministically, exposes a `build_profile` option
+when profiles exist, computes a content-addressed profile hash, and applies the
+selected profile's defines to the library and its installed CMake targets. The
+repo's `profile_gate.py` reads the same metadata source, validates the project-owned
+structure and prints the effective profile:
+
+.. code-block:: sh
+
+   python3 .github/project/profile_gate.py --dump-effective cortex-m23-32k
+   conan create . -s build_type=Debug -o '&:build_profile=cortex-m23-32k'
+
+A consumer can read the compiled profile identity and limits at run time with
+`infr_runtime_limits` (`infr_runtime_profile.profile_id`, `profile_hash`,
+`graph_max_slots`, `graph_max_nodes`, kernel-table capacity and tensor rank).
+Profiles own only non-wire capacities and feature choices: ABI/wire constants
+(`INFR_TENSOR_MAX_RANK`, `INFR_BLOB_MAX_DIMS`, `INFR_BLOB_MAX_REFS`, container
+stride/header/section limits and contract version constants) stay fixed and
+`profile_gate.py` rejects profile defines that try to override them.
+`infr_graph_init_profile` verifies the caller's compile-time
+`HET_PROFILE_ID`/`HET_PROFILE_HASH` against the library before touching the graph
+or its memory legs, so a header/library profile mismatch is refused at init and a
+failed allocation leaves the legs and graph unchanged.
+
 3. Consume without Conan
 ------------------------
 
@@ -233,8 +263,9 @@ cells rather than assuming the build flag changed every operator.
 **The plan fits on host but not on the board.**
 The plan values are floors for forward buffers. Add the stack, peripheral DMA buffers,
 graph tables, parameter arena and any persistent state; then measure the linker map.
-Also check whether a `GRAD`/`STEP` build requires retained activation buffers that an
-`EVAL` build reuses.
+Also check whether a `GRAD`/`STEP` build requires the activation leg: `EVAL` puts
+non-parameter slots on `workspace`, while `GRAD`/`STEP` put retained values on
+`activation`, and the current bump allocator does not reuse either leg.
 
 **A vendor header or library is needed to compile.**
 Keep vendor headers out of the public include tree. Vendor backends are optional build

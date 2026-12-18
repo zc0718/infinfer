@@ -66,6 +66,8 @@ _kat-tier-parity
      - aarch64-linux:base, aarch64-linux:os, aarch64-linux:no-autovec, armv7hf-linux:neon-vfpv4, m4-an386:base, m7-an500:base, rv64-virt:base
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
+   * - recorded verdicts
+     - 7 builds PASS, 62 cell comparisons (arm_neon 11 cells x 4 builds = 44, arm_m 3 x 2 = 6, rvv 12 x 1 = 12; every cell is itself compared over 12 corpus lengths); 5 builds SKIP with their reason printed The arm_neon cell count moved 12 -> 13 on 2026-12-08 when `add/int8/tensor` was implemented (gaps G-490); that run predates the cell, so its proof this round is the host parity test `KernelParityAddNeon/Int8MatchesScalarBitwise` plus a cross-built, qemu-aarch64-run harness that compares the body with an inline integer reference over 27 cases (3 zero points x 9 lengths, both saturation edges pinned). The 7-build KAT for the new count is the next run of this heavy check, not something this commit measured. The arm_neon cell count moved 13 -> 14 on 2026-12-09 when `sigmoid/fp32/none` was implemented (gaps G-588). That run predates the cell, so its proof this round is three things rather than a KAT re-run: (a) the host parity test `KernelParitySigmoidTanh/NeonFp32MatchesScalarWithin1e7`, which sweeps ten lengths and pins NaN/inf/+-0 edges -- it SKIPs on x86 because the row is absent there by design; (b) a cross-built, qemu-aarch64-run harness comparing the two rows directly: 688 elements, worst absolute difference 5.96e-08 (one ULP of 1.0), zero NaN disagreements; and (c) accuracy against a double reference, where this body is 8.36e-08 and the scalar row itself is 8.23e-08 on the same sweep -- the approximation is within 1.5% of the floor the formula imposes. The 7-build KAT for the new count is the next run of this heavy check, not something this commit measured. The counts moved again on 2026-12-11: arm_neon 15 -> 25 and rvv 13 -> 23, i.e. twenty cells the matrix calls `done` for a vector tier that no run of this chain has measured. They are in the chain's scope by construction (it derives the list from `matrix.yml` at build time, so it cannot skip a cell the matrix calls done), and what exists for them today is host-side parity -- `KernelParityG7a/*` and `KernelParityRvv/*` compare each body against the scalar row bitwise, but they run on the host, which is exactly the gap this claim exists to close. So this record now states the count as a fact about the matrix and says plainly that the on-target measurement is pending: the next run of this heavy check turns those twenty comparisons into the claim's own evidence, and until it does, no number here was produced by it.
    * - reproduce
      - ``python3 .github/project/qa/kat/run_kat.py --chain k3  (needs the house cross toolchains and qemu, which the project-gates job does not have)``
 
@@ -128,7 +130,7 @@ _mbv3-resolution-arena
 _int8-conv-bit-exact
 --------------------
 
-**Claim.** the int8 convolution branch (conv2d + per-channel dwconv2d, v3 blob) produces bit-identical output on the host and on every QEMU target, against an integer reference written by the generator, and the fp32-to-int8 size win is 2.58x (static QDQ) on the measured model
+**Claim.** the int8 convolution branch (conv2d + per-channel dwconv2d, v3 blob) produces bit-identical output on the host and on every QEMU target, against an integer reference written by the generator; no size win is claimed here (the int8 size criterion is frozen in G-318; see .github/project/int8_size.json for the separately measured artifacts)
 
 .. list-table::
    :widths: 18 82
@@ -238,10 +240,12 @@ _vendor-board-boot
      - PASS on F407 and F767 -- on-target SGD, not only inference
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
+   * - recorded verdicts
+     - fail=0, pass=69, skip=6
    * - not claimed
      - throughput or timing of any kind. Renode is not cycle accurate; this claim is about booting a named board, not about how fast it runs (plan P4.2b, ladder L5)
    * - reproduce
-     - ``python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-stm32f407 renode-m3-cc2538 renode-m7-stm32f767 renode-m33-stm32wba52 renode-rv64-virt-v --no-variants  and  python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-gd32f470 renode-m23-gd32l233 renode-m3-stm32f205 renode-m33-stm32u575 --no-variants  (needs the house toolchains and Renode; see toolchains.json:heavy_checks)``
+     - ``python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-stm32f407 renode-m3-cc2538 renode-m7-stm32f767 renode-m33-stm32wba52 renode-rv64-virt-v --no-variants  and  python3 .github/project/qa/kat/run_kat.py --chain all --boards renode-m4-gd32f470 renode-m23-gd32l233 renode-m3-stm32f207zg renode-m33-stm32u575 --no-variants  (needs the house toolchains and Renode; see toolchains.json:heavy_checks)``
 
 _trace-data-independence
 ------------------------
