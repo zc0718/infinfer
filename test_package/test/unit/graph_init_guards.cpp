@@ -239,4 +239,62 @@ TEST(GraphInitRollback, AllocationFailureLeavesLegsAndGraphUntouched) {
     EXPECT_EQ(nullptr, graph_grad.activation);
 }
 
+TEST(GraphInitGuards, RefusesUnsupportedDtypeForSevenFp32FacingOpsAtInit) {
+    /* A4: these seven nodes had geometry checks without a dtype gate, so a graph with an
+     * unsupported dtype reached `infr_graph_forward` before failing. The gate now belongs to
+     * init, and the BF16 slot is floating so it passes the generic integer-scale rule and
+     * reaches the op-specific dtype gate.
+     *
+     * A4：这七个节点只有几何校验、没有 dtype 门，于是不支持的 dtype 会一直走到前向才失败。
+     * dtype 门现在属于 init；BF16 是浮点，能通过通用的整数 scale 规则，从而真正落到算子
+     * dtype 门上。 */
+    struct DtypeCase {
+        const char* op;
+        std::uint32_t input_count;
+        std::uint32_t output_count;
+    };
+    const DtypeCase cases[] = {
+        {"mean", 1U, 1U}, {"pad", 1U, 1U},     {"matmul", 2U, 1U}, {"rope", 3U, 1U},
+        {"embedding", 2U, 1U}, {"svdf", 4U, 2U}, {"lstm_fused", 15U, 1U},
+    };
+    for (const DtypeCase& item : cases) {
+        infr_graph_slot slots[20];
+        for (auto& slot : slots) {
+            slot = make_slot(1U, INFR_DTYPE_BF16);
+        }
+        std::uint32_t inputs[16] = {};
+        std::uint32_t outputs[2] = {};
+        infr_graph_node node{};
+        node.op = item.op;
+        node.inputs = inputs;
+        node.input_count = item.input_count;
+        node.outputs = outputs;
+        node.output_count = item.output_count;
+        unsigned char params[64] = {};
+        node.params = params;
+        std::uint32_t slot_count = item.input_count + item.output_count;
+        for (std::uint32_t i = 0U; i < item.input_count; ++i) {
+            inputs[i] = i;
+        }
+        for (std::uint32_t o = 0U; o < item.output_count; ++o) {
+            outputs[o] = item.input_count + o;
+        }
+        if (item.output_count == 2U) {
+            /* svdf's second output is the in-out state slot `inputs[3]`. */
+            outputs[0] = 4U;
+            outputs[1] = 3U;
+            slot_count = 5U;
+        }
+        std::vector<std::uint8_t> storage(kStorageBytes, 0U);
+        infr_workspace workspace{};
+        ASSERT_EQ(infr_workspace_init(&workspace, storage.data(), storage.size()), INFR_OK);
+        infr_graph graph{};
+        EXPECT_EQ(infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, slot_count, &node, 1U, &workspace, nullptr,
+                                  nullptr),
+                  INFR_ERR_UNSUPPORTED)
+            << item.op;
+        EXPECT_EQ(0U, graph.slot_count) << item.op;
+    }
+}
+
 } // namespace

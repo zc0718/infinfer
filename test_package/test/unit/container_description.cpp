@@ -752,6 +752,34 @@ TEST(ContainerDescription, PlanHintRoundTripsAndLegacyPayloadsStayValid) {
   EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_container_plan_hint(&container, &hint, &why));
 }
 
+TEST(ContainerDescription, GraphOpenRejectsMalformedPlanHintButKeepsLegacyAdvisory) {
+  const Bytes good = plan_hint(4U, 2U, 128U);
+  const Bytes valid = build_container({
+      {INFR_SECTION_GRAPH, 1U, graph_header_v2()},
+      {INFR_SECTION_PLAN, 0U, good},
+  });
+  infr_blob_graph blob{};
+  EXPECT_EQ(INFR_OK, infr_blob_graph_open(valid.data(), static_cast<std::uint32_t>(valid.size()), &blob));
+
+  Bytes malformed = good;
+  malformed.pop_back();
+  const Bytes bad = build_container({
+      {INFR_SECTION_GRAPH, 1U, graph_header_v2()},
+      {INFR_SECTION_PLAN, 0U, malformed},
+  });
+  infr_container container{};
+  ASSERT_EQ(INFR_OK, open_bytes(bad, &container, nullptr));
+  EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+            infr_blob_graph_open(bad.data(), static_cast<std::uint32_t>(bad.size()), &blob));
+
+  const Bytes legacy = build_container({
+      {INFR_SECTION_GRAPH, 1U, graph_header_v2()},
+      {INFR_SECTION_PLAN, 0U, Bytes{'I', 'N', 'F', 'R', 'S', 'E', 'Q', 0U}},
+  });
+  EXPECT_EQ(INFR_OK,
+            infr_blob_graph_open(legacy.data(), static_cast<std::uint32_t>(legacy.size()), &blob));
+}
+
 TEST(ContainerDescription, PlanHintRefusesMalformedPayloads) {
   auto expect_plan_refused = [](const Bytes &payload, infr_status status, const char *reason) {
     const Bytes bytes = build_container({

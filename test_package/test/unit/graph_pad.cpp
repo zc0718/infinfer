@@ -1,6 +1,7 @@
 // Conan::ImportStart
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -268,4 +269,65 @@ TEST(GraphPad, Int8ZeroFillIsTheZeroPointAndBytesAreCopiedVerbatim) {
     const std::int8_t want[16] = {-7, -7, -7, -7, -7, 10, -20, -7, -7, 30, -40, -7, -7, -7, -7, -7};
     expect_pad_i8_square(Int8PadCase{data, 4U, 0.0F, 0.5F, -7}, want, 16U,
                          "int8 pad, value 0.0 at scale 0.5");
+}
+
+TEST(GraphPad, Int8GraphNodeDispatchesTheInt8PadBody) {
+    /* The graph-level branch must not call `infr_pad_f32` for an int8 slot: before this case the
+     * node reached the f32 body and returned UNSUPPORTED at forward even though init accepted the
+     * dtype. The expected border is the zero point, not raw zero, and the interior is copied
+     * byte-for-byte.
+     *
+     * 图节点不能对 int8 槽调用 `infr_pad_f32`：这条用例之前，节点会走到 f32 体并在前向返回
+     * UNSUPPORTED，而 init 已经放行了这个 dtype。期望边界是零点而不是裸 0，内部字节逐字节拷贝。 */
+    alignas(std::max_align_t) unsigned char storage[4096] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, storage, sizeof(storage)));
+
+    const std::uint32_t in_dims[2] = {2U, 2U};
+    const std::uint32_t out_dims[2] = {4U, 4U};
+    infr_graph_slot slots[2]{};
+    for (auto& slot : slots) {
+        slot.dtype = INFR_DTYPE_I8;
+        slot.elem_count = 4U;
+        slot.quant.kind = INFR_QUANT_PER_TENSOR;
+        slot.quant.scale = 0.5F;
+        slot.quant.zero_point = -7;
+    }
+    slots[0].elem_count = 4U;
+    ASSERT_EQ(INFR_OK, infr_shape_init(&slots[0].shape, 2U, in_dims));
+    slots[1].elem_count = 16U;
+    ASSERT_EQ(INFR_OK, infr_shape_init(&slots[1].shape, 2U, out_dims));
+
+    infr_pad_params params{};
+    params.rank = 2U;
+    params.before[0] = 1U;
+    params.before[1] = 1U;
+    params.after[0] = 1U;
+    params.after[1] = 1U;
+    params.value = 0.0F;
+
+    std::uint32_t inputs[1] = {0U};
+    std::uint32_t outputs[1] = {1U};
+    infr_graph_node node{};
+    node.op = "pad";
+    node.inputs = inputs;
+    node.input_count = 1U;
+    node.outputs = outputs;
+    node.output_count = 1U;
+    node.params = &params;
+
+    infr_graph graph{};
+    ASSERT_EQ(INFR_OK,
+              infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 2U, &node, 1U, &workspace, nullptr, nullptr));
+    auto* input = static_cast<std::int8_t*>(infr_graph_slot_data(&graph, 0U));
+    ASSERT_NE(nullptr, input);
+    const std::int8_t source[4] = {10, -20, 30, -40};
+    for (std::uint32_t i = 0U; i < 4U; ++i) {
+        input[i] = source[i];
+    }
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+    const auto* output = static_cast<const std::int8_t*>(infr_graph_slot_data(&graph, 1U));
+    ASSERT_NE(nullptr, output);
+    const std::int8_t want[16] = {-7, -7, -7, -7, -7, 10, -20, -7, -7, 30, -40, -7, -7, -7, -7, -7};
+    infr_test::expect_i8_buffers_equal(want, output, 16U, "int8 pad graph node");
 }

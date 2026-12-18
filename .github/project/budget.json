@@ -62,6 +62,36 @@
         "TrainFreeze/EvalModeUsesWorkspaceWithoutGradients"
       ],
       "note": "The same one-fc model under EVAL: only the 8 parameter floats persist (32 B) and the 6 non-parameter floats (24 B) move to the reusable workspace; the eval test asserts workspace_used == 24 and backward is refused."
+    },
+    {
+      "id": "mlp2-relu",
+      "mode": "train",
+      "parameters": 20,
+      "persist_bytes": 80,
+      "retain_bytes": 232,
+      "activation_bytes": 52,
+      "gradient_bytes": 132,
+      "scratch_bytes": 48,
+      "workspace_bytes": 0,
+      "evidence": [
+        "BudgetMlp2/TrainLegsAreExactAndForwardBackwardRun"
+      ],
+      "note": "A smaller board-facing 3->4->2 ReLU MLP with two fc layers and no parameter bias: 12+8=20 parameter floats persist (80 B), the 3+4+4+2=13 non-parameter floats are the 52 B activation leg, every slot contributes a gradient (13+20=33 floats = 132 B), and the widest slot (12 floats = 48 B) is the training scratch; retain is 52+132+48=232 B. The train case runs forward, backward and one step with these exact leg sizes."
+    },
+    {
+      "id": "mlp2-relu",
+      "mode": "eval",
+      "parameters": 20,
+      "persist_bytes": 80,
+      "retain_bytes": 0,
+      "activation_bytes": 52,
+      "gradient_bytes": 0,
+      "scratch_bytes": 0,
+      "workspace_bytes": 52,
+      "evidence": [
+        "BudgetMlp2/EvalLegsUseWorkspaceWithoutGradients"
+      ],
+      "note": "The same 3->4->2 MLP under EVAL: the 20 parameter floats (80 B) persist, the 13 non-parameter floats (52 B) move to the reusable workspace, and no gradient buffer exists; the eval test asserts workspace_used == 52 and backward is refused."
     }
   ]
 }

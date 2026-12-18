@@ -148,6 +148,51 @@ infr_status probe_execute_alt(infr_graph* graph, const infr_graph_node* node, vo
     return probe_execute(graph, node, scratch, scratch_bytes, why);
 }
 
+struct shadow_params {
+    std::int32_t marker;
+};
+
+infr_status shadow_execute(infr_graph* graph, const infr_graph_node* node, void* scratch, std::uint32_t scratch_bytes,
+                           const char** why) {
+    (void)scratch;
+    (void)scratch_bytes;
+    (void)why;
+    if (graph == nullptr || node == nullptr || node->params == nullptr || node->outputs == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    auto* output = static_cast<std::int32_t*>(infr_graph_slot_data(graph, node->outputs[0]));
+    if (output == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    output[0] = static_cast<const shadow_params*>(node->params)->marker;
+    return INFR_OK;
+}
+
+infr_status attr_execute(infr_graph* graph, const infr_graph_node* node, void* scratch, std::uint32_t scratch_bytes,
+                         const char** why) {
+    (void)scratch;
+    (void)scratch_bytes;
+    if (graph == nullptr || node == nullptr || node->params == nullptr) {
+        if (why != nullptr) {
+            *why = "attr execute needs a node and typed attrs";
+        }
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const auto* input = static_cast<const float*>(infr_graph_slot_data(graph, node->inputs[0]));
+    auto* output = static_cast<float*>(infr_graph_slot_data(graph, node->outputs[0]));
+    if (input == nullptr || output == nullptr) {
+        if (why != nullptr) {
+            *why = "attr execute slot data is null";
+        }
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const std::uint32_t count = graph->slots[node->inputs[0]].elem_count;
+    for (std::uint32_t i = 0U; i < count; ++i) {
+        output[i] = input[i] + 1.0F;
+    }
+    return INFR_OK;
+}
+
 infr_op_handler probe_handler() {
     infr_op_handler handler{};
     handler.struct_size = sizeof(infr_op_handler);
@@ -249,6 +294,9 @@ TEST(OpHandler, ConflictingRegistrationAndBadDescriptorsAreRefused) {
     bad.version = INFR_OP_HANDLER_VERSION + 1U;
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_op_handler_register(&bad, &why));
     bad = handler;
+    bad.param_kind = 99U;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_op_handler_register(&bad, &why));
+    bad = handler;
     bad.execute = nullptr;
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_op_handler_register(&bad, &why));
     bad = handler;
@@ -265,6 +313,13 @@ TEST(OpHandler, ConflictingRegistrationAndBadDescriptorsAreRefused) {
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_op_handler_unregister(nullptr));
     EXPECT_EQ(INFR_OK, infr_op_handler_unregister("probe_op"));
     EXPECT_EQ(INFR_OK, infr_op_handler_unregister("probe_op"));
+
+    infr_op_handler legacy = probe_handler();
+    legacy.version = 1U;
+    legacy.struct_size = static_cast<std::uint32_t>(offsetof(infr_op_handler, param_kind));
+    legacy.name = "legacy_op";
+    EXPECT_EQ(INFR_OK, infr_op_handler_register(&legacy, &why));
+    EXPECT_EQ(INFR_OK, infr_op_handler_unregister("legacy_op"));
 }
 
 TEST(OpHandler, ValidateRejectsBeforeAllocationAndBadArityIsUnsupported) {
@@ -294,6 +349,150 @@ TEST(OpHandler, ValidateRejectsBeforeAllocationAndBadArityIsUnsupported) {
               infr_graph_init(&bad_arity.graph, INFR_GRAPH_EVAL, bad_arity.slots, 2U, &bad_arity.node, 1U,
                               &bad_arity.workspace, nullptr, nullptr));
     EXPECT_EQ(INFR_OK, infr_op_handler_unregister("probe_op"));
+}
+
+TEST(OpHandler, TypedAttributeSetIsValidatedBeforeHooks) {
+    reset_probe();
+    infr_op_handler handler = probe_handler();
+    handler.name = "softmax";
+    handler.param_kind = INFR_OP_HANDLER_PARAM_ATTRS;
+    const char *why = nullptr;
+    ASSERT_EQ(INFR_OK, infr_op_handler_register(&handler, &why));
+
+    probe_graph fixture;
+    probe_params params{0.0F};
+    init_probe_graph(&fixture, &params);
+    fixture.node.op = "softmax";
+    fixture.node.params = nullptr;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              infr_graph_init(&fixture.graph, INFR_GRAPH_EVAL, fixture.slots, 2U, &fixture.node, 1U,
+                              &fixture.workspace, nullptr, nullptr));
+    EXPECT_EQ(0, g_validate_calls);
+
+    std::uint32_t axis = 1U;
+    infr_attr_record record{};
+    record.struct_size = sizeof(record);
+    record.version = INFR_ATTR_RECORD_VERSION;
+    record.name = "axis";
+    record.type = INFR_ATTR_U32;
+    record.element_count = 1U;
+    record.data = &axis;
+    record.data_bytes = static_cast<std::uint32_t>(sizeof(axis));
+    infr_op_attrs attrs{};
+    attrs.struct_size = sizeof(attrs);
+    attrs.version = INFR_OP_ATTRS_VERSION;
+    attrs.records = &record;
+    attrs.record_count = 1U;
+    fixture.node.params = &attrs;
+    ASSERT_EQ(INFR_OK, infr_graph_init(&fixture.graph, INFR_GRAPH_EVAL, fixture.slots, 2U, &fixture.node, 1U,
+                                       &fixture.workspace, nullptr, nullptr));
+    EXPECT_EQ(1, g_validate_calls);
+    EXPECT_EQ(1, g_deduce_calls);
+    EXPECT_EQ(1, g_plan_calls);
+
+    record.name = "no_such_attr";
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED,
+              infr_graph_init(&fixture.graph, INFR_GRAPH_EVAL, fixture.slots, 2U, &fixture.node, 1U,
+                              &fixture.workspace, nullptr, nullptr));
+    EXPECT_EQ(1, g_validate_calls);
+    EXPECT_EQ(INFR_OK, infr_op_handler_unregister("softmax"));
+}
+
+TEST(OpHandler, ManifestDeclaredOpWithoutBuiltinBranchRunsThroughHandlerAndTypedAttrs) {
+    reset_probe();
+    infr_op_handler handler = probe_handler();
+    handler.name = "lstm";
+    handler.param_kind = INFR_OP_HANDLER_PARAM_ATTRS;
+    handler.execute = attr_execute;
+    const char *why = nullptr;
+    ASSERT_EQ(INFR_OK, infr_op_handler_register(&handler, &why));
+
+    std::uint32_t hidden = 4U;
+    infr_attr_record record{};
+    record.struct_size = sizeof(record);
+    record.version = INFR_ATTR_RECORD_VERSION;
+    record.name = "hidden";
+    record.type = INFR_ATTR_U32;
+    record.element_count = 1U;
+    record.data = &hidden;
+    record.data_bytes = static_cast<std::uint32_t>(sizeof(hidden));
+    infr_op_attrs attrs{};
+    attrs.struct_size = sizeof(attrs);
+    attrs.version = INFR_OP_ATTRS_VERSION;
+    attrs.records = &record;
+    attrs.record_count = 1U;
+
+    probe_graph fixture;
+    probe_params unused{0.0F};
+    init_probe_graph(&fixture, &unused);
+    fixture.node.op = "lstm";
+    fixture.node.params = &attrs;
+    ASSERT_EQ(INFR_OK, infr_graph_init(&fixture.graph, INFR_GRAPH_EVAL, fixture.slots, 2U, &fixture.node, 1U,
+                                       &fixture.workspace, nullptr, nullptr));
+    auto* input = static_cast<float*>(infr_graph_slot_data(&fixture.graph, 0U));
+    ASSERT_NE(nullptr, input);
+    input[0] = 2.0F;
+    input[1] = 3.0F;
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&fixture.graph));
+    const auto* output = static_cast<const float*>(infr_graph_slot_data(&fixture.graph, 1U));
+    ASSERT_NE(nullptr, output);
+    EXPECT_FLOAT_EQ(3.0F, output[0]);
+    EXPECT_FLOAT_EQ(4.0F, output[1]);
+    EXPECT_EQ(INFR_OK, infr_op_handler_unregister("lstm"));
+}
+
+TEST(OpHandler, PublicHandlerShadowsMigratedBuiltinOp) {
+    shadow_params params{12345};
+    infr_op_handler handler{};
+    handler.struct_size = sizeof(infr_op_handler);
+    handler.version = INFR_OP_HANDLER_VERSION;
+    handler.name = "shape";
+    handler.arity_min = 1U;
+    handler.arity = 1U;
+    handler.outputs = 1U;
+    handler.execute = shadow_execute;
+    const char* why = nullptr;
+    ASSERT_EQ(INFR_OK, infr_op_handler_register(&handler, &why));
+
+    std::uint32_t x_dims[2] = {2U, 3U};
+    std::uint32_t y_dims[1] = {2U};
+    infr_graph_slot slots[2]{};
+    ASSERT_EQ(INFR_OK, infr_shape_init(&slots[0].shape, 2U, x_dims));
+    ASSERT_EQ(INFR_OK, infr_shape_init(&slots[1].shape, 1U, y_dims));
+    slots[0].elem_count = 6U;
+    slots[0].dtype = INFR_DTYPE_F32;
+    slots[1].elem_count = 2U;
+    slots[1].dtype = INFR_DTYPE_I32;
+    std::uint32_t inputs[1] = {0U};
+    std::uint32_t outputs[1] = {1U};
+    infr_graph_node node{};
+    node.op = "shape";
+    node.inputs = inputs;
+    node.input_count = 1U;
+    node.outputs = outputs;
+    node.output_count = 1U;
+    node.params = &params;
+
+    alignas(std::max_align_t) unsigned char storage[256]{};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, storage, sizeof(storage)));
+    infr_graph graph{};
+    ASSERT_EQ(INFR_OK,
+              infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 2U, &node, 1U, &workspace, nullptr, nullptr));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+    const auto* custom_out = static_cast<const std::int32_t*>(infr_graph_slot_data(&graph, 1U));
+    ASSERT_NE(nullptr, custom_out);
+    EXPECT_EQ(12345, custom_out[0]);
+
+    ASSERT_EQ(INFR_OK, infr_op_handler_unregister("shape"));
+    infr_graph builtin{};
+    ASSERT_EQ(INFR_OK,
+              infr_graph_init(&builtin, INFR_GRAPH_EVAL, slots, 2U, &node, 1U, &workspace, nullptr, nullptr));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&builtin));
+    const auto* builtin_out = static_cast<const std::int32_t*>(infr_graph_slot_data(&builtin, 1U));
+    ASSERT_NE(nullptr, builtin_out);
+    EXPECT_EQ(2, builtin_out[0]);
+    EXPECT_EQ(3, builtin_out[1]);
 }
 
 TEST(OpHandler, ScratchAllocationFailureAndUnregisterAfterInitAreRefused) {
