@@ -2,6 +2,13 @@
 #include <infinfer/kernel/kernel.h>
 // Conan::ImportEnd
 
+/* Generated operator and attribute facts from `src/spec/vocab.yml`; the C ABI
+ * queries below expose them without a second hand-written table.
+ *
+ * 从 `src/spec/vocab.yml` 生成的算子与属性事实；下面的 C ABI 查询直接暴露
+ * 它们，不再维护第二张手写表。 */
+#include "op_generated.inc"
+
 /*!
  * @ingroup group_contract
  * @file
@@ -38,29 +45,20 @@ infr_status infr_activation_from_code(uint32_t code, infr_activation *out) {
  * friendly), linear search over a table small enough that the cost is noise.
  * Registration happens at init time, single-threaded; see kernel.h.
  *
- * The capacity has to cover every tier a build can register at once. After the
- * FP16 cell batch the scalar table holds 56 rows, so host and vector builds
- * need room for scalar plus their vector rows: AArch64 scalar+neon = 81,
- * RISC-V scalar+rvv = 79, x86 scalar+x86 = 68. The bare-metal combination
- * remains scalar 56 + arm_m 4 + vendor 2 = 62, below the previous 64-row
- * budget, so the microcontroller static RAM keeps its existing size.
+ * The capacity is generated from the matrix's per-tier row counts, so adding a
+ * matrix row grows the table instead of silently consuming the last spare slot.
+ * `INFR_KERNEL_REGISTRY_EXTRA_ROWS` is the only optional headroom knob; a build
+ * profile may define it without touching this translation unit.
  *
  * 定容量注册表：只用静态存储（不动态分配，适配 MCU），线性查找。
  * 注册在初始化阶段单线程进行；见 kernel.h。
  *
- * 容量必须装下同一构建里所有档位登记的行。FP16 格批次之后 scalar 表为 56 行，
- * 于是宿主与向量构建要能装下 scalar 加本档向量行：AArch64 56+25=81、RISC-V
- * 56+23=79、x86 56+12=68。裸机组合仍是 scalar 56 + arm_m 4 + vendor 2 = 62，
- * 不超过原有 64 行预算，因此微控制器上的静态 RAM 不增加。
+ * 容量由矩阵各档位的行数生成，于是矩阵加一行会扩大表，而不是悄悄吃掉最后一个空位。
+ * `INFR_KERNEL_REGISTRY_EXTRA_ROWS` 是唯一的可选余量旋钮；构建 profile 定义它即可，
+ * 不需要改这个编译单元。
  */
 
-#if defined(__ARM_NEON) || defined(__riscv_vector)
-#define INFR_KERNEL_TABLE_CAPACITY 96U
-#elif defined(__SSE2__)
-#define INFR_KERNEL_TABLE_CAPACITY 80U
-#else
-#define INFR_KERNEL_TABLE_CAPACITY 64U
-#endif
+#include "registry_capacity_generated.inc"
 
 static infr_kernel_desc g_kernel_table[INFR_KERNEL_TABLE_CAPACITY];
 /* No initializer on purpose: `= 0U` would put this in `.data`, and on a bare-metal
@@ -98,6 +96,83 @@ static int name_equal(const char *left, const char *right) {
         ++right;
     }
     return 0;
+}
+
+/**
+ * @brief [en] Number of generated operator descriptors.
+ * @brief [zh] 生成的算子描述符条数。
+ * @since 0.1.0
+ */
+uint32_t infr_op_count(void) { return kOpFactCount; }
+
+/**
+ * @brief [en] Look up an operator descriptor by wire code.
+ * @brief [zh] 按线格式码查找算子描述符。
+ * @since 0.1.0
+ */
+const infr_op_descriptor *infr_op_get_info(uint32_t code) {
+    uint32_t i;
+    for (i = 0U; i < kOpFactCount; ++i) {
+        if (kOpFacts[i].code == code) {
+            return &kOpFacts[i];
+        }
+    }
+    return NULL;
+}
+
+/**
+ * @brief [en] Look up an operator descriptor by exact name.
+ * @brief [zh] 按精确名字查找算子描述符。
+ * @since 0.1.0
+ */
+const infr_op_descriptor *infr_op_get_info_by_name(const char *name) {
+    uint32_t i;
+    if (name == NULL) {
+        return NULL;
+    }
+    for (i = 0U; i < kOpFactCount; ++i) {
+        if (name_equal(kOpFacts[i].name, name)) {
+            return &kOpFacts[i];
+        }
+    }
+    return NULL;
+}
+
+/**
+ * @brief [en] Number of generated attribute schema descriptors.
+ * @brief [zh] 生成的属性 schema 描述符条数。
+ * @since 0.1.0
+ */
+uint32_t infr_attr_count(void) { return kAttrFactCount; }
+
+/**
+ * @brief [en] Look up an attribute descriptor by sorted index.
+ * @brief [zh] 按排序下标查找属性描述符。
+ * @since 0.1.0
+ */
+const infr_attr_descriptor *infr_attr_get_info_at(uint32_t index) {
+    if (index >= kAttrFactCount) {
+        return NULL;
+    }
+    return &kAttrFacts[index];
+}
+
+/**
+ * @brief [en] Look up an attribute descriptor by exact name.
+ * @brief [zh] 按精确名字查找属性描述符。
+ * @since 0.1.0
+ */
+const infr_attr_descriptor *infr_attr_get_info(const char *name) {
+    uint32_t i;
+    if (name == NULL) {
+        return NULL;
+    }
+    for (i = 0U; i < kAttrFactCount; ++i) {
+        if (name_equal(kAttrFacts[i].name, name)) {
+            return &kAttrFacts[i];
+        }
+    }
+    return NULL;
 }
 
 /**

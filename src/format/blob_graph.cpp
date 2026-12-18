@@ -26,23 +26,15 @@ namespace {
  * 记录形状。每一条都是写入器的常量，并注明它属于哪个版本。
  * ------------------------------------------------------------------------------------------ */
 
-constexpr uint8_t kMagic[8] = {'I', 'N', 'F', 'R', 'K', 'A', 'T', '\0'};
-constexpr uint32_t kHeaderSize = 24U;
-constexpr uint32_t kNodeSizeV2 = 36U;
-constexpr uint32_t kNodeSizeV4 = 60U;
-constexpr uint32_t kNodeSizeV5 = 84U;
-/* v6 is v5 plus the two words a dilated convolution needs: eight bytes, nothing else.
+/* Wire record shapes are generated from `src/spec/format.yml`; see the
+ * generator note for `vocab_generated.inc` above.  Keeping these constants in
+ * one manifest is what prevents the C++ decoder and the Python reader from
+ * drifting on a version's record size.
  *
- * v6 就是 v5 多两个词（扩张卷积用）：八个字节，别的都不变。 */
-constexpr uint32_t kNodeSizeV6 = 92U;
-/* v7 keeps v6's records; it only adds the stored dtype codes 4=F16 and 5=BF16.
- *
- * v7 保持 v6 的记录，只追加存储 dtype 码 4=F16 与 5=BF16。 */
-constexpr uint32_t kNodeSizeV7 = 92U;
-constexpr uint32_t kSlotHeaderV2 = 44U;
-constexpr uint32_t kSlotHeaderV3 = 60U;
-constexpr uint32_t kRefMax = 10U;
-constexpr uint32_t kRefMaxV5 = 16U;
+ * 线格式记录形状由 `src/spec/format.yml` 生成；见上方 `vocab_generated.inc`
+ * 的生成器说明。把这些常量放在同一份 manifest 里，正是防止 C++ 解码器与
+ * Python 读取器在某个版本的记录尺寸上分叉的方式。 */
+#include "format_generated.inc"
 constexpr uint32_t kNoSlot = 0xFFFFFFFFU;
 
 /* Element width per stored dtype. Only widths are needed to check that a slot's header agrees with
@@ -52,22 +44,23 @@ constexpr uint32_t kNoSlot = 0xFFFFFFFFU;
  *
  * 每种存储 dtype 的元素宽度。宽度只用来检查槽头与自己的载荷长度是否自洽——翻译成 `infr_dtype`
  * 是另一张表，因为两个枚举的编号不同，直接照抄会把 int32 叫成 u8。 */
-struct DtypeRow {
-    uint32_t stored;
-    uint32_t width;
-    infr_dtype mapped;
-};
+/* Vocabulary tables (op/activation codes and stored dtype widths) are generated
+ * from `src/spec/vocab.yml` by `.github/project/vocab_gen.py`; do not edit them
+ * here. The manifest is the single source for the writer and every reader.
+ *
+ * 词表（算子/激活码与 stored dtype 宽度）由 `src/spec/vocab.yml` 经
+ * `.github/project/vocab_gen.py` 生成；不要在此手改。统一 manifest 是写出器与
+ * 每个读取器的唯一来源。 */
+#include "vocab_generated.inc"
 
-constexpr DtypeRow kDtypes[] = {
-    {1U, 4U, INFR_DTYPE_F32},  /* fp32 */
-    {2U, 1U, INFR_DTYPE_I8},   /* int8 */
-    {3U, 4U, INFR_DTYPE_I32},  /* int32 */
-    {4U, 2U, INFR_DTYPE_F16},  /* f16 (v7 only) */
-    {5U, 2U, INFR_DTYPE_BF16}, /* bf16 (v7 only) */
-};
-
-constexpr uint32_t kDtypeCount = sizeof(kDtypes) / sizeof(kDtypes[0]);
-constexpr uint32_t kDtypeCountV6 = 3U;
+const VersionShape* version_shape(uint32_t version) {
+    for (uint32_t i = 0U; i < kVersionShapeCount; ++i) {
+        if (kVersionShapes[i].version == version) {
+            return &kVersionShapes[i];
+        }
+    }
+    return nullptr;
+}
 
 /* The operator table, in the file's numbering. Names are the ones this library registers; turning
  * a decoded record into runnable `infr_graph_node`s is what `infr_blob_graph_plan` and
@@ -75,107 +68,7 @@ constexpr uint32_t kDtypeCountV6 = 3U;
  *
  * 算子表，按文件里的编号。名字就是本库注册的那些；把解出的记录变成可运行的 `infr_graph_node`
  * 是 `infr_blob_graph_plan` 与 `infr_blob_graph_build` 的事——参数、别名与融合激活都需要翻译。 */
-struct OpRow {
-    uint8_t code;
-    const char* name;
-};
 
-constexpr OpRow kOps[] = {
-    {0U, "input"},
-    {1U, "conv2d"},
-    {2U, "max_pool2d"},
-    {3U, "mean_hw"},
-    {4U, "fc"},
-    {5U, "mul"},
-    {6U, "add"},
-    {7U, "slice"},
-    {8U, "transpose"},
-    {9U, "concat"},
-    {10U, "resize"},
-    {11U, "softmax"},
-    {12U, "layer_norm"},
-    {13U, "lstm"},
-    {14U, "sub"},
-    {15U, "maximum"},
-    {16U, "minimum"},
-    {17U, "div"},
-    {18U, "pad"},
-    {19U, "lstm_fused"},
-    {20U, "transpose_conv"},
-    {21U, "svdf"},
-    {22U, "embedding"},
-    {23U, "attention"},
-    {24U, "attention_cache"},
-    {25U, "rms_norm"},
-    {26U, "rope"},
-    {27U, "nms"},
-    {28U, "output"},
-    {29U, "activation"},
-    {30U, "quantize"},
-    {31U, "dequantize"},
-    {32U, "matmul"},
-    {33U, "leaky_relu"},
-    {34U, "lut"},
-    /* Packed weights: four bits per value with one float scale per group. It is a
-     * **format word** rather than a parameter of `dequantize` for the same reason
-     * `lut` is a word: a node whose meaning lives in a parameter record cannot be
-     * read by an executor that does not share the writer's conventions, and the
-     * whole claim of this operator is that the packing is visible in the file.
-     *
-     * 打包权重：每个值四比特、每组一个 float scale。它是一个**格式词**而不是 `dequantize`
-     * 的参数，理由与 `lut` 是一个词相同：含义住在参数记录里的节点，无法被一个不共享写
-     * 入器约定的执行器读取，而这个算子的全部主张正是"打包在文件里看得见"。 */
-    {35U, "dequantize_i4"},
-    /* Two equal halves along one axis, appended for the same reason the code above it was: an image
-     * written before this line has to keep decoding to the same graph. The shape that needs it is
-     * YOLOv8's C2f block, which splits the channel axis in half and concatenates the halves back.
-     *
-     * 沿一条轴切成两个相等的半，追加的理由与上面那个码相同：这一行之前写出的映像必须仍解成同一
-     * 张图。需要它的形状是 YOLOv8 的 C2f 块——把通道轴对半切开、再把两半拼回去。 */
-    {36U, "split"},
-};
-
-constexpr uint32_t kOpCount = sizeof(kOps) / sizeof(kOps[0]);
-
-/* The fused-activation table, in the file's numbering. `needs_f32` marks the rows whose lowering
- * uses an fp32-only kernel row, or fp32 constants, so a non-f32 slot carrying one of those is
- * refused instead of being handed to a graph that cannot run it.
- *
- * 融合激活表，按文件里的编号。`needs_f32` 标记降级用到 fp32 专用内核行或 fp32 常量的行，所以
- * 非 fp32 槽带这些激活时会被拒绝，而不是交给一张跑不起来的图。 */
-enum class ActKind : uint8_t {
-    kNone,
-    kRelu,
-    kReluN1To1,
-    kRelu6,
-    kTanh,
-    kSignBit,
-    kHardSwish,
-    kHardSigmoid,
-    kSilu,
-    kSigmoid
-};
-
-struct ActRow {
-    ActKind kind;
-    const char* name;
-    bool needs_f32;
-};
-
-constexpr ActRow kActRows[] = {
-    {ActKind::kNone, "none", false},
-    {ActKind::kRelu, "relu", false},
-    {ActKind::kReluN1To1, "relu_n1_to_1", true},
-    {ActKind::kRelu6, "relu6", true},
-    {ActKind::kTanh, "tanh", false},
-    {ActKind::kSignBit, "sign_bit", false},
-    {ActKind::kHardSwish, "hard_swish", true},
-    {ActKind::kHardSigmoid, "hard_sigmoid", true},
-    {ActKind::kSilu, "silu", false},
-    {ActKind::kSigmoid, "sigmoid", false},
-};
-
-constexpr uint32_t kActCount = sizeof(kActRows) / sizeof(kActRows[0]);
 
 /* Byte and alignment words the translation needs, named so a change to the arena's alignment is
  * one edit rather than a search through shifts.
@@ -213,6 +106,15 @@ const char* op_name(uint8_t code) {
 }
 
 const char* act_name(uint8_t code) { return code < kActCount ? kActRows[code].name : nullptr; }
+
+const OpRow* op_descriptor_for_name(const char* name) {
+    for (uint32_t i = 0U; i < kOpCount; ++i) {
+        if (strcmp(kOps[i].name, name) == 0) {
+            return &kOps[i];
+        }
+    }
+    return nullptr;
+}
 
 const ActRow* find_act(const char* name) {
     for (uint32_t i = 0U; i < kActCount; ++i) {
@@ -277,10 +179,13 @@ void fill_graph_slot(const infr_blob_slot& source, const float* channel_scales, 
     }
     row->cols = source.rank >= 2U ? cols : elements;
     row->is_parameter = source.byte_len == 0U ? 0U : 1U;
+    row->persistent = source.persistent;
     row->dtype = source.dtype;
     row->quant.kind = source.quant_kind;
     row->quant.scale = source.scale;
     row->quant.zero_point = source.zero_point;
+    row->quant.weight_layout = source.weight_layout != 0U ? static_cast<int32_t>(INFR_WEIGHT_K_MAJOR_TILE4)
+                                                          : static_cast<int32_t>(INFR_WEIGHT_ROW_MAJOR);
     if (source.quant_kind == INFR_QUANT_PER_CHANNEL) {
         row->quant.channel_scales = channel_scales;
         row->quant.channel_count = source.channel_count;
@@ -341,7 +246,8 @@ struct PlanSink {
 
     infr_status base_slot(uint32_t index, const infr_blob_slot& slot) {
         (void)index;
-        uint64_t* leg = slot.byte_len == 0U ? &workspace_bytes : &state_bytes;
+        const bool persistent = (slot.byte_len != 0U) || (slot.persistent != 0U);
+        uint64_t* leg = persistent ? &state_bytes : &workspace_bytes;
         const infr_status status = add(leg, slot_alloc_bytes(slot));
         if (status != INFR_OK) {
             return status;
@@ -421,6 +327,7 @@ struct BuildSink {
         (void)like;
         slots[id] = slots[like_id];
         slots[id].is_parameter = 0U;
+        slots[id].persistent = 0U;
         return INFR_OK;
     }
 
@@ -656,12 +563,14 @@ infr_status translate_node(const infr_blob_graph* blob, const infr_blob_node& no
         }
         return sink.emit_node(op, node.inputs, node.input_count, node.outputs, node.output_count, nullptr, 0U);
     }
-    /* No executor row exists for these two; refusing here keeps `plan` an honest answer to "can
-     * this become a graph" instead of deferring the refusal to `infr_graph_init`.
+    /* The generated descriptor decides whether the product reader lowers this
+     * op, aliases it to another handler, or declines it. An op absent from the
+     * L0 manifest cannot silently reach a hand-written branch.
      *
-     * 执行器没有这两个算子的行；在这里拒绝，让 `plan` 对"这能不能成图"给出诚实答案，而不是把
-     * 拒绝推给 `infr_graph_init`。 */
-    if (strcmp(op, "lstm") == 0 || strcmp(op, "nms") == 0) {
+     * 生成的描述符决定产品读器是降级、别名到另一处理器，还是拒绝；不在 L0
+     * manifest 里的算子不可能静默走到手写分支。 */
+    const OpRow* descriptor = op_descriptor_for_name(op);
+    if (descriptor == nullptr || strcmp(descriptor->lowering, "declined") == 0) {
         return INFR_ERR_UNSUPPORTED;
     }
     const ActRow* act_row = find_act(node.act);
@@ -712,7 +621,7 @@ infr_status translate_node(const infr_blob_graph* blob, const infr_blob_node& no
         producer_outputs = &scratch;
         producer_output_count = 1U;
     }
-    const char* emitted_op = strcmp(op, "mean_hw") == 0 ? "mean" : op;
+    const char* emitted_op = descriptor->handler;
     const auto emit_producer = [&](const void* params, uint32_t param_size) {
         return sink.emit_node(emitted_op, node.inputs, node.input_count, producer_outputs, producer_output_count,
                               params, param_size);
@@ -1089,6 +998,10 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
     infr_container container{};
     const char* why = nullptr;
     if (infr_container_open(&container, bytes, byte_len, &why) == INFR_OK) {
+        infr_capability_gap gap{};
+        if (infr_container_check_requirements(&container, &gap, &why) != INFR_OK) {
+            return INFR_ERR_UNSUPPORTED;
+        }
         infr_container_section section{};
         if (infr_container_find_section(&container, INFR_SECTION_GRAPH, &section) != INFR_OK) {
             return INFR_ERR_UNSUPPORTED;
@@ -1101,10 +1014,17 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
         return INFR_ERR_UNSUPPORTED;
     }
 
-    const uint32_t version = read_u32(graph + 8U);
-    const uint32_t node_count = read_u32(graph + 12U);
-    const uint32_t slot_count = read_u32(graph + 16U);
-    if ((version < 2U) || (version > 7U)) {
+    const uint32_t version = read_u32(graph + kGraphVersionOffset);
+    const uint32_t node_count = read_u32(graph + kGraphNodeCountOffset);
+    const uint32_t slot_count = read_u32(graph + kGraphSlotCountOffset);
+    if ((version < kVersionMin) || (version > kVersionMax)) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    const VersionShape* shape = version_shape(version);
+    if (shape == nullptr) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (read_u32(graph + kGraphReservedOffset) != 0U) {
         return INFR_ERR_UNSUPPORTED;
     }
 
@@ -1114,35 +1034,22 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
      *
      * 每条记录都是定长，所以声明出来的条数必须在段内**恰好**放得下。在这里一次核对总长度，
      * 下面的逐条读取才敢相信自己的偏移。 */
-    uint32_t node_size = kNodeSizeV2;
-    if (version == 4U) {
-        node_size = kNodeSizeV4;
-    } else if (version == 5U) {
-        node_size = kNodeSizeV5;
-    } else if (version == 6U) {
-        node_size = kNodeSizeV6;
-    } else if (version == 7U) {
-        node_size = kNodeSizeV7;
-    }
-
     uint64_t extent = kHeaderSize;
-    extent += static_cast<uint64_t>(node_count) * node_size;
+    extent += static_cast<uint64_t>(node_count) * shape->node_size;
     for (uint32_t i = 0U; i < slot_count; ++i) {
         /* Slot headers are not fixed enough to skip without walking: each one is followed by its
          * own payload and possibly a per-channel table. The walk below validates as it goes.
          * 槽头不能靠定长跳过：每条后面跟着自己的载荷、可能还有逐通道表。下面的遍历边走边校验。 */
-        if (extent + kSlotHeaderV2 > graph_len) {
+        if (extent + shape->slot_header > graph_len) {
             return INFR_ERR_UNSUPPORTED;
         }
         const uint8_t* at = graph + extent;
-        const uint32_t byte_len = read_u32(at + 40U);
-        uint32_t header = kSlotHeaderV2;
+        const uint32_t byte_len = read_u32(at + kSlotByteLenOffset);
         uint32_t channels = 0U;
-        if (version >= 3U) {
-            header = kSlotHeaderV3;
-            channels = read_u32(at + 56U);
+        if (shape->slot_quant_offset != 0U) {
+            channels = read_u32(at + kSlotChannelCountOffset);
         }
-        extent += header + byte_len + (static_cast<uint64_t>(channels) * 4U);
+        extent += shape->slot_header + byte_len + (static_cast<uint64_t>(channels) * 4U);
     }
     if (extent != graph_len) {
         return INFR_ERR_UNSUPPORTED;
@@ -1166,37 +1073,30 @@ infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, in
      *
      * 先跨过节点数组，再跨过本槽之前的那些槽。线性是因为一个槽只能通过自己的载荷长度定位——这个
      * 格式的偏移是隐含的。 */
-    uint32_t node_size = kNodeSizeV2;
-    if (blob->version == 4U) {
-        node_size = kNodeSizeV4;
-    } else if (blob->version == 5U) {
-        node_size = kNodeSizeV5;
-    } else if (blob->version == 6U) {
-        node_size = kNodeSizeV6;
-    } else if (blob->version == 7U) {
-        node_size = kNodeSizeV7;
+    const VersionShape* shape = version_shape(blob->version);
+    if (shape == nullptr) {
+        return INFR_ERR_UNSUPPORTED;
     }
-    uint64_t at = kHeaderSize + (static_cast<uint64_t>(blob->node_count) * node_size);
+    uint64_t at = kHeaderSize + (static_cast<uint64_t>(blob->node_count) * shape->node_size);
     for (uint32_t i = 0U; i < index; ++i) {
         const uint8_t* slot_at = blob->graph + at;
-        const uint32_t byte_len = read_u32(slot_at + 40U);
-        const uint32_t header = blob->version >= 3U ? kSlotHeaderV3 : kSlotHeaderV2;
+        const uint32_t byte_len = read_u32(slot_at + kSlotByteLenOffset);
         uint32_t channels = 0U;
-        if (blob->version >= 3U) {
-            channels = read_u32(slot_at + 56U);
+        if (shape->slot_quant_offset != 0U) {
+            channels = read_u32(slot_at + kSlotChannelCountOffset);
         }
-        at += header + byte_len + (static_cast<uint64_t>(channels) * 4U);
+        at += shape->slot_header + byte_len + (static_cast<uint64_t>(channels) * 4U);
     }
 
     const uint8_t* slot_at = blob->graph + at;
     memset(out, 0, sizeof(*out));
     /* Fixed 15-byte name field in the slot header; destination is name[16] zero-terminated below.
      * slot 头里固定的 15 字节名称字段；目标 name[16] 在下方补零结尾。 */
-    memcpy(out->name, slot_at, 15U); /* DevSkim: ignore DS121708 */
+    memcpy(out->name, slot_at + kSlotNameOffset, 15U); /* DevSkim: ignore DS121708 */
     out->name[15] = '\0';
 
-    const uint32_t stored = read_u32(slot_at + 16U);
-    out->rank = read_u32(slot_at + 20U);
+    const uint32_t stored = read_u32(slot_at + kSlotDtypeOffset);
+    out->rank = read_u32(slot_at + kSlotRankOffset);
     if ((out->rank > INFR_BLOB_MAX_DIMS) || (stored == 0U) || (stored > kDtypeCount) ||
         ((blob->version == 2U) && (stored != 1U)) || ((stored > kDtypeCountV6) && (blob->version < 7U))) {
         return INFR_ERR_UNSUPPORTED;
@@ -1204,9 +1104,9 @@ infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, in
     out->dtype = kDtypes[stored - 1U].mapped;
     const uint32_t width = kDtypes[stored - 1U].width;
     for (uint32_t axis = 0U; axis < INFR_BLOB_MAX_DIMS; ++axis) {
-        out->dims[axis] = read_u32(slot_at + 24U + (axis * 4U));
+        out->dims[axis] = read_u32(slot_at + kSlotDimsOffset + (axis * 4U));
     }
-    out->byte_len = read_u32(slot_at + 40U);
+    out->byte_len = read_u32(slot_at + kSlotByteLenOffset);
 
     uint32_t elem_count = 1U;
     for (uint32_t axis = 0U; axis < out->rank; ++axis) {
@@ -1222,43 +1122,32 @@ infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, in
         return INFR_ERR_UNSUPPORTED;
     }
 
-    const uint32_t header = blob->version >= 3U ? kSlotHeaderV3 : kSlotHeaderV2;
+    const uint32_t header = shape->slot_header;
     out->payload = slot_at + header;
-    if (blob->version >= 3U) {
-        const uint32_t kind = slot_at[44U];
-        out->flags = slot_at[45U];
+    if (shape->slot_quant_offset != 0U) {
+        const uint32_t kind = slot_at[kSlotQuantKindOffset];
+        out->flags = slot_at[kSlotFlagsOffset];
+        out->persistent = (out->flags & 1U) != 0U ? 1U : 0U;
+        out->weight_layout = (out->flags & 2U) != 0U ? 1U : 0U;
         float tensor_scale = 0.0F;
-        /* Fixed 4-byte scale field at offset 48 of the v3 slot header.
-         * v3 slot 头偏移 48 处固定的 4 字节 scale 字段。 */
-        memcpy(&tensor_scale, slot_at + 48U, sizeof(tensor_scale)); /* DevSkim: ignore DS121708 */
+        memcpy(&tensor_scale, slot_at + kSlotScaleOffset, sizeof(tensor_scale)); /* DevSkim: ignore DS121708 */
         out->scale = tensor_scale;
-        out->zero_point = static_cast<int32_t>(read_u32(slot_at + 52U));
-        out->channel_count = read_u32(slot_at + 56U);
+        out->zero_point = static_cast<int32_t>(read_u32(slot_at + kSlotZeroPointOffset));
+        out->channel_count = read_u32(slot_at + kSlotChannelCountOffset);
         out->channel_scales =
             out->channel_count == 0U ? nullptr : reinterpret_cast<const float*>(slot_at + header + out->byte_len);
-        switch (kind) {
-        case 0U:
-            out->quant_kind = INFR_QUANT_NONE;
-            break;
-        case 1U:
-            out->quant_kind = INFR_QUANT_PER_TENSOR;
-            break;
-        case 2U:
-            out->quant_kind = INFR_QUANT_PER_CHANNEL;
-            break;
-        /* Grouped scales over a **packed** payload. The record carries no group
-         * size on purpose: the group count is the length of the scale table, which
-         * is a slot of its own, so the size is the quotient of two extents that are
-         * both checked -- a second copy in the record would be a number that could
-         * disagree with them.
-         *
-         * **打包**载荷上的逐组 scale。记录刻意不带组大小：组数就是 scale 表的长度，而
-         * 那是它自己的槽，于是组大小是两个都已被检查的范围的商——在记录里再放一份，就是
-         * 一个可以与它们不一致的数。 */
-        case 3U:
-            out->quant_kind = INFR_QUANT_PER_GROUP;
-            break;
-        default:
+        /* Quant wire codes come from the generated L0 table; a value absent from the
+         * manifest is refused instead of guessed. 量化线格式字来自生成的 L0 表；manifest
+         * 里没有的值直接拒绝，不靠猜。 */
+        bool quant_known = false;
+        for (uint32_t q = 0U; q < kQuantCount; ++q) {
+            if (kQuantRows[q].code == kind) {
+                out->quant_kind = kQuantRows[q].mapped;
+                quant_known = true;
+                break;
+            }
+        }
+        if (!quant_known) {
             return INFR_ERR_UNSUPPORTED;
         }
     } else {
@@ -1271,50 +1160,36 @@ infr_status infr_blob_graph_node(const infr_blob_graph* blob, uint32_t index, in
     if ((blob == nullptr) || (out == nullptr) || (blob->ready == 0U) || (index >= blob->node_count)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    uint32_t node_size = kNodeSizeV2;
-    uint32_t ref_max = kRefMax;
-    if (blob->version == 4U) {
-        node_size = kNodeSizeV4;
-    } else if (blob->version == 5U) {
-        node_size = kNodeSizeV5;
-        ref_max = kRefMaxV5;
-    } else if (blob->version == 6U) {
-        /* v6 is v5 plus two words, so the reference limit is v5's sixteen -- not v2's ten. Sizing
-         * only the version check and leaving 6 out is what made every offset in a v6 image wrong.
-         *
-         * v6 就是 v5 多两个词，所以引用上限是 v5 的十六——不是 v2 的十。只写版本检查、把 6 落下，
-         * 正是 v6 映像里每个偏移都错的原因。 */
-        node_size = kNodeSizeV6;
-        ref_max = kRefMaxV5;
-    } else if (blob->version == 7U) {
-        /* v7 keeps v6's record shape and reference limit; only the stored dtype codes grew. */
-        node_size = kNodeSizeV7;
-        ref_max = kRefMaxV5;
+    const VersionShape* shape = version_shape(blob->version);
+    if (shape == nullptr) {
+        return INFR_ERR_UNSUPPORTED;
     }
+    const uint32_t node_size = shape->node_size;
+    const uint32_t ref_max = shape->ref_max;
     const uint8_t* at = blob->graph + kHeaderSize + (static_cast<uint64_t>(index) * node_size);
     memset(out, 0, sizeof(*out));
-    out->op = op_name(at[0]);
-    out->act = act_name(at[1]);
+    out->op = op_name(at[kNodeOpOffset]);
+    out->act = act_name(at[kNodeActOffset]);
     if ((out->op == nullptr) || (out->act == nullptr)) {
         return INFR_ERR_UNSUPPORTED;
     }
 
-    if (blob->version >= 4U) {
-        const uint32_t in_count = at[2];
-        const uint32_t out_count = at[3];
+    if (shape->variadic) {
+        const uint32_t in_count = at[kNodeInCountOffset];
+        const uint32_t out_count = at[kNodeOutCountOffset];
         if ((in_count + out_count) > ref_max) {
             return INFR_ERR_UNSUPPORTED;
         }
         out->input_count = in_count;
         out->output_count = out_count;
         for (uint32_t i = 0U; i < in_count; ++i) {
-            out->inputs[i] = read_u32(at + 4U + (i * 4U));
+            out->inputs[i] = read_u32(at + shape->node_refs_offset + (i * 4U));
         }
         for (uint32_t i = 0U; i < out_count; ++i) {
-            out->outputs[i] = read_u32(at + 4U + ((in_count + i) * 4U));
+            out->outputs[i] = read_u32(at + shape->node_refs_offset + ((in_count + i) * 4U));
         }
         for (uint32_t i = 0U; i < 4U; ++i) {
-            out->params[i] = read_u32(at + 4U + (ref_max * 4U) + (i * 4U));
+            out->params[i] = read_u32(at + shape->node_params_offset + (i * 4U));
         }
     } else {
         /* v2/v3 keep four named fields and drop the absent ones, which is the same rule `nodes()`
@@ -1325,10 +1200,10 @@ infr_status infr_blob_graph_node(const infr_blob_graph* blob, uint32_t index, in
          * v2/v3 保留四个具名字段、丢掉缺席的，与 `blobfmt.py` 的 `nodes()` 规则相同：磁盘上的布局是
          * `in`、`out`、`w`、`b`，操作数列表变成 `[in, w, b]` 且省略缺席项。把第 1 位当权重读会让
          * 输出槽变成操作数——这种错误只会以"数字不对"的形式出现。 */
-        const uint32_t in_ref = read_u32(at + 4U);
-        const uint32_t out_ref = read_u32(at + 8U);
-        const uint32_t w_ref = read_u32(at + 12U);
-        const uint32_t b_ref = read_u32(at + 16U);
+        const uint32_t in_ref = read_u32(at + kNodeInOffset);
+        const uint32_t out_ref = read_u32(at + kNodeOutOffset);
+        const uint32_t w_ref = read_u32(at + kNodeWOffset);
+        const uint32_t b_ref = read_u32(at + kNodeBOffset);
         const uint32_t operands[3] = {in_ref, w_ref, b_ref};
         out->input_count = 0U;
         for (uint32_t i = 0U; i < 3U; ++i) {
@@ -1342,7 +1217,7 @@ infr_status infr_blob_graph_node(const infr_blob_graph* blob, uint32_t index, in
             out->outputs[0] = out_ref;
         }
         for (uint32_t i = 0U; i < 4U; ++i) {
-            out->params[i] = read_u32(at + 20U + (i * 4U));
+            out->params[i] = read_u32(at + shape->node_params_offset + (i * 4U));
         }
     }
     /* The two words v6 appends. Older images get `1`, never `0`: a zero dilation would tell the
@@ -1353,9 +1228,9 @@ infr_status infr_blob_graph_node(const infr_blob_graph* blob, uint32_t index, in
      * 静默的错误答案，而不是少了某个功能。 */
     out->dilation_h = 1U;
     out->dilation_w = 1U;
-    if (blob->version >= 6U) {
-        out->dilation_h = read_u32(at + 84U);
-        out->dilation_w = read_u32(at + 88U);
+    if (shape->node_dilation_offset != 0U) {
+        out->dilation_h = read_u32(at + shape->node_dilation_offset);
+        out->dilation_w = read_u32(at + shape->node_dilation_w_offset);
     }
     return INFR_OK;
 }
@@ -1392,18 +1267,14 @@ uint32_t infr_blob_graph_ref_capacity(const infr_blob_graph* blob) {
     return total;
 }
 
-infr_status infr_blob_graph_plan(const infr_blob_graph* blob, infr_blob_plan* out) {
-    if ((blob == nullptr) || (out == nullptr) || (blob->ready == 0U)) {
-        return INFR_ERR_INVALID_ARGUMENT;
-    }
+namespace {
+
+infr_status translate_blob_plan(const infr_blob_graph* blob, infr_blob_plan* out) {
     PlanSink sink;
     uint32_t slot_count = 0U;
     const infr_status walked = walk_translation(blob, sink, &slot_count);
     if (walked != INFR_OK) {
         return walked;
-    }
-    if ((slot_count > INFR_GRAPH_MAX_SLOTS) || (sink.node_count > INFR_GRAPH_MAX_NODES)) {
-        return INFR_ERR_UNSUPPORTED;
     }
     out->slot_count = slot_count;
     out->node_count = static_cast<uint32_t>(sink.node_count);
@@ -1411,6 +1282,51 @@ infr_status infr_blob_graph_plan(const infr_blob_graph* blob, infr_blob_plan* ou
     out->param_bytes = static_cast<uint32_t>(sink.param_bytes);
     out->state_bytes = static_cast<uint32_t>(sink.state_bytes);
     out->workspace_bytes = static_cast<uint32_t>(sink.workspace_bytes);
+    return INFR_OK;
+}
+
+} // namespace
+
+infr_status infr_blob_graph_plan(const infr_blob_graph* blob, infr_blob_plan* out) {
+    if ((blob == nullptr) || (out == nullptr) || (blob->ready == 0U)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    infr_blob_plan plan{};
+    const infr_status translated = translate_blob_plan(blob, &plan);
+    if (translated != INFR_OK) {
+        return translated;
+    }
+    if ((plan.slot_count > INFR_GRAPH_MAX_SLOTS) || (plan.node_count > INFR_GRAPH_MAX_NODES)) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    *out = plan;
+    return INFR_OK;
+}
+
+infr_status infr_blob_graph_plan_preflight(const infr_blob_graph* blob, infr_plan_preflight* out) {
+    if ((blob == nullptr) || (out == nullptr) || (blob->ready == 0U)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if ((out->struct_size != 0U) && (out->struct_size < static_cast<uint32_t>(sizeof(*out)))) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    infr_blob_plan plan{};
+    const infr_status translated = translate_blob_plan(blob, &plan);
+    if (translated != INFR_OK) {
+        return translated;
+    }
+    const uint32_t available_slots = static_cast<uint32_t>(INFR_GRAPH_MAX_SLOTS);
+    const uint32_t available_nodes = static_cast<uint32_t>(INFR_GRAPH_MAX_NODES);
+    out->struct_size = static_cast<uint32_t>(sizeof(*out));
+    out->version = INFR_PLAN_PREFLIGHT_VERSION;
+    out->plan = plan;
+    out->available_slots = available_slots;
+    out->available_nodes = available_nodes;
+    out->deficit_slots = plan.slot_count > available_slots ? (plan.slot_count - available_slots) : 0U;
+    out->deficit_nodes = plan.node_count > available_nodes ? (plan.node_count - available_nodes) : 0U;
+    if ((out->deficit_slots != 0U) || (out->deficit_nodes != 0U)) {
+        return INFR_ERR_BUFFER_TOO_SMALL;
+    }
     return INFR_OK;
 }
 

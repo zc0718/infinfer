@@ -14,21 +14,18 @@
  * @since 0.1.0
  */
 
-/* One row per addressable scalar dtype. Adding a dtype without a row here is a
- * visible omission: `infr_dtype_size` and every runtime byte calculation read
- * this table and answer 0 for an unknown value. Packed 4-bit formats are
- * payload encodings, not scalar dtypes, so they do not belong here.
+/* One row per addressable scalar dtype, generated from `src/spec/vocab.yml`.
+ * Adding a dtype without a manifest row is caught by `vocab_gen.py`; the
+ * generated table carries the same facts the public query and the runtime byte
+ * arithmetic read. Packed 4-bit formats are payload encodings, not scalar
+ * dtypes, so they do not belong here.
  *
- * 每个可寻址标量 dtype 一行。加了 dtype 却没有这里的行是一个显眼的遗漏：
- * `infr_dtype_size` 与所有运行时字节计算都读这张表，未知值答 0。四比特打包
- * 格式是载荷编码而不是标量 dtype，因此不在这张表里。 */
-static const infr_dtype_info kDtypeFacts[] = {
-    {INFR_DTYPE_F32, 4U, 1, "f32"},   {INFR_DTYPE_I8, 1U, 0, "i8"},   {INFR_DTYPE_U8, 1U, 0, "u8"},
-    {INFR_DTYPE_I16, 2U, 0, "i16"},   {INFR_DTYPE_I32, 4U, 0, "i32"}, {INFR_DTYPE_F16, 2U, 1, "f16"},
-    {INFR_DTYPE_BF16, 2U, 1, "bf16"},
-};
+ * 每个可寻址标量 dtype 一行，由 `src/spec/vocab.yml` 生成。加了 dtype 却没有
+ * manifest 行会被 `vocab_gen.py` 抓住；生成表携带公开查询与运行时字节算术共同
+ * 读取的事实。四比特打包格式是载荷编码而不是标量 dtype，因此不在这张表里。 */
+#include "dtype_generated.inc"
 
-const infr_dtype_info *infr_detail_dtype_info(infr_dtype dtype) {
+const infr_dtype_info *infr_dtype_get_info(infr_dtype dtype) {
     size_t i;
     for (i = 0U; i < (sizeof(kDtypeFacts) / sizeof(kDtypeFacts[0])); ++i) {
         if (kDtypeFacts[i].dtype == dtype) {
@@ -37,6 +34,135 @@ const infr_dtype_info *infr_detail_dtype_info(infr_dtype dtype) {
     }
     return NULL;
 }
+
+const infr_quant_kind_info *infr_quant_kind_get_info(infr_quant_kind kind) {
+    size_t i;
+    for (i = 0U; i < (sizeof(kQuantKindFacts) / sizeof(kQuantKindFacts[0])); ++i) {
+        if (kQuantKindFacts[i].kind == kind) {
+            return &kQuantKindFacts[i];
+        }
+    }
+    return NULL;
+}
+
+static int extension_text_terminated(const char *text, size_t capacity) {
+    size_t i;
+    for (i = 0U; i < capacity; ++i) {
+        if (text[i] == '\0') {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int extension_descriptor_ok(const infr_extension_descriptor *descriptor, const char **why) {
+    uint32_t flags;
+    if (descriptor == NULL) {
+        *why = "extension descriptor is null";
+        return 0;
+    }
+    if (!extension_text_terminated(descriptor->name, sizeof(descriptor->name)) ||
+        !extension_text_terminated(descriptor->capability, sizeof(descriptor->capability))) {
+        *why = "extension descriptor text is not NUL-terminated";
+        return 0;
+    }
+    if (descriptor->name[0] == '\0' || descriptor->capability[0] == '\0') {
+        *why = "extension descriptor needs a name and a capability";
+        return 0;
+    }
+    if ((descriptor->kind != INFR_EXTENSION_DTYPE) && (descriptor->kind != INFR_EXTENSION_WEIGHT_FORMAT)) {
+        *why = "extension descriptor kind is unknown";
+        return 0;
+    }
+    if ((descriptor->element_bits == 0U) || (descriptor->element_bits > 64U)) {
+        *why = "extension descriptor element_bits is outside 1..64";
+        return 0;
+    }
+    flags = descriptor->flags;
+    if (descriptor->kind == INFR_EXTENSION_DTYPE) {
+        if (((flags & INFR_EXTENSION_FLAG_PACKED) != 0U) ||
+            ((descriptor->pack_bits != 0U) && (descriptor->pack_bits != descriptor->element_bits))) {
+            *why = "packed format must not masquerade as scalar dtype";
+            return 0;
+        }
+        if ((descriptor->element_bits != 8U) && (descriptor->element_bits != 16U) &&
+            (descriptor->element_bits != 32U) && (descriptor->element_bits != 64U)) {
+            *why = "scalar dtype element_bits must be 8, 16, 32 or 64";
+            return 0;
+        }
+        if ((descriptor->group_size != 0U) || ((flags & INFR_EXTENSION_FLAG_GROUP) != 0U)) {
+            *why = "grouped packing must be declared as a packed weight format";
+            return 0;
+        }
+    } else {
+        if ((descriptor->pack_bits != 0U) && (descriptor->pack_bits < descriptor->element_bits)) {
+            *why = "packing word is narrower than one element";
+            return 0;
+        }
+        if (((descriptor->group_size != 0U) ? 1U : 0U) != (((flags & INFR_EXTENSION_FLAG_GROUP) != 0U) ? 1U : 0U)) {
+            *why = "grouped scale semantics need group_size and the GROUP flag together";
+            return 0;
+        }
+        if (((flags & INFR_EXTENSION_FLAG_PACKED) != 0U) && (descriptor->pack_bits == 0U)) {
+            *why = "packed weight format must declare pack_bits";
+            return 0;
+        }
+    }
+    return 1;
+}
+
+infr_status infr_extension_query(const infr_extension_descriptor *needed,
+                                 const infr_extension_descriptor *const *capabilities, uint32_t capability_count,
+                                 infr_extension_decision *out) {
+    uint32_t i;
+    const char *why = NULL;
+    if ((needed == NULL) || (out == NULL)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (needed->struct_size != sizeof(infr_extension_descriptor)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if ((out->struct_size != 0U) && (out->struct_size != sizeof(infr_extension_decision))) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    memset(out, 0, sizeof(*out));
+    out->struct_size = (uint32_t)sizeof(*out);
+    out->required_version = needed->version;
+    if (!extension_descriptor_ok(needed, &why)) {
+        out->reason = why;
+        return INFR_ERR_UNSUPPORTED;
+    }
+    for (i = 0U; (capabilities != NULL) && (i < capability_count); ++i) {
+        const infr_extension_descriptor *candidate = capabilities[i];
+        const char *cap_why = NULL;
+        if (!extension_descriptor_ok(candidate, &cap_why)) {
+            continue;
+        }
+        if (candidate->kind != needed->kind || strcmp(candidate->name, needed->name) != 0 ||
+            strcmp(candidate->capability, needed->capability) != 0) {
+            continue;
+        }
+        if ((candidate->element_bits != needed->element_bits) || (candidate->pack_bits != needed->pack_bits) ||
+            (candidate->group_size != needed->group_size) || (candidate->flags != needed->flags)) {
+            out->reason = "extension capability shape does not match";
+            continue;
+        }
+        out->supported_version = candidate->version;
+        if (candidate->version < needed->version) {
+            out->reason = "extension capability version is too low";
+            continue;
+        }
+        out->supported = 1U;
+        out->reason = NULL;
+        return INFR_OK;
+    }
+    if (out->reason == NULL) {
+        out->reason = "no extension capability matches the requested descriptor";
+    }
+    return INFR_ERR_UNSUPPORTED;
+}
+
+const infr_dtype_info *infr_detail_dtype_info(infr_dtype dtype) { return infr_dtype_get_info(dtype); }
 
 size_t infr_detail_dtype_size(infr_dtype dtype) {
     const infr_dtype_info *info = infr_detail_dtype_info(dtype);

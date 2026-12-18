@@ -7,6 +7,7 @@ from typing import Literal
 from pathlib import Path
 import yaml
 import json
+import hashlib
 import os
 import shutil
 import subprocess
@@ -49,6 +50,136 @@ def _inherit_root_metadata():
 
 
 _metadata = _inherit_root_metadata()
+
+# Build profiles are metadata-driven and generic: the template only understands the
+# fields below. Project-specific structure, if any, stays under `metadata` and is
+# included in the profile hash but never interpreted here.
+_BUILD_PROFILE_FIELDS = {"extends", "defines", "cflags", "cxxflags", "cmake_variables", "metadata"}
+
+
+def _build_profile_scalar_text(value, field):
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    if isinstance(value, str):
+        if ";" in value or "\n" in value or "\r" in value:
+            raise ConanInvalidConfiguration(
+                f"build_profiles {field} string values must not contain ';' or newlines")
+        return value
+    raise ConanInvalidConfiguration(
+        f"build_profiles {field} values must be strings, numbers or booleans")
+
+
+def _merge_build_profile_values(base, child):
+    merged = dict(base)
+    for key, value in child.items():
+        if key in ("cflags", "cxxflags") and isinstance(value, list):
+            previous = merged.get(key)
+            merged[key] = list(previous) + list(value) if isinstance(previous, list) else list(value)
+        elif isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _merge_build_profile_values(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _resolve_build_profile(metadata, selected):
+    profiles = metadata.get("build_profiles") or {}
+    if not profiles:
+        if selected:
+            raise ConanInvalidConfiguration(
+                f"build_profile '{selected}' is not defined in metadata.json build_profiles")
+        return None
+    if not selected:
+        return None
+    chain = []
+    cursor = selected
+    while cursor:
+        if cursor in chain:
+            raise ConanInvalidConfiguration(
+                f"build_profiles cycle involving '{cursor}': {' -> '.join(chain + [cursor])}")
+        entry = profiles.get(cursor)
+        if not isinstance(entry, dict):
+            raise ConanInvalidConfiguration(
+                f"build_profile '{cursor}' is not defined in metadata.json build_profiles")
+        unknown = set(entry) - _BUILD_PROFILE_FIELDS
+        if unknown:
+            raise ConanInvalidConfiguration(
+                f"build_profiles '{cursor}' has unknown fields: {sorted(unknown)}")
+        chain.append(cursor)
+        parent = entry.get("extends")
+        if parent is not None and (not isinstance(parent, str) or not parent):
+            raise ConanInvalidConfiguration(
+                f"build_profiles '{cursor}' extends must be a non-empty profile id or null")
+        cursor = parent
+    merged = {}
+    for profile_id in reversed(chain):
+        payload = {key: value for key, value in profiles[profile_id].items() if key != "extends"}
+        merged = _merge_build_profile_values(merged, payload)
+    defines = merged.get("defines", {})
+    if not isinstance(defines, dict):
+        raise ConanInvalidConfiguration("build_profiles defines must be an object")
+    for name, value in defines.items():
+        if not isinstance(name, str) or not name:
+            raise ConanInvalidConfiguration("build_profiles defines keys must be non-empty strings")
+        _build_profile_scalar_text(value, f"defines.{name}")
+    cmake_variables = merged.get("cmake_variables", {})
+    if not isinstance(cmake_variables, dict):
+        raise ConanInvalidConfiguration("build_profiles cmake_variables must be an object")
+    for name, value in cmake_variables.items():
+        if not isinstance(name, str) or not name:
+            raise ConanInvalidConfiguration(
+                "build_profiles cmake_variables keys must be non-empty strings")
+        _build_profile_scalar_text(value, f"cmake_variables.{name}")
+    for field in ("cflags", "cxxflags"):
+        flags = merged.get(field, [])
+        if not isinstance(flags, list) or any(not isinstance(flag, str) for flag in flags):
+            raise ConanInvalidConfiguration(f"build_profiles {field} must be an array of strings")
+    identity = {"id": selected, "profile": merged}
+    digest = hashlib.sha256(
+        json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    ).hexdigest()
+    return {
+        "id": selected,
+        "hash": digest,
+        "defines": dict(defines),
+        "cflags": list(merged.get("cflags", [])),
+        "cxxflags": list(merged.get("cxxflags", [])),
+        "cmake_variables": dict(cmake_variables),
+        "metadata": dict(merged.get("metadata", {})) if isinstance(merged.get("metadata"), dict) else {},
+    }
+
+
+def _normalize_build_profiles(metadata):
+    raw = metadata.get("build_profiles", {})
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ConanInvalidConfiguration("metadata.json build_profiles must be an object")
+    default = metadata.get("default_build_profile", "")
+    if default is None:
+        default = ""
+    if not isinstance(default, str):
+        raise ConanInvalidConfiguration("metadata.json default_build_profile must be a string")
+    if default and default not in raw:
+        raise ConanInvalidConfiguration(
+            f"metadata.json default_build_profile '{default}' is not in build_profiles")
+    normalized = {}
+    for name, entry in raw.items():
+        if not isinstance(name, str) or not name or name.strip() != name:
+            raise ConanInvalidConfiguration(
+                "metadata.json build_profiles keys must be non-empty strings without outer whitespace")
+        if not isinstance(entry, dict):
+            raise ConanInvalidConfiguration(f"build_profiles '{name}' must be an object")
+        normalized[name] = entry
+    probe = {"build_profiles": normalized}
+    for name in sorted(normalized):
+        _resolve_build_profile(probe, name)
+    return normalized, default
+
+
+_BUILD_PROFILES, _DEFAULT_BUILD_PROFILE = _normalize_build_profiles(_metadata)
 
 
 def _get_export_objects(x: list[str], tag: Literal['@exporter', '@attacher'] = TAG_EXPORTER) -> list[str]:
@@ -121,6 +252,9 @@ class PackageRecipe(ConanFile):
     default_options = {"shared": _metadata.get('is_shared'), "fPIC": True}  # inherit from config
     default_options.update({_spec['option']['name']: _spec['option']['default'] == 'on'
                             for _spec in _OPTIONAL_DEPS.values()})
+    if _BUILD_PROFILES:
+        options = {**options, "build_profile": [""] + sorted(_BUILD_PROFILES)}
+        default_options = {**default_options, "build_profile": _DEFAULT_BUILD_PROFILE}
 
     # Sources live beside this recipe; api/* rides along so the pybind11 module is part of the package.
     exports_sources = ["CMakeLists.txt", "src/*", "include/*", "api/*", METADATA_FILENAME, "LICENSE"]
@@ -236,6 +370,8 @@ class PackageRecipe(ConanFile):
         self._component_requires()  # fail fast on a bad component graph instead of at package_info time
         self._validate_optional_options()
         self._validate_system_libs()  # same reason: a malformed declaration must not reach a link line
+        _profile = self._resolved_build_profile()  # fail fast on a bad profile chain or option
+        self._validate_profile_target(_profile)
 
     def _validate_optional_options(self):
         """Generated options must not collide with the ones this recipe already declares, nor
@@ -246,6 +382,8 @@ class PackageRecipe(ConanFile):
         `shared`，或把两个选了同一个开关名的后端合并成一个。
         """
         _reserved = {'shared', 'fPIC'}
+        if _BUILD_PROFILES:
+            _reserved.add('build_profile')
         _seen = {}
         for _key, _spec in _OPTIONAL_DEPS.items():
             _option = str(_spec['option']['name'])
@@ -319,6 +457,43 @@ class PackageRecipe(ConanFile):
         if not self.conf.get('user.het:run_tests', default=True, check_type=bool):
             return False
         return bool(self.meta.get("activate_code_coverage"))
+
+    def _selected_build_profile(self):
+        selected = self.options.get_safe("build_profile")
+        return "" if selected is None else str(selected)
+
+    def _resolved_build_profile(self):
+        return _resolve_build_profile(self.meta, self._selected_build_profile())
+
+    def _validate_profile_target(self, profile):
+        """Refuse to compile a target-board profile with the host x86_64 compiler.
+
+        A profile that references an ARM/RISC-V board states a target fact; compiling it with the
+        host compiler would produce evidence that looks like a board build but is a host-native
+        build with different struct layouts and capacities.  The allowed host exception is the
+        default/x86_64 profile; target profiles must be selected with the house cross toolchain
+        settings instead.
+
+        拒绝用宿主 x86_64 编译器编译引用 ARM/RISC-V 板型的 profile。板型 profile 是目标事实；
+        用宿主编译器编出来的证据看起来像板级构建，实际上是另一套布局/容量的本机构建。允许的
+        宿主例外是 default/x86_64 profile；目标 profile 必须用 house 交叉工具链设置选择。
+        """
+        metadata = profile.get("metadata") if isinstance(profile, dict) else None
+        refs = metadata.get("refs") if isinstance(metadata, dict) else None
+        if not isinstance(refs, dict):
+            return
+        board_id = refs.get("board")
+        toolchain_id = refs.get("toolchain")
+        has_target_ref = isinstance(board_id, str) and bool(board_id)
+        if not has_target_ref and not (isinstance(toolchain_id, str) and bool(toolchain_id)):
+            return
+        host_native = str(self.settings.os) == "Linux" and str(self.settings.arch) == "x86_64"
+        if host_native:
+            raise ConanInvalidConfiguration(
+                f"build profile '{profile.get('id', '?')}' references target board "
+                f"'{board_id or '?'}' / toolchain '{toolchain_id or '?'}'; do not compile it "
+                "with the x86_64 host compiler -- select the house "
+                "arm-toolchain/rv-toolchain cross settings instead")
 
     def _test_dependencies_enabled(self):
         return bool(self.meta.get("trigger_tests"))
@@ -409,6 +584,19 @@ class PackageRecipe(ConanFile):
                 # 空值保持 metadata 文档承诺的含义——裸定义，即预处理眼里的 `1`。Conan 对空字符串写
                 # 的是 `-DNAME=`，那**不是**同一件事：实测 `#if NAME` 在 `NAME=` 下编译失败。
                 tc.preprocessor_definitions[_key] = _value if _value else "1"
+
+        profile = self._resolved_build_profile()
+        if profile:
+            tc.variables['HET_BUILD_PROFILE_ID'] = profile["id"]
+            tc.variables['HET_BUILD_PROFILE_HASH'] = profile["hash"]
+            tc.variables['HET_BUILD_PROFILE_DEFINES'] = ";".join(
+                f"{name}={_build_profile_scalar_text(value, f'defines.{name}')}"
+                for name, value in profile["defines"].items()
+            )
+            tc.extra_cflags.extend(profile["cflags"])
+            tc.extra_cxxflags.extend(profile["cxxflags"])
+            for name, value in profile["cmake_variables"].items():
+                tc.variables[name] = value
 
         if cross_building(self) and self.settings.os == "baremetal":  # cross build to MCU
             tc.variables["CMAKE_TRY_COMPILE_TARGET_TYPE"] = "STATIC_LIBRARY"
@@ -838,6 +1026,21 @@ class PackageRecipe(ConanFile):
         # A component may need another component: the edge belongs to the project, not to the recipe.
         for _from, _to in self._component_requires().items():
             self.cpp_info.components[_from].requires += _to
+
+        profile = self._resolved_build_profile()
+        if profile:
+            definitions = [
+                f"{name}={_build_profile_scalar_text(value, f'defines.{name}')}"
+                for name, value in profile["defines"].items()
+            ]
+            definitions.extend([
+                f'HET_PROFILE_ID="{profile["id"]}"',
+                f'HET_PROFILE_HASH="{profile["hash"]}"',
+            ])
+            self.cpp_info.defines.extend(definitions)
+            for component_name in (f"{self.name}_c", f"{self.name}_cpp"):
+                if component_name in self.cpp_info.components:
+                    self.cpp_info.components[component_name].defines.extend(definitions)
 
     @staticmethod
     def _call_syntax_suggestion():

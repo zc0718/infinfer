@@ -2,6 +2,7 @@
 #include <infinfer/runtime/backend.h>
 #include <infinfer/runtime/graph.h>
 #include <infinfer/runtime/graph_exec.h>
+#include <infinfer/runtime/profile.h>
 // Conan::ImportEnd
 
 #include <cstddef>
@@ -68,6 +69,42 @@ infr_tensor slot_view(const infr_graph_slot& slot, void* data) {
     (void)infr_tensor_init(&view, data, slot_dtype(slot), &shape);
     view.quant = slot.quant;
     return view;
+}
+
+/* Fixed, heap-free custom handler table. Registration copies the descriptor and its name; the
+ * callback addresses and `node->params` stay the caller's. A new operator reaches `infr_graph_init`
+ * through this table before any built-in row is consulted, so adding a handler needs no new branch
+ * in the executor.
+ *
+ * 固定、无堆的自定义处理器表。注册复制描述符与名字；回调地址和 `node->params` 仍归调用方。
+ * 新算子在查任何内置行之前先经过这张表，因此增加处理器不必在执行器里写新分支。 */
+constexpr uint32_t kOpHandlerCapacity = 16U;
+constexpr std::size_t kOpHandlerNameCapacity = 48U;
+
+struct op_handler_entry {
+    infr_op_handler handler;
+    char name[kOpHandlerNameCapacity];
+};
+
+op_handler_entry g_op_handlers[kOpHandlerCapacity];
+uint32_t g_op_handler_count = 0U;
+
+const infr_op_handler* find_handler(const char* op) {
+    if (op == nullptr) {
+        return nullptr;
+    }
+    for (uint32_t i = 0U; i < g_op_handler_count; ++i) {
+        if (std::strcmp(g_op_handlers[i].name, op) == 0) {
+            return &g_op_handlers[i].handler;
+        }
+    }
+    return nullptr;
+}
+
+bool same_handler(const infr_op_handler& lhs, const infr_op_handler& rhs) {
+    return lhs.arity_min == rhs.arity_min && lhs.arity == rhs.arity && lhs.outputs == rhs.outputs &&
+           lhs.validate == rhs.validate && lhs.deduce == rhs.deduce && lhs.scratch == rhs.scratch &&
+           lhs.plan == rhs.plan && lhs.execute == rhs.execute;
 }
 
 } // namespace
@@ -207,17 +244,24 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
             return INFR_ERR_INVALID_ARGUMENT;
         }
         /* A third operand is the bias, and the graph adds it per output column after the dot
-         * product. The int8 path cannot take one yet -- the requantisation happens inside the
-         * kernel, so a bias would have to be added to an accumulator the graph never sees -- and
-         * saying UNSUPPORTED here is the honest answer for that combination rather than a
-         * silently missing term.
+         * product. For fp32 the bias shares the output dtype; for int8 it is the int32
+         * accumulator bias (no scale), and the int8 run path composes dot + requant so the bias
+         * is added before the single rounding step.
          *
-         * 第三操作数是偏置，图层在点积之后按输出列加上。int8 路径还接不了它——再量化发生在
-         * 内核内部，偏置要加进一个图层根本看不见的累加器——所以对那种组合，这里说 UNSUPPORTED
-         * 才是诚实的，而不是静默地少一项。 */
+         * 第三操作数是偏置，图层在点积之后按输出列加上。fp32 的偏置与输出同 dtype；int8 的
+         * 偏置是无 scale 的 int32 累加量，运行路径组合 dot + requant，使偏置在唯一一次舍入前加上。 */
         if (node.input_count == 3U) {
             const infr_dtype out_dtype = slot_dtype(slots[out]);
-            if (infr_detail_dtype_is_float(out_dtype) == 0 || slot_dtype(slots[node.inputs[2]]) != out_dtype) {
+            const infr_dtype bias_dtype = slot_dtype(slots[node.inputs[2]]);
+            if (infr_detail_dtype_is_float(out_dtype) != 0) {
+                if (bias_dtype != out_dtype) {
+                    return INFR_ERR_UNSUPPORTED;
+                }
+            } else if (out_dtype == INFR_DTYPE_I8) {
+                if (bias_dtype != INFR_DTYPE_I32) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            } else {
                 return INFR_ERR_UNSUPPORTED;
             }
             if (slots[node.inputs[2]].elem_count != y.cols) {
@@ -1022,6 +1066,84 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
     return INFR_OK;
 }
 
+infr_status infr_op_handler_register(const infr_op_handler* handler, const char** why) {
+    if (why != nullptr) {
+        *why = nullptr;
+    }
+    if (handler == nullptr) {
+        if (why != nullptr) {
+            *why = "operator handler is null";
+        }
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (handler->struct_size != sizeof(infr_op_handler) || handler->version != INFR_OP_HANDLER_VERSION) {
+        if (why != nullptr) {
+            *why = "operator handler struct_size or version is unsupported";
+        }
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (handler->name == nullptr || handler->name[0] == '\0') {
+        if (why != nullptr) {
+            *why = "operator handler has no name";
+        }
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (handler->arity_min > handler->arity || handler->outputs == 0U || handler->outputs > 16U ||
+        handler->execute == nullptr) {
+        if (why != nullptr) {
+            *why = "operator handler arity, outputs or execute hook is invalid";
+        }
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const std::size_t name_len = std::strlen(handler->name);
+    if (name_len >= kOpHandlerNameCapacity) {
+        if (why != nullptr) {
+            *why = "operator handler name is too long";
+        }
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    for (uint32_t i = 0U; i < g_op_handler_count; ++i) {
+        if (std::strcmp(g_op_handlers[i].name, handler->name) == 0) {
+            if (same_handler(g_op_handlers[i].handler, *handler)) {
+                return INFR_OK;
+            }
+            if (why != nullptr) {
+                *why = "a conflicting handler is already registered for this operator";
+            }
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+    }
+    if (g_op_handler_count >= kOpHandlerCapacity) {
+        if (why != nullptr) {
+            *why = "the operator handler table is full";
+        }
+        return INFR_ERR_BUFFER_TOO_SMALL;
+    }
+    op_handler_entry& entry = g_op_handlers[g_op_handler_count];
+    entry.handler = *handler;
+    std::memcpy(entry.name, handler->name, name_len + 1U);
+    entry.handler.name = entry.name;
+    ++g_op_handler_count;
+    return INFR_OK;
+}
+
+infr_status infr_op_handler_unregister(const char* name) {
+    if (name == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    for (uint32_t i = 0U; i < g_op_handler_count; ++i) {
+        if (std::strcmp(g_op_handlers[i].name, name) == 0) {
+            for (uint32_t j = i + 1U; j < g_op_handler_count; ++j) {
+                g_op_handlers[j - 1U] = g_op_handlers[j];
+            }
+            g_op_handlers[g_op_handler_count - 1U] = op_handler_entry{};
+            --g_op_handler_count;
+            return INFR_OK;
+        }
+    }
+    return INFR_OK;
+}
+
 infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_graph_slot* slots, uint32_t slot_count,
                             const infr_graph_node* nodes, uint32_t node_count, infr_workspace* workspace,
                             infr_activation_region* activation, infr_state_region* state) {
@@ -1042,28 +1164,6 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
         return INFR_ERR_INVALID_ARGUMENT;
     }
 
-    graph->mode = mode;
-    graph->slots = slots;
-    graph->slot_count = slot_count;
-    graph->nodes = nodes;
-    graph->node_count = node_count;
-    graph->workspace = workspace;
-    graph->activation = activation;
-    graph->state = state;
-    graph->scratch = nullptr;
-    graph->scratch_count = 0U;
-    for (uint32_t s = 0U; s < INFR_GRAPH_MAX_SLOTS; ++s) {
-        graph->data[s] = nullptr;
-        graph->grad[s] = nullptr;
-        /* Trainable by default: a caller that never calls `infr_graph_set_trainable` keeps the
-         * behaviour this library had before the mask existed, so adding it could not change the
-         * meaning of an existing graph.
-         *
-         * 默认全可训：从不调用 `infr_graph_set_trainable` 的调用方保持掩码存在之前的行为，
-         * 于是加这张掩码不可能改变任何既存图的含义。 */
-        graph->trainable[s] = 1U;
-    }
-
     /* Every slot is checked once, before anything is allocated: a graph that
    * would fail halfway leaves the legs with holes that no later call can
    * attribute.
@@ -1074,10 +1174,24 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
         if (slots[s].elem_count == 0U) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
-        if (infr_detail_dtype_size(slot_dtype(slots[s])) == 0U) {
+        const infr_dtype dtype = slot_dtype(slots[s]);
+        const uint32_t dtype_size = infr_detail_dtype_size(dtype);
+        if (dtype_size == 0U) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
-        if (slots[s].is_parameter != 0U && state == nullptr) {
+        /* Reverse bodies and RMSProp/SGD index every slot through `float*`, so a slot narrower
+         * than a float cannot safely hold a gradient or the scratch buffer. Refusing those
+         * narrow slots here keeps the whole training allocation type-safe; width-4 slots such
+         * as the embedding index stay legal because a float-sized write is still in bounds.
+         * A trainable parameter must be F32 because both optimisers update it as a float.
+         *
+         * 反向体与 RMSProp/SGD 都用 `float*` 索引每个槽，所以比 float 更窄的槽装不下梯度或
+         * scratch。在这里拒绝窄槽，才能让整个训练分配类型安全；embedding 下标这类 4 字节槽仍
+         * 合法，因为按 float 宽写仍在界内。可训参数必须是 F32，因为两个优化器都按 float 更新它。 */
+        if (retains && (dtype_size < sizeof(float) || (slots[s].is_parameter != 0U && dtype != INFR_DTYPE_F32))) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        if ((slots[s].is_parameter != 0U || slots[s].persistent != 0U) && state == nullptr) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
         if (slots[s].elem_count > widest) {
@@ -1104,6 +1218,52 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
              * means below.
              * 声明既没有算子可查、也没有算术要定类型；它占的槽保持"图输入"或"被声明的答案"，
              * 而那正是下面 `producer == -1` 已经表达的意思。 */
+            continue;
+        }
+        const infr_op_handler* custom = find_handler(node.op);
+        if (custom != nullptr) {
+            if ((node.input_count > 0U && node.inputs == nullptr) || node.outputs == nullptr) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            const uint32_t minimum = custom->arity_min == 0U ? custom->arity : custom->arity_min;
+            if (node.input_count > custom->arity || node.input_count < minimum ||
+                node.output_count != custom->outputs) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            for (uint32_t i = 0U; i < node.input_count; ++i) {
+                if (node.inputs[i] >= slot_count) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
+            for (uint32_t o = 0U; o < node.output_count; ++o) {
+                if (node.outputs[o] >= slot_count) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
+            if (retains) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            const char* hook_why = nullptr;
+            infr_status hook_status = INFR_OK;
+            if (custom->validate != nullptr) {
+                hook_status = custom->validate(slots, slot_count, &node, &hook_why);
+            }
+            if (hook_status == INFR_OK && custom->deduce != nullptr) {
+                hook_status = custom->deduce(slots, slot_count, &node, &hook_why);
+            }
+            if (hook_status == INFR_OK && custom->plan != nullptr) {
+                hook_status = custom->plan(slots, slot_count, &node, &hook_why);
+            }
+            if (hook_status != INFR_OK) {
+                return hook_status;
+            }
+            for (uint32_t o = 0U; o < node.output_count; ++o) {
+                const uint32_t produced = node.outputs[o];
+                if (producer[produced] != -1) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+                producer[produced] = static_cast<int32_t>(n);
+            }
             continue;
         }
         const op_row* row = find_op(node.op);
@@ -1276,6 +1436,15 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
         if (is_declaration(node.op)) {
             continue;
         }
+        if (find_handler(node.op) != nullptr) {
+            for (uint32_t i = 0U; i < node.input_count; ++i) {
+                const uint32_t in = node.inputs[i];
+                if (producer[in] != -1 && producer[in] >= static_cast<int32_t>(n)) {
+                    return INFR_ERR_INVALID_ARGUMENT;
+                }
+            }
+            continue;
+        }
         const op_row* row = find_op(node.op);
         const uint32_t out = node.outputs[0];
         for (uint32_t i = 0U; i < node.input_count; ++i) {
@@ -1318,6 +1487,54 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
         }
     }
 
+    /* Graph fields are written only after every validation passes, so a rejected
+     * declaration leaves the caller's graph untouched.
+     *
+     * 只有全部校验通过后才写图字段，于是被拒绝的声明不会改动调用方的图。 */
+    graph->mode = mode;
+    graph->slots = slots;
+    graph->slot_count = slot_count;
+    graph->nodes = nodes;
+    graph->node_count = node_count;
+    graph->workspace = workspace;
+    graph->activation = activation;
+    graph->state = state;
+    graph->scratch = nullptr;
+    graph->scratch_count = 0U;
+    for (uint32_t s = 0U; s < INFR_GRAPH_MAX_SLOTS; ++s) {
+        graph->data[s] = nullptr;
+        graph->grad[s] = nullptr;
+        /* Trainable by default: a caller that never calls `infr_graph_set_trainable` keeps the
+         * behaviour this library had before the mask existed, so adding it could not change the
+         * meaning of an existing graph.
+         *
+         * 默认全可训：从不调用 `infr_graph_set_trainable` 的调用方保持掩码存在之前的行为，
+         * 于是加这张掩码不可能改变任何既存图的含义。 */
+        graph->trainable[s] = 1U;
+    }
+
+    /* Allocation failure must not leave half a graph in the legs: remember where each
+     * leg started and rewind all of them, then clear the graph so a failed init is not
+     * mistaken for a runnable graph.
+     *
+     * 分配失败不能让腿里留下半张图：记住每条腿的起点，失败时全部回卷，并清空图，
+     * 避免失败的 init 被误认为可运行的图。 */
+    const size_t workspace_before = workspace != nullptr ? infr_workspace_used(workspace) : 0U;
+    const size_t state_before = state != nullptr ? infr_state_used(state) : 0U;
+    const size_t activation_before = activation != nullptr ? infr_activation_used(activation) : 0U;
+    auto rollback = [&]() {
+        if (workspace != nullptr) {
+            (void)infr_workspace_release(workspace, workspace_before);
+        }
+        if (state != nullptr) {
+            state->used_bytes = state_before;
+        }
+        if (activation != nullptr) {
+            activation->used_bytes = activation_before;
+        }
+        *graph = infr_graph{};
+    };
+
     /* Allocation happens only after the whole graph is known to be well formed.
    * Parameters go to the persist leg, everything else to whichever leg the mode
    * names, and gradients get their own buffers because `exp`/`sigmoid`/`tanh`'s
@@ -1346,7 +1563,7 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
          * 过量占用：在宿主上无害，在 128 KiB 的片子上是"装得下"与"装不下"的差别。 */
         const size_t bytes = static_cast<size_t>(slots[s].elem_count) * infr_detail_dtype_size(slot_dtype(slots[s]));
         infr_status status;
-        if (slots[s].is_parameter != 0U) {
+        if (slots[s].is_parameter != 0U || slots[s].persistent != 0U) {
             status = infr_state_alloc(state, bytes, alignof(float), &graph->data[s]);
         } else if (retains) {
             status = infr_activation_alloc(activation, bytes, alignof(float), &graph->data[s]);
@@ -1354,11 +1571,13 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
             status = infr_workspace_alloc(workspace, bytes, alignof(float), &graph->data[s]);
         }
         if (status != INFR_OK) {
+            rollback();
             return status;
         }
         if (retains) {
             status = infr_activation_alloc(activation, bytes, alignof(float), &graph->grad[s]);
             if (status != INFR_OK) {
+                rollback();
                 return status;
             }
         }
@@ -1373,6 +1592,7 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
         const size_t bytes = static_cast<size_t>(widest) * sizeof(float);
         const infr_status status = infr_activation_alloc(activation, bytes, alignof(float), &graph->scratch);
         if (status != INFR_OK) {
+            rollback();
             return status;
         }
         graph->scratch_count = widest;
@@ -1389,6 +1609,24 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
         }
     }
     return INFR_OK;
+}
+
+infr_status infr_graph_init_profile(infr_graph* graph, infr_graph_mode mode, const infr_graph_slot* slots,
+                                    uint32_t slot_count, const infr_graph_node* nodes, uint32_t node_count,
+                                    infr_workspace* workspace, infr_activation_region* activation,
+                                    infr_state_region* state, const char* profile_id, const char* profile_hash) {
+    if (profile_id == nullptr || profile_hash == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    infr_runtime_profile profile{};
+    const infr_status profile_status = infr_runtime_limits(&profile);
+    if (profile_status != INFR_OK) {
+        return profile_status;
+    }
+    if (std::strcmp(profile_id, profile.profile_id) != 0 || std::strcmp(profile_hash, profile.profile_hash) != 0) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    return infr_graph_init(graph, mode, slots, slot_count, nodes, node_count, workspace, activation, state);
 }
 
 /**
@@ -1435,6 +1673,45 @@ infr_status infr_graph_forward(infr_graph* graph) {
             continue;
         }
         const uint32_t out = node.outputs[0];
+        const infr_op_handler* custom = find_handler(node.op);
+        if (custom != nullptr) {
+            uint32_t scratch_bytes = 0U;
+            const char* hook_why = nullptr;
+            infr_status hook_status = INFR_OK;
+            if (custom->scratch != nullptr) {
+                hook_status = custom->scratch(graph->slots, graph->slot_count, &node, &scratch_bytes, &hook_why);
+            }
+            if (hook_status != INFR_OK) {
+                return hook_status;
+            }
+            void* scratch = nullptr;
+            size_t mark = 0U;
+            if (scratch_bytes > 0U) {
+                if (graph->workspace == nullptr) {
+                    return INFR_ERR_UNSUPPORTED;
+                }
+                mark = infr_workspace_mark(graph->workspace);
+                hook_status =
+                    infr_workspace_alloc(graph->workspace, scratch_bytes, alignof(std::max_align_t), &scratch);
+                if (hook_status != INFR_OK) {
+                    return hook_status;
+                }
+            }
+            const infr_status executed = custom->execute(graph, &node, scratch, scratch_bytes, &hook_why);
+            if (scratch_bytes > 0U) {
+                const infr_status released = infr_workspace_release(graph->workspace, mark);
+                if (executed == INFR_OK && released != INFR_OK) {
+                    return released;
+                }
+            }
+            if (executed != INFR_OK) {
+                return executed;
+            }
+            continue;
+        }
+        if (find_op(node.op) == nullptr) {
+            return INFR_ERR_UNSUPPORTED;
+        }
 
         /* One dtype per node, taken from the **output** slot: a kernel is instantiated to produce
          * the type its result has, and the registry is keyed that way (`(name, dtype, quant)`). The
@@ -2390,6 +2667,31 @@ infr_status infr_graph_forward(infr_graph* graph) {
             const auto* xi = static_cast<const std::int8_t*>(graph->data[node.inputs[0]]);
             const auto* wi = static_cast<const std::int8_t*>(graph->data[node.inputs[1]]);
             auto* yi = static_cast<std::int8_t*>(graph->data[out]);
+            const infr_graph_slot& weight_slot = graph->slots[node.inputs[1]];
+            /* The blob carries the two operand scales and the output scale, not the resolved
+             * requantisation pair. Resolve it here from all three records -- the same arithmetic
+             * `infr_matmul_f32` and conv2d use -- otherwise the scalar fc_i8 body rejects every
+             * blob-built int8 fully-connected node because its `requant_multiplier` is still 0.
+             *
+             * blob 只带两个操作数 scale 与输出 scale，不带已解析的再量化对。这里由三份记录解析
+             * ——与 `infr_matmul_f32`、conv2d 同一算术——否则由 blob 搭出的 int8 fc 节点会因
+             * `requant_multiplier` 为 0 被标量体全部拒绝。 */
+            if (xs.quant.kind != INFR_QUANT_PER_TENSOR || weight_slot.quant.kind != INFR_QUANT_PER_TENSOR ||
+                out_slot.quant.kind != INFR_QUANT_PER_TENSOR || !(xs.quant.scale > 0.0F) ||
+                !(weight_slot.quant.scale > 0.0F) || !(out_slot.quant.scale > 0.0F)) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            infr_quant resolved{};
+            resolved.kind = INFR_QUANT_PER_TENSOR;
+            resolved.zero_point = out_slot.quant.zero_point;
+            infr_quant_set_requant(
+                &resolved, (static_cast<double>(xs.quant.scale) * static_cast<double>(weight_slot.quant.scale)) /
+                               static_cast<double>(out_slot.quant.scale));
+            if (!(resolved.requant_multiplier > 0.0F)) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            const int32_t* bias =
+                node.input_count == 3U ? static_cast<const int32_t*>(graph->data[node.inputs[2]]) : nullptr;
             /* The vendor capability computes the whole row in one call, which is the only reason it is
              * worth reaching for: this loop is `rows * cols` dot products and the call overhead is most
              * of what a small fully-connected spends (the same finding that put "call per pixel" ahead
@@ -2400,7 +2702,7 @@ infr_status infr_graph_forward(infr_graph* graph) {
              * 厂商能力一次算完整行，这也是它值得用的唯一理由：下面是 `rows * cols` 次点积，而小全连接
              * 的开销大头就是调用本身（与 conv2d 里"逐像素调用"胜过"逐元素调用"是同一个发现）。拒绝时
              * ——没后端、乘子为 0、缓冲不够——落到下面的循环，所以每种配置下数字都对。 */
-            bool vendor_ran = quant != nullptr && quant->requant_multiplier_q31 != 0;
+            bool vendor_ran = resolved.requant_multiplier_q31 != 0;
             if (vendor_ran) {
                 const uint32_t need = infr_backend_fc_i8_scratch_bytes(xs.cols, ys.cols);
                 const size_t vendor_mark = infr_workspace_mark(graph->workspace);
@@ -2413,13 +2715,13 @@ infr_status infr_graph_forward(infr_graph* graph) {
                     infr_backend_fc_i8_args args{};
                     args.input = xi + (r * xs.cols);
                     args.filter = wi;
-                    args.bias = nullptr;
+                    args.bias = bias;
                     args.output = yi + (r * ys.cols);
                     args.terms = xs.cols;
                     args.out_c = ys.cols;
-                    args.multiplier_q31 = quant->requant_multiplier_q31;
-                    args.shift = quant->requant_shift;
-                    args.output_zero_point = quant->zero_point;
+                    args.multiplier_q31 = resolved.requant_multiplier_q31;
+                    args.shift = resolved.requant_shift;
+                    args.output_zero_point = resolved.zero_point;
                     args.scratch = scratch;
                     args.scratch_bytes = need;
                     vendor_ran = infr_backend_fc_i8(&args) == INFR_OK;
@@ -2438,11 +2740,43 @@ infr_status infr_graph_forward(infr_graph* graph) {
                 }
                 (void)infr_workspace_release(graph->workspace, vendor_mark);
             }
+            if (bias != nullptr) {
+                /* A bias must be added to the int32 accumulator before the one rounding step.
+                 * Compose the two cells that expose that accumulator (`dot` -> `requant`) so the
+                 * int8 fully-connected path carries the same bias semantics as int8 conv2d.
+                 *
+                 * 偏置必须在唯一一次舍入前加到 int32 累加器上。组合两个暴露累加器的格
+                 * （`dot` -> `requant`），使 int8 全连接与 int8 conv2d 的偏置语义一致。 */
+                const infr_kernel_desc* dot_body = find_body("dot", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR);
+                const infr_kernel_desc* requant_body = find_body("requant", INFR_DTYPE_I32, INFR_QUANT_PER_TENSOR);
+                if (dot_body == nullptr || requant_body == nullptr) {
+                    return INFR_ERR_UNSUPPORTED;
+                }
+                for (uint32_t r = 0U; r < ys.rows; ++r) {
+                    for (uint32_t c = 0U; c < ys.cols; ++c) {
+                        int32_t accumulator = 0;
+                        const void* dot_inputs[2] = {xi + (r * xs.cols), wi + (c * xs.cols)};
+                        void* dot_outputs[1] = {&accumulator};
+                        infr_status status = dot_body->fn(dot_inputs, dot_outputs, xs.cols, nullptr);
+                        if (status != INFR_OK) {
+                            return status;
+                        }
+                        const int32_t column_bias = bias[c];
+                        const void* requant_inputs[2] = {&accumulator, &column_bias};
+                        void* requant_outputs[1] = {yi + (r * ys.cols + c)};
+                        status = requant_body->fn(requant_inputs, requant_outputs, 1U, &resolved);
+                        if (status != INFR_OK) {
+                            return status;
+                        }
+                    }
+                }
+                continue;
+            }
             for (uint32_t r = 0U; r < ys.rows; ++r) {
                 for (uint32_t c = 0U; c < ys.cols; ++c) {
                     const void* inputs[2] = {xi + (r * xs.cols), wi + (c * xs.cols)};
                     void* outputs[1] = {yi + (r * ys.cols + c)};
-                    const infr_status status = body->fn(inputs, outputs, xs.cols, quant);
+                    const infr_status status = body->fn(inputs, outputs, xs.cols, &resolved);
                     if (status != INFR_OK) {
                         return status;
                     }

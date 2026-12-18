@@ -111,10 +111,23 @@ typedef struct infr_blob_slot {
     uint32_t channel_count;
     const float *channel_scales;
     /**
-     * @brief [en] The flags byte, v3 and later. Bit 0 is a buffer the graph keeps across calls.
-     * @brief [zh] 标志字节，v3 起。位 0 表示图跨调用保留的缓冲。
+     * @brief [en] The raw flags byte, v3 and later.
+     * @brief [zh] 标志字节原值，v3 起。
+     * @note [en] The named bits below are the decoded view of this byte; the raw
+     *            byte stays so a caller can preserve unknown future flags.
+     * @note [zh] 下面的具名位是这个字节的解码视图；保留原值，供调用方保留未来未知标志。
      */
     uint8_t flags;
+    /**
+     * @brief [en] Nonzero when bit 0 is set: the graph keeps this buffer across calls.
+     * @brief [zh] 非零表示第 0 位置位：该缓冲区由图跨调用保留。
+     */
+    uint8_t persistent;
+    /**
+     * @brief [en] Nonzero when bit 1 is set: the payload is already in `K_MAJOR_TILE4` order.
+     * @brief [zh] 非零表示第 1 位置位：载荷已经是 `K_MAJOR_TILE4` 顺序。
+     */
+    uint8_t weight_layout;
 } infr_blob_slot;
 
 /**
@@ -209,17 +222,18 @@ typedef struct infr_blob_graph {
  *
  * @note [en] `state_bytes` and `workspace_bytes` are **floors**, not forward-time budgets. Each
  *            slot is counted at its element width, rounded up to `alignof(float)` -- the exact
- *            amount `infr_graph_init` consumes from the leg it allocates from: parameters from the
- *            state leg, everything else from the workspace leg (or the activation leg in a
- *            training graph). Scratch a composed operator allocates **during** forward out of the
- *            same workspace (a convolution's im2col window, for one) is not included; a caller
- *            that knows that peak adds it, and `infr_graph_forward` answers
- *            `INFR_ERR_BUFFER_TOO_SMALL` when the leg is short at that moment.
+ *            amount `infr_graph_init` consumes from the leg it allocates from: parameters and
+ *            `persistent` runtime slots from the state leg, everything else from the workspace
+ *            leg (or the activation leg in a training graph). Scratch a composed operator
+ *            allocates **during** forward out of the same workspace (a convolution's im2col
+ *            window, for one) is not included; a caller that knows that peak adds it, and
+ *            `infr_graph_forward` answers `INFR_ERR_BUFFER_TOO_SMALL` when the leg is short at
+ *            that moment.
  * @note [zh] `state_bytes` 与 `workspace_bytes` 是**下界**，不是前向预算。每个槽按元素宽度计、并向上
- *           取整到 `alignof(float)`——这正是 `infr_graph_init` 从对应腿上拿走的量：参数取自持久腿，
- *           其余取自工作区腿（训练图取自激活腿）。组合算子在前向调用中从同一工作区分配的临时空间
- *           （例如卷积的 im2col 窗口）没有计入；知道那个峰值的调用方自行加上，腿不够时
- *           `infr_graph_forward` 会答 `INFR_ERR_BUFFER_TOO_SMALL`。
+ *           取整到 `alignof(float)`——这正是 `infr_graph_init` 从对应腿上拿走的量：参数与
+ *           `persistent` 运行期槽取自持久腿，其余取自工作区腿（训练图取自激活腿）。组合算子在前向
+ *           调用中从同一工作区分配的临时空间（例如卷积的 im2col 窗口）没有计入；知道那个峰值的
+ *           调用方自行加上，腿不够时 `infr_graph_forward` 会答 `INFR_ERR_BUFFER_TOO_SMALL`。
  *
  * @note [en] `param_bytes` covers both the typed per-node parameter structs and copies of any
  *            per-channel scale table the image carries. A graph slot's quantisation record points
@@ -251,19 +265,76 @@ typedef struct infr_blob_plan {
      */
     uint32_t param_bytes;
     /**
-     * @brief [en] Minimum bytes for the state leg: every parameter slot, each rounded up to
-     *        `alignof(float)`.
-     * @brief [zh] 持久腿的最小字节数：所有参数槽，各自向上取整到 `alignof(float)`。
+     * @brief [en] Minimum bytes for the state leg: every parameter slot and persistent runtime
+     *        slot, each rounded up to `alignof(float)`.
+     * @brief [zh] 持久腿的最小字节数：所有参数槽与持久运行期槽，各自向上取整到 `alignof(float)`。
      */
     uint32_t state_bytes;
     /**
-     * @brief [en] Minimum bytes for the workspace (or activation) leg: every non-parameter slot,
-     *        each rounded up to `alignof(float)`. Forward scratch is not included.
-     * @brief [zh] 工作区（或激活）腿的最小字节数：所有非参数槽，各自向上取整到 `alignof(float)`。
-     *        前向临时空间不计入。
+     * @brief [en] Minimum bytes for the workspace (or activation) leg: every non-parameter,
+     *        non-persistent slot, each rounded up to `alignof(float)`. Forward scratch is not
+     *        included.
+     * @brief [zh] 工作区（或激活）腿的最小字节数：所有非参数、非持久槽，各自向上取整到
+     *        `alignof(float)`。前向临时空间不计入。
      */
     uint32_t workspace_bytes;
 } infr_blob_plan;
+
+/**
+ * @brief [en] Version stamped into the public plan-preflight record.
+ * @brief [zh] 写入公开计划预检记录的版本号。
+ * @since 0.1.0
+ */
+#define INFR_PLAN_PREFLIGHT_VERSION 1U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+
+/**
+ * @brief [en] Needs-vs-caps preflight for translating a decoded image into a
+ *            runnable graph.
+ * @brief [zh] 把解码映像翻译成可运行图时的需求对容量预检。
+ * @note [en] `plan` is filled even when the answer is `INFR_ERR_BUFFER_TOO_SMALL`,
+ *            so a caller can report the exact slot and node deficit instead of only
+ *            learning that the image is too large.
+ * @note [zh] 即使答案为 `INFR_ERR_BUFFER_TOO_SMALL`，`plan` 也会填好，调用方因此能报告
+ *            确切的槽与节点缺口，而不是只得知映像过大。
+ * @since 0.1.0
+ */
+typedef struct infr_plan_preflight {
+    /**
+     * @brief [en] Size of this record in bytes; set by the preflight call.
+     * @brief [zh] 本记录的字节数；由预检调用写入。
+     */
+    uint32_t struct_size;
+    /**
+     * @brief [en] Record contract version (`INFR_PLAN_PREFLIGHT_VERSION`).
+     * @brief [zh] 记录契约版本（`INFR_PLAN_PREFLIGHT_VERSION`）。
+     */
+    uint32_t version;
+    /**
+     * @brief [en] Resource sizes the translated graph needs.
+     * @brief [zh] 翻译后图所需的资源规模。
+     */
+    infr_blob_plan plan;
+    /**
+     * @brief [en] Slots available under the compiled profile (`INFR_GRAPH_MAX_SLOTS`).
+     * @brief [zh] 编译入 profile 下可用的槽数（`INFR_GRAPH_MAX_SLOTS`）。
+     */
+    uint32_t available_slots;
+    /**
+     * @brief [en] Nodes available under the compiled profile (`INFR_GRAPH_MAX_NODES`).
+     * @brief [zh] 编译入 profile 下可用的节点数（`INFR_GRAPH_MAX_NODES`）。
+     */
+    uint32_t available_nodes;
+    /**
+     * @brief [en] Slots over capacity; zero when the plan fits.
+     * @brief [zh] 超出容量的槽数；计划放得下时为 0。
+     */
+    uint32_t deficit_slots;
+    /**
+     * @brief [en] Nodes over capacity; zero when the plan fits.
+     * @brief [zh] 超出容量的节点数；计划放得下时为 0。
+     */
+    uint32_t deficit_nodes;
+} infr_plan_preflight;
 
 /**
  * @brief [en] Find the graph inside an `.infr` container and validate its header.
@@ -350,6 +421,30 @@ infr_status infr_blob_graph_slot_index(const infr_blob_graph *blob, const char *
  *         逐元素算子的逐通道形式（`p[0] == 1`），或超过执行器槽表与节点表上限的图。
  */
 infr_status infr_blob_graph_plan(const infr_blob_graph *blob, infr_blob_plan *out);
+
+/**
+ * @brief [en] Plan a decoded image and report its slot/node needs against the
+ *            compiled profile capacities.
+ * @brief [zh] 为解码映像做计划，并报告其槽/节点需求与编译入 profile 容量的差值。
+ * @param blob [en] A graph opened by `infr_blob_graph_open`.
+ * @param blob [zh] 由 `infr_blob_graph_open` 打开的图。
+ * @param out [en] Receives needs, available caps and deficits; `struct_size` may
+ *            be zero or at least `sizeof(infr_plan_preflight)`.
+ * @param out [zh] 接收需求、可用容量与缺口；`struct_size` 可以为 0，或者不小于
+ *            `sizeof(infr_plan_preflight)`。
+ * @return [en] `INFR_OK` when the translation succeeds and fits; `INFR_ERR_BUFFER_TOO_SMALL`
+ *         when it succeeds but exceeds the compiled slot or node capacity (the
+ *         record is still filled with exact needs and deficits);
+ *         `INFR_ERR_INVALID_ARGUMENT` for a NULL pointer, unopened graph or invalid
+ *         `struct_size`; otherwise the same translation status as
+ *         `infr_blob_graph_plan`.
+ * @return [zh] 翻译成功且放得下时返回 `INFR_OK`；翻译成功但超出编译入的槽或节点容量时返回
+ *         `INFR_ERR_BUFFER_TOO_SMALL`（记录仍填写确切需求与缺口）；空指针、未打开的图或
+ *         非法 `struct_size` 返回 `INFR_ERR_INVALID_ARGUMENT`；其他翻译状态与
+ *         `infr_blob_graph_plan` 相同。
+ * @since 0.1.0
+ */
+infr_status infr_blob_graph_plan_preflight(const infr_blob_graph *blob, infr_plan_preflight *out);
 
 /**
  * @brief [en] Fill the two tables `infr_graph_init` wants from a decoded image: typed parameters

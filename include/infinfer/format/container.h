@@ -422,6 +422,417 @@ uint32_t infr_container_required(const infr_container_input *sections, uint32_t 
 infr_status infr_container_build(void *out, uint32_t capacity, const infr_container_input *sections, uint32_t count,
                                  uint32_t *written, const char **why);
 
+/**
+ * @brief [en] Record kinds in an `.infr` self-description META payload.
+ * @brief [zh] `.infr` 自描述 META 载荷中的记录种类。
+ * @note [en] The numeric values are wire constants from `src/spec/format.yml`.
+ * @note [zh] 数值来自 `src/spec/format.yml`，是线格式常量。
+ * @since 0.1.0
+ */
+typedef enum infr_meta_kind { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
+                              /**
+     * @brief [en] Producer name and version.
+     * @brief [zh] 产出方名称与版本。
+     */
+                              INFR_META_PRODUCER = 1,
+                              /**
+     * @brief [en] Required operator capability.
+     * @brief [zh] 必需的算子能力。
+     */
+                              INFR_META_REQUIRE_OP = 2,
+                              /**
+     * @brief [en] Required stored dtype capability.
+     * @brief [zh] 必需的存储 dtype 能力。
+     */
+                              INFR_META_REQUIRE_DTYPE = 3,
+                              /**
+     * @brief [en] Required graph/format feature capability.
+     * @brief [zh] 必需的图/格式特性能力。
+     */
+                              INFR_META_REQUIRE_FEATURE = 4,
+                              /**
+     * @brief [en] Required backend capability.
+     * @brief [zh] 必需的后端能力。
+     */
+                              INFR_META_REQUIRE_BACKEND = 5,
+                              /**
+     * @brief [en] Optional or required extension, with an opaque payload.
+     * @brief [zh] 可选或必需的扩展，携带不透明载荷。
+     */
+                              INFR_META_EXTENSION = 6,
+                              /**
+     * @brief [en] Optional opaque resource/planning hint.
+     * @brief [zh] 可选的资源/规划提示，载荷不透明。
+     */
+                              INFR_META_HINT = 7
+} infr_meta_kind;
+
+/**
+ * @brief [en] Flags on one self-description record.
+ * @brief [zh] 单条自描述记录上的标志。
+ * @since 0.1.0
+ */
+typedef enum infr_meta_flags { /* NOLINT(performance-enum-size): C ABI enum, see the note above `infr_status`. */
+                               /**
+     * @brief [en] The record must be honoured; an unknown one is refused.
+     * @brief [zh] 该记录必须被遵守；不认识的记录会被拒绝。
+     */
+                               INFR_META_FLAG_REQUIRED = 1
+} infr_meta_flags;
+
+/**
+ * @brief [en] One parsed record from an `.infr` self-description META payload.
+ * @brief [zh] 从 `.infr` 自描述 META 载荷解出的一条记录。
+ * @note [en] `name` and `payload` are borrowed slices into the opened image; they
+ *            are valid while that image is alive and are not NUL-terminated.
+ * @note [zh] `name` 与 `payload` 是打开映像内的借来切片；映像活着时有效，且不以 NUL 结尾。
+ * @since 0.1.0
+ */
+typedef struct infr_meta_record {
+    /**
+     * @brief [en] Record kind (`infr_meta_kind`).
+     * @brief [zh] 记录种类（`infr_meta_kind`）。
+     */
+    uint16_t kind;
+    /**
+     * @brief [en] Record flags (`infr_meta_flags`).
+     * @brief [zh] 记录标志（`infr_meta_flags`）。
+     */
+    uint16_t flags;
+    /**
+     * @brief [en] Producer version or minimum capability version.
+     * @brief [zh] 产出方版本或最低能力版本。
+     */
+    uint16_t version;
+    /**
+     * @brief [en] Length of `name` in bytes.
+     * @brief [zh] `name` 的字节数。
+     */
+    uint16_t name_len;
+    /**
+     * @brief [en] Printable-ASCII capability/extension name.
+     * @brief [zh] 可打印 ASCII 的能力/扩展名。
+     */
+    const char *name;
+    /**
+     * @brief [en] Opaque payload length in bytes.
+     * @brief [zh] 不透明载荷的字节数。
+     */
+    uint32_t payload_len;
+    /**
+     * @brief [en] Opaque payload bytes, or null when the payload is empty.
+     * @brief [zh] 不透明载荷字节；载荷为空时为空指针。
+     */
+    const uint8_t *payload;
+} infr_meta_record;
+
+/**
+ * @brief [en] The first required capability an artifact asks for but this reader lacks.
+ * @brief [zh] 产物要求、但本读取器缺少的第一项能力。
+ * @note [en] `name` is a borrowed slice into the caller's image, matching the
+ *            metadata record that named it.
+ * @note [zh] `name` 是调用方映像内的借来切片，指向点名它的那条元数据记录。
+ * @since 0.1.0
+ */
+typedef struct infr_capability_gap {
+    /**
+     * @brief [en] Record kind that could not be satisfied.
+     * @brief [zh] 无法满足的记录种类。
+     */
+    uint16_t kind;
+    /**
+     * @brief [en] Minimum version the artifact required.
+     * @brief [zh] 产物要求的最低版本。
+     */
+    uint16_t required_version;
+    /**
+     * @brief [en] Highest version this reader supports (0 when unknown).
+     * @brief [zh] 本读取器支持的最高版本（未知时为 0）。
+     */
+    uint16_t supported_version;
+    /**
+     * @brief [en] Length of `name` in bytes.
+     * @brief [zh] `name` 的字节数。
+     */
+    uint32_t name_len;
+    /**
+     * @brief [en] Missing capability/extension name, borrowed from the image.
+     * @brief [zh] 缺失的能力/扩展名，借自映像。
+     */
+    const char *name;
+} infr_capability_gap;
+
+/**
+ * @brief [en] Number of records in an opened container's self-description.
+ * @brief [zh] 打开容器中自描述记录的条数。
+ * @param container [en] An opened container.
+ * @param container [zh] 打开后的容器。
+ * @param count [en] Receives the record count; 0 for a container without a
+ *              structured self-description (legacy opaque META bytes).
+ * @param count [zh] 接收记录条数；没有结构化自描述（旧式不透明 META 字节）时为 0。
+ * @param why [en] Optional static refusal reason.
+ * @param why [zh] 可选的静态拒绝理由。
+ * @return [en] `INFR_OK`; `INFR_ERR_INVALID_ARGUMENT` for a null argument or
+ *         malformed metadata.
+ * @return [zh] `INFR_OK`；参数为空或元数据损坏时 `INFR_ERR_INVALID_ARGUMENT`。
+ * @since 0.1.0
+ */
+infr_status infr_container_meta_count(const infr_container *container, uint32_t *count, const char **why);
+
+/**
+ * @brief [en] Read one self-description record by index.
+ * @brief [zh] 按编号读一条自描述记录。
+ * @param container [en] An opened container.
+ * @param container [zh] 打开后的容器。
+ * @param index [en] Zero-based record index.
+ * @param index [zh] 从 0 开始的记录下标。
+ * @param record [en] Receives the borrowed record view.
+ * @param record [zh] 接收借用的记录视图。
+ * @param why [en] Optional static refusal reason.
+ * @param why [zh] 可选的静态拒绝理由。
+ * @return [en] `INFR_OK`; `INFR_ERR_INVALID_ARGUMENT` for a null argument, an
+ *         out-of-range index or malformed metadata.
+ * @return [zh] `INFR_OK`；参数为空、下标越界或元数据损坏时 `INFR_ERR_INVALID_ARGUMENT`。
+ * @since 0.1.0
+ */
+infr_status infr_container_meta_at(const infr_container *container, uint32_t index, infr_meta_record *record,
+                                   const char **why);
+
+/**
+ * @brief [en] Decode one extension record that declares an out-of-tree dtype or
+ *        packed weight format.
+ * @brief [zh] 解码一条声明树外 dtype 或打包权重格式的扩展记录。
+ * @param container [en] An opened container.
+ * @param container [zh] 打开后的容器。
+ * @param name [en] Extension name bytes to match (not NUL-terminated).
+ * @param name [zh] 要匹配的扩展名字节（不以 NUL 结尾）。
+ * @param name_len [en] Length of `name` in bytes.
+ * @param name_len [zh] `name` 的字节数。
+ * @param out [en] Receives the decoded descriptor with copied NUL-terminated
+ *            text and `struct_size` set.
+ * @param out [zh] 接收解码后的描述符；文本被复制并以 NUL 结尾，且设置
+ *            `struct_size`。
+ * @param why [en] Optional static refusal reason.
+ * @param why [zh] 可选的静态拒绝理由。
+ * @return [en] `INFR_OK` when the named extension record decodes; `INFR_ERR_UNSUPPORTED`
+ *         when the extension is absent, its payload is not
+ *         `INFR_EXTENSION_DESCRIPTOR_BYTES` bytes, or its declaration is malformed;
+ *         `INFR_ERR_INVALID_ARGUMENT` for a null container/name/out or an empty name.
+ * @return [zh] 具名扩展记录可解码时返回 `INFR_OK`；扩展不存在、载荷不是
+ *         `INFR_EXTENSION_DESCRIPTOR_BYTES` 字节或声明畸形时返回
+ *         `INFR_ERR_UNSUPPORTED`；空容器/名字/输出或空名字返回
+ *         `INFR_ERR_INVALID_ARGUMENT`。
+ * @note [en] This only decodes the declaration. Whether a target can execute it
+ *            is answered by `infr_extension_query`; unknown required extensions
+ *            stay fail-closed in `infr_container_check_requirements`.
+ * @note [zh] 这里只解码声明。目标能否执行由 `infr_extension_query` 回答；未知的
+ *            必需扩展在 `infr_container_check_requirements` 中保持 fail-closed。
+ * @since 0.1.0
+ */
+infr_status infr_container_extension_find(const infr_container *container, const char *name, uint32_t name_len,
+                                          infr_extension_descriptor *out, const char **why);
+
+/**
+ * @brief [en] Flags on one external-weight table record.
+ * @brief [zh] 外部权重表记录上的标志。
+ * @note [en] Bit 0 mirrors `record_flag_external` in `src/spec/format.yml`; unknown bits are refused.
+ * @note [zh] 第 0 位对应 `src/spec/format.yml` 的 `record_flag_external`；未知位一律拒绝。
+ * @since 0.1.0
+ */
+typedef enum infr_external_weight_flags { /* NOLINT(performance-enum-size) */
+                                          /**
+                                           * @brief [en] External memory is required.
+                                           * @brief [zh] 需要外部内存。
+                                           */
+                                          INFR_EXTERNAL_WEIGHT_FLAG_REQUIRED = 1
+} infr_external_weight_flags;
+
+/**
+ * @brief [en] One decoded record from the optional external-weight table in `INFR_SECTION_TENSORS`.
+ * @brief [zh] 从 `INFR_SECTION_TENSORS` 中可选外部权重表解出的一条记录。
+ * @note [en] `offset` and `length` are relative to a caller-owned memory buffer, not to the `.infr`
+ *            file. This reader only validates and reports the declaration; binding it to a runtime
+ *            slot is deferred to C-02 (ADR-E3).
+ * @note [zh] `offset` 与 `length` 相对于调用方拥有的内存缓冲区，而不是 `.infr` 文件。本读取器
+ *            只校验并报告声明；把它绑定到运行期槽位留待 C-02（ADR-E3）。
+ * @since 0.1.0
+ */
+typedef struct infr_external_weight {
+    /**
+     * @brief [en] Graph slot index this record describes.
+     * @brief [zh] 本记录描述的图槽位下标。
+     */
+    uint32_t slot_index;
+    /**
+     * @brief [en] Record flags (`infr_external_weight_flags`).
+     * @brief [zh] 记录标志（`infr_external_weight_flags`）。
+     */
+    uint32_t flags;
+    /**
+     * @brief [en] Byte offset into the caller's memory buffer.
+     * @brief [zh] 在调用方内存缓冲区中的字节偏移。
+     */
+    uint64_t offset;
+    /**
+     * @brief [en] Byte length of the external payload.
+     * @brief [zh] 外部载荷的字节长度。
+     */
+    uint64_t length;
+    /**
+     * @brief [en] Expected CRC32 (IEEE 802.3) of the external payload bytes.
+     * @brief [zh] 外部载荷字节的期望 CRC32（IEEE 802.3）。
+     */
+    uint32_t crc32;
+} infr_external_weight;
+
+/**
+ * @brief [en] Number of records in the optional external-weight table.
+ * @brief [zh] 可选外部权重表中的记录条数。
+ * @param container [en] An opened container.
+ * @param container [zh] 打开后的容器。
+ * @param count [en] Receives the record count; zero when the container has no table.
+ * @param count [zh] 接收记录条数；容器没有该表时为零。
+ * @param why [en] Optional static refusal reason.
+ * @param why [zh] 可选的静态拒绝理由。
+ * @return [en] `INFR_OK`; `INFR_ERR_INVALID_ARGUMENT` for a null argument, a duplicate section or a
+ *         malformed/truncated table; `INFR_ERR_UNSUPPORTED` for an unknown magic, schema version,
+ *         record flag or a table shape this reader does not implement.
+ * @return [zh] `INFR_OK`；参数为空、重复段或表畸形/截断时 `INFR_ERR_INVALID_ARGUMENT`；魔数、
+ *         schema 版本、记录标志未知或表形状不实现时 `INFR_ERR_UNSUPPORTED`。
+ * @note [en] The section CRC32 is verified before any record is returned. v8 is the first graph
+ *            version that reserves this table; a table in a v2..v7 file is still reported so a
+ *            caller can refuse it explicitly instead of discovering it silently.
+ * @note [zh] 返回任何记录前会先校验段 CRC32。v8 是首个保留该表的图版本；v2..v7 文件中的表仍会
+ *            报告出来，让调用方显式拒绝，而不是悄悄忽略。
+ * @since 0.1.0
+ */
+infr_status infr_container_external_count(const infr_container *container, uint32_t *count, const char **why);
+
+/**
+ * @brief [en] Read one external-weight table record by index.
+ * @brief [zh] 按编号读取一条外部权重表记录。
+ * @param container [en] An opened container.
+ * @param container [zh] 打开后的容器。
+ * @param index [en] Zero-based record index.
+ * @param index [zh] 从 0 开始的记录下标。
+ * @param out [en] Receives the decoded record fields.
+ * @param out [zh] 接收解码后的记录字段。
+ * @param why [en] Optional static refusal reason.
+ * @param why [zh] 可选的静态拒绝理由。
+ * @return [en] `INFR_OK`; `INFR_ERR_INVALID_ARGUMENT` for a null argument, no table, an
+ *         out-of-range index or malformed table; `INFR_ERR_UNSUPPORTED` for an unknown wire word or
+ *         flag.
+ * @return [zh] `INFR_OK`；参数为空、没有表、下标越界或表畸形时 `INFR_ERR_INVALID_ARGUMENT`；
+ *         线格式字或标志未知时 `INFR_ERR_UNSUPPORTED`。
+ * @since 0.1.0
+ */
+infr_status infr_container_external_at(const infr_container *container, uint32_t index, infr_external_weight *out,
+                                       const char **why);
+
+/**
+ * @brief [en] Verify one external-weight record against caller-owned memory.
+ * @brief [zh] 用调用方内存校验一条外部权重记录。
+ * @param container [en] An opened container.
+ * @param container [zh] 打开后的容器。
+ * @param index [en] Zero-based record index.
+ * @param index [zh] 从 0 开始的记录下标。
+ * @param memory [en] Caller-owned external memory buffer; must not be null.
+ * @param memory [zh] 调用方拥有的外部内存缓冲区；不得为空。
+ * @param memory_len [en] Length of `memory` in bytes.
+ * @param memory_len [zh] `memory` 的字节长度。
+ * @param why [en] Optional static refusal reason.
+ * @param why [zh] 可选的静态拒绝理由。
+ * @return [en] `INFR_OK` when the declared range fits `memory` and its CRC32 matches;
+ *         `INFR_ERR_BUFFER_TOO_SMALL` when the range runs past `memory_len`;
+ *         `INFR_ERR_INVALID_ARGUMENT` for a null argument, invalid record or CRC32 mismatch;
+ *         `INFR_ERR_UNSUPPORTED` for an unsupported table word/flag.
+ * @return [zh] 声明区间在 `memory` 内且 CRC32 一致时 `INFR_OK`；区间越过 `memory_len` 时
+ *         `INFR_ERR_BUFFER_TOO_SMALL`；参数为空、记录非法或 CRC32 不匹配时
+ *         `INFR_ERR_INVALID_ARGUMENT`；表字/标志不支持时 `INFR_ERR_UNSUPPORTED`。
+ * @note [en] The reader never retains `memory` and never allocates; CRC32 is table-driven. A
+ *            mismatching payload is refused with the same discipline as a corrupt `GRAPH` section.
+ * @note [zh] 读取器不保留 `memory`、不分配内存；CRC32 使用查表实现。载荷不匹配时按与损坏
+ *            `GRAPH` 段相同的纪律拒绝。
+ * @since 0.1.0
+ */
+infr_status infr_container_external_verify(const infr_container *container, uint32_t index, const void *memory,
+                                           uint64_t memory_len, const char **why);
+
+/**
+ * @brief [en] Decoded advisory plan hint from an `INFRPLAN` payload in `INFR_SECTION_PLAN`.
+ * @brief [zh] 从 `INFR_SECTION_PLAN` 中 `INFRPLAN` 载荷解出的可选计划提示。
+ * @note [en] Every count is advisory: a runtime may recompute it from the graph. The reader validates
+ *            the payload shape only and never forces these values onto planning or execution.
+ * @note [zh] 所有计数都是提示：运行期可以根据图重新计算。本读取器只校验载荷形状，绝不把这些值
+ *            强加给规划或执行。
+ * @since 0.1.0
+ */
+typedef struct infr_plan_hint {
+    /** @brief [en] Size of this structure in bytes. @brief [zh] 本结构的字节数。 */
+    uint32_t struct_size;
+    /** @brief [en] Plan hint schema version. @brief [zh] 计划提示 schema 版本。 */
+    uint32_t version;
+    /** @brief [en] Hint flags; schema 1 defines none and requires zero. @brief [zh] 提示标志；schema 1 未定义标志，必须为零。 */
+    uint32_t flags;
+    /** @brief [en] Advisory slot count. @brief [zh] 提示槽数。 */
+    uint32_t slot_count;
+    /** @brief [en] Advisory node count. @brief [zh] 提示节点数。 */
+    uint32_t node_count;
+    /** @brief [en] Advisory workspace byte estimate. @brief [zh] 提示工作区字节估计。 */
+    uint32_t workspace_bytes;
+} infr_plan_hint;
+
+/**
+ * @brief [en] Decode the optional `INFRPLAN` advisory hint from `INFR_SECTION_PLAN`.
+ * @brief [zh] 从 `INFR_SECTION_PLAN` 解码可选的 `INFRPLAN` 计划提示。
+ * @param container [en] An opened container.
+ * @param container [zh] 打开后的容器。
+ * @param out [en] Receives the decoded hint with `struct_size` set.
+ * @param out [zh] 接收解码后的提示并设置 `struct_size`。
+ * @param why [en] Optional static refusal reason.
+ * @param why [zh] 可选的静态拒绝理由。
+ * @return [en] `INFR_OK` when an `INFRPLAN` payload decodes; `INFR_ERR_UNSUPPORTED` when no plan
+ *         hint is present, the payload is opaque or the legacy `INFRSEQ` marker, or its schema/flags
+ *         are unknown; `INFR_ERR_INVALID_ARGUMENT` for a null argument, duplicate plan-hint section,
+ *         CRC32 mismatch or malformed/truncated/trailing payload.
+ * @return [zh] `INFRPLAN` 载荷可解码时返回 `INFR_OK`；没有计划提示、载荷不透明或为旧式
+ *         `INFRSEQ` 标记、schema/标志未知时返回 `INFR_ERR_UNSUPPORTED`；空参数、重复 plan-hint 段、
+ *         CRC32 不匹配或载荷畸形/截断/尾随时返回 `INFR_ERR_INVALID_ARGUMENT`。
+ * @note [en] The section CRC32 is verified before any field is returned. Old containers whose plan-hint
+ *            section is empty, opaque, or the `INFRSEQ` marker remain valid: this query simply
+ *            reports that no structured hint exists.
+ * @note [zh] 返回任何字段前先校验段 CRC32。plan-hint 段为空、不透明或携带 `INFRSEQ` 标记的旧容器
+ *            仍然合法：本查询只是报告没有结构化提示。
+ * @since 0.1.0
+ */
+infr_status infr_container_plan_hint(const infr_container *container, infr_plan_hint *out, const char **why);
+
+/**
+ * @brief [en] Check all required capabilities in an opened container's self-description.
+ * @brief [zh] 检查打开容器自描述中的全部必需能力。
+ * @param container [en] An opened container.
+ * @param container [zh] 打开后的容器。
+ * @param gap [en] Optional; receives the first unsatisfied required capability.
+ * @param gap [zh] 可选；接收第一项未满足的必需能力。
+ * @param why [en] Optional static refusal reason naming the missing kind.
+ * @param why [zh] 可选的静态拒绝理由，点名缺失的种类。
+ * @return [en] `INFR_OK` when all required capabilities are known (or the
+ *         container has no structured description); `INFR_ERR_UNSUPPORTED` when
+ *         a required op/dtype/feature/backend/extension is missing or too new;
+ *         `INFR_ERR_INVALID_ARGUMENT` for a null container or malformed metadata.
+ * @return [zh] 全部必需能力都被认识（或容器没有结构化自描述）时 `INFR_OK`；缺少或版本过高的
+ *         必需 op/dtype/feature/backend/extension 返回 `INFR_ERR_UNSUPPORTED`；容器为空或
+ *         元数据损坏返回 `INFR_ERR_INVALID_ARGUMENT`。
+ * @note [en] This is the fail-closed check: `infr_blob_graph_open` calls it on
+ *            the container path, and a caller that opens only the container can
+ *            call it explicitly to obtain the named gap in `gap`.
+ * @note [zh] 这是 fail-closed 检查：`infr_blob_graph_open` 在容器路径上会调用它，
+ *           只打开容器的调用方也可显式调用，通过 `gap` 得到具名缺口。
+ * @since 0.1.0
+ */
+infr_status infr_container_check_requirements(const infr_container *container, infr_capability_gap *gap,
+                                              const char **why);
+
 #ifdef __cplusplus
 }
 #endif

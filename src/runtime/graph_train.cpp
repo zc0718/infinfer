@@ -10,6 +10,7 @@
 #include "transpose_internal.hpp"
 
 #include <cmath>
+#include <cstring>
 
 /*!
  * @ingroup group_runtime
@@ -147,10 +148,15 @@ infr_status infr_graph_backward(infr_graph* graph) {
        */
             continue;
         }
-        float* g = as_floats(graph->grad[s]);
-        for (uint32_t i = 0U; i < graph->slots[s].elem_count; ++i) {
-            g[i] = 0.0F;
-        }
+        /* Zero the slot's own allocation, not an assumed float array: width-4 index slots
+         * are legal in a GRAD graph, and a future dtype must not turn this clear into an
+         * overrun again.
+         *
+         * 清零按槽自己的分配宽度来，而不是假定成 float 数组：width-4 下标槽在 GRAD 图里合法，
+         * 未来新增 dtype 也不能让这次清零再次越界。 */
+        std::memset(graph->grad[s], 0,
+                    static_cast<std::size_t>(graph->slots[s].elem_count) *
+                        static_cast<std::size_t>(infr_detail_dtype_size(slot_dtype(graph->slots[s]))));
     }
     float* scratch = as_floats(graph->scratch);
 

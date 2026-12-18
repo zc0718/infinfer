@@ -1,0 +1,43 @@
+/* Generated from src/kernel/matrix.yml by .github/project/registry_gate.py. */
+/* Do not edit by hand; run `.github/project/registry_gate.py --write` after changing the matrix. */
+
+#define INFR_KERNEL_ROWS_ARM_M 4U
+#define INFR_KERNEL_ROWS_ARM_NEON 25U
+#define INFR_KERNEL_ROWS_RVV 23U
+#define INFR_KERNEL_ROWS_SCALAR 64U
+#define INFR_KERNEL_ROWS_VENDOR 2U
+#define INFR_KERNEL_ROWS_X86 12U
+
+#ifndef INFR_KERNEL_REGISTRY_EXTRA_ROWS
+#define INFR_KERNEL_REGISTRY_EXTRA_ROWS 0U
+#endif
+
+#if defined(__SSE2__)
+#define INFR_KERNEL_ACTIVE_X86 INFR_KERNEL_ROWS_X86
+#else
+#define INFR_KERNEL_ACTIVE_X86 0U
+#endif
+#if defined(__ARM_NEON)
+#define INFR_KERNEL_ACTIVE_ARM_NEON INFR_KERNEL_ROWS_ARM_NEON
+#else
+#define INFR_KERNEL_ACTIVE_ARM_NEON 0U
+#endif
+#if defined(__ARM_FEATURE_DSP)
+#define INFR_KERNEL_ACTIVE_ARM_M INFR_KERNEL_ROWS_ARM_M
+#else
+#define INFR_KERNEL_ACTIVE_ARM_M 0U
+#endif
+#if defined(__riscv_vector)
+#define INFR_KERNEL_ACTIVE_RVV INFR_KERNEL_ROWS_RVV
+#else
+#define INFR_KERNEL_ACTIVE_RVV 0U
+#endif
+#if defined(INFR_WITH_CMSIS_NN) && defined(ARM_NN_ENABLE_F32) && ARM_NN_ENABLE_F32
+#define INFR_KERNEL_ACTIVE_VENDOR INFR_KERNEL_ROWS_VENDOR
+#else
+#define INFR_KERNEL_ACTIVE_VENDOR 0U
+#endif
+
+#define INFR_KERNEL_TABLE_CAPACITY (INFR_KERNEL_ROWS_SCALAR + INFR_KERNEL_ACTIVE_X86 + \
+    INFR_KERNEL_ACTIVE_ARM_NEON + INFR_KERNEL_ACTIVE_ARM_M + INFR_KERNEL_ACTIVE_RVV + \
+    INFR_KERNEL_ACTIVE_VENDOR + INFR_KERNEL_REGISTRY_EXTRA_ROWS)

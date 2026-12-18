@@ -131,6 +131,104 @@ typedef enum infr_dtype { /* NOLINT(performance-enum-size): these are C ABI enum
 } infr_dtype;
 
 /**
+ * @brief [en] Read-only facts about one built-in scalar dtype.
+ * @brief [zh] 一个内置标量 dtype 的只读事实。
+ * @note [en] The fields are generated from `src/spec/vocab.yml`; the table is
+ *            static, so the returned record lives as long as the library. Packed
+ *            weight formats are not scalar dtypes and have no record here.
+ * @note [zh] 字段由 `src/spec/vocab.yml` 生成；表是静态的，所以返回的记录与库同寿。
+ *            打包权重格式不是标量 dtype，在这里没有记录。
+ * @since 0.1.0
+ */
+typedef struct infr_dtype_info {
+    /**
+     * @brief [en] The dtype this record describes.
+     * @brief [zh] 本记录描述的 dtype。
+     */
+    infr_dtype dtype;
+    /**
+     * @brief [en] Bytes per element (1, 2 or 4).
+     * @brief [zh] 每元素字节数（1、2 或 4）。
+     */
+    uint32_t size;
+    /**
+     * @brief [en] Stored wire code, or 0 when this dtype is not stored in a blob.
+     * @brief [zh] 存储线格式码；该 dtype 不进入 blob 存储时为 0。
+     */
+    uint32_t wire_code;
+    /**
+     * @brief [en] Nonzero for an IEEE-style float dtype, zero for an integer dtype.
+     * @brief [zh] IEEE 风格浮点 dtype 非零，整数 dtype 为 0。
+     */
+    uint8_t is_float;
+    /**
+     * @brief [en] Nonzero for a signed dtype, zero for an unsigned dtype.
+     * @brief [zh] 有符号 dtype 非零，无符号 dtype 为 0。
+     */
+    uint8_t is_signed;
+    /**
+     * @brief [en] Nonzero when a blob slot may store this dtype.
+     * @brief [zh] blob 槽可以存储该 dtype 时非零。
+     */
+    uint8_t stored;
+    /**
+     * @brief [en] Stable short name used by diagnostics and the manifest.
+     * @brief [zh] 诊断与 manifest 使用的稳定短名。
+     */
+    const char *name;
+    /**
+     * @brief [en] NumPy dtype spelling used by the Python binding; bf16 is the
+     *        raw `uint16` view.
+     * @brief [zh] Python 绑定使用的 NumPy dtype 拼写；bf16 是原始 `uint16` 视图。
+     */
+    const char *numpy;
+    /**
+     * @brief [en] ONNX TensorProto spelling for this dtype.
+     * @brief [zh] 该 dtype 的 ONNX TensorProto 拼写。
+     */
+    const char *onnx;
+    /**
+     * @brief [en] TFLite TensorType spelling for this dtype.
+     * @brief [zh] 该 dtype 的 TFLite TensorType 拼写。
+     */
+    const char *tflite;
+    /**
+     * @brief [en] First blob wire version that may store this dtype, or 0 when it is not
+     *        stored in a blob.
+     * @brief [zh] 可以存储该 dtype 的首个 blob 线格式版本；不进入 blob 存储时为 0。
+     */
+    uint32_t since_version;
+    /**
+     * @brief [en] Bit mask of supported `infr_quant_kind` values: bit `kind` is set when
+     *        `infr_quant_kind_get_info(kind)` is a legal scheme for this dtype.
+     * @brief [zh] 支持的 `infr_quant_kind` 位掩码：位 `kind` 置位表示该 dtype 合法支持
+     *        `infr_quant_kind_get_info(kind)` 对应的方案。
+     */
+    uint32_t quant_mask;
+    /**
+     * @brief [en] Numeric ONNX TensorProto code matching `onnx`.
+     * @brief [zh] 与 `onnx` 对应的 ONNX TensorProto 数值码。
+     */
+    uint32_t onnx_code;
+    /**
+     * @brief [en] Numeric TFLite TensorType code matching `tflite`.
+     * @brief [zh] 与 `tflite` 对应的 TFLite TensorType 数值码。
+     */
+    uint32_t tflite_code;
+} infr_dtype_info;
+
+/**
+ * @brief [en] Look up the facts for a built-in dtype; NULL when unknown.
+ * @brief [zh] 查找一个内置 dtype 的事实；未知时返回 NULL。
+ * @param dtype [en] Dtype value.
+ * @param dtype [zh] dtype 值。
+ * @return [en] Pointer to the static record, or NULL for an unknown value.
+ * @return [zh] 指向静态记录的指针；未知值返回 NULL。
+ * @since 0.1.0
+ */
+const infr_dtype_info *infr_dtype_get_info(infr_dtype dtype);
+
+/**
  * @brief [en] Quantization scheme a kernel is instantiated for.
  * @brief [zh] 内核被实例化时的量化方案。
  * @since 0.1.0
@@ -164,6 +262,376 @@ typedef enum infr_quant_kind { /* NOLINT(performance-enum-size): these are C ABI
                                 */
                                INFR_QUANT_PER_GROUP = 3
 } infr_quant_kind;
+
+/**
+ * @brief [en] Read-only facts about one quantization scheme.
+ * @brief [zh] 一种量化方案的只读事实。
+ * @note [en] Fields are generated from `src/spec/vocab.yml`; the returned record lives as
+ *            long as the library. Packed weight formats are declared through extension
+ *            records, not by adding a new scalar dtype or quant kind.
+ * @note [zh] 字段由 `src/spec/vocab.yml` 生成；返回记录与库同寿。打包权重格式通过扩展记录
+ *            声明，而不是新增标量 dtype 或 quant kind。
+ * @since 0.1.0
+ */
+typedef struct infr_quant_kind_info {
+    /**
+     * @brief [en] The quant kind this record describes.
+     * @brief [zh] 本记录描述的量化方案。
+     */
+    infr_quant_kind kind;
+    /**
+     * @brief [en] Nonzero when the scheme carries a scale.
+     * @brief [zh] 该方案携带 scale 时非零。
+     */
+    uint8_t uses_scale;
+    /**
+     * @brief [en] Nonzero when the scheme carries a zero point.
+     * @brief [zh] 该方案携带 zero point 时非零。
+     */
+    uint8_t uses_zero_point;
+    /**
+     * @brief [en] Nonzero when scale/zero point vary per channel.
+     * @brief [zh] scale/zero point 逐通道变化时非零。
+     */
+    uint8_t per_channel;
+    /**
+     * @brief [en] Nonzero when scale varies per group along the dot axis.
+     * @brief [zh] 沿点积轴逐组变化 scale 时非零。
+     */
+    uint8_t per_group;
+    /**
+     * @brief [en] Stable short name used by the manifest and diagnostics.
+     * @brief [zh] manifest 与诊断使用的稳定短名。
+     */
+    const char *name;
+} infr_quant_kind_info;
+
+/**
+ * @brief [en] Look up the facts for a quant kind; NULL when unknown.
+ * @brief [zh] 查找一种量化方案的事实；未知时返回 NULL。
+ * @param kind [en] Quant kind value.
+ * @param kind [zh] 量化方案值。
+ * @return [en] Pointer to the static record, or NULL for an unknown value.
+ * @return [zh] 指向静态记录的指针；未知值返回 NULL。
+ * @since 0.1.0
+ */
+const infr_quant_kind_info *infr_quant_kind_get_info(infr_quant_kind kind);
+
+/**
+ * @brief [en] Flag on an `infr_op_descriptor`: the operator accepts a fused activation.
+ * @brief [zh] `infr_op_descriptor` 上的标志：该算子接受融合激活。
+ * @since 0.1.0
+ */
+#define INFR_OP_DESCRIPTOR_FLAG_ACCEPTS_ACTIVATION 1U /* NOLINT(cppcoreguidelines-macro-usage) */
+
+/**
+ * @brief [en] Flag on an `infr_attr_descriptor`: the attribute has no default and is required.
+ * @brief [zh] `infr_attr_descriptor` 上的标志：该属性没有默认值，属于必需属性。
+ * @since 0.1.0
+ */
+#define INFR_ATTR_FLAG_REQUIRED 1U /* NOLINT(cppcoreguidelines-macro-usage) */
+
+/**
+ * @brief [en] Read-only descriptor for one graph operator generated from `src/spec/vocab.yml`.
+ * @brief [zh] 从 `src/spec/vocab.yml` 生成的单个图算子只读描述符。
+ * @note [en] All string fields point at static generated strings and are comma-joined lists when the
+ *            source carries a list (empty string for an empty/null entry). `version` is the
+ *            `op_schema_version` of the manifest. This is metadata for validation and dispatch;
+ *            execution hooks remain a separate contract.
+ * @note [zh] 所有字符串字段都指向静态生成串；源码为列表时用逗号拼接（空/空项为空串）。`version`
+ *            是 manifest 的 `op_schema_version`。本记录是校验与分发的元数据；执行钩子仍属另一份契约。
+ * @since 0.1.0
+ */
+typedef struct infr_op_descriptor {
+    /** @brief [en] Size of this structure in bytes. @brief [zh] 本结构的字节数。 */
+    uint32_t struct_size;
+    /** @brief [en] Descriptor schema version from `op_schema_version`. @brief [zh] 来自 `op_schema_version` 的描述符 schema 版本。 */
+    uint32_t version;
+    /** @brief [en] Stable wire operator code. @brief [zh] 稳定的线格式算子码。 */
+    uint32_t code;
+    /** @brief [en] Minimum input operand count. @brief [zh] 最少输入操作数个数。 */
+    uint32_t arity_min;
+    /** @brief [en] Maximum input operand count. @brief [zh] 最多输入操作数个数。 */
+    uint32_t arity;
+    /** @brief [en] Number of output slots. @brief [zh] 输出槽个数。 */
+    uint32_t outputs;
+    /** @brief [en] Flags (`INFR_OP_DESCRIPTOR_FLAG_*`). @brief [zh] 标志（`INFR_OP_DESCRIPTOR_FLAG_*`）。 */
+    uint32_t flags;
+    /** @brief [en] Stable operator name. @brief [zh] 稳定算子名。 */
+    const char *name;
+    /** @brief [en] Handler key consumed by lowering/dispatch. @brief [zh] lowering/分发消费的处理键。 */
+    const char *handler;
+    /** @brief [en] Lowering rule (`direct`, `alias:*`, `declaration`, `activated`, `declined`). @brief [zh] lowering 规则（`direct`、`alias:*`、`declaration`、`activated`、`declined`）。 */
+    const char *lowering;
+    /** @brief [en] Comma-joined operand role names. @brief [zh] 逗号拼接的操作数角色名。 */
+    const char *roles;
+    /** @brief [en] Comma-joined attribute names declared by this operator. @brief [zh] 本算子声明的属性名（逗号拼接）。 */
+    const char *attrs;
+    /** @brief [en] Layout key. @brief [zh] 布局键。 */
+    const char *layout;
+    /** @brief [en] Backend capability key. @brief [zh] 后端能力键。 */
+    const char *backend;
+    /** @brief [en] Linked `matrix.yml` row name, or empty when none. @brief [zh] 链接的 `matrix.yml` 行名；无则空串。 */
+    const char *matrix;
+    /** @brief [en] Comma-joined dtype/quant capability pairs from the linked matrix row. @brief [zh] 链接矩阵行的 dtype/quant 能力对（逗号拼接）。 */
+    const char *dtype_quant;
+    /** @brief [en] Comma-joined ONNX mapping names. @brief [zh] ONNX 映射名（逗号拼接）。 */
+    const char *onnx;
+    /** @brief [en] Comma-joined TFLite mapping names. @brief [zh] TFLite 映射名（逗号拼接）。 */
+    const char *tflite;
+    /** @brief [en] Gradient status word from the matrix row. @brief [zh] 矩阵行的梯度状态词。 */
+    const char *grad;
+    /** @brief [en] Comma-joined test/claim keys from the matrix row. @brief [zh] 矩阵行的测试/主张键（逗号拼接）。 */
+    const char *tests;
+} infr_op_descriptor;
+
+/**
+ * @brief [en] Type of one manifest-declared operator attribute.
+ * @brief [zh] manifest 声明的单个算子属性类型。
+ * @since 0.1.0
+ */
+typedef enum infr_attr_type {
+    /** @brief [en] Unsigned 32-bit scalar. @brief [zh] 无符号 32 位标量。 */
+    INFR_ATTR_U32 = 1,
+    /** @brief [en] Signed 32-bit scalar. @brief [zh] 有符号 32 位标量。 */
+    INFR_ATTR_I32 = 2,
+    /** @brief [en] 32-bit float scalar. @brief [zh] 32 位浮点标量。 */
+    INFR_ATTR_F32 = 3,
+    /** @brief [en] Boolean scalar. @brief [zh] 布尔标量。 */
+    INFR_ATTR_BOOL = 4,
+    /** @brief [en] Two unsigned 32-bit values. @brief [zh] 两个无符号 32 位值。 */
+    INFR_ATTR_U32X2 = 5,
+    /** @brief [en] Four unsigned 32-bit values. @brief [zh] 四个无符号 32 位值。 */
+    INFR_ATTR_U32X4 = 6,
+    /** @brief [en] Eight unsigned 32-bit values. @brief [zh] 八个无符号 32 位值。 */
+    INFR_ATTR_U32X8 = 7,
+    /** @brief [en] Four signed 64-bit values. @brief [zh] 四个有符号 64 位值。 */
+    INFR_ATTR_I64X4 = 8,
+    /** @brief [en] Activation name from the `activations` table. @brief [zh] 来自 `activations` 表的激活名。 */
+    INFR_ATTR_ACTIVATION = 9,
+    /** @brief [en] Enumerated string value. @brief [zh] 枚举字符串值。 */
+    INFR_ATTR_ENUM = 10
+} infr_attr_type;
+
+/**
+ * @brief [en] Read-only schema descriptor for one operator attribute from `src/spec/vocab.yml`.
+ * @brief [zh] 从 `src/spec/vocab.yml` 生成的单个算子属性 schema 描述符。
+ * @since 0.1.0
+ */
+typedef struct infr_attr_descriptor {
+    /** @brief [en] Size of this structure in bytes. @brief [zh] 本结构的字节数。 */
+    uint32_t struct_size;
+    /** @brief [en] Attribute schema version from `attr_schema_version`. @brief [zh] 来自 `attr_schema_version` 的属性 schema 版本。 */
+    uint32_t version;
+    /** @brief [en] Attribute name. @brief [zh] 属性名。 */
+    const char *name;
+    /** @brief [en] Attribute value type. @brief [zh] 属性值类型。 */
+    infr_attr_type type;
+    /** @brief [en] Flags (`INFR_ATTR_FLAG_REQUIRED`). @brief [zh] 标志（`INFR_ATTR_FLAG_REQUIRED`）。 */
+    uint32_t flags;
+    /** @brief [en] Canonical default text, or empty when the attribute is required. @brief [zh] 规范默认值文本；必需属性为空串。 */
+    const char *default_value;
+    /** @brief [en] Comma-joined allowed names for enum/activation types. @brief [zh] 枚举/激活类型允许的名字（逗号拼接）。 */
+    const char *values;
+} infr_attr_descriptor;
+
+/**
+ * @brief [en] Number of generated operator descriptors.
+ * @brief [zh] 生成的算子描述符条数。
+ * @return [en] The number of wire operators in the manifest.
+ * @return [zh] manifest 中线格式算子的个数。
+ * @since 0.1.0
+ */
+uint32_t infr_op_count(void);
+
+/**
+ * @brief [en] Look up an operator descriptor by wire code; NULL when unknown.
+ * @brief [zh] 按线格式码查找算子描述符；未知时返回 NULL。
+ * @param code [en] Wire operator code.
+ * @param code [zh] 线格式算子码。
+ * @return [en] Pointer to the static descriptor, or NULL when the code is not declared.
+ * @return [zh] 指向静态描述符的指针；码未声明时返回 NULL。
+ * @note [en] The returned record and its strings live as long as the library; callers must not
+ *            free or modify them.
+ * @note [zh] 返回记录及其字符串与库同寿；调用方不得释放或修改。
+ * @since 0.1.0
+ */
+const infr_op_descriptor *infr_op_get_info(uint32_t code);
+
+/**
+ * @brief [en] Look up an operator descriptor by exact name; NULL when unknown.
+ * @brief [zh] 按精确名字查找算子描述符；未知时返回 NULL。
+ * @param name [en] NUL-terminated operator name.
+ * @param name [zh] 以 NUL 结尾的算子名。
+ * @return [en] Pointer to the static descriptor, or NULL for a null/unknown name.
+ * @return [zh] 指向静态描述符的指针；空名或未知名字返回 NULL。
+ * @since 0.1.0
+ */
+const infr_op_descriptor *infr_op_get_info_by_name(const char *name);
+
+/**
+ * @brief [en] Number of generated attribute schema descriptors.
+ * @brief [zh] 生成的属性 schema 描述符条数。
+ * @return [en] The number of attributes in the manifest schema.
+ * @return [zh] manifest schema 中的属性个数。
+ * @since 0.1.0
+ */
+uint32_t infr_attr_count(void);
+
+/**
+ * @brief [en] Look up an attribute descriptor by sorted index.
+ * @brief [zh] 按排序下标查找属性描述符。
+ * @param index [en] Zero-based index; out-of-range returns NULL.
+ * @param index [zh] 从 0 开始的下标；越界返回 NULL。
+ * @return [en] Pointer to the static descriptor, or NULL when out of range.
+ * @return [zh] 指向静态描述符的指针；越界时返回 NULL。
+ * @since 0.1.0
+ */
+const infr_attr_descriptor *infr_attr_get_info_at(uint32_t index);
+
+/**
+ * @brief [en] Look up an attribute descriptor by exact name; NULL when unknown.
+ * @brief [zh] 按精确名字查找属性描述符；未知时返回 NULL。
+ * @param name [en] NUL-terminated attribute name.
+ * @param name [zh] 以 NUL 结尾的属性名。
+ * @return [en] Pointer to the static descriptor, or NULL for a null/unknown name.
+ * @return [zh] 指向静态描述符的指针；空名或未知名字返回 NULL。
+ * @since 0.1.0
+ */
+const infr_attr_descriptor *infr_attr_get_info(const char *name);
+
+/**
+ * @brief [en] Fixed payload size of one extension descriptor record in bytes.
+ * @brief [zh] 一条扩展描述符记录载荷的固定字节数。
+ * @since 0.1.0
+ */
+#define INFR_EXTENSION_DESCRIPTOR_BYTES 24U /* NOLINT(cppcoreguidelines-macro-usage) */
+
+/**
+ * @brief [en] What an out-of-tree extension descriptor declares.
+ * @brief [zh] 一个树外扩展描述符声明的内容种类。
+ * @note [en] Scalar dtype extensions and packed weight formats are deliberately
+ *            separate kinds. A packed weight format must not masquerade as a
+ *            scalar dtype, and neither adds a value to `infr_dtype` or
+ *            `infr_quant_kind`.
+ * @note [zh] 标量 dtype 扩展与打包权重格式刻意分成两种 kind。打包格式不得伪装成
+ *            标量 dtype，两者都不向 `infr_dtype` 或 `infr_quant_kind` 增加值。
+ * @since 0.1.0
+ */
+typedef enum infr_extension_kind {
+    /** @brief [en] Out-of-tree scalar element type. @brief [zh] 树外标量元素类型。 */
+    INFR_EXTENSION_DTYPE = 1,
+    /** @brief [en] Packed weight format (e.g. 4-bit grouped weights). @brief [zh] 打包权重格式（如 4 位分组权重）。 */
+    INFR_EXTENSION_WEIGHT_FORMAT = 2
+} infr_extension_kind;
+
+/**
+ * @brief [en] Semantic bits carried by an extension descriptor.
+ * @brief [zh] 扩展描述符携带的语义位。
+ * @since 0.1.0
+ */
+typedef enum infr_extension_flags {
+    /** @brief [en] Payload is packed rather than one element per lane. @brief [zh] 载荷经过打包，而非每通道一个元素。 */
+    INFR_EXTENSION_FLAG_PACKED = 1U << 0,
+    /** @brief [en] Element is floating point. @brief [zh] 元素为浮点。 */
+    INFR_EXTENSION_FLAG_FLOAT = 1U << 1,
+    /** @brief [en] Element is signed. @brief [zh] 元素为有符号。 */
+    INFR_EXTENSION_FLAG_SIGNED = 1U << 2,
+    /** @brief [en] Descriptor requires a scale. @brief [zh] 描述符需要 scale。 */
+    INFR_EXTENSION_FLAG_SCALE = 1U << 3,
+    /** @brief [en] Descriptor requires a zero point. @brief [zh] 描述符需要 zero point。 */
+    INFR_EXTENSION_FLAG_ZERO_POINT = 1U << 4,
+    /** @brief [en] Descriptor carries grouped-scale semantics. @brief [zh] 描述符携带逐组 scale 语义。 */
+    INFR_EXTENSION_FLAG_GROUP = 1U << 5
+} infr_extension_flags;
+
+/**
+ * @brief [en] Decoded declaration of an out-of-tree dtype or packed weight format.
+ * @brief [zh] 一个树外 dtype 或打包权重格式的解码声明。
+ * @note [en] Built-ins live in `infr_dtype_info`; this record is the only door
+ *            for a non-builtin element type or packing. `name` and
+ *            `capability` are copied and NUL-terminated so the record does not
+ *            borrow the container image. `struct_size` is validated by
+ *            `infr_extension_query`.
+ * @note [zh] 内置类型在 `infr_dtype_info` 中；本记录是获得非内置元素类型或打包的
+ *            唯一入口。`name` 与 `capability` 会被复制并以 NUL 结尾，因此记录不
+ *            借用容器映像。`struct_size` 由 `infr_extension_query` 校验。
+ * @since 0.1.0
+ */
+typedef struct infr_extension_descriptor {
+    /** @brief [en] Size of this record in bytes. @brief [zh] 本记录的字节数。 */
+    uint32_t struct_size;
+    /** @brief [en] Minimum descriptor version from the extension record. @brief [zh] 扩展记录中的最低描述符版本。 */
+    uint32_t version;
+    /** @brief [en] Scalar dtype or packed weight format. @brief [zh] 标量 dtype 或打包权重格式。 */
+    infr_extension_kind kind;
+    /** @brief [en] Semantic flags (`infr_extension_flags`). @brief [zh] 语义标志（`infr_extension_flags`）。 */
+    uint32_t flags;
+    /** @brief [en] Logical bits per element, 1..64. @brief [zh] 每个元素的逻辑位数，1..64。 */
+    uint32_t element_bits;
+    /** @brief [en] Physical packing word bits, 0 for unpacked. @brief [zh] 物理打包字位数；未打包时为 0。 */
+    uint32_t pack_bits;
+    /** @brief [en] Group size for grouped scales, 0 when ungrouped. @brief [zh] 逐组 scale 的组大小；不分组时为 0。 */
+    uint32_t group_size;
+    /** @brief [en] NUL-terminated extension name copied from the record. @brief [zh] 从记录复制的、以 NUL 结尾的扩展名。 */
+    char name[32];
+    /** @brief [en] NUL-terminated dequantize/handler capability name. @brief [zh] 以 NUL 结尾的反量化/处理器能力名。 */
+    char capability[24];
+} infr_extension_descriptor;
+
+/**
+ * @brief [en] Result of matching an extension descriptor against target capabilities.
+ * @brief [zh] 扩展描述符与目标能力集合匹配的结果。
+ * @since 0.1.0
+ */
+typedef struct infr_extension_decision {
+    /** @brief [en] Size of this record in bytes. @brief [zh] 本记录的字节数。 */
+    uint32_t struct_size;
+    /** @brief [en] Nonzero when an exact capability match was found. @brief [zh] 找到精确能力匹配时非零。 */
+    uint32_t supported;
+    /** @brief [en] Version the artifact needs. @brief [zh] 产物需要的版本。 */
+    uint32_t required_version;
+    /** @brief [en] Highest matching capability version found (0 when no candidate). @brief [zh] 找到的最高匹配能力版本（无候选为 0）。 */
+    uint32_t supported_version;
+    /** @brief [en] Static refusal reason, or NULL when supported. @brief [zh] 静态拒绝理由；受支持时为 NULL。 */
+    const char *reason;
+} infr_extension_decision;
+
+/**
+ * @brief [en] Match one extension descriptor against an explicit target capability set.
+ * @brief [zh] 将一条扩展描述符与显式目标能力集合匹配。
+ * @param needed [en] Descriptor declared by the artifact; `struct_size` must be
+ *               `sizeof(infr_extension_descriptor)`.
+ * @param needed [zh] 产物声明的描述符；`struct_size` 必须是
+ *               `sizeof(infr_extension_descriptor)`。
+ * @param capabilities [en] Target capability descriptors, or NULL when the target
+ *                     has no extension support.
+ * @param capabilities [zh] 目标能力描述符；目标不支持扩展时传 NULL。
+ * @param capability_count [en] Number of entries in `capabilities`; ignored when
+ *                         `capabilities` is NULL.
+ * @param capability_count [zh] `capabilities` 中的条目数；`capabilities` 为 NULL
+ *                        时忽略。
+ * @param out [en] Receives the decision; `struct_size` is set on entry.
+ * @param out [zh] 接收判定结果；入口处设置 `struct_size`。
+ * @return [en] `INFR_OK` for an exact supported match; `INFR_ERR_UNSUPPORTED`
+ *         when the descriptor is malformed, a packed format masquerades as a
+ *         scalar dtype, or no capability matches (the gap is reported in `out`);
+ *         `INFR_ERR_INVALID_ARGUMENT` for a null argument, a bad `struct_size`,
+ *         or a bad `out->struct_size`.
+ * @return [zh] 精确匹配受支持时返回 `INFR_OK`；描述符畸形、打包格式伪装成标量
+ *         dtype 或无能力匹配时返回 `INFR_ERR_UNSUPPORTED`（缺口写在 `out`）；
+ *         空参数、`struct_size` 不对或 `out->struct_size` 不对返回
+ *         `INFR_ERR_INVALID_ARGUMENT`。
+ * @note [en] A descriptor with no matching target capability reports
+ *            `required_version` against `supported_version == 0`; the same
+ *            needs-vs-caps shape the container requirement check uses.
+ * @note [zh] 没有目标能力匹配时，`required_version` 对 `supported_version == 0`，
+ *            与容器需求检查相同的 needs-vs-caps 形状。
+ * @since 0.1.0
+ */
+infr_status infr_extension_query(const infr_extension_descriptor *needed,
+                                 const infr_extension_descriptor *const *capabilities, uint32_t capability_count,
+                                 infr_extension_decision *out);
 
 /**
  * @brief [en] Resolved quantization parameters for one kernel invocation.

@@ -147,7 +147,14 @@ MAX_OPSET = 20
 # One spelling, so `initializers` and `shape_constants` cannot disagree about what 7 means.
 # 本导入器只接受的两类初始化器：浮点权重与整数形状常量。只在此处写一次，
 # 好让 `initializers` 与 `shape_constants` 对“7 是什么”没有第二种说法。
-_DTYPES = {"float32": 1, "int32": 6, "int64": 7}
+# Built-in ONNX TensorProto codes come from the generated L0 table. `int64` is only ONNX
+# shape/constant metadata (the library has no int64 slot dtype), so it stays a local
+# conversion constant.
+_DTYPES = {
+    "float32": blobfmt.BUILTIN_DTYPES["f32"]["onnx_code"],
+    "int32": blobfmt.BUILTIN_DTYPES["i32"]["onnx_code"],
+    "int64": 7,
+}
 
 
 class Unsupported(Exception):

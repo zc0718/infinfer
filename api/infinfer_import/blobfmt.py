@@ -66,7 +66,262 @@ import pathlib
 import struct
 import sys
 
-MAGIC = b"INFRKAT\0"
+try:  # imported as a package
+    from .format_py_generated import (
+        CONTAINER_ALIGN,
+        CONTAINER_HEADER_FIXED,
+        CONTAINER_MAGIC,
+        CONTAINER_MAX_SECTIONS,
+        CONTAINER_SECTION_STRIDE,
+        CONTAINER_VERSION,
+        CONTAINER_VERSION_OFFSET,
+        GRAPH_NODE_COUNT_OFFSET,
+        GRAPH_RESERVED_OFFSET,
+        GRAPH_SLOT_COUNT_OFFSET,
+        GRAPH_VERSION_OFFSET,
+        HEADER_SIZE,
+        MAGIC,
+        META_FEATURES,
+        META_FLAG_REQUIRED,
+        META_HEADER_SIZE,
+        META_KIND_EXTENSION,
+        META_KIND_HINT,
+        META_KIND_PRODUCER,
+        META_KIND_REQUIRE_BACKEND,
+        META_KIND_REQUIRE_DTYPE,
+        META_KIND_REQUIRE_FEATURE,
+        META_KIND_REQUIRE_OP,
+        META_MAGIC,
+        META_PRODUCER_NAME,
+        META_PRODUCER_VERSION,
+        META_RECORD_COUNT_OFFSET,
+        META_RECORD_FLAGS_OFFSET,
+        META_RECORD_HEADER_SIZE,
+        META_RECORD_KIND_OFFSET,
+        META_RECORD_NAME_LEN_OFFSET,
+        META_RECORD_PAYLOAD_LEN_OFFSET,
+        META_RECORD_RESERVED_OFFSET,
+        META_RECORD_VERSION_OFFSET,
+        META_SCHEMA_VERSION,
+        NODE_SIZE,
+        NODE_SIZE_BY_VERSION,
+        NODE_SIZE_V4,
+        NODE_SIZE_V5,
+        NODE_SIZE_V6,
+        NODE_SIZE_V7,
+        REF_MAX,
+        REF_MAX_V5,
+        SECTION_CHECKSUM,
+        SECTION_FLAG_REQUIRED,
+        SECTION_GRAPH,
+        SECTION_META,
+        SECTION_PLAN,
+        SECTION_STATE,
+        SECTION_TENSORS,
+        SLOT_HEADER_SIZE,
+        SLOT_HEADER_SIZE_V3,
+        SUPPORTED_VERSIONS,
+        VERSION,
+        VERSION_V2,
+        VERSION_V4,
+        VERSION_V5,
+        VERSION_V6,
+        VERSION_V7,
+        VERSION_SHAPES,
+    )
+    from .vocab_py_generated import (
+        ACT,
+        ATTR_SCHEMA,
+        ATTR_SCHEMA_VERSION,
+        BUILTIN_DTYPES,
+        DTYPE_BF16,
+        DTYPE_F16,
+        DTYPE_F32,
+        DTYPE_I8,
+        DTYPE_I32,
+        DTYPE_NAMES,
+        ELEM_SIZE,
+        OP,
+        OP_DESCRIPTORS,
+        OP_SCHEMA_VERSION,
+        QUANT,
+        QUANT_INFO,
+    )
+except ImportError:  # QA scripts import `blobfmt` as a top-level module
+    from format_py_generated import (  # type: ignore[no-redef]
+        CONTAINER_ALIGN,
+        CONTAINER_HEADER_FIXED,
+        CONTAINER_MAGIC,
+        CONTAINER_MAX_SECTIONS,
+        CONTAINER_SECTION_STRIDE,
+        CONTAINER_VERSION,
+        CONTAINER_VERSION_OFFSET,
+        GRAPH_NODE_COUNT_OFFSET,
+        GRAPH_RESERVED_OFFSET,
+        GRAPH_SLOT_COUNT_OFFSET,
+        GRAPH_VERSION_OFFSET,
+        HEADER_SIZE,
+        MAGIC,
+        META_FEATURES,
+        META_FLAG_REQUIRED,
+        META_HEADER_SIZE,
+        META_KIND_EXTENSION,
+        META_KIND_HINT,
+        META_KIND_PRODUCER,
+        META_KIND_REQUIRE_BACKEND,
+        META_KIND_REQUIRE_DTYPE,
+        META_KIND_REQUIRE_FEATURE,
+        META_KIND_REQUIRE_OP,
+        META_MAGIC,
+        META_PRODUCER_NAME,
+        META_PRODUCER_VERSION,
+        META_RECORD_COUNT_OFFSET,
+        META_RECORD_FLAGS_OFFSET,
+        META_RECORD_HEADER_SIZE,
+        META_RECORD_KIND_OFFSET,
+        META_RECORD_NAME_LEN_OFFSET,
+        META_RECORD_PAYLOAD_LEN_OFFSET,
+        META_RECORD_RESERVED_OFFSET,
+        META_RECORD_VERSION_OFFSET,
+        META_SCHEMA_VERSION,
+        NODE_SIZE,
+        NODE_SIZE_BY_VERSION,
+        NODE_SIZE_V4,
+        NODE_SIZE_V5,
+        NODE_SIZE_V6,
+        NODE_SIZE_V7,
+        REF_MAX,
+        REF_MAX_V5,
+        SECTION_CHECKSUM,
+        SECTION_FLAG_REQUIRED,
+        SECTION_GRAPH,
+        SECTION_META,
+        SECTION_PLAN,
+        SECTION_STATE,
+        SECTION_TENSORS,
+        SLOT_HEADER_SIZE,
+        SLOT_HEADER_SIZE_V3,
+        SUPPORTED_VERSIONS,
+        VERSION,
+        VERSION_V2,
+        VERSION_V4,
+        VERSION_V5,
+        VERSION_V6,
+        VERSION_V7,
+        VERSION_SHAPES,
+    )
+    from vocab_py_generated import (  # type: ignore[no-redef]
+        ACT,
+        ATTR_SCHEMA,
+        ATTR_SCHEMA_VERSION,
+        BUILTIN_DTYPES,
+        DTYPE_BF16,
+        DTYPE_F16,
+        DTYPE_F32,
+        DTYPE_I8,
+        DTYPE_I32,
+        DTYPE_NAMES,
+        ELEM_SIZE,
+        OP,
+        OP_DESCRIPTORS,
+        OP_SCHEMA_VERSION,
+        QUANT,
+        QUANT_INFO,
+    )
+try:  # v8 external-weight table constants
+    from .format_py_generated import (
+        PLAN_HEADER_PACK,
+        PLAN_HEADER_SIZE,
+        PLAN_MAGIC,
+        PLAN_SCHEMA_VERSION,
+        TENSORS_FLAG_EXTERNAL,
+        TENSORS_HEADER_HEADER_SIZE_OFFSET,
+        TENSORS_HEADER_MAGIC_OFFSET,
+        TENSORS_HEADER_RECORD_COUNT_OFFSET,
+        TENSORS_HEADER_SCHEMA_VERSION_OFFSET,
+        TENSORS_HEADER_SIZE,
+        TENSORS_MAGIC,
+        TENSORS_MAX_RECORDS,
+        TENSORS_RECORD_CRC32_OFFSET,
+        TENSORS_RECORD_FLAGS_OFFSET,
+        TENSORS_RECORD_LENGTH_OFFSET,
+        TENSORS_RECORD_OFFSET_OFFSET,
+        TENSORS_RECORD_RESERVED_OFFSET,
+        TENSORS_RECORD_SLOT_INDEX_OFFSET,
+        TENSORS_RECORD_STRIDE,
+        TENSORS_SCHEMA_VERSION,
+        VERSION_V8,
+    )
+except ImportError:
+    from format_py_generated import (  # type: ignore[no-redef]
+        PLAN_HEADER_PACK,
+        PLAN_HEADER_SIZE,
+        PLAN_MAGIC,
+        PLAN_SCHEMA_VERSION,
+        TENSORS_FLAG_EXTERNAL,
+        TENSORS_HEADER_HEADER_SIZE_OFFSET,
+        TENSORS_HEADER_MAGIC_OFFSET,
+        TENSORS_HEADER_RECORD_COUNT_OFFSET,
+        TENSORS_HEADER_SCHEMA_VERSION_OFFSET,
+        TENSORS_HEADER_SIZE,
+        TENSORS_MAGIC,
+        TENSORS_MAX_RECORDS,
+        TENSORS_RECORD_CRC32_OFFSET,
+        TENSORS_RECORD_FLAGS_OFFSET,
+        TENSORS_RECORD_LENGTH_OFFSET,
+        TENSORS_RECORD_OFFSET_OFFSET,
+        TENSORS_RECORD_RESERVED_OFFSET,
+        TENSORS_RECORD_SLOT_INDEX_OFFSET,
+        TENSORS_RECORD_STRIDE,
+        TENSORS_SCHEMA_VERSION,
+        VERSION_V8,
+    )
+try:  # slot/node field offsets consumed by walk_slots/nodes
+    from .format_py_generated import (
+        CONTAINER_ENTRY_PACK,
+        CONTAINER_HEADER_PACK,
+        GRAPH_HEADER_PACK,
+        META_HEADER_PACK,
+        META_RECORD_PACK,
+        NODE_LAYOUTS,
+        NODE_LAYOUT_PACKS,
+        SLOT_LAYOUT_PACKS,
+        TENSORS_HEADER_PACK,
+        TENSORS_RECORD_PACK,
+        SLOT_BYTE_LEN_OFFSET,
+        SLOT_CHANNEL_COUNT_OFFSET,
+        SLOT_DIMS_OFFSET,
+        SLOT_DTYPE_OFFSET,
+        SLOT_FLAGS_OFFSET,
+        SLOT_NAME_WIDTH,
+        SLOT_QUANT_KIND_OFFSET,
+        SLOT_RANK_OFFSET,
+        SLOT_SCALE_OFFSET,
+        SLOT_ZERO_POINT_OFFSET,
+    )
+except ImportError:
+    from format_py_generated import (  # type: ignore[no-redef]
+        CONTAINER_ENTRY_PACK,
+        CONTAINER_HEADER_PACK,
+        GRAPH_HEADER_PACK,
+        META_HEADER_PACK,
+        META_RECORD_PACK,
+        NODE_LAYOUTS,
+        NODE_LAYOUT_PACKS,
+        SLOT_LAYOUT_PACKS,
+        TENSORS_HEADER_PACK,
+        TENSORS_RECORD_PACK,
+        SLOT_BYTE_LEN_OFFSET,
+        SLOT_CHANNEL_COUNT_OFFSET,
+        SLOT_DIMS_OFFSET,
+        SLOT_DTYPE_OFFSET,
+        SLOT_FLAGS_OFFSET,
+        SLOT_NAME_WIDTH,
+        SLOT_QUANT_KIND_OFFSET,
+        SLOT_RANK_OFFSET,
+        SLOT_SCALE_OFFSET,
+        SLOT_ZERO_POINT_OFFSET,
+    )
 # Version 2 is every blob written before quantisation existed: a 44-byte slot header and fp32
 # payloads only. Version 3 keeps the same 24-byte file header and 36-byte node record and grows
 # only the slot header, to carry a dtype and the parameters that make an int8 slot interpretable.
@@ -75,8 +330,6 @@ MAGIC = b"INFRKAT\0"
 # v2 是量化之前写下的每个 blob：44 字节槽头、只装 fp32。v3 保留同样的 24 字节文件头与 36 字节
 # 节点记录，只把槽头加长，用来携带 dtype 与让 int8 槽可解释的参数。这里**两个版本都读**，
 # 因为会重新解释既有文件的格式，就不叫格式。
-VERSION_V2 = 2
-VERSION = 3
 # Version 4 makes the node record **variadic**: `in_count` inputs followed by `out_count` outputs,
 # ten references in all. v2/v3 froze one output and three named inputs (`in, w, b`), which covers a
 # DAG of single-result operators and does not cover anything shaped like an RNN cell: one LSTM step
@@ -93,14 +346,11 @@ VERSION = 3
 # 引用 + 一组输出引用"——ONNX 的 `NodeProto` 是 `repeated string input/output`，TFLite 的节点带一个
 # 张量下标数组——所以变长才是事实形态，固定三个反而是我们自己的发明。v4 保留 24 字节文件头与 v3
 # 的槽记录，只有节点记录变长。v2/v3 继续可读，而既有夹具正是这两个版本，于是老路径自带回归。
-VERSION_V4 = 4
-NODE_SIZE_V4 = 60
 # Ten because one LSTM step with peepholes is seven inputs (`x, h, c, W, R, B, P`) and two outputs:
 # a ceiling the first real user already exceeds would be a ceiling chosen for looks.
 #
 # 取十是因为带窥孔的一步 LSTM 是七个输入（`x, h, c, W, R, B, P`）加两个输出：第一个真实用户就会
 # 撑破的上限，只是为了好看才定的上限。
-REF_MAX = 10
 # Version 5 widens that array to sixteen, because the first operator that needed more was TFLite's
 # fused LSTM: it reads **fifteen** operands -- the activation, four input matrices, four recurrent
 # matrices, four gate biases and two carried states -- and writes one, sixteen in all. The
@@ -113,13 +363,11 @@ REF_MAX = 10
 # （激活、四个输入矩阵、四个循环矩阵、四个门偏置、两个携带状态）并写一个，一共十六个。加宽记录
 # 之外的另一种做法是把这个算子写成组合子图，而子图表达不了带状态的循环；一个说不出"循环"的格式
 # 也就不能声称服务序列模型。v2/v3/v4 继续可读，而既有夹具正是这几个版本，于是老路径自带回归。
-VERSION_V5 = 5
 # v6 is v5's record plus the two words a dilated convolution needs: same reference width,
 # eight bytes longer. The version says what the file contains, not what wrote it.
 #
 # v6 就是 v5 的记录多两个词（扩张卷积用）：引用宽度相同、长八个字节。版本说的是文件里有
 # 什么，不是谁写的。
-VERSION_V6 = 6
 # v7 is v6's records plus two stored dtype codes for narrow floating point: 4=F16 and 5=BF16.
 # Nothing else moves -- slot headers and node records keep their v6 sizes -- so an existing v6
 # reader can reject a v7 image by version without guessing at a different layout. Only v7 may
@@ -128,47 +376,17 @@ VERSION_V6 = 6
 # v7 就是 v6 的记录加两个窄浮点存储码：4=F16、5=BF16。别的都不动——槽头与节点记录保持 v6
 # 的大小——于是既有 v6 读器可以按版本拒收 v7 映像，而不用猜布局。只有 v7 能携带新码；
 # v2-v6 映像若声称自己是新码，直接拒绝而不是重新解释。
-VERSION_V7 = 7
-NODE_SIZE_V5 = 84
-NODE_SIZE_V6 = 92  # v5's 84 B plus `dilation_h` and `dilation_w`
-NODE_SIZE_V7 = 92  # v7 keeps v6's records; only stored dtype codes 4/5 are new
-REF_MAX_V5 = 16
-DTYPE_F32 = 1
-DTYPE_I8 = 2
-DTYPE_I32 = 3
-DTYPE_F16 = 4
-DTYPE_BF16 = 5
-ELEM_SIZE = {DTYPE_F32: 4, DTYPE_I8: 1, DTYPE_I32: 4, DTYPE_F16: 2, DTYPE_BF16: 2}
-SUPPORTED_VERSIONS = (VERSION_V2, VERSION, VERSION_V4, VERSION_V5, VERSION_V6, VERSION_V7)
+
 
 
 def node_size_for(version: int) -> int:
     """Fixed node-record size for a supported graph version."""
+    if version >= VERSION_V8:
+        return NODE_SIZE_BY_VERSION[version]
     if version >= VERSION_V7:
         return NODE_SIZE_V7
-    if version == VERSION_V6:
-        return NODE_SIZE_V6
-    if version == VERSION_V5:
-        return NODE_SIZE_V5
-    if version == VERSION_V4:
-        return NODE_SIZE_V4
-    return NODE_SIZE
-QUANT = {"none": 0, "tensor": 1, "channel": 2,
-         # A **packed** payload: one int8 element holds two values, and the scale
-         # table travels in a slot of its own. The record says only "four bits
-         # per value, one scale per group"; the group size is derived from the
-         # two extents (`n` and the table's length), which is why a record and a
-         # table that disagree about the group count is a shape error and not a
-         # silent misread.
-         #
-         # **打包**载荷：一个 int8 元素装两个值，scale 表走自己的槽。记录只说"每个值
-         # 四比特、每组一个 scale"；组大小由两个范围（`n` 与表长）推出，这正是"记录
-         # 与表对组数各说各话"成为形状错误、而不是静默误读的原因。
-         "group": 3}
+    return NODE_SIZE_BY_VERSION.get(version, NODE_SIZE)
 NO_SLOT = 0xFFFFFFFF
-HEADER_SIZE = 24
-NODE_SIZE = 36
-SLOT_HEADER_SIZE = 44
 # v3: name[16] + dtype + rank + dims[4] + byte_len + quant_kind + 3 reserved + scale +
 # zero_point + channel_scale_count = 60 bytes, followed by the payload and then that many f32
 # per-channel scales. The scales come after the payload rather than in a slot of their own so a
@@ -177,252 +395,10 @@ SLOT_HEADER_SIZE = 44
 # v3：name[16] + dtype + rank + dims[4] + byte_len + quant_kind + 3 保留 + scale + zero_point +
 # channel_scale_count = 60 字节，其后是载荷，再其后是同样数量的 f32 逐通道 scale。scale 放在
 # 载荷之后而不是另立一个槽，是为了让量化张量与它的参数不会因为一次误编辑而分开。
-SLOT_HEADER_SIZE_V3 = 60
-
-OP = {"input": 0, "conv2d": 1, "max_pool2d": 2, "mean_hw": 3, "fc": 4, "mul": 5, "add": 6,
-      # A **single-axis** slice: `p = (axis, start, end, step)`, with `end = 0xFFFFFFFF` meaning
-      # "to the end of that axis" and `step = 0` meaning 1. The operator itself takes many axes;
-      # the node vocabulary deliberately carries the one-axis case only, because a node has four
-      # parameters and the multi-axis form needs four arrays. Saying the subset out loud beats a
-      # node whose parameters silently outgrew their meaning.
-      #
-      # **单轴** slice：`p = (轴, 起点, 终点, 步长)`，`end = 0xFFFFFFFF` 表示"到该轴末尾"，
-      # `step = 0` 表示 1。算子本身支持多条轴；节点词表刻意只带单轴，因为一个节点只有四个参数，
-      # 而多轴形式需要四个数组。把子集说出来，好过让参数悄悄超出它的含义。
-      "slice": 7,
-      # The layout and reduction families. All four parameters are u32, so the multi-value operands
-      # are packed and the packing is written down here rather than guessed at each site:
-      #   transpose  p = (rank, perm packed as four 3-bit fields, 0, 0)
-      #   concat     p = (axis, 0, 0, 0); the two inputs are `in` and `w`
-      #   resize     p = (mode, out dims packed as four 8-bit fields, 0, 0)
-      #   softmax    p = (axis, 0, 0, 0)
-      #   layernorm  p = (first normalised axis, epsilon as float bits, 0, 0)
-      # A packing constraint is a real limit and it is stated: a permutation needs 3 bits per axis
-      # (rank <= 4), and a resized extent needs 8 bits (<= 255 per axis).
-      #
-      # 布局族与归约族。四个参数都是 u32，所以多值操作数要打包，而打包规则写在这里而不是让每个
-      # 站点自己猜：transpose 3 位/轴（秩 ≤ 4），resize 8 位/轴（每轴 ≤ 255）。打包带来的限制
-      # 是真实存在的，因此写出来。
-      "transpose": 8, "concat": 9, "resize": 10, "softmax": 11, "layer_norm": 12,
-      # The first operator that needs the variadic record: `inputs = [x, h, c, w, r, b]` plus an
-      # optional `p` for the peepholes, in ONNX's own order, `outputs = [h', c']`, and
-      # `p = (hidden, dirs, clip as float bits, 0)`. An optional `b`/`p` is simply absent from the
-      # input list, which is how this format says "not specified" -- the same thing ONNX says by
-      # omitting a trailing optional input.
-      #
-      # 第一个需要变长记录的算子：`inputs = [x, h, c, w, r, b]` 再加可选的 `p`（窥孔），顺序就是
-      # ONNX 的；`outputs = [h', c']`；`p = (hidden, dirs, clip 的 float 位, 0)`。可选的 `b`/`p`
-      # 直接从输入列表里缺席，这就是本格式表达"未指定"的方式——与 ONNX 省略尾部可选输入是同一件
-      # 事。
-      "lstm": 13,
-      # B1 (gaps G-209/G-210): the four elemental operators the 149-model census asked for
-      # after add/mul. They are the same record shape as `add`/`mul` -- two operands, `p[0] == 0`
-      # for same-shape and `p[0] == 1` for one factor per channel -- so the codes are appended
-      # here and nothing about the record layout changes. Appended rather than inserted: a blob
-      # written before this line must keep decoding to the same graph.
-      #
-      # B1（gaps G-209/G-210）：149 个模型清单在 add/mul 之外要的四个逐元素算子。它们的记录形状与
-      # `add`/`mul` 相同——两个操作数，`p[0] == 0` 同形状、`p[0] == 1` 每通道一个因子——所以这里
-      # 只是追加编码，记录布局一字未改。**追加**而不是插入：这行之前写下的 blob 必须仍解码成同一张图。
-      "sub": 14, "maximum": 15, "minimum": 16, "div": 17,
-      # Constant padding. The record's four u32 are exactly enough for a rank-4 tensor if each
-      # axis's two pad amounts share one word: `p[a] = before << 16 | after`. The limit that buys
-      # is stated rather than discovered -- rank <= 4 and each amount < 65536, which is the same
-      # "pack it and write the packing down" rule transpose/resize already follow.
-      #
-      # 常量填充。一条记录只有四个 u32，而秩 4 的张量每条轴两个填充量，正好可以共用一个字：
-      # `p[a] = before << 16 | after`。这个代价写出来而不是留给人撞：秩 ≤ 4、每个量 < 65536，
-      # 与 transpose/resize 已有的"打包就把打包规则写下来"是同一条规矩。
-      "pad": 18,
-      # The fused LSTM: fifteen operands plus one output, which is why v5 exists.
-      # fused LSTM：十五个操作数加一个输出，v5 就是为它存在的。
-      "lstm_fused": 19,
-      # Transpose convolution, `inputs = [input, filter, bias?]`, `outputs = [output]`. The four
-      # parameters pack the geometry in pairs, the same way `pad` packs its amounts:
-      #   p[0] = kernel_h << 16 | kernel_w
-      #   p[1] = stride_h << 16 | stride_w
-      #   p[2] = pad_top  << 16 | pad_bottom
-      #   p[3] = pad_left << 16 | pad_right
-      # The channel counts are **not** in the record: every slot carries its own extent, so the
-      # input's last axis is the input channels and the output's last axis is the output channels.
-      # A second copy of a number the slots already hold is a second thing that can disagree.
-      #
-      # 转置卷积，`inputs = [输入, 滤波器, 偏置?]`，`outputs = [输出]`。四个参数按对打包几何，与 `pad`
-      # 打包填充量是同一种做法。通道数**不进**记录：每个槽自带尺寸，输入的末轴就是输入通道、输出的末轴
-      # 就是输出通道。槽已经持有的数字再写一份，就是第二件可能与它分歧的东西。
-      "transpose_conv": 20,
-      # SVDF, `inputs = [input, weights_feature, weights_time, bias?, state]`, `outputs = [output]`,
-      # `p = (num_filters, num_units, memory_size, 0)`. The **state** is the interesting operand: it
-      # is written by the operator, so it must be a runtime slot -- a slot with no writer reads as a
-      # graph input, which is exactly right, because a caller that wants the layer to remember
-      # something has to bring the memory.
-      #
-      # SVDF，`inputs = [输入, 特征权重, 时间权重, 偏置?, 状态]`，`outputs = [输出]`，
-      # `p = (滤波器数, 单元数, 记忆步数, 0)`。**状态**才是有意思的那个操作数：它由算子写入，所以必须是
-      # 运行期槽——没有写者的槽会被读成图输入，而这正是对的：想让这一层记住东西的调用方，得自己带记忆来。
-      "svdf": 21,
-      # Attention, `inputs = [query, key, value]`, `outputs = [output]`, `p = (heads, scale as float
-      # bits, causal, 0)`. Every extent comes from the slots -- heads from the query's first axis,
-      # the row counts from the second, the head width from the third -- so the record carries only
-      # what a slot cannot say: how many query heads there are, the score scale, and whether the mask
-      # is causal. The scale is a **float** and travels as its bit pattern, the same way `lstm`
-      # carries its clip.
-      #
-      # 注意力，`inputs = [查询, 键, 值]`，`outputs = [输出]`，`p = (头数, scale 的 float 位,
-      # 是否因果, 0)`。所有尺寸都来自槽——头数读查询的首轴、行数读第二轴、头宽读第三轴——所以记录只
-      # 携带槽说不出来的东西：几个查询头、分数缩放、以及掩码是否因果。缩放是 **float**，以位模式旅行，
-      # 与 `lstm` 携带 clip 同为一种做法。
-      "attention": 23,
-      # One decode step: `inputs = [query, key, value, key_cache, value_cache]`, `outputs = [output]`,
-      # `p = (heads, position, scale as float bits, 0)`. The caches are **written** operands, so they
-      # must be persistent runtime slots: a constant cache would be a write into the blob's own bytes,
-      # and a cache the caller supplies would be a place the caller can forget. `position` is static
-      # per node -- a decoder therefore emits one node per step, which is what a blob is: a graph
-      # specialised to one call.
-      #
-      # 一步解码：`inputs = [查询, 键, 值, 键缓存, 值缓存]`，`outputs = [输出]`，
-      # `p = (头数, 槽位, scale 的 float 位, 0)`。缓存是**被写入**的操作数，所以必须是持久的运行期槽：
-      # 常量缓存意味着往 blob 自己的字节里写，而由调用方提供的缓存则是调用方可以忘掉的地方。`position`
-      # 每个节点是静态的——所以解码器按步发节点，这正是 blob 的本相：为一次调用特化的图。
-      "attention_cache": 24,
-      # Embedding lookup: `inputs = [table, indices]`, `outputs = [output]`, `p = (tokens, 0, 0, 0)`.
-      # The **indices** are the reason this op needs a slot dtype that is not fp32: they are int32, and
-      # the fp32 readers accept exactly one non-f32 dtype -- int32 -- for exactly this operand. A
-      # numeric operand in int32 is still refused, so the invariant "every tensor is fp32" survives
-      # where it matters and only the index channel is widened.
-      #
-      # 嵌入查表：`inputs = [表, 下标]`，`outputs = [输出]`，`p = (词数, 0, 0, 0)`。**下标**正是这个算子
-      # 需要非 fp32 槽类型的原因：它们是 int32，而 fp32 读取器只接受一种非 f32 类型——int32——且只为
-      # 这一个操作数。数值操作数用 int32 仍被拒绝，于是"每个张量都是 fp32"这条不变量在该管用的地方
-      # 仍然成立，只有索引这一路被放宽。
-      "embedding": 22,
-      # RMS normalisation over the last axis: `inputs = [x, weight]`, `outputs = [output]`,
-      # `p = (epsilon as float bits, 0, 0, 0)`. The `axis` the operator exposes is not in the record
-      # because this vocabulary only ever needs the last axis -- that is what a decoder's norm is, and
-      # a second spelling would be a second thing to get wrong.
-      #
-      # 沿末轴的均方根归一化：`inputs = [x, 权重]`，`outputs = [输出]`，`p = (epsilon 的 float 位, 0, 0, 0)`。
-      # 算子暴露的 `axis` 不进记录，因为这个词表只需要末轴——解码器的归一化就是末轴，多一种写法就是多
-      # 一处能弄错的地方。
-      "rms_norm": 25,
-      # Rotary position embedding: `inputs = [x, cos, sin]`, `outputs = [output]`,
-      # `p = (positions, start, 0, 0)`. `start` is what makes a decode step expressible: the tables are
-      # constants covering every position, and one step reads the row of the token it is producing.
-      #
-      # 旋转位置编码：`inputs = [x, cos, sin]`，`outputs = [输出]`，`p = (位置数, 起始行, 0, 0)`。
-      # `start` 正是让解码一步可表达的东西：表是覆盖所有位置的常量，而一步只读它正在生成的那个词的
-      # 那一行。
-      "rope": 26,
-      # Non-maximum suppression: `inputs = [boxes, scores]`, `outputs = [selected, count]`,
-      # `p = (max_output_size, iou_threshold as float bits, score_threshold as float bits, 0)`.
-      # This is the first op whose **output** is int32: boxes are `[n, 4]` in TFLite's corner order
-      # `[y1, x1, y2, x2]`, `selected` is `max_output_size` int32 indices padded with `0` (TFLite's
-      # own padding value, G-298), and
-      # `count` is a one-element int32 slot. The bound is a node parameter precisely because a
-      # static-shape format cannot carry a list whose length depends on the data -- that was the
-      # whole objection, and `max_output_size` is the answer to it rather than a way around it.
-      #
-      # 非极大值抑制：`inputs = [框, 分数]`，`outputs = [选中下标, 计数]`，
-      # `p = (max_output_size, iou 阈值的 float 位, 分数阈值的 float 位, 0)`。这是第一个**输出**
-      # 为 int32 的算子：框是 TFLite 角点序 `[y1, x1, y2, x2]` 的 `[n, 4]`，`selected` 是
-      # `max_output_size` 个 int32 下标、未用填 `0`（TFLite 自己的填充值，G-298），`count` 是一元
-      # int32 槽。上界之所以是节点
-      # 参数，正是因为静态形状格式载不动"长度随数据变"的列表——那本来就是全部反对意见，而
-      # `max_output_size` 是对它的回答，不是绕开它。
-      "nms": 27,
-      # A **declaration**, not an operator: `inputs = [slot...]`, no outputs, and running it does
-      # nothing. It exists because "a blob's output is its last node's" cannot say `boxes` *and*
-      # `scores`, which is every detector. Append-only like every code above it: a blob with no
-      # `output` node keeps the old meaning byte for byte (G-304).
-      #
-      # 一个**声明**而不是算子：`inputs = [槽...]`、无输出、跑它什么也不做。它存在的原因是"blob 的输出
-      # 就是最后一个节点的输出"说不出 `boxes` **和** `scores`，而那是每张检测器图都有的事。与上面每个
-      # 码一样是追加：没有 `output` 节点的 blob 逐字节保留旧含义（G-304）。
-      "output": 28,
-      # The fused activation as an **operator**: `in = 激活前的槽`, `out = 激活后的槽`, and the
-      # node's `act` attribute says which curve. It exists because a fused activation runs **in
-      # place** under the tensor's own step, so a bounded curve (`sigmoid`) can only ever store its
-      # result on the step that its *input* needed -- 2.09/127 for a class head, i.e. 60 levels where
-      # 255 are available. Naming the curve as a node lets the emitter give it a slot sized on the
-      # range it actually produces, which the attribution measured as the whole remaining gap
-      # (G-365). Appended like every code above it: a blob without this op keeps its old meaning.
-      #
-      # 作为**算子**的融合激活：`in = 激活前的槽`、`out = 激活后的槽`，节点上的 `act` 属性说明是哪条曲线。
-      # 它存在的原因：融合激活是在张量自己的步长下**就地**跑的，所以有界曲线（`sigmoid`）只能用它的
-      # **输入**需要的步长来存结果——分类头是 2.09/127，即 255 级里只用到 60 级。把曲线写成节点，发射器
-      # 就能给它一个按实际产出范围定尺寸的槽，而归因测量指出那正是剩余差距的全部（G-365）。
-      # 与上面每个码一样是追加：没有这个算子的 blob 保留旧含义。
-      "activation": 29,
-      # The two boundary operators (ADR-011): the only nodes whose input and output dtypes
-      # differ, so the only place a mixed-precision graph changes type. Appended like every
-      # code above them. The **host** reader has arms for both; the C reader on a target does
-      # not yet, and refuses a blob that carries them by name (`KAT_BLOB_ERR_OP`) rather than
-      # running it wrongly -- the honest state until the second arm lands.
-      #
-      # 两个边界算子（ADR-011）：唯一「输入与输出 dtype 不同」的节点，也就是混合精度图唯一
-      # 换类型的地方。与上面每个码一样是追加。**宿主**读取器两条臂都有；目标上的 C 读取器还
-      # 没有，它会按名拒绝带这两个码的 blob（`KAT_BLOB_ERR_OP`），而不是跑错——这是第二条臂
-      # 落地之前的诚实状态。
-      "quantize": 30, "dequantize": 31,
-      # A rank-2 product whose second operand is **not** a static weight: `inputs = [a, b]`,
-      # `outputs = [out]`, `p = (m, k, n, transpose_b)`. `fc` already covers the case where the
-      # second operand is an `[out][in]` weight; this code is for the other case -- the one a
-      # segmentation head needs, where the prototype matrix is another node's output. The three
-      # extents travel in the record because an operand that arrived through a rank-changing
-      # `Reshape` still carries its producer's rank in the slot, and the product is the only place
-      # that knows what shape it means -- the same reason `conv2d` carries its kernel and strides.
-      #
-      # 秩 2 的乘积，其第二操作数**不是**静态权重：`inputs = [a, b]`、`outputs = [out]`、
-      # `p = (m, k, n, transpose_b)`。`fc` 已经覆盖了第二操作数是 `[out][in]` 权重的情形；
-      # 这个码是给另一种情形的——分割头需要的那一种，原型矩阵是另一个节点的输出。三个尺寸放在记录里，
-      # 是因为穿过改秩 `Reshape` 的操作数在槽里仍带着生产者的秩，而乘积是唯一知道它要什么形状的地方——
-      # 与 `conv2d` 自带核尺寸和步长同一个理由。
-      "matmul": 32,
-      # Leaky ReLU as a **node**: `inputs = [x, alpha]`, `outputs = [y]`, no parameters. The
-      # slope travels as a single-element operand rather than as an attribute, because the
-      # kernel contract carries it as `inputs[1]` (a fourth argument to `infr_act_f32_fn` would
-      # change every activation body in every tier to serve one operator). Appended like every
-      # code above it: a blob without this op keeps its old meaning.
-      #
-      # 作为**节点**的 leaky ReLU：`inputs = [x, alpha]`、`outputs = [y]`、无参数。斜率作为单元素
-      # 操作数旅行而不是属性，因为内核契约就是把它当 `inputs[1]` 收的（给 `infr_act_f32_fn` 加
-      # 第四个参数会为了一个算子改动每一档里每一个激活体）。与上面每个码一样是追加：不带这个算子
-      # 的 blob 保留旧含义。
-      "leaky_relu": 33,
-      # A 256-entry byte table indexed by the unsigned value of an int8 element: the op the
-      # `lut` kernel implements, and the one a calibated activation is folded into offline.
-      #
-      # 一张按 int8 元素的无符号值索引的 256 项字节表：`lut` 内核实现的算子，也是标定过的激活
-      # 离线折成的那个东西。
-      "lut": 34,
-      # Appended after `lut` for the same reason `lut` was appended: a blob written
-      # before this line must keep decoding to the same graph. The nine operators
-      # above are the vocabulary a customer's blob may name; this one is named by a
-      # fixture whose **whole point** is the four-bit packing, so it is a format
-      # word rather than a parameter of `dequantize`.
-      #
-      # 接在 `lut` 之后追加，理由与当年追加 `lut` 相同：这一行之前写出的 blob 必须仍解
-      # 成同一张图。上面那些是客户的 blob 可以点名的词表；这一个被一份夹具点名，而那份
-      # 夹具的**全部意义**就是四比特打包，所以它是一个格式词、而不是 `dequantize` 的参数。
-      "dequantize_i4": 35,
-      # Two equal halves along one axis: `p = (axis, 0, 0, 0)`, two outputs. Appended last for the
-      # same reason every code above was: a blob written before this line must keep decoding to the
-      # same graph. Two and not N because the shape that needs it -- YOLOv8's C2f block -- splits the
-      # channel axis in half and concatenates the halves back together.
-      #
-      # 沿一条轴切成两个相等的半：`p = (axis, 0, 0, 0)`，两个输出。接在最后追加，理由与上面每个码
-      # 相同：这一行之前写出的 blob 必须仍解成同一张图。两路而不是 N 路，因为需要它的那个形状
-      # ——YOLOv8 的 C2f 块——就是把通道轴对半切开、再把两半拼回去。
-      "split": 36,
-      }
-# The node's fused-activation attribute. `silu` is a **spelling** of `sigmoid` followed by `mul`, not a
-# fourth logistic curve: it is here because a detector node's activation is an attribute, and a graph
-# that spells the product as a separate node has one more place to get the operand order wrong.
-#
-# 节点上的融合激活属性。`silu` 是 `sigmoid` 接 `mul` 的一个**写法**，不是第四条逻辑曲线：它在这里是
-# 因为检测器节点的激活是一个属性，而把乘积写成单独节点的图，多了一处会把操作数顺序写错的地方。
-ACT = {"none": 0, "relu": 1, "relu_n1_to_1": 2, "relu6": 3, "tanh": 4, "sign_bit": 5,
-       "hard_swish": 6, "hard_sigmoid": 7, "silu": 8, "sigmoid": 9}
+# Operator and activation codes are generated from `src/spec/vocab.yml` by
+# `.github/project/vocab_gen.py` and imported at the top of this module. The
+# manifest is the single source for the writer and every reader; do not add a
+# second hand-written table here.
 
 
 def short_name(name: str) -> str:
@@ -539,9 +515,9 @@ def slot(name: str, dims, payload: bytes, dtype: int = DTYPE_F32, quant=None,
         raise SystemExit(f"blobfmt: unsupported version {version}")
     if dtype not in ELEM_SIZE:
         raise SystemExit(f"blobfmt: slot {name} has unknown dtype {dtype}")
-    if dtype in (DTYPE_F16, DTYPE_BF16) and version != VERSION_V7:
+    if dtype in (DTYPE_F16, DTYPE_BF16) and version < VERSION_V7:
         raise SystemExit(f"blobfmt: slot {name} has dtype {dtype} (F16/BF16), which needs "
-                         f"v{VERSION_V7} (got v{version})")
+                         f"v{VERSION_V7} or later (got v{version})")
     count = 1
     for axis in dims:
         count *= axis
@@ -553,8 +529,8 @@ def slot(name: str, dims, payload: bytes, dtype: int = DTYPE_F32, quant=None,
         if dtype != DTYPE_F32 or quant is not None or flags != 0:
             raise SystemExit(f"blobfmt: slot {name} needs v3 for a dtype, a quantisation scheme or "
                              "flags (v2's header has no room for them)")
-        return (raw.ljust(16, b"\0") +
-                struct.pack("<II4II", DTYPE_F32, len(dims), *padded, len(payload)) + payload)
+        return (struct.pack(SLOT_LAYOUT_PACKS["legacy"], raw.ljust(SLOT_NAME_WIDTH, b"\0"), DTYPE_F32,
+                            len(dims), *padded, len(payload)) + payload)
 
     kind = QUANT["none" if quant is None else quant["kind"]]
     scale = 0.0 if quant is None else float(quant.get("scale", 0.0))
@@ -571,9 +547,9 @@ def slot(name: str, dims, payload: bytes, dtype: int = DTYPE_F32, quant=None,
         raise SystemExit(
             f"blobfmt: slot {name} declares per-channel quantisation with {len(channel_scales)} "
             f"scale(s), {dims[0] if dims else 0} expected (one per outermost-axis entry)")
-    return (raw.ljust(16, b"\0") +
-            struct.pack("<II4II", dtype, len(dims), *padded, len(payload)) +
-            struct.pack("<BBBBfiI", kind, flags, 0, 0, scale, zero_point, len(channel_scales)) +
+    return (struct.pack(SLOT_LAYOUT_PACKS["quantized"], raw.ljust(SLOT_NAME_WIDTH, b"\0"), dtype,
+                        len(dims), *padded, len(payload), kind, flags, 0, scale, zero_point,
+                        len(channel_scales)) +
             payload + struct.pack(f"<{len(channel_scales)}f", *channel_scales))
 
 
@@ -658,15 +634,18 @@ def encode_node(index_of, node, version: int = VERSION_V2) -> bytes:
                 raise SystemExit(f"blobfmt: v{version} node {node.get('op')} uses the v2/v3 `{old_key}` spelling")
         refs = [index_of[name] for name in inputs] + [index_of[name] for name in outputs]
         refs += [NO_SLOT] * (limit - len(refs))
-        tail = struct.pack("<4I", *node.get("p", (0, 0, 0, 0)))
+        values = [OP[node["op"]], ACT[node.get("act", "none")], len(inputs), len(outputs)]
+        values.extend(refs)
+        values.extend(node.get("p", (0, 0, 0, 0)))
         if version >= VERSION_V6:
-            tail += struct.pack("<2I", *node.get("dil", (1, 1)))
-        return (struct.pack("<BBBB", OP[node["op"]], ACT[node.get("act", "none")], len(inputs), len(outputs)) +
-                struct.pack(f"<{limit}I", *refs) + tail)
+            values.extend(node.get("dil", (1, 1)))
+        layout = VERSION_SHAPES[version]["node_layout"]
+        return struct.pack(NODE_LAYOUT_PACKS[layout], *values)
 
-    return (struct.pack("<BBH", OP[node["op"]], ACT[node.get("act", "none")], 0) +
-            struct.pack("<IIII", ref("in"), ref("out"), ref("w"), ref("b")) +
-            struct.pack("<4I", *node.get("p", (0, 0, 0, 0))))
+    values = [OP[node["op"]], ACT[node.get("act", "none")], 0,
+              ref("in"), ref("out"), ref("w"), ref("b")]
+    values.extend(node.get("p", (0, 0, 0, 0)))
+    return struct.pack(NODE_LAYOUT_PACKS["legacy"], *values)
 
 
 def build(slot_specs, nodes, version: int = VERSION_V2) -> bytes:
@@ -691,7 +670,7 @@ def build(slot_specs, nodes, version: int = VERSION_V2) -> bytes:
                               version=version, flags=spec[5] if len(spec) > 5 else 0))
     slot_bytes = b"".join(parts)
     node_bytes = b"".join(encode_node(index_of, node, version) for node in nodes)
-    return (MAGIC + struct.pack("<IIII", version, len(nodes), len(slot_specs), 0) +
+    return (struct.pack(GRAPH_HEADER_PACK, MAGIC, version, len(nodes), len(slot_specs), 0) +
             node_bytes + slot_bytes)
 
 
@@ -705,12 +684,14 @@ def walk_slots(data: bytes):
     v2 与 v3 只差两处：槽头 44 字节而不是 60，以及没有 dtype 与量化记录。两处都在这里处理，
     调用方看不到差异，第二个读取器也不会长出自己的一套"版本是什么"的理据。
     """
-    if len(data) < HEADER_SIZE or data[:8] != MAGIC:
+    if len(data) < HEADER_SIZE:
         raise SystemExit("blobfmt: not an INFRKAT blob")
-    version, node_count, slot_count, reserved = struct.unpack_from("<IIII", data, 8)
+    magic, version, node_count, slot_count, reserved = struct.unpack_from(GRAPH_HEADER_PACK, data, 0)
+    if magic != MAGIC:
+        raise SystemExit("blobfmt: not an INFRKAT blob")
     if version not in SUPPORTED_VERSIONS:
         raise SystemExit(f"blobfmt: unsupported version {version} (this reader knows v2, v3, v4, "
-                         f"v5, v{VERSION_V6} and v{VERSION_V7})")
+                         f"v5..v{VERSION_V8})")
     if reserved != 0:
         raise SystemExit("blobfmt: header reserved field is not zero")
     header = SLOT_HEADER_SIZE if version == VERSION_V2 else SLOT_HEADER_SIZE_V3
@@ -723,14 +704,18 @@ def walk_slots(data: bytes):
     for index in range(slot_count):
         if offset + header > len(data):
             raise SystemExit("blobfmt: slot header runs past the end of the blob")
-        name = data[offset:offset + 16].split(b"\0", 1)[0].decode("ascii")
-        dtype, rank = struct.unpack_from("<II", data, offset + 16)
-        dims = list(struct.unpack_from("<4I", data, offset + 24))
-        (byte_len,) = struct.unpack_from("<I", data, offset + 40)
+        name = data[offset:offset + SLOT_NAME_WIDTH].split(b"\0", 1)[0].decode("ascii")
+        dtype = struct.unpack_from("<I", data, offset + SLOT_DTYPE_OFFSET)[0]
+        rank = struct.unpack_from("<I", data, offset + SLOT_RANK_OFFSET)[0]
+        dims = list(struct.unpack_from("<4I", data, offset + SLOT_DIMS_OFFSET))
+        byte_len = struct.unpack_from("<I", data, offset + SLOT_BYTE_LEN_OFFSET)[0]
         quant = {"kind": "none", "scale": 0.0, "zero_point": 0, "channel_scales": [], "flags": 0}
         if version >= VERSION:
-            kind, flags, _r1, _r2, scale, zero_point, channel_count = struct.unpack_from(
-                "<BBBBfiI", data, offset + 44)
+            kind = data[offset + SLOT_QUANT_KIND_OFFSET]
+            flags = data[offset + SLOT_FLAGS_OFFSET]
+            scale = struct.unpack_from("<f", data, offset + SLOT_SCALE_OFFSET)[0]
+            zero_point = struct.unpack_from("<i", data, offset + SLOT_ZERO_POINT_OFFSET)[0]
+            channel_count = struct.unpack_from("<I", data, offset + SLOT_CHANNEL_COUNT_OFFSET)[0]
             quant = {
                 "kind": {0: "none", 1: "tensor", 2: "channel", 3: "group"}.get(kind, f"kind{kind}"),
                 "scale": scale,
@@ -808,14 +793,18 @@ def nodes(data: bytes):
     # 条带两个操作数列表的记录里读四个具名字段，于是每个引用都出自错的偏移。与 `conv-dilation-blob`
     # （G-731）找到的 v6 **读取器**是同一个缺陷、隔了一个文件——Python 侧与 C++ 侧各有一个读取器晚学
     # 会了 v6。
-    wide = version >= VERSION_V4
+    shape = VERSION_SHAPES[version]
+    layout = NODE_LAYOUTS[shape["node_layout"]]
+    wide = "in_count" in layout
     decoded = []
     for index in range(node_count):
+        base = HEADER_SIZE + (index * shape["node_size"])
+        op = data[base + layout["op"][0]]
+        act = data[base + layout["act"][0]]
         if wide:
-            limit = REF_MAX_V5 if version >= VERSION_V5 else REF_MAX
-            stride = node_size_for(version)
-            base = HEADER_SIZE + (index * stride)
-            op, act, in_count, out_count = struct.unpack_from("<BBBB", data, base)
+            limit = shape["ref_max"]
+            in_count = data[base + layout["in_count"][0]]
+            out_count = data[base + layout["out_count"][0]]
             op_name = {code: name for name, code in OP.items()}.get(op, f"<{op}>")
             # `output` is the one operator that declares without producing, so it is the one with
             # a legal `out_count` of zero.
@@ -823,23 +812,39 @@ def nodes(data: bytes):
             if ((out_count == 0 and op_name != "output") or (in_count == 0 and op_name != "input")
                     or (in_count + out_count) > limit):
                 raise SystemExit(f"blobfmt: v{version} node {index} declares {in_count} in / {out_count} out")
-            refs = struct.unpack_from(f"<{limit}I", data, base + 4)
+            refs = struct.unpack_from(f"<{limit}I", data, base + layout["refs"][0])
             for slot in refs[in_count + out_count:]:
                 if slot != NO_SLOT:
                     raise SystemExit(f"blobfmt: v{version} node {index} has a reference past its counts")
             inputs = tuple(refs[:in_count])
             outputs = tuple(refs[in_count:in_count + out_count])
-            params = struct.unpack_from("<4I", data, base + 4 + (limit * 4))
+            params = struct.unpack_from("<4I", data, base + layout["params"][0])
         else:
-            base = HEADER_SIZE + (index * NODE_SIZE)
-            op = data[base]
-            act = data[base + 1]
-            in_slot, out_slot, w_slot, b_slot = struct.unpack_from("<IIII", data, base + 4)
+            in_slot = struct.unpack_from("<I", data, base + layout["in"][0])[0]
+            out_slot = struct.unpack_from("<I", data, base + layout["out"][0])[0]
+            w_slot = struct.unpack_from("<I", data, base + layout["w"][0])[0]
+            b_slot = struct.unpack_from("<I", data, base + layout["b"][0])[0]
             inputs = tuple(ref for ref in (in_slot, w_slot, b_slot) if ref != NO_SLOT)
             outputs = (out_slot,)
-            params = struct.unpack_from("<4I", data, base + 20)
+            params = struct.unpack_from("<4I", data, base + layout["params"][0])
         decoded.append((op, act, inputs, outputs, params))
     return decoded
+
+
+def node_dilations(data: bytes):
+    """The two dilation words of every node, or `(1, 1)` for pre-v6 images."""
+    version, node_count, _slot_count, _slots = walk_slots(data)
+    shape = VERSION_SHAPES[version]
+    off_h = shape.get("node_dilation_offset", 0)
+    off_w = shape.get("node_dilation_w_offset", 0)
+    if off_h == 0 or off_w == 0:
+        return [(1, 1)] * node_count
+    out = []
+    for index in range(node_count):
+        base = HEADER_SIZE + (index * shape["node_size"])
+        out.append((struct.unpack_from("<I", data, base + off_h)[0],
+                    struct.unpack_from("<I", data, base + off_w)[0]))
+    return out
 
 
 def rebuild(data: bytes, transform=None) -> bytes:
@@ -919,10 +924,13 @@ def rebuild(data: bytes, transform=None) -> bytes:
     # 一个长度相等、却静静忘掉这个版本唯一新增字段的往返是最糟的那种，所以这里自己解它，而不是靠写器
     # 的默认值。
     dilations = []
-    if version >= VERSION_V6:
+    dilation_layout = NODE_LAYOUTS[VERSION_SHAPES[version]["node_layout"]]
+    if "dilation_h" in dilation_layout and "dilation_w" in dilation_layout:
         for index in range(node_total):
-            base = HEADER_SIZE + (index * node_size_for(version))
-            dilations.append(struct.unpack_from("<2I", data, base + 4 + (REF_MAX_V5 * 4) + 16))
+            base = HEADER_SIZE + (index * VERSION_SHAPES[version]["node_size"])
+            dilations.append((
+                struct.unpack_from("<I", data, base + dilation_layout["dilation_h"][0])[0],
+                struct.unpack_from("<I", data, base + dilation_layout["dilation_w"][0])[0]))
     decoded = []
     for position, (op, act, inputs, outputs, params) in enumerate(nodes(data)):
         spell = {"op": op if isinstance(op, str) else op_name[op],
@@ -1257,15 +1265,11 @@ def plan_arena(slot_counts, node_refs) -> int:
 # 用**它自己的段**重新拼一遍，要求字节完全相同。Python 写侧若与出货的 C 写侧漂开，这条就红。
 # ------------------------------------------------------------------------------------------------
 
-CONTAINER_MAGIC = b"INFR"
-CONTAINER_HEADER_FIXED = 16
-CONTAINER_SECTION_STRIDE = 32
-CONTAINER_MAX_SECTIONS = 32
-CONTAINER_ALIGN = 8
+# Container constants come from `src/spec/format.yml` through
+# `format_py_generated.py` (imported above); a second hand-written copy here
+# would be the drift this schema exists to remove.
 
-SECTION_META, SECTION_GRAPH, SECTION_TENSORS, SECTION_PLAN, SECTION_STATE, SECTION_CHECKSUM = (
-    1, 2, 3, 4, 5, 6)
-SECTION_FLAG_REQUIRED = 1
+CONTAINER_MAGIC_BYTES = CONTAINER_MAGIC
 
 
 def container_crc32(payload: bytes) -> int:
@@ -1286,12 +1290,13 @@ def container_sections(data: bytes):
 
     按段表顺序给出 `[(type, flags, payload), ...]`，并执行读取器的规则。
     """
-    if len(data) < CONTAINER_HEADER_FIXED or data[:4] != CONTAINER_MAGIC:
+    if len(data) < CONTAINER_HEADER_FIXED:
         raise SystemExit("blobfmt: not an INFR container")
-    version, _flags = struct.unpack_from("<HH", data, 4)
-    if version != 0:
-        raise SystemExit(f"blobfmt: container version {version} is not 0")
-    header_size, count = struct.unpack_from("<II", data, 8)
+    magic, version, _flags, header_size, count = struct.unpack_from(CONTAINER_HEADER_PACK, data, 0)
+    if magic != CONTAINER_MAGIC:
+        raise SystemExit("blobfmt: not an INFR container")
+    if version != CONTAINER_VERSION:
+        raise SystemExit(f"blobfmt: container version {version} is not {CONTAINER_VERSION}")
     if count > CONTAINER_MAX_SECTIONS:
         raise SystemExit("blobfmt: section_count exceeds the ceiling")
     if header_size < CONTAINER_HEADER_FIXED + CONTAINER_SECTION_STRIDE * count:
@@ -1299,7 +1304,7 @@ def container_sections(data: bytes):
     spans = []
     for index in range(count):
         s_type, s_flags, offset, size, crc, _reserved = struct.unpack_from(
-            "<IIQQII", data, CONTAINER_HEADER_FIXED + CONTAINER_SECTION_STRIDE * index)
+            CONTAINER_ENTRY_PACK, data, CONTAINER_HEADER_FIXED + CONTAINER_SECTION_STRIDE * index)
         if offset < header_size or offset + size > len(data):
             raise SystemExit("blobfmt: a section escapes the file")
         payload = data[offset:offset + size]
@@ -1315,9 +1320,19 @@ def container_sections(data: bytes):
     if not count and len(data) != header_size:
         raise SystemExit("blobfmt: trailing bytes after the header")
     sections = []
+    graph_seen = False
+    meta_seen = False
     for index in range(count):
         s_type, s_flags, offset, size, _crc, _reserved = struct.unpack_from(
-            "<IIQQII", data, CONTAINER_HEADER_FIXED + CONTAINER_SECTION_STRIDE * index)
+            CONTAINER_ENTRY_PACK, data, CONTAINER_HEADER_FIXED + CONTAINER_SECTION_STRIDE * index)
+        if s_type == SECTION_GRAPH:
+            if graph_seen:
+                raise SystemExit("blobfmt: duplicate GRAPH section")
+            graph_seen = True
+        elif s_type == SECTION_META:
+            if meta_seen:
+                raise SystemExit("blobfmt: duplicate META section")
+            meta_seen = True
         sections.append((s_type, s_flags, data[offset:offset + size]))
     return sections
 
@@ -1342,14 +1357,303 @@ def container_build(sections) -> bytes:
         start = (offset + CONTAINER_ALIGN - 1) & ~(CONTAINER_ALIGN - 1)
         body.extend(b"\0" * (start - offset))
         body.extend(payload)
-        table.extend(struct.pack("<IIQQII", s_type, s_flags, start, len(payload),
+        table.extend(struct.pack(CONTAINER_ENTRY_PACK, s_type, s_flags, start, len(payload),
                                  container_crc32(payload), 0))
         offset = start + len(payload)
-    head = CONTAINER_MAGIC + struct.pack("<HHII", 0, 0, header_size, count)
+    head = struct.pack(CONTAINER_HEADER_PACK, CONTAINER_MAGIC, CONTAINER_VERSION, 0, header_size, count)
     return bytes(head + table + body)
 
 
-def container_from_graph(graph: bytes, meta: bytes = b"") -> bytes:
+# ------------------------------------------------------------------------------------------------
+# Optional external-weight table (`INFR_SECTION_TENSORS`, ADR-E3, graph v8).
+#
+# `offset`/`length` are relative to a caller-owned memory buffer, not to the container, so this
+# module only encodes and validates declarations.  The C reader does the same validation and adds
+# CRC32 verification against the caller's memory; `--selftest` pins both halves to one schema.
+#
+# 可选外部权重表（`INFR_SECTION_TENSORS`，ADR-E3，图 v8）。`offset`/`length` 相对于调用方内存，
+# 不是容器，因此本模块只编码并校验声明；C 读取器做同样校验并额外对调用方内存算 CRC32；
+# `--selftest` 把两边钉在同一份 schema 上。
+# ------------------------------------------------------------------------------------------------
+def encode_external_table(records) -> bytes:
+    """Canonical external-weight table payload for `INFR_SECTION_TENSORS`.
+
+    `records` is an iterable of mappings with `slot_index`, `offset`, `length`, `crc32` and an
+    optional `flags` (default `TENSORS_FLAG_EXTERNAL`).  Duplicate slots, empty payloads, unknown
+    flag bits and ranges that overflow 64 bits are refused here for the same reason the C reader
+    refuses them: a declaration that cannot be honoured must not be written.
+    """
+    rows = []
+    seen_slots = set()
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise SystemExit(f"blobfmt: external weight record {index} must be a mapping")
+        slot_index = record["slot_index"]
+        flags = record.get("flags", TENSORS_FLAG_EXTERNAL)
+        offset = record["offset"]
+        length = record["length"]
+        crc32 = record["crc32"]
+        if not isinstance(slot_index, int) or not 0 <= slot_index <= 0xFFFFFFFF:
+            raise SystemExit(f"blobfmt: external weight record {index} slot_index is outside uint32")
+        if slot_index in seen_slots:
+            raise SystemExit(f"blobfmt: duplicate external weight slot index {slot_index}")
+        seen_slots.add(slot_index)
+        if not isinstance(flags, int) or flags & ~TENSORS_FLAG_EXTERNAL:
+            raise SystemExit(f"blobfmt: external weight record {index} has unknown flags {flags!r}")
+        if not isinstance(offset, int) or not 0 <= offset <= 0xFFFFFFFFFFFFFFFF:
+            raise SystemExit(f"blobfmt: external weight record {index} offset is outside uint64")
+        if not isinstance(length, int) or not 1 <= length <= 0xFFFFFFFF:
+            raise SystemExit(f"blobfmt: external weight record {index} length is outside 1..uint32")
+        if offset + length > 0xFFFFFFFFFFFFFFFF:
+            raise SystemExit(f"blobfmt: external weight record {index} range overflows uint64")
+        if not isinstance(crc32, int) or not 0 <= crc32 <= 0xFFFFFFFF:
+            raise SystemExit(f"blobfmt: external weight record {index} crc32 is outside uint32")
+        rows.append((slot_index, flags, offset, length, crc32))
+    if len(rows) > TENSORS_MAX_RECORDS:
+        raise SystemExit("blobfmt: external weight table record count exceeds the ceiling")
+    payload = bytearray(TENSORS_HEADER_SIZE + TENSORS_RECORD_STRIDE * len(rows))
+    struct.pack_into(TENSORS_HEADER_PACK, payload, 0, TENSORS_MAGIC, TENSORS_SCHEMA_VERSION,
+                     TENSORS_HEADER_SIZE, len(rows))
+    for index, (slot_index, flags, offset, length, crc32) in enumerate(rows):
+        base = TENSORS_HEADER_SIZE + TENSORS_RECORD_STRIDE * index
+        struct.pack_into(TENSORS_RECORD_PACK, payload, base, slot_index, flags, offset, length, crc32, 0)
+    return bytes(payload)
+
+
+def decode_external_table(payload: bytes):
+    """Decode an external-weight table; an empty TENSORS section means no table."""
+    payload = bytes(payload)
+    if not payload:
+        return []
+    if len(payload) < TENSORS_HEADER_SIZE:
+        raise SystemExit("blobfmt: external weight table header is truncated")
+    magic, schema, header_size, count = struct.unpack_from(TENSORS_HEADER_PACK, payload, 0)
+    if magic != TENSORS_MAGIC:
+        raise SystemExit("blobfmt: external weight table magic is not supported")
+    if schema != TENSORS_SCHEMA_VERSION:
+        raise SystemExit(f"blobfmt: external weight table schema {schema} is not {TENSORS_SCHEMA_VERSION}")
+    if header_size != TENSORS_HEADER_SIZE:
+        raise SystemExit("blobfmt: external weight table header_size is invalid")
+    if count > TENSORS_MAX_RECORDS:
+        raise SystemExit("blobfmt: external weight table record count exceeds the ceiling")
+    if header_size + TENSORS_RECORD_STRIDE * count != len(payload):
+        raise SystemExit("blobfmt: external weight table length does not match its record count")
+    records = []
+    seen_slots = set()
+    for index in range(count):
+        base = TENSORS_HEADER_SIZE + TENSORS_RECORD_STRIDE * index
+        slot_index, flags, offset, length, crc32, reserved = struct.unpack_from(TENSORS_RECORD_PACK, payload, base)
+        if flags & ~TENSORS_FLAG_EXTERNAL:
+            raise SystemExit(f"blobfmt: external weight record {index} flags are unknown")
+        if reserved != 0:
+            raise SystemExit(f"blobfmt: external weight record {index} reserved field is not zero")
+        if length == 0:
+            raise SystemExit(f"blobfmt: external weight record {index} length is zero")
+        if length > 0xFFFFFFFF:
+            raise SystemExit(f"blobfmt: external weight record {index} length exceeds uint32")
+        if offset + length > 0xFFFFFFFFFFFFFFFF:
+            raise SystemExit(f"blobfmt: external weight record {index} range overflows uint64")
+        if slot_index in seen_slots:
+            raise SystemExit(f"blobfmt: duplicate external weight slot index {slot_index}")
+        seen_slots.add(slot_index)
+        records.append({"slot_index": slot_index, "flags": flags, "offset": offset,
+                        "length": length, "crc32": crc32})
+    return records
+
+
+def container_external_table(data: bytes):
+    """Decode the external-weight table from an `.infr` container (empty when absent)."""
+    sections = container_sections(data)
+    found = [(flags, payload) for s_type, flags, payload in sections if s_type == SECTION_TENSORS]
+    if len(found) > 1:
+        raise SystemExit("blobfmt: duplicate TENSORS section")
+    if not found:
+        return []
+    return decode_external_table(found[0][1])
+
+
+# ------------------------------------------------------------------------------------------------
+# Optional advisory plan hint (`INFR_SECTION_PLAN`, format v8 / ADR-E3).
+# ------------------------------------------------------------------------------------------------
+def encode_plan_hint(slot_count, node_count, workspace_bytes, flags: int = 0) -> bytes:
+    """Canonical `INFRPLAN` advisory hint payload for `INFR_SECTION_PLAN`."""
+    if flags != 0:
+        raise SystemExit("blobfmt: plan hint flags are unknown")
+    for label, value in (("slot_count", slot_count), ("node_count", node_count),
+                         ("workspace_bytes", workspace_bytes)):
+        if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 0xFFFFFFFF:
+            raise SystemExit(f"blobfmt: plan hint {label} is outside uint32")
+    return struct.pack(PLAN_HEADER_PACK, PLAN_MAGIC, PLAN_SCHEMA_VERSION, PLAN_HEADER_SIZE, flags,
+                       slot_count, node_count, workspace_bytes, 0)
+
+
+def decode_plan_hint(payload: bytes):
+    """Decode an `INFRPLAN` hint; empty, opaque or `INFRSEQ` payloads return None."""
+    payload = bytes(payload)
+    if not payload or len(payload) < len(PLAN_MAGIC) or payload[:len(PLAN_MAGIC)] != PLAN_MAGIC:
+        return None
+    if len(payload) < PLAN_HEADER_SIZE:
+        raise SystemExit("blobfmt: plan hint header is truncated")
+    _magic, schema, header_size, flags, slots, nodes, workspace, reserved = struct.unpack_from(
+        PLAN_HEADER_PACK, payload, 0)
+    if schema != PLAN_SCHEMA_VERSION:
+        raise SystemExit(f"blobfmt: plan hint schema {schema} is not {PLAN_SCHEMA_VERSION}")
+    if header_size != PLAN_HEADER_SIZE:
+        raise SystemExit("blobfmt: plan hint header_size is invalid")
+    if len(payload) != PLAN_HEADER_SIZE:
+        raise SystemExit("blobfmt: trailing bytes after plan hint")
+    if flags != 0:
+        raise SystemExit("blobfmt: plan hint flags are unknown")
+    if reserved != 0:
+        raise SystemExit("blobfmt: plan hint reserved field is not zero")
+    return {"version": schema, "flags": flags, "slot_count": slots,
+            "node_count": nodes, "workspace_bytes": workspace}
+
+
+def container_plan_hint(data: bytes):
+    """Decode the structured plan hint from an `.infr` container (None when absent/opaque)."""
+    sections = container_sections(data)
+    found = [payload for s_type, _flags, payload in sections if s_type == SECTION_PLAN]
+    if len(found) > 1:
+        raise SystemExit("blobfmt: duplicate PLAN section")
+    if not found:
+        return None
+    return decode_plan_hint(found[0])
+
+
+_META_KIND_NAMES = {
+    META_KIND_PRODUCER: "producer",
+    META_KIND_REQUIRE_OP: "require_op",
+    META_KIND_REQUIRE_DTYPE: "require_dtype",
+    META_KIND_REQUIRE_FEATURE: "require_feature",
+    META_KIND_REQUIRE_BACKEND: "require_backend",
+    META_KIND_EXTENSION: "extension",
+    META_KIND_HINT: "hint",
+}
+
+
+def encode_meta(records) -> bytes:
+    """Canonical self-description payload for INFR_SECTION_META.
+
+    `records` is an iterable of `(kind, flags, version, name, payload)` tuples
+    or mappings with those keys.  The encoding is intentionally tiny and
+    deterministic: a 16-byte header followed by 12-byte record headers, a
+    printable-ASCII name and opaque payload bytes, with no padding or trailing
+    bytes.  That is enough for op/dtype/feature/backend requirements, producer
+    identification and optional extension payloads without adding a heap parser
+    to the target.
+
+    规范的自描述载荷：16 字节头 + 12 字节记录头 + 可打印 ASCII 名称 + 不透明载荷，无填充、
+    无尾随字节，目标端无需堆分配即可解析。
+    """
+    rows = []
+    for record in records:
+        if isinstance(record, dict):
+            kind = record["kind"]
+            flags = record.get("flags", 0)
+            version = record.get("version", 0)
+            name = record["name"]
+            payload = record.get("payload", b"")
+        else:
+            kind, flags, version, name, payload = record
+        if not isinstance(kind, int) or not 1 <= kind <= 255:
+            raise SystemExit(f"blobfmt: metadata record kind {kind!r} is outside 1..255")
+        if kind not in _META_KIND_NAMES:
+            raise SystemExit(f"blobfmt: unknown metadata record kind {kind}")
+        if not isinstance(flags, int) or not 0 <= flags <= 255:
+            raise SystemExit(f"blobfmt: metadata flags {flags!r} is outside uint8")
+        if not isinstance(version, int) or not 0 <= version <= 0xFFFF:
+            raise SystemExit(f"blobfmt: metadata version {version!r} is outside uint16")
+        raw_name = name.encode("ascii") if isinstance(name, str) else bytes(name)
+        if not raw_name or len(raw_name) > 0xFFFF:
+            raise SystemExit("blobfmt: metadata record name must be 1..65535 bytes")
+        if any(byte < 0x21 or byte > 0x7E for byte in raw_name):
+            raise SystemExit(f"blobfmt: metadata name {name!r} is not printable ASCII")
+        raw_payload = bytes(payload)
+        if len(raw_payload) > 0xFFFFFFFF:
+            raise SystemExit("blobfmt: metadata payload exceeds uint32")
+        rows.append((kind, flags, version, raw_name, raw_payload))
+    encoded = bytearray(struct.pack(META_HEADER_PACK, META_MAGIC, META_SCHEMA_VERSION,
+                                    META_HEADER_SIZE, 0, len(rows)))
+    for kind, flags, version, raw_name, raw_payload in rows:
+        encoded.extend(struct.pack(META_RECORD_PACK, kind, flags, version, len(raw_name), 0,
+                                   len(raw_payload)))
+        encoded.extend(raw_name)
+        encoded.extend(raw_payload)
+    return bytes(encoded)
+
+
+def decode_meta(payload: bytes):
+    """Decode a self-description payload, or return `None` for legacy META bytes.
+
+    解码自描述载荷；不是 `INFRMETA` 的旧 META 字节返回 `None`（保持兼容）。
+    """
+    if len(payload) < len(META_MAGIC) or payload[:len(META_MAGIC)] != META_MAGIC:
+        return None
+    if len(payload) < META_HEADER_SIZE:
+        raise SystemExit("blobfmt: metadata header is truncated")
+    _magic, schema, header_size, flags, count = struct.unpack_from(META_HEADER_PACK, payload, 0)
+    if schema != META_SCHEMA_VERSION:
+        raise SystemExit(f"blobfmt: metadata schema {schema} is not {META_SCHEMA_VERSION}")
+    if header_size != META_HEADER_SIZE or header_size > len(payload):
+        raise SystemExit("blobfmt: metadata header_size is invalid")
+    if flags != 0:
+        raise SystemExit("blobfmt: metadata header flags are not zero")
+    offset = header_size
+    records = []
+    for index in range(count):
+        if offset + META_RECORD_HEADER_SIZE > len(payload):
+            raise SystemExit(f"blobfmt: metadata record {index} header runs past the payload")
+        kind, rflags, version, name_len, reserved, payload_len = struct.unpack_from(
+            META_RECORD_PACK, payload, offset)
+        offset += META_RECORD_HEADER_SIZE
+        if kind not in _META_KIND_NAMES:
+            raise SystemExit(f"blobfmt: unknown metadata record kind {kind}")
+        if rflags & ~META_FLAG_REQUIRED:
+            raise SystemExit(f"blobfmt: metadata record {index} has unknown flags {rflags}")
+        if reserved != 0:
+            raise SystemExit(f"blobfmt: metadata record {index} reserved field is not zero")
+        if name_len == 0 or offset + name_len > len(payload):
+            raise SystemExit(f"blobfmt: metadata record {index} name runs past the payload")
+        name_bytes = payload[offset:offset + name_len]
+        if any(byte < 0x21 or byte > 0x7E for byte in name_bytes):
+            raise SystemExit(f"blobfmt: metadata record {index} name is not printable ASCII")
+        offset += name_len
+        if payload_len > len(payload) - offset:
+            raise SystemExit(f"blobfmt: metadata record {index} payload runs past the payload")
+        raw_payload = payload[offset:offset + payload_len]
+        offset += payload_len
+        records.append({
+            "kind": kind,
+            "flags": rflags,
+            "version": version,
+            "name": name_bytes.decode("ascii"),
+            "payload": raw_payload,
+        })
+    if offset != len(payload):
+        raise SystemExit("blobfmt: trailing bytes after the last metadata record")
+    return records
+
+
+def meta_for_graph(graph: bytes) -> bytes:
+    """Self-description for a graph: producer + graph feature + ops + dtypes.
+
+    图的默认自描述：producer、graph 版本要求、用到的算子与存储 dtype，全部排序且确定性。
+    """
+    version, _node_count, _slot_count, slots = walk_slots(graph)
+    op_name = {code: name for name, code in OP.items()}
+    used_ops = sorted({op_name[entry[0]] for entry in nodes(graph)})
+    used_dtypes = sorted({DTYPE_NAMES[slot["dtype"]] for slot in slots})
+    records = [
+        (META_KIND_PRODUCER, 0, META_PRODUCER_VERSION, META_PRODUCER_NAME, b""),
+        (META_KIND_REQUIRE_FEATURE, 0, version, "graph", b""),
+    ]
+    records.extend((META_KIND_REQUIRE_OP, 0, 1, name, b"") for name in used_ops)
+    records.extend((META_KIND_REQUIRE_DTYPE, 0, 1, name, b"") for name in used_dtypes)
+    return encode_meta(records)
+
+
+def container_from_graph(graph: bytes, meta=None, external_table: bytes = b"", plan_hint: bytes = b"") -> bytes:
     """A deployable `.infr` from graph bytes: the producer the tree did not have.
 
     从图字节生成可部署的 `.infr`：树里此前缺的那个生产者。
@@ -1361,14 +1665,21 @@ def container_from_graph(graph: bytes, meta: bytes = b"") -> bytes:
     段顺序与标志取自已提交的夹具（META 与 GRAPH 必需，TENSORS / PLAN / STATE 在但可选，
     CHECKSUM 最后且必需）。CHECKSUM 是 GRAPH 段的 SHA-256——目标端读取器从不计算它：容器是为了
     "一个文件喂所有目标"，不是为了在 MCU 上花周期算哈希。
+
+    `meta is None` writes the deterministic self-description derived from the
+    graph; an explicit bytes object is preserved (and `b""` keeps legacy opaque
+    metadata).  `meta is None` 时写入由图推导出的确定性自描述；显式传入的字节原样保留
+    （`b""` 保持旧式不透明 META）。 `external_table` 是 `encode_external_table`
+    生成的载荷，默认空段保持旧夹具字节不变。
     """
     if len(graph) < 8 or graph[:8] != MAGIC:
         raise SystemExit("blobfmt: the graph payload is not an INFRKAT blob")
+    payload = meta_for_graph(graph) if meta is None else meta
     return container_build([
-        (SECTION_META, SECTION_FLAG_REQUIRED, meta),
+        (SECTION_META, SECTION_FLAG_REQUIRED, payload),
         (SECTION_GRAPH, SECTION_FLAG_REQUIRED, graph),
-        (SECTION_TENSORS, 0, b""),
-        (SECTION_PLAN, 0, b""),
+        (SECTION_TENSORS, 0, bytes(external_table)),
+        (SECTION_PLAN, 0, bytes(plan_hint)),
         (SECTION_STATE, 0, b""),
         (SECTION_CHECKSUM, SECTION_FLAG_REQUIRED, hashlib.sha256(graph).digest()),
     ])
@@ -1436,6 +1747,96 @@ def dtype_selftest() -> int:
     else:
         check(False, "the v6 writer refuses F16 slots")
 
+    stored_agree = all(
+        item["width"] == ELEM_SIZE[item["stored_code"]]
+        and name == DTYPE_NAMES[item["stored_code"]]
+        for name, item in BUILTIN_DTYPES.items()
+        if item["stored_code"] is not None
+    )
+    check(len(BUILTIN_DTYPES) == 7 and stored_agree
+          and BUILTIN_DTYPES["bf16"]["numpy"] == "uint16"
+          and BUILTIN_DTYPES["u8"]["stored_code"] is None
+          and BUILTIN_DTYPES["f32"]["onnx_code"] == 1
+          and BUILTIN_DTYPES["i8"]["tflite_code"] == 9
+          and BUILTIN_DTYPES["i8"]["quant_kinds"] == ["none", "tensor", "channel", "group"]
+          and QUANT_INFO["group"]["per_group"] and not QUANT_INFO["group"]["uses_zero_point"],
+          "builtin dtype facts agree with the generated stored-dtype table")
+    referenced_attrs = {attr for descriptor in OP_DESCRIPTORS.values()
+                        for attr in descriptor["attrs"]}
+    check(OP_SCHEMA_VERSION == 1 and set(OP_DESCRIPTORS) == set(OP)
+          and OP_DESCRIPTORS["conv2d"]["arity"] == 3
+          and OP_DESCRIPTORS["conv2d"]["roles"] == ["input", "filter", "bias"]
+          and OP_DESCRIPTORS["mean_hw"]["handler"] == "mean"
+          and OP_DESCRIPTORS["mean_hw"]["lowering"] == "alias:mean"
+          and "fp32/none" in OP_DESCRIPTORS["conv2d"]["dtype_quant"],
+          "op descriptors cover every generated op and link their matrix row")
+    check(ATTR_SCHEMA_VERSION == 1 and referenced_attrs <= set(ATTR_SCHEMA)
+          and ATTR_SCHEMA["stride"] == {"type": "u32x2", "default": [1, 1], "values": []}
+          and ATTR_SCHEMA["axis"]["default"] is None
+          and ATTR_SCHEMA["act"]["type"] == "activation"
+          and "relu" in ATTR_SCHEMA["act"]["values"]
+          and ATTR_SCHEMA["mode"]["values"] == ["nearest", "bilinear"],
+          "attribute schema covers every descriptor attr with types, values and defaults")
+
+    v8 = build(
+        [("x_f16", [2], b"", DTYPE_F16, None)],
+        [{"op": "input", "inputs": [], "outputs": ["x_f16"]}],
+        version=VERSION_V8,
+    )
+    version, _node_count, _slot_count, slots = walk_slots(v8)
+    check(version == VERSION_V8 and slots[0]["dtype"] == DTYPE_F16 and rebuild(v8) == v8,
+          "v8 keeps v7 F16/BF16 records and rebuilds byte-identically")
+
+    table = encode_external_table([
+        {"slot_index": 0, "offset": 8, "length": 16, "crc32": 0x12345678},
+    ])
+    produced = container_from_graph(v8, external_table=table)
+    decoded = container_external_table(produced)
+    check(len(decoded) == 1 and decoded[0]["slot_index"] == 0 and decoded[0]["offset"] == 8
+          and decoded[0]["length"] == 16 and decoded[0]["crc32"] == 0x12345678
+          and decoded[0]["flags"] == TENSORS_FLAG_EXTERNAL,
+          "v8 external-weight table round-trips through the container")
+    check(container_external_table(container_from_graph(v8)) == [],
+          "an empty TENSORS section decodes as no external table")
+    plan_payload = encode_plan_hint(4, 2, 128)
+    plan_produced = container_from_graph(v8, external_table=table, plan_hint=plan_payload)
+    check(container_plan_hint(plan_produced) == {
+        "version": 1, "flags": 0, "slot_count": 4, "node_count": 2, "workspace_bytes": 128},
+        "v8 plan hint round-trips through the container")
+    check(container_plan_hint(container_from_graph(v8)) is None,
+          "an empty PLAN section decodes as no structured plan hint")
+    check(decode_plan_hint(b"INFRSEQ\0") is None,
+          "the legacy INFRSEQ marker is not a structured plan hint")
+    for label, bad_plan in (
+            ("truncated plan", lambda: decode_plan_hint(plan_payload[:-1])),
+            ("plan schema", lambda: decode_plan_hint(plan_payload[:8] + b"\x02\x00" + plan_payload[10:])),
+            ("plan flags", lambda: decode_plan_hint(plan_payload[:12] + b"\x01\x00\x00\x00" + plan_payload[16:])),
+            ("plan reserved", lambda: decode_plan_hint(plan_payload[:28] + b"\x01\x00\x00\x00")),
+            ("plan trailing", lambda: decode_plan_hint(plan_payload + b"\x00")),
+            ("plan write flags", lambda: encode_plan_hint(1, 1, 0, flags=1))):
+        try:
+            bad_plan()
+        except SystemExit:
+            pass
+        else:
+            check(False, f"plan hint {label} is refused")
+    check(True, "malformed plan hint declarations are refused")
+    for label, bad_table in (
+            ("duplicate slot", lambda: encode_external_table([
+                {"slot_index": 0, "offset": 0, "length": 4, "crc32": 0},
+                {"slot_index": 0, "offset": 4, "length": 4, "crc32": 0}])),
+            ("unknown flag", lambda: encode_external_table([
+                {"slot_index": 0, "flags": 4, "offset": 0, "length": 4, "crc32": 0}])),
+            ("truncated table", lambda: decode_external_table(table[:-1])),
+            ("bad magic", lambda: decode_external_table(b"BADMAGIC" + table[8:]))):
+        try:
+            bad_table()
+        except SystemExit:
+            pass
+        else:
+            check(False, f"external-weight {label} is refused")
+    check(True, "external-weight malformed declarations are refused")
+
     return failures
 
 
@@ -1485,6 +1886,57 @@ def container_selftest() -> int:
         else:
             print(f"[blobfmt:selftest] PASS producer round-trip ({len(produced)} B from a "
                   f"{len(graph)} B graph)")
+        meta_payload = back[0][2]
+        try:
+            records = decode_meta(meta_payload)
+        except SystemExit as exc:
+            print(f"[blobfmt:selftest] FAIL the produced self-description is malformed: {exc}")
+            failures += 1
+        else:
+            if not records or records[0]["kind"] != META_KIND_PRODUCER or \
+                    records[0]["name"] != META_PRODUCER_NAME:
+                print("[blobfmt:selftest] FAIL the produced self-description lacks its producer")
+                failures += 1
+            elif not any(item["kind"] == META_KIND_REQUIRE_FEATURE and item["name"] == "graph"
+                         and item["version"] == 3 for item in records):
+                print("[blobfmt:selftest] FAIL the produced self-description lacks graph@3")
+                failures += 1
+            else:
+                print(f"[blobfmt:selftest] PASS self-description ({len(records)} record(s), "
+                      f"deterministic {len(meta_payload)} B)")
+            if container_from_graph(graph) != container_from_graph(graph):
+                print("[blobfmt:selftest] FAIL the producer is not deterministic")
+                failures += 1
+            if container_sections(container_from_graph(graph, meta=b""))[0][2] != b"":
+                print("[blobfmt:selftest] FAIL explicit empty metadata was not preserved")
+                failures += 1
+            ext_meta = encode_meta([
+                (META_KIND_EXTENSION, META_FLAG_REQUIRED, 2, "vendor:demo", b"\x01\x02"),
+                (META_KIND_EXTENSION, 0, 1, "vendor:optional", b""),
+            ])
+            ext_records = decode_meta(ext_meta)
+            if ext_records is None or len(ext_records) != 2 or ext_records[0]["flags"] != META_FLAG_REQUIRED:
+                print("[blobfmt:selftest] FAIL metadata extensions do not round-trip")
+                failures += 1
+    # Duplicate GRAPH and META sections must be refused rather than picking one silently.
+    if graph_fixture.exists():
+        graph = container_sections(graph_fixture.read_bytes())[1][2]
+        duplicate = container_build([
+            (SECTION_META, 0, b""),
+            (SECTION_GRAPH, SECTION_FLAG_REQUIRED, graph),
+            (SECTION_GRAPH, SECTION_FLAG_REQUIRED, graph),
+        ])
+        try:
+            container_sections(duplicate)
+        except SystemExit as exc:
+            if "duplicate GRAPH section" not in str(exc):
+                print(f"[blobfmt:selftest] FAIL duplicate GRAPH gave the wrong reason: {exc}")
+                failures += 1
+            else:
+                print("[blobfmt:selftest] PASS duplicate GRAPH section is refused")
+        else:
+            print("[blobfmt:selftest] FAIL duplicate GRAPH section was accepted")
+            failures += 1
 
     # The read-modify-write path is checked against every committed blob, not against a fixture
     # this file built itself: a writer and a reader can share the same misunderstanding, and that

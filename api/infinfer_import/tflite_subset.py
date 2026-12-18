@@ -642,6 +642,11 @@ def check(model):
     这份模型翻译不过去的每一条理由，`(节点名, 理由)` 对。"""
     schema = _schema()
     problems = []
+    if len(model.subgraphs) != 1:
+        problems.append((
+            "<model>",
+            f"the model has {len(model.subgraphs)} subgraphs; this importer translates one graph "
+            "and refuses multi-subgraph models rather than silently dropping the others"))
     for subgraph in model.subgraphs:
         codes = operator_codes(model, schema)
         for index, op in enumerate(subgraph.operators):
@@ -700,7 +705,8 @@ def translate(model):
             name = aliases[name]
         return name
 
-    slot_dtype = {"f32": blobfmt.DTYPE_F32, "i8": blobfmt.DTYPE_I8, "i32": blobfmt.DTYPE_I32}
+    # Slot wire codes are the generated stored codes, never a second hand-written map.
+    slot_dtype = {short: blobfmt.BUILTIN_DTYPES[short]["stored_code"] for short in ("f32", "i8", "i32")}
 
     def declare(name, dims, payload, kind="f32"):
         """One slot. `kind` says the width; f32 keeps the three-tuple spelling so every blob this
@@ -1526,9 +1532,8 @@ def translate(model):
                 raise Unsupported(f"op{index}: {builtin} without options")
             dilation_h = int(getattr(options, "dilationHFactor", 1) or 1)
             dilation_w = int(getattr(options, "dilationWFactor", 1) or 1)
-            if dilation_h != 1 or dilation_w != 1:
-                raise Unsupported(f"op{index}: dilation {dilation_h}x{dilation_w}; the blob's "
-                                  "conv record has no dilation field")
+            if dilation_h <= 0 or dilation_w <= 0:
+                raise Unsupported(f"op{index}: dilation {dilation_h}x{dilation_w} must be positive")
             stride_h = int(options.strideH)
             stride_w = int(options.strideW)
             if stride_h != stride_w:
@@ -1569,8 +1574,10 @@ def translate(model):
             padding = enum_name(schema.Padding, int(options.padding))
             if padding not in ("SAME", "VALID"):
                 raise Unsupported(f"op{index}: padding {padding} is neither SAME nor VALID")
-            out_h, top, bottom = spatial_padding(padding, int(src_dims[1]), kernel_h, stride_h)
-            out_w, left, right = spatial_padding(padding, int(src_dims[2]), kernel_w, stride_w)
+            reach_h = ((kernel_h - 1) * dilation_h) + 1
+            reach_w = ((kernel_w - 1) * dilation_w) + 1
+            out_h, top, bottom = spatial_padding(padding, int(src_dims[1]), reach_h, stride_h)
+            out_w, left, right = spatial_padding(padding, int(src_dims[2]), reach_w, stride_w)
             derived = [int(src_dims[0]), out_h, out_w, out_channels]
             if derived != list(out_dims):
                 raise Unsupported(f"op{index}: {padding} geometry gives {derived} but the model "
@@ -1593,7 +1600,8 @@ def translate(model):
                 bias_name = resolved(named(op.inputs[2]))
             nodes.append({"op": "conv2d", "in": conv_input, "out": out_name,
                           "w": resolved(named(op.inputs[1])), "b": bias_name,
-                          "p": (kernel_h, stride_h, 0, groups), "act": activation})
+                          "p": (kernel_h, stride_h, 0, groups), "act": activation,
+                          "dil": (dilation_h, dilation_w)})
             continue
         if builtin == "FULLY_CONNECTED":
             # The blob's `fc` is the same node the ONNX `Gemm` path emits: a `[out][in]` matrix, an
@@ -1663,7 +1671,10 @@ def translate(model):
     #
     # 版本跟着 blob 里**最宽的那个东西**走，而不是一个模式开关：槽带 dtype 就要 v3，节点的引用超过
     # v4 的十个就要 v5。这样写才让"能装在 v2 里的未量化图逐字节与以前一样"这句话继续成立。
-    if any(len(node.get("inputs", ())) + len(node.get("outputs", ())) > blobfmt.REF_MAX
+    spaced = any(tuple(node.get("dil", (1, 1))) != (1, 1) for node in nodes)
+    if spaced:
+        version = blobfmt.VERSION_V6
+    elif any(len(node.get("inputs", ())) + len(node.get("outputs", ())) > blobfmt.REF_MAX
            for node in nodes):
         version = blobfmt.VERSION_V5
     elif any(node.get("inputs") or node.get("outputs") for node in nodes):
@@ -2416,6 +2427,56 @@ def selftest():
         raise Unsupported(f"RELU did not fold away: {[node[0] for node in folded]}")
     if folded[1][1] != 1:
         raise Unsupported(f"the producer's activation byte is {folded[1][1]}, expected 1")
+
+    # A dilated convolution is expressible now that the blob has v6's two dilation words. Check
+    # both the chosen version and the bytes, because accepting dilation and then writing (1, 1)
+    # would still execute -- just with the wrong window.
+    # 扩张卷积现在可由 blob v6 的两个 dilation 字表达。版本与字节都要查：接受扩张却在写
+    # (1, 1) 的图照样能跑，只是窗口错了。
+    dil_options = schema.Conv2DOptionsT()
+    dil_options.padding = schema.Padding.VALID
+    dil_options.strideH = 1
+    dil_options.strideW = 1
+    dil_options.dilationHFactor = 2
+    dil_options.dilationWFactor = 2
+    dil_options.fusedActivationFunction = schema.ActivationFunctionType.NONE
+    dil_model = make_model(
+        [("x", [1, 5, 5, 1], schema.TensorType.FLOAT32, None),
+         ("w", [1, 3, 3, 1], schema.TensorType.FLOAT32, np.arange(9, dtype="<f4").tobytes()),
+         ("y", [1, 1, 1, 1], schema.TensorType.FLOAT32, None)],
+        [("CONV_2D", [0, 1], [2], dil_options)])
+    if check(dil_model):
+        raise Unsupported(f"a dilated CONV_2D was refused: {check(dil_model)}")
+    dil_blob = translate(dil_model)
+    dil_version, _dil_nodes, _dil_slots, _dil_entries = blobfmt.walk_slots(dil_blob)
+    if dil_version != blobfmt.VERSION_V6:
+        raise Unsupported(f"a dilated convolution produced v{dil_version}; v6 carries dilation")
+    dil_node_index = 1
+    dil_at = (blobfmt.HEADER_SIZE + (blobfmt.NODE_SIZE_BY_VERSION[dil_version] * dil_node_index) +
+              4 + (blobfmt.REF_MAX_V5 * 4) + 16)
+    dil_pair = struct.unpack_from("<2I", dil_blob, dil_at)
+    if dil_pair != (2, 2):
+        raise Unsupported(f"the dilated conv record carries {dil_pair}, expected (2, 2)")
+
+    # Multi-subgraph models used to pass `check()` over every subgraph while `translate()` read
+    # only subgraph 0. Refuse them with a named reason instead of silently dropping the rest.
+    # 多子图模型过去让 `check()` 检查全部子图、`translate()` 只读第 0 个。现在按名拒绝，绝不静默
+    # 丢弃其余子图。
+    multi = make_model(
+        [("x", [1, 2], schema.TensorType.FLOAT32, None),
+         ("y", [1, 2], schema.TensorType.FLOAT32, None)],
+        [("SOFTMAX", [0], [1], schema.SoftmaxOptionsT())])
+    multi.subgraphs.append(multi.subgraphs[0])
+    multi_problems = check(multi)
+    if not any("subgraphs" in reason for _name, reason in multi_problems):
+        raise Unsupported(f"a multi-subgraph model was not named: {multi_problems}")
+    try:
+        translate(multi)
+    except Unsupported as exc:
+        if "subgraphs" not in str(exc):
+            raise Unsupported(f"multi-subgraph refusal did not name subgraphs: {exc}")
+    else:
+        raise Unsupported("a multi-subgraph model was translated by dropping its other subgraphs")
 
     return blob
 

@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include <infinfer/kernel/kernel.h>
+#include <infinfer/runtime/tensor.h>
 // Conan::ImportEnd
 
 /*!
@@ -667,6 +668,253 @@ void infr_backend_policy_reset(void);
  */
 infr_status infr_backend_policy_mint(uint64_t max_loser_macs, uint64_t min_winner_macs, uint64_t workers, void *buffer,
                                      size_t capacity, size_t *written);
+
+/**
+ * @brief [en] Version of the backend descriptor record this header declares.
+ * @brief [zh] 本头文件声明的后端描述符记录版本。
+ * @since 0.1.0
+ */
+#define INFR_BACKEND_DESCRIPTOR_VERSION 1U /* NOLINT(cppcoreguidelines-macro-usage) */
+
+/**
+ * @brief [en] Memory layout a backend query describes.
+ * @brief [zh] 一次后端查询描述的内存布局。
+ * @since 0.1.0
+ */
+typedef enum infr_backend_layout {
+    /** @brief [en] The caller has no layout preference or the kernel is shape-free. @brief [zh] 调用方没有布局偏好，或内核本身无形状。 */
+    INFR_BACKEND_LAYOUT_ANY = 0,
+    /** @brief [en] NHWC activation/filter layout. @brief [zh] NHWC 激活/滤波布局。 */
+    INFR_BACKEND_LAYOUT_NHWC = 1,
+    /** @brief [en] Row-major two-dimensional layout. @brief [zh] 行主序二维布局。 */
+    INFR_BACKEND_LAYOUT_ROW_MAJOR = 2
+} infr_backend_layout;
+
+/**
+ * @brief [en] Platform capability bits reported by the compiled build.
+ * @brief [zh] 本次编译的构建报告的平台能力位。
+ * @since 0.1.0
+ */
+typedef enum infr_backend_platform_bit {
+    /** @brief [en] x86/x86-64 target. @brief [zh] x86/x86-64 目标。 */
+    INFR_BACKEND_PLATFORM_X86 = 1U << 0,
+    /** @brief [en] Arm/AArch64 target. @brief [zh] Arm/AArch64 目标。 */
+    INFR_BACKEND_PLATFORM_ARM = 1U << 1,
+    /** @brief [en] RISC-V target. @brief [zh] RISC-V 目标。 */
+    INFR_BACKEND_PLATFORM_RISCV = 1U << 2
+} infr_backend_platform_bit;
+
+/**
+ * @brief [en] Feature bits a backend or the platform query can report.
+ * @brief [zh] 后端或平台查询可以报告的特性位。
+ * @since 0.1.0
+ */
+typedef enum infr_backend_feature_bit {
+    /** @brief [en] Arm DSP extension. @brief [zh] Arm DSP 扩展。 */
+    INFR_BACKEND_FEATURE_DSP = 1U << 0,
+    /** @brief [en] Arm NEON. @brief [zh] Arm NEON。 */
+    INFR_BACKEND_FEATURE_NEON = 1U << 1,
+    /** @brief [en] RISC-V Vector extension. @brief [zh] RISC-V Vector 扩展。 */
+    INFR_BACKEND_FEATURE_RVV = 1U << 2,
+    /** @brief [en] x86 SIMD instructions. @brief [zh] x86 SIMD 指令。 */
+    INFR_BACKEND_FEATURE_X86_SIMD = 1U << 3,
+    /** @brief [en] Backend may use a thread pool. @brief [zh] 后端可能使用线程池。 */
+    INFR_BACKEND_FEATURE_THREADS = 1U << 4,
+    /** @brief [en] Float path is compiled. @brief [zh] 浮点路径已编译。 */
+    INFR_BACKEND_FEATURE_F32 = 1U << 5,
+    /** @brief [en] Int8 path is compiled. @brief [zh] int8 路径已编译。 */
+    INFR_BACKEND_FEATURE_INT8 = 1U << 6,
+    /** @brief [en] Backend operation is deterministic. @brief [zh] 后端操作具有确定性。 */
+    INFR_BACKEND_FEATURE_DETERMINISTIC = 1U << 7
+} infr_backend_feature_bit;
+
+/**
+ * @brief [en] One capability question to a backend descriptor.
+ * @brief [zh] 向后端描述符提出的一个能力问题。
+ * @note [en] `shape` and `quant_params` are optional; a shape-free kernel query
+ * may leave both NULL. `struct_size` lets later fields be appended without
+ * changing the meaning of an older caller's record.
+ * @note [zh] `shape` 与 `quant_params` 可选；无形状内核查询可都传 NULL。
+ * `struct_size` 让后续字段可以追加，而不改变旧调用方记录的含义。
+ * @since 0.1.0
+ */
+typedef struct infr_backend_query {
+    /** @brief [en] Size of this record in bytes. @brief [zh] 本记录的字节数。 */
+    uint32_t struct_size;
+    /** @brief [en] Operator/kernel name, e.g. `conv2d` or `fc`. @brief [zh] 算子/内核名，如 `conv2d` 或 `fc`。 */
+    const char *op;
+    /** @brief [en] Activation/input dtype. @brief [zh] 激活/输入 dtype。 */
+    infr_dtype dtype;
+    /** @brief [en] Quantisation scheme. @brief [zh] 量化方案。 */
+    infr_quant_kind quant;
+    /** @brief [en] Optional shape; NULL means unconstrained. @brief [zh] 可选形状；NULL 表示不约束。 */
+    const infr_shape *shape;
+    /** @brief [en] Required memory layout. @brief [zh] 所需内存布局。 */
+    infr_backend_layout layout;
+    /** @brief [en] Optional quantisation record. @brief [zh] 可选量化记录。 */
+    const infr_quant *quant_params;
+} infr_backend_query;
+
+/**
+ * @brief [en] One typed call handed to a prepared backend handle.
+ * @brief [zh] 交给已准备后端句柄的一次类型化调用。
+ * @since 0.1.0
+ */
+typedef struct infr_backend_call {
+    /** @brief [en] Input buffers. @brief [zh] 输入缓冲。 */
+    const void *const *inputs;
+    /** @brief [en] Number of input buffers. @brief [zh] 输入缓冲数。 */
+    uint32_t input_count;
+    /** @brief [en] Output buffers. @brief [zh] 输出缓冲。 */
+    void *const *outputs;
+    /** @brief [en] Number of output buffers. @brief [zh] 输出缓冲数。 */
+    uint32_t output_count;
+    /** @brief [en] Caller-owned scratch. @brief [zh] 调用方拥有的临时缓冲。 */
+    void *scratch;
+    /** @brief [en] Scratch bytes available. @brief [zh] 可用临时缓冲字节数。 */
+    uint32_t scratch_bytes;
+} infr_backend_call;
+struct infr_backend_descriptor;
+/** @brief [en] Capability query callback. @brief [zh] 能力查询回调。 @since 0.1.0 */
+typedef infr_status (*infr_backend_query_fn)(const struct infr_backend_descriptor *backend,
+                                             const infr_backend_query *query);
+/** @brief [en] Prepare callback; caller owns the handle. @brief [zh] 准备回调；句柄归调用方。 @since 0.1.0 */
+typedef infr_status (*infr_backend_prepare_fn)(const struct infr_backend_descriptor *backend,
+                                               const infr_backend_query *query, void *handle, uint32_t handle_bytes);
+/** @brief [en] Run callback over a prepared handle. @brief [zh] 在已准备句柄上运行的回调。 @since 0.1.0 */
+typedef infr_status (*infr_backend_run_fn)(const struct infr_backend_descriptor *backend, void *handle,
+                                           const infr_backend_call *call);
+/** @brief [en] Release callback for a prepared handle. @brief [zh] 释放已准备句柄的回调。 @since 0.1.0 */
+typedef void (*infr_backend_release_fn)(const struct infr_backend_descriptor *backend, void *handle);
+
+/**
+ * @brief [en] Versioned static backend/tier descriptor.
+ * @brief [zh] 版本化的静态后端/档位描述符。
+ * @note [en] The descriptor carries capability/query metadata and a caller-owned
+ * lifecycle contract. `prepare`/`run`/`release` may be NULL when a backend has
+ * no state to prepare yet; `query` is always present. The struct contains no
+ * vendor types, so the public header stays independent of CMSIS-NN/XNNPACK.
+ * @note [zh] 描述符携带能力/查询元数据与调用方拥有的生命周期契约。后端尚无
+ * 状态可准备时 `prepare`/`run`/`release` 可为 NULL；`query` 总是存在。结构体
+ * 不含厂商类型，公开头因此与 CMSIS-NN/XNNPACK 独立。
+ * @since 0.1.0
+ */
+typedef struct infr_backend_descriptor {
+    /** @brief [en] Size of this record in bytes. @brief [zh] 本记录的字节数。 */
+    uint32_t struct_size;
+    /** @brief [en] Descriptor contract version. @brief [zh] 描述符契约版本。 */
+    uint32_t version;
+    /** @brief [en] Stable backend/tier name. @brief [zh] 稳定后端/档位名。 */
+    const char *name;
+    /** @brief [en] Kernel tier this descriptor represents. @brief [zh] 本描述符代表的档位。 */
+    infr_tier tier;
+    /** @brief [en] Platform bits this build supports. @brief [zh] 本次构建支持的平台位。 */
+    uint32_t platform_mask;
+    /** @brief [en] Feature bits this build enables. @brief [zh] 本次构建启用的特性位。 */
+    uint32_t feature_flags;
+    /** @brief [en] Bytes of caller-owned prepared handle (0 when stateless). @brief [zh] 调用方准备的句柄字节数（无状态时为 0）。 */
+    uint32_t handle_bytes;
+    /** @brief [en] Required alignment of that handle. @brief [zh] 该句柄所需对齐。 */
+    uint32_t handle_alignment;
+    /** @brief [en] Required alignment of scratch buffers. @brief [zh] 临时缓冲所需对齐。 */
+    uint32_t scratch_alignment;
+    /** @brief [en] Nonzero when results are deterministic. @brief [zh] 结果确定时非零。 */
+    uint8_t deterministic;
+    /** @brief [en] Nonzero when a thread pool may be used. @brief [zh] 可能使用线程池时非零。 */
+    uint8_t uses_threads;
+    /** @brief [en] Nonzero when the backend is allowed on bare metal. @brief [zh] 允许在裸机上使用时非零。 */
+    uint8_t baremetal_ok;
+    /** @brief [en] Reserved; must be zero. @brief [zh] 保留；必须为零。 */
+    uint8_t reserved;
+    /** @brief [en] Capability query callback (required). @brief [zh] 能力查询回调（必需）。 */
+    infr_backend_query_fn query;
+    /** @brief [en] Optional prepare callback. @brief [zh] 可选准备回调。 */
+    infr_backend_prepare_fn prepare;
+    /** @brief [en] Optional run callback. @brief [zh] 可选运行回调。 */
+    infr_backend_run_fn run;
+    /** @brief [en] Optional release callback. @brief [zh] 可选释放回调。 */
+    infr_backend_release_fn release;
+} infr_backend_descriptor;
+
+/**
+ * @brief [en] Platform/toolchain capability snapshot of this build.
+ * @brief [zh] 本次构建的平台/工具链能力快照。
+ * @since 0.1.0
+ */
+typedef struct infr_backend_platform_info {
+    /** @brief [en] Size of this record in bytes. @brief [zh] 本记录的字节数。 */
+    uint32_t struct_size;
+    /** @brief [en] Snapshot contract version. @brief [zh] 快照契约版本。 */
+    uint32_t version;
+    /** @brief [en] Platform bits of the target. @brief [zh] 目标平台位。 */
+    uint32_t platform_mask;
+    /** @brief [en] ISA/toolchain feature bits. @brief [zh] ISA/工具链特性位。 */
+    uint32_t feature_flags;
+    /** @brief [en] RISC-V VLEN in bits, or 0 when unknown/not RVV. @brief [zh] RISC-V VLEN（位）；未知或非 RVV 时为 0。 */
+    uint32_t vlen_bits;
+    /** @brief [en] Number of descriptors in the static table. @brief [zh] 静态表中的描述符数量。 */
+    uint32_t backend_count;
+} infr_backend_platform_info;
+
+/**
+ * @brief [en] Number of static backend/tier descriptors compiled into this build.
+ * @brief [zh] 本次构建编入的静态后端/档位描述符数量。
+ * @return [en] Descriptor count.
+ * @return [zh] 描述符数量。
+ * @since 0.1.0
+ */
+uint32_t infr_backend_descriptor_count(void);
+
+/**
+ * @brief [en] Descriptor at a table index, or NULL when out of range.
+ * @brief [zh] 表中打下标的描述符；越界时返回 NULL。
+ * @param index [en] Descriptor index.
+ * @param index [zh] 描述符下标。
+ * @return [en] Static descriptor pointer or NULL.
+ * @return [zh] 静态描述符指针或 NULL。
+ * @since 0.1.0
+ */
+const infr_backend_descriptor *infr_backend_descriptor_at(uint32_t index);
+
+/**
+ * @brief [en] Find a descriptor by its stable name.
+ * @brief [zh] 按稳定名查找描述符。
+ * @param name [en] Descriptor name, e.g. `scalar`, `cmsis_nn`, `xnnpack`.
+ * @param name [zh] 描述符名，如 `scalar`、`cmsis_nn`、`xnnpack`。
+ * @return [en] Matching descriptor or NULL.
+ * @return [zh] 匹配的描述符或 NULL。
+ * @since 0.1.0
+ */
+const infr_backend_descriptor *infr_backend_descriptor_find(const char *name);
+
+/**
+ * @brief [en] Ask one backend descriptor whether it supports a capability cell.
+ * @brief [zh] 询问一个后端描述符是否支持某能力格。
+ * @param backend [en] Descriptor to query; must not be NULL.
+ * @param backend [zh] 要查询的描述符；不得为空。
+ * @param query [en] Capability query; must not be NULL and must name an op.
+ * @param query [zh] 能力查询；不得为空且必须给出 op。
+ * @return [en] `INFR_OK` when supported; `INFR_ERR_UNSUPPORTED` when the backend
+ * does not declare the cell or refuses the shape/layout; `INFR_ERR_NOT_IMPLEMENTED`
+ * when the backend is compiled out or its required build path is absent;
+ * `INFR_ERR_INVALID_ARGUMENT` for malformed arguments.
+ * @return [zh] 支持时返回 `INFR_OK`；后端未声明该格或拒绝形状/布局时返回
+ * `INFR_ERR_UNSUPPORTED`；后端未编入或所需构建路径缺席时返回
+ * `INFR_ERR_NOT_IMPLEMENTED`；参数畸形时返回 `INFR_ERR_INVALID_ARGUMENT`。
+ * @since 0.1.0
+ */
+infr_status infr_backend_descriptor_query(const infr_backend_descriptor *backend, const infr_backend_query *query);
+
+/**
+ * @brief [en] Read this build's platform/toolchain capability snapshot.
+ * @brief [zh] 读取本次构建的平台/工具链能力快照。
+ * @param out [en] Destination; `struct_size` must be set by the caller or zero.
+ * @param out [zh] 输出；`struct_size` 可由调用方设置，也可为 0。
+ * @return [en] `INFR_OK`, or `INFR_ERR_INVALID_ARGUMENT` for a NULL destination.
+ * @return [zh] 成功返回 `INFR_OK`；输出为空返回 `INFR_ERR_INVALID_ARGUMENT`。
+ * @since 0.1.0
+ */
+infr_status infr_backend_platform_query(infr_backend_platform_info *out);
 
 #ifdef __cplusplus
 }

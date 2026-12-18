@@ -1,0 +1,230 @@
+# Generated from src/spec/format.yml by .github/project/vocab_gen.py.
+# manifest-sha256: 1003a89c55582ca4ee7dfb2656ecb6bc47c60e225ad4feaa55e8353a08853821
+# Do not edit by hand; run `.github/project/vocab_gen.py --write` after changing the manifest.
+
+MAGIC = bytes([0x49, 0x4E, 0x46, 0x52, 0x4B, 0x41, 0x54, 0x00])
+HEADER_SIZE = 24
+GRAPH_MAGIC_OFFSET = 0
+GRAPH_VERSION_OFFSET = 8
+GRAPH_NODE_COUNT_OFFSET = 12
+GRAPH_SLOT_COUNT_OFFSET = 16
+GRAPH_RESERVED_OFFSET = 20
+VERSION_V2 = 2
+VERSION_V3 = 3
+VERSION_V4 = 4
+VERSION_V5 = 5
+VERSION_V6 = 6
+VERSION_V7 = 7
+VERSION_V8 = 8
+VERSION = VERSION_V3
+NODE_SIZE = 36
+SLOT_HEADER_SIZE = 44
+REF_MAX = 10
+
+NODE_SIZE_V2 = 36
+SLOT_HEADER_SIZE_V2 = 44
+REF_MAX_V2 = 10
+NODE_SIZE_V3 = 36
+SLOT_HEADER_SIZE_V3 = 60
+REF_MAX_V3 = 10
+NODE_SIZE_V4 = 60
+SLOT_HEADER_SIZE_V4 = 60
+REF_MAX_V4 = 10
+NODE_SIZE_V5 = 84
+SLOT_HEADER_SIZE_V5 = 60
+REF_MAX_V5 = 16
+NODE_SIZE_V6 = 92
+SLOT_HEADER_SIZE_V6 = 60
+REF_MAX_V6 = 16
+NODE_SIZE_V7 = 92
+SLOT_HEADER_SIZE_V7 = 60
+REF_MAX_V7 = 16
+NODE_SIZE_V8 = 92
+SLOT_HEADER_SIZE_V8 = 60
+REF_MAX_V8 = 16
+
+SUPPORTED_VERSIONS = (VERSION_V2, VERSION_V3, VERSION_V4, VERSION_V5, VERSION_V6, VERSION_V7, VERSION_V8)
+NODE_SIZE_BY_VERSION = {
+    2: 36,
+    3: 36,
+    4: 60,
+    5: 84,
+    6: 92,
+    7: 92,
+    8: 92,
+}
+VERSION_SHAPES = {
+    2: {"node_size": 36, "ref_max": 10, "slot_header": 44, "node_layout": 'legacy', "slot_layout": 'legacy', "variadic": False, "node_refs_offset": 0, "node_params_offset": 20, "node_dilation_offset": 0, "node_dilation_w_offset": 0},
+    3: {"node_size": 36, "ref_max": 10, "slot_header": 60, "node_layout": 'legacy', "slot_layout": 'quantized', "variadic": False, "node_refs_offset": 0, "node_params_offset": 20, "node_dilation_offset": 0, "node_dilation_w_offset": 0},
+    4: {"node_size": 60, "ref_max": 10, "slot_header": 60, "node_layout": 'variadic10', "slot_layout": 'quantized', "variadic": True, "node_refs_offset": 4, "node_params_offset": 44, "node_dilation_offset": 0, "node_dilation_w_offset": 0},
+    5: {"node_size": 84, "ref_max": 16, "slot_header": 60, "node_layout": 'variadic16', "slot_layout": 'quantized', "variadic": True, "node_refs_offset": 4, "node_params_offset": 68, "node_dilation_offset": 0, "node_dilation_w_offset": 0},
+    6: {"node_size": 92, "ref_max": 16, "slot_header": 60, "node_layout": 'variadic16_dilated', "slot_layout": 'quantized', "variadic": True, "node_refs_offset": 4, "node_params_offset": 68, "node_dilation_offset": 84, "node_dilation_w_offset": 88},
+    7: {"node_size": 92, "ref_max": 16, "slot_header": 60, "node_layout": 'variadic16_dilated', "slot_layout": 'quantized', "variadic": True, "node_refs_offset": 4, "node_params_offset": 68, "node_dilation_offset": 84, "node_dilation_w_offset": 88},
+    8: {"node_size": 92, "ref_max": 16, "slot_header": 60, "node_layout": 'variadic16_dilated', "slot_layout": 'quantized', "variadic": True, "node_refs_offset": 4, "node_params_offset": 68, "node_dilation_offset": 84, "node_dilation_w_offset": 88},
+}
+NODE_LAYOUTS = {
+    'legacy': {'op': (0, 1), 'act': (1, 1), 'params': (20, 16), 'in': (4, 4), 'out': (8, 4), 'w': (12, 4), 'b': (16, 4)},
+    'variadic10': {'op': (0, 1), 'act': (1, 1), 'in_count': (2, 1), 'out_count': (3, 1), 'refs': (4, 40), 'params': (44, 16)},
+    'variadic16': {'op': (0, 1), 'act': (1, 1), 'in_count': (2, 1), 'out_count': (3, 1), 'refs': (4, 64), 'params': (68, 16)},
+    'variadic16_dilated': {'op': (0, 1), 'act': (1, 1), 'in_count': (2, 1), 'out_count': (3, 1), 'refs': (4, 64), 'params': (68, 16), 'dilation_h': (84, 4), 'dilation_w': (88, 4)},
+}
+NODE_LAYOUT_PACKS = {
+    'legacy': '<BBHIIII4I',
+    'variadic10': '<BBBB10I4I',
+    'variadic16': '<BBBB16I4I',
+    'variadic16_dilated': '<BBBB16I4III',
+}
+
+SLOT_BYTE_LEN_OFFSET = 40
+SLOT_BYTE_LEN_WIDTH = 4
+SLOT_CHANNEL_COUNT_OFFSET = 56
+SLOT_CHANNEL_COUNT_WIDTH = 4
+SLOT_DIMS_OFFSET = 24
+SLOT_DIMS_WIDTH = 16
+SLOT_DTYPE_OFFSET = 16
+SLOT_DTYPE_WIDTH = 4
+SLOT_FLAGS_OFFSET = 45
+SLOT_FLAGS_WIDTH = 1
+SLOT_NAME_OFFSET = 0
+SLOT_NAME_WIDTH = 16
+SLOT_QUANT_KIND_OFFSET = 44
+SLOT_QUANT_KIND_WIDTH = 1
+SLOT_RANK_OFFSET = 20
+SLOT_RANK_WIDTH = 4
+SLOT_RESERVED_OFFSET = 46
+SLOT_RESERVED_WIDTH = 2
+SLOT_SCALE_OFFSET = 48
+SLOT_SCALE_WIDTH = 4
+SLOT_ZERO_POINT_OFFSET = 52
+SLOT_ZERO_POINT_WIDTH = 4
+SLOT_LAYOUT_PACKS = {
+    'legacy': '<16sII4II',
+    'quantized': '<16sII4IIBBHfiI',
+}
+
+CONTAINER_MAGIC = bytes([0x49, 0x4E, 0x46, 0x52])
+CONTAINER_VERSION = 0
+CONTAINER_HEADER_FIXED = 16
+CONTAINER_SECTION_STRIDE = 32
+CONTAINER_ALIGN = 8
+CONTAINER_MAX_SECTIONS = 32
+SECTION_FLAG_REQUIRED = 1
+GRAPH_HEADER_PACK = '<8sIIII'
+CONTAINER_HEADER_PACK = '<4sHHII'
+CONTAINER_ENTRY_PACK = '<IIQQII'
+META_HEADER_PACK = '<8sHHHH'
+META_RECORD_PACK = '<BBHHHI'
+TENSORS_HEADER_PACK = '<8sHHI'
+TENSORS_RECORD_PACK = '<IIQQII'
+PLAN_MAGIC = bytes([0x49, 0x4E, 0x46, 0x52, 0x50, 0x4C, 0x41, 0x4E])
+PLAN_SCHEMA_VERSION = 1
+PLAN_HEADER_SIZE = 32
+PLAN_HEADER_PACK = '<8sHHIIIII'
+PLAN_HEADER_MAGIC_OFFSET = 0
+PLAN_HEADER_MAGIC_WIDTH = 8
+PLAN_HEADER_SCHEMA_VERSION_OFFSET = 8
+PLAN_HEADER_SCHEMA_VERSION_WIDTH = 2
+PLAN_HEADER_HEADER_SIZE_OFFSET = 10
+PLAN_HEADER_HEADER_SIZE_WIDTH = 2
+PLAN_HEADER_FLAGS_OFFSET = 12
+PLAN_HEADER_FLAGS_WIDTH = 4
+PLAN_HEADER_SLOT_COUNT_OFFSET = 16
+PLAN_HEADER_SLOT_COUNT_WIDTH = 4
+PLAN_HEADER_NODE_COUNT_OFFSET = 20
+PLAN_HEADER_NODE_COUNT_WIDTH = 4
+PLAN_HEADER_WORKSPACE_BYTES_OFFSET = 24
+PLAN_HEADER_WORKSPACE_BYTES_WIDTH = 4
+PLAN_HEADER_RESERVED_OFFSET = 28
+PLAN_HEADER_RESERVED_WIDTH = 4
+CONTAINER_MAGIC_OFFSET = 0
+CONTAINER_VERSION_OFFSET = 4
+CONTAINER_FLAGS_OFFSET = 6
+CONTAINER_HEADER_SIZE_OFFSET = 8
+CONTAINER_COUNT_OFFSET = 12
+CONTAINER_ENTRY_TYPE_OFFSET = 0
+CONTAINER_ENTRY_FLAGS_OFFSET = 4
+CONTAINER_ENTRY_OFFSET_OFFSET = 8
+CONTAINER_ENTRY_SIZE_OFFSET = 16
+CONTAINER_ENTRY_CRC32_OFFSET = 24
+CONTAINER_ENTRY_RESERVED_OFFSET = 28
+SECTION_META = 1
+SECTION_GRAPH = 2
+SECTION_TENSORS = 3
+SECTION_PLAN = 4
+SECTION_STATE = 5
+SECTION_CHECKSUM = 6
+
+META_MAGIC = bytes([0x49, 0x4E, 0x46, 0x52, 0x4D, 0x45, 0x54, 0x41])
+META_SCHEMA_VERSION = 1
+TENSORS_MAGIC = bytes([0x49, 0x4E, 0x46, 0x52, 0x54, 0x42, 0x4C, 0x00])
+TENSORS_SCHEMA_VERSION = 1
+TENSORS_MAX_RECORDS = 256
+TENSORS_HEADER_SIZE = 16
+TENSORS_RECORD_STRIDE = 32
+TENSORS_FLAG_EXTERNAL = 1
+TENSORS_HEADER_MAGIC_OFFSET = 0
+TENSORS_HEADER_MAGIC_WIDTH = 8
+TENSORS_HEADER_SCHEMA_VERSION_OFFSET = 8
+TENSORS_HEADER_SCHEMA_VERSION_WIDTH = 2
+TENSORS_HEADER_HEADER_SIZE_OFFSET = 10
+TENSORS_HEADER_HEADER_SIZE_WIDTH = 2
+TENSORS_HEADER_RECORD_COUNT_OFFSET = 12
+TENSORS_HEADER_RECORD_COUNT_WIDTH = 4
+TENSORS_RECORD_SLOT_INDEX_OFFSET = 0
+TENSORS_RECORD_SLOT_INDEX_WIDTH = 4
+TENSORS_RECORD_FLAGS_OFFSET = 4
+TENSORS_RECORD_FLAGS_WIDTH = 4
+TENSORS_RECORD_OFFSET_OFFSET = 8
+TENSORS_RECORD_OFFSET_WIDTH = 8
+TENSORS_RECORD_LENGTH_OFFSET = 16
+TENSORS_RECORD_LENGTH_WIDTH = 8
+TENSORS_RECORD_CRC32_OFFSET = 24
+TENSORS_RECORD_CRC32_WIDTH = 4
+TENSORS_RECORD_RESERVED_OFFSET = 28
+TENSORS_RECORD_RESERVED_WIDTH = 4
+
+META_HEADER_SIZE = 16
+META_RECORD_HEADER_SIZE = 12
+META_FLAG_REQUIRED = 1
+EXT_DESC_SIZE = 24
+EXT_DESC_KIND_OFFSET = 0
+EXT_DESC_KIND_WIDTH = 2
+EXT_DESC_FLAGS_OFFSET = 2
+EXT_DESC_FLAGS_WIDTH = 2
+EXT_DESC_ELEMENT_BITS_OFFSET = 4
+EXT_DESC_ELEMENT_BITS_WIDTH = 2
+EXT_DESC_PACK_BITS_OFFSET = 6
+EXT_DESC_PACK_BITS_WIDTH = 2
+EXT_DESC_GROUP_SIZE_OFFSET = 8
+EXT_DESC_GROUP_SIZE_WIDTH = 2
+EXT_DESC_RESERVED_OFFSET = 10
+EXT_DESC_RESERVED_WIDTH = 2
+EXT_DESC_CAPABILITY_OFFSET = 12
+EXT_DESC_CAPABILITY_WIDTH = 12
+META_PRODUCER_NAME = 'infinfer-import'
+META_PRODUCER_VERSION = 1
+META_MAGIC_OFFSET = 0
+META_SCHEMA_VERSION_OFFSET = 8
+META_HEADER_SIZE_OFFSET = 10
+META_FLAGS_OFFSET = 12
+META_RECORD_COUNT_OFFSET = 14
+META_RECORD_KIND_OFFSET = 0
+META_RECORD_FLAGS_OFFSET = 1
+META_RECORD_VERSION_OFFSET = 2
+META_RECORD_NAME_LEN_OFFSET = 4
+META_RECORD_RESERVED_OFFSET = 6
+META_RECORD_PAYLOAD_LEN_OFFSET = 8
+META_KIND_PRODUCER = 1
+META_KIND_REQUIRE_OP = 2
+META_KIND_REQUIRE_DTYPE = 3
+META_KIND_REQUIRE_FEATURE = 4
+META_KIND_REQUIRE_BACKEND = 5
+META_KIND_EXTENSION = 6
+META_KIND_HINT = 7
+META_FEATURES = {
+    "dilation": 1,
+    "graph": 8,
+}
+META_BACKENDS = {
+    "scalar": 1,
+}

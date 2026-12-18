@@ -72,6 +72,25 @@ function(split_conan_dependency INPUT_STR PACKAGE_NAME TARGETS)
 endfunction()
 
 
+# Build-profile definitions come from the Conan toolchain as generic variables. Keep them
+# PUBLIC/INTERFACE so installed targets carry the same profile view as the library itself.
+function(het_apply_build_profile target visibility)
+    if(DEFINED HET_BUILD_PROFILE_DEFINES AND NOT "${HET_BUILD_PROFILE_DEFINES}" STREQUAL "")
+        foreach(_het_define IN LISTS HET_BUILD_PROFILE_DEFINES)
+            if(NOT _het_define STREQUAL "")
+                target_compile_definitions(${target} ${visibility} "${_het_define}")
+            endif()
+        endforeach()
+    endif()
+    if(DEFINED HET_BUILD_PROFILE_ID AND NOT "${HET_BUILD_PROFILE_ID}" STREQUAL "")
+        target_compile_definitions(${target} ${visibility} "HET_PROFILE_ID=\"${HET_BUILD_PROFILE_ID}\"")
+    endif()
+    if(DEFINED HET_BUILD_PROFILE_HASH AND NOT "${HET_BUILD_PROFILE_HASH}" STREQUAL "")
+        target_compile_definitions(${target} ${visibility} "HET_PROFILE_HASH=\"${HET_BUILD_PROFILE_HASH}\"")
+    endif()
+endfunction()
+
+
 # GLOB_RECURSE has no PATHS keyword, so build "<root>/<pattern>" to recurse inside that directory only.
 function(collect_files out_var root)
     set(_globs "")
@@ -233,6 +252,7 @@ if(IS_HEADER)  # header-only package
 
   # the only thing a header-only package can enforce on its consumers is the standard
   target_compile_features(${LIB_NAME} INTERFACE cxx_std_${BUILD_CPPSTD})
+  het_apply_build_profile(${LIB_NAME} INTERFACE)
 
   # A header-only package has no component libraries, so both buckets land on the interface target.
   # It is the same data and the same selectors; only the target that carries the link line differs.
@@ -441,6 +461,9 @@ else()  # general package
           $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
           $<INSTALL_INTERFACE:include>
   )
+
+  het_apply_build_profile(${LIB_NAME}_c PUBLIC)
+  het_apply_build_profile(${LIB_NAME}_cpp PUBLIC)
 
 
   # 交叉编译（MCU 裸机 / Linux 目标板）没有 libgcov 运行时，插桩会导致 __gcov_init/__gcov_exit 等符号未定义；覆盖率只对本机测试构建生效。

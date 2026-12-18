@@ -1,6 +1,6 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=d312ba6b…`, which answers **eleven**
+> **Revision.** This document describes the patch as of `md5=d62879ee…`, which answers **thirteen**
 > rounds of upstream review. Round 5 settled `libm` as a platform default and derived the component
 > edges from `metadata.json`; **round 6** (`07aaa0a4…`, then `46f94928…` after round 7) is a correctness pass over that work and it
 > changed four things: the orchestrator step now **falls back** to the template's own check when a
@@ -13,6 +13,12 @@
 > documentation obligation, not a code change: the workflow now reads a repository variable, which
 > upstream must define. Round 5 had also withdrawn the `tolerance_budget` raise -- the budget went
 > back to **8**. Round 4 rewrote the `CMakeLists.txt` hunk; rounds 1-3 are in §8.1/§8.4/§8.5.
+> **Round 13 (`md5=d62879ee…`, 2026-12-18).** Re-derived after adding generic metadata-driven
+> `default_build_profile`/`build_profiles` support to `conanfile.py`, `CMakeLists.txt` and
+> `metadata.schema.json` (profile option, extends/hash, `HET_BUILD_PROFILE_*`/defines/CMake flags
+> and PUBLIC target definitions), and after the target-profile / host-compiler guard in
+> `conanfile.py` (a profile referencing a board/toolchain must not be compiled by x86_64 host).
+> All three files were already tolerated; `tolerance_budget` stays **9** and no new path was added.
 > **Round 12 (`md5=d312ba6b…`, 2026-12-11).** The patch was **re-derived** from `v0.3.11` file by
 > file (`diff -u` upstream vs tree for every tolerated path) instead of hand-edited, so every hunk's
 > line numbers moved; that is the only reason this revision exists. Two decisions rode along.

@@ -2236,3 +2236,20 @@ capabilities:
       - [add, fp32, none]
     composed: [embedding, rms_norm, rope, attention, transpose]
     kat: minimind_q8
+
+# Backend capability cells are the shape-driven vendor seam (H-05). They are declared here so
+# the descriptor query and the matrix cannot disagree; `registry_gate.py` generates the C table
+# from this section and refuses a body/declaration that drifts. `rank: 0` means the query does
+# not constrain the shape; `requires: cmsis_f32` is a build-condition cell (CMSIS-NN's float
+# path is compiled only when the package enables ARM_NN_ENABLE_F32).
+backend_capabilities:
+  cmsis_nn:
+    - {op: conv2d, dtype: int8, quant: tensor, rank: 4, layout: nhwc, status: done}
+    - {op: fc, dtype: int8, quant: tensor, rank: 2, layout: row_major, status: done}
+    - {op: fc, dtype: fp32, quant: none, rank: 1, layout: row_major, status: done, requires: cmsis_f32}
+    - {op: add, dtype: fp32, quant: none, rank: 0, layout: any, status: done, requires: cmsis_f32}
+    - {op: mul, dtype: fp32, quant: none, rank: 0, layout: any, status: done, requires: cmsis_f32}
+  xnnpack:
+    - {op: conv2d, dtype: fp32, quant: none, rank: 4, layout: nhwc, status: done}
+    - {op: conv2d, dtype: int8, quant: tensor, rank: 4, layout: nhwc, status: done}
+    - {op: fc, dtype: int8, quant: tensor, rank: 2, layout: row_major, status: done}

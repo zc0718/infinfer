@@ -100,6 +100,32 @@
     },
     "is_shared": { "type": "boolean" },
     "is_header": { "type": "boolean" },
+    "default_build_profile": {
+      "description": "Optional profile selected when no build_profile option is passed; empty means the base build.",
+      "type": "string"
+    },
+    "build_profiles": {
+      "description": "Metadata-driven build profiles. The template only interprets the generic fields below; projects may keep their own structured data under metadata.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "extends": { "type": ["string", "null"] },
+          "defines": {
+            "type": "object",
+            "additionalProperties": { "type": ["string", "number", "boolean"] }
+          },
+          "cflags": { "type": "array", "items": { "type": "string" } },
+          "cxxflags": { "type": "array", "items": { "type": "string" } },
+          "cmake_variables": {
+            "type": "object",
+            "additionalProperties": { "type": ["string", "number", "boolean"] }
+          },
+          "metadata": { "type": "object" }
+        }
+      }
+    },
     "generate_modules_inplace": { "type": "boolean" },
     "std_modules": { "type": "string" },
     "user_modules": { "type": "string" },

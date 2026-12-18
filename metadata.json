@@ -56,6 +56,56 @@
   },
   "is_shared": false,
   "is_header": false,
+  "default_build_profile": "default",
+  "build_profiles": {
+    "default": {
+      "defines": {
+        "INFR_GRAPH_MAX_SLOTS": 256,
+        "INFR_GRAPH_MAX_NODES": 256,
+        "INFR_KERNEL_REGISTRY_EXTRA_ROWS": 0
+      },
+      "metadata": {
+        "schema_version": 1,
+        "description": "Default host profile: the historical 256-slot/256-node graph caps and no extra kernel registry rows.",
+        "refs": {
+          "board": null,
+          "toolchain": null
+        },
+        "features": {
+          "tier": "scalar",
+          "backends": [
+            "scalar"
+          ]
+        },
+        "budgets": {
+          "arena_bytes": 0,
+          "stack_bytes": 0,
+          "flash_bytes": 0
+        },
+        "plan": {
+          "reuse_workspace": false
+        }
+      }
+    },
+    "cortex-m23-32k": {
+      "extends": "default",
+      "defines": {
+        "INFR_GRAPH_MAX_SLOTS": 32,
+        "INFR_GRAPH_MAX_NODES": 32
+      },
+      "metadata": {
+        "schema_version": 1,
+        "description": "Small-capacity profile for the 32 KiB RAM Cortex-M23 board; references the existing board and toolchain records instead of copying them.",
+        "refs": {
+          "board": "renode-m23-gd32l233"
+        },
+        "budgets": {
+          "arena_bytes": 16384,
+          "stack_bytes": 4096
+        }
+      }
+    }
+  },
   "generate_modules_inplace": false,
   "std_modules": "iostream",
   "user_modules": "",

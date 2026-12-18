@@ -1,0 +1,185 @@
+# L0 vocabulary manifest for the `.infr` graph wire and its readers.
+#
+# This is the single hand-written source for the stable numeric codes shared by
+# the Python writer (`api/infinfer_import/blobfmt.py`), the product C++ decoder
+# (`src/format/blob_graph.cpp`) and the test/KAT readers.  The generated files
+# carry `manifest-sha256` and are checked by `.github/project/vocab_gen.py`.
+#
+# Rules:
+#   * never renumber a published code; append new entries only;
+#   * a duplicate name or code is a generator error, not a warning;
+#   * `since_version` is the blob version that first made the dtype code legal
+#     (f32 = v2, i8/i32 = v3, f16/bf16 = v7);
+#   * extension entries use the `ext:<namespace>:<name>` form and are not
+#     assigned a numeric code until a format version reserves one.
+schema: 1
+
+ops:
+  - {name: input, code: 0}
+  - {name: conv2d, code: 1}
+  - {name: max_pool2d, code: 2}
+  - {name: mean_hw, code: 3}
+  - {name: fc, code: 4}
+  - {name: mul, code: 5}
+  - {name: add, code: 6}
+  - {name: slice, code: 7}
+  - {name: transpose, code: 8}
+  - {name: concat, code: 9}
+  - {name: resize, code: 10}
+  - {name: softmax, code: 11}
+  - {name: layer_norm, code: 12}
+  - {name: lstm, code: 13}
+  - {name: sub, code: 14}
+  - {name: maximum, code: 15}
+  - {name: minimum, code: 16}
+  - {name: div, code: 17}
+  - {name: pad, code: 18}
+  - {name: lstm_fused, code: 19}
+  - {name: transpose_conv, code: 20}
+  - {name: svdf, code: 21}
+  - {name: embedding, code: 22}
+  - {name: attention, code: 23}
+  - {name: attention_cache, code: 24}
+  - {name: rms_norm, code: 25}
+  - {name: rope, code: 26}
+  - {name: nms, code: 27}
+  - {name: output, code: 28}
+  - {name: activation, code: 29}
+  - {name: quantize, code: 30}
+  - {name: dequantize, code: 31}
+  - {name: matmul, code: 32}
+  - {name: leaky_relu, code: 33}
+  - {name: lut, code: 34}
+  - {name: dequantize_i4, code: 35}
+  - {name: split, code: 36}
+
+activations:
+  - {name: none, code: 0, kind: kNone, needs_f32: false}
+  - {name: relu, code: 1, kind: kRelu, needs_f32: false}
+  - {name: relu_n1_to_1, code: 2, kind: kReluN1To1, needs_f32: true}
+  - {name: relu6, code: 3, kind: kRelu6, needs_f32: true}
+  - {name: tanh, code: 4, kind: kTanh, needs_f32: false}
+  - {name: sign_bit, code: 5, kind: kSignBit, needs_f32: false}
+  - {name: hard_swish, code: 6, kind: kHardSwish, needs_f32: true}
+  - {name: hard_sigmoid, code: 7, kind: kHardSigmoid, needs_f32: true}
+  - {name: silu, code: 8, kind: kSilu, needs_f32: false}
+  - {name: sigmoid, code: 9, kind: kSigmoid, needs_f32: false}
+
+dtypes:
+  - {name: f32, wire_code: 1, width: 4, mapped: INFR_DTYPE_F32, since_version: 2}
+  - {name: i8, wire_code: 2, width: 1, mapped: INFR_DTYPE_I8, since_version: 3}
+  - {name: i32, wire_code: 3, width: 4, mapped: INFR_DTYPE_I32, since_version: 3}
+  - {name: f16, wire_code: 4, width: 2, mapped: INFR_DTYPE_F16, since_version: 7}
+  - {name: bf16, wire_code: 5, width: 2, mapped: INFR_DTYPE_BF16, since_version: 7}
+
+# Built-in scalar dtype facts. `dtypes` above is the wire-stored subset; this
+# table is the single source for the runtime fact table (size, class, sign),
+# the public `infr_dtype_info` query and the numpy/ONNX/TFLite name mappings.
+# Packed weight formats are not scalar dtypes and do not belong here.
+builtin_dtypes:
+  - {name: f32, mapped: INFR_DTYPE_F32, width: 4, float: true, signed: true, stored_code: 1, numpy: float32, onnx: FLOAT, onnx_code: 1, tflite: FLOAT32, tflite_code: 0, quant_kinds: [none, tensor]}
+  - {name: i8, mapped: INFR_DTYPE_I8, width: 1, float: false, signed: true, stored_code: 2, numpy: int8, onnx: INT8, onnx_code: 3, tflite: INT8, tflite_code: 9, quant_kinds: [none, tensor, channel, group]}
+  - {name: u8, mapped: INFR_DTYPE_U8, width: 1, float: false, signed: false, numpy: uint8, onnx: UINT8, onnx_code: 2, tflite: UINT8, tflite_code: 3, quant_kinds: [none]}
+  - {name: i16, mapped: INFR_DTYPE_I16, width: 2, float: false, signed: true, numpy: int16, onnx: INT16, onnx_code: 5, tflite: INT16, tflite_code: 7, quant_kinds: [tensor]}
+  - {name: i32, mapped: INFR_DTYPE_I32, width: 4, float: false, signed: true, stored_code: 3, numpy: int32, onnx: INT32, onnx_code: 6, tflite: INT32, tflite_code: 2, quant_kinds: [tensor]}
+  - {name: f16, mapped: INFR_DTYPE_F16, width: 2, float: true, signed: true, stored_code: 4, numpy: float16, onnx: FLOAT16, onnx_code: 10, tflite: FLOAT16, tflite_code: 1, quant_kinds: [none]}
+  - {name: bf16, mapped: INFR_DTYPE_BF16, width: 2, float: true, signed: true, stored_code: 5, numpy: uint16, onnx: BFLOAT16, onnx_code: 16, tflite: BFLOAT16, tflite_code: 18, quant_kinds: [none]}
+
+quant_kinds:
+  - {name: none, code: 0, mapped: INFR_QUANT_NONE, uses_scale: false, uses_zero_point: false, per_channel: false, per_group: false}
+  - {name: tensor, code: 1, mapped: INFR_QUANT_PER_TENSOR, uses_scale: true, uses_zero_point: true, per_channel: false, per_group: false}
+  - {name: channel, code: 2, mapped: INFR_QUANT_PER_CHANNEL, uses_scale: true, uses_zero_point: true, per_channel: true, per_group: false}
+  - {name: group, code: 3, mapped: INFR_QUANT_PER_GROUP, uses_scale: true, uses_zero_point: false, per_channel: false, per_group: true}
+
+# H-01/H-02 attribute schema.  `type` is one of `u32`, `i32`, `f32`, `bool`,
+# `u32x2`, `u32x4`, `u32x8`, `i64x4`, `activation` or `enum`; `default` is
+# null when the attribute is required.  `values` is required for `enum` and is
+# derived from `activations` for `activation`.  Types and defaults are generated
+# into the C/Python schema tables so a later handler validates against one
+# source instead of spelling attribute rules in a branch.
+attr_schema_version: 1
+attr_schema:
+  act: {type: activation, default: none}
+  axis: {type: u32, default: null}
+  causal: {type: bool, default: false}
+  clip: {type: f32, default: 0.0}
+  dilation: {type: u32x2, default: [1, 1]}
+  dirs: {type: u32, default: 1}
+  end: {type: i64x4, default: null}
+  epsilon: {type: f32, default: null}
+  form: {type: u32, default: 0}
+  groups: {type: u32, default: 1}
+  heads: {type: u32, default: null}
+  hidden: {type: u32, default: null}
+  hidden_size: {type: u32, default: null}
+  input_size: {type: u32, default: null}
+  iou_threshold: {type: f32, default: null}
+  k: {type: u32, default: null}
+  kernel: {type: u32x2, default: null}
+  m: {type: u32, default: null}
+  max_output_size: {type: u32, default: null}
+  memory_size: {type: u32, default: null}
+  mode: {type: enum, values: [nearest, bilinear], default: null}
+  n: {type: u32, default: null}
+  num_filters: {type: u32, default: null}
+  num_units: {type: u32, default: null}
+  out_dims: {type: i64x4, default: null}
+  pad: {type: u32x2, default: [0, 0]}
+  pads: {type: u32x8, default: null}
+  perm: {type: u32x4, default: null}
+  position: {type: u32, default: 0}
+  positions: {type: u32, default: null}
+  rank: {type: u32, default: null}
+  scale: {type: f32, default: 1.0}
+  score_threshold: {type: f32, default: null}
+  start: {type: i64x4, default: null}
+  step: {type: i64x4, default: null}
+  stride: {type: u32x2, default: [1, 1]}
+  timesteps: {type: u32, default: null}
+  tokens: {type: u32, default: null}
+  transpose_b: {type: bool, default: false}
+
+# H-01 operator descriptors.  Numeric wire codes stay in `ops` above; this table
+# links every wire operator to its arity/roles/attribute schema, handler and
+# lowering rule, layout/backend key and matrix row.  `matrix` is linked (not
+# copied) to `src/kernel/matrix.yml`, which remains the source for dtype/quant
+# cells, ONNX/TFLite mappings, gradient status and landing/test keys.
+op_schema_version: 1
+op_descriptors:
+  input: {handler: input, lowering: declaration, arity_min: 0, arity: 0, outputs: 1, accepts_activation: false, roles: [], attrs: [], layout: any, backend: input, matrix: null}
+  conv2d: {handler: conv2d, lowering: direct, arity_min: 2, arity: 3, outputs: 1, accepts_activation: true, roles: [input, filter, bias], attrs: [stride, pad, groups, dilation], layout: nhwc, backend: conv2d, matrix: conv2d}
+  max_pool2d: {handler: max_pool2d, lowering: direct, arity_min: 1, arity: 1, outputs: 1, accepts_activation: true, roles: [input], attrs: [kernel, stride, pad], layout: nhwc, backend: max_pool2d, matrix: max_pool2d}
+  mean_hw: {handler: mean, lowering: alias:mean, arity_min: 1, arity: 1, outputs: 1, accepts_activation: true, roles: [input], attrs: [], layout: any, backend: mean, matrix: mean}
+  fc: {handler: fc, lowering: direct, arity_min: 2, arity: 3, outputs: 1, accepts_activation: true, roles: [input, weight, bias], attrs: [], layout: row_major, backend: fc, matrix: fc}
+  mul: {handler: mul, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [lhs, rhs], attrs: [form], layout: any, backend: mul, matrix: mul}
+  add: {handler: add, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [lhs, rhs], attrs: [form], layout: any, backend: add, matrix: add}
+  slice: {handler: slice, lowering: direct, arity_min: 1, arity: 1, outputs: 1, accepts_activation: true, roles: [input], attrs: [axis, start, end, step], layout: any, backend: slice, matrix: slice}
+  transpose: {handler: transpose, lowering: direct, arity_min: 1, arity: 1, outputs: 1, accepts_activation: true, roles: [input], attrs: [rank, perm], layout: any, backend: transpose, matrix: transpose}
+  concat: {handler: concat, lowering: direct, arity_min: 2, arity: 8, outputs: 1, accepts_activation: true, roles: [inputs], attrs: [axis], layout: any, backend: concat, matrix: concat}
+  resize: {handler: resize, lowering: direct, arity_min: 1, arity: 1, outputs: 1, accepts_activation: true, roles: [input], attrs: [mode, out_dims], layout: nhwc, backend: resize, matrix: resize}
+  softmax: {handler: softmax, lowering: direct, arity_min: 1, arity: 1, outputs: 1, accepts_activation: true, roles: [input], attrs: [axis], layout: any, backend: softmax, matrix: softmax}
+  layer_norm: {handler: layer_norm, lowering: direct, arity_min: 2, arity: 3, outputs: 1, accepts_activation: true, roles: [input, scale, bias], attrs: [axis, epsilon], layout: row_major, backend: layer_norm, matrix: layer_norm}
+  lstm: {handler: lstm, lowering: declined, arity_min: 5, arity: 7, outputs: 2, accepts_activation: false, roles: [x, h, c, w, r, b, p], attrs: [hidden, dirs, clip], layout: row_major, backend: lstm, matrix: lstm}
+  sub: {handler: sub, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [lhs, rhs], attrs: [form], layout: any, backend: sub, matrix: sub}
+  maximum: {handler: maximum, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [lhs, rhs], attrs: [form], layout: any, backend: maximum, matrix: maximum}
+  minimum: {handler: minimum, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [lhs, rhs], attrs: [form], layout: any, backend: minimum, matrix: minimum}
+  div: {handler: div, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [lhs, rhs], attrs: [form], layout: any, backend: div, matrix: div}
+  pad: {handler: pad, lowering: direct, arity_min: 1, arity: 1, outputs: 1, accepts_activation: true, roles: [input], attrs: [pads], layout: any, backend: pad, matrix: pad}
+  lstm_fused: {handler: lstm_fused, lowering: direct, arity_min: 15, arity: 15, outputs: 1, accepts_activation: true, roles: [x, h, c, weights], attrs: [timesteps, input_size, hidden_size], layout: row_major, backend: lstm_fused, matrix: lstm_fused}
+  transpose_conv: {handler: transpose_conv, lowering: direct, arity_min: 2, arity: 3, outputs: 1, accepts_activation: true, roles: [input, filter, bias], attrs: [kernel, stride, pad], layout: nhwc, backend: transpose_conv, matrix: transpose_conv}
+  svdf: {handler: svdf, lowering: direct, arity_min: 4, arity: 5, outputs: 1, accepts_activation: true, roles: [input, feature, time, bias, state], attrs: [num_filters, num_units, memory_size], layout: row_major, backend: svdf, matrix: svdf}
+  embedding: {handler: embedding, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [table, indices], attrs: [tokens], layout: row_major, backend: embedding, matrix: embedding}
+  attention: {handler: attention, lowering: direct, arity_min: 3, arity: 3, outputs: 1, accepts_activation: true, roles: [query, key, value], attrs: [heads, scale, causal], layout: row_major, backend: attention, matrix: attention}
+  attention_cache: {handler: attention_cache, lowering: direct, arity_min: 5, arity: 5, outputs: 1, accepts_activation: true, roles: [query, key, value, k_cache, v_cache], attrs: [heads, position, scale], layout: row_major, backend: attention_cache, matrix: attention_cache}
+  rms_norm: {handler: rms_norm, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [input, weight], attrs: [epsilon], layout: row_major, backend: rms_norm, matrix: rms_norm}
+  rope: {handler: rope, lowering: direct, arity_min: 3, arity: 3, outputs: 1, accepts_activation: true, roles: [input, cos, sin], attrs: [positions, start], layout: row_major, backend: rope, matrix: rope}
+  nms: {handler: nms, lowering: declined, arity_min: 2, arity: 2, outputs: 2, accepts_activation: false, roles: [boxes, scores], attrs: [max_output_size, iou_threshold, score_threshold], layout: any, backend: nms, matrix: nms}
+  output: {handler: output, lowering: declaration, arity_min: 1, arity: 16, outputs: 0, accepts_activation: false, roles: [value], attrs: [], layout: any, backend: output, matrix: null}
+  activation: {handler: activation, lowering: activated, arity_min: 1, arity: 1, outputs: 1, accepts_activation: false, roles: [input], attrs: [act], layout: any, backend: activation, matrix: null}
+  quantize: {handler: quantize, lowering: direct, arity_min: 1, arity: 1, outputs: 1, accepts_activation: true, roles: [input], attrs: [], layout: any, backend: quantize, matrix: quantize}
+  dequantize: {handler: dequantize, lowering: direct, arity_min: 1, arity: 1, outputs: 1, accepts_activation: true, roles: [input], attrs: [], layout: any, backend: dequantize, matrix: dequantize}
+  matmul: {handler: matmul, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [lhs, rhs], attrs: [m, k, n, transpose_b], layout: row_major, backend: matmul, matrix: matmul}
+  leaky_relu: {handler: leaky_relu, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [input, alpha], attrs: [], layout: any, backend: leaky_relu, matrix: leaky_relu}
+  lut: {handler: lut, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [input, table], attrs: [], layout: any, backend: lut, matrix: lut}
+  dequantize_i4: {handler: dequantize_i4, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [input, group_scales], attrs: [], layout: any, backend: dequantize_i4, matrix: dequantize_i4}
+  split: {handler: split, lowering: direct, arity_min: 1, arity: 1, outputs: 2, accepts_activation: true, roles: [input], attrs: [axis], layout: any, backend: split, matrix: split}

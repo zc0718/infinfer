@@ -79,24 +79,11 @@ const char* status_name(infr_status status) {
  *           的静默重解释。
  */
 py::dtype numpy_dtype_for(infr_dtype dtype) {
-    switch (dtype) {
-    case INFR_DTYPE_F32:
-        return py::dtype("float32");
-    case INFR_DTYPE_F16:
-        return py::dtype("float16");
-    case INFR_DTYPE_BF16:
-        return py::dtype("uint16");
-    case INFR_DTYPE_I8:
-        return py::dtype("int8");
-    case INFR_DTYPE_U8:
-        return py::dtype("uint8");
-    case INFR_DTYPE_I16:
-        return py::dtype("int16");
-    case INFR_DTYPE_I32:
-        return py::dtype("int32");
-    default:
+    const infr_dtype_info *info = infr_dtype_get_info(dtype);
+    if (info == nullptr || info->numpy == nullptr || info->numpy[0] == '\0') {
         throw py::value_error("slot dtype has no numpy representation");
     }
+    return py::dtype(info->numpy);
 }
 
 /*!

@@ -230,10 +230,13 @@ def infr_to_onnx(source, target):
     names = [item["name"] for item in slots]
     op_names = {code: text for text, code in blobfmt.OP.items()}
     act_names = {code: text for text, code in blobfmt.ACT.items()}
+    # Export only the three stored dtypes this converter has always written; both the
+    # NumPy dtype and the ONNX TensorProto code still come from the generated L0 table.
     numpy_of = {
-        blobfmt.DTYPE_F32: (np.float32, TensorProto.FLOAT),
-        blobfmt.DTYPE_I8: (np.int8, TensorProto.INT8),
-        blobfmt.DTYPE_I32: (np.int32, TensorProto.INT32),
+        blobfmt.BUILTIN_DTYPES[short]["stored_code"]:
+            (np.dtype(blobfmt.BUILTIN_DTYPES[short]["numpy"]),
+             getattr(TensorProto, blobfmt.BUILTIN_DTYPES[short]["onnx"]))
+        for short in ("f32", "i8", "i32")
     }
 
     initialisers = []

@@ -245,6 +245,20 @@ typedef struct infr_graph_slot {
    * @since 0.1.0
    */
     infr_shape shape;
+    /**
+   * @brief [en] Nonzero when the slot's buffer must survive across calls; `0` means a
+   *        per-pass working value.
+   * @brief [zh] 非零表示该槽的缓冲必须跨调用保留；`0` 表示每趟的工作值。
+   * @note [en] The `.infr` slot flag `persistent` reaches the graph here. `infr_graph_init`
+   *       allocates such a slot from the state leg even though `is_parameter` stays zero, so
+   *       a stateful cache is not mistaken for a trainable parameter. `0` is the migration
+   *       value for every slot written before this member existed.
+   * @note [zh] `.infr` 槽标志 `persistent` 在这里进入图。`infr_graph_init` 把这种槽从持久腿
+   *       分配，即使 `is_parameter` 仍为 0，于是有状态缓存不会被当成可训练参数。`0` 是这个成员
+   *       存在之前写下的每个槽的迁移值。
+   * @since 0.1.0
+   */
+    uint8_t persistent;
 } infr_graph_slot;
 
 /**
@@ -389,6 +403,129 @@ typedef struct infr_graph {
    */
     uint32_t scratch_count;
 } infr_graph;
+
+/**
+ * @brief [en] Version stamped into the public operator handler contract.
+ * @brief [zh] 写入公开算子处理器契约的版本号。
+ * @since 0.1.0
+ */
+#define INFR_OP_HANDLER_VERSION 1U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+
+/**
+ * @brief [en] Optional validation callback for a registered operator handler.
+ * @brief [zh] 已注册算子处理器的可选校验回调。
+ * @since 0.1.0
+ */
+typedef infr_status (*infr_op_handler_validate_fn)(const infr_graph_slot *slots, uint32_t slot_count,
+                                                   const infr_graph_node *node, const char **why);
+
+/**
+ * @brief [en] Optional deduction callback for a registered operator handler.
+ * @brief [zh] 已注册算子处理器的可选推导回调。
+ * @since 0.1.0
+ */
+typedef infr_status (*infr_op_handler_deduce_fn)(const infr_graph_slot *slots, uint32_t slot_count,
+                                                 const infr_graph_node *node, const char **why);
+
+/**
+ * @brief [en] Optional scratch request callback for a registered operator handler.
+ * @brief [zh] 已注册算子处理器的可选 scratch 请求回调。
+ * @since 0.1.0
+ */
+typedef infr_status (*infr_op_handler_scratch_fn)(const infr_graph_slot *slots, uint32_t slot_count,
+                                                  const infr_graph_node *node, uint32_t *bytes, const char **why);
+
+/**
+ * @brief [en] Optional plan callback for a registered operator handler.
+ * @brief [zh] 已注册算子处理器的可选计划回调。
+ * @since 0.1.0
+ */
+typedef infr_status (*infr_op_handler_plan_fn)(const infr_graph_slot *slots, uint32_t slot_count,
+                                               const infr_graph_node *node, const char **why);
+
+/**
+ * @brief [en] Required execution callback for a registered operator handler.
+ * @brief [zh] 已注册算子处理器的必需执行回调。
+ * @since 0.1.0
+ */
+typedef infr_status (*infr_op_handler_execute_fn)(infr_graph *graph, const infr_graph_node *node, void *scratch,
+                                                  uint32_t scratch_bytes, const char **why);
+
+/**
+ * @brief [en] Static handler callbacks for an operator the graph executes by
+ * registration rather than by a built-in branch.
+ * @brief [zh] 图通过注册而不是内置分支执行的算子处理器静态回调。
+ * @note [en] The registry stores a copy of this descriptor and of its name; the
+ *       callback code and any `node->params` bytes remain the caller's. A
+ *       handler is intentionally narrow: it can validate/plan an `EVAL` node,
+ *       request a per-call workspace scratch, and execute it; reverse modes
+ *       remain on the built-in training path in this version. `arity_min == 0`
+ *       means "exactly `arity`", matching the built-in row convention.
+ * @note [zh] 注册表保存本描述符及其名字的副本；回调代码与 `node->params` 字节仍归调用方。
+ *       处理器刻意保持窄面：它可校验/规划一个 `EVAL` 节点、申请每次调用的工作区 scratch 并执行它；
+ *       反向模式在本版本仍走内置训练路径。`arity_min == 0` 表示"恰好 `arity`"，与内置行约定一致。
+ * @since 0.1.0
+ */
+typedef struct infr_op_handler {
+    /** @brief [en] Size of this structure in bytes. @brief [zh] 本结构的字节数。 */
+    uint32_t struct_size;
+    /** @brief [en] Contract version (`INFR_OP_HANDLER_VERSION`). @brief [zh] 契约版本（`INFR_OP_HANDLER_VERSION`）。 */
+    uint32_t version;
+    /** @brief [en] NUL-terminated operator name. @brief [zh] 以 NUL 结尾的算子名。 */
+    const char *name;
+    /** @brief [en] Minimum input slot count; 0 means exactly `arity`. @brief [zh] 最少输入槽数；0 表示恰好 `arity`。 */
+    uint32_t arity_min;
+    /** @brief [en] Maximum input slot count. @brief [zh] 最多输入槽数。 */
+    uint32_t arity;
+    /** @brief [en] Output slot count (1..16). @brief [zh] 输出槽数（1..16）。 */
+    uint32_t outputs;
+    /** @brief [en] Optional validation hook; called before allocation. @brief [zh] 可选校验钩子；在分配前调用。 */
+    infr_op_handler_validate_fn validate;
+    /** @brief [en] Optional shape/constraint deduction hook; called before allocation. @brief [zh] 可选形状/约束推导钩子；在分配前调用。 */
+    infr_op_handler_deduce_fn deduce;
+    /** @brief [en] Optional per-call scratch request; `*bytes` is allocated from the workspace. @brief [zh] 可选每次调用 scratch 请求；`*bytes` 从工作区分配。 */
+    infr_op_handler_scratch_fn scratch;
+    /** @brief [en] Optional plan-time hook; called before allocation. @brief [zh] 可选计划钩子；在分配前调用。 */
+    infr_op_handler_plan_fn plan;
+    /** @brief [en] Required execution hook; `scratch` is null when `scratch_bytes` is zero. @brief [zh] 必需执行钩子；`scratch_bytes` 为 0 时 `scratch` 为空。 */
+    infr_op_handler_execute_fn execute;
+} infr_op_handler;
+
+/**
+ * @brief [en] Register a static operator handler for the graph executor.
+ * @brief [zh] 为图执行器注册一个静态算子处理器。
+ * @param handler [en] Handler descriptor; `struct_size`, `version`, `name` and
+ *                `execute` are required.
+ * @param handler [zh] 处理器描述符；`struct_size`、`version`、`name` 与 `execute` 必需。
+ * @param why [en] Optional static refusal reason, or NULL when unsupported.
+ * @param why [zh] 可选的静态拒绝理由；不需要时为 NULL。
+ * @return [en] `INFR_OK` on registration (an identical re-registration is
+ *         idempotent); `INFR_ERR_INVALID_ARGUMENT` for a malformed descriptor
+ *         or a conflicting handler with the same name; `INFR_ERR_BUFFER_TOO_SMALL`
+ *         when the fixed handler table is full.
+ * @return [zh] 注册成功返回 `INFR_OK`（完全相同的重复注册幂等）；描述符畸形或同名处理器冲突返回
+ *         `INFR_ERR_INVALID_ARGUMENT`；固定处理器表满返回 `INFR_ERR_BUFFER_TOO_SMALL`。
+ * @note [en] The registry is static and heap-free. A registered handler is a
+ *       custom execution path for `EVAL`; built-in operator rows stay
+ *       unchanged, and a registered name shadows a built-in name only if the
+ *       caller chooses to register it.
+ * @note [zh] 注册表是静态且无堆的。已注册处理器是 `EVAL` 的自定义执行路径；内置算子行保持不变，
+ *       已注册名字只会在调用方主动注册同名处理器时遮蔽内置名字。
+ * @since 0.1.0
+ */
+infr_status infr_op_handler_register(const infr_op_handler *handler, const char **why);
+
+/**
+ * @brief [en] Remove a registered operator handler by name.
+ * @brief [zh] 按名字移除已注册算子处理器。
+ * @param name [en] Operator name; null is invalid.
+ * @param name [zh] 算子名；空指针非法。
+ * @return [en] `INFR_OK` when removed or when no such handler exists;
+ *         `INFR_ERR_INVALID_ARGUMENT` for a null name.
+ * @return [zh] 移除成功或不存在该处理器时返回 `INFR_OK`；名字为空时返回 `INFR_ERR_INVALID_ARGUMENT`。
+ * @since 0.1.0
+ */
+infr_status infr_op_handler_unregister(const char *name);
 
 /**
  * @brief [en] Bind a graph to its slot/node tables and allocate every buffer

@@ -19,35 +19,31 @@
  * @since 0.1.0
  */
 
-/* Field offsets, written as literals rather than reached through a packed struct: a struct would
- * let the compiler pick the padding, and the format's whole promise is that the bytes are where the
- * specification says. The same numbers appear in the writer and in the unit test's fixture builder.
+/* Field offsets, section codes and magic bytes come from `src/spec/format.yml`
+ * through the generated C header.  Keeping the definitions there is what
+ * prevents this reader, the C++ decoder and the Python writer from drifting on
+ * a field offset; a packed struct would let the compiler choose padding and is
+ * deliberately not used.
  *
- * 字段偏移写成字面量而不是走 packed struct：struct 会让编译器决定填充，而格式的全部承诺就是
- * "字节在规范说的位置"。同一组数字也出现在写入器与用例的夹具构造里。 */
-#define HEADER_MAGIC 0U   /* "INFR" */
-#define HEADER_VERSION 4U /* u16 */
-#define HEADER_FLAGS 6U   /* u16 */
-#define HEADER_SIZE 8U    /* u32: section table lives in [16, header_size) */
-#define HEADER_COUNT 12U  /* u32 */
-#define ENTRY_TYPE 0U     /* u32 */
-#define ENTRY_FLAGS 4U    /* u32 */
-#define ENTRY_OFFSET 8U   /* u64 */
-#define ENTRY_SIZE 16U    /* u64 */
-#define ENTRY_CRC 24U     /* u32 */
+ * 字段偏移、段码与魔数字节由 `src/spec/format.yml` 经生成的 C 头文件提供；
+ * 定义集中在那里，正是为了防止本读取器、C++ 解码器与 Python 写出器在字段偏移
+ * 上分叉。刻意不用 packed struct，因为那会让编译器决定填充。 */
+#include "format_c_generated.h"
 
-/* A section is required when bit 0 of its flags is set; `META` and `CHECKSUM` are understood even
- * when required, everything else unknown and required is refused by name.
- *
- * 段的 flags 第 0 位置 1 表示必需；`META` 与 `CHECKSUM` 即使标必需也算"认识"，其余未知且必需的
- * 段按名拒绝。 */
-#define SECTION_FLAG_REQUIRED 1U
+#define HEADER_MAGIC INFR_FMT_CONTAINER_HEADER_MAGIC_OFFSET
+#define HEADER_VERSION INFR_FMT_CONTAINER_HEADER_VERSION_OFFSET
+#define HEADER_FLAGS INFR_FMT_CONTAINER_HEADER_FLAGS_OFFSET
+#define HEADER_SIZE INFR_FMT_CONTAINER_HEADER_HEADER_SIZE_OFFSET
+#define HEADER_COUNT INFR_FMT_CONTAINER_HEADER_COUNT_OFFSET
+#define ENTRY_TYPE INFR_FMT_CONTAINER_ENTRY_TYPE_OFFSET
+#define ENTRY_FLAGS INFR_FMT_CONTAINER_ENTRY_FLAGS_OFFSET
+#define ENTRY_OFFSET INFR_FMT_CONTAINER_ENTRY_OFFSET_OFFSET
+#define ENTRY_SIZE INFR_FMT_CONTAINER_ENTRY_SIZE_OFFSET
+#define ENTRY_CRC INFR_FMT_CONTAINER_ENTRY_CRC32_OFFSET
 
-/* The graph payload's magic, including the padding byte: the graph reader compares eight bytes, so
- * the container does too rather than accepting seven and letting the next layer argue.
- *
- * 图载荷的魔数，含填充字节：图读取器比八个字节，容器就也比八个，而不是先收下七个让下一层去争。 */
-static const unsigned char kGraphMagic[8] = {'I', 'N', 'F', 'R', 'K', 'A', 'T', '\0'};
+#define SECTION_FLAG_REQUIRED INFR_FMT_SECTION_FLAG_REQUIRED
+#define kGraphMagic kInfrFmtGraphMagic
+#define kContainerMagic kInfrFmtContainerMagic
 
 /* Little-endian assembled byte by byte, not copied into a wider integer.
  *
@@ -104,6 +100,186 @@ static infr_status refuse(const char **why, const char *reason, infr_status stat
     return status;
 }
 
+/* ------------------------------------------------------------------------------------------------
+ * Metadata self-description helpers.
+ *
+ * A META payload that does not start with the `INFRMETA` magic is legacy opaque metadata and is
+ * accepted unchanged; only a payload that opts in by magic is parsed strictly.  That is what keeps
+ * every pre-description `.infr` readable while giving new producers a fail-closed negotiation path.
+ *
+ * 自描述辅助：不是以 `INFRMETA` 开头的旧式不透明 META 原样接受；只有带魔数声明自己的载荷才严格
+ * 解析。旧映像保持可读，新产物走 fail-closed 协商。
+ * ---------------------------------------------------------------------------------------------- */
+static int ascii_name_ok(const unsigned char *name, uint32_t len) {
+    uint32_t i;
+    if (name == NULL || len == 0U) {
+        return 0;
+    }
+    for (i = 0U; i < len; ++i) {
+        if (name[i] < 0x21U || name[i] > 0x7EU) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int meta_is_structured(const unsigned char *data, uint32_t size) {
+    return (data != NULL) && (size >= sizeof kInfrFmtMetaMagic) &&
+           (memcmp(data, kInfrFmtMetaMagic, sizeof kInfrFmtMetaMagic) == 0);
+}
+
+static infr_status meta_validate_payload(const unsigned char *data, uint32_t size, uint32_t *record_count,
+                                         const char **why) {
+    uint64_t offset;
+    uint32_t header_size;
+    uint32_t flags;
+    uint32_t count;
+    uint32_t i;
+
+    if (why != NULL) {
+        *why = NULL;
+    }
+    if (!meta_is_structured(data, size)) {
+        if (record_count != NULL) {
+            *record_count = 0U;
+        }
+        return INFR_OK;
+    }
+    if (size < INFR_FMT_META_HEADER_SIZE) {
+        return refuse(why, "metadata header is truncated", INFR_ERR_INVALID_ARGUMENT);
+    }
+    if (rd16(data + INFR_FMT_META_HEADER_SCHEMA_VERSION_OFFSET) != INFR_FMT_META_SCHEMA_VERSION) {
+        return refuse(why, "metadata schema version is not supported", INFR_ERR_UNSUPPORTED);
+    }
+    header_size = rd16(data + INFR_FMT_META_HEADER_HEADER_SIZE_OFFSET);
+    flags = rd16(data + INFR_FMT_META_HEADER_FLAGS_OFFSET);
+    count = rd16(data + INFR_FMT_META_HEADER_RECORD_COUNT_OFFSET);
+    if (header_size != INFR_FMT_META_HEADER_SIZE || header_size > size) {
+        return refuse(why, "metadata header_size is invalid", INFR_ERR_INVALID_ARGUMENT);
+    }
+    if (flags != 0U) {
+        return refuse(why, "metadata header flags are unknown", INFR_ERR_UNSUPPORTED);
+    }
+    offset = header_size;
+    for (i = 0U; i < count; ++i) {
+        const unsigned char *record;
+        uint32_t kind;
+        uint32_t rflags;
+        uint32_t name_len;
+        uint32_t payload_len;
+        uint16_t reserved;
+
+        if (offset + INFR_FMT_META_RECORD_HEADER_SIZE > (uint64_t)size) {
+            return refuse(why, "metadata record header runs past the payload", INFR_ERR_INVALID_ARGUMENT);
+        }
+        record = data + offset;
+        kind = record[INFR_FMT_META_RECORD_KIND_OFFSET];
+        rflags = record[INFR_FMT_META_RECORD_FLAGS_OFFSET];
+        name_len = rd16(record + INFR_FMT_META_RECORD_NAME_LEN_OFFSET);
+        reserved = rd16(record + INFR_FMT_META_RECORD_RESERVED_OFFSET);
+        payload_len = rd32(record + INFR_FMT_META_RECORD_PAYLOAD_LEN_OFFSET);
+        if (kind < INFR_FMT_META_KIND_PRODUCER || kind > INFR_FMT_META_KIND_HINT) {
+            return refuse(why, "metadata record kind is unknown", INFR_ERR_UNSUPPORTED);
+        }
+        if ((rflags & ~((uint32_t)INFR_FMT_META_FLAG_REQUIRED)) != 0U) {
+            return refuse(why, "metadata record flags are unknown", INFR_ERR_UNSUPPORTED);
+        }
+        if (reserved != 0U) {
+            return refuse(why, "metadata record reserved field is not zero", INFR_ERR_INVALID_ARGUMENT);
+        }
+        offset += INFR_FMT_META_RECORD_HEADER_SIZE;
+        if ((uint64_t)name_len == 0U || (uint64_t)name_len > (uint64_t)size - offset) {
+            return refuse(why, "metadata record name runs past the payload", INFR_ERR_INVALID_ARGUMENT);
+        }
+        if (!ascii_name_ok(data + offset, name_len)) {
+            return refuse(why, "metadata record name is not printable ASCII", INFR_ERR_INVALID_ARGUMENT);
+        }
+        offset += name_len;
+        if ((uint64_t)payload_len > (uint64_t)size - offset) {
+            return refuse(why, "metadata record payload runs past the payload", INFR_ERR_INVALID_ARGUMENT);
+        }
+        offset += payload_len;
+    }
+    if (offset != (uint64_t)size) {
+        return refuse(why, "trailing bytes after metadata records", INFR_ERR_INVALID_ARGUMENT);
+    }
+    if (record_count != NULL) {
+        *record_count = count;
+    }
+    return INFR_OK;
+}
+
+static infr_status meta_section_view(const infr_container *container, const unsigned char **data, uint32_t *size) {
+    uint32_t i;
+
+    if (container == NULL || data == NULL || size == NULL || container->bytes == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    *data = NULL;
+    *size = 0U;
+    for (i = 0U; i < container->section_count; ++i) {
+        const unsigned char *entry =
+            container->bytes + INFR_FMT_CONTAINER_HEADER_SIZE + (INFR_FMT_CONTAINER_ENTRY_STRIDE * (uint64_t)i);
+        if (rd32(entry + ENTRY_TYPE) == (uint32_t)INFR_FMT_SECTION_META) {
+            *data = container->bytes + rd64(entry + ENTRY_OFFSET);
+            *size = (uint32_t)rd64(entry + ENTRY_SIZE);
+            return INFR_OK;
+        }
+    }
+    return INFR_OK;
+}
+
+static int meta_next_record(const unsigned char *meta, uint32_t size, uint64_t *offset, infr_meta_record *out) {
+    const unsigned char *record;
+    uint32_t name_len;
+    uint32_t payload_len;
+
+    if (*offset + INFR_FMT_META_RECORD_HEADER_SIZE > (uint64_t)size) {
+        return 0;
+    }
+    record = meta + *offset;
+    name_len = rd16(record + INFR_FMT_META_RECORD_NAME_LEN_OFFSET);
+    payload_len = rd32(record + INFR_FMT_META_RECORD_PAYLOAD_LEN_OFFSET);
+    *offset += INFR_FMT_META_RECORD_HEADER_SIZE;
+    if (*offset + name_len > (uint64_t)size) {
+        return 0;
+    }
+    out->kind = record[INFR_FMT_META_RECORD_KIND_OFFSET];
+    out->flags = record[INFR_FMT_META_RECORD_FLAGS_OFFSET];
+    out->version = rd16(record + INFR_FMT_META_RECORD_VERSION_OFFSET);
+    out->name_len = (uint16_t)name_len;
+    out->name = (const char *)(meta + *offset);
+    *offset += name_len;
+    if (*offset + payload_len > (uint64_t)size) {
+        return 0;
+    }
+    out->payload_len = payload_len;
+    out->payload = payload_len == 0U ? NULL : (meta + *offset);
+    *offset += payload_len;
+    return 1;
+}
+
+static int table_has_name(const char *name, uint32_t name_len, const char *const *table, uint32_t count) {
+    uint32_t i;
+    for (i = 0U; i < count; ++i) {
+        if (strlen(table[i]) == name_len && memcmp(table[i], name, name_len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static const infr_fmt_feature_row *table_find_row(const char *name, uint32_t name_len,
+                                                  const infr_fmt_feature_row *table, uint32_t count) {
+    uint32_t i;
+    for (i = 0U; i < count; ++i) {
+        if (strlen(table[i].name) == name_len && memcmp(table[i].name, name, name_len) == 0) {
+            return &table[i];
+        }
+    }
+    return NULL;
+}
+
 uint32_t infr_container_crc32(const void *data, uint32_t len) {
     /* Table driven, 4 bits at a time over a 16-entry table: the 2026-12-03 measurement put the
      * bit-at-a-time loop at 20.46% of decode on Renode RV64 and a table at 4.09%, so the shape of
@@ -139,6 +315,7 @@ infr_status infr_container_open(infr_container *out, const void *bytes, uint32_t
     uint64_t ends[INFR_CONTAINER_MAX_SECTIONS];
     uint64_t max_end;
     int graph_seen = 0;
+    int meta_seen = 0;
 
     if (why != NULL) {
         *why = NULL;
@@ -149,7 +326,7 @@ infr_status infr_container_open(infr_container *out, const void *bytes, uint32_t
     if (len < INFR_CONTAINER_HEADER_FIXED) {
         return refuse(why, "shorter than the fixed header", INFR_ERR_BUFFER_TOO_SMALL);
     }
-    if (memcmp(file + HEADER_MAGIC, "INFR", 4U) != 0) {
+    if (memcmp(file + HEADER_MAGIC, kContainerMagic, sizeof kContainerMagic) != 0) {
         return refuse(why, "magic is not INFR", INFR_ERR_UNSUPPORTED);
     }
     /* Container version 0 is the only one this reader implements. `INFR_ERR_UNSUPPORTED` and not a
@@ -158,7 +335,7 @@ infr_status infr_container_open(infr_container *out, const void *bytes, uint32_t
      *
      * 本读取器只实现容器版本 0。用 `INFR_ERR_UNSUPPORTED` 而不是"文件坏了"那一类：将来的版本是
      * 本读取器还没读过的文档，不是写错的文档。 */
-    if (rd16(file + HEADER_VERSION) != 0U) {
+    if (rd16(file + HEADER_VERSION) != INFR_FMT_CONTAINER_VERSION) {
         return refuse(why, "container version is not 0", INFR_ERR_UNSUPPORTED);
     }
     header_size = rd32(file + HEADER_SIZE);
@@ -241,9 +418,26 @@ infr_status infr_container_open(infr_container *out, const void *bytes, uint32_t
         uint32_t size = (uint32_t)(ends[i] - offsets[i]);
         const unsigned char *payload = file + offsets[i];
 
-        if (type == (uint32_t)INFR_SECTION_GRAPH) {
+        if (type == (uint32_t)INFR_FMT_SECTION_META) {
+            uint32_t ignored_count = 0U;
+            if (meta_seen != 0) {
+                return refuse(why, "duplicate META section", INFR_ERR_INVALID_ARGUMENT);
+            }
+            meta_seen = 1;
+            {
+                const infr_status meta_status = meta_validate_payload(payload, size, &ignored_count, why);
+                if (meta_status != INFR_OK) {
+                    return meta_status;
+                }
+            }
+            continue;
+        }
+        if (type == (uint32_t)INFR_FMT_SECTION_GRAPH) {
             uint32_t crc = rd32(entry + ENTRY_CRC);
 
+            if (graph_seen != 0) {
+                return refuse(why, "duplicate GRAPH section", INFR_ERR_INVALID_ARGUMENT);
+            }
             if (size < sizeof kGraphMagic) {
                 return refuse(why, "GRAPH section is shorter than its magic", INFR_ERR_BUFFER_TOO_SMALL);
             }
@@ -264,7 +458,7 @@ infr_status infr_container_open(infr_container *out, const void *bytes, uint32_t
             graph_seen = 1;
             continue;
         }
-        if (type < (uint32_t)INFR_SECTION_META || type > (uint32_t)INFR_SECTION_CHECKSUM) {
+        if (type < (uint32_t)INFR_FMT_SECTION_META || type > (uint32_t)INFR_FMT_SECTION_CHECKSUM) {
             /* Every type this reader has not been taught is refused, required or not. Skipping an
              * unknown *optional* section looks like forward compatibility and is the opposite: a
              * v0 file that grew a meaning-changing section would be read by a v0 reader that
@@ -280,8 +474,8 @@ infr_status infr_container_open(infr_container *out, const void *bytes, uint32_t
              * 由版本检查拒绝（gaps G-681）。 */
             return refuse(why, "unknown section type", INFR_ERR_UNSUPPORTED);
         }
-        if ((flags & SECTION_FLAG_REQUIRED) != 0U && type != (uint32_t)INFR_SECTION_META &&
-            type != (uint32_t)INFR_SECTION_CHECKSUM) {
+        if ((flags & SECTION_FLAG_REQUIRED) != 0U && type != (uint32_t)INFR_FMT_SECTION_META &&
+            type != (uint32_t)INFR_FMT_SECTION_CHECKSUM) {
             /* Of the types this reader knows, the ones it does not *use* may still be optional;
              * an unknown **required** one means the file asks for something this reader does not
              * do, and skipping it would be a reader reporting success for a document it did not
@@ -335,7 +529,7 @@ infr_status infr_container_find_section(const infr_container *container, uint32_
  *   3. 每段 CRC32 只覆盖载荷，不覆盖填充；
  *   4. `header_size` 恰好是 `16 + 32 * count`，于是段表与第一段之间没有无描述字节。
  * ---------------------------------------------------------------------------------------------- */
-#define CONTAINER_ALIGN 8U
+#define CONTAINER_ALIGN INFR_FMT_CONTAINER_ALIGN
 
 infr_status infr_container_kind(const infr_container *container, infr_model_kind *kind, const char **why) {
     infr_container_section plan;
@@ -445,7 +639,7 @@ infr_status infr_container_build(void *out, uint32_t capacity, const infr_contai
     file[1] = 'N';
     file[2] = 'F';
     file[3] = 'R';
-    wr16(file + HEADER_VERSION, 0U); /* container version 0 is the only one the reader implements */
+    wr16(file + HEADER_VERSION, (uint16_t)INFR_FMT_CONTAINER_VERSION);
     wr16(file + HEADER_FLAGS, 0U);
     wr32(file + HEADER_SIZE, header_size);
     wr32(file + HEADER_COUNT, count);
@@ -477,6 +671,613 @@ infr_status infr_container_build(void *out, uint32_t capacity, const infr_contai
     }
     if (written != NULL) {
         *written = offset;
+    }
+    return INFR_OK;
+}
+
+infr_status infr_container_meta_count(const infr_container *container, uint32_t *count, const char **why) {
+    const unsigned char *meta = NULL;
+    uint32_t size = 0U;
+    uint32_t parsed = 0U;
+    infr_status status;
+
+    if (why != NULL) {
+        *why = NULL;
+    }
+    if (container == NULL || count == NULL) {
+        return refuse(why, "null argument", INFR_ERR_INVALID_ARGUMENT);
+    }
+    status = meta_section_view(container, &meta, &size);
+    if (status != INFR_OK) {
+        return status;
+    }
+    if (meta == NULL || !meta_is_structured(meta, size)) {
+        *count = 0U;
+        return INFR_OK;
+    }
+    status = meta_validate_payload(meta, size, &parsed, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    *count = parsed;
+    return INFR_OK;
+}
+
+infr_status infr_container_meta_at(const infr_container *container, uint32_t index, infr_meta_record *record,
+                                   const char **why) {
+    const unsigned char *meta = NULL;
+    uint32_t size = 0U;
+    uint32_t count = 0U;
+    uint64_t offset;
+    uint32_t i;
+    infr_meta_record current;
+    infr_status status;
+
+    if (why != NULL) {
+        *why = NULL;
+    }
+    if (container == NULL || record == NULL) {
+        return refuse(why, "null argument", INFR_ERR_INVALID_ARGUMENT);
+    }
+    status = meta_section_view(container, &meta, &size);
+    if (status != INFR_OK) {
+        return status;
+    }
+    if (meta == NULL || !meta_is_structured(meta, size)) {
+        return refuse(why, "container has no structured self-description", INFR_ERR_INVALID_ARGUMENT);
+    }
+    status = meta_validate_payload(meta, size, &count, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    if (index >= count) {
+        return refuse(why, "metadata record index is out of range", INFR_ERR_INVALID_ARGUMENT);
+    }
+    offset = INFR_FMT_META_HEADER_SIZE;
+    for (i = 0U; i <= index; ++i) {
+        if (!meta_next_record(meta, size, &offset, &current)) {
+            return refuse(why, "metadata record cannot be walked", INFR_ERR_INVALID_ARGUMENT);
+        }
+    }
+    *record = current;
+    return INFR_OK;
+}
+
+/* The format manifest owns the payload offsets; the public header owns the
+ * descriptor byte count. This fails the build if the two ever drift.
+ *
+ * 线格式 manifest 拥有载荷偏移，公开头拥有描述符字节数；两者一旦分叉，
+ * 就在这里编译失败。 */
+typedef char
+    infr_container_extension_desc_size_check[(INFR_FMT_EXT_DESC_SIZE == INFR_EXTENSION_DESCRIPTOR_BYTES) ? 1 : -1];
+
+static void copy_extension_text(char *dst, size_t capacity, const unsigned char *src, size_t len) {
+    size_t i;
+    for (i = 0U; i < len; ++i) {
+        dst[i] = (char)src[i];
+    }
+    for (; i < capacity; ++i) {
+        dst[i] = '\0';
+    }
+}
+
+infr_status infr_container_extension_find(const infr_container *container, const char *name, uint32_t name_len,
+                                          infr_extension_descriptor *out, const char **why) {
+    const unsigned char *meta = NULL;
+    uint32_t size = 0U;
+    uint32_t count = 0U;
+    uint32_t i;
+    uint64_t offset;
+    infr_meta_record record;
+    infr_status status;
+
+    if (why != NULL) {
+        *why = NULL;
+    }
+    if ((container == NULL) || (name == NULL) || (out == NULL) || (name_len == 0U)) {
+        return refuse(why, "null argument or empty extension name", INFR_ERR_INVALID_ARGUMENT);
+    }
+    status = meta_section_view(container, &meta, &size);
+    if (status != INFR_OK) {
+        return status;
+    }
+    if ((meta == NULL) || !meta_is_structured(meta, size)) {
+        return refuse(why, "container has no structured self-description", INFR_ERR_UNSUPPORTED);
+    }
+    status = meta_validate_payload(meta, size, &count, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    offset = INFR_FMT_META_HEADER_SIZE;
+    for (i = 0U; i < count; ++i) {
+        uint16_t kind;
+        uint16_t flags;
+        uint16_t element_bits;
+        uint16_t pack_bits;
+        uint16_t group_size;
+        size_t cap_len;
+        size_t j;
+        int cap_terminated = 0;
+        if (!meta_next_record(meta, size, &offset, &record)) {
+            return refuse(why, "metadata record cannot be walked", INFR_ERR_INVALID_ARGUMENT);
+        }
+        if ((record.kind != INFR_FMT_META_KIND_EXTENSION) || (record.name_len != name_len) ||
+            (memcmp(record.name, name, name_len) != 0)) {
+            continue;
+        }
+        if (record.payload_len != INFR_EXTENSION_DESCRIPTOR_BYTES) {
+            return refuse(why, "extension descriptor payload has the wrong size", INFR_ERR_UNSUPPORTED);
+        }
+        if (record.name_len > (sizeof(out->name) - 1U)) {
+            return refuse(why, "extension name is too long", INFR_ERR_UNSUPPORTED);
+        }
+        memset(out, 0, sizeof(*out));
+        kind = rd16(record.payload + INFR_FMT_EXT_DESC_KIND_OFFSET);
+        flags = rd16(record.payload + INFR_FMT_EXT_DESC_FLAGS_OFFSET);
+        element_bits = rd16(record.payload + INFR_FMT_EXT_DESC_ELEMENT_BITS_OFFSET);
+        pack_bits = rd16(record.payload + INFR_FMT_EXT_DESC_PACK_BITS_OFFSET);
+        group_size = rd16(record.payload + INFR_FMT_EXT_DESC_GROUP_SIZE_OFFSET);
+        if (rd16(record.payload + INFR_FMT_EXT_DESC_RESERVED_OFFSET) != 0U) {
+            return refuse(why, "extension descriptor reserved field is nonzero", INFR_ERR_UNSUPPORTED);
+        }
+        if ((kind != (uint16_t)INFR_EXTENSION_DTYPE) && (kind != (uint16_t)INFR_EXTENSION_WEIGHT_FORMAT)) {
+            return refuse(why, "extension descriptor kind is unknown", INFR_ERR_UNSUPPORTED);
+        }
+        if ((element_bits == 0U) || (element_bits > 64U)) {
+            return refuse(why, "extension descriptor element_bits is outside 1..64", INFR_ERR_UNSUPPORTED);
+        }
+        cap_len = INFR_FMT_EXT_DESC_CAPABILITY_WIDTH;
+        for (j = 0U; j < cap_len; ++j) {
+            if (record.payload[INFR_FMT_EXT_DESC_CAPABILITY_OFFSET + j] == 0U) {
+                cap_terminated = 1;
+                cap_len = j;
+                break;
+            }
+        }
+        if (cap_terminated == 0) {
+            return refuse(why, "extension capability is not NUL-terminated", INFR_ERR_UNSUPPORTED);
+        }
+        if (cap_len == 0U) {
+            return refuse(why, "extension capability is empty", INFR_ERR_UNSUPPORTED);
+        }
+        out->struct_size = (uint32_t)sizeof(*out);
+        out->version = record.version;
+        out->kind = (infr_extension_kind)kind;
+        out->flags = flags;
+        out->element_bits = element_bits;
+        out->pack_bits = pack_bits;
+        out->group_size = group_size;
+        copy_extension_text(out->name, sizeof(out->name), (const unsigned char *)record.name, record.name_len);
+        copy_extension_text(out->capability, sizeof(out->capability),
+                            record.payload + INFR_FMT_EXT_DESC_CAPABILITY_OFFSET, cap_len);
+        return INFR_OK;
+    }
+    return refuse(why, "extension record not found", INFR_ERR_UNSUPPORTED);
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Optional external-weight table (`INFR_SECTION_TENSORS`, ADR-E3).
+ *
+ * The table is a declaration, not a payload: offsets are relative to caller-owned memory, so the
+ * reader can validate all of its arithmetic and CRC32 without allocating or retaining that memory.
+ * Unknown magic/schema/flags are refused rather than skipped for the same reason the container
+ * refuses unknown sections -- a table with a meaning this reader does not understand must not be
+ * mistaken for an empty one.
+ *
+ * 可选外部权重表（`INFR_SECTION_TENSORS`，ADR-E3）。表是声明而不是载荷：偏移相对于调用方内存，
+ * 因此读取器不分配、不保留内存也能校验全部算术与 CRC32。未知魔数/schema/标志一律拒绝，理由与
+ * 容器拒绝未知段相同——读不懂其含义的表不能被误当成空表。
+ * ---------------------------------------------------------------------------------------------- */
+static infr_status tensors_section_view(const infr_container *container, const unsigned char **data, uint32_t *size,
+                                        const char **why) {
+    uint32_t i;
+    int seen = 0;
+
+    *data = NULL;
+    *size = 0U;
+    for (i = 0U; i < container->section_count; ++i) {
+        const unsigned char *entry =
+            container->bytes + INFR_CONTAINER_HEADER_FIXED + (INFR_CONTAINER_SECTION_STRIDE * (uint64_t)i);
+        uint64_t offset;
+        uint64_t section_size;
+        uint32_t crc;
+        const unsigned char *payload;
+
+        if (rd32(entry + ENTRY_TYPE) != (uint32_t)INFR_FMT_SECTION_TENSORS) {
+            continue;
+        }
+        if (seen != 0) {
+            return refuse(why, "duplicate TENSORS section", INFR_ERR_INVALID_ARGUMENT);
+        }
+        seen = 1;
+        offset = rd64(entry + ENTRY_OFFSET);
+        section_size = rd64(entry + ENTRY_SIZE);
+        crc = rd32(entry + ENTRY_CRC);
+        if ((section_size > (uint64_t)UINT32_MAX) || (offset > (uint64_t)container->len) ||
+            (section_size > (uint64_t)container->len - offset)) {
+            return refuse(why, "TENSORS section escapes the container", INFR_ERR_INVALID_ARGUMENT);
+        }
+        payload = container->bytes + offset;
+        if (infr_container_crc32(payload, (uint32_t)section_size) != crc) {
+            return refuse(why, "TENSORS section CRC32 mismatch", INFR_ERR_INVALID_ARGUMENT);
+        }
+        *data = payload;
+        *size = (uint32_t)section_size;
+    }
+    return INFR_OK;
+}
+
+static infr_status tensors_validate(const unsigned char *data, uint32_t size, uint32_t *record_count,
+                                    const char **why) {
+    uint32_t i;
+    uint64_t total;
+
+    if (record_count != NULL) {
+        *record_count = 0U;
+    }
+    if ((data == NULL) || (size == 0U)) {
+        return INFR_OK;
+    }
+    if (size < INFR_FMT_TENSORS_HEADER_SIZE) {
+        return refuse(why, "external weight table header is truncated", INFR_ERR_INVALID_ARGUMENT);
+    }
+    if (memcmp(data, kInfrFmtTensorsMagic, sizeof kInfrFmtTensorsMagic) != 0) {
+        return refuse(why, "external weight table magic is not supported", INFR_ERR_UNSUPPORTED);
+    }
+    if (rd16(data + INFR_FMT_TENSORS_HEADER_SCHEMA_VERSION_OFFSET) != INFR_FMT_TENSORS_SCHEMA_VERSION) {
+        return refuse(why, "external weight table schema version is not supported", INFR_ERR_UNSUPPORTED);
+    }
+    if (rd16(data + INFR_FMT_TENSORS_HEADER_HEADER_SIZE_OFFSET) != INFR_FMT_TENSORS_HEADER_SIZE) {
+        return refuse(why, "external weight table header_size is invalid", INFR_ERR_INVALID_ARGUMENT);
+    }
+    total = (uint64_t)INFR_FMT_TENSORS_HEADER_SIZE;
+    {
+        uint32_t count = rd32(data + INFR_FMT_TENSORS_HEADER_RECORD_COUNT_OFFSET);
+        if (count > (uint32_t)INFR_FMT_TENSORS_MAX_RECORDS) {
+            return refuse(why, "external weight table record count exceeds the ceiling", INFR_ERR_UNSUPPORTED);
+        }
+        total += (uint64_t)count * (uint64_t)INFR_FMT_TENSORS_RECORD_STRIDE;
+        if (total != (uint64_t)size) {
+            return refuse(why, "external weight table length does not match its record count",
+                          INFR_ERR_INVALID_ARGUMENT);
+        }
+        for (i = 0U; i < count; ++i) {
+            const unsigned char *record =
+                data + INFR_FMT_TENSORS_HEADER_SIZE + (INFR_FMT_TENSORS_RECORD_STRIDE * (uint64_t)i);
+            uint32_t flags = rd32(record + INFR_FMT_TENSORS_RECORD_FLAGS_OFFSET);
+            uint64_t offset = rd64(record + INFR_FMT_TENSORS_RECORD_OFFSET_OFFSET);
+            uint64_t length = rd64(record + INFR_FMT_TENSORS_RECORD_LENGTH_OFFSET);
+            uint32_t slot_index = rd32(record + INFR_FMT_TENSORS_RECORD_SLOT_INDEX_OFFSET);
+            uint32_t reserved = rd32(record + INFR_FMT_TENSORS_RECORD_RESERVED_OFFSET);
+            uint32_t j;
+
+            if ((flags & ~((uint32_t)INFR_FMT_TENSORS_FLAG_EXTERNAL)) != 0U) {
+                return refuse(why, "external weight record flags are unknown", INFR_ERR_UNSUPPORTED);
+            }
+            if (reserved != 0U) {
+                return refuse(why, "external weight record reserved field is not zero", INFR_ERR_INVALID_ARGUMENT);
+            }
+            if (length == 0U) {
+                return refuse(why, "external weight record length is zero", INFR_ERR_INVALID_ARGUMENT);
+            }
+            if (length > (uint64_t)UINT32_MAX) {
+                return refuse(why, "external weight record length exceeds 32-bit range", INFR_ERR_UNSUPPORTED);
+            }
+            if (offset > (UINT64_MAX - length)) {
+                return refuse(why, "external weight range overflows", INFR_ERR_INVALID_ARGUMENT);
+            }
+            for (j = 0U; j < i; ++j) {
+                const unsigned char *prior =
+                    data + INFR_FMT_TENSORS_HEADER_SIZE + (INFR_FMT_TENSORS_RECORD_STRIDE * (uint64_t)j);
+                if (rd32(prior + INFR_FMT_TENSORS_RECORD_SLOT_INDEX_OFFSET) == slot_index) {
+                    return refuse(why, "duplicate external weight slot index", INFR_ERR_INVALID_ARGUMENT);
+                }
+            }
+        }
+        if (record_count != NULL) {
+            *record_count = count;
+        }
+    }
+    return INFR_OK;
+}
+
+static void tensors_read_record(const unsigned char *data, uint32_t index, infr_external_weight *out) {
+    const unsigned char *record =
+        data + INFR_FMT_TENSORS_HEADER_SIZE + (INFR_FMT_TENSORS_RECORD_STRIDE * (uint64_t)index);
+    out->slot_index = rd32(record + INFR_FMT_TENSORS_RECORD_SLOT_INDEX_OFFSET);
+    out->flags = rd32(record + INFR_FMT_TENSORS_RECORD_FLAGS_OFFSET);
+    out->offset = rd64(record + INFR_FMT_TENSORS_RECORD_OFFSET_OFFSET);
+    out->length = rd64(record + INFR_FMT_TENSORS_RECORD_LENGTH_OFFSET);
+    out->crc32 = rd32(record + INFR_FMT_TENSORS_RECORD_CRC32_OFFSET);
+}
+
+infr_status infr_container_external_count(const infr_container *container, uint32_t *count, const char **why) {
+    const unsigned char *data = NULL;
+    uint32_t size = 0U;
+    uint32_t records = 0U;
+    infr_status status;
+
+    if (why != NULL) {
+        *why = NULL;
+    }
+    if ((container == NULL) || (container->bytes == NULL) || (count == NULL)) {
+        return refuse(why, "null argument", INFR_ERR_INVALID_ARGUMENT);
+    }
+    status = tensors_section_view(container, &data, &size, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    status = tensors_validate(data, size, &records, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    *count = records;
+    return INFR_OK;
+}
+
+infr_status infr_container_external_at(const infr_container *container, uint32_t index, infr_external_weight *out,
+                                       const char **why) {
+    const unsigned char *data = NULL;
+    uint32_t size = 0U;
+    uint32_t records = 0U;
+    infr_status status;
+
+    if (why != NULL) {
+        *why = NULL;
+    }
+    if ((container == NULL) || (container->bytes == NULL) || (out == NULL)) {
+        return refuse(why, "null argument", INFR_ERR_INVALID_ARGUMENT);
+    }
+    status = tensors_section_view(container, &data, &size, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    if ((data == NULL) || (size == 0U)) {
+        return refuse(why, "container has no external weight table", INFR_ERR_INVALID_ARGUMENT);
+    }
+    status = tensors_validate(data, size, &records, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    if (index >= records) {
+        return refuse(why, "external weight index is out of range", INFR_ERR_INVALID_ARGUMENT);
+    }
+    tensors_read_record(data, index, out);
+    return INFR_OK;
+}
+
+infr_status infr_container_external_verify(const infr_container *container, uint32_t index, const void *memory,
+                                           uint64_t memory_len, const char **why) {
+    infr_external_weight record;
+    infr_status status;
+
+    if (why != NULL) {
+        *why = NULL;
+    }
+    if ((container == NULL) || (container->bytes == NULL) || (memory == NULL)) {
+        return refuse(why, "null argument", INFR_ERR_INVALID_ARGUMENT);
+    }
+    status = infr_container_external_at(container, index, &record, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    if ((record.offset > memory_len) || (record.length > (memory_len - record.offset))) {
+        return refuse(why, "external weight range runs past caller memory", INFR_ERR_BUFFER_TOO_SMALL);
+    }
+    if (record.offset > (uint64_t)SIZE_MAX) {
+        return refuse(why, "external weight offset exceeds the address space", INFR_ERR_BUFFER_TOO_SMALL);
+    }
+    if (infr_container_crc32((const unsigned char *)memory + (size_t)record.offset, (uint32_t)record.length) !=
+        record.crc32) {
+        return refuse(why, "external weight CRC32 mismatch", INFR_ERR_INVALID_ARGUMENT);
+    }
+    return INFR_OK;
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Optional advisory plan hint (`INFR_SECTION_PLAN`, format v8 / ADR-E3).
+ *
+ * The payload is a fixed 32-byte header with an `INFRPLAN` magic; empty, opaque or `INFRSEQ`
+ * payloads remain valid legacy plan data and simply report "no structured hint". Every value is
+ * advisory: the reader checks structure and section CRC32, never pretending the hint is enforced.
+ *
+ * 可选计划提示（`INFR_SECTION_PLAN`，格式 v8 / ADR-E3）。载荷是一个带 `INFRPLAN` 魔数的固定
+ * 32 字节头；空、不透明或 `INFRSEQ` 载荷仍是合法的旧式 plan 数据，只报告"没有结构化提示"。
+ * 所有值都是提示：读取器校验结构与段 CRC32，绝不假装提示被强制执行。
+ * ---------------------------------------------------------------------------------------------- */
+static infr_status plan_section_view(const infr_container *container, const unsigned char **data, uint32_t *size,
+                                     const char **why) {
+    uint32_t i;
+    int seen = 0;
+
+    *data = NULL;
+    *size = 0U;
+    for (i = 0U; i < container->section_count; ++i) {
+        const unsigned char *entry =
+            container->bytes + INFR_CONTAINER_HEADER_FIXED + (INFR_CONTAINER_SECTION_STRIDE * (uint64_t)i);
+        uint64_t offset;
+        uint64_t section_size;
+        uint32_t crc;
+        const unsigned char *payload;
+
+        if (rd32(entry + ENTRY_TYPE) != (uint32_t)INFR_FMT_SECTION_PLAN) {
+            continue;
+        }
+        if (seen != 0) {
+            return refuse(why, "duplicate plan-hint section", INFR_ERR_INVALID_ARGUMENT);
+        }
+        seen = 1;
+        offset = rd64(entry + ENTRY_OFFSET);
+        section_size = rd64(entry + ENTRY_SIZE);
+        crc = rd32(entry + ENTRY_CRC);
+        if ((section_size > (uint64_t)UINT32_MAX) || (offset > (uint64_t)container->len) ||
+            (section_size > (uint64_t)container->len - offset)) {
+            return refuse(why, "plan-hint section escapes the container", INFR_ERR_INVALID_ARGUMENT);
+        }
+        payload = container->bytes + offset;
+        if (infr_container_crc32(payload, (uint32_t)section_size) != crc) {
+            return refuse(why, "plan-hint section CRC32 mismatch", INFR_ERR_INVALID_ARGUMENT);
+        }
+        *data = payload;
+        *size = (uint32_t)section_size;
+    }
+    return INFR_OK;
+}
+
+infr_status infr_container_plan_hint(const infr_container *container, infr_plan_hint *out, const char **why) {
+    const unsigned char *data = NULL;
+    uint32_t size = 0U;
+    infr_status status;
+    uint32_t flags;
+    uint16_t schema;
+
+    if (why != NULL) {
+        *why = NULL;
+    }
+    if ((container == NULL) || (container->bytes == NULL) || (out == NULL)) {
+        return refuse(why, "null argument", INFR_ERR_INVALID_ARGUMENT);
+    }
+    status = plan_section_view(container, &data, &size, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    if ((data == NULL) || (size == 0U) || (size < sizeof kInfrFmtPlanMagic) ||
+        (memcmp(data, kInfrFmtPlanMagic, sizeof kInfrFmtPlanMagic) != 0)) {
+        return refuse(why, "container has no structured plan hint", INFR_ERR_UNSUPPORTED);
+    }
+    if (size < INFR_FMT_PLAN_HEADER_SIZE) {
+        return refuse(why, "plan hint header is truncated", INFR_ERR_INVALID_ARGUMENT);
+    }
+    schema = rd16(data + INFR_FMT_PLAN_HEADER_SCHEMA_VERSION_OFFSET);
+    if (schema != INFR_FMT_PLAN_SCHEMA_VERSION) {
+        return refuse(why, "plan hint schema version is not supported", INFR_ERR_UNSUPPORTED);
+    }
+    if (rd16(data + INFR_FMT_PLAN_HEADER_HEADER_SIZE_OFFSET) != INFR_FMT_PLAN_HEADER_SIZE) {
+        return refuse(why, "plan hint header_size is invalid", INFR_ERR_INVALID_ARGUMENT);
+    }
+    if (size != INFR_FMT_PLAN_HEADER_SIZE) {
+        return refuse(why, "trailing bytes after plan hint", INFR_ERR_INVALID_ARGUMENT);
+    }
+    flags = rd32(data + INFR_FMT_PLAN_HEADER_FLAGS_OFFSET);
+    if (flags != 0U) {
+        return refuse(why, "plan hint flags are unknown", INFR_ERR_UNSUPPORTED);
+    }
+    if (rd32(data + INFR_FMT_PLAN_HEADER_RESERVED_OFFSET) != 0U) {
+        return refuse(why, "plan hint reserved field is not zero", INFR_ERR_INVALID_ARGUMENT);
+    }
+    memset(out, 0, sizeof(*out));
+    out->struct_size = (uint32_t)sizeof(*out);
+    out->version = schema;
+    out->flags = flags;
+    out->slot_count = rd32(data + INFR_FMT_PLAN_HEADER_SLOT_COUNT_OFFSET);
+    out->node_count = rd32(data + INFR_FMT_PLAN_HEADER_NODE_COUNT_OFFSET);
+    out->workspace_bytes = rd32(data + INFR_FMT_PLAN_HEADER_WORKSPACE_BYTES_OFFSET);
+    return INFR_OK;
+}
+
+infr_status infr_container_check_requirements(const infr_container *container, infr_capability_gap *gap,
+                                              const char **why) {
+    const unsigned char *meta = NULL;
+    uint32_t size = 0U;
+    uint32_t count = 0U;
+    uint32_t i;
+    uint64_t offset;
+    infr_meta_record record;
+    infr_status status;
+
+    if (why != NULL) {
+        *why = NULL;
+    }
+    if (gap != NULL) {
+        memset(gap, 0, sizeof(*gap));
+    }
+    if (container == NULL) {
+        return refuse(why, "null argument", INFR_ERR_INVALID_ARGUMENT);
+    }
+    status = meta_section_view(container, &meta, &size);
+    if (status != INFR_OK) {
+        return status;
+    }
+    if (meta == NULL || !meta_is_structured(meta, size)) {
+        return INFR_OK;
+    }
+    status = meta_validate_payload(meta, size, &count, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    offset = INFR_FMT_META_HEADER_SIZE;
+    for (i = 0U; i < count; ++i) {
+        uint32_t supported = 0U;
+        int known = 0;
+        const char *reason = NULL;
+
+        if (!meta_next_record(meta, size, &offset, &record)) {
+            return refuse(why, "metadata record cannot be walked", INFR_ERR_INVALID_ARGUMENT);
+        }
+        switch (record.kind) {
+        case INFR_FMT_META_KIND_REQUIRE_OP:
+            known = table_has_name(record.name, record.name_len, kInfrFmtOpNames, kInfrFmtOpCount);
+            supported = known ? 1U : 0U;
+            if (!known) {
+                reason = "required operator is not supported";
+            } else if (record.version > 1U) {
+                reason = "required operator version is too high";
+            }
+            break;
+        case INFR_FMT_META_KIND_REQUIRE_DTYPE:
+            known = table_has_name(record.name, record.name_len, kInfrFmtDtypeNames, kInfrFmtDtypeCount);
+            supported = known ? 1U : 0U;
+            if (!known) {
+                reason = "required dtype is not supported";
+            } else if (record.version > 1U) {
+                reason = "required dtype version is too high";
+            }
+            break;
+        case INFR_FMT_META_KIND_REQUIRE_FEATURE: {
+            const infr_fmt_feature_row *row =
+                table_find_row(record.name, record.name_len, kInfrFmtFeatures, kInfrFmtFeatureCount);
+            known = row != NULL;
+            supported = row == NULL ? 0U : row->version;
+            if (!known) {
+                reason = "required feature is not supported";
+            } else if (record.version > row->version) {
+                reason = "required feature version is too high";
+            }
+            break;
+        }
+        case INFR_FMT_META_KIND_REQUIRE_BACKEND: {
+            const infr_fmt_feature_row *row =
+                table_find_row(record.name, record.name_len, kInfrFmtBackends, kInfrFmtBackendCount);
+            known = row != NULL;
+            supported = row == NULL ? 0U : row->version;
+            if (!known) {
+                reason = "required backend is not supported";
+            } else if (record.version > row->version) {
+                reason = "required backend version is too high";
+            }
+            break;
+        }
+        case INFR_FMT_META_KIND_EXTENSION:
+            if ((record.flags & INFR_FMT_META_FLAG_REQUIRED) != 0U) {
+                reason = "required extension is not supported";
+            }
+            break;
+        case INFR_FMT_META_KIND_PRODUCER:
+        case INFR_FMT_META_KIND_HINT:
+            break;
+        default:
+            return refuse(why, "metadata record kind is unknown", INFR_ERR_UNSUPPORTED);
+        }
+        if (reason != NULL) {
+            if (gap != NULL) {
+                gap->kind = record.kind;
+                gap->required_version = record.version;
+                gap->supported_version = (uint16_t)supported;
+                gap->name_len = record.name_len;
+                gap->name = record.name;
+            }
+            return refuse(why, reason, INFR_ERR_UNSUPPORTED);
+        }
     }
     return INFR_OK;
 }

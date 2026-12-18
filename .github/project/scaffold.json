@@ -110,15 +110,15 @@
     },
     {
       "path": "conanfile.py",
-      "why": "the scaffold models feature toggles as metadata flags but has no way to make a requirement conditional on one, and no way for a flag to contribute a compile definition. The patch adds a generic injection point: `metadata.json:optional_dependencies` gives each conditional package one entry carrying its option (name, default state, marker defines), the CMake targets to link and where its recipe comes from, so 'when' and 'what' are one declaration. Deliberately says nothing about any particular vendor -- this repository instantiates it, the scaffold does not know it exists.",
-      "exit": "drop this entry when upstream ships an equivalent compile-option mechanism; the data stays here either way, since metadata.json is this project's own surface",
+      "why": "the scaffold models feature toggles as metadata flags but has no way to make a requirement conditional on one, and no way for a flag to contribute a compile definition; it also has no metadata-driven build-profile selection. The patch adds two generic injection points: `metadata.json:optional_dependencies` gives each conditional package one entry carrying its option (name, default state, marker defines), the CMake targets to link and where its recipe comes from; `metadata.json:default_build_profile`/`build_profiles` gives each profile a `build_profile` option, deterministic extends merge and content-addressed hash, and feeds `HET_BUILD_PROFILE_ID`/`HET_BUILD_PROFILE_HASH`/defines/flags to CMake and `cpp_info.defines`. Both are empty for the template and name no downstream package or vendor -- this repository instantiates them, the scaffold does not know they exist.",
+      "exit": "drop this entry when upstream ships equivalent compile-option and build-profile mechanisms; the data stays here either way, since metadata.json is this project's own surface",
       "patch": ".github/project/patches/scaffold-forks.patch"
     },
     {
       "path": ".github/misc/metadata.schema.json",
       "patch": ".github/project/patches/scaffold-forks.patch",
-      "why": "the schema has additionalProperties:false, so the injection point needs its contract declared there: what an `optional_dependencies` entry may contain (option name/default/defines, targets, source). Without this the mechanism would be undocumented and metadata.json would fail validation.",
-      "exit": "drop this entry with the other two when upstream ships the hook; it is the same patch, not a separate decision"
+      "why": "the schema has additionalProperties:false, so both injection points need their contracts declared there: what an `optional_dependencies` entry may contain (option name/default/defines, targets, source), and the optional generic `default_build_profile`/`build_profiles` fields (extends/defines/cflags/cxxflags/cmake_variables/metadata). Without this the mechanisms would be undocumented and metadata.json would fail validation.",
+      "exit": "drop this entry with the other two when upstream ships the hooks; it is the same patch, not a separate decision"
     },
     {
       "path": ".github/misc/Codegen-Starter.txt",
@@ -134,8 +134,8 @@
     },
     {
       "path": "CMakeLists.txt",
-      "why": "a python companion package has to ship with the bindings: `enable_python_bindings` in metadata.json says the module is part of the deliverable, and a module whose `.py` half is missing from the package is a module the caller cannot use. Upstream installs only the compiled module, so the fork adds one guarded `install(DIRECTORY api/ ... FILES_MATCHING PATTERN \"*.py\")` beside it. It names **no** package -- every `.py` under `api/` goes to `lib/` with its relative directory kept -- so a downstream decides its own layout and the rule stays a template rule (measured: 7 added lines, 0 removed, and the built package carries `lib/infinfer_import/*.py`)",
-      "exit": "drop the entry when upstream ships a downstream `api/**/*.py` companion package with its python bindings component",
+      "why": "two generic template hooks are missing upstream. First, a python companion package has to ship with the bindings: `enable_python_bindings` in metadata.json says the module is part of the deliverable, so the fork adds one guarded `install(DIRECTORY api/ ... FILES_MATCHING PATTERN \"*.py\")` beside it, naming **no** package (every `.py` under `api/` goes to `lib/` with its relative directory kept). Second, the recipe's generic profile variables (`HET_BUILD_PROFILE_ID`/`HET_BUILD_PROFILE_HASH`/`HET_BUILD_PROFILE_DEFINES`) need one helper that applies them PUBLIC/INTERFACE to the C and C++ targets so in-tree and installed consumers carry the same profile view; it names no project macro beyond the generic `HET_PROFILE_ID`/`HET_PROFILE_HASH` and is a no-op when no profile is selected.",
+      "exit": "drop the entry when upstream ships a downstream `api/**/*.py` companion package with its python bindings component and applies metadata build-profile definitions on its targets",
       "patch": ".github/project/patches/scaffold-forks.patch"
     },
     {

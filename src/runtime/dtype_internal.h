@@ -26,33 +26,12 @@
 extern "C" {
 #endif
 
-/**
- * @brief [en] Facts about one dtype value.
- * @brief [zh] 一个 dtype 值的事实。
- * @since 0.1.0
- */
-typedef struct infr_dtype_info {
-    /**
-     * @brief [en] The dtype this record describes.
-     * @brief [zh] 本记录描述的 dtype。
-     */
-    infr_dtype dtype;
-    /**
-     * @brief [en] Bytes per element (always 1, 2 or 4).
-     * @brief [zh] 每元素字节数（始终为 1、2 或 4）。
-     */
-    uint32_t size;
-    /**
-     * @brief [en] 1 for an IEEE-style float dtype, 0 for an integer dtype.
-     * @brief [zh] IEEE 风格浮点 dtype 为 1，整数 dtype 为 0。
-     */
-    int is_float;
-    /**
-     * @brief [en] Stable short spelling used in internal diagnostics.
-     * @brief [zh] 内部诊断使用的稳定短拼写。
-     */
-    const char *name;
-} infr_dtype_info;
+/* `infr_dtype_info` lives in the public `kernel.h` now: the same record is the
+ * public query answer and the internal facts table, so there is no second
+ * struct to keep in step.
+ *
+ * `infr_dtype_info` 现在住在公开的 `kernel.h` 里：同一份记录既是公开查询的
+ * 答案，也是内部事实表，不再有第二份结构体需要保持同步。 */
 
 /**
  * @brief [en] Look up the facts for a dtype; NULL when unknown.

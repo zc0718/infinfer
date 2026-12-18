@@ -762,7 +762,9 @@ mute node to describe it;
      * 两个节点——但拆不了：`add` 没有广播，而“一行偏置铺满 `rows` 行”正是广播。一份真模型找到了它：
      * `onnx/models` 的 resnet18 以 `Gemm(A, W, b)` 结尾，而每个标准 ResNet/SqueezeNet/VGG 导出都
      * 一样，于是拒绝第三操作数等于拒绝了世界上每一种图像分类器的形状。 */
-    {"fc", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/false, /*arity_min=*/2U},
+    {"fc", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/false, /*arity_min=*/2U,
+     /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false, /*outputs=*/1U,
+     /*index_output=*/false, /*i32_operand=*/2U},
     /* The two boundary operators a mixed-precision graph is built from
      * (ADR-011): f32 -> i8 and i8 -> f32. Their arithmetic was already in the
      * registry; what was missing was permission to have an input and an output
