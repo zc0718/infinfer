@@ -58,6 +58,15 @@ GENERATED = CACHE / "generated"
 
 KERNEL_SOURCES = [
     ROOT / "src/kernel/contract.c",
+    # The dtype facts and fp16 conversions live in `src/runtime/dtype.c`; the scalar `fp16_ops.c`
+    # bodies call them even in chains that never reach a composed operator, so the unit belongs to
+    # every KAT image rather than only the C++-linked ones. Leaving it out made `k0` fail to link
+    # with undefined `infr_f16_to_f32`/`infr_f16_from_f32`.
+    #
+    # dtype 事实与 fp16 转换在 `src/runtime/dtype.c`；标量 `fp16_ops.c` 即使在不走组合算子的链里
+    # 也会调用它们，所以本单元属于每张 KAT 镜像，而不只是链接 C++ 的那些链。漏掉它让 `k0` 出现
+    # `infr_f16_to_f32`/`infr_f16_from_f32` 未定义引用而链接失败。
+    ROOT / "src/runtime/dtype.c",
     # Every scalar body, by glob rather than by name. The explicit list this replaced was a
     # trap: `scalar/register.c` names the new kernel, the link then wants its body, and the
     # only symptom is `undefined reference` at KAT build time -- which no CI gate runs. Adding
@@ -529,10 +538,6 @@ def sources(chain, tier=None, extra_sources=()):
     不互相继承对方的源清单。
     """
     extra = []
-    if chain in ("fp16blocks", "profile"):
-        # The FP16 conversion helpers live in this C unit, which the composed C++ operators
-        # call; it is outside the `.cpp` glob, so the chain names it explicitly.
-        extra.append(ROOT / "src/runtime/dtype.c")
     if chain == "profile":
         # `infr_runtime_limits` lives in the C runtime profile unit; the target profile check
         # links it next to the C++ graph initializer. The blob preflight path adds the reader and
@@ -2175,7 +2180,10 @@ def main():
         for chain, failed in all_failures.items():
             print(f"[run_kat] FAILED {chain}: {', '.join(failed)}", file=sys.stderr)
         return 1
-    print(f"[run_kat] all chains pass on host + {len(boards)} QEMU targets")
+    if args.skip_targets:
+        print("[run_kat] all chains pass on host only (targets skipped)")
+    else:
+        print(f"[run_kat] all chains pass on host + {len(boards)} QEMU targets")
     return 0
 
 
