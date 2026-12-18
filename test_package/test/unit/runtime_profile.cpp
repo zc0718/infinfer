@@ -101,3 +101,19 @@ TEST(RuntimeProfile, CheckedInitRejectsProfileMismatch) {
     EXPECT_EQ(2U, graph.slot_count);
     EXPECT_EQ(32U, infr_workspace_used(&workspace));
 }
+
+TEST(RuntimeProfile, BudgetsAndFeaturesMatchDefaultProfile) {
+    infr_runtime_profile profile{};
+    ASSERT_EQ(INFR_OK, infr_runtime_limits(&profile));
+    EXPECT_EQ(INFR_RUNTIME_PROFILE_VERSION, profile.version);
+    EXPECT_EQ(0U, profile.arena_budget_bytes);
+    EXPECT_EQ(0U, profile.stack_budget_bytes);
+    EXPECT_EQ(0U, profile.flash_budget_bytes);
+    ASSERT_NE(nullptr, profile.feature_tier);
+    ASSERT_NE(nullptr, profile.feature_backends);
+    ASSERT_NE(nullptr, profile.feature_isa);
+    EXPECT_STREQ("scalar", profile.feature_tier);
+    EXPECT_STREQ("scalar", profile.feature_backends);
+    EXPECT_STREQ("", profile.feature_isa);
+    EXPECT_EQ(0U, profile.feature_vlen_bits);
+}

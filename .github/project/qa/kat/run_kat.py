@@ -391,6 +391,8 @@ MATRIX = ROOT / "src/kernel/matrix.yml"
 # 仅当调用方选择 metadata 构建 profile 时填充。KAT 运行器是单进程 CLI，把解析出的 profile 标志
 # 放在这里，就不必穿过每个构建辅助函数，同时宿主与目标对象仍拿到同一组定义。
 PROFILE_FLAGS = []
+STACK_USAGE_FLAGS = []
+SANITIZE_FLAGS = []
 TIER_CELLS_HEADER = GENERATED / "kat_k3_cells.h"
 CPP_FLAGS = ["-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
 INCLUDES = [
@@ -533,8 +535,10 @@ def sources(chain, tier=None, extra_sources=()):
         extra.append(ROOT / "src/runtime/dtype.c")
     if chain == "profile":
         # `infr_runtime_limits` lives in the C runtime profile unit; the target profile check
-        # links it next to the C++ graph initializer.
+        # links it next to the C++ graph initializer. The blob preflight path adds the reader and
+        # container parser so the target proves the same cap rejection on a real v4 image.
         extra.append(ROOT / "src/runtime/profile.c")
+        extra.extend([ROOT / "src/format/blob_graph.cpp", ROOT / "src/format/container.c"])
     if chain in TIER_CHAINS:
         # Every `.c` of the tier, `register.c` included: the chain looks the rows up by name, so a
         # tier built without its registry cannot be compared at all.
@@ -628,16 +632,18 @@ def objects_for(chain, cc, cxx, out_dir, extra_flags, opt="-O2", tier=None, extr
         # pinned.
         # `src/kernel/scalar/*` 是链的参照；钉住它的理由见 `SCALAR_REF_FLAGS`。
         ref_flags = SCALAR_REF_FLAGS if pathlib.Path(src).parent.name == "scalar" else []
-        run([cc, opt, "-std=c11", *CHAIN_FLAGS[chain], *PROFILE_FLAGS, *extra_flags, *FP_FLAGS,
-             *TRIM_FLAGS, *ref_flags, *INCLUDES, "-c", src, "-o", obj])
+        is_cpp = pathlib.Path(src).suffix == ".cpp"
+        compiler = cxx if is_cpp else cc
+        lang_flags = ["-std=c++17", *CPP_FLAGS] if is_cpp else ["-std=c11"]
+        run([compiler, opt, *lang_flags, *CHAIN_FLAGS[chain], *PROFILE_FLAGS, *STACK_USAGE_FLAGS,
+             *SANITIZE_FLAGS, *extra_flags, *FP_FLAGS, *TRIM_FLAGS, *ref_flags, *INCLUDES, "-c",
+             src, "-o", obj])
         objects.append(obj)
-    cpp_extra = []
     if chain in CHAINS_NEEDING_CPP:
-        cpp_extra = CPP_FLAGS
         for src in CPP_SOURCES:
             obj = out_dir / f"{chain}_{src.stem}.o"
-            run([cxx, opt, "-std=c++17", *CPP_FLAGS, *PROFILE_FLAGS, *extra_flags, *FP_FLAGS,
-                 *TRIM_FLAGS, *INCLUDES, "-c", src, "-o", obj])
+            run([cxx, opt, "-std=c++17", *CPP_FLAGS, *PROFILE_FLAGS, *STACK_USAGE_FLAGS, *SANITIZE_FLAGS,
+                 *extra_flags, *FP_FLAGS, *TRIM_FLAGS, *INCLUDES, "-c", src, "-o", obj])
             objects.append(obj)
     return objects
 
@@ -1534,7 +1540,7 @@ def build_host_emit(cc, chain):
     # 宏，而对象名按源文件命名，共用一个目录就是让后一个悄悄覆盖前一个。
     objects = objects_for(chain, cc, cxx_for(cc), BUILD / f"{chain}_emit_objs", ["-DKAT_EMIT"])
     link = cxx_for(cc) if chain in CHAINS_NEEDING_CPP else cc
-    run([link, "-O2", *TRIM_LINK, *objects, "-lm", "-o", out])
+    run([link, "-O2", *SANITIZE_FLAGS, *TRIM_LINK, *objects, "-lm", "-o", out])
     blob = BUILD / f"{chain}_expected.bin"
     run([out, blob])
     # No fixture cross-check for `detector`, and that is not an omission: it is a self-comparing
@@ -1573,7 +1579,7 @@ def build_host_check(cc, chain, tier_pin=None):
     out = BUILD / f"{chain}_host_check"
     objects = objects_for(chain, cc, cxx_for(cc), BUILD, tier_pin_flags(tier_pin))
     link = cxx_for(cc) if chain in CHAINS_NEEDING_CPP else cc
-    run([link, "-O2", *TRIM_LINK, *objects, "-lm", "-o", out])
+    run([link, "-O2", *SANITIZE_FLAGS, *TRIM_LINK, *objects, "-lm", "-o", out])
     done = subprocess.run([str(out)], capture_output=True, text=True)
     print(f"[run_kat] host check ({chain}) -> exit {done.returncode}", flush=True)
     if done.returncode != 0:
@@ -1980,6 +1986,8 @@ def main():
     ap.add_argument("--profile", default=None,
                     help="select a metadata.json build profile and pass its defines/id/hash to "
                          "host and target builds")
+    ap.add_argument("--define", action="append", default=[],
+                    help="extra -DNAME=VALUE applied after profile defines (for parameter grids)")
     ap.add_argument("--chain", choices=["k0", "k1", "k2", "k2m", "k2i8", "helloi8", "lstmreal",
                                        "transconv", "svdf", "kvdecode", "minimind", "minimindnano",
                                        "minimindq8", "nms",
@@ -2001,6 +2009,10 @@ def main():
                     help="also print each target's instruction count (two runs, must agree)")
     ap.add_argument("--no-variants", action="store_true",
                     help="skip the per-board compile-option variants")
+    ap.add_argument("--stack-usage", action="store_true",
+                    help="compile objects with -fstack-usage and emit .su records beside them")
+    ap.add_argument("--sanitize", action="store_true",
+                    help="host-only ASan+UBSan pipeline (requires --skip-targets)")
     # A probe, because CI has to be able to ask "can this leg run here" without a second copy of
     # the answer. The exit code is the answer and the reason is printed, so a leg that silently
     # passes on a fresh runner cannot happen: the caller either gets 0 (run it) or 3 (say why).
@@ -2017,6 +2029,12 @@ def main():
                          "it with -DKAT_TIER, the golden is still emitted at scalar, so a pass means "
                          "this tier reproduces the reference bit for bit")
     args = ap.parse_args()
+    if args.stack_usage:
+        STACK_USAGE_FLAGS.append("-fstack-usage")
+    if args.sanitize:
+        if not args.skip_targets:
+            raise SystemExit("run_kat: --sanitize is host-only; pass --skip-targets")
+        SANITIZE_FLAGS.extend(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"])
 
     if args.profile:
         project_dir = str(ROOT / ".github" / "project")
@@ -2047,9 +2065,30 @@ def main():
                     defines[key] = str(value)
                 else:
                     defines[key] = f'"{value}"'
+        for define in args.define:
+            name, sep, value = define.partition("=")
+            if not name:
+                raise SystemExit("run_kat: --define needs NAME[=VALUE]")
+            defines[name] = value if sep else "1"
         PROFILE_FLAGS.extend(f"-D{name}={value}" for name, value in sorted(defines.items()))
         PROFILE_FLAGS.append(f'-DHET_PROFILE_ID="{effective["id"]}"')
         PROFILE_FLAGS.append(f'-DHET_PROFILE_HASH="{effective["effective_sha256"]}"')
+        budgets = effective.get("budgets") or {}
+        features = effective.get("features") or {}
+        backends = ",".join(str(item) for item in features.get("backends", ["scalar"]))
+        isa = ",".join(str(item) for item in features.get("isa", []))
+        PROFILE_FLAGS.extend([
+            f"-DKAT_PROFILE_EXPECT_ARENA_BYTES={int(budgets.get('arena_bytes', 0))}U",
+            f"-DKAT_PROFILE_EXPECT_STACK_BYTES={int(budgets.get('stack_bytes', 0))}U",
+            f"-DKAT_PROFILE_EXPECT_FLASH_BYTES={int(budgets.get('flash_bytes', 0))}U",
+            f"-DKAT_PROFILE_EXPECT_TIER={json.dumps(str(features.get('tier', 'scalar')))}",
+            f"-DKAT_PROFILE_EXPECT_BACKENDS={json.dumps(backends)}",
+            f"-DKAT_PROFILE_EXPECT_ISA={json.dumps(isa)}",
+            f"-DKAT_PROFILE_EXPECT_VLEN_BITS={int(features.get('vlen', 0))}U",
+        ])
+    else:
+        for define in args.define:
+            PROFILE_FLAGS.append(f"-D{define}")
 
     BUILD.mkdir(parents=True, exist_ok=True)
     GENERATED.mkdir(parents=True, exist_ok=True)

@@ -339,4 +339,11 @@ Decisions: `G-76`, `G-565`
 | 7 | `tensor_max_rank` | `G-817` | compiled tensor rank limit | ☐ |
 | 8 | `profile_id` | `G-817` | effective metadata profile id borrowed as a static string | ☐ |
 | 9 | `profile_hash` | `G-817` | effective metadata profile hash shared with the recipe; empty when no profile is selected | ☐ |
+| 10 | `arena_budget_bytes` | `G-822` | effective profile arena budget exposed as read-only runtime facts | ☐ |
+| 11 | `stack_budget_bytes` | `G-822` | effective profile stack budget exposed as read-only runtime facts | ☐ |
+| 12 | `flash_budget_bytes` | `G-822` | effective profile flash budget exposed as read-only runtime facts | ☐ |
+| 13 | `feature_tier` | `G-822` | effective profile tier borrowed as a static string | ☐ |
+| 14 | `feature_backends` | `G-822` | effective profile backend list as a canonical borrowed static string | ☐ |
+| 15 | `feature_isa` | `G-822` | effective profile ISA list as a canonical borrowed static string | ☐ |
+| 16 | `feature_vlen_bits` | `G-822` | effective profile RISC-V VLEN bits when declared | ☐ |
 

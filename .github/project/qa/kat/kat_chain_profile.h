@@ -5,6 +5,28 @@
 #include <infinfer/kernel/kernel.h>
 // Conan::ImportEnd
 
+#ifndef KAT_PROFILE_EXPECT_ARENA_BYTES
+#define KAT_PROFILE_EXPECT_ARENA_BYTES 0U
+#endif
+#ifndef KAT_PROFILE_EXPECT_STACK_BYTES
+#define KAT_PROFILE_EXPECT_STACK_BYTES 0U
+#endif
+#ifndef KAT_PROFILE_EXPECT_FLASH_BYTES
+#define KAT_PROFILE_EXPECT_FLASH_BYTES 0U
+#endif
+#ifndef KAT_PROFILE_EXPECT_TIER
+#define KAT_PROFILE_EXPECT_TIER "scalar"
+#endif
+#ifndef KAT_PROFILE_EXPECT_BACKENDS
+#define KAT_PROFILE_EXPECT_BACKENDS "scalar"
+#endif
+#ifndef KAT_PROFILE_EXPECT_ISA
+#define KAT_PROFILE_EXPECT_ISA ""
+#endif
+#ifndef KAT_PROFILE_EXPECT_VLEN_BITS
+#define KAT_PROFILE_EXPECT_VLEN_BITS 0U
+#endif
+
 /*!
  * @ingroup group_qa
  * @file

@@ -754,7 +754,14 @@
         {"field": "kernel_registry_extra_rows", "decision": "G-817", "why": "optional registry headroom rows declared by the profile"},
         {"field": "tensor_max_rank", "decision": "G-817", "why": "compiled tensor rank limit"},
         {"field": "profile_id", "decision": "G-817", "why": "effective metadata profile id borrowed as a static string"},
-        {"field": "profile_hash", "decision": "G-817", "why": "effective metadata profile hash shared with the recipe; empty when no profile is selected"}
+        {"field": "profile_hash", "decision": "G-817", "why": "effective metadata profile hash shared with the recipe; empty when no profile is selected"},
+        {"field": "arena_budget_bytes", "decision": "G-822", "why": "effective profile arena budget exposed as read-only runtime facts"},
+        {"field": "stack_budget_bytes", "decision": "G-822", "why": "effective profile stack budget exposed as read-only runtime facts"},
+        {"field": "flash_budget_bytes", "decision": "G-822", "why": "effective profile flash budget exposed as read-only runtime facts"},
+        {"field": "feature_tier", "decision": "G-822", "why": "effective profile tier borrowed as a static string"},
+        {"field": "feature_backends", "decision": "G-822", "why": "effective profile backend list as a canonical borrowed static string"},
+        {"field": "feature_isa", "decision": "G-822", "why": "effective profile ISA list as a canonical borrowed static string"},
+        {"field": "feature_vlen_bits", "decision": "G-822", "why": "effective profile RISC-V VLEN bits when declared"}
       ]
     }
   },

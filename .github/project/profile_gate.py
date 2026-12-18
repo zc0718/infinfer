@@ -33,6 +33,7 @@ Usage:
     python3 .github/project/profile_gate.py --selftest
     python3 .github/project/profile_gate.py --dump-effective cortex-m23-32k
     python3 .github/project/profile_gate.py --emit-header default
+    python3 .github/project/profile_gate.py --emit-runtime-table
 """
 
 import argparse
@@ -48,6 +49,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 METADATA = pathlib.Path("metadata.json")
 BOARDS_DIR = pathlib.Path(".github/project/qa/boards")
 TOOLCHAINS = pathlib.Path(".github/project/toolchains.json")
+RUNTIME_TABLE = pathlib.Path("src/runtime/profile_table_generated.inc")
 SCHEMA_VERSION = 1
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
@@ -428,7 +430,7 @@ def resolve_profile(profile_id, raw, boards, toolchains):
     return effective, problems
 
 
-def check_profiles(root=ROOT):
+def check_profiles(root=ROOT, check_generated=False):
     problems = []
     raw, default = load_raw_profiles(root, problems)
     boards, toolchains = load_references(root, problems)
@@ -444,11 +446,62 @@ def check_profiles(root=ROOT):
         problems.extend(errors)
         if effective is not None:
             resolved[profile_id] = effective
+    if check_generated:
+        table = pathlib.Path(root) / RUNTIME_TABLE
+        expected = emit_runtime_table(resolved)
+        if not table.is_file():
+            problems.append(
+                f"profile: missing generated runtime table {RUNTIME_TABLE}; run --emit-runtime-table")
+        elif table.read_text(encoding="utf-8") != expected:
+            problems.append(
+                f"profile: generated runtime table {RUNTIME_TABLE} is out of date; "
+                "run --emit-runtime-table")
     return problems, resolved
+
+
+def c_string(value):
+    return json.dumps(str(value), ensure_ascii=True)
+
+
+def emit_runtime_table(resolved):
+    lines = [
+        "/* Generated from metadata.json build_profiles by .github/project/profile_gate.py.",
+        " * Do not edit by hand; run `.github/project/profile_gate.py --emit-runtime-table`. */",
+        "#ifndef INFR_PROFILE_TABLE_GENERATED_INC",
+        "#define INFR_PROFILE_TABLE_GENERATED_INC",
+        "",
+        "static const infr_runtime_profile_entry kRuntimeProfileTable[] = {",
+    ]
+    for profile_id in sorted(resolved):
+        effective = resolved[profile_id]
+        budgets = effective.get("budgets") or {}
+        features = effective.get("features") or {}
+        backends = ",".join(str(item) for item in features.get("backends", ["scalar"]))
+        isa = ",".join(str(item) for item in features.get("isa", []))
+        entry = [
+            c_string(effective["id"]),
+            c_string(effective["effective_sha256"]),
+            f"{int(budgets.get('arena_bytes', 0))}U",
+            f"{int(budgets.get('stack_bytes', 0))}U",
+            f"{int(budgets.get('flash_bytes', 0))}U",
+            c_string(features.get("tier", "scalar")),
+            c_string(backends),
+            c_string(isa),
+            f"{int(features.get('vlen', 0))}U",
+        ]
+        lines.append("    {")
+        for item in entry:
+            lines.append(f"        {item},")
+        lines.append("    },")
+    lines.extend(["};", "", "#endif", ""])
+    return "\n".join(lines)
 
 
 def emit_header(effective):
     ident = re.sub(r"[^A-Za-z0-9]", "_", effective["id"]).upper()
+    features = effective["features"]
+    backends = ",".join(str(item) for item in features.get("backends", ["scalar"]))
+    isa = ",".join(str(item) for item in features.get("isa", []))
     lines = [
         "/* Generated from the effective profile by .github/project/profile_gate.py.",
         f" * profile: {effective['id']}",
@@ -465,7 +518,10 @@ def emit_header(effective):
         f"#define INFR_PROFILE_ARENA_BYTES {effective['budgets']['arena_bytes']}U",
         f"#define INFR_PROFILE_STACK_BYTES {effective['budgets']['stack_bytes']}U",
         f"#define INFR_PROFILE_FLASH_BYTES {effective['budgets']['flash_bytes']}U",
-        f'#define INFR_PROFILE_TIER "{effective["features"]["tier"]}"',
+        f'#define INFR_PROFILE_TIER "{features["tier"]}"',
+        f'#define INFR_PROFILE_BACKENDS "{backends}"',
+        f'#define INFR_PROFILE_ISA "{isa}"',
+        f"#define INFR_PROFILE_VLEN_BITS {int(features.get('vlen', 0))}U",
         "#endif",
         "",
     ]
@@ -546,6 +602,21 @@ def selftest():
                     failures.append(f"generated header is missing {needle}")
             if emit_header(effective) != header:
                 failures.append("generated header is not deterministic")
+            table = emit_runtime_table(resolved)
+            if emit_runtime_table(resolved) != table:
+                failures.append("generated runtime table is not deterministic")
+            table_path = root / RUNTIME_TABLE
+            table_path.parent.mkdir(parents=True, exist_ok=True)
+            table_path.write_text(table, encoding="utf-8")
+            table_problems, _ = check_profiles(root, check_generated=True)
+            if table_problems:
+                failures.append(f"fresh generated runtime table was rejected: {table_problems}")
+            table_path.write_text(table + "/* drift */\n", encoding="utf-8")
+            drift_problems, _ = check_profiles(root, check_generated=True)
+            if not any("out of date" in problem for problem in drift_problems):
+                failures.append("stale runtime table was not reported")
+            else:
+                print("[profile:selftest] PASS stale runtime table is named")
             print("[profile:selftest] PASS good hierarchy resolves deterministically and emits a header")
 
         def with_bad(name, mutate, needle):
@@ -616,7 +687,7 @@ def selftest():
     # The committed profile set is part of the proof too: a selftest that only
     # exercises temp fixtures would stay green while the real default profile
     # was broken.
-    real_problems, real_resolved = check_profiles(ROOT)
+    real_problems, real_resolved = check_profiles(ROOT, check_generated=True)
     if real_problems:
         failures.append(f"committed profiles are invalid: {real_problems}")
     elif "default" not in real_resolved or len(real_resolved) < 2:
@@ -644,12 +715,22 @@ def main():
     parser.add_argument("--selftest", action="store_true", help="prove each profile rule can fail")
     parser.add_argument("--dump-effective", metavar="ID", help="print the resolved effective profile JSON")
     parser.add_argument("--emit-header", metavar="ID", help="print a generated C header for the effective profile")
+    parser.add_argument("--emit-runtime-table", action="store_true",
+                        help="print the generated runtime profile table for all committed profiles")
     parser.add_argument("--check", action="store_true", help="validate committed profiles (default)")
     args = parser.parse_args()
 
     if args.selftest:
         return selftest()
-    problems, resolved = check_profiles(ROOT)
+    check_generated = not (args.dump_effective or args.emit_header or args.emit_runtime_table)
+    problems, resolved = check_profiles(ROOT, check_generated=check_generated)
+    if args.emit_runtime_table:
+        if problems:
+            for problem in problems:
+                print(f"[profile] {problem}", file=sys.stderr)
+            return 1
+        print(emit_runtime_table(resolved), end="")
+        return 0
     if args.dump_effective:
         effective = resolved.get(args.dump_effective)
         if effective is None:

@@ -46,11 +46,12 @@ extern "C" {
  */
 
 /**
- * @brief [en] Version stamped into the public runtime profile record.
- * @brief [zh] 写入公开运行时 profile 记录的版本号。
+ * @brief [en] Version stamped into the public runtime profile record. Version 2
+ *            adds the effective profile's budget and feature snapshot.
+ * @brief [zh] 写入公开运行时 profile 记录的版本号。版本 2 增加生效 profile 的预算与特性快照。
  * @since 0.1.0
  */
-#define INFR_RUNTIME_PROFILE_VERSION 1U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+#define INFR_RUNTIME_PROFILE_VERSION 2U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
 
 /**
  * @brief [en] Read-only snapshot of the build-profile limits compiled into this
@@ -106,6 +107,43 @@ typedef struct infr_runtime_profile {
      *            的构建为空串）。
      */
     const char *profile_hash;
+    /**
+     * @brief [en] Arena budget in bytes declared by the effective profile; 0 means unset.
+     * @brief [zh] 生效 profile 声明的 arena 预算字节数；0 表示未设置。
+     */
+    uint32_t arena_budget_bytes;
+    /**
+     * @brief [en] Stack budget in bytes declared by the effective profile; 0 means unset.
+     * @brief [zh] 生效 profile 声明的 stack 预算字节数；0 表示未设置。
+     */
+    uint32_t stack_budget_bytes;
+    /**
+     * @brief [en] Flash budget in bytes declared by the effective profile; 0 means unset.
+     * @brief [zh] 生效 profile 声明的 flash 预算字节数；0 表示未设置。
+     */
+    uint32_t flash_budget_bytes;
+    /**
+     * @brief [en] Effective profile tier name; borrowed static string.
+     * @brief [zh] 生效 profile 的档位名；借用的静态字符串。
+     */
+    const char *feature_tier;
+    /**
+     * @brief [en] Canonical comma-separated backend names enabled by the profile;
+     *            borrowed static string.
+     * @brief [zh] profile 启用的规范逗号分隔后端名；借用的静态字符串。
+     */
+    const char *feature_backends;
+    /**
+     * @brief [en] Canonical comma-separated ISA names declared by the profile; empty
+     *            when unset; borrowed static string.
+     * @brief [zh] profile 声明的规范逗号分隔 ISA 名；未设置时为空串；借用的静态字符串。
+     */
+    const char *feature_isa;
+    /**
+     * @brief [en] RISC-V VLEN in bits declared by the profile; 0 when unset.
+     * @brief [zh] profile 声明的 RISC-V VLEN 位宽；未设置时为 0。
+     */
+    uint32_t feature_vlen_bits;
 } infr_runtime_profile;
 
 /**

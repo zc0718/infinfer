@@ -104,6 +104,31 @@
           "stack_bytes": 4096
         }
       }
+    },
+    "cortex-m4-qemu": {
+      "extends": "default",
+      "defines": {
+        "INFR_GRAPH_MAX_SLOTS": 64,
+        "INFR_GRAPH_MAX_NODES": 64
+      },
+      "metadata": {
+        "schema_version": 1,
+        "description": "Cortex-M4 QEMU profile for the MPS2 AN386 board; exercises a second target in profile-sweep without copying board or toolchain facts.",
+        "refs": {
+          "board": "qemu-m4-an386"
+        },
+        "features": {
+          "tier": "arm_m",
+          "backends": [
+            "scalar",
+            "arm_m"
+          ]
+        },
+        "budgets": {
+          "arena_bytes": 65536,
+          "stack_bytes": 8192
+        }
+      }
     }
   },
   "generate_modules_inplace": false,
