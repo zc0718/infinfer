@@ -84,6 +84,35 @@ def _board_cpu(board: str) -> str:
     raise SystemExit(f"cross_build_vendor: unknown board '{board}'")
 
 
+def _arm_nm(board: str) -> pathlib.Path:
+    """The house ARM nm beside the compiler, for object-symbol proofs."""
+    gcc = _tool(".c", board)
+    candidate = gcc.parent / "arm-none-eabi-nm"
+    if not candidate.is_file():
+        raise SystemExit(f"cross_build_vendor: no arm-none-eabi-nm next to {gcc}")
+    return candidate
+
+
+def _option_defines(vendor: str) -> list[tuple[str, str]]:
+    """The defines `metadata.json` says the vendor option puts in front of library sources.
+
+    Keeping this read from the same optional-dependency entry as the Conan build stops the
+    cross-build proof from quietly compiling a different macro set than `with_cmsis_nn` sets:
+    the f32 body of CMSIS-NN is live only when the interface macro is really emitted.
+
+    同一份 optional_dependencies 定义与 Conan 构建保持一致，避免交叉构建证明静默编译到另一套宏。
+    """
+    if vendor == "none":
+        return []
+    metadata = json.loads((ROOT / "metadata.json").read_text(encoding="utf-8"))
+    spec = (metadata.get("optional_dependencies") or {}).get(vendor)
+    option = (spec or {}).get("option") or {}
+    defines = option.get("defines") or {}
+    if not isinstance(defines, dict) or not defines:
+        raise SystemExit(f"cross_build_vendor: metadata.json option for {vendor} has no defines")
+    return [(str(name), "1" if not str(value) else str(value)) for name, value in sorted(defines.items())]
+
+
 def _tool(suffix: str, board: str = "m4-an386") -> pathlib.Path:
     """Resolve the house ARM compiler by the board's declared version probe.
 
@@ -236,7 +265,8 @@ def main() -> int:
         print(f"[cross] NOT available: {reason}")
         return 3
 
-    define, includes = VENDORS[args.vendor]
+    _define, includes = VENDORS[args.vendor]
+    option_defines = _option_defines(args.vendor)
     sources = _sources()
     dep_includes = [p for p in (_cache_include(".conan2/p/etl*/p/include"),
                                 _cache_include(".conan2/p/eigen*/p/include/eigen3")) if p]
@@ -249,14 +279,19 @@ def main() -> int:
         "-I", str(ROOT / "src" / "kernel" / "vendor"),
         *[item for inc in (*includes, *dep_includes) for item in ("-I", str(inc))],
     ]
-    if define:
-        common.append(f"-D{define}=1")
+    for name, value in option_defines:
+        common.append(f"-D{name}={value}")
 
     compiler = _tool(".c", args.board)
     compiler_version = (subprocess.run([str(compiler), "--version"], capture_output=True, text=True,
                                        check=False).stdout.splitlines() or [""])[0].strip()
     print(f"[cross] compiler: {compiler} ({compiler_version})")
+    label = f"{args.vendor} on {args.board}"
+    if args.profile:
+        label += f" profile {args.profile}"
+    label += f" ({len(sources)} translation unit(s))"
     failures: list[tuple[pathlib.Path, str]] = []
+    f32_missing = False
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp)
         for src in sources:
@@ -270,11 +305,13 @@ def main() -> int:
                                   capture_output=True, text=True)
             if done.returncode != 0:
                 failures.append((src, (done.stderr.strip().splitlines() or [""])[0]))
-
-    label = f"{args.vendor} on {args.board}"
-    if args.profile:
-        label += f" profile {args.profile}"
-    label += f" ({len(sources)} translation unit(s))"
+        if not failures and not args.expect_fail and args.vendor == "cmsis-nn":
+            marker_obj = work / (str((ROOT / "src" / "backend" / "cmsis_nn.c").relative_to(ROOT))
+                                 .replace("/", "_").replace(".", "_") + ".o")
+            undone = subprocess.run([str(_arm_nm(args.board)), "-u", str(marker_obj)],
+                                    capture_output=True, text=True, check=False)
+            if undone.returncode != 0 or "arm_fully_connected_f32" not in undone.stdout:
+                f32_missing = True
     if args.expect_fail:
         if failures:
             # The count matters as much as the verdict: "one unit failed and it is the option's own"
@@ -295,6 +332,10 @@ def main() -> int:
             print(f"[cross] {src.relative_to(ROOT)}: {err[:200]}", file=sys.stderr)
         print(f"[cross] FAIL {len(failures)} of {len(sources)} unit(s) did not compile: {label}",
               file=sys.stderr)
+        return 1
+    if f32_missing:
+        print("[cross] FAIL cmsis-nn f32 body compiled to a stub: object "
+              "`cmsis_nn.c` has no arm_fully_connected_f32 reference", file=sys.stderr)
         return 1
     print(f"[cross] OK {label} compiles")
     return 0

@@ -760,8 +760,19 @@ TEST(Conv2dVariantMatrix, EveryShapeTakesTheExpectedBranch) {
             << "one group call per window on an unpaired build";
       }
     }
-    EXPECT_EQ(g.bias ? windows : 0U, g_add_calls)
-        << "the bias epilogue runs once per window, and not at all without one";
+    if (infr_kernel_has("add", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_VENDOR) != 0) {
+      /* The vendor add row owns the bias epilogue before the AUTOVEC shim is
+       * consulted; the shim must stay silent instead of being counted as the
+       * provider of the epilogue.
+       *
+       * 厂商 add 行在查询 AUTOVEC shim 之前接管偏差尾声；shim 必须保持沉默，不应被当作
+       * 尾声的提供者来计数。 */
+      EXPECT_EQ(0U, g_add_calls)
+          << "the vendor add row owns the bias epilogue, not the AUTOVEC shim";
+    } else {
+      EXPECT_EQ(g.bias ? windows : 0U, g_add_calls)
+          << "the bias epilogue runs once per window, and not at all without one";
+    }
   }
 
   const I8ShapeCount shapes_i8[] = {
@@ -792,6 +803,19 @@ TEST(Conv2dVariantMatrix, EveryShapeTakesTheExpectedBranch) {
         << "the counted run must not change numbers";
 
     const std::uint32_t windows = c.out_h * c.out_w;
+    if (infr_backend_conv2d_i8_scratch_bytes(shape.g.in_h, shape.g.in_w, shape.g.in_c,
+                                            shape.g.out_c, shape.g.kernel, shape.g.kernel,
+                                            shape.g.groups) != 0U) {
+      /* A vendor int8 convolution takes the whole call before the fallback
+       * composition is reached; the scalar kernel shims must therefore be
+       * silent, not counted as if no backend existed.
+       *
+       * 厂商 int8 卷积在回落组合之前接管整个调用；标量内核 shim 必须沉默，而不是按没有
+       * 后端时的路径计数。 */
+      EXPECT_EQ(0U, g_dot_calls + g_requant_calls + g_fc_calls + g_add_calls + g_dwconv_calls)
+          << "a vendor i8 convolution runs through the backend, not the scalar shims";
+      continue;
+    }
     const bool can_pair = (shape.g.groups == 1U) &&
                           ((shape.g.out_c / shape.g.groups) == shape.g.out_c) &&
                           (c.out_w >= 2U) && (infr_kernel_pairs_windows() != 0);

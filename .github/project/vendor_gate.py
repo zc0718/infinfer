@@ -131,10 +131,20 @@ def load_backends(deps_path=None, metadata_path=None):
             continue
         option = declaration.get("option") or {}
         defines = option.get("defines") or {}
-        if len(defines) != 1:
+        # One marker selects the translation unit; a vendor package may also export interface
+        # macros (CMSIS-NN's `ARM_NN_ENABLE_F32`) that the same option must put in front of the
+        # library's sources. The marker is the `INFR_WITH_*` macro so V2's stub compile can keep
+        # isolating the guard; V4 compiles the real branch with every emitted define.
+        #
+        # 一个标记负责切换翻译单元；厂商包还可能有必须随同一选项传给库源码的接口宏（CMSIS-NN 的
+        # `ARM_NN_ENABLE_F32`）。标记约定为 `INFR_WITH_*`，让 V2 的桩编译仍只验证守卫；V4 则用
+        # 选项的全部宏编译真实分支。
+        markers = [name for name in defines if str(name).startswith("INFR_WITH_")]
+        if len(markers) != 1:
             problems.append(
-                f"V0 {name}: its option carries {len(defines)} define(s); the gate needs exactly "
-                "one to switch a translation unit")
+                f"V0 {name}: its option carries {len(defines)} define(s) and {len(markers)} "
+                "INFR_WITH_* marker(s); the gate needs exactly one marker to switch a "
+                "translation unit")
             continue
         if entry.get("option") not in (None, option.get("name")):
             problems.append(
@@ -144,7 +154,8 @@ def load_backends(deps_path=None, metadata_path=None):
         backends.append({
             "name": name,
             "option": option.get("name"),
-            "define": next(iter(defines)),
+            "define": markers[0],
+            "defines": tuple(sorted(str(key) for key in defines)),
             "source": ROOT / spec["source"],
             # Every translation unit the option switches on. The int8 capabilities live in
             # their own unit, and a gate that only knew the marker would stop seeing them.
@@ -307,25 +318,24 @@ def check_ops_on(backend, workdir):
     当场把它弄红。
     """
     sources = backend.get("sources", [backend["source"]])
-    # Nothing beyond the marker unit means nothing for V4 to compile; that is not a skip, it is
-    # simply not applicable.
+    # Every source switched on by the option is compiled against the real headers, including the
+    # marker unit and with every emitted interface macro: compiling the marker's real float body
+    # (or an int8 capability) means a feature macro the option forgot to emit cannot silently
+    # leave a stub in place.
     #
-    # 只有标记单元就意味着 V4 没有东西可编；那不是跳过，而是不适用。
-    if len(sources) <= 1:
-        return [], None
-    marker_source = pathlib.Path(backend["source"]).name
+    # 选项打开后的每个翻译单元都对着真实头文件编译，且带上选项发出的全部接口宏：这样选项漏发的接口宏
+    # 就不会静默留下一个桩。
     include_dir = vendor_include(backend)
     if include_dir is None:
         env_name = VENDOR_INCLUDE.get(backend["name"], (None, None))[0] or "its include path"
         return [], (
             f"V4 {backend['name']}: no vendor header on this machine (set {env_name}), so the "
-            "capability unit was not compiled against real declarations"
+            "backend units were not compiled against real declarations"
         )
     problems = []
+    emitted = tuple(backend.get("defines", (backend["define"],)))
     for source in sources:
-        if pathlib.Path(source).name == marker_source:
-            continue
-        _, error = compile_object(source, workdir, defines=(backend["define"],),
+        _, error = compile_object(source, workdir, defines=emitted,
                                   include_dirs=tuple(include_dir) + (ROOT / "include",))
         if error:
             problems.append(
@@ -410,6 +420,67 @@ def check_backend_capabilities(backends, matrix_path=None):
     return problems
 
 
+#: Guard macros a matrix capability condition needs in the owning option's defines.
+#: `cmsis_f32` is the only build-condition cell today; the mapping lives here so V7 can catch a
+#: `with_cmsis_nn` that stops emitting `ARM_NN_ENABLE_F32` while the matrix still advertises
+#: fp32 `done` cells.
+CONDITION_GUARDS = {
+    "cmsis_f32": frozenset({"ARM_NN_ENABLE_F32"}),
+}
+
+
+def check_capability_guards(backends, matrix_path=None):
+    """V7: every done capability row guarded by a condition must see that condition's macros.
+
+    A `done` row in `backend_capabilities` that carries `requires: cmsis_f32` is a promise the
+    shipped option can answer the query. If the option stops emitting `ARM_NN_ENABLE_F32`, the
+    source still compiles through its `#else` stub, `vendor_query` answers `NOT_IMPLEMENTED`, and
+    the matrix would keep claiming `done` -- a quiet false capability. This rule joins the matrix
+    promise to the option's emitted defines.
+
+    矩阵里的能力行声称 `done` 时，选项必须真的发出该条件所需的宏；否则源码会走 `#else` 桩，查询答
+    `NOT_IMPLEMENTED`，而矩阵仍宣称 `done`。
+    """
+    import yaml
+
+    path = pathlib.Path(matrix_path or MATRIX)
+    try:
+        matrix = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, Exception) as error:  # noqa: BLE001 -- a broken matrix is a red, not a skip
+        return [f"V7 cannot read {label(path)}: {error}"]
+    section = matrix.get("backend_capabilities") if isinstance(matrix, dict) else None
+    if not isinstance(section, dict):
+        return []
+    problems = []
+    for backend in backends:
+        key = str(backend["name"]).replace("-", "_")
+        cells = section.get(key)
+        if not isinstance(cells, list):
+            continue
+        emitted = set(backend.get("defines", ()) or ())
+        if not emitted and backend.get("define"):
+            emitted = {backend["define"]}
+        for row in cells:
+            if not isinstance(row, dict) or row.get("status") != "done":
+                continue
+            condition = row.get("requires") or "none"
+            if condition == "none":
+                continue
+            guard = CONDITION_GUARDS.get(condition)
+            if guard is None:
+                problems.append(
+                    f"V7 backend '{backend['name']}' calls {row.get('op')}/{row.get('dtype')}/"
+                    f"{row.get('quant')} done requiring unknown condition '{condition}'")
+                continue
+            missing = sorted(guard - emitted)
+            if missing:
+                problems.append(
+                    f"V7 backend '{backend['name']}' calls {row.get('op')}/{row.get('dtype')}/"
+                    f"{row.get('quant')} done requiring '{condition}', but option "
+                    f"{backend.get('option')} does not emit {', '.join(missing)}")
+    return problems
+
+
 def check_dual_enable(workdir, source=None):
     """V6: compiling both vendor switches must fail with the readable policy error."""
     src = pathlib.Path(source or (ROOT / "src" / "backend" / "xnnpack_ops.c"))
@@ -453,6 +524,7 @@ def check_tree():
             if skipped:
                 skips.append(skipped)
     problems.extend(check_backend_capabilities(backends))
+    problems.extend(check_capability_guards(backends))
     with tempfile.TemporaryDirectory() as workdir:
         problems.extend(check_dual_enable(workdir))
     return backends, problems, skips
@@ -610,6 +682,27 @@ def selftest():
             encoding="utf-8")
         expect("V5 a backend without a done declaration is red",
                check_backend_capabilities(fixture_backends, matrix_file), "V5")
+
+        # V7 -- a done row guarded by a build condition must see its guard macro in the option's
+        # defines; otherwise the matrix advertises a capability the shipped option stubs out.
+        # V7——带构建条件守卫的 done 行必须能在选项 defines 里看到守卫宏，否则厂商能力被桩掉。
+        guard_matrix = tmpdir / "matrix_guard.yml"
+        guard_matrix.write_text(
+            "schema: 1\n"
+            "backend_capabilities:\n"
+            "  cmsis_nn:\n"
+            "    - {op: fc, dtype: fp32, quant: none, rank: 1, layout: row_major,\n"
+            "       status: done, requires: cmsis_f32}\n",
+            encoding="utf-8")
+        guard_backend = {"name": "cmsis-nn", "option": "with_cmsis_nn",
+                         "define": "INFR_WITH_CMSIS_NN",
+                         "defines": ("INFR_WITH_CMSIS_NN",)}
+        expect("V7 a guarded done cell whose option omits the guard macro is red",
+               check_capability_guards([guard_backend], guard_matrix), "V7")
+        guard_backend = dict(guard_backend,
+                             defines=("ARM_NN_ENABLE_F32", "INFR_WITH_CMSIS_NN"))
+        expect_green("V7 a guarded done cell with the guard macro emitted is green",
+                     check_capability_guards([guard_backend], guard_matrix))
 
         # V6 -- the two-vendor policy is only useful if asking for both is a red with a sentence.
         # V6——两厂商策略只有在同时要求两者会带一句话变红时才有用。

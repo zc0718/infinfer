@@ -168,6 +168,19 @@ TEST(GraphAdvance, TwentyFourAdvanceCallsEqualTwentyFourForwards) {
     }
     ASSERT_EQ(INFR_OK, infr_kernel_set_tier(INFR_TIER_AUTOVEC));
 
+    /* A vendor add/mul row is preferred over every non-scalar tier, so when the
+     * vendor is compiled in the AUTOVEC counting shims are unreachable for these
+     * cells. Keep the driver comparison and the byte-for-byte result; the
+     * vendor-shadowed build asserts the shims stay silent instead of demanding a
+     * count that the product path deliberately bypasses.
+     *
+     * 厂商 add/mul 行优先于所有非 scalar 档，所以编进厂商后端时这两个格的 AUTOVEC
+     * 计数 shim 不可达。保留驱动比较与逐字节结果；厂商遮蔽的构建断言 shim 保持沉默，
+     * 而不是要求产品路径故意绕过的计数。 */
+    const bool vendor_shadows_add_mul =
+        infr_kernel_has("add", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_VENDOR) != 0 &&
+        infr_kernel_has("mul", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_VENDOR) != 0;
+
     Harness driven;
     ASSERT_TRUE(driven.build());
     g_add_calls = 0U;
@@ -187,11 +200,19 @@ TEST(GraphAdvance, TwentyFourAdvanceCallsEqualTwentyFourForwards) {
     const std::uint32_t hand_mul = g_mul_calls;
 
     /* Both counts have to be 24 -- `add` twice per pass would mean a pass ran twice,
-     * and anything under 24 means the driver stopped early.
+     * and anything under 24 means the driver stopped early. A vendor-shadowed
+     * build has no counting shim on this path at all, so its counterpart assertion
+     * is that the fallback was not called and both paths agree.
      *
-     * 两个计数都必须是 24——每遍两次 `add` 意味着某遍跑了两回，而少于 24 意味着驱动提前停了。 */
-    EXPECT_EQ(24U, driven_add);
-    EXPECT_EQ(24U, driven_mul);
+     * 两个计数都必须是 24——每遍两次 `add` 意味着某遍跑了两回，而少于 24 意味着驱动提前停了。
+     * 厂商遮蔽的构建这条路上没有计数 shim，对应断言是回落内核没被调用且两条路一致。 */
+    if (vendor_shadows_add_mul) {
+      EXPECT_EQ(0U, driven_add + driven_mul)
+          << "the vendor row owns add/mul and bypasses the AUTOVEC counting shims";
+    } else {
+      EXPECT_EQ(24U, driven_add);
+      EXPECT_EQ(24U, driven_mul);
+    }
     EXPECT_EQ(hand_add, driven_add) << "the driver must make exactly the calls a hand loop makes";
     EXPECT_EQ(hand_mul, driven_mul);
 

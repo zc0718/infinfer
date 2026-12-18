@@ -23,9 +23,9 @@ Two rules decide a cell, and both were learned by getting them wrong first:
     in its guard is one the shipped option sets. The first version matched by name only, so
     an fp32 model's `fc` was counted against `infr_backend_fc_i8` (an int8 entry point);
   * a **vendor kernel row** covers a model only when its guard is live. `add`/`mul` are
-    `done` in the matrix, but `src/kernel/vendor/register.c` guards its table on
-    `ARM_NN_ENABLE_F32` as well, and `with_cmsis_nn` does not set it — so in the build a
-    customer ships those rows do not exist.
+    `done` in the matrix, and `src/kernel/vendor/register.c` guards its table on
+    `ARM_NN_ENABLE_F32` plus `INFR_WITH_CMSIS_NN`; `with_cmsis_nn` now emits both (G-825),
+    while losing the interface macro would make those rows absent again in the shipped build.
 
 This is generated output: `--check` regenerates and refuses any difference, so a
 hand-written second list cannot survive. `--selftest` proves that refusal on a fixture.
@@ -38,8 +38,9 @@ hand-written second list cannot survive. `--selftest` proves that refusal on a f
 
 两条判据都是先错后对的：能力必须 **dtype 一致**且守卫的宏全在 option 的 defines 里
 （第一版只按名字匹配，把 fp32 模型的 `fc` 算到了 int8 入口点上）；厂商 kernel row
-必须**守卫是开的**（`add`/`mul` 在矩阵里是 `done`，但 `register.c` 的表还要
-`ARM_NN_ENABLE_F32`，而 `with_cmsis_nn` 不设它，所以出厂构建里这些行不存在）。
+必须**守卫是开的**（`add`/`mul` 在矩阵里是 `done`，`register.c` 的表还要求
+`ARM_NN_ENABLE_F32`；`with_cmsis_nn` 现在同时发出它（G-825），如果哪天漏发，
+出厂构建里这些行会再次消失）。
 
     python3 .github/project/coverage_note_gate.py --check
     python3 .github/project/coverage_note_gate.py --write
@@ -79,7 +80,7 @@ CAPABILITY = {
 }
 
 #: Cells whose capability exists but whose guard is off in the shipped configuration.
-#: `infr_backend_fc_dot_f32` needs `ARM_NN_ENABLE_F32`, which `with_cmsis_nn` does not set.
+#: `infr_backend_fc_dot_f32` needs `ARM_NN_ENABLE_F32`; `with_cmsis_nn` emits it since G-825.
 F32_CAPABILITY = {
     "fc": ("infr_backend_fc_dot_f32", "graph_exec.cpp", "fp32"),
 }
@@ -123,13 +124,15 @@ def defined_capabilities(root, vendor):
     """Entry points the vendor's units define, with the full guard set each sits under.
 
     The full set, not the innermost `#if`: `infr_backend_fc_dot_f32` sits inside
-    `#if defined(INFR_WITH_CMSIS_NN)` and then `#if defined(ARM_NN_ENABLE_F32)`, and only the
-    second one is what the shipped option fails to set. The first version recorded just the
-    innermost guard, and made the function look live.
+    `#if defined(INFR_WITH_CMSIS_NN)` and then `#if defined(ARM_NN_ENABLE_F32)`; the shipped
+    `with_cmsis_nn` emits both since G-825, and the gate reports the cell off again if the
+    option drops either macro. The first version recorded just the innermost guard and made
+    the function look live by accident.
 
     要**完整**守卫集合，而不是最内层那个 `#if`：`infr_backend_fc_dot_f32` 先在外层
-    `#if defined(INFR_WITH_CMSIS_NN)` 里，又在 `#if defined(ARM_NN_ENABLE_F32)` 里，而出厂
-    选项没设的是**后一个**。第一版只记最内层，于是它看起来是活的。
+    层 `#if defined(INFR_WITH_CMSIS_NN)` 里，又在 `#if defined(ARM_NN_ENABLE_F32)` 里；
+    自 G-825 起 `with_cmsis_nn` 同时发出两者，漏发任一宏时门禁会把它重新标成 off。
+    第一版只记最内层，于是它看起来是活的。
 
     `#else` branches define the *stubs*, and a stub is the opposite of a live capability: the
     first version blanked the frame there and let the stub overwrite the real definition, so
