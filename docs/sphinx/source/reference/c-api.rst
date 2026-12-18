@@ -21,8 +21,9 @@ guards:
   kernel descriptor and registry calls.
 - ``runtime/graph.h`` -- shapes, graph slots, nodes, typed operator parameter records and the
   ``infr_graph_*`` entry points.
-- ``runtime/graph_exec.h`` -- graph execution modes, initialisation, forward/backward/step and
-  slot accessors.
+- ``runtime/graph_exec.h`` -- graph execution modes, initialisation, forward/backward/step,
+  slot accessors, registered operator handlers and generic typed attribute records
+  (``infr_op_attrs_validate``).
 - ``runtime/workspace.h``, ``runtime/state.h``, ``runtime/activation.h`` -- the three caller-owned
   memory legs.
 - ``runtime/tensor.h``, ``runtime/kv_cache.h``, ``runtime/backend.h`` -- tensor helpers, KV cache,
