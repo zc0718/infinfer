@@ -62,6 +62,26 @@ infr_status infr_arm_neon_sigmoid_f32(const void *const *inputs, void *const *ou
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
 
+/* ARMv7-A baselines such as armv7hf without `-mfpu=neon-vfpv4` define
+ * __ARM_NEON but not __ARM_FEATURE_FMA: their NEON unit has no `vfmaq_f32`.
+ * Keep the vector bodies available there by spelling the operation as the
+ * legacy `vmla`/`vmlaq` form on those targets; FMA-capable targets still use
+ * the single-rounding `vfma` intrinsic.
+ *
+ * ARMv7-A 基线（例如不带 `-mfpu=neon-vfpv4` 的 armv7hf）会定义 __ARM_NEON
+ * 但没有 __ARM_FEATURE_FMA：其 NEON 单元没有 `vfmaq_f32`。在这些目标上改用
+ * legacy `vmla`/`vmlaq` 形式以保留向量体；支持 FMA 的目标仍使用单次舍入的
+ * `vfma` 内建。 */
+#if !defined(__ARM_FEATURE_FMA)
+static inline float32x4_t infr_arm_neon_fma_fallback(float32x4_t a, float32x4_t b, float32x4_t c) {
+    return vmlaq_f32(a, b, c);
+}
+#define vfmaq_f32(a, b, c) infr_arm_neon_fma_fallback((a), (b), (c))
+#define INFR_ARM_NEON_FMA_INSN(qd, qn, qm) "vmla.f32 " qd ", " qn ", " qm "\n\t"
+#else
+#define INFR_ARM_NEON_FMA_INSN(qd, qn, qm) "vfma.f32 " qd ", " qn ", " qm "\n\t"
+#endif
+
 /**
  * @brief [en] `2^x` on four lanes, the shared core of `exp`, `tanh` and `sigmoid`.
  * @brief [zh] 四车道的 `2^x`，`exp`、`tanh`、`sigmoid` 共用的核。

@@ -277,37 +277,33 @@ static void infr_arm_neon_fc_block8_packed(const float *x, const float *wp, uint
      * 这里 `x`/`lo`/`hi` 都是后索引，一轮 15 条答同样的 32 次乘加。写进这里之前
      * 在原型里量过：**0.49676** 条/MAC，C 体是 0.58349，且八行都对着标量参考核
      * 过。乘积、次序与融合乘加都与 C 体相同，所以答案逐位相 同。 */
-    __asm__ volatile("veor q0, q0, q0\n\t"
-                     "veor q1, q1, q1\n\t"
-                     "veor q2, q2, q2\n\t"
-                     "veor q3, q3, q3\n\t"
-                     "veor q4, q4, q4\n\t"
-                     "veor q5, q5, q5\n\t"
-                     "veor q6, q6, q6\n\t"
-                     "veor q7, q7, q7\n\t"
-                     "1:\n\t"
-                     "vld1.32 {d16, d17}, [%[x]]!\n\t"
-                     "vld4.32 {d18, d20, d22, d24}, [%[lo]]!\n\t"
-                     "vld4.32 {d19, d21, d23, d25}, [%[lo]]!\n\t"
-                     "vfma.f32 q0, q8, q9\n\t"
-                     "vfma.f32 q1, q8, q10\n\t"
-                     "vfma.f32 q2, q8, q11\n\t"
-                     "vfma.f32 q3, q8, q12\n\t"
-                     "vld4.32 {d18, d20, d22, d24}, [%[hi]]!\n\t"
-                     "vld4.32 {d19, d21, d23, d25}, [%[hi]]!\n\t"
-                     "vfma.f32 q4, q8, q9\n\t"
-                     "vfma.f32 q5, q8, q10\n\t"
-                     "vfma.f32 q6, q8, q11\n\t"
-                     "vfma.f32 q7, q8, q12\n\t"
-                     "subs %[n], %[n], #1\n\t"
-                     "bne 1b\n\t"
-                     "vst1.32 {q0, q1}, [%[l]]!\n\t"
-                     "vst1.32 {q2, q3}, [%[l]]!\n\t"
-                     "vst1.32 {q4, q5}, [%[l]]!\n\t"
-                     "vst1.32 {q6, q7}, [%[l]]!\n\t"
-                     : [x] "+r"(x), [lo] "+r"(lo), [hi] "+r"(hi), [n] "+r"(n), [l] "+r"(op)
-                     :
-                     : "q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10", "q11", "q12", "cc", "memory");
+    __asm__ volatile(
+        "veor q0, q0, q0\n\t"
+        "veor q1, q1, q1\n\t"
+        "veor q2, q2, q2\n\t"
+        "veor q3, q3, q3\n\t"
+        "veor q4, q4, q4\n\t"
+        "veor q5, q5, q5\n\t"
+        "veor q6, q6, q6\n\t"
+        "veor q7, q7, q7\n\t"
+        "1:\n\t"
+        "vld1.32 {d16, d17}, [%[x]]!\n\t"
+        "vld4.32 {d18, d20, d22, d24}, [%[lo]]!\n\t"
+        "vld4.32 {d19, d21, d23, d25}, [%[lo]]!\n\t" INFR_ARM_NEON_FMA_INSN("q0", "q8", "q9")
+            INFR_ARM_NEON_FMA_INSN("q1", "q8", "q10") INFR_ARM_NEON_FMA_INSN("q2", "q8", "q11") INFR_ARM_NEON_FMA_INSN(
+                "q3", "q8", "q12") "vld4.32 {d18, d20, d22, d24}, [%[hi]]!\n\t"
+                                   "vld4.32 {d19, d21, d23, d25}, [%[hi]]!\n\t" INFR_ARM_NEON_FMA_INSN("q4", "q8", "q9")
+                                       INFR_ARM_NEON_FMA_INSN("q5", "q8", "q10")
+                                           INFR_ARM_NEON_FMA_INSN("q6", "q8", "q11")
+                                               INFR_ARM_NEON_FMA_INSN("q7", "q8", "q12") "subs %[n], %[n], #1\n\t"
+                                                                                         "bne 1b\n\t"
+                                                                                         "vst1.32 {q0, q1}, [%[l]]!\n\t"
+                                                                                         "vst1.32 {q2, q3}, [%[l]]!\n\t"
+                                                                                         "vst1.32 {q4, q5}, [%[l]]!\n\t"
+                                                                                         "vst1.32 {q6, q7}, [%[l]]!\n\t"
+        : [x] "+r"(x), [lo] "+r"(lo), [hi] "+r"(hi), [n] "+r"(n), [l] "+r"(op)
+        :
+        : "q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10", "q11", "q12", "cc", "memory");
     t[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
     t[1] = (lanes[4] + lanes[5]) + (lanes[6] + lanes[7]);
     t[2] = (lanes[8] + lanes[9]) + (lanes[10] + lanes[11]);
