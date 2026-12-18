@@ -17,6 +17,8 @@ import argparse
 import hashlib
 import json
 import pathlib
+import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -33,12 +35,19 @@ OP_DESCRIPTOR_KEYS = {
 }
 OP_LOWERINGS = {"declaration", "direct", "activated", "declined"}
 OP_LAYOUTS = {"any", "nhwc", "row_major"}
+HANDLER_MODE_TOKENS = {
+    "eval": "INFR_OP_MODE_EVAL",
+    "grad": "INFR_OP_MODE_GRAD",
+    "step": "INFR_OP_MODE_STEP",
+}
+HANDLER_MODE_ORDER = ("eval", "grad", "step")
 FORMAT_CPP_OUT = pathlib.Path("src/format/format_generated.inc")
 FORMAT_C_OUT = pathlib.Path("src/format/format_c_generated.h")
 FORMAT_PY_OUT = pathlib.Path("api/infinfer_import/format_py_generated.py")
 OP_FACTS_OUT = pathlib.Path("src/kernel/op_generated.inc")
 KAT_CODES_OUT = pathlib.Path(".github/project/qa/kat/vocab_generated_kat.h")
 TEST_CODES_OUT = pathlib.Path("test_package/test/unit/vocab_generated_test.hpp")
+HANDLER_MODES_OUT = pathlib.Path("src/runtime/handler_modes_generated.inc")
 ATTR_SCHEMA_TYPES = {
     "u32", "i32", "f32", "bool", "u32x2", "u32x4", "u32x8", "i64x4", "activation", "enum",
 }
@@ -446,6 +455,49 @@ def validate(data: dict) -> list:
                 problems.append(f"M32 builtin_dtypes[{index}] duplicate quant kind {kind!r}")
             else:
                 seen_kinds.add(kind)
+
+    if data.get("handler_modes_version") != 1:
+        problems.append("M58 handler_modes_version must be 1")
+    handler_modes = data.get("handler_modes")
+    if not isinstance(handler_modes, list) or not handler_modes:
+        problems.append("M59 handler_modes must be a non-empty list")
+        handler_modes = []
+    seen_handlers = {}
+    for index, row in enumerate(handler_modes):
+        if not isinstance(row, dict):
+            problems.append(f"M60 handler_modes[{index}] must be a mapping")
+            continue
+        unknown = sorted(set(row) - {"name", "modes"})
+        if unknown:
+            problems.append(f"M60 handler_modes[{index}] has unknown field(s) {unknown}")
+        name = row.get("name")
+        if not isinstance(name, str) or not name or any(not (ch.isalnum() or ch == "_") for ch in name):
+            problems.append(f"M61 handler_modes[{index}] has invalid name {name!r}")
+        elif name != name.lower():
+            problems.append(f"M61 handler_modes[{index}] name {name!r} must be lowercase")
+        elif name in seen_handlers:
+            problems.append(f"M62 handler_modes duplicate name {name!r} at {index} and {seen_handlers[name]}")
+        else:
+            seen_handlers[name] = index
+        modes = row.get("modes")
+        if not isinstance(modes, list) or not modes:
+            problems.append(f"M63 handler_modes[{index}].modes must be a non-empty list")
+            continue
+        tokens = []
+        for token in modes:
+            if not isinstance(token, str) or token not in HANDLER_MODE_TOKENS:
+                problems.append(f"M64 handler_modes[{index}].modes has unknown token {token!r}")
+            elif token in tokens:
+                problems.append(f"M64 handler_modes[{index}].modes duplicates {token!r}")
+            else:
+                tokens.append(token)
+        if "eval" not in tokens:
+            problems.append(f"M65 handler_modes[{index}] must include eval")
+        if "step" in tokens and "grad" not in tokens:
+            problems.append(f"M65 handler_modes[{index}] step requires grad")
+        canonical = [token for token in HANDLER_MODE_ORDER if token in tokens]
+        if tokens and tokens != canonical:
+            problems.append(f"M65 handler_modes[{index}] modes must be in canonical order eval, grad, step")
 
     return problems
 
@@ -1600,6 +1652,22 @@ def render_test_codes(data: dict, digest: str) -> str:
     return "\n".join(lines)
 
 
+def render_handler_modes(data: dict, digest: str) -> str:
+    """The runtime capability table generated from `handler_modes` in `vocab.yml`."""
+    lines = [
+        "// Generated from src/spec/vocab.yml by .github/project/vocab_gen.py.",
+        f"// manifest-sha256: {digest}",
+        "// Do not edit by hand; run `.github/project/vocab_gen.py --write` after changing the manifest.",
+        "",
+        "inline constexpr op_mode_row kOpModes[] = {",
+    ]
+    for row in data.get("handler_modes") or []:
+        bits = " | ".join(HANDLER_MODE_TOKENS[token] for token in row["modes"])
+        lines.append(f'    {{"{row["name"]}", {bits}}},')
+    lines.extend(["};", ""])
+    return "\n".join(lines)
+
+
 def render_all(root: pathlib.Path) -> tuple:
     manifest_path = root / MANIFEST
     if not manifest_path.is_file():
@@ -1631,20 +1699,22 @@ def render_all(root: pathlib.Path) -> tuple:
         render_op_facts(data, digest, matrix_data),
         render_kat_codes(data, digest),
         render_test_codes(data, digest),
+        render_handler_modes(data, digest),
         data,
     )
 
 
 def check(root: pathlib.Path = ROOT) -> list:
     try:
-        cpp, py, fmt_cpp, fmt_c, fmt_py, dtype_facts, op_facts, kat_codes, test_codes, data = render_all(root)
+        cpp, py, fmt_cpp, fmt_c, fmt_py, dtype_facts, op_facts, kat_codes, test_codes, handler_modes, data = render_all(root)
     except ValueError as error:
         return [f"M {line}" for line in str(error).splitlines()]
     problems = []
     for rel, expected in ((CPP_OUT, cpp), (PY_OUT, py), (FORMAT_CPP_OUT, fmt_cpp),
                           (FORMAT_C_OUT, fmt_c), (FORMAT_PY_OUT, fmt_py),
                           (DTYPE_FACTS_OUT, dtype_facts), (OP_FACTS_OUT, op_facts),
-                          (KAT_CODES_OUT, kat_codes), (TEST_CODES_OUT, test_codes)):
+                          (KAT_CODES_OUT, kat_codes), (TEST_CODES_OUT, test_codes),
+                          (HANDLER_MODES_OUT, handler_modes)):
         path = root / rel
         if not path.is_file():
             problems.append(f"G1 missing generated file {rel}; run vocab_gen.py --write")
@@ -1654,12 +1724,13 @@ def check(root: pathlib.Path = ROOT) -> list:
 
 
 def write(root: pathlib.Path = ROOT) -> list:
-    cpp, py, fmt_cpp, fmt_c, fmt_py, dtype_facts, op_facts, kat_codes, test_codes, data = render_all(root)
+    cpp, py, fmt_cpp, fmt_c, fmt_py, dtype_facts, op_facts, kat_codes, test_codes, handler_modes, data = render_all(root)
     changed = []
     for rel, text in ((CPP_OUT, cpp), (PY_OUT, py), (FORMAT_CPP_OUT, fmt_cpp),
                       (FORMAT_C_OUT, fmt_c), (FORMAT_PY_OUT, fmt_py),
                       (DTYPE_FACTS_OUT, dtype_facts), (OP_FACTS_OUT, op_facts),
-                      (KAT_CODES_OUT, kat_codes), (TEST_CODES_OUT, test_codes)):
+                      (KAT_CODES_OUT, kat_codes), (TEST_CODES_OUT, test_codes),
+                      (HANDLER_MODES_OUT, handler_modes)):
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.is_file() or path.read_text(encoding="utf-8") != text:
@@ -1751,6 +1822,17 @@ def selftest() -> int:
         else:
             print("[vocab-gen:selftest] ok a hand-edited test codes header is red")
         test_codes.write_text(good_test_codes, encoding="utf-8")
+
+        handler_modes = root / HANDLER_MODES_OUT
+        good_handler_modes = handler_modes.read_text(encoding="utf-8")
+        handler_modes.write_text(
+            good_handler_modes.replace('    {"relu", INFR_OP_MODE_EVAL', '    {"nope", INFR_OP_MODE_EVAL', 1),
+            encoding="utf-8")
+        if not any("differs from the manifest" in p for p in check(root)):
+            failures.append("a hand-edited generated handler mode table was accepted")
+        else:
+            print("[vocab-gen:selftest] ok a hand-edited handler mode table is red")
+        handler_modes.write_text(good_handler_modes, encoding="utf-8")
 
         format_py = root / FORMAT_PY_OUT
         good_format_py = format_py.read_text(encoding="utf-8")
@@ -1854,6 +1936,41 @@ def selftest() -> int:
             failures.append("a manifest-only test op did not reach every generated table")
         else:
             print("[vocab-gen:selftest] ok a manifest-only test op appears in C++/Python/KAT/test tables")
+
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        if compiler is None:
+            print("[vocab-gen:selftest] skipped manifest-only compile/run probe: no C compiler found")
+        else:
+            probe_kernel = root / "src/kernel"
+            probe_kernel.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / "src/kernel/contract.c", probe_kernel / "contract.c")
+            shutil.copyfile(ROOT / "src/kernel/registry_capacity_generated.inc",
+                            probe_kernel / "registry_capacity_generated.inc")
+            probe_main = root / "probe_main.c"
+            probe_main.write_text(
+                "#include <string.h>\n"
+                "#include <infinfer/kernel/kernel.h>\n"
+                "int main(void) {\n"
+                "    const infr_op_descriptor *d = infr_op_get_info_by_name(\"probe\");\n"
+                "    if (d == 0 || d->code != 37U || strcmp(d->handler, \"probe\") != 0 ||\n"
+                "        strcmp(d->lowering, \"declined\") != 0 || infr_op_count() != 38U) {\n"
+                "        return 1;\n"
+                "    }\n"
+                "    return 0;\n"
+                "}\n", encoding="utf-8")
+            probe_bin = root / "probe_main"
+            built = subprocess.run(
+                [compiler, "-std=c11", "-I", str(ROOT / "include"), "-I", str(probe_kernel),
+                 str(probe_kernel / "contract.c"), str(probe_main), "-o", str(probe_bin)],
+                capture_output=True, text=True)
+            if built.returncode != 0:
+                failures.append(f"a manifest-only probe did not compile: {built.stderr.strip()}")
+            else:
+                ran = subprocess.run([str(probe_bin)], capture_output=True, text=True)
+                if ran.returncode != 0:
+                    failures.append("a compiled manifest-only probe did not expose op 'probe'")
+                else:
+                    print("[vocab-gen:selftest] ok a manifest-only probe compiles and runs through the C contract")
         manifest_path.write_text(good_manifest.replace(
             "  input: {handler: input", "  inputx: {handler: input", 1), encoding="utf-8")
         if not any("op 'input' has no op_descriptors entry" in p for p in check(root)):
@@ -1889,6 +2006,20 @@ def selftest() -> int:
             failures.append("an attribute schema entry without a default was accepted")
         else:
             print("[vocab-gen:selftest] ok an attribute schema entry without a default is red")
+        manifest_path.write_text(good_manifest.replace(
+            "  - {name: relu, modes: [eval, grad, step]}",
+            "  - {name: relu, modes: [eval, grad, magic]}", 1), encoding="utf-8")
+        if not any("unknown token" in p for p in check(root)):
+            failures.append("an undeclared handler mode token was accepted")
+        else:
+            print("[vocab-gen:selftest] ok an unknown handler mode token is red")
+        manifest_path.write_text(good_manifest.replace(
+            "  - {name: relu, modes: [eval, grad, step]}",
+            "  - {name: relu, modes: [eval, step]}", 1), encoding="utf-8")
+        if not any("step requires grad" in p for p in check(root)):
+            failures.append("a handler claiming step without grad was accepted")
+        else:
+            print("[vocab-gen:selftest] ok step without grad is red")
         manifest_path.write_text(good_manifest, encoding="utf-8")
         write(root)
 
@@ -1900,10 +2031,11 @@ def selftest() -> int:
             print(f"[vocab-gen:selftest] FAIL {line}")
         return 1
     print("[vocab-gen:selftest] OK (clean, hand-edit, format hand-edit, C header hand-edit, "
-          "dtype/op facts + KAT/test codes hand-edit, field bounds/overlap, duplicate metadata kind, duplicate code, "
-          "non-contiguous activation, duplicate builtin mapping, duplicate importer code, "
-          "missing quant flag, missing quant column, unknown quant kind, manifest-only test op, "
-          "missing descriptor, undeclared lowering and attribute schema cases)")
+          "dtype/op facts + KAT/test codes + handler mode hand-edit, field bounds/overlap, "
+          "duplicate metadata kind, duplicate code, non-contiguous activation, duplicate builtin mapping, "
+          "duplicate importer code, missing quant flag, missing quant column, unknown quant kind, "
+          "unknown/step-without-grad handler mode cases, manifest-only test op, "
+          "manifest-only compile/run probe, missing descriptor, undeclared lowering and attribute schema cases)")
     return 0
 
 
@@ -1926,10 +2058,11 @@ def main() -> int:
         print(f"[vocab-gen] FAIL {line}")
     if problems:
         return 1
-    _, _, _, _, _, _, _, _, _, data = render_all(ROOT)
-    print("[vocab-gen] OK (%d op(s), %d activation(s), %d dtype(s), %d quant kind(s); generated tables match %s + %s)" % (
-        len(data["ops"]), len(data["activations"]), len(data["dtypes"]), len(data["quant_kinds"]),
-        MANIFEST, FORMAT_MANIFEST))
+    _, _, _, _, _, _, _, _, _, _, data = render_all(ROOT)
+    print("[vocab-gen] OK (%d op(s), %d activation(s), %d dtype(s), %d quant kind(s), %d handler mode(s); "
+          "generated tables match %s + %s)" % (
+              len(data["ops"]), len(data["activations"]), len(data["dtypes"]), len(data["quant_kinds"]),
+              len(data["handler_modes"]), MANIFEST, FORMAT_MANIFEST))
     return 0
 
 

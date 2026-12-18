@@ -1,5 +1,5 @@
 # Generated from src/spec/vocab.yml by .github/project/vocab_gen.py.
-# manifest-sha256: 91433a88904305d0111366d5f1e361e9fd776ccd575ddf7ae8d82148b129a446
+# manifest-sha256: dd7a65e30190afee2867228f0a00e4633a0669f28408bf2e5ac1ea8dfe7bfb67
 # Do not edit by hand; run `.github/project/vocab_gen.py --write` after changing the manifest.
 
 OP = {

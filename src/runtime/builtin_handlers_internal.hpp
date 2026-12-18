@@ -28,14 +28,11 @@
 
 namespace infr_detail {
 
-/* Shared internal contract for the built-in handler table. These flags are
- * executor-private: a view output owns no bytes (`reshape`), and the retain
- * modes refuse operators that either mutate an input (`svdf`) or have no
- * reverse row (`reshape`), preserving the exact status each refusal returned
- * before the handlers were table-driven. */
+/* Shared internal contract for the built-in handler table. The one
+ * executor-private flag marks a view output that owns no bytes (`reshape`).
+ * Mode capabilities live in the single `handler_modes` matrix in
+ * `src/spec/vocab.yml`, not in a second per-entry flag here. */
 constexpr uint32_t builtin_flag_view = 1U << 0U;
-constexpr uint32_t builtin_flag_retains_invalid = 1U << 1U;
-constexpr uint32_t builtin_flag_retains_unsupported = 1U << 2U;
 
 /* Kernel lookup with the quantisation fallback: exact scheme first, then
  * `INFR_QUANT_NONE` for bodies that declared they never read a scale. */

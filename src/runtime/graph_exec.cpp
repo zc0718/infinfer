@@ -23,6 +23,8 @@
  */
 
 using infr_detail::find_op;
+using infr_detail::graph_mode_mask;
+using infr_detail::op_mode_mask;
 using infr_detail::op_row;
 using infr_detail::slot_dtype;
 using infr_detail::slot_shape;
@@ -63,11 +65,10 @@ const builtin_handler_entry kBuiltinHandlers[] = {
     {"mean", builtin_validate_mean, builtin_execute_mean, 0U},
     {"lut", builtin_validate_lut, builtin_execute_generic, 0U},
     {"shape", builtin_shape_validate, builtin_shape_execute, 0U},
-    {"reshape", builtin_validate_reshape, builtin_execute_reshape,
-     builtin_flag_view | builtin_flag_retains_unsupported},
+    {"reshape", builtin_validate_reshape, builtin_execute_reshape, builtin_flag_view},
     {"lstm_fused", builtin_validate_lstm_fused, builtin_execute_lstm_fused, 0U},
-    {"svdf", builtin_validate_svdf, builtin_execute_svdf, builtin_flag_retains_unsupported},
-    {"split", builtin_validate_split, builtin_execute_split, builtin_flag_retains_invalid},
+    {"svdf", builtin_validate_svdf, builtin_execute_svdf, 0U},
+    {"split", builtin_validate_split, builtin_execute_split, 0U},
     {"pad", builtin_validate_pad, builtin_execute_pad, 0U},
     {"softmax", builtin_validate_softmax, builtin_execute_softmax, 0U},
     {"conv2d", builtin_validate_conv, builtin_execute_conv, 0U},
@@ -149,7 +150,8 @@ const infr_op_handler* find_handler(const char* op) {
 bool same_handler(const infr_op_handler& lhs, const infr_op_handler& rhs) {
     return lhs.arity_min == rhs.arity_min && lhs.arity == rhs.arity && lhs.outputs == rhs.outputs &&
            lhs.validate == rhs.validate && lhs.deduce == rhs.deduce && lhs.scratch == rhs.scratch &&
-           lhs.plan == rhs.plan && lhs.execute == rhs.execute && lhs.param_kind == rhs.param_kind;
+           lhs.plan == rhs.plan && lhs.execute == rhs.execute && lhs.param_kind == rhs.param_kind &&
+           lhs.modes == rhs.modes && lhs.backward == rhs.backward;
 }
 
 void set_why(const char** why, const char* reason) {
@@ -270,6 +272,10 @@ bool attr_records_name(const infr_attr_record* records, uint32_t count, const in
 } // namespace
 
 namespace infr_detail {
+
+uint32_t g_registered_handler_count = 0U;
+
+const infr_op_handler* find_registered_handler(const char* op) { return find_handler(op); }
 
 infr_tensor slot_view(const infr_graph_slot& slot, void* data) {
     infr_tensor view{};
@@ -446,31 +452,19 @@ uint32_t reshape_source_of(const infr_graph_node* nodes, uint32_t node_count, ui
  * @param slot_count [zh] 槽表中的槽数。
  * @param out [en] Output slot id (`node.outputs[0]`).
  * @param out [zh] 输出槽 id（`node.outputs[0]`）。
- * @param retains [en] True in `GRAD`/`STEP` modes.
- * @param retains [zh] `GRAD`/`STEP` 模式下为真。
  * @return [en] `INFR_OK` when valid; otherwise the refusal status.
  * @return [zh] 合法时为 `INFR_OK`；否则为拒绝状态。
  * @since 0.1.0
  */
 static infr_status validate_node_geometry(const infr_graph_node& node, const infr_graph_slot* slots,
-                                          uint32_t slot_count, uint32_t out, bool retains) {
+                                          uint32_t slot_count, uint32_t out) {
     (void)out;
     const builtin_handler_entry* builtin = find_builtin_handler(node.op);
     if (builtin == nullptr || builtin->validate == nullptr) {
         return INFR_ERR_UNSUPPORTED;
     }
-    if (retains && (builtin->flags & infr_detail::builtin_flag_retains_invalid) != 0U) {
-        return INFR_ERR_INVALID_ARGUMENT;
-    }
     const char* why = nullptr;
-    const infr_status status = builtin->validate(slots, slot_count, &node, &why);
-    if (status != INFR_OK) {
-        return status;
-    }
-    if (retains && (builtin->flags & infr_detail::builtin_flag_retains_unsupported) != 0U) {
-        return INFR_ERR_UNSUPPORTED;
-    }
-    return INFR_OK;
+    return builtin->validate(slots, slot_count, &node, &why);
 }
 
 infr_status infr_op_handler_register(const infr_op_handler* handler, const char** why) {
@@ -483,11 +477,16 @@ infr_status infr_op_handler_register(const infr_op_handler* handler, const char*
         }
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    const std::size_t legacy_bytes = offsetof(infr_op_handler, param_kind);
-    const bool legacy_v1 = handler->version == 1U && handler->struct_size == legacy_bytes;
-    const bool current_v2 =
+    const std::size_t legacy_v1_bytes = offsetof(infr_op_handler, param_kind);
+    const std::size_t legacy_v2_fields = offsetof(infr_op_handler, modes);
+    const std::size_t legacy_v2_size =
+        ((legacy_v2_fields + alignof(infr_op_handler) - 1U) / alignof(infr_op_handler)) * alignof(infr_op_handler);
+    const bool legacy_v1 = handler->version == 1U && handler->struct_size == legacy_v1_bytes;
+    const bool legacy_v2 =
+        handler->version == 2U && (handler->struct_size == legacy_v2_size || handler->struct_size == legacy_v2_fields);
+    const bool current_v3 =
         handler->version == INFR_OP_HANDLER_VERSION && handler->struct_size == sizeof(infr_op_handler);
-    if (!legacy_v1 && !current_v2) {
+    if (!legacy_v1 && !legacy_v2 && !current_v3) {
         if (why != nullptr) {
             *why = "operator handler struct_size or version is unsupported";
         }
@@ -495,16 +494,34 @@ infr_status infr_op_handler_register(const infr_op_handler* handler, const char*
     }
     infr_op_handler normalized{};
     if (legacy_v1) {
-        std::memcpy(&normalized, handler, legacy_bytes); /* DevSkim: ignore DS121708 */
+        std::memcpy(&normalized, handler, legacy_v1_bytes); /* DevSkim: ignore DS121708 */
         normalized.struct_size = sizeof(infr_op_handler);
         normalized.version = INFR_OP_HANDLER_VERSION;
         normalized.param_kind = INFR_OP_HANDLER_PARAM_OPAQUE;
+        normalized.modes = INFR_OP_MODE_EVAL;
+    } else if (legacy_v2) {
+        std::memcpy(&normalized, handler, legacy_v2_fields); /* DevSkim: ignore DS121708 */
+        normalized.struct_size = sizeof(infr_op_handler);
+        normalized.version = INFR_OP_HANDLER_VERSION;
+        normalized.modes = INFR_OP_MODE_EVAL;
     } else {
         normalized = *handler;
+    }
+    if (normalized.modes == 0U) {
+        normalized.modes = INFR_OP_MODE_EVAL;
     }
     if (normalized.param_kind != INFR_OP_HANDLER_PARAM_OPAQUE && normalized.param_kind != INFR_OP_HANDLER_PARAM_ATTRS) {
         if (why != nullptr) {
             *why = "operator handler param_kind is invalid";
+        }
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const uint32_t known_modes = INFR_OP_MODE_EVAL | INFR_OP_MODE_GRAD | INFR_OP_MODE_STEP;
+    if ((normalized.modes & ~known_modes) != 0U || (normalized.modes & INFR_OP_MODE_EVAL) == 0U ||
+        ((normalized.modes & INFR_OP_MODE_STEP) != 0U && (normalized.modes & INFR_OP_MODE_GRAD) == 0U) ||
+        ((normalized.modes & (INFR_OP_MODE_GRAD | INFR_OP_MODE_STEP)) != 0U && normalized.backward == nullptr)) {
+        if (why != nullptr) {
+            *why = "operator handler modes or backward hook is invalid";
         }
         return INFR_ERR_INVALID_ARGUMENT;
     }
@@ -550,6 +567,7 @@ infr_status infr_op_handler_register(const infr_op_handler* handler, const char*
     std::memcpy(entry.name, normalized.name, name_len + 1U); /* DevSkim: ignore DS121708 */
     entry.handler.name = entry.name;
     ++g_op_handler_count;
+    infr_detail::g_registered_handler_count = g_op_handler_count;
     return INFR_OK;
 }
 
@@ -564,6 +582,7 @@ infr_status infr_op_handler_unregister(const char* name) {
             }
             g_op_handlers[g_op_handler_count - 1U] = op_handler_entry{};
             --g_op_handler_count;
+            infr_detail::g_registered_handler_count = g_op_handler_count;
             return INFR_OK;
         }
     }
@@ -666,7 +685,8 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                     return INFR_ERR_INVALID_ARGUMENT;
                 }
             }
-            if (retains) {
+            if ((custom->modes & graph_mode_mask(mode)) == 0U ||
+                (graph_mode_mask(mode) != INFR_OP_MODE_EVAL && custom->backward == nullptr)) {
                 return INFR_ERR_UNSUPPORTED;
             }
             if (custom->param_kind == INFR_OP_HANDLER_PARAM_ATTRS) {
@@ -702,6 +722,9 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
         }
         const op_row* row = find_op(node.op);
         if (row == nullptr || node.inputs == nullptr || node.outputs == nullptr) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        if ((op_mode_mask(node.op) & graph_mode_mask(mode)) == 0U) {
             return INFR_ERR_UNSUPPORTED;
         }
         /* `row->outputs` is 1 for every row but `svdf`, so this is the same refusal it has always
@@ -770,14 +793,6 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                  * silently reinterpreting bytes.
                  * 不改变类型的边界节点是没有意义的笔误：调用方要的是 `copy`，在这里点明才能让算术
                  * 诚实，而不是悄悄重新解释字节。 */
-                return INFR_ERR_UNSUPPORTED;
-            }
-            /* A quantisation is not differentiable as a function (it is a step), and a
-             * straight-through estimator would be a training-path decision this library has not
-             * made (C3). Refusing GRAD/STEP here is the honest place to say so.
-             * 量化作为函数不可微（它是阶跃），而直通估计是属于训练路径的、本库还未做的决定（C3）。
-             * 在 GRAD/STEP 上拒绝，是诚实地把这个边界说出来。 */
-            if (retains) {
                 return INFR_ERR_UNSUPPORTED;
             }
         } else {
@@ -902,7 +917,7 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
                 return INFR_ERR_INVALID_ARGUMENT;
             }
         }
-        const infr_status geometry_status = validate_node_geometry(node, slots, slot_count, out, retains);
+        const infr_status geometry_status = validate_node_geometry(node, slots, slot_count, out);
         if (geometry_status != INFR_OK) {
             return geometry_status;
         }
@@ -1101,6 +1116,9 @@ infr_status infr_graph_forward(infr_graph* graph) {
         }
         const infr_op_handler* custom = find_handler(node.op);
         if (custom != nullptr) {
+            if ((custom->modes & graph_mode_mask(graph->mode)) == 0U) {
+                return INFR_ERR_UNSUPPORTED;
+            }
             uint32_t scratch_bytes = 0U;
             const char* hook_why = nullptr;
             infr_status hook_status = INFR_OK;
@@ -1112,22 +1130,44 @@ infr_status infr_graph_forward(infr_graph* graph) {
             }
             void* scratch = nullptr;
             size_t mark = 0U;
+            bool borrowed_activation = false;
             if (scratch_bytes > 0U) {
-                if (graph->workspace == nullptr) {
+                if (graph->workspace != nullptr) {
+                    mark = infr_workspace_mark(graph->workspace);
+                    hook_status =
+                        infr_workspace_alloc(graph->workspace, scratch_bytes, alignof(std::max_align_t), &scratch);
+                    if (hook_status != INFR_OK) {
+                        return hook_status;
+                    }
+                } else if (graph->activation != nullptr) {
+                    /* In GRAD/STEP the reusable workspace leg is optional; borrow a
+                     * per-call scratch tail from the retain leg and restore the
+                     * cursor after execution. All slot buffers are already
+                     * allocated below this mark, so the tail is free for the call.
+                     *
+                     * GRAD/STEP 下复用工作区腿可为空；从保留腿尾部借一块每次调用的
+                     * scratch，执行后恢复游标。槽缓冲都在该水位以下分配，尾部本次调用可用。 */
+                    mark = graph->activation->used_bytes;
+                    hook_status =
+                        infr_activation_alloc(graph->activation, scratch_bytes, alignof(std::max_align_t), &scratch);
+                    if (hook_status != INFR_OK) {
+                        graph->activation->used_bytes = mark;
+                        return hook_status;
+                    }
+                    borrowed_activation = true;
+                } else {
                     return INFR_ERR_UNSUPPORTED;
-                }
-                mark = infr_workspace_mark(graph->workspace);
-                hook_status =
-                    infr_workspace_alloc(graph->workspace, scratch_bytes, alignof(std::max_align_t), &scratch);
-                if (hook_status != INFR_OK) {
-                    return hook_status;
                 }
             }
             const infr_status executed = custom->execute(graph, &node, scratch, scratch_bytes, &hook_why);
             if (scratch_bytes > 0U) {
-                const infr_status released = infr_workspace_release(graph->workspace, mark);
-                if (executed == INFR_OK && released != INFR_OK) {
-                    return released;
+                if (borrowed_activation) {
+                    graph->activation->used_bytes = mark;
+                } else {
+                    const infr_status released = infr_workspace_release(graph->workspace, mark);
+                    if (executed == INFR_OK && released != INFR_OK) {
+                        return released;
+                    }
                 }
             }
             if (executed != INFR_OK) {

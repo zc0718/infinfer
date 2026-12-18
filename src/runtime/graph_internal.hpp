@@ -837,6 +837,14 @@ mute node to describe it;
      /*float_operands=*/(1U << 1) | (1U << 2)},
 };
 
+/* One row of the generated handler capability matrix (`handler_modes` in
+ * `src/spec/vocab.yml`). The matrix stays the single readable source; this
+ * table is its runtime lookup form. */
+struct op_mode_row {
+    const char* op;
+    uint32_t modes;
+};
+
 /**
  * @brief [en] Compare two names without falling over a null.
  * @brief [zh] 比较两个名字，遇到空指针也不倒。
@@ -854,6 +862,53 @@ inline bool same_name(const char* a, const char* b) {
     }
     return *a == '\0' && *b == '\0';
 }
+
+#include "handler_modes_generated.inc"
+
+/**
+ * @brief [en] Capability mask for a built-in handler name, or zero when the
+ *        name is not in the generated matrix.
+ * @brief [zh] 内置处理器名的能力掩码；名字不在生成矩阵中时为零。
+ * @note [en] Called from graph validation (init-time), never from the forward
+ *       dispatch loop: checking a capability is a property of the graph
+ *       declaration, not of every invocation.
+ * @note [zh] 仅在图层校验（init 时）调用，绝不放进前向派发循环：能力检查属于图声明，
+ *       而不是每次调用。
+ * @since 0.1.0
+ */
+inline uint32_t op_mode_mask(const char* op) {
+    for (const op_mode_row& row : kOpModes) {
+        if (same_name(row.op, op)) {
+            return row.modes;
+        }
+    }
+    return 0U;
+}
+
+/* The handler capability bit corresponding to a graph mode. */
+inline uint32_t graph_mode_mask(infr_graph_mode mode) {
+    if (mode == INFR_GRAPH_EVAL) {
+        return INFR_OP_MODE_EVAL;
+    }
+    if (mode == INFR_GRAPH_GRAD) {
+        return INFR_OP_MODE_GRAD;
+    }
+    return INFR_OP_MODE_STEP;
+}
+
+/* Count of currently registered custom handlers. The training unit checks this
+ * before looking up a node's custom reverse hook, so a graph with no custom
+ * handlers pays one load and a not-taken branch per node instead of a
+ * cross-TU call. Defined in `graph_exec.cpp` and maintained by register and
+ * unregister. */
+extern uint32_t g_registered_handler_count;
+
+/**
+ * @brief [en] Look up a registered operator handler by name, or null.
+ * @brief [zh] 按名字查找已注册算子处理器；不存在时为空。
+ * @since 0.1.0
+ */
+const infr_op_handler* find_registered_handler(const char* op);
 
 /**
  * @brief [en] The row for an operator name, or null when the name is not in the

@@ -295,6 +295,8 @@ Decisions: `G-76`, `G-565`
 | 10 | `plan` | `G-816` | optional pre-allocation plan hook | ☐ |
 | 11 | `execute` | `G-816` | required execution hook for the custom operator | ☐ |
 | 12 | `param_kind` | `G-828` | declares whether node params is opaque or a typed attrs set validated at init | ☐ |
+| 13 | `modes` | `G-840` | handler capability bitmask: eval mandatory, grad/step optional, validated at graph init | ☐ |
+| 14 | `backward` | `G-840` | optional reverse callback required when modes declares grad or step | ☐ |
 
 ## `infr_plan_hint`
 

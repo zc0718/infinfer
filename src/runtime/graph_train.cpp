@@ -40,6 +40,8 @@ namespace {
 using infr_detail::as_cfloats;
 using infr_detail::as_floats;
 using infr_detail::find_op;
+using infr_detail::find_registered_handler;
+using infr_detail::graph_mode_mask;
 using infr_detail::op_row;
 using infr_detail::same_name;
 using infr_detail::slot_dtype;
@@ -162,6 +164,23 @@ infr_status infr_graph_backward(infr_graph* graph) {
 
     for (uint32_t remaining = graph->node_count; remaining > 0U; --remaining) {
         const infr_graph_node& node = graph->nodes[remaining - 1U];
+        const infr_op_handler* custom = nullptr;
+        if (infr_detail::g_registered_handler_count != 0U) {
+            custom = find_registered_handler(node.op);
+        }
+        if (custom != nullptr) {
+            if (custom->backward == nullptr || (custom->modes & graph_mode_mask(graph->mode)) == 0U) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            const uint32_t scratch_bytes = static_cast<uint32_t>(graph->scratch_count * sizeof(float));
+            const char* custom_why = nullptr;
+            const infr_status custom_status =
+                custom->backward(graph, &node, graph->scratch, scratch_bytes, &custom_why);
+            if (custom_status != INFR_OK) {
+                return custom_status;
+            }
+            continue;
+        }
         const op_row* row = find_op(node.op);
         if (row == nullptr) {
             return INFR_ERR_UNSUPPORTED;

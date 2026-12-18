@@ -8,7 +8,7 @@ both pairs. What it did not have was a dispatch branch, and **no gate could have
 when it was missing, and not on the day someone wrote `node: true` without writing the branch. The
 two facts lived in two files with nothing comparing them.
 
-Seven properties, all mechanical:
+Eight properties, all mechanical:
 
   N1 every name `graph_exec.cpp` dispatches **by name** is a row of `matrix.yml`
   N2 every composed row carrying `node: true` is dispatched **by name** (or by the builtin table)
@@ -17,6 +17,8 @@ Seven properties, all mechanical:
      is dead code that reads like a feature
   N6 every `kOps` row has an entry in `kBuiltinHandlers[]`, so built-in operators cannot fall
      back to a hand-written branch (the complete migration is checked mechanically)
+  N7 `handler_modes` in `vocab.yml` names every `kOps` row exactly once, so the single readable
+     capability matrix cannot silently miss or invent a runtime handler
 
 N2 needs the "by name" qualifier, and that qualifier is the whole subtlety: a **kernel row needs no
 branch at all**. The executor ends in `find_body(node.op, dtype, quant)`, so any name with a
@@ -214,6 +216,27 @@ def check(source_root: pathlib.Path = ROOT) -> list:
         for ghost in sorted(targets - declared):
             problems.append(
                 f"N5 {path}:{variable} targets '{ghost}', which is not a manifest-declared op")
+
+    handler_modes = manifest.get("handler_modes")
+    if not isinstance(handler_modes, list) or not handler_modes:
+        problems.append("N7 handler_modes must be a non-empty list in vocab.yml")
+    else:
+        mode_names = set()
+        for index, row in enumerate(handler_modes):
+            if not isinstance(row, dict):
+                problems.append(f"N7 handler_modes[{index}] must be a mapping")
+                continue
+            name = row.get("name")
+            if not isinstance(name, str) or not name:
+                problems.append(f"N7 handler_modes[{index}] has no valid name")
+                continue
+            if name in mode_names:
+                problems.append(f"N7 handler_modes duplicates '{name}'")
+            mode_names.add(name)
+        for name in sorted(table - mode_names):
+            problems.append(f"N7 handler '{name}' in kOps has no row in handler_modes")
+        for name in sorted(mode_names - table):
+            problems.append(f"N7 handler_modes row '{name}' has no kOps entry")
     return problems
 
 
@@ -300,6 +323,19 @@ def selftest() -> int:
         manifest_file = root / MANIFEST
         good_manifest = manifest_file.read_text(encoding="utf-8")
         manifest_file.write_text(
+            good_manifest.replace("  - {name: relu, modes: [eval, grad, step]}\n", "", 1),
+            encoding="utf-8")
+        if not any("N7 handler 'relu'" in p for p in check(root)):
+            failures.append("a kOps handler missing from handler_modes was accepted")
+        manifest_file.write_text(
+            good_manifest.replace(
+                "  - {name: relu, modes: [eval, grad, step]}",
+                "  - {name: relu, modes: [eval, grad, step]}\n  - {name: ghost, modes: [eval]}", 1),
+            encoding="utf-8")
+        if not any("N7 handler_modes row 'ghost'" in p for p in check(root)):
+            failures.append("a handler_modes row absent from kOps was accepted")
+        manifest_file.write_text(good_manifest, encoding="utf-8")
+        manifest_file.write_text(
             good_manifest.replace("conv2d: {handler: conv2d", "conv2d: {handler: conv2dx", 1),
             encoding="utf-8")
         if not any("N4 op descriptor 'conv2d'" in p for p in check(root)):
@@ -319,7 +355,7 @@ def selftest() -> int:
     if failures:
         return 1
     print("[node-vocab:selftest] OK (an unwired node, a deleted branch or builtin entry, an invented "
-          "name, a missing row and a changed spelling are each reported)")
+          "name, a missing row, a missing/invented handler_modes row and a changed spelling are each reported)")
     return 0
 
 
@@ -340,7 +376,7 @@ def main() -> int:
     executor_text = (ROOT / EXECUTOR).read_text(encoding="utf-8")
     dispatched, _, _, _ = dispatch_names(executor_text)
     builtins = builtin_dispatch_names(executor_text)
-    print(f"[node-vocab] OK (6 check(s): {len(kernels)} kernel row(s) dispatch through their bodies, "
+    print(f"[node-vocab] OK (7 check(s): {len(kernels)} kernel row(s) dispatch through their bodies, "
           f"{len(nodes)} of {len(composed)} composed row(s) are dispatched by name, "
           f"{len(dispatched | builtins)} name(s) in the dispatch table "
           f"({len(builtins)} builtin handler(s))")

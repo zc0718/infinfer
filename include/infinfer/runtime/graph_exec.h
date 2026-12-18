@@ -508,7 +508,31 @@ infr_status infr_op_attrs_validate(const char *op, const infr_op_attrs *attrs, c
  * @brief [zh] 写入公开算子处理器契约的版本号。
  * @since 0.1.0
  */
-#define INFR_OP_HANDLER_VERSION 2U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+#define INFR_OP_HANDLER_VERSION 3U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+
+/**
+ * @brief [en] Handler capability bit: legal in `EVAL` graphs.
+ * @brief [zh] 处理器能力位：可在 `EVAL` 图中使用。
+ * @note [en] Every handler must declare this bit; an EVAL-only handler is the
+ * minimal legal descriptor.
+ * @note [zh] 每个处理器都必须声明这一位；只支持 EVAL 的处理器就是最小合法描述符。
+ * @since 0.1.0
+ */
+#define INFR_OP_MODE_EVAL 1U /* NOLINT(cppcoreguidelines-macro-usage) */
+
+/**
+ * @brief [en] Handler capability bit: legal in `GRAD` graphs (requires `backward`).
+ * @brief [zh] 处理器能力位：可在 `GRAD` 图中使用（需要 `backward`）。
+ * @since 0.1.0
+ */
+#define INFR_OP_MODE_GRAD 2U /* NOLINT(cppcoreguidelines-macro-usage) */
+
+/**
+ * @brief [en] Handler capability bit: legal in `STEP` graphs (requires `GRAD` and `backward`).
+ * @brief [zh] 处理器能力位：可在 `STEP` 图中使用（需要 `GRAD` 与 `backward`）。
+ * @since 0.1.0
+ */
+#define INFR_OP_MODE_STEP 4U /* NOLINT(cppcoreguidelines-macro-usage) */
 
 /**
  * @brief [en] `param_kind` value: `node->params` is an opaque operator-specific block.
@@ -565,24 +589,64 @@ typedef infr_status (*infr_op_handler_execute_fn)(infr_graph *graph, const infr_
                                                   uint32_t scratch_bytes, const char **why);
 
 /**
+ * @brief [en] Optional reverse callback for a registered operator handler.
+ * @brief [zh] 已注册算子处理器的可选反向回调。
+ * @param graph [en] Graph whose gradient buffers receive the accumulated partials.
+ * @param graph [zh] 接收累加偏导的梯度缓冲所在图。
+ * @param node [en] Node being reversed, in reverse execution order.
+ * @param node [zh] 正在反向的节点，按执行逆序到达。
+ * @param scratch [en] Borrowed training scratch buffer; null when `scratch_bytes` is zero.
+ * @param scratch [zh] 借用的训练临时缓冲；`scratch_bytes` 为 0 时为空。
+ * @param scratch_bytes [en] Bytes available in `scratch`.
+ * @param scratch_bytes [zh] `scratch` 可用字节数。
+ * @param why [en] Optional static refusal reason.
+ * @param why [zh] 可选的静态拒绝理由。
+ * @return [en] `INFR_OK` on success, or a status to abort the reverse pass.
+ * @return [zh] 成功返回 `INFR_OK`，否则返回中止反向趟的状态。
+ * @note [en] The training unit zeroes every gradient buffer before the reverse
+ *       pass and seeds the last output. A callback must **accumulate** partials
+ *       into `infr_graph_grad_data` buffers (never overwrite another node's
+ *       contribution), read upstream gradients from the node's output slot, and
+ *       must not use the heap. It is only called when the graph mode was
+ *       accepted at init and the handler registered a matching mode bit.
+ * @note [zh] 训练单元在反向趟前清零全部梯度缓冲并写入末输出种子。回调必须把偏导**累加**进
+ *       `infr_graph_grad_data` 缓冲（不得覆盖其它节点的贡献），从节点输出槽读取上游梯度，
+ *       且不得使用堆。只有 init 接受了图模式、且处理器注册了对应模式位时才会调用它。
+ * @since 0.1.0
+ */
+typedef infr_status (*infr_op_handler_backward_fn)(infr_graph *graph, const infr_graph_node *node, void *scratch,
+                                                   uint32_t scratch_bytes, const char **why);
+
+/**
  * @brief [en] Static handler callbacks for an operator the graph executes by
  * registration rather than by a built-in branch.
  * @brief [zh] 图通过注册而不是内置分支执行的算子处理器静态回调。
  * @note [en] The registry stores a copy of this descriptor and of its name; the
  *       callback code and any `node->params` bytes remain the caller's. A
- *       handler is intentionally narrow: it can validate/plan an `EVAL` node,
- *       request a per-call workspace scratch, and execute it; reverse modes
- *       remain on the built-in training path in this version. `arity_min == 0`
+ *       handler declares the graph modes it supports in `modes`: `EVAL` is
+ *       mandatory, while `GRAD` and `STEP` are optional. An EVAL-only handler
+ *       (the minimal legal descriptor) is accepted for `EVAL` graphs and
+ *       refused in `GRAD`/`STEP`; a handler claiming `GRAD` or `STEP` must
+ *       provide `backward` (`STEP` also requires `GRAD`). `arity_min == 0`
  *       means "exactly `arity`", matching the built-in row convention.
  *       `param_kind == INFR_OP_HANDLER_PARAM_ATTRS` makes `infr_graph_init`
  *       validate `node->params` as an `infr_op_attrs` set before any hook runs;
  *       `INFR_OP_HANDLER_PARAM_OPAQUE` keeps the old opaque interpretation.
  * @note [zh] 注册表保存本描述符及其名字的副本；回调代码与 `node->params` 字节仍归调用方。
- *       处理器刻意保持窄面：它可校验/规划一个 `EVAL` 节点、申请每次调用的工作区 scratch 并执行它；
- *       反向模式在本版本仍走内置训练路径。`arity_min == 0` 表示"恰好 `arity`"，与内置行约定一致。
+ *       处理器在 `modes` 中声明支持的图模式：`EVAL` 必选，`GRAD` 与 `STEP` 可选。
+ *       只支持 `EVAL` 的处理器（最小合法描述符）可用于 `EVAL` 图，在 `GRAD`/`STEP` 图中被拒绝；
+ *       声明 `GRAD` 或 `STEP` 的处理器必须提供 `backward`（`STEP` 还需同时声明 `GRAD`）。
+ *       `arity_min == 0` 表示"恰好 `arity`"，与内置行约定一致。
  *       `param_kind == INFR_OP_HANDLER_PARAM_ATTRS` 时，`infr_graph_init` 会在任何钩子运行前
  *       把 `node->params` 当作 `infr_op_attrs` 校验；`INFR_OP_HANDLER_PARAM_OPAQUE` 保持旧的
  *       不透明解释。
+ * @note [en] A v1 descriptor (`struct_size` ending at `param_kind`) or a v2
+ *       descriptor (`struct_size` ending before `modes`) is accepted and
+ *       normalized to `INFR_OP_MODE_EVAL` with a null `backward`; a current v3
+ *       descriptor that leaves `modes` zero is normalized the same way.
+ * @note [zh] v1 描述符（`struct_size` 截止于 `param_kind`）或 v2 描述符（`struct_size` 截止于
+ *       `modes` 之前）会被接受并归一化为只支持 `INFR_OP_MODE_EVAL`、`backward` 为空；当前 v3
+ *       描述符若把 `modes` 留为 0，也按同样方式归一化。
  * @since 0.1.0
  */
 typedef struct infr_op_handler {
@@ -602,7 +666,7 @@ typedef struct infr_op_handler {
     infr_op_handler_validate_fn validate;
     /** @brief [en] Optional shape/constraint deduction hook; called before allocation. @brief [zh] 可选形状/约束推导钩子；在分配前调用。 */
     infr_op_handler_deduce_fn deduce;
-    /** @brief [en] Optional per-call scratch request; `*bytes` is allocated from the workspace. @brief [zh] 可选每次调用 scratch 请求；`*bytes` 从工作区分配。 */
+    /** @brief [en] Optional per-call scratch request; `*bytes` is allocated from workspace in EVAL or borrowed from the retain leg in GRAD/STEP when workspace is absent. @brief [zh] 可选每次调用 scratch 请求；EVAL 下从工作区分配，GRAD/STEP 无工作区时从保留腿借用并恢复。 */
     infr_op_handler_scratch_fn scratch;
     /** @brief [en] Optional plan-time hook; called before allocation. @brief [zh] 可选计划钩子；在分配前调用。 */
     infr_op_handler_plan_fn plan;
@@ -610,6 +674,10 @@ typedef struct infr_op_handler {
     infr_op_handler_execute_fn execute;
     /** @brief [en] How `infr_graph_node.params` is interpreted (`INFR_OP_HANDLER_PARAM_*`). @brief [zh] `infr_graph_node.params` 的解释方式（`INFR_OP_HANDLER_PARAM_*`）。 */
     uint32_t param_kind;
+    /** @brief [en] Supported graph modes (`INFR_OP_MODE_*`); zero normalizes to `EVAL`. @brief [zh] 支持的图模式（`INFR_OP_MODE_*`）；0 归一化为 `EVAL`。 */
+    uint32_t modes;
+    /** @brief [en] Reverse callback required when `modes` contains `GRAD` or `STEP`. @brief [zh] `modes` 含 `GRAD` 或 `STEP` 时必需的反向回调。 */
+    infr_op_handler_backward_fn backward;
 } infr_op_handler;
 
 /**
@@ -626,15 +694,15 @@ typedef struct infr_op_handler {
  *         when the fixed handler table is full.
  * @return [zh] 注册成功返回 `INFR_OK`（完全相同的重复注册幂等）；描述符畸形或同名处理器冲突返回
  *         `INFR_ERR_INVALID_ARGUMENT`；固定处理器表满返回 `INFR_ERR_BUFFER_TOO_SMALL`。
- * @note [en] The registry is static and heap-free. A registered handler is a
- *       custom execution path for `EVAL`; built-in operator rows stay
- *       unchanged, and a registered name shadows a built-in name only if the
- *       caller chooses to register it. A legacy v1 descriptor whose
- *       `struct_size` ends before `param_kind` is accepted and normalized to
- *       `INFR_OP_HANDLER_PARAM_OPAQUE`.
- * @note [zh] 注册表是静态且无堆的。已注册处理器是 `EVAL` 的自定义执行路径；内置算子行保持不变，
- *       已注册名字只会在调用方主动注册同名处理器时遮蔽内置名字。旧版 v1 描述符若其
- *       `struct_size` 截止于 `param_kind` 之前，会被接受并归一化为 `INFR_OP_HANDLER_PARAM_OPAQUE`。
+ * @note [en] The registry is static and heap-free. A registered handler follows
+ *       its declared `modes`; built-in operator rows stay unchanged, and a
+ *       registered name shadows a built-in name only if the caller chooses to
+ *       register it (a shadowing handler does not inherit the built-in reverse
+ *       path). A legacy v1/v2 descriptor is accepted and normalized to
+ *       `INFR_OP_HANDLER_PARAM_OPAQUE` plus `INFR_OP_MODE_EVAL`.
+ * @note [zh] 注册表是静态且无堆的。已注册处理器按其声明的 `modes` 工作；内置算子行保持不变，
+ *       已注册名字只会在调用方主动注册同名处理器时遮蔽内置名字（遮蔽处理器不会继承内置反向路径）。
+ *       旧版 v1/v2 描述符会被接受并归一化为 `INFR_OP_HANDLER_PARAM_OPAQUE` 与 `INFR_OP_MODE_EVAL`。
  * @since 0.1.0
  */
 infr_status infr_op_handler_register(const infr_op_handler *handler, const char **why);
@@ -701,13 +769,14 @@ infr_status infr_op_handler_unregister(const char *name);
  * table, a node that reads a slot no earlier node wrote, a slot written twice,
  * a mode whose leg is missing, or a node whose input and output element counts
  * differ; `INFR_ERR_BUFFER_TOO_SMALL` when a leg cannot hold a slot;
- *         `INFR_ERR_UNSUPPORTED` for a node shape this version does not accept.
+ *         `INFR_ERR_UNSUPPORTED` for a node shape this version does not accept
+ *         or a handler whose declared `modes` does not cover the graph mode.
  * @return [zh]
  * `INFR_OK`；表为空或越界、节点读了没有更早节点写过的槽、槽被写两次、模式缺腿、或
  *         节点输入与输出的元素数不同时
  * `INFR_ERR_INVALID_ARGUMENT`；某条腿装不下某槽时
- *         `INFR_ERR_BUFFER_TOO_SMALL`；节点形状本版本不接受时
- * `INFR_ERR_UNSUPPORTED`。
+ *         `INFR_ERR_BUFFER_TOO_SMALL`；节点形状本版本不接受、或处理器的 `modes` 不覆盖
+ *         当前图模式时 `INFR_ERR_UNSUPPORTED`。
  * @since 0.1.0
  */
 infr_status infr_graph_init(infr_graph *graph, infr_graph_mode mode, const infr_graph_slot *slots, uint32_t slot_count,

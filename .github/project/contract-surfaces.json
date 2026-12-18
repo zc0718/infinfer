@@ -740,7 +740,9 @@
         {"field": "scratch", "decision": "G-816", "why": "optional per-call workspace scratch request hook"},
         {"field": "plan", "decision": "G-816", "why": "optional pre-allocation plan hook"},
         {"field": "execute", "decision": "G-816", "why": "required execution hook for the custom operator"},
-        {"field": "param_kind", "decision": "G-828", "why": "declares whether node params is opaque or a typed attrs set validated at init"}
+        {"field": "param_kind", "decision": "G-828", "why": "declares whether node params is opaque or a typed attrs set validated at init"},
+        {"field": "modes", "decision": "G-840", "why": "handler capability bitmask: eval mandatory, grad/step optional, validated at graph init"},
+        {"field": "backward", "decision": "G-840", "why": "optional reverse callback required when modes declares grad or step"}
       ]
     },
     "infr_backend_platform_info": {

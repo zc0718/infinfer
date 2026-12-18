@@ -183,3 +183,63 @@ op_descriptors:
   lut: {handler: lut, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [input, table], attrs: [], layout: any, backend: lut, matrix: lut}
   dequantize_i4: {handler: dequantize_i4, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [input, group_scales], attrs: [], layout: any, backend: dequantize_i4, matrix: dequantize_i4}
   split: {handler: split, lowering: direct, arity_min: 1, arity: 1, outputs: 2, accepts_activation: true, roles: [input], attrs: [axis], layout: any, backend: split, matrix: split}
+
+# H-02.8 runtime handler capability matrix. One row per handler in the
+# executor's `kOps` table: this list is the single readable source for which
+# graph modes a handler supports. `eval` is mandatory; `grad` and `step` are
+# optional, and `step` requires `grad`. The generated
+# `src/runtime/handler_modes_generated.inc` is the runtime lookup table, and
+# `node_vocab_gate.py` N7 checks this list covers `kOps` exactly.
+handler_modes_version: 1
+handler_modes:
+  # EVAL + GRAD + STEP (training-capable handlers)
+  - {name: relu, modes: [eval, grad, step]}
+  - {name: exp, modes: [eval, grad, step]}
+  - {name: sigmoid, modes: [eval, grad, step]}
+  - {name: tanh, modes: [eval, grad, step]}
+  - {name: rsqrt, modes: [eval, grad, step]}
+  - {name: copy, modes: [eval, grad, step]}
+  - {name: sum, modes: [eval, grad, step]}
+  - {name: max, modes: [eval, grad, step]}
+  - {name: mul, modes: [eval, grad, step]}
+  - {name: sub, modes: [eval, grad, step]}
+  - {name: maximum, modes: [eval, grad, step]}
+  - {name: minimum, modes: [eval, grad, step]}
+  - {name: div, modes: [eval, grad, step]}
+  - {name: slice, modes: [eval, grad, step]}
+  - {name: transpose, modes: [eval, grad, step]}
+  - {name: mean, modes: [eval, grad, step]}
+  - {name: pad, modes: [eval, grad, step]}
+  - {name: conv2d, modes: [eval, grad, step]}
+  - {name: dwconv2d, modes: [eval, grad, step]}
+  - {name: embedding, modes: [eval, grad, step]}
+  - {name: rope, modes: [eval, grad, step]}
+  - {name: matmul, modes: [eval, grad, step]}
+  - {name: leaky_relu, modes: [eval, grad, step]}
+  - {name: add, modes: [eval, grad, step]}
+  - {name: shift, modes: [eval, grad, step]}
+  - {name: scale, modes: [eval, grad, step]}
+  - {name: fc, modes: [eval, grad, step]}
+  # EVAL only (no registered reverse path)
+  - {name: lut, modes: [eval]}
+  - {name: shape, modes: [eval]}
+  - {name: reshape, modes: [eval]}
+  - {name: lstm_fused, modes: [eval]}
+  - {name: svdf, modes: [eval]}
+  - {name: split, modes: [eval]}
+  - {name: softmax, modes: [eval]}
+  - {name: concat, modes: [eval]}
+  - {name: pack, modes: [eval]}
+  - {name: max_pool2d, modes: [eval]}
+  - {name: resize, modes: [eval]}
+  - {name: transpose_conv, modes: [eval]}
+  - {name: relu6, modes: [eval]}
+  - {name: hard_swish, modes: [eval]}
+  - {name: rms_norm, modes: [eval]}
+  - {name: layer_norm, modes: [eval]}
+  - {name: attention, modes: [eval]}
+  - {name: attention_cache, modes: [eval]}
+  - {name: quantize, modes: [eval]}
+  - {name: dequantize, modes: [eval]}
+  - {name: dequantize_i4, modes: [eval]}
+  - {name: fc_i4, modes: [eval]}
