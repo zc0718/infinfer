@@ -390,6 +390,7 @@ typedef struct infr_op_descriptor {
  * @brief [zh] manifest 声明的单个算子属性类型。
  * @since 0.1.0
  */
+// NOLINTNEXTLINE(performance-enum-size): C ABI enum; header must parse as C99 (no fixed base type)
 typedef enum infr_attr_type {
     /** @brief [en] Unsigned 32-bit scalar. @brief [zh] 无符号 32 位标量。 */
     INFR_ATTR_U32 = 1,
@@ -518,6 +519,7 @@ const infr_attr_descriptor *infr_attr_get_info(const char *name);
  *            标量 dtype，两者都不向 `infr_dtype` 或 `infr_quant_kind` 增加值。
  * @since 0.1.0
  */
+// NOLINTNEXTLINE(performance-enum-size): C ABI enum; header must parse as C99 (no fixed base type)
 typedef enum infr_extension_kind {
     /** @brief [en] Out-of-tree scalar element type. @brief [zh] 树外标量元素类型。 */
     INFR_EXTENSION_DTYPE = 1,
@@ -530,6 +532,7 @@ typedef enum infr_extension_kind {
  * @brief [zh] 扩展描述符携带的语义位。
  * @since 0.1.0
  */
+// NOLINTNEXTLINE(performance-enum-size): C ABI enum; header must parse as C99 (no fixed base type)
 typedef enum infr_extension_flags {
     /** @brief [en] Payload is packed rather than one element per lane. @brief [zh] 载荷经过打包，而非每通道一个元素。 */
     INFR_EXTENSION_FLAG_PACKED = 1U << 0,

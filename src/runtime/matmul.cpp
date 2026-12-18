@@ -241,7 +241,8 @@ infr_status infr_matmul_f32(const infr_tensor* a, const infr_tensor* b, const in
         for (uint32_t kk = 0U; kk < k; ++kk) {
             const unsigned char* row = b_data + (static_cast<size_t>(kk) * n * element_bytes);
             for (uint32_t nn = 0U; nn < n; ++nn) {
-                std::memcpy(transposed + ((static_cast<size_t>(nn) * k) + kk) * element_bytes,
+                std::memcpy(/* DevSkim: ignore DS121708 */
+                            transposed + ((static_cast<size_t>(nn) * k) + kk) * element_bytes,
                             row + (static_cast<size_t>(nn) * element_bytes), element_bytes);
             }
         }

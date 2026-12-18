@@ -681,6 +681,7 @@ infr_status infr_backend_policy_mint(uint64_t max_loser_macs, uint64_t min_winne
  * @brief [zh] 一次后端查询描述的内存布局。
  * @since 0.1.0
  */
+// NOLINTNEXTLINE(performance-enum-size): C ABI enum; header must parse as C99 (no fixed base type)
 typedef enum infr_backend_layout {
     /** @brief [en] The caller has no layout preference or the kernel is shape-free. @brief [zh] 调用方没有布局偏好，或内核本身无形状。 */
     INFR_BACKEND_LAYOUT_ANY = 0,
@@ -695,6 +696,7 @@ typedef enum infr_backend_layout {
  * @brief [zh] 本次编译的构建报告的平台能力位。
  * @since 0.1.0
  */
+// NOLINTNEXTLINE(performance-enum-size): C ABI enum; header must parse as C99 (no fixed base type)
 typedef enum infr_backend_platform_bit {
     /** @brief [en] x86/x86-64 target. @brief [zh] x86/x86-64 目标。 */
     INFR_BACKEND_PLATFORM_X86 = 1U << 0,
@@ -709,6 +711,7 @@ typedef enum infr_backend_platform_bit {
  * @brief [zh] 后端或平台查询可以报告的特性位。
  * @since 0.1.0
  */
+// NOLINTNEXTLINE(performance-enum-size): C ABI enum; header must parse as C99 (no fixed base type)
 typedef enum infr_backend_feature_bit {
     /** @brief [en] Arm DSP extension. @brief [zh] Arm DSP 扩展。 */
     INFR_BACKEND_FEATURE_DSP = 1U << 0,

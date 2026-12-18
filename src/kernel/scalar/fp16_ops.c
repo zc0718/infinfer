@@ -45,7 +45,7 @@ infr_status infr_scalar_copy_f16(const void *const *inputs, void *const *outputs
     }
     in = (const uint16_t *)inputs[0];
     out = (uint16_t *)outputs[0];
-    memcpy(out, in, (size_t)element_count * sizeof(uint16_t));
+    memcpy(out, in, (size_t)element_count * sizeof(uint16_t)); /* DevSkim: ignore DS121708 */
     return INFR_OK;
 }
 

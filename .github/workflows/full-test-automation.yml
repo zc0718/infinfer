@@ -241,6 +241,7 @@ jobs:
 
           ARTIFACT = 'Coverage-report-'
           TU_ROOTS = ('src/', 'api/')  # the translation units the library builds; headers are tool-specific
+          TU_SUFFIXES = ('.c', '.cpp', '.cc', '.cxx')
 
           legs = {}
           for path in sorted(pathlib.Path('legs').glob('*/coverage_summary.json')):
@@ -252,7 +253,8 @@ jobs:
               sys.exit(1)
 
           labels = sorted(legs)
-          tus = lambda label: {f for f in legs[label]['data']['files'] if f.startswith(TU_ROOTS)}
+          tus = lambda label: {f for f in legs[label]['data']['files']
+                               if f.startswith(TU_ROOTS) and f.endswith(TU_SUFFIXES)}
 
           # A tier that builds only on one architecture makes the raw sets differ by construction:
           # `src/kernel/x86` on Linux, `src/kernel/arm_neon` on macOS. `coverage.platform_scopes`

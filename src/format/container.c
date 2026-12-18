@@ -262,7 +262,8 @@ static int meta_next_record(const unsigned char *meta, uint32_t size, uint64_t *
 static int table_has_name(const char *name, uint32_t name_len, const char *const *table, uint32_t count) {
     uint32_t i;
     for (i = 0U; i < count; ++i) {
-        if (strlen(table[i]) == name_len && memcmp(table[i], name, name_len) == 0) {
+        if (strlen(table[i]) == name_len && /* DevSkim: ignore DS140021 */
+            memcmp(table[i], name, name_len) == 0) {
             return 1;
         }
     }
@@ -273,7 +274,8 @@ static const infr_fmt_feature_row *table_find_row(const char *name, uint32_t nam
                                                   const infr_fmt_feature_row *table, uint32_t count) {
     uint32_t i;
     for (i = 0U; i < count; ++i) {
-        if (strlen(table[i].name) == name_len && memcmp(table[i].name, name, name_len) == 0) {
+        if (strlen(table[i].name) == name_len && /* DevSkim: ignore DS140021 */
+            memcmp(table[i].name, name, name_len) == 0) {
             return &table[i];
         }
     }

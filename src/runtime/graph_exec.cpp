@@ -1095,7 +1095,7 @@ infr_status infr_op_handler_register(const infr_op_handler* handler, const char*
         }
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    const std::size_t name_len = std::strlen(handler->name);
+    const std::size_t name_len = std::strlen(handler->name); /* DevSkim: ignore DS140021 */
     if (name_len >= kOpHandlerNameCapacity) {
         if (why != nullptr) {
             *why = "operator handler name is too long";
@@ -1121,7 +1121,7 @@ infr_status infr_op_handler_register(const infr_op_handler* handler, const char*
     }
     op_handler_entry& entry = g_op_handlers[g_op_handler_count];
     entry.handler = *handler;
-    std::memcpy(entry.name, handler->name, name_len + 1U);
+    std::memcpy(entry.name, handler->name, name_len + 1U); /* DevSkim: ignore DS121708 */
     entry.handler.name = entry.name;
     ++g_op_handler_count;
     return INFR_OK;

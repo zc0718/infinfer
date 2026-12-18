@@ -1,7 +1,10 @@
 # `scaffold-forks.patch` —— 给上游与本项目评审者的说明
 
-> **Revision.** This document describes the patch as of `md5=d62879ee…`, which answers **thirteen**
-> rounds of upstream review. Round 5 settled `libm` as a platform default and derived the component
+> **Revision.** This document describes the patch as of `md5=7164bb1c…`, which answers **fourteen**
+> rounds of upstream review. **Round 14 (`md5=7164bb1c…`, 2026-12-18).** The coverage reconcile script
+> now counts only translation-unit suffixes (`.c`, `.cpp`, `.cc`, `.cxx`): LLVM coverage reports
+> header/`.inc` paths under `src/` on macOS while gcov does not, so two correct legs failed on a
+> spurious unit-set difference. No new fork; tolerance_budget stays 9. Round 5 settled `libm` as a platform default and derived the component
 > edges from `metadata.json`; **round 6** (`07aaa0a4…`, then `46f94928…` after round 7) is a correctness pass over that work and it
 > changed four things: the orchestrator step now **falls back** to the template's own check when a
 > project ships no gate (N14 -- the previous hunk pointed unconditionally at a project-owned file,

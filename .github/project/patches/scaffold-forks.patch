@@ -984,11 +984,22 @@
        - name: Download every leg's coverage report
          uses: actions/download-artifact@v8
          with:
-@@ -239,12 +253,30 @@
+@@ -227,6 +241,7 @@
+ 
+           ARTIFACT = 'Coverage-report-'
+           TU_ROOTS = ('src/', 'api/')  # the translation units the library builds; headers are tool-specific
++          TU_SUFFIXES = ('.c', '.cpp', '.cc', '.cxx')
+ 
+           legs = {}
+           for path in sorted(pathlib.Path('legs').glob('*/coverage_summary.json')):
+@@ -238,13 +253,32 @@
+               sys.exit(1)
  
            labels = sorted(legs)
-           tus = lambda label: {f for f in legs[label]['data']['files'] if f.startswith(TU_ROOTS)}
+-          tus = lambda label: {f for f in legs[label]['data']['files'] if f.startswith(TU_ROOTS)}
 -          base, base_tus = labels[0], tus(labels[0])
++          tus = lambda label: {f for f in legs[label]['data']['files']
++                               if f.startswith(TU_ROOTS) and f.endswith(TU_SUFFIXES)}
 +
 +          # A tier that builds only on one architecture makes the raw sets differ by construction:
 +          # `src/kernel/x86` on Linux, `src/kernel/arm_neon` on macOS. `coverage.platform_scopes`
