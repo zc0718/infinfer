@@ -54,6 +54,8 @@
 
 #include <infinfer/infinfer.h>
 
+#include "vocab_generated_test.hpp"
+
 namespace infrb {
 
 constexpr std::uint32_t kNoSlot = 0xFFFFFFFFU;
@@ -61,20 +63,12 @@ constexpr std::uint32_t kNoSlot = 0xFFFFFFFFU;
 // A slot that is not in the int8 reader's arena: the graph input, which the caller owns.
 // 不在 int8 读取器 arena 里的槽：图输入，它由调用方持有。
 constexpr std::size_t kNotInArena = static_cast<std::size_t>(-1);
-constexpr std::uint8_t kOpInput = 0;
-constexpr std::uint8_t kOpConv2d = 1;
-constexpr std::uint8_t kOpMaxPool2d = 2;
-constexpr std::uint8_t kOpMeanHw = 3;
-constexpr std::uint8_t kOpFc = 4;
-constexpr std::uint8_t kOpMul = 5;
-constexpr std::uint8_t kOpAdd = 6;
 // Single-axis slice: `p = (axis, start, end, step)`; `kSliceToEnd` in the end field means the rest
 // of that axis, and a zero step means 1. The operator takes many axes; the node carries one,
 // because four parameters cannot hold four arrays -- the subset is stated, not implied.
 //
 // 单轴 slice：`p = (轴, 起点, 终点, 步长)`；终点字段写 `kSliceToEnd` 表示该轴剩余部分，步长为 0
 // 表示 1。算子支持多条轴；节点只带一条，因为四个参数装不下四个数组——子集是被说明的，不是暗示的。
-constexpr std::uint8_t kOpSlice = 7;
 constexpr std::uint32_t kSliceToEnd = 0xFFFFFFFFU;
 // The layout and reduction families. Four u32 parameters per node, so a multi-value operand is
 // packed and the packing is written down (mirrors `blobfmt.py`):
@@ -87,29 +81,20 @@ constexpr std::uint32_t kSliceToEnd = 0xFFFFFFFFU;
 //
 // 布局族与归约族。每节点四个 u32 参数，所以多值操作数要打包并写明规则（与 `blobfmt.py` 一致）。
 // 限制（秩 ≤ 4、长度 ≤ 255）是真的，因此写出来而不是等它被发现。
-constexpr std::uint8_t kOpTranspose = 8;
-constexpr std::uint8_t kOpConcat = 9;
-constexpr std::uint8_t kOpResize = 10;
-constexpr std::uint8_t kOpSoftmax = 11;
-constexpr std::uint8_t kOpLayerNorm = 12;
 // The first operator that needs the variadic record: ONNX `LSTM` at `seq_length == 1`.
 // 第一个需要变长记录的算子：ONNX 的 `LSTM` 在 `seq_length == 1`。
-constexpr std::uint8_t kOpLstm = 13;
 // The fused LSTM: fifteen operands, one output. It shares nothing with `kOpLstm` but the
 // arithmetic, and that arithmetic lives in the L2 operators, not here.
 // fused LSTM：十五个操作数、一个输出。它与 `kOpLstm` 只共享算术，而那份算术住在 L2 算子里，不在
 // 这里。
-constexpr std::uint8_t kOpLstmFused = 19;
 // Transpose convolution. The four parameters pack the geometry in pairs, the same way `pad` packs
 // its amounts; the channel counts come from the slots rather than the record.
 // 转置卷积。四个参数把几何按对打包，与 `pad` 打包填充量是同一种做法；通道数来自槽而不是记录。
-constexpr std::uint8_t kOpTransposeConv = 20;
 // The singular-value filter. Its state operand is the reason this one is interesting: the operator
 // **writes** to it, so the slot has to be runtime memory and a caller that wants the layer to
 // remember something between calls keeps the arena.
 // 奇异值滤波器。它的状态操作数才是这一个有意思的地方：算子**写**它，所以那个槽必须是运行期内存，而
 // 想让这一层跨调用记住东西的调用方要自己留住 arena。
-constexpr std::uint8_t kOpSvdf = 21;
 // Attention over a prompt, and one decode step over a key/value cache. Appended, never inserted:
 // a code is a decoder contract.
 // `attention`        `p = (heads, scale bits, causal, 0)`, `inputs = [query, key, value]`
@@ -122,16 +107,11 @@ constexpr std::uint8_t kOpSvdf = 21;
 // `attention_cache` `p = (头数, 槽位, scale 的位, 0)`，`inputs = [查询, 键, 值, 键缓存, 值缓存]`——
 //                   两个缓存是被写入的操作数，所以必须是持久的运行期槽；常量缓存意味着往 blob 自己的
 //                   字节里写。
-constexpr std::uint8_t kOpAttention = 23;
-constexpr std::uint8_t kOpAttentionCache = 24;
 // Embedding, RMS normalisation and RoPE: the three words a decoder's graph needs that a convolutional
 // model never did. `embedding` is the only node that consumes an **int32** slot -- its indices -- and
 // that is the only place the readers accept a non-fp32 dtype.
 // 嵌入、均方根归一化与 RoPE：解码器的图需要而卷积模型从不需要的三个词。`embedding` 是唯一消费
 // **int32** 槽的节点——它的下标——那也是两个读取器接受非 fp32 类型的唯一地方。
-constexpr std::uint8_t kOpEmbedding = 22;
-constexpr std::uint8_t kOpRmsNorm = 25;
-constexpr std::uint8_t kOpRope = 26;
 // Non-maximum suppression, and the first node whose **output** is int32 rather than its input. The
 // `embedding` note above says int32 is accepted "only where the operand is an index list"; this is
 // the other end of the same channel -- a list of indices the graph produces -- so `bind()` still
@@ -140,7 +120,6 @@ constexpr std::uint8_t kOpRope = 26;
 // 非极大值抑制，也是第一个**输出**（而非输入）为 int32 的节点。上面 `embedding` 那条注释说
 // int32"只在操作数是下标表的地方"被接受；这里是同一条通道的另一端——一张由图**产出**的下标表——
 // 所以 `bind()` 仍然拒绝它，下面的分支直接取槽的字节。
-constexpr std::uint8_t kOpNms = 27;
 /* A **declaration**, not a computation**: `inputs = [slot...]`, `outputs = []`, and running it does
  * nothing at all. It exists because "a blob's output is its last node's" cannot say `boxes` *and*
  * `scores`, which is every detector's graph. Append-only like every code above it: a blob with no
@@ -149,7 +128,6 @@ constexpr std::uint8_t kOpNms = 27;
  * 一个**声明**而不是计算：`inputs = [槽...]`、`outputs = []`，跑它什么也不做。它存在的原因是
  * "blob 的输出就是最后一个节点的输出"说不出 `boxes` **和** `scores`，而那是每张检测器的图都有的事。
  * 与上面每个码一样是追加：没有 `output` 节点的 blob 逐字节保留旧含义（G-304）。 */
-constexpr std::uint8_t kOpOutput = 28;
 // The fused activation as an **operator**: in = pre-activation slot, out = post-activation
 // slot, `act` names the curve. A fused activation on a producer runs in place under the
 // producer's step; this op exists so a bounded curve can write a slot sized on the range it
@@ -158,30 +136,21 @@ constexpr std::uint8_t kOpOutput = 28;
 // 作为**算子**的融合激活：in = 激活前的槽、out = 激活后的槽、`act` 说明是哪条曲线。生产者上的融合
 // 激活在生产者自己的步长下就地运行；这个算子的存在，是让有界曲线能写一个按它真正产出范围定尺寸的
 // 槽（G-365）。与之前每个码一样追加进词表。
-constexpr std::uint8_t kOpActivation = 29;
 /* B1: the four elemental operators, appended for the same reason the blob format appended them --
  * a code is a decoder contract, so nothing above this line moves.
  *
  * B1：四个逐元素算子；与 blob 格式一样是追加——码是解码器的契约，所以上一行以上的编号一概不动。 */
-constexpr std::uint8_t kOpSub = 14;
-constexpr std::uint8_t kOpMaximum = 15;
-constexpr std::uint8_t kOpMinimum = 16;
-constexpr std::uint8_t kOpDiv = 17;
-constexpr std::uint8_t kOpPad = 18;
 /* The two boundary operators (ADR-011): the only nodes whose input and output dtypes differ.
  * Appended for the same reason every code above them was: a code is a decoder contract.
  *
  * 两个边界算子（ADR-011）：唯一「输入与输出 dtype 不同」的节点。与上面每个码一样是追加——
  * 码是解码器的契约。 */
-constexpr std::uint8_t kOpQuantize = 30;
-constexpr std::uint8_t kOpDequantize = 31;
 /* The rank-2 product `fc` cannot express: `inputs = [a, b]`, `outputs = [out]`, `p[0]` is
  * `transpose_b`. The C reader carries the code and refuses a blob that uses it by name; this reader
  * runs it, because a host fixture is where the composition is judged.
  *
  * `fc` 表达不了的那个秩 2 乘积：`inputs = [a, b]`、`outputs = [out]`、`p[0]` 是 `transpose_b`。
  * C 读取器带着这个码并按名拒绝使用它的 blob；本读取器跑它，因为宿主夹具正是判定组合的地方。 */
-constexpr std::uint8_t kOpMatmul = 32;
 /* Leaky ReLU as a node: `inputs = [x, alpha]`. The code is carried here so the vocabulary has one
  * spelling; this interpreter has no arm and says so, because host fixtures for this op run the
  * graph executor -- the product path P1-5 exists to make reachable -- rather than this helper.
@@ -189,30 +158,23 @@ constexpr std::uint8_t kOpMatmul = 32;
  * 作为节点的 leaky ReLU：`inputs = [x, alpha]`。码放在这里是为了词表只有一种拼法；本解释器没有
  * 分支并且明说，因为本算子的宿主夹具走的是图执行器——P1-5 要让可达的正是产品路径——而不是这个
  * 测试侧助手。 */
-constexpr std::uint8_t kOpLeakyRelu = 33;
 // A 256-entry byte table indexed by an int8 element's unsigned value.
-constexpr std::uint8_t kOpLut = 34;
 // Packed four-bit weights with one scale per group, decoded into f32 by the
 // product executor. Named here so the vocabulary gate sees the word in all three
 // tables; this test-side interpreter does not run the composed path.
 //
 // 每組一个 scale 的四比特打包权重，由产品执行器解成 f32。在此拼出名字，好让词表门禁
 // 在三张表里都看到这个词；本测试侧解释器不跑那条组合路径。
-constexpr std::uint8_t kOpDequantizeI4 = 35;
 // Two equal halves along one axis, with two outputs. Named here for the same reason the code above
 // it is: the vocabulary gate wants the word in all three tables. This interpreter's node loop
 // carries one output, so a blob that splits is refused by name rather than mis-run.
 //
 // 沿一条轴切成两个相等的半，两个输出。在这里拼出名字，理由与上面那个码相同：词表门禁要求三张表
 // 都有这个词。本解释器的节点循环只带一个输出，所以会切分的 blob 是按名字拒绝，而不是被误跑。
-constexpr std::uint8_t kOpSplit = 36;
 
 inline std::uint32_t perm_of(std::uint32_t packed, std::uint32_t axis) { return (packed >> (3U * axis)) & 0x7U; }
 
 inline std::uint32_t dim_of(std::uint32_t packed, std::uint32_t axis) { return (packed >> (8U * axis)) & 0xFFU; }
-constexpr std::uint32_t kDtypeF32 = 1;
-constexpr std::uint32_t kDtypeI8 = 2;
-constexpr std::uint32_t kDtypeI32 = 3;
 
 struct Slot {
     std::string name;
@@ -444,7 +406,15 @@ inline std::size_t slot_floats(const Slot& slot) {
  *
  * 槽载荷的每元素字节数。fp32 执行器的 arena 是按 **float** 规划的，所以只有直接读槽字节的地方
  * 才需要它——常量映像，以及边界算子两侧，而边界算子的全部工作就是改变宽度。 */
-inline std::size_t slot_bytes_per_element(const Slot& slot) { return slot.dtype == kDtypeI8 ? 1U : sizeof(float); }
+inline std::size_t slot_bytes_per_element(const Slot& slot) {
+    if (slot.dtype == kDtypeI8) {
+        return 1U;
+    }
+    if (slot.dtype == 4U || slot.dtype == 5U) {
+        return 2U;
+    }
+    return sizeof(float);
+}
 
 inline bool same_dims(const Slot& slot, const infr_shape& shape) {
     if (slot.rank != shape.rank) {
@@ -476,9 +446,10 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
         return false;
     }
     out->version = detail::read_u32(bytes.data() + 8);
-    if (out->version != 2 && out->version != 4 && out->version != 5 && out->version != 6) {
+    if (out->version != 2 && out->version != 4 && out->version != 5 && out->version != 6 &&
+        out->version != 7 && out->version != 8) {
         *err = "unsupported blob version " + std::to_string(out->version) +
-               " (this reader is v2, v4 or v5; v3 is the int8 path with its own reader)";
+               " (this reader is v2, v4..v8; v3 is the int8 path with its own reader)";
         return false;
     }
     const bool variadic = out->version >= 4;
@@ -618,8 +589,10 @@ inline bool parse(std::vector<unsigned char> bytes, Blob* out, std::string* err)
          *
          * 每个数值操作数都是 F32，另加嵌入的**索引**通道可以用 I32：两者都是四字节，所以下面所有尺寸
          * 计算不变；而 `bind()` 仍拒绝把 int32 槽当张量绑——这次放宽只到达那个不是张量的操作数。 */
-        if (slot.dtype != kDtypeF32 && slot.dtype != kDtypeI32 && slot.dtype != kDtypeI8) {
-            *err = "slot " + slot.name + " dtype " + std::to_string(slot.dtype) + " is none of F32, I8 or I32";
+        if (slot.dtype != kDtypeF32 && slot.dtype != kDtypeI32 && slot.dtype != kDtypeI8 &&
+            slot.dtype != 4U && slot.dtype != 5U) {
+            *err = "slot " + slot.name + " dtype " + std::to_string(slot.dtype) +
+                   " is none of F32, I8, I32, F16 or BF16";
             return false;
         }
         /* An int8 slot is only ever a **constant image** here. This executor plans its arena in
@@ -1894,6 +1867,7 @@ inline bool run(Blob& blob, float* arena, std::size_t arena_len, infr_workspace*
 
 struct I8Slot {
     std::string name;
+    std::uint32_t flags = 0;
     std::uint32_t dtype = 0;
     std::uint32_t rank = 0;
     std::uint32_t dims[4] = {0, 0, 0, 0};
@@ -1985,6 +1959,7 @@ inline bool parse_i8(std::vector<unsigned char> bytes, I8Blob* out, std::string*
             slot.dims[axis] = read_u32(p + 24 + (4U * axis));
         }
         slot.byte_len = read_u32(p + 40);
+        slot.flags = p[45];
         slot.quant_kind = p[44];
         float scale = 0.0F;
         std::int32_t zero_point = 0;

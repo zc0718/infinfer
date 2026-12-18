@@ -215,6 +215,143 @@ TEST(GraphI8Exec, AnInt8GraphRunsOnTheProductionExecutor) {
       << "nine bytes plus alignment, not 36";
 }
 
+TEST(GraphI8Exec, AnInt8FcResolvesRequantFromItsThreeScales) {
+  /* The blob stores the input, weight and output scales; it does not store the
+   * resolved requantisation pair. The output slot's stale multiplier (10.0
+   * here) must not be trusted: the expected [1, -1] comes only from
+   * 0.5 * 0.25 / 0.5 = 0.25 applied to [4, -4].
+   *
+   * blob 只存输入、权重、输出三个 scale，不存已解析的再量化对。输出槽里过期的
+   * 乘子（这里 10.0）不能被信任：期望的 [1, -1] 只能由 0.5 * 0.25 / 0.5 =
+   * 0.25 作用在 [4, -4] 上得到。 */
+  ASSERT_EQ(INFR_OK, infr_kernel_init());
+  ASSERT_EQ(INFR_OK, infr_kernel_set_tier(INFR_TIER_SCALAR));
+  infr_graph_slot slots[3] = {i8_slot(4U, 1U, 4U, 0.5),
+                              i8_slot(8U, 2U, 4U, 0.25, true),
+                              i8_slot(2U, 1U, 2U, 0.5)};
+  infr_quant_set_requant(&slots[2].quant, 10.0);
+  const std::uint32_t inputs[2] = {0U, 1U};
+  const std::uint32_t outputs[1] = {2U};
+  const infr_graph_node node = {.op = "fc",
+                                .inputs = inputs,
+                                .input_count = 2U,
+                                .outputs = outputs,
+                                .output_count = 1U};
+  alignas(8) std::uint8_t workspace_bytes[kLegBytes] = {};
+  infr_workspace workspace{};
+  ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes,
+                                         sizeof(workspace_bytes)));
+  alignas(8) std::uint8_t state_bytes[kLegBytes] = {};
+  infr_state_region state{};
+  ASSERT_EQ(INFR_OK, infr_state_init(&state, state_bytes, sizeof(state_bytes)));
+  infr_graph graph{};
+  ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 3U, &node,
+                                     1U, &workspace, nullptr, &state));
+  auto *x = static_cast<std::int8_t *>(infr_graph_slot_data(&graph, 0U));
+  auto *w = static_cast<std::int8_t *>(infr_graph_slot_data(&graph, 1U));
+  const std::int8_t input[4] = {4, -4, 0, 0};
+  const std::int8_t identity[8] = {1, 0, 0, 0, 0, 1, 0, 0};
+  std::memcpy(x, input, sizeof(input));
+  std::memcpy(w, identity, sizeof(identity));
+  ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+  const auto *y = static_cast<const std::int8_t *>(infr_graph_slot_data(&graph, 2U));
+  EXPECT_EQ(1, y[0]);
+  EXPECT_EQ(-1, y[1]);
+}
+
+TEST(GraphI8Exec, AnInt8FcAddsInt32BiasBeforeTheSingleRequantization) {
+  /* The third operand is the int32 accumulator bias. Its values are added
+   * before the one rounding step: [4, -4] + [4, 8] = [8, 4], times the
+   * resolved 0.25 -> [2, 1]. A bias added after requantisation or ignored
+   * gives a different byte.
+   *
+   * 第三操作数是 int32 累加偏置，在唯一一次舍入前加入：
+   * [4, -4] + [4, 8] = [8, 4]，乘已解析的 0.25 -> [2, 1]。若在再量化之后
+   * 再加偏置或忽略偏置，都会给出不同的字节。 */
+  ASSERT_EQ(INFR_OK, infr_kernel_init());
+  ASSERT_EQ(INFR_OK, infr_kernel_set_tier(INFR_TIER_SCALAR));
+  infr_graph_slot slots[4] = {i8_slot(4U, 1U, 4U, 0.5),
+                              i8_slot(8U, 2U, 4U, 0.25, true),
+                              infr_graph_slot{},
+                              i8_slot(2U, 1U, 2U, 0.5)};
+  slots[2].elem_count = 2U;
+  slots[2].rows = 1U;
+  slots[2].cols = 2U;
+  slots[2].dtype = INFR_DTYPE_I32;
+  const std::uint32_t inputs[3] = {0U, 1U, 2U};
+  const std::uint32_t outputs[1] = {3U};
+  const infr_graph_node node = {.op = "fc",
+                                .inputs = inputs,
+                                .input_count = 3U,
+                                .outputs = outputs,
+                                .output_count = 1U};
+  alignas(8) std::uint8_t workspace_bytes[kLegBytes] = {};
+  infr_workspace workspace{};
+  ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes,
+                                         sizeof(workspace_bytes)));
+  alignas(8) std::uint8_t state_bytes[kLegBytes] = {};
+  infr_state_region state{};
+  ASSERT_EQ(INFR_OK, infr_state_init(&state, state_bytes, sizeof(state_bytes)));
+  infr_graph graph{};
+  ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 4U, &node,
+                                     1U, &workspace, nullptr, &state));
+  auto *x = static_cast<std::int8_t *>(infr_graph_slot_data(&graph, 0U));
+  auto *w = static_cast<std::int8_t *>(infr_graph_slot_data(&graph, 1U));
+  auto *b = static_cast<std::int32_t *>(infr_graph_slot_data(&graph, 2U));
+  const std::int8_t input[4] = {4, -4, 0, 0};
+  const std::int8_t identity[8] = {1, 0, 0, 0, 0, 1, 0, 0};
+  const std::int32_t bias[2] = {4, 8};
+  std::memcpy(x, input, sizeof(input));
+  std::memcpy(w, identity, sizeof(identity));
+  std::memcpy(b, bias, sizeof(bias));
+  ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+  const auto *y = static_cast<const std::int8_t *>(infr_graph_slot_data(&graph, 3U));
+  EXPECT_EQ(2, y[0]);
+  EXPECT_EQ(1, y[1]);
+}
+
+TEST(GraphI8Exec, TrainingRefusesNarrowSlotsBeforeAllocating) {
+  /* Reverse bodies and both optimisers index every slot through `float*`.
+   * A slot narrower than a float in GRAD/STEP would be zeroed and stepped four
+   * bytes per element, past the end of the allocation; rejecting it in
+   * `infr_graph_init` keeps the whole training path type-safe while width-4
+   * index slots (embedding tokens) remain legal. EVAL remains free to run the
+   * same narrow graph.
+   *
+   * 反向体与两个优化器都用 `float*` 索引每个槽。GRAD/STEP 里比 float 更窄的槽
+   * 会按每元素四字节清零/更新，越过分配末尾；在 `infr_graph_init` 统一拒绝，才能
+   * 让整条训练路径保持类型安全，同时 width-4 的下标槽（embedding token）仍然合法。
+   * EVAL 仍可运行同一张窄图。 */
+  ASSERT_EQ(INFR_OK, infr_kernel_init());
+  const infr_graph_mode modes[2] = {INFR_GRAPH_GRAD, INFR_GRAPH_STEP};
+  for (infr_graph_mode mode : modes) {
+    infr_graph_slot slots[2] = {i8_slot(4U, 1U, 4U, 0.5),
+                                i8_slot(4U, 1U, 4U, 0.5)};
+    const std::uint32_t relu_in[1] = {0U};
+    const std::uint32_t relu_out[1] = {1U};
+    const infr_graph_node node = {.op = "relu",
+                                  .inputs = relu_in,
+                                  .input_count = 1U,
+                                  .outputs = relu_out,
+                                  .output_count = 1U};
+    alignas(8) std::uint8_t workspace_bytes[kLegBytes] = {};
+    alignas(8) std::uint8_t arena_bytes[kLegBytes] = {};
+    infr_workspace workspace{};
+    infr_activation_region activation{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes,
+                                           sizeof(workspace_bytes)));
+    ASSERT_EQ(INFR_OK,
+              infr_activation_init(&activation, arena_bytes, sizeof(arena_bytes)));
+    infr_graph graph{};
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED,
+              infr_graph_init(&graph, mode, slots, 2U, &node, 1U, &workspace,
+                              &activation, nullptr))
+        << "mode " << static_cast<int>(mode);
+    EXPECT_EQ(0U, infr_workspace_used(&workspace));
+    EXPECT_EQ(0U, infr_activation_used(&activation));
+  }
+}
+
 TEST(GraphI8Exec, ALegacySlotWithNoDtypeIsStillFloat) {
   /* `dtype == 0` is what a caller written before the member existed leaves
    * behind, and every graph written then was f32. This is the one case that

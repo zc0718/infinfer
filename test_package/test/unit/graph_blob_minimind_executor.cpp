@@ -166,6 +166,19 @@ void expect_both_paths_agree(const std::string& fixture) {
     const std::vector<std::uint8_t> bytes = read_bytes(fixture + "/model.blob");
     ASSERT_FALSE(bytes.empty());
 
+    /* A small build profile deliberately cannot hold the full decoder fixture; the
+     * capacity refusal itself is proved by the synthetic preflight test instead. */
+    infr_blob_graph probe{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &probe));
+    infr_plan_preflight preflight{};
+    const infr_status fitted = infr_blob_graph_plan_preflight(&probe, &preflight);
+    if (fitted == INFR_ERR_BUFFER_TOO_SMALL) {
+        GTEST_SKIP() << "fixture needs " << preflight.plan.slot_count << " slots and " << preflight.plan.node_count
+                     << " nodes; compiled profile allows " << preflight.available_slots << " and "
+                     << preflight.available_nodes;
+    }
+    ASSERT_EQ(INFR_OK, fitted);
+
     ASSERT_EQ(INFR_OK, infr_kernel_init());
     ASSERT_EQ(INFR_OK, infr_kernel_set_tier(INFR_TIER_SCALAR));
 

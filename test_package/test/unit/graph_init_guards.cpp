@@ -204,4 +204,39 @@ TEST(GraphInitGuards, RefusesAnOperatorTheTableDoesNotHave) {
               INFR_ERR_UNSUPPORTED);
 }
 
+TEST(GraphInitRollback, AllocationFailureLeavesLegsAndGraphUntouched) {
+    Declaration declaration;
+    infr_graph_slot slots[2] = {make_slot(4U, INFR_DTYPE_F32), make_slot(4U, INFR_DTYPE_F32)};
+    infr_graph_node nodes[2] = {declaration.input, declaration.output};
+
+    std::vector<std::uint8_t> workspace_storage(16U, 0U);
+    infr_workspace workspace{};
+    ASSERT_EQ(infr_workspace_init(&workspace, workspace_storage.data(), workspace_storage.size()), INFR_OK);
+    infr_graph graph{};
+    EXPECT_EQ(infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 2U, nodes, 2U, &workspace, nullptr, nullptr),
+              INFR_ERR_BUFFER_TOO_SMALL);
+    EXPECT_EQ(0U, infr_workspace_used(&workspace));
+    EXPECT_EQ(0U, graph.slot_count);
+    EXPECT_EQ(nullptr, graph.slots);
+    EXPECT_EQ(nullptr, graph.workspace);
+
+    std::vector<std::uint8_t> state_storage(16U, 0U);
+    std::vector<std::uint8_t> activation_storage(64U, 0U);
+    infr_state_region state{};
+    infr_activation_region activation{};
+    ASSERT_EQ(infr_state_init(&state, state_storage.data(), state_storage.size()), INFR_OK);
+    ASSERT_EQ(infr_activation_init(&activation, activation_storage.data(), activation_storage.size()), INFR_OK);
+    infr_graph_slot parameters[2] = {make_slot(4U, INFR_DTYPE_F32), make_slot(4U, INFR_DTYPE_F32)};
+    parameters[0].is_parameter = 1U;
+    parameters[1].is_parameter = 1U;
+    infr_graph graph_grad{};
+    EXPECT_EQ(infr_graph_init(&graph_grad, INFR_GRAPH_GRAD, parameters, 2U, nodes, 2U, nullptr, &activation,
+                              &state),
+              INFR_ERR_BUFFER_TOO_SMALL);
+    EXPECT_EQ(0U, infr_state_used(&state));
+    EXPECT_EQ(0U, infr_activation_used(&activation));
+    EXPECT_EQ(0U, graph_grad.slot_count);
+    EXPECT_EQ(nullptr, graph_grad.activation);
+}
+
 } // namespace

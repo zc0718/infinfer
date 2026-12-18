@@ -646,8 +646,15 @@ TEST(GraphBlobBridge, LstmFusedAndSvdfTranslateTheirTypedParameters) {
         EXPECT_EQ(2U, b.plan.node_count);
         EXPECT_EQ(8U, b.plan.edge_count);
         EXPECT_EQ(12U, b.plan.param_bytes);
-        EXPECT_EQ(48U, b.plan.state_bytes);
-        EXPECT_EQ(44U, b.plan.workspace_bytes);
+        /* `svdf_state` is a persistent runtime slot, so its 24 bytes are now on the state leg
+         * (48 -> 72) rather than the workspace leg (44 -> 20). The flag was read into
+         * `infr_blob_slot` but dropped before the graph; this expectation moves with the fix.
+         *
+         * `svdf_state` 是持久运行期槽，因此它的 24 字节现在记在持久腿（48 -> 72）而不是工作区腿
+         * （44 -> 20）。这个标志原先读进 `infr_blob_slot` 却在进入图之前被丢掉；这条期望随修复
+         * 一起移动。 */
+        EXPECT_EQ(72U, b.plan.state_bytes);
+        EXPECT_EQ(20U, b.plan.workspace_bytes);
         ASSERT_TRUE(build_and_init(&b, 1U << 20U));
         ASSERT_STREQ("svdf", b.nodes[1].op);
         ASSERT_NE(nullptr, b.nodes[1].params);
@@ -661,6 +668,7 @@ TEST(GraphBlobBridge, LstmFusedAndSvdfTranslateTheirTypedParameters) {
         EXPECT_EQ(3U, b.nodes[1].inputs[4]) << "the bias is the fifth operand";
         EXPECT_EQ(b.nodes[1].inputs[3], b.nodes[1].outputs[1]);
         EXPECT_EQ(0U, b.slots[4].is_parameter) << "the memory slot is runtime, not a constant";
+        EXPECT_EQ(1U, b.slots[4].persistent) << "the persistent flag reaches the graph slot";
 
         uint32_t input_index = 0U;
         uint32_t output_index = 0U;
@@ -1222,4 +1230,90 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT),
                   infr_blob_graph_constants(&unopened, &graph));
     }
+}
+
+TEST(GraphBlobBridge, PlanPreflightReportsNeedsAgainstProfileCaps) {
+    infr_runtime_profile profile{};
+    ASSERT_EQ(INFR_OK, infr_runtime_limits(&profile));
+
+    const auto fits_bytes = make_v4_blob({runtime_slot("x", 4U)}, {input_node(0U)});
+    infr_blob_graph fits{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(fits_bytes.data(), static_cast<std::uint32_t>(fits_bytes.size()),
+                                            &fits));
+    infr_plan_preflight fitting{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_preflight(&fits, &fitting));
+    EXPECT_EQ(static_cast<std::uint32_t>(sizeof(infr_plan_preflight)), fitting.struct_size);
+    EXPECT_EQ(INFR_PLAN_PREFLIGHT_VERSION, fitting.version);
+    EXPECT_EQ(1U, fitting.plan.slot_count);
+    EXPECT_EQ(1U, fitting.plan.node_count);
+    EXPECT_EQ(profile.graph_max_slots, fitting.available_slots);
+    EXPECT_EQ(profile.graph_max_nodes, fitting.available_nodes);
+    EXPECT_EQ(0U, fitting.deficit_slots);
+    EXPECT_EQ(0U, fitting.deficit_nodes);
+
+    /* The same 33-slot/33-node blob is accepted by the default profile and refused by the
+     * 32-slot profile; the branch follows the caps compiled into this test binary. */
+    constexpr std::uint32_t kProbeSlots = 33U;
+    std::vector<SyntheticSlot> probe_slots;
+    std::vector<SyntheticNode> probe_nodes;
+    for (std::uint32_t i = 0U; i < kProbeSlots; ++i) {
+        probe_slots.push_back(runtime_slot(("p" + std::to_string(i)).c_str(), 1U));
+        probe_nodes.push_back(input_node(i));
+    }
+    const auto probe_bytes = make_v4_blob(probe_slots, probe_nodes);
+    infr_blob_graph probe_blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(probe_bytes.data(), static_cast<std::uint32_t>(probe_bytes.size()),
+                                            &probe_blob));
+    infr_blob_plan probe_plan{};
+    infr_plan_preflight probe_preflight{};
+    if (profile.graph_max_slots >= kProbeSlots && profile.graph_max_nodes >= kProbeSlots) {
+        ASSERT_EQ(INFR_OK, infr_blob_graph_plan(&probe_blob, &probe_plan));
+        EXPECT_EQ(kProbeSlots, probe_plan.slot_count);
+        EXPECT_EQ(kProbeSlots, probe_plan.node_count);
+        ASSERT_EQ(INFR_OK, infr_blob_graph_plan_preflight(&probe_blob, &probe_preflight));
+        EXPECT_EQ(0U, probe_preflight.deficit_slots);
+        EXPECT_EQ(0U, probe_preflight.deficit_nodes);
+    } else {
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan(&probe_blob, &probe_plan));
+        ASSERT_EQ(INFR_ERR_BUFFER_TOO_SMALL, infr_blob_graph_plan_preflight(&probe_blob, &probe_preflight));
+        EXPECT_EQ(kProbeSlots, probe_preflight.plan.slot_count);
+        EXPECT_EQ(kProbeSlots, probe_preflight.plan.node_count);
+        EXPECT_EQ(kProbeSlots > profile.graph_max_slots ? kProbeSlots - profile.graph_max_slots : 0U,
+                  probe_preflight.deficit_slots);
+        EXPECT_EQ(kProbeSlots > profile.graph_max_nodes ? kProbeSlots - profile.graph_max_nodes : 0U,
+                  probe_preflight.deficit_nodes);
+    }
+
+    const std::uint32_t over = profile.graph_max_slots + 1U;
+    std::vector<SyntheticSlot> slots;
+    std::vector<SyntheticNode> nodes;
+    slots.reserve(over);
+    nodes.reserve(over);
+    for (std::uint32_t i = 0U; i < over; ++i) {
+        slots.push_back(runtime_slot(("s" + std::to_string(i)).c_str(), 1U));
+        nodes.push_back(input_node(i));
+    }
+    const auto over_bytes = make_v4_blob(slots, nodes);
+    infr_blob_graph too_large{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(over_bytes.data(), static_cast<std::uint32_t>(over_bytes.size()),
+                                            &too_large));
+    infr_blob_plan strict{};
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan(&too_large, &strict));
+    infr_plan_preflight preflight{};
+    EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL, infr_blob_graph_plan_preflight(&too_large, &preflight));
+    EXPECT_EQ(static_cast<std::uint32_t>(sizeof(infr_plan_preflight)), preflight.struct_size);
+    EXPECT_EQ(INFR_PLAN_PREFLIGHT_VERSION, preflight.version);
+    EXPECT_EQ(over, preflight.plan.slot_count);
+    EXPECT_EQ(over, preflight.plan.node_count);
+    EXPECT_EQ(profile.graph_max_slots, preflight.available_slots);
+    EXPECT_EQ(profile.graph_max_nodes, preflight.available_nodes);
+    EXPECT_EQ(1U, preflight.deficit_slots);
+    EXPECT_EQ(1U, preflight.deficit_nodes);
+
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_plan_preflight(nullptr, &preflight));
+    infr_blob_graph unopened{};
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_plan_preflight(&unopened, &preflight));
+    infr_plan_preflight undersized{};
+    undersized.struct_size = 1U;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_plan_preflight(&fits, &undersized));
 }

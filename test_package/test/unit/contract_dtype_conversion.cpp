@@ -58,6 +58,90 @@ TEST(ContractDtypeConversion, SizesIncludeBothNarrowFloats) {
     EXPECT_EQ(0U, infr_dtype_size(static_cast<infr_dtype>(99)));
 }
 
+TEST(ContractDtypeConversion, FactQueryMatchesTheGeneratedBuiltinTable) {
+    struct Expected {
+        infr_dtype dtype;
+        std::uint32_t size;
+        std::uint32_t wire_code;
+        std::uint8_t is_float;
+        std::uint8_t is_signed;
+        std::uint8_t stored;
+        const char* name;
+        const char* numpy;
+    };
+    const Expected rows[] = {
+        {INFR_DTYPE_F32, 4U, 1U, 1U, 1U, 1U, "f32", "float32"},
+        {INFR_DTYPE_I8, 1U, 2U, 0U, 1U, 1U, "i8", "int8"},
+        {INFR_DTYPE_U8, 1U, 0U, 0U, 0U, 0U, "u8", "uint8"},
+        {INFR_DTYPE_I16, 2U, 0U, 0U, 1U, 0U, "i16", "int16"},
+        {INFR_DTYPE_I32, 4U, 3U, 0U, 1U, 1U, "i32", "int32"},
+        {INFR_DTYPE_F16, 2U, 4U, 1U, 1U, 1U, "f16", "float16"},
+        {INFR_DTYPE_BF16, 2U, 5U, 1U, 1U, 1U, "bf16", "uint16"},
+    };
+    for (const Expected& row : rows) {
+        const infr_dtype_info* info = infr_dtype_get_info(row.dtype);
+        ASSERT_NE(nullptr, info) << row.name;
+        EXPECT_EQ(row.dtype, info->dtype);
+        EXPECT_EQ(row.size, info->size);
+        EXPECT_EQ(row.wire_code, info->wire_code);
+        EXPECT_EQ(row.is_float, info->is_float);
+        EXPECT_EQ(row.is_signed, info->is_signed);
+        EXPECT_EQ(row.stored, info->stored);
+        EXPECT_STREQ(row.name, info->name);
+        EXPECT_STREQ(row.numpy, info->numpy);
+        EXPECT_NE(nullptr, info->onnx);
+        EXPECT_NE('\0', info->onnx[0]);
+        EXPECT_NE(nullptr, info->tflite);
+        EXPECT_NE('\0', info->tflite[0]);
+    }
+    EXPECT_EQ(nullptr, infr_dtype_get_info(static_cast<infr_dtype>(0)));
+    EXPECT_EQ(nullptr, infr_dtype_get_info(static_cast<infr_dtype>(99)));
+}
+
+TEST(ContractDtypeConversion, QuantKindsAndDtypeMasksAreGenerated) {
+    const infr_quant_kind_info* none = infr_quant_kind_get_info(INFR_QUANT_NONE);
+    const infr_quant_kind_info* tensor = infr_quant_kind_get_info(INFR_QUANT_PER_TENSOR);
+    const infr_quant_kind_info* channel = infr_quant_kind_get_info(INFR_QUANT_PER_CHANNEL);
+    const infr_quant_kind_info* group = infr_quant_kind_get_info(INFR_QUANT_PER_GROUP);
+    ASSERT_NE(nullptr, none);
+    ASSERT_NE(nullptr, tensor);
+    ASSERT_NE(nullptr, channel);
+    ASSERT_NE(nullptr, group);
+    EXPECT_STREQ("none", none->name);
+    EXPECT_EQ(0U, none->uses_scale);
+    EXPECT_EQ(0U, none->uses_zero_point);
+    EXPECT_EQ(1U, tensor->uses_scale);
+    EXPECT_EQ(1U, tensor->uses_zero_point);
+    EXPECT_EQ(0U, tensor->per_channel);
+    EXPECT_EQ(1U, channel->per_channel);
+    EXPECT_EQ(0U, channel->per_group);
+    EXPECT_EQ(1U, group->per_group);
+    EXPECT_EQ(0U, group->uses_zero_point);
+    EXPECT_EQ(nullptr, infr_quant_kind_get_info(static_cast<infr_quant_kind>(99)));
+
+    const infr_dtype_info* f32 = infr_dtype_get_info(INFR_DTYPE_F32);
+    const infr_dtype_info* i8 = infr_dtype_get_info(INFR_DTYPE_I8);
+    const infr_dtype_info* i16 = infr_dtype_get_info(INFR_DTYPE_I16);
+    const infr_dtype_info* bf16 = infr_dtype_get_info(INFR_DTYPE_BF16);
+    ASSERT_NE(nullptr, f32);
+    ASSERT_NE(nullptr, i8);
+    ASSERT_NE(nullptr, i16);
+    ASSERT_NE(nullptr, bf16);
+    EXPECT_EQ((1U << INFR_QUANT_NONE) | (1U << INFR_QUANT_PER_TENSOR), f32->quant_mask);
+    EXPECT_EQ((1U << INFR_QUANT_NONE) | (1U << INFR_QUANT_PER_TENSOR) |
+                  (1U << INFR_QUANT_PER_CHANNEL) | (1U << INFR_QUANT_PER_GROUP),
+              i8->quant_mask);
+    EXPECT_EQ(1U << INFR_QUANT_PER_TENSOR, i16->quant_mask);
+    EXPECT_EQ(1U << INFR_QUANT_NONE, bf16->quant_mask);
+    EXPECT_EQ(2U, f32->since_version);
+    EXPECT_EQ(7U, bf16->since_version);
+    EXPECT_EQ(0U, i16->since_version);
+    EXPECT_EQ(1U, f32->onnx_code);
+    EXPECT_EQ(0U, f32->tflite_code);
+    EXPECT_EQ(3U, i8->onnx_code);
+    EXPECT_EQ(9U, i8->tflite_code);
+}
+
 TEST(ContractDtypeConversion, Binary16KnownEncodingsAndRounding) {
     EXPECT_EQ(0x3C00U, infr_f16_from_f32(1.0F));
     EXPECT_EQ(0xC000U, infr_f16_from_f32(-2.0F));

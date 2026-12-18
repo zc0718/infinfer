@@ -275,6 +275,8 @@ TEST(BlobGraphPublic, AV7SlotRefusesUnknownOrPreV7DtypeCodes) {
                                             &unknown_blob));
     infr_blob_slot slot{};
     EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_slot(&unknown_blob, 0U, &slot));
+    EXPECT_EQ(static_cast<infr_dtype>(0), slot.dtype)
+        << "an unknown stored code must not be reinterpreted as f32";
 
     std::vector<unsigned char> old = bytes;
     old[8U] = 6U; /* version 6: same node stride, but it predates stored codes 4 and 5 */
@@ -283,4 +285,94 @@ TEST(BlobGraphPublic, AV7SlotRefusesUnknownOrPreV7DtypeCodes) {
               infr_blob_graph_open(old.data(), static_cast<uint32_t>(old.size()), &old_blob));
     EXPECT_EQ(6U, old_blob.version);
     EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_slot(&old_blob, 0U, &slot));
+}
+
+TEST(BlobGraphPublic, APersistentSlotIsAllocatedFromTheStateLeg) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    infr_graph_slot slots[2]{};
+    for (auto& slot : slots) {
+        slot.elem_count = 4U;
+        slot.rows = 1U;
+        slot.cols = 4U;
+        slot.dtype = INFR_DTYPE_F32;
+    }
+    slots[0].persistent = 1U;
+    const std::uint32_t node_in[1] = {0U};
+    const std::uint32_t node_out[1] = {1U};
+    const infr_graph_node node = {.op = "relu",
+                                  .inputs = node_in,
+                                  .input_count = 1U,
+                                  .outputs = node_out,
+                                  .output_count = 1U};
+    alignas(8) std::uint8_t workspace_bytes[64] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK,
+              infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    infr_graph no_state{};
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              infr_graph_init(&no_state, INFR_GRAPH_EVAL, slots, 2U, &node, 1U, &workspace,
+                              nullptr, nullptr))
+        << "a persistent runtime slot requires the state leg";
+    alignas(8) std::uint8_t state_bytes[64] = {};
+    infr_state_region state{};
+    ASSERT_EQ(INFR_OK, infr_state_init(&state, state_bytes, sizeof(state_bytes)));
+    infr_graph graph{};
+    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 2U, &node, 1U,
+                                       &workspace, nullptr, &state));
+    EXPECT_EQ(4U * sizeof(float), infr_state_used(&state));
+    EXPECT_EQ(4U * sizeof(float), infr_workspace_used(&workspace));
+    auto* x = static_cast<float*>(infr_graph_slot_data(&graph, 0U));
+    const float input[4] = {-1.0F, 2.0F, 0.0F, 3.0F};
+    std::memcpy(x, input, sizeof(input));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+    const auto* y = static_cast<const float*>(infr_graph_slot_data(&graph, 1U));
+    EXPECT_FLOAT_EQ(0.0F, y[0]);
+    EXPECT_FLOAT_EQ(2.0F, y[1]);
+    EXPECT_FLOAT_EQ(0.0F, y[2]);
+    EXPECT_FLOAT_EQ(3.0F, y[3]);
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+    EXPECT_FLOAT_EQ(3.0F, y[3]) << "the persistent input must survive a second pass";
+}
+
+TEST(BlobGraphPublic, NamedSlotBitsReachTheTranslatedGraphSlot) {
+    std::vector<unsigned char> bytes(24U + 60U, 0U);
+    std::memcpy(bytes.data(), "INFRKAT\0", 8U);
+    const uint32_t version = 3U;
+    const uint32_t node_count = 0U;
+    const uint32_t slot_count = 1U;
+    std::memcpy(bytes.data() + 8U, &version, sizeof version);
+    std::memcpy(bytes.data() + 12U, &node_count, sizeof node_count);
+    std::memcpy(bytes.data() + 16U, &slot_count, sizeof slot_count);
+    const std::size_t slot = 24U;
+    std::memcpy(bytes.data() + slot, "w", 2U);
+    const uint32_t dtype = 1U;
+    const uint32_t rank = 1U;
+    const uint32_t dims[4] = {4U, 0U, 0U, 0U};
+    const uint32_t byte_len = 0U;
+    std::memcpy(bytes.data() + slot + 16U, &dtype, sizeof dtype);
+    std::memcpy(bytes.data() + slot + 20U, &rank, sizeof rank);
+    std::memcpy(bytes.data() + slot + 24U, dims, sizeof dims);
+    std::memcpy(bytes.data() + slot + 40U, &byte_len, sizeof byte_len);
+    bytes[slot + 45U] = 3U; /* persistent | weight_tile4 */
+
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_open(bytes.data(), static_cast<uint32_t>(bytes.size()), &blob));
+    infr_blob_slot record{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_slot(&blob, 0U, &record));
+    EXPECT_EQ(1U, record.persistent);
+    EXPECT_EQ(1U, record.weight_layout);
+    EXPECT_EQ(3U, record.flags);
+
+    infr_blob_plan plan{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan(&blob, &plan));
+    EXPECT_EQ(1U, plan.slot_count);
+    EXPECT_EQ(0U, plan.node_count);
+    EXPECT_EQ(16U, plan.state_bytes) << "persistent runtime slot belongs on the state leg";
+    EXPECT_EQ(0U, plan.workspace_bytes);
+    infr_graph_slot translated{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_build(&blob, &translated, 1U, nullptr, 0U, nullptr, 0U,
+                                             nullptr, 0U));
+    EXPECT_EQ(1U, translated.persistent);
+    EXPECT_EQ(INFR_WEIGHT_K_MAJOR_TILE4, translated.quant.weight_layout);
 }
