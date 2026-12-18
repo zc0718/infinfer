@@ -90,11 +90,18 @@ def mask(text):
     out = list(text)
     i = 0
     n = len(text)
-    state = None  # None | 'line' | 'block' | 'str' | 'chr'
+    state = None  # None | 'line' | 'block' | 'str' | 'chr' | 'pp'
     while i < n:
         char = text[i]
         nxt = text[i + 1] if i + 1 < n else ""
         if state is None:
+            if char == "#" and text[text.rfind("\n", 0, i) + 1:i].strip() == "":
+                # Preprocessor directive lines are not C initialiser elements; keep
+                # blanking through backslash continuations but preserve newlines.
+                state = "pp"
+                out[i] = " "
+                i += 1
+                continue
             if char == "/" and nxt == "/":
                 state = "line"
                 out[i] = out[i + 1] = " "
@@ -114,9 +121,10 @@ def mask(text):
             else:
                 i += 1
             continue
-        if state == "line":
+        if state in ("line", "pp"):
             if char == "\n":
-                state = None
+                continued = state == "pp" and i > 0 and text[i - 1] == "\\"
+                state = "pp" if continued else None
             else:
                 out[i] = " "
             i += 1
@@ -377,6 +385,11 @@ typedef struct other { int a; } other_t;
         (
             "I1 array, all designated",
             "static const pub_t rows[] = {\n    {.a = 1, .b = 2.0f},\n    {.a = 3, .b = 4.0f},\n};",
+            None,
+        ),
+        (
+            "I1 array with a preprocessor guard between elements",
+            "static const pub_t rows[] = {\n    {.a = 1, .b = 2.0f},\n#if defined(USE_B)\n    {.a = 3, .b = 4.0f},\n#endif\n};",
             None,
         ),
         ("I1 partial zero fill", "void f(void) { pub_t v = {0, 1}; }", (1, "1")),

@@ -53,8 +53,20 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 # 写出器现在随库走；`qa/prep/blobfmt.py` 是给几十个 `import blobfmt` 的 QA 脚本保留的再导出
 # shim。门禁读**真模块**：读 shim 会找不到 `OP` 表——这个门禁就是这样红了却没人发现。
 WRITER = ROOT / "api" / "infinfer_import" / "blobfmt.py"
+PY_VOCAB = ROOT / "api" / "infinfer_import" / "vocab_py_generated.py"
+MANIFEST = ROOT / "src" / "spec" / "vocab.yml"
 C_READER = ROOT / ".github" / "project" / "qa" / "kat" / "blob_graph.c"
 CPP_READER = ROOT / "test_package" / "test" / "unit" / "blob_graph.hpp"
+C_CODES = ROOT / ".github" / "project" / "qa" / "kat" / "vocab_generated_kat.h"
+CPP_CODES = ROOT / "test_package" / "test" / "unit" / "vocab_generated_test.hpp"
+
+
+def manifest_table(path: pathlib.Path) -> dict:
+    """The format vocabulary in the hand-written L0 manifest."""
+    import yaml
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return {item["name"].upper(): int(item["code"]) for item in data.get("ops", [])}
 
 # An op a reader deliberately does not run, with the reason. Deleting an entry is a decision; adding
 # one without a reason is how a missing arm becomes invisible again.
@@ -157,26 +169,32 @@ def cpp_arms(text: str) -> set:
 
 def check(source_root: pathlib.Path = ROOT) -> list:
     problems = []
-    prep = source_root / "api" / "infinfer_import" / "blobfmt.py"
+    py_vocab = source_root / "api" / "infinfer_import" / "vocab_py_generated.py"
+    manifest = source_root / "src" / "spec" / "vocab.yml"
     c_reader = source_root / ".github" / "project" / "qa" / "kat" / "blob_graph.c"
     cpp_reader = source_root / "test_package" / "test" / "unit" / "blob_graph.hpp"
+    c_codes = source_root / ".github" / "project" / "qa" / "kat" / "vocab_generated_kat.h"
+    cpp_codes = source_root / "test_package" / "test" / "unit" / "vocab_generated_test.hpp"
 
-    reference = python_table(prep.read_text(encoding="utf-8"))
+    reference = manifest_table(manifest)
+    py_ref = python_table(py_vocab.read_text(encoding="utf-8"))
     c_text = c_reader.read_text(encoding="utf-8")
     cpp_text = cpp_reader.read_text(encoding="utf-8")
-    c_ref = c_table(c_text)
-    cpp_ref = cpp_table(cpp_text)
+    c_codes_text = c_codes.read_text(encoding="utf-8")
+    cpp_codes_text = cpp_codes.read_text(encoding="utf-8")
+    c_ref = c_table(c_codes_text)
+    cpp_ref = cpp_table(cpp_codes_text)
 
-    # V1: same names, same codes, in all three.
-    for label, table in (("C reader", c_ref), ("C++ reader", cpp_ref)):
+    # V1: same names, same codes, in the manifest and every spelling.
+    for label, table in (("Python writer", py_ref), ("C reader", c_ref), ("C++ reader", cpp_ref)):
         for name, code in sorted(reference.items()):
             if name not in table:
-                problems.append(f"V1 {label} has no code for '{name}' ({code}); blobfmt.OP declares it")
+                problems.append(f"V1 {label} has no code for '{name}' ({code}); vocab.yml declares it")
             elif table[name] != code:
-                problems.append(f"V1 {label} spells '{name}' as {table[name]}, blobfmt.OP says {code}")
+                problems.append(f"V1 {label} spells '{name}' as {table[name]}, vocab.yml says {code}")
         for name, code in sorted(table.items()):
             if name not in reference:
-                problems.append(f"V1 {label} invents '{name}' = {code}, which blobfmt.OP does not declare")
+                problems.append(f"V1 {label} invents '{name}' = {code}, which vocab.yml does not declare")
 
     # V2: dispatch agrees with the vocabulary, per reader, with the absences named.
     for label, arms, absent in (("C reader", c_arms(c_text), ABSENT["c"]),
@@ -185,9 +203,21 @@ def check(source_root: pathlib.Path = ROOT) -> list:
             problems.append(f"V2 {label} declares '{name}' but has no arm for it and does not list "
                             "it in ABSENT")
         for name in sorted(set(absent) - set(reference)):
-            problems.append(f"V2 ABSENT names '{name}', which blobfmt.OP does not declare")
+            problems.append(f"V2 ABSENT names '{name}', which vocab.yml does not declare")
         for name in sorted(arms - set(reference)):
-            problems.append(f"V2 {label} has an arm for '{name}', which is not in blobfmt.OP")
+            problems.append(f"V2 {label} has an arm for '{name}', which is not in vocab.yml")
+
+    # V3: the reader constants are generated, not hand-written. A reader that
+    # spells its own numeric op table would drift independently of the manifest
+    # even when the current values happen to match.
+    if '#include "vocab_generated_kat.h"' not in c_text:
+        problems.append("V3 C reader does not include vocab_generated_kat.h")
+    if re.search(r"^#define KAT_BLOB_OP_[A-Z0-9_]+ \d+U", c_text, re.M):
+        problems.append("V3 C reader hand-writes KAT_BLOB_OP_* numeric constants")
+    if '#include "vocab_generated_test.hpp"' not in cpp_text:
+        problems.append("V3 C++ reader does not include vocab_generated_test.hpp")
+    if re.search(r"^constexpr std::uint8_t kOp[A-Za-z0-9]+ = \d+;", cpp_text, re.M):
+        problems.append("V3 C++ reader hand-writes kOp* numeric constants")
     return problems
 
 
@@ -200,43 +230,68 @@ def selftest() -> int:
     failures = []
     with tempfile.TemporaryDirectory() as scratch:
         root = pathlib.Path(scratch)
-        for rel in ("api/infinfer_import/blobfmt.py", ".github/project/qa/kat/blob_graph.c",
-                    "test_package/test/unit/blob_graph.hpp"):
+        for rel in ("api/infinfer_import/vocab_py_generated.py", "src/spec/vocab.yml",
+                    ".github/project/qa/kat/blob_graph.c", "test_package/test/unit/blob_graph.hpp",
+                    ".github/project/qa/kat/vocab_generated_kat.h",
+                    "test_package/test/unit/vocab_generated_test.hpp"):
             target = root / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text((ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
         if check(root):
             failures.append("the clean copy was refused")
 
-        c_file = root / ".github/project/qa/kat/blob_graph.c"
-        good_c = c_file.read_text(encoding="utf-8")
-        c_file.write_text(good_c.replace("#define KAT_BLOB_OP_FC 4U", "#define KAT_BLOB_OP_FC 41U", 1),
-                          encoding="utf-8")
+        c_codes = root / ".github/project/qa/kat/vocab_generated_kat.h"
+        good_c_codes = c_codes.read_text(encoding="utf-8")
+        c_codes.write_text(good_c_codes.replace("#define KAT_BLOB_OP_FC 4U", "#define KAT_BLOB_OP_FC 41U", 1),
+                           encoding="utf-8")
         if not any("V1 C reader spells 'FC' as 41" in p for p in check(root)):
             failures.append("a renamed code was accepted")
-        c_file.write_text(good_c, encoding="utf-8")
+        c_codes.write_text(good_c_codes, encoding="utf-8")
 
-        cpp_file = root / "test_package/test/unit/blob_graph.hpp"
-        good_cpp = cpp_file.read_text(encoding="utf-8")
-        cpp_file.write_text(good_cpp.replace("constexpr std::uint8_t kOpMul = 5;", "", 1),
-                            encoding="utf-8")
+        cpp_codes = root / "test_package/test/unit/vocab_generated_test.hpp"
+        good_cpp_codes = cpp_codes.read_text(encoding="utf-8")
+        cpp_codes.write_text(good_cpp_codes.replace("constexpr std::uint8_t kOpMul = 5;", "", 1),
+                             encoding="utf-8")
         if not any("V1 C++ reader has no code for 'MUL'" in p for p in check(root)):
             failures.append("a dropped constant was accepted")
-        cpp_file.write_text(good_cpp, encoding="utf-8")
+        cpp_codes.write_text(good_cpp_codes, encoding="utf-8")
 
+        c_file = root / ".github/project/qa/kat/blob_graph.c"
+        good_c = c_file.read_text(encoding="utf-8")
         c_file.write_text(good_c.replace("} else if (node->op == KAT_BLOB_OP_FC) {",
                                          "} else if (node->op == KAT_BLOB_OP_NMS) {", 1),
                           encoding="utf-8")
         if not any("V2 C reader declares 'FC' but has no arm" in p for p in check(root)):
             failures.append("a missing arm was accepted")
         c_file.write_text(good_c, encoding="utf-8")
+        c_file.write_text(good_c + "\n#define KAT_BLOB_OP_FC 4U\n", encoding="utf-8")
+        if not any("hand-writes KAT_BLOB_OP_*" in p for p in check(root)):
+            failures.append("a hand-written C op constant was accepted")
+        c_file.write_text(good_c, encoding="utf-8")
+
+        manifest_file = root / "src/spec/vocab.yml"
+        good_manifest = manifest_file.read_text(encoding="utf-8")
+        manifest_file.write_text(
+            good_manifest.replace("\nactivations:\n", "\n  - {name: probe, code: 37}\n\nactivations:\n", 1),
+            encoding="utf-8")
+        py_file = root / "api/infinfer_import/vocab_py_generated.py"
+        good_py = py_file.read_text(encoding="utf-8")
+        py_file.write_text(good_py.replace("OP = {\n", "OP = {\n    \"probe\": 37,\n", 1), encoding="utf-8")
+        reported = check(root)
+        if not (any("V1 C reader has no code for 'PROBE'" in p for p in reported)
+                and any("V1 C++ reader has no code for 'PROBE'" in p for p in reported)):
+            failures.append("a manifest-only op did not expose both readers as divergent")
+        else:
+            print("[blob-vocab:selftest] ok a manifest-only op makes both readers diverge visibly")
+        manifest_file.write_text(good_manifest, encoding="utf-8")
+        py_file.write_text(good_py, encoding="utf-8")
 
     for line in failures:
         print(f"[blob-vocab:selftest] FAIL {line}")
     if failures:
         return 1
-    print("[blob-vocab:selftest] OK (a renamed code, a dropped constant and a missing arm are each "
-          "reported)")
+    print("[blob-vocab:selftest] OK (a renamed code, a dropped constant, a missing arm and a "
+          "hand-written C table are each reported)")
     return 0
 
 
@@ -253,9 +308,9 @@ def main() -> int:
         print(f"[blob-vocab] {len(problems)} problem(s): the format's vocabulary is spelled more than "
               "once, or a reader's dispatch disagrees with it")
         return 1
-    reference = python_table((WRITER).read_text(encoding="utf-8"))
+    reference = manifest_table(MANIFEST)
     absent = sum(len(entry) for entry in ABSENT.values())
-    print(f"[blob-vocab] OK (2 check(s): {len(reference)} op code(s) in three tables, dispatch covers "
+    print(f"[blob-vocab] OK (2 check(s): {len(reference)} op code(s) in vocab.yml + generated writer table + reader tables, dispatch covers "
           f"them with {absent} named absence(s))")
     return 0
 

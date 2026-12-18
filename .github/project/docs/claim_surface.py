@@ -9,7 +9,8 @@ at what level" on its first screen, and typing that table by hand makes a second
 source of truth: the level would drift the first time a claim is promoted.
 
 So the block is a **rendering** of the ledger, with a comparator in CI (`--check`)
-and a selftest that proves a changed level is visible. It mirrors the `perf` block
+and a selftest that proves a changed level, verdict total or `not_claimed` text is
+visible. It mirrors the `perf` block
 that `performance_surface.py` already owns: the README is a schema, not prose.
 
 为什么要有这个脚本
@@ -52,6 +53,23 @@ def cell(text: str) -> str:
     return str(text).replace("|", "\\|").replace("\n", " ")
 
 
+def verdict_text(value) -> str:
+    """Render verdict totals without losing their labels."""
+    if isinstance(value, dict):
+        return ", ".join("%s=%s" % (key, value[key]) for key in sorted(value))
+    return str(value)
+
+
+def limits_text(claim: dict) -> str:
+    """The negative half of a claim: recorded verdicts and explicit non-claims."""
+    parts = []
+    if claim.get("verdicts") not in (None, "", {}, []):
+        parts.append("verdicts: " + verdict_text(claim["verdicts"]))
+    if claim.get("not_claimed"):
+        parts.append("not claimed: " + str(claim["not_claimed"]))
+    return " ".join(parts)
+
+
 def render(data: dict) -> str:
     claims = sorted(
         data.get("claims", []),
@@ -71,6 +89,21 @@ def render(data: dict) -> str:
             )
         )
     lines.append("")
+    limit_rows = [
+        (claim["id"], limits_text(claim))
+        for claim in claims
+        if limits_text(claim)
+    ]
+    if limit_rows:
+        lines += [
+            "**Limits and recorded verdicts (not claimed).**",
+            "",
+            "| id | recorded verdicts / not claimed |",
+            "|---|---|",
+        ]
+        for claim_id, limit in limit_rows:
+            lines.append("| `%s` | %s |" % (claim_id, cell(limit)))
+        lines.append("")
     legend_keys = sorted((k for k in levels if str(k).isdigit()), key=int)
     if legend_keys:
         lines.append(
@@ -118,7 +151,31 @@ def main() -> int:
         if block("# no markers here") is not None:
             print("[claims] FAIL selftest: a README without markers was accepted")
             return 1
-        print("[claims] selftest: rows carry ids/levels and a changed level is visible")
+        limit_claims = [c for c in data.get("claims", []) if limits_text(c)]
+        if not limit_claims:
+            print("[claims] FAIL selftest: no fixture carries verdicts/not_claimed")
+            return 1
+        for c in limit_claims:
+            if "| `%s` |" % c["id"] not in rendered:
+                print("[claims] FAIL selftest: a claim with limits has no public limit row")
+                return 1
+        for field in ("verdicts", "not_claimed"):
+            source = next((c for c in limit_claims if c.get(field)), None)
+            if source is None:
+                print("[claims] FAIL selftest: fixture has no %s to prove visible" % field)
+                return 1
+            changed = json.loads(json.dumps(data))
+            target = next(c for c in changed["claims"] if c["id"] == source["id"])
+            if isinstance(target[field], dict):
+                key = sorted(target[field])[0]
+                target[field] = dict(target[field])
+                target[field][key] = str(target[field][key]) + "!"
+            else:
+                target[field] = str(target[field]) + "!"
+            if render(changed) == rendered:
+                print("[claims] FAIL selftest: a changed %s is invisible" % field)
+                return 1
+        print("[claims] selftest: rows carry ids/levels, verdicts and not_claimed are visible")
         return 0
 
     expected = render(data)

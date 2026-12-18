@@ -61,6 +61,13 @@
       "what": "the blob format's operator vocabulary is spelled once: blobfmt.OP, the C reader's codes and the C++ reader's codes name the same ops with the same numbers, and each reader's dispatch has an arm for every op it claims (ADR-010)"
     },
     {
+      "id": "format-schema",
+      "from": "project",
+      "status": "covered",
+      "by": "format_schema_gate.py",
+      "what": "every wire field offset, width and version shape for INFRKAT v2..v7 comes from src/spec/format.yml through generated tables; the generic schema decoder, the Python reader and the compiled product C++ reader emit the same FNV-1a field digest for every version, and a shifted field offset or changed field turns the gate red"
+    },
+    {
       "id": "body",
       "from": "project",
       "status": "covered",
@@ -403,6 +410,13 @@
       "status": "covered",
       "by": "vendor_gate.py:V1",
       "what": "with the vendor option off, the object defines none of the backend's symbols; with it on, it defines them (V2), so V1 cannot pass because the branch is empty"
+    },
+    {
+      "id": "profile",
+      "from": "project",
+      "status": "covered",
+      "by": "profile_gate.py",
+      "what": "layered target profiles resolve explicitly from metadata.json as the single source: schema and unknown-key checks, extends chains with cycle detection, references to existing board/toolchain records without copying, a deterministic merge and content-addressed hash shared with the template recipe, and a generated header view of the same effective values"
     },
     {
       "id": "docshape",

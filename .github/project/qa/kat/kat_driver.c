@@ -93,7 +93,10 @@
 #if defined(KAT_CHAIN_FP16)
 #include "kat_chain_fp16.h"
 #endif
-#if !defined(KAT_EMIT) && !defined(KAT_CHAIN_K3)
+#if defined(KAT_CHAIN_PROFILE)
+#include "kat_chain_profile.h"
+#endif
+#if !defined(KAT_EMIT) && !defined(KAT_CHAIN_K3) && !defined(KAT_CHAIN_PROFILE)
 #if defined(KAT_CHAIN_FP16)
 /* self-comparing: tolerance and reference travel in the chain, not a baked image */
 #elif defined(KAT_CHAIN_K2M)
@@ -203,6 +206,12 @@
 #define KAT_SELFCOMPARING 1
 typedef kat_fp16_result kat_result;
 #define kat_run kat_fp16_run
+#elif defined(KAT_CHAIN_PROFILE)
+/* The profile chain checks compiled limits and the checked-init guard on the target, so its
+ * verdict is entirely in its own result record. */
+#define KAT_SELFCOMPARING 1
+typedef kat_profile_result kat_result;
+#define kat_run kat_profile_run
 #elif defined(KAT_CHAIN_K8)
 /* k8 owns its expectation no less than k7 does, and for a stronger reason: it runs a real
  * pretrained model, so the only expectation worth comparing against is the one an independent
@@ -437,7 +446,7 @@ typedef kat_k0_result kat_result;
     defined(KAT_CHAIN_LSTMREAL) || defined(KAT_CHAIN_TRANSCONV) || defined(KAT_CHAIN_SVDF) ||                          \
     defined(KAT_CHAIN_NMS) || defined(KAT_CHAIN_KVDECODE) || defined(KAT_CHAIN_DETECTOR) ||                            \
     defined(KAT_CHAIN_DETECTOR_I8) || defined(KAT_CHAIN_K4) || defined(KAT_CHAIN_K7) ||        \
-    defined(KAT_CHAIN_FP16)
+    defined(KAT_CHAIN_FP16) || defined(KAT_CHAIN_PROFILE)
 static int kat_pin_reference_tier(void) { return infr_kernel_set_tier(KAT_TIER) == INFR_OK ? 0 : 1; }
 #else
 /* `k0`/`k1`/`k3` look their kernels up by name and never reach a composed

@@ -42,6 +42,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -111,9 +112,12 @@ def find_renode():
         if found:
             return str(found[-1])
     for candidate in ("renode",):
-        path = pathlib.Path("/usr/local/bin") / candidate
-        if path.is_file():
+        path = shutil.which(candidate)
+        if path:
             return str(path)
+        local = pathlib.Path("/usr/local/bin") / candidate
+        if local.is_file():
+            return str(local)
     raise SystemExit(
         "run_kat(renode): no Renode launcher found (set RENODE_BIN, or unpack a portable "
         "release into ~/.cache/renode/). The kat-renode track is local-only on purpose."

@@ -41,6 +41,7 @@ DRIVER = ROOT / ".github/project/qa/infr/fuzz_driver.c"
 RUNNER = ROOT / ".github/project/qa/infr/fuzz.py"
 READER = ROOT / "src/format/container.c"
 INCLUDE = ROOT / "include"
+FORMAT = ROOT / "src/format"
 FIXTURE = ROOT / "test_package/resources/format/detector.infr"
 
 SANITIZERS = ["-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-fno-sanitize-recover=all"]
@@ -50,7 +51,7 @@ def build(scratch: pathlib.Path, reader: pathlib.Path) -> pathlib.Path:
     compiler = os.environ.get("CC", "cc")
     binary = scratch / "infr_fuzz_driver"
     command = [compiler, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", *SANITIZERS,
-               "-I", str(INCLUDE), str(reader), str(DRIVER), "-o", str(binary)]
+               "-I", str(INCLUDE), "-I", str(FORMAT), str(reader), str(DRIVER), "-o", str(binary)]
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
         raise SystemExit(f"[infr_security] FAIL: driver did not build\n{result.stdout}{result.stderr}")

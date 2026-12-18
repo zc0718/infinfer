@@ -34,11 +34,19 @@ status=0
 # and skipped five downstream jobs. It is declared in `toolchains.json:heavy_checks` as
 # `front-end-parity`, which is where `ci_policy_gate` Y5 requires a check this job cannot run.
 #
+# `model_block_gate.py` is likewise **not** in the CI gate list: it needs numpy, onnx,
+# onnxruntime and the built `infinfer_python` extension, and is declared as the `model_block`
+# heavy check. When those dependencies are absent it prints SKIP and exits non-zero (2) rather
+# than returning 0 as if it had verified the block numerics.
+#
 # `format_parity_gate.py` 刻意**不**在这里：它 import numpy 与 onnx，还要从 gitignore 的 `workspace/`
 # 里读 TFLite schema，这三样本作业都没有。放在这里会让门禁因与树无关的原因变红（run 48011521064，
 # 2026-12-08），并顺带跳过五个下游作业。它已作为 `front-end-parity` 声明在
 # `toolchains.json:heavy_checks` 里——那正是 `ci_policy_gate` Y5 要求"本作业跑不了的检查"待的地方。
-GATES="sources.py pid_pin_gate.py docannot_gate.py census_gate.py body_gate.py since_gate.py registry_gate.py isa_gate.py apicontract_gate.py rootlayout_gate.py scope_gate.py toolchain_gate.py initform_gate.py sanitize_gate.py header_dialect_gate.py coverage_gate.py procdocs_gate.py claim_gate.py gaps_gate.py deps_gate.py docvoice_gate.py docpath_gate.py docshape_gate.py doclang_gate.py scaffold_gate.py ci_policy_gate.py compliance_gate.py p3_gate.py vendor_gate.py bare_consumer_gate.py grad_gate.py trim_gate.py budget_gate.py stack_gate.py infr_security_gate.py infr_claims_gate.py notes_leak_gate.py coverage_note_gate.py blob_vocab_gate.py node_vocab_gate.py grad_coverage_gate.py syslibs_gate.py contract_surface_gate.py model_block_gate.py docidentity_gate.py dtype_coverage_gate.py"
+# `model_block_gate.py` 同样不列入这里：它需要 numpy、onnx、onnxruntime 和已构建的
+# `infinfer_python` 扩展，作为 `model_block` 重检查声明；缺依赖时它打印 SKIP 并以非零
+# （2）退出，而不是返回 0 冒充已验证。
+GATES="sources.py pid_pin_gate.py docannot_gate.py census_gate.py body_gate.py since_gate.py registry_gate.py profile_gate.py isa_gate.py apicontract_gate.py rootlayout_gate.py scope_gate.py toolchain_gate.py initform_gate.py sanitize_gate.py header_dialect_gate.py coverage_gate.py procdocs_gate.py claim_gate.py gaps_gate.py deps_gate.py docvoice_gate.py docpath_gate.py docshape_gate.py doclang_gate.py scaffold_gate.py ci_policy_gate.py compliance_gate.py p3_gate.py vendor_gate.py bare_consumer_gate.py grad_gate.py trim_gate.py budget_gate.py stack_gate.py infr_security_gate.py infr_claims_gate.py notes_leak_gate.py coverage_note_gate.py vocab_gen.py format_schema_gate.py blob_vocab_gate.py node_vocab_gate.py grad_coverage_gate.py syslibs_gate.py contract_surface_gate.py docidentity_gate.py dtype_coverage_gate.py"
 for gate in ${GATES}; do
     echo "--- .github/project/${gate}"
     python3 ".github/project/${gate}" || status=1
@@ -168,6 +176,7 @@ python3 .github/project/docs/capability_surface.py --selftest || status=1
 python3 .github/project/docs/capability_surface.py --check || status=1
 python3 .github/project/docs/evidence_surface.py --selftest || status=1
 python3 .github/project/docs/evidence_surface.py --check || status=1
+python3 .github/project/docs/gallery_surface.py --selftest || status=1
 python3 .github/project/docs/gallery_surface.py --check || status=1
 python3 .github/project/docs/performance_surface.py --check || status=1
 python3 .github/project/docs/claim_surface.py --selftest || status=1

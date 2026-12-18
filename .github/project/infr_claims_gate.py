@@ -77,6 +77,15 @@ def check_nms(paths):
     return problems
 
 
+def _size_ratio_claim(line: str) -> bool:
+    """True when a line makes a numeric int8 size-win claim in `x`/`×` form."""
+    if not re.search(r"int8", line, re.IGNORECASE):
+        return False
+    if not re.search(r"size|smaller|compress|shrink|\bwin\b|byte", line, re.IGNORECASE):
+        return False
+    return bool(re.search(r"\b\d+(?:\.\d+)?\s*[xX×]\b", line))
+
+
 def check_size():
     problems = []
     if not SIZE.is_file():
@@ -106,7 +115,8 @@ def check_size():
     if data.get("claim_made_in_public_docs") is False:
         for path in published_docs():
             for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                if re.search(r"int8", line, re.IGNORECASE) and re.search(r"25\s*%|1\s*%", line):
+                if (re.search(r"int8", line, re.IGNORECASE) and re.search(r"25\s*%|1\s*%", line)) \
+                        or _size_ratio_claim(line):
                     problems.append(f"{path.relative_to(ROOT)}:{number}: int8 size claim in the "
                                     f"published surface while claim_made_in_public_docs is false")
     return problems
@@ -143,6 +153,11 @@ def main() -> int:
             if not any("exceeds the criterion" in p for p in check_size()):
                 problems.append("R2 did not fail on an estimate past the limit")
             SIZE.write_text(saved_size, encoding="utf-8")
+
+            if not _size_ratio_claim("the fp32-to-int8 size win is 2.58x"):
+                problems.append("R2 did not recognise a 2.58x int8 size-win claim")
+            if _size_ratio_claim("an int8 tensor is 49×40 on the board"):
+                problems.append("R2 treated a tensor dimension as a size-win claim")
         finally:
             SIZE.write_text(saved_size, encoding="utf-8")
             shutil.rmtree(scratch, ignore_errors=True)

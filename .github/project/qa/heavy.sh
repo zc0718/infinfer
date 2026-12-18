@@ -49,7 +49,7 @@ RUN_KAT="python3 .github/project/qa/kat/run_kat.py"
 # 这两条 Linux 腿是本工程真正出货的腿，也是任何一台有 Conan 工具链与 qemu-user 的机器都能跑的一
 # 致性腿。Cortex-M 与 RISC-V 板型是各自声明的另外几条腿；要加就加一行，而且该加在这里，不是第二
 # 个脚本里。
-LEG_NAMES="tier-parity mcu-parity"
+LEG_NAMES="tier-parity mcu-parity profile-sweep"
 
 leg_tier_parity() {
     # The probe first: it is the runner's own answer to "can this here", so this file does not
@@ -82,6 +82,17 @@ leg_mcu_parity() {
     ${RUN_KAT} --chain k3 --tier arm_m --boards m4-an386
 }
 
+leg_profile_sweep() {
+    # A6.5: profile build/test sweep through the same house-toolchain resolver as the
+    # cross build and KAT runners; the record goes to workspace/ and never edits profiles.
+    if ! python3 .github/project/qa/kat/profile_sweep.py --available --profiles cortex-m23-32k; then
+        echo "[heavy] SKIP profile-sweep: the house ARM toolchain or Renode/QEMU is not here" >&2
+        return 3
+    fi
+    python3 .github/project/qa/kat/profile_sweep.py --profiles cortex-m23-32k \
+        --output workspace/audit/profile-sweep.json
+}
+
 case "${1:-}" in
     --list)
         for name in ${LEG_NAMES}; do echo "${name}"; done
@@ -103,6 +114,10 @@ for name in ${LEG_NAMES}; do
             ;;
         mcu-parity)
             leg_mcu_parity
+            rc=$?
+            ;;
+        profile-sweep)
+            leg_profile_sweep
             rc=$?
             ;;
         *)

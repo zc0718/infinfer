@@ -44,10 +44,29 @@ LEDGER = ROOT / "workspace" / "audit" / "gaps.md"
 # change, which is why the list lives in the JSON and this file only carries the default.
 DEFAULT_STRUCTS = {
     "infr_quant": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
+    "infr_dtype_info": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
+    "infr_quant_kind_info": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
+    "infr_op_descriptor": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
+    "infr_attr_descriptor": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
+    "infr_extension_descriptor": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
+    "infr_extension_decision": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
     "infr_blob_plan": ROOT / "include" / "infinfer" / "format" / "blob_graph.h",
+    "infr_plan_preflight": ROOT / "include" / "infinfer" / "format" / "blob_graph.h",
+    "infr_blob_slot": ROOT / "include" / "infinfer" / "format" / "blob_graph.h",
+    "infr_graph_slot": ROOT / "include" / "infinfer" / "runtime" / "graph_exec.h",
+    "infr_op_handler": ROOT / "include" / "infinfer" / "runtime" / "graph_exec.h",
+    "infr_meta_record": ROOT / "include" / "infinfer" / "format" / "container.h",
+    "infr_capability_gap": ROOT / "include" / "infinfer" / "format" / "container.h",
+    "infr_plan_hint": ROOT / "include" / "infinfer" / "format" / "container.h",
+    "infr_external_weight": ROOT / "include" / "infinfer" / "format" / "container.h",
     "infr_container_section": ROOT / "include" / "infinfer" / "format" / "container.h",
     "infr_container_input": ROOT / "include" / "infinfer" / "format" / "container.h",
     "infr_kv_cache": ROOT / "include" / "infinfer" / "runtime" / "kv_cache.h",
+    "infr_backend_query": ROOT / "include" / "infinfer" / "runtime" / "backend.h",
+    "infr_backend_call": ROOT / "include" / "infinfer" / "runtime" / "backend.h",
+    "infr_backend_descriptor": ROOT / "include" / "infinfer" / "runtime" / "backend.h",
+    "infr_backend_platform_info": ROOT / "include" / "infinfer" / "runtime" / "backend.h",
+    "infr_runtime_profile": ROOT / "include" / "infinfer" / "runtime" / "profile.h",
 }
 
 

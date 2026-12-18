@@ -62,6 +62,7 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DEPS = ROOT / ".github" / "project" / "deps.json"
 METADATA = ROOT / "metadata.json"
+MATRIX = ROOT / "src" / "kernel" / "matrix.yml"
 
 #: Optional dependencies whose backend is not in the tree yet. The value says where it lands, so a
 #: reviewer can check the claim instead of trusting that somebody knew.
@@ -356,6 +357,76 @@ def check_on(backend, workdir):
     return []
 
 
+def check_backend_capabilities(backends, matrix_path=None):
+    """V5: every vendor backend has a matrix capability section and its done cells
+    agree with the matrix's vendor tier cells."""
+    import yaml
+
+    path = pathlib.Path(matrix_path or MATRIX)
+    try:
+        matrix = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, Exception) as error:  # noqa: BLE001 -- a broken matrix is a red, not a skip
+        return [f"V5 cannot read {label(path)}: {error}"]
+    section = matrix.get("backend_capabilities") if isinstance(matrix, dict) else None
+    problems = []
+    if not isinstance(section, dict) or not section:
+        return ["V5 matrix.yml has no backend_capabilities map"]
+    done_by_backend = {}
+    for backend in backends:
+        key = str(backend["name"]).replace("-", "_")
+        cells = section.get(key)
+        if not isinstance(cells, list) or not cells:
+            problems.append(
+                f"V5 backend '{backend['name']}' has no backend_capabilities.{key} declaration")
+            continue
+        done = []
+        for row in cells:
+            if isinstance(row, dict) and row.get("status") == "done":
+                done.append((row.get("op"), row.get("dtype"), row.get("quant")))
+        if not done:
+            problems.append(
+                f"V5 backend '{backend['name']}' declares no done capability cell")
+        done_by_backend[key] = set(done)
+
+    vendor_done = set()
+    kernels = matrix.get("kernels") if isinstance(matrix, dict) else {}
+    for name, entry in (kernels or {}).items():
+        pairs = [tuple(pair) for pair in (entry.get("dtype_quant") or [])]
+        for tier, claim in (entry.get("tiers") or {}).items():
+            if tier != "vendor":
+                continue
+            if isinstance(claim, str):
+                resolved = {pair: claim for pair in pairs}
+            else:
+                resolved = {tuple(k.split("/")): v for k, v in claim.items()}
+            for pair, status in resolved.items():
+                if status == "done":
+                    vendor_done.add((name, pair[0], pair[1]))
+    all_backend_done = set().union(*done_by_backend.values()) if done_by_backend else set()
+    for cell in sorted(vendor_done):
+        if cell not in all_backend_done:
+            problems.append(
+                f"V5 matrix vendor cell {cell} has no done backend_capabilities row")
+    return problems
+
+
+def check_dual_enable(workdir, source=None):
+    """V6: compiling both vendor switches must fail with the readable policy error."""
+    src = pathlib.Path(source or (ROOT / "src" / "backend" / "xnnpack_ops.c"))
+    stub = pathlib.Path(workdir) / "dual_stub"
+    stub.mkdir(parents=True, exist_ok=True)
+    for header in ("xnnpack.h", "pthreadpool.h", "arm_nnfunctions.h"):
+        (stub / header).write_text(STUB_HEADER.format(guard=header.upper().replace(".", "_")))
+    _obj, error = compile_object(
+        src, workdir, defines=("INFR_WITH_CMSIS_NN", "INFR_WITH_XNNPACK"),
+        include_dirs=(stub, ROOT / "include"))
+    if error is None:
+        return [f"V6 {label(src)}: both vendor options compiled together without a refusal"]
+    if "mutually exclusive" not in error:
+        return [f"V6 {label(src)}: the dual-enable error is not readable: {error}"]
+    return []
+
+
 def check_tree():
     """`(backends, problems)` for the real tree: every declared backend, V1 and V2 each."""
     backends, problems = load_backends()
@@ -381,6 +452,9 @@ def check_tree():
             problems.extend(ops_problems)
             if skipped:
                 skips.append(skipped)
+    problems.extend(check_backend_capabilities(backends))
+    with tempfile.TemporaryDirectory() as workdir:
+        problems.extend(check_dual_enable(workdir))
     return backends, problems, skips
 
 
@@ -504,6 +578,55 @@ def selftest():
             print("[vendor:selftest] PASS V0 the joined backend carries the define from metadata")
         else:
             print(f"[vendor:selftest] FAIL V0 the joined backend is {backends}")
+
+        # V5 -- the matrix capability declaration is the third party in the declaration/query
+        # contract. A backend with no section, or a vendor done cell with no declaring backend,
+        # must be red; a matching pair is green.
+        # V5——矩阵能力声明是声明/查询契约里的第三方。无该段的后端或没有后端认领的
+        # vendor done 格必须红；匹配时为绿。
+        matrix_file = tmpdir / "matrix.yml"
+        matrix_file.write_text(
+            "schema: 1\n"
+            "kernels:\n"
+            "  add:\n"
+            "    dtype_quant: [[fp32, none]]\n"
+            "    tiers: {vendor: done}\n"
+            "backend_capabilities:\n"
+            "  cmsis_nn:\n"
+            "    - {op: add, dtype: fp32, quant: none, rank: 0, layout: any, status: done}\n",
+            encoding="utf-8")
+        fixture_backends = [{"name": "cmsis-nn"}]
+        expect_green("V5 a backend matrix declaration is green",
+                     check_backend_capabilities(fixture_backends, matrix_file))
+        matrix_file.write_text(
+            "schema: 1\n"
+            "kernels:\n"
+            "  add:\n"
+            "    dtype_quant: [[fp32, none]]\n"
+            "    tiers: {vendor: done}\n"
+            "backend_capabilities:\n"
+            "  xnnpack:\n"
+            "    - {op: mul, dtype: fp32, quant: none, rank: 0, layout: any, status: done}\n",
+            encoding="utf-8")
+        expect("V5 a backend without a done declaration is red",
+               check_backend_capabilities(fixture_backends, matrix_file), "V5")
+
+        # V6 -- the two-vendor policy is only useful if asking for both is a red with a sentence.
+        # V6——两厂商策略只有在同时要求两者会带一句话变红时才有用。
+        dual_source = tmpdir / "dual.c"
+        dual_source.write_text(
+            '#if defined(INFR_WITH_CMSIS_NN) && defined(INFR_WITH_XNNPACK)\n'
+            '#error "mutually exclusive: fixture"\n'
+            '#endif\nint fixture_ok;\n', encoding="utf-8")
+        work = tmpdir / "v6"
+        work.mkdir()
+        expect_green("V6 a readable dual-enable refusal is green",
+                     check_dual_enable(work, dual_source))
+        dual_source.write_text("int fixture_ok;\n", encoding="utf-8")
+        work = tmpdir / "v6_bad"
+        work.mkdir()
+        expect("V6 a silently accepted dual enable is red",
+               check_dual_enable(work, dual_source), "V6")
 
         # And the real tree, or every fixture above proves nothing about it.
         # 还有真实树，否则上面每个 fixture 都不能说明它任何事。

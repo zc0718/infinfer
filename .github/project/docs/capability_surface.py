@@ -75,12 +75,21 @@ def load_support() -> tuple[dict, dict]:
     return matrix, cells
 
 
-def evidence(kernel: str, cell: str, cells: dict) -> str:
-    """The test ids that judge one cell, or an explicit "not judged yet"."""
-    names = cells.get(f"{kernel}/{cell}") or []
-    if not names:
+def evidence(kernel: str, dtype: str, quant: str, cells: dict) -> str:
+    """The test ids that judge one kernel cell across its tiers, or an explicit gap.
+
+    Census keys are four-part (`kernel/dtype/quant/tier`), while the matrix row
+    names only the first three; matching the old two-part spelling silently
+    hid every test behind **no test named yet**.
+    """
+    matches = []
+    for tier in TIERS:
+        names = cells.get(f"{kernel}/{dtype}/{quant}/{tier}") or []
+        for name in names:
+            matches.append(f"{tier}: ``{name}``")
+    if not matches:
         return "**no test named yet**"
-    return ", ".join(f"``{name}``" for name in names)
+    return "; ".join(matches)
 
 
 def _onnx_names(items) -> list:
@@ -149,7 +158,7 @@ def render() -> str:
             values.extend([
                 ", ".join(entry.get("tflite") or []) or "—",
                 ", ".join(_onnx_names(entry.get("onnx"))) or "—",
-                evidence(name, f"{dtype}/{quant}", cells),
+                evidence(name, dtype, quant, cells),
             ])
             row(*values)
     add("")
@@ -428,6 +437,10 @@ def selftest() -> int:
 
     if problems(matrix, cells):
         failures.append("a capability whose cell exists and is judged was refused")
+    if "SomeTest/IsNamed" not in evidence("fc", "fp32", "none", cells):
+        failures.append("a four-part census key was not shown by the capability page")
+    if "no test named yet" not in evidence("fc", "int8", "tensor", cells):
+        failures.append("an unjudged kernel cell did not say no test named yet")
 
     undeclared = json.loads(json.dumps(matrix))
     undeclared["capabilities"]["good"]["requires"] = [["fc", "int8", "channel"]]

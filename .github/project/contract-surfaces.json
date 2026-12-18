@@ -70,6 +70,227 @@
         }
       ]
     },
+    "infr_dtype_info": {
+      "fields": [
+        {
+          "field": "dtype",
+          "decision": "G-794",
+          "why": "the built-in scalar dtype this generated record describes"
+        },
+        {
+          "field": "size",
+          "decision": "G-794",
+          "why": "bytes per element from the L0 builtin_dtypes width field"
+        },
+        {
+          "field": "wire_code",
+          "decision": "G-794",
+          "why": "stored wire code for the blob subset, zero when the dtype is kernel-only"
+        },
+        {
+          "field": "is_float",
+          "decision": "G-794",
+          "why": "float versus integer class used by runtime byte and geometry paths"
+        },
+        {
+          "field": "is_signed",
+          "decision": "G-794",
+          "why": "signedness exposed by the dtype facts table"
+        },
+        {
+          "field": "stored",
+          "decision": "G-794",
+          "why": "whether a blob slot may store this dtype"
+        },
+        {
+          "field": "name",
+          "decision": "G-794",
+          "why": "stable short dtype name from src/spec/vocab.yml"
+        },
+        {
+          "field": "numpy",
+          "decision": "G-794",
+          "why": "NumPy dtype spelling consumed by the Python binding; bf16 is the uint16 raw view"
+        },
+        {
+          "field": "onnx",
+          "decision": "G-794",
+          "why": "ONNX TensorProto spelling from the L0 manifest"
+        },
+        {
+          "field": "tflite",
+          "decision": "G-794",
+          "why": "TFLite TensorType spelling from the L0 manifest"
+        },
+        {
+          "field": "since_version",
+          "decision": "G-805",
+          "why": "first blob wire version that may store this dtype, or zero when it is not a stored dtype"
+        },
+        {
+          "field": "quant_mask",
+          "decision": "G-805",
+          "why": "bit mask of supported quant kinds generated from the L0 builtin_dtypes quant_kinds list"
+        },
+        {
+          "field": "onnx_code",
+          "decision": "G-805",
+          "why": "numeric ONNX TensorProto code generated from the L0 manifest for importer mapping"
+        },
+        {
+          "field": "tflite_code",
+          "decision": "G-805",
+          "why": "numeric TFLite TensorType code generated from the L0 manifest for importer mapping"
+        }
+      ]
+    },
+    "infr_quant_kind_info": {
+      "fields": [
+        {
+          "field": "kind",
+          "decision": "G-805",
+          "why": "the quant kind this generated record describes"
+        },
+        {
+          "field": "uses_scale",
+          "decision": "G-805",
+          "why": "whether the scheme carries a scale"
+        },
+        {
+          "field": "uses_zero_point",
+          "decision": "G-805",
+          "why": "whether the scheme carries a zero point"
+        },
+        {
+          "field": "per_channel",
+          "decision": "G-805",
+          "why": "whether scale/zero point vary per channel"
+        },
+        {
+          "field": "per_group",
+          "decision": "G-805",
+          "why": "whether scale varies per group along the dot axis"
+        },
+        {
+          "field": "name",
+          "decision": "G-805",
+          "why": "stable short quant scheme name from the L0 manifest"
+        }
+      ]
+    },
+    "infr_op_descriptor": {
+      "fields": [
+        {"field": "struct_size", "decision": "G-811", "why": "public descriptor size for additive ABI evolution"},
+        {"field": "version", "decision": "G-811", "why": "manifest op_schema_version carried by the descriptor"},
+        {"field": "code", "decision": "G-811", "why": "stable wire operator code"},
+        {"field": "arity_min", "decision": "G-811", "why": "minimum input operand count"},
+        {"field": "arity", "decision": "G-811", "why": "maximum input operand count"},
+        {"field": "outputs", "decision": "G-811", "why": "declared output slot count"},
+        {"field": "flags", "decision": "G-811", "why": "descriptor flags such as accepts_activation"},
+        {"field": "name", "decision": "G-811", "why": "borrowed static operator name"},
+        {"field": "handler", "decision": "G-811", "why": "borrowed static handler key"},
+        {"field": "lowering", "decision": "G-811", "why": "borrowed static lowering rule"},
+        {"field": "roles", "decision": "G-811", "why": "borrowed comma-joined operand roles"},
+        {"field": "attrs", "decision": "G-811", "why": "borrowed comma-joined attribute names"},
+        {"field": "layout", "decision": "G-811", "why": "borrowed layout key"},
+        {"field": "backend", "decision": "G-811", "why": "borrowed backend capability key"},
+        {"field": "matrix", "decision": "G-811", "why": "borrowed linked matrix row name or empty"},
+        {"field": "dtype_quant", "decision": "G-811", "why": "borrowed dtype/quant capability list"},
+        {"field": "onnx", "decision": "G-811", "why": "borrowed ONNX mapping list"},
+        {"field": "tflite", "decision": "G-811", "why": "borrowed TFLite mapping list"},
+        {"field": "grad", "decision": "G-811", "why": "borrowed gradient status word"},
+        {"field": "tests", "decision": "G-811", "why": "borrowed test/claim key list"}
+      ]
+    },
+    "infr_attr_descriptor": {
+      "fields": [
+        {"field": "struct_size", "decision": "G-811", "why": "public descriptor size for additive ABI evolution"},
+        {"field": "version", "decision": "G-811", "why": "manifest attr_schema_version carried by the descriptor"},
+        {"field": "name", "decision": "G-811", "why": "borrowed static attribute name"},
+        {"field": "type", "decision": "G-811", "why": "attribute value type enum"},
+        {"field": "flags", "decision": "G-811", "why": "attribute flags such as required"},
+        {"field": "default_value", "decision": "G-811", "why": "borrowed canonical default text or empty"},
+        {"field": "values", "decision": "G-811", "why": "borrowed comma-joined enum/activation names"}
+      ]
+    },
+    "infr_extension_descriptor": {
+      "fields": [
+        {
+          "field": "struct_size",
+          "decision": "G-806",
+          "why": "versioned record size; infr_extension_query rejects a mismatched caller record"
+        },
+        {
+          "field": "version",
+          "decision": "G-806",
+          "why": "minimum extension descriptor version from the .infr extension record"
+        },
+        {
+          "field": "kind",
+          "decision": "G-806",
+          "why": "separates out-of-tree scalar dtypes from packed weight formats"
+        },
+        {
+          "field": "flags",
+          "decision": "G-806",
+          "why": "declares packed/float/signed/scale/zero-point/group semantics"
+        },
+        {
+          "field": "element_bits",
+          "decision": "G-806",
+          "why": "logical bits per element of the extension"
+        },
+        {
+          "field": "pack_bits",
+          "decision": "G-806",
+          "why": "physical packing word width; scalar dtypes cannot smuggle packed layouts through it"
+        },
+        {
+          "field": "group_size",
+          "decision": "G-806",
+          "why": "grouped scale extent for packed weight formats"
+        },
+        {
+          "field": "name",
+          "decision": "G-806",
+          "why": "copied NUL-terminated extension name from the container record"
+        },
+        {
+          "field": "capability",
+          "decision": "G-806",
+          "why": "copied NUL-terminated dequantize/handler capability name"
+        }
+      ]
+    },
+    "infr_extension_decision": {
+      "fields": [
+        {
+          "field": "struct_size",
+          "decision": "G-806",
+          "why": "versioned result record size set by infr_extension_query"
+        },
+        {
+          "field": "supported",
+          "decision": "G-806",
+          "why": "nonzero only for an exact capability match with sufficient version"
+        },
+        {
+          "field": "required_version",
+          "decision": "G-806",
+          "why": "needs side of the needs-vs-caps comparison"
+        },
+        {
+          "field": "supported_version",
+          "decision": "G-806",
+          "why": "caps side of the needs-vs-caps comparison; zero when no candidate"
+        },
+        {
+          "field": "reason",
+          "decision": "G-806",
+          "why": "static refusal reason so callers can report why an extension was rejected"
+        }
+      ]
+    },
     "infr_blob_plan": {
       "fields": [
         {
@@ -94,13 +315,262 @@
         },
         {
           "field": "state_bytes",
-          "decision": "G-739",
-          "why": "state-leg floor for parameter slots, each rounded up to alignof(float)"
+          "decision": "G-793",
+          "why": "state-leg floor for parameter slots and persistent runtime slots, each rounded up to alignof(float); a persistent slot keeps its buffer across calls without becoming a trainable parameter"
         },
         {
           "field": "workspace_bytes",
+          "decision": "G-793",
+          "why": "workspace or activation-leg floor for non-parameter, non-persistent slots; forward scratch is excluded"
+        }
+      ]
+    },
+    "infr_blob_slot": {
+      "fields": [
+        {
+          "field": "name",
+          "decision": "G-76",
+          "why": "public slot record field decoded from an .infr graph image; retained verbatim since the first format reader"
+        },
+        {
+          "field": "dtype",
+          "decision": "G-76",
+          "why": "decoded stored dtype; v2 is f32-only while v3 onward carry the stored code"
+        },
+        {
+          "field": "rank",
+          "decision": "G-76",
+          "why": "number of meaningful dims in the slot geometry"
+        },
+        {
+          "field": "dims",
+          "decision": "G-76",
+          "why": "four wire dims padded to the fixed record width"
+        },
+        {
+          "field": "byte_len",
+          "decision": "G-76",
+          "why": "payload length; zero marks a runtime buffer"
+        },
+        {
+          "field": "payload",
+          "decision": "G-76",
+          "why": "borrowed pointer into the opened image; null for runtime buffers"
+        },
+        {
+          "field": "quant_kind",
+          "decision": "G-76",
+          "why": "quantisation scheme as the file spells it"
+        },
+        {
+          "field": "scale",
+          "decision": "G-76",
+          "why": "per-tensor scale from the slot record"
+        },
+        {
+          "field": "zero_point",
+          "decision": "G-76",
+          "why": "per-tensor zero point from the slot record"
+        },
+        {
+          "field": "channel_count",
+          "decision": "G-76",
+          "why": "number of per-channel scales following the slot"
+        },
+        {
+          "field": "channel_scales",
+          "decision": "G-76",
+          "why": "borrowed per-channel scale table"
+        },
+        {
+          "field": "flags",
+          "decision": "G-76",
+          "why": "raw slot flags byte, kept so unknown future bits survive a round trip"
+        },
+        {
+          "field": "persistent",
+          "decision": "G-793",
+          "why": "named decode of flags bit 0; reaches infr_graph_slot and the state-leg plan floor"
+        },
+        {
+          "field": "weight_layout",
+          "decision": "G-793",
+          "why": "named decode of flags bit 1; reaches the translated graph slot quant weight_layout"
+        }
+      ]
+    },
+    "infr_graph_slot": {
+      "fields": [
+        {
+          "field": "elem_count",
+          "decision": "G-76",
+          "why": "public graph slot element count since the first graph contract"
+        },
+        {
+          "field": "rows",
+          "decision": "G-76",
+          "why": "row extent for matrix operators; zero means 1-D"
+        },
+        {
+          "field": "cols",
+          "decision": "G-76",
+          "why": "column extent for matrix operators; zero means 1-D"
+        },
+        {
+          "field": "is_parameter",
+          "decision": "G-76",
+          "why": "selects the persist leg for weights and other caller-owned constants"
+        },
+        {
+          "field": "dtype",
+          "decision": "G-76",
+          "why": "slot element type; zero is the migration spelling for f32"
+        },
+        {
+          "field": "quant",
+          "decision": "G-76",
+          "why": "embedded quantisation record read on every dispatch"
+        },
+        {
+          "field": "shape",
           "decision": "G-739",
-          "why": "workspace or activation-leg floor for non-parameter slots; forward scratch is excluded"
+          "why": "rank and dims carried from the blob slot; rank zero is the migration spelling"
+        },
+        {
+          "field": "persistent",
+          "decision": "G-793",
+          "why": "named persistent flag from the blob slot; allocated from the state leg while is_parameter stays zero"
+        }
+      ]
+    },
+    "infr_meta_record": {
+      "fields": [
+        {
+          "field": "kind",
+          "decision": "G-792",
+          "why": "wire metadata kind; numeric values come from format.yml"
+        },
+        {
+          "field": "flags",
+          "decision": "G-792",
+          "why": "record flags; bit 0 means required and an unknown required record is refused"
+        },
+        {
+          "field": "version",
+          "decision": "G-792",
+          "why": "record capability version used for negotiation"
+        },
+        {
+          "field": "name_len",
+          "decision": "G-792",
+          "why": "borrowed name slice length"
+        },
+        {
+          "field": "name",
+          "decision": "G-792",
+          "why": "borrowed non-NUL-terminated name slice inside the opened image"
+        },
+        {
+          "field": "payload_len",
+          "decision": "G-792",
+          "why": "opaque extension payload length"
+        },
+        {
+          "field": "payload",
+          "decision": "G-792",
+          "why": "borrowed opaque extension payload slice inside the opened image"
+        }
+      ]
+    },
+    "infr_capability_gap": {
+      "fields": [
+        {
+          "field": "kind",
+          "decision": "G-792",
+          "why": "metadata kind that required an unavailable capability"
+        },
+        {
+          "field": "required_version",
+          "decision": "G-792",
+          "why": "version the image requires"
+        },
+        {
+          "field": "supported_version",
+          "decision": "G-792",
+          "why": "highest version this reader supports; zero when absent"
+        },
+        {
+          "field": "name_len",
+          "decision": "G-792",
+          "why": "borrowed capability name length"
+        },
+        {
+          "field": "name",
+          "decision": "G-792",
+          "why": "borrowed non-NUL-terminated capability name slice"
+        }
+      ]
+    },
+    "infr_plan_hint": {
+      "fields": [
+        {
+          "field": "struct_size",
+          "decision": "G-814",
+          "why": "size of the decoded plan hint structure"
+        },
+        {
+          "field": "version",
+          "decision": "G-814",
+          "why": "INFRPLAN schema version"
+        },
+        {
+          "field": "flags",
+          "decision": "G-814",
+          "why": "hint flags; schema 1 requires zero"
+        },
+        {
+          "field": "slot_count",
+          "decision": "G-814",
+          "why": "advisory slot count hint"
+        },
+        {
+          "field": "node_count",
+          "decision": "G-814",
+          "why": "advisory node count hint"
+        },
+        {
+          "field": "workspace_bytes",
+          "decision": "G-814",
+          "why": "advisory workspace byte estimate"
+        }
+      ]
+    },
+    "infr_external_weight": {
+      "fields": [
+        {
+          "field": "slot_index",
+          "decision": "G-810",
+          "why": "graph slot index named by an external-weight record"
+        },
+        {
+          "field": "flags",
+          "decision": "G-810",
+          "why": "external-weight record flags; bit 0 mirrors record_flag_external"
+        },
+        {
+          "field": "offset",
+          "decision": "G-810",
+          "why": "byte offset into caller-owned external memory"
+        },
+        {
+          "field": "length",
+          "decision": "G-810",
+          "why": "byte length of the external payload"
+        },
+        {
+          "field": "crc32",
+          "decision": "G-810",
+          "why": "expected CRC32 of the external payload bytes"
         }
       ]
     },
@@ -194,6 +664,97 @@
           "decision": "G-687",
           "why": "tokens appended; zero after init and reset"
         }
+      ]
+    },
+    "infr_backend_query": {
+      "fields": [
+        {"field": "struct_size", "decision": "G-803", "why": "sizes the capability query record for additive future fields"},
+        {"field": "op", "decision": "G-803", "why": "names the operator or kernel capability being asked about"},
+        {"field": "dtype", "decision": "G-803", "why": "input/activation dtype the caller needs"},
+        {"field": "quant", "decision": "G-803", "why": "quantisation scheme of the requested cell"},
+        {"field": "shape", "decision": "G-803", "why": "optional shape constraint for shape-driven vendor capabilities"},
+        {"field": "layout", "decision": "G-803", "why": "required memory layout for the query"},
+        {"field": "quant_params", "decision": "G-803", "why": "optional quantisation record describing scales/zero points"}
+      ]
+    },
+    "infr_backend_call": {
+      "fields": [
+        {"field": "inputs", "decision": "G-803", "why": "input buffer pointers for one typed backend call"},
+        {"field": "input_count", "decision": "G-803", "why": "number of input buffers"},
+        {"field": "outputs", "decision": "G-803", "why": "output buffer pointers for one typed backend call"},
+        {"field": "output_count", "decision": "G-803", "why": "number of output buffers"},
+        {"field": "scratch", "decision": "G-803", "why": "caller-owned scratch buffer"},
+        {"field": "scratch_bytes", "decision": "G-803", "why": "size of the caller-owned scratch buffer"}
+      ]
+    },
+    "infr_backend_descriptor": {
+      "fields": [
+        {"field": "struct_size", "decision": "G-803", "why": "allows additive extension of the versioned descriptor record"},
+        {"field": "version", "decision": "G-803", "why": "descriptor contract version checked by the query wrapper"},
+        {"field": "name", "decision": "G-803", "why": "stable backend or tier lookup name"},
+        {"field": "tier", "decision": "G-803", "why": "kernel tier represented by this descriptor"},
+        {"field": "platform_mask", "decision": "G-803", "why": "platform bits this build supports"},
+        {"field": "feature_flags", "decision": "G-803", "why": "compiled feature bits for this backend"},
+        {"field": "handle_bytes", "decision": "G-803", "why": "caller-owned prepared handle size (zero when stateless)"},
+        {"field": "handle_alignment", "decision": "G-803", "why": "alignment required for the prepared handle"},
+        {"field": "scratch_alignment", "decision": "G-803", "why": "alignment required for caller-owned scratch"},
+        {"field": "deterministic", "decision": "G-803", "why": "whether backend results are deterministic"},
+        {"field": "uses_threads", "decision": "G-803", "why": "whether the backend may use a thread pool"},
+        {"field": "baremetal_ok", "decision": "G-803", "why": "whether the backend is allowed on bare metal"},
+        {"field": "reserved", "decision": "G-803", "why": "reserved byte must stay zero for future layout stability"},
+        {"field": "query", "decision": "G-803", "why": "required capability query callback"},
+        {"field": "prepare", "decision": "G-803", "why": "optional prepare callback in the caller-owned lifecycle contract"},
+        {"field": "run", "decision": "G-803", "why": "optional run callback over a prepared handle"},
+        {"field": "release", "decision": "G-803", "why": "optional release callback for the caller-owned handle"}
+      ]
+    },
+    "infr_op_handler": {
+      "fields": [
+        {"field": "struct_size", "decision": "G-816", "why": "sizes the public operator handler descriptor"},
+        {"field": "version", "decision": "G-816", "why": "operator handler contract version"},
+        {"field": "name", "decision": "G-816", "why": "operator name matched without a handwritten executor branch"},
+        {"field": "arity_min", "decision": "G-816", "why": "minimum input slots; zero means exactly arity"},
+        {"field": "arity", "decision": "G-816", "why": "maximum input slots accepted by the handler"},
+        {"field": "outputs", "decision": "G-816", "why": "output slots the handler writes"},
+        {"field": "validate", "decision": "G-816", "why": "optional pre-allocation validation hook"},
+        {"field": "deduce", "decision": "G-816", "why": "optional pre-allocation deduction hook"},
+        {"field": "scratch", "decision": "G-816", "why": "optional per-call workspace scratch request hook"},
+        {"field": "plan", "decision": "G-816", "why": "optional pre-allocation plan hook"},
+        {"field": "execute", "decision": "G-816", "why": "required execution hook for the custom operator"}
+      ]
+    },
+    "infr_backend_platform_info": {
+      "fields": [
+        {"field": "struct_size", "decision": "G-803", "why": "sizes the platform capability snapshot record"},
+        {"field": "version", "decision": "G-803", "why": "snapshot contract version"},
+        {"field": "platform_mask", "decision": "G-803", "why": "target platform bits observed at compile time"},
+        {"field": "feature_flags", "decision": "G-803", "why": "ISA/toolchain feature bits observed at compile time"},
+        {"field": "vlen_bits", "decision": "G-803", "why": "RISC-V VLEN query answer in bits, zero when unknown/not RVV"},
+        {"field": "backend_count", "decision": "G-803", "why": "number of descriptors in the static table"}
+      ]
+    },
+    "infr_plan_preflight": {
+      "fields": [
+        {"field": "struct_size", "decision": "G-817", "why": "sizes the public plan-preflight record for additive ABI evolution"},
+        {"field": "version", "decision": "G-817", "why": "plan-preflight contract version checked by the query"},
+        {"field": "plan", "decision": "G-817", "why": "needs and leg floors reported even when the profile capacity is short"},
+        {"field": "available_slots", "decision": "G-817", "why": "compiled profile graph slot capacity used for the deficit"},
+        {"field": "available_nodes", "decision": "G-817", "why": "compiled profile graph node capacity used for the deficit"},
+        {"field": "deficit_slots", "decision": "G-817", "why": "slots over capacity; zero when the translated plan fits"},
+        {"field": "deficit_nodes", "decision": "G-817", "why": "nodes over capacity; zero when the translated plan fits"}
+      ]
+    },
+    "infr_runtime_profile": {
+      "fields": [
+        {"field": "struct_size", "decision": "G-817", "why": "sizes the public runtime profile snapshot for additive ABI evolution"},
+        {"field": "version", "decision": "G-817", "why": "runtime profile snapshot contract version"},
+        {"field": "graph_max_slots", "decision": "G-817", "why": "compiled INFR_GRAPH_MAX_SLOTS value in this build"},
+        {"field": "graph_max_nodes", "decision": "G-817", "why": "compiled INFR_GRAPH_MAX_NODES value in this build"},
+        {"field": "kernel_table_capacity", "decision": "G-817", "why": "static kernel registry capacity derived from generated rows and profile headroom"},
+        {"field": "kernel_registry_extra_rows", "decision": "G-817", "why": "optional registry headroom rows declared by the profile"},
+        {"field": "tensor_max_rank", "decision": "G-817", "why": "compiled tensor rank limit"},
+        {"field": "profile_id", "decision": "G-817", "why": "effective metadata profile id borrowed as a static string"},
+        {"field": "profile_hash", "decision": "G-817", "why": "effective metadata profile hash shared with the recipe; empty when no profile is selected"}
       ]
     }
   },

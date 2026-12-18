@@ -390,8 +390,8 @@ def main():
         import onnxruntime as ort
         import infinfer_python as ip
     except ImportError as exc:  # a setup fact, printed rather than raised
-        print(f"[model-block] SKIP ({exc})")
-        return 0
+        print(f"[model-block] SKIP ({exc}) -- not verified; install the host dependencies to run this heavy check")
+        return 2
 
     # `infinfer_python` looks for the importer beside it at import time; in a source tree that is
     # `api/infinfer_import`, which is not on `sys.path` when this file is run as a script.

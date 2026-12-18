@@ -83,7 +83,7 @@ KERNEL_SOURCES = [
 CPP_SOURCES = sorted((ROOT / "src/runtime").glob("*.cpp"))
 CHAINS_NEEDING_CPP = {"k2", "k2m", "k2i8", "helloi8", "lstmreal", "transconv", "svdf", "kvdecode",
                      "minimind", "minimindnano", "minimindq8", "k4", "k5", "k6", "k7", "k8", "nms", "fci4",
-                     "fp16blocks",
+                     "fp16blocks", "profile",
                      # The blob executor calls the L2 operators, and those live in `src/runtime`
                      # as C++; the detector's graph reaches twelve of them (conv2d, max_pool2d,
                      # resize, softmax, slice, concat, transpose, add, sub, ...) plus a declaration.
@@ -201,6 +201,7 @@ CHAIN_SOURCES = {
     "k7": [HERE / "kat_chain_k7.c"],
     "k8": [HERE / "kat_chain_k8.c"],
     "fp16blocks": [HERE / "kat_chain_fp16.c"],
+    "profile": [HERE / "kat_chain_profile.c"],
 }
 CHAIN_FLAGS = {
     "k0": [],
@@ -295,6 +296,7 @@ CHAIN_FLAGS = {
     "k6": ["-DKAT_CHAIN_K6", "-DKAT_BLOB_WITH_LSTM"],
     "k7": ["-DKAT_CHAIN_K7"],
     "k8": ["-DKAT_CHAIN_K8"],
+    "profile": ["-DKAT_CHAIN_PROFILE"],
     "fp16blocks": ["-DKAT_CHAIN_FP16"],
 }
 CHAIN_IDS = {
@@ -322,6 +324,7 @@ CHAIN_IDS = {
     "k6": "k6_lstm",
     "k7": "k7_adapt",
     "k8": "k8_speech",
+    "profile": "profile_limits",
     "fp16blocks": "k9_fp16_blocks",
 }
 # The MobileNet chain runs on the two FPU MCUs only. The claim it carries is a memory row
@@ -381,6 +384,13 @@ def flash_bytes(board_name):
 # belong in the image and their register functions would not link.
 TIER_CHAINS = {"k3"}
 MATRIX = ROOT / "src/kernel/matrix.yml"
+# Populated only when the caller selects a metadata build profile. The KAT runner is one CLI
+# process, so keeping the resolved profile flags here avoids threading them through every build
+# helper while still applying the same definitions to host and target objects.
+#
+# 仅当调用方选择 metadata 构建 profile 时填充。KAT 运行器是单进程 CLI，把解析出的 profile 标志
+# 放在这里，就不必穿过每个构建辅助函数，同时宿主与目标对象仍拿到同一组定义。
+PROFILE_FLAGS = []
 TIER_CELLS_HEADER = GENERATED / "kat_k3_cells.h"
 CPP_FLAGS = ["-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
 INCLUDES = [
@@ -517,10 +527,14 @@ def sources(chain, tier=None, extra_sources=()):
     不互相继承对方的源清单。
     """
     extra = []
-    if chain == "fp16blocks":
+    if chain in ("fp16blocks", "profile"):
         # The FP16 conversion helpers live in this C unit, which the composed C++ operators
         # call; it is outside the `.cpp` glob, so the chain names it explicitly.
         extra.append(ROOT / "src/runtime/dtype.c")
+    if chain == "profile":
+        # `infr_runtime_limits` lives in the C runtime profile unit; the target profile check
+        # links it next to the C++ graph initializer.
+        extra.append(ROOT / "src/runtime/profile.c")
     if chain in TIER_CHAINS:
         # Every `.c` of the tier, `register.c` included: the chain looks the rows up by name, so a
         # tier built without its registry cannot be compared at all.
@@ -614,16 +628,16 @@ def objects_for(chain, cc, cxx, out_dir, extra_flags, opt="-O2", tier=None, extr
         # pinned.
         # `src/kernel/scalar/*` 是链的参照；钉住它的理由见 `SCALAR_REF_FLAGS`。
         ref_flags = SCALAR_REF_FLAGS if pathlib.Path(src).parent.name == "scalar" else []
-        run([cc, opt, "-std=c11", *CHAIN_FLAGS[chain], *extra_flags, *FP_FLAGS, *TRIM_FLAGS,
-             *ref_flags, *INCLUDES, "-c", src, "-o", obj])
+        run([cc, opt, "-std=c11", *CHAIN_FLAGS[chain], *PROFILE_FLAGS, *extra_flags, *FP_FLAGS,
+             *TRIM_FLAGS, *ref_flags, *INCLUDES, "-c", src, "-o", obj])
         objects.append(obj)
     cpp_extra = []
     if chain in CHAINS_NEEDING_CPP:
         cpp_extra = CPP_FLAGS
         for src in CPP_SOURCES:
             obj = out_dir / f"{chain}_{src.stem}.o"
-            run([cxx, opt, "-std=c++17", *CPP_FLAGS, *extra_flags, *FP_FLAGS, *TRIM_FLAGS,
-                 *INCLUDES, "-c", src, "-o", obj])
+            run([cxx, opt, "-std=c++17", *CPP_FLAGS, *PROFILE_FLAGS, *extra_flags, *FP_FLAGS,
+                 *TRIM_FLAGS, *INCLUDES, "-c", src, "-o", obj])
             objects.append(obj)
     return objects
 
@@ -1763,8 +1777,16 @@ def board_runnable(board):
         return False, str(exc)
     runner = board.get("qemu")
     if board.get("backend", "qemu") != "qemu":
+        explicit = os.environ.get("RENODE_BIN")
+        if explicit:
+            if not pathlib.Path(explicit).is_file():
+                return False, f"RENODE_BIN={explicit} does not exist"
+            return True, ""
+        cache = pathlib.Path.home() / ".cache" / "renode"
+        if cache.is_dir() and sorted(cache.glob("renode_*/renode")):
+            return True, ""
         if shutil.which("renode") is None:
-            return False, "renode is not on PATH"
+            return False, "renode is not on PATH (set RENODE_BIN or unpack under ~/.cache/renode)"
         return True, ""
     if runner is None or shutil.which(runner) is None:
         return False, f"{runner} is not on PATH"
@@ -1953,15 +1975,17 @@ def run_k3(boards, cc, use_variants=True):
                 failures.append(cell)
     return failures
 
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--profile", default=None,
+                    help="select a metadata.json build profile and pass its defines/id/hash to "
+                         "host and target builds")
     ap.add_argument("--chain", choices=["k0", "k1", "k2", "k2m", "k2i8", "helloi8", "lstmreal",
                                        "transconv", "svdf", "kvdecode", "minimind", "minimindnano",
                                        "minimindq8", "nms",
                                        "detector", "detector_i8", "detector_tflite", "k3",
                                        "k4", "k5", "k6", "k7", "k8", "fci4", "fp16blocks",
-                                       "both", "all"],
+                                       "profile", "both", "all"],
                     default="both")
     ap.add_argument("--cc", default=os.environ.get("CC", "cc"))
     ap.add_argument("--boards", nargs="*", default=None,
@@ -1993,6 +2017,39 @@ def main():
                          "it with -DKAT_TIER, the golden is still emitted at scalar, so a pass means "
                          "this tier reproduces the reference bit for bit")
     args = ap.parse_args()
+
+    if args.profile:
+        project_dir = str(ROOT / ".github" / "project")
+        if project_dir not in sys.path:
+            sys.path.insert(0, project_dir)
+        import profile_gate  # noqa: E402  (sibling project helper, loaded lazily)
+        problems, resolved = profile_gate.check_profiles(ROOT)
+        if problems:
+            raise SystemExit("run_kat: profile data is invalid:\n  " + "\n  ".join(problems))
+        effective = resolved.get(args.profile)
+        if effective is None:
+            raise SystemExit(f"run_kat: unknown build profile '{args.profile}'")
+        metadata = json.loads((ROOT / "metadata.json").read_text(encoding="utf-8"))
+        raw = metadata.get("build_profiles") or {}
+        chain = []
+        current = args.profile
+        while isinstance(current, str):
+            chain.append(current)
+            entry = raw.get(current) or {}
+            current = entry.get("extends")
+        defines = {}
+        for name in reversed(chain):
+            entry = raw.get(name) or {}
+            for key, value in (entry.get("defines") or {}).items():
+                if isinstance(value, bool):
+                    defines[key] = "1" if value else "0"
+                elif isinstance(value, (int, float)):
+                    defines[key] = str(value)
+                else:
+                    defines[key] = f'"{value}"'
+        PROFILE_FLAGS.extend(f"-D{name}={value}" for name, value in sorted(defines.items()))
+        PROFILE_FLAGS.append(f'-DHET_PROFILE_ID="{effective["id"]}"')
+        PROFILE_FLAGS.append(f'-DHET_PROFILE_HASH="{effective["effective_sha256"]}"')
 
     BUILD.mkdir(parents=True, exist_ok=True)
     GENERATED.mkdir(parents=True, exist_ok=True)

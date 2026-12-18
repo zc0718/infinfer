@@ -48,6 +48,7 @@ Usage:
 """
 
 import argparse
+import ast
 import pathlib
 import re
 import sys
@@ -56,6 +57,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 MATRIX = pathlib.Path("src/kernel/matrix.yml")
 EXECUTOR = pathlib.Path("src/runtime/graph_exec.cpp")
 ROW_TABLE = pathlib.Path("src/runtime/graph_internal.hpp")
+MANIFEST = pathlib.Path("src/spec/vocab.yml")
+IMPORTERS = (
+    (pathlib.Path("api/infinfer_import/onnx_subset.py"), "NODE_OPS"),
+    (pathlib.Path("api/infinfer_import/tflite_subset.py"), "BUILTINS"),
+)
 
 # The one spelling of "this branch dispatches this name". Counted as well as matched: a gate whose
 # pattern silently stops matching reports an empty dispatch table and passes everything, which is
@@ -120,6 +126,23 @@ def load_matrix(path: pathlib.Path) -> tuple:
     return kernels, set(composed.keys()), nodes
 
 
+def load_descriptors(path: pathlib.Path) -> dict:
+    import yaml
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return data.get("op_descriptors") or {}
+
+
+def importer_targets(path: pathlib.Path, variable: str) -> set:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == variable for target in node.targets):
+            value = ast.literal_eval(node.value)
+            return {str(item) for item in value.values()}
+    raise SystemExit(f"node_vocab_gate: {path} has no literal {variable} table")
+
+
 def check(source_root: pathlib.Path = ROOT) -> list:
     problems = []
     kernels, composed, nodes = load_matrix(source_root / MATRIX)
@@ -150,6 +173,25 @@ def check(source_root: pathlib.Path = ROOT) -> list:
         problems.append(
             f"N3 '{name}' is dispatched by name but is not in `kOps`, so `infr_graph_init` refuses "
             "the node before the branch can ever run")
+
+    descriptors = load_descriptors(source_root / MANIFEST)
+    for name, descriptor in sorted(descriptors.items()):
+        if not isinstance(descriptor, dict):
+            continue
+        lowering = str(descriptor.get("lowering") or "")
+        handler = str(descriptor.get("handler") or "")
+        if (lowering == "direct" or lowering.startswith("alias:")) and handler not in table:
+            problems.append(
+                f"N4 op descriptor '{name}' lowers to handler '{handler}', which has no row in "
+                "the executor's `kOps` table")
+
+    manifest = __import__("yaml").safe_load((source_root / MANIFEST).read_text(encoding="utf-8")) or {}
+    declared = {item.get("name") for item in manifest.get("ops") or [] if isinstance(item, dict)}
+    for path, variable in IMPORTERS:
+        targets = importer_targets(source_root / path, variable)
+        for ghost in sorted(targets - declared):
+            problems.append(
+                f"N5 {path}:{variable} targets '{ghost}', which is not a manifest-declared op")
     return problems
 
 
@@ -163,7 +205,9 @@ def selftest() -> int:
     failures = []
     with tempfile.TemporaryDirectory() as scratch:
         root = pathlib.Path(scratch)
-        for rel in (MATRIX, EXECUTOR, ROW_TABLE):
+        for rel in (MATRIX, EXECUTOR, ROW_TABLE, MANIFEST,
+                    pathlib.Path("api/infinfer_import/onnx_subset.py"),
+                    pathlib.Path("api/infinfer_import/tflite_subset.py")):
             target = root / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, target)
@@ -212,6 +256,23 @@ def selftest() -> int:
         if not any("N0 the executor has" in p for p in check(root)):
             failures.append("a changed dispatch spelling went unnoticed")
         executor_file.write_text(good_executor, encoding="utf-8")
+
+        manifest_file = root / MANIFEST
+        good_manifest = manifest_file.read_text(encoding="utf-8")
+        manifest_file.write_text(
+            good_manifest.replace("conv2d: {handler: conv2d", "conv2d: {handler: conv2dx", 1),
+            encoding="utf-8")
+        if not any("N4 op descriptor 'conv2d'" in p for p in check(root)):
+            failures.append("an op descriptor naming an absent runtime handler was accepted")
+        manifest_file.write_text(good_manifest, encoding="utf-8")
+
+        onnx_file = root / "api/infinfer_import/onnx_subset.py"
+        good_onnx = onnx_file.read_text(encoding="utf-8")
+        onnx_file.write_text(
+            good_onnx.replace('"Conv": "conv2d"', '"Conv": "ghost"', 1), encoding="utf-8")
+        if not any("N5 api/infinfer_import/onnx_subset.py:NODE_OPS targets 'ghost'" in p for p in check(root)):
+            failures.append("an importer target absent from the manifest was accepted")
+        onnx_file.write_text(good_onnx, encoding="utf-8")
 
     for line in failures:
         print(f"[node-vocab:selftest] FAIL {line}")

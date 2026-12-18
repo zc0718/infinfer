@@ -93,6 +93,13 @@ ROW_RE = re.compile(
 
 BEGIN = "INFR-REGISTRY:GENERATED-BEGIN"
 END = "INFR-REGISTRY:GENERATED-END"
+CAPACITY_INC = "src/kernel/registry_capacity_generated.inc"
+BACKEND_CAP_INC = "src/backend/backend_capability_generated.inc"
+BACKEND_ENUM = {"cmsis_nn": "INFR_BACKEND_CAP_CMSIS_NN", "xnnpack": "INFR_BACKEND_CAP_XNNPACK"}
+BACKEND_LAYOUT = {"any": "INFR_BACKEND_LAYOUT_ANY", "nhwc": "INFR_BACKEND_LAYOUT_NHWC",
+                  "row_major": "INFR_BACKEND_LAYOUT_ROW_MAJOR"}
+BACKEND_CONDITIONS = {"none": "INFR_BACKEND_COND_NONE", "cmsis_f32": "INFR_BACKEND_COND_CMSIS_F32"}
+BACKEND_STATUSES = ("done", "todo", "na")
 
 # Files whose table `--write` fills. The second element says which half of the tier's done
 # cells belongs there: a reverse body is its own kernel in the matrix (`<op>_grad`) and it
@@ -141,6 +148,120 @@ def done_cells(matrix):
     return out
 
 
+def collect_backend_capabilities(matrix, problems=None):
+    """Validate `backend_capabilities` and return its `done` rows in stable order."""
+    section = matrix.get("backend_capabilities") if isinstance(matrix, dict) else None
+    if not isinstance(section, dict) or not section:
+        if problems is not None:
+            problems.append("registry: matrix.yml must declare a non-empty `backend_capabilities` map")
+        return []
+    rows = []
+    seen = set()
+    for backend, cells in sorted(section.items()):
+        if backend not in BACKEND_ENUM:
+            if problems is not None:
+                problems.append(f"registry: backend_capabilities has unknown backend '{backend}'")
+            continue
+        if not isinstance(cells, list) or not cells:
+            if problems is not None:
+                problems.append(f"registry: backend_capabilities.{backend} must be a non-empty list")
+            continue
+        for index, row in enumerate(cells):
+            where = f"backend_capabilities.{backend}[{index}]"
+            if not isinstance(row, dict):
+                if problems is not None:
+                    problems.append(f"registry: {where} must be a mapping")
+                continue
+            op = row.get("op")
+            if not isinstance(op, str) or not op:
+                if problems is not None:
+                    problems.append(f"registry: {where} is missing a non-empty op")
+                continue
+            dtype = row.get("dtype")
+            if dtype not in DTYPE_ENUM:
+                if problems is not None:
+                    problems.append(f"registry: {where} has unknown dtype '{dtype}'")
+                continue
+            quant = row.get("quant")
+            if quant not in QUANT_ENUM:
+                if problems is not None:
+                    problems.append(f"registry: {where} has unknown quant '{quant}'")
+                continue
+            status = row.get("status")
+            if status not in BACKEND_STATUSES:
+                if problems is not None:
+                    problems.append(f"registry: {where} status '{status}' is not done/todo/na")
+                continue
+            rank = row.get("rank", 0)
+            if not isinstance(rank, int) or isinstance(rank, bool) or rank < 0 or rank > 4:
+                if problems is not None:
+                    problems.append(f"registry: {where} rank {rank!r} must be 0..4")
+                continue
+            layout = row.get("layout", "any")
+            if layout not in BACKEND_LAYOUT:
+                if problems is not None:
+                    problems.append(f"registry: {where} has unknown layout '{layout}'")
+                continue
+            requires = row.get("requires", "none")
+            if requires not in BACKEND_CONDITIONS:
+                if problems is not None:
+                    problems.append(f"registry: {where} has unknown requires '{requires}'")
+                continue
+            key = (backend, op, dtype, quant, rank, layout)
+            if key in seen:
+                if problems is not None:
+                    problems.append(f"registry: {where} duplicates {key}")
+                continue
+            seen.add(key)
+            if status == "done":
+                rows.append({
+                    "backend": backend,
+                    "op": op,
+                    "dtype": dtype,
+                    "quant": quant,
+                    "rank": rank,
+                    "layout": layout,
+                    "requires": requires,
+                })
+    rows.sort(key=lambda item: (item["backend"], item["op"], item["dtype"], item["quant"], item["rank"], item["layout"]))
+    return rows
+
+
+def check_backend_capabilities(matrix):
+    problems = []
+    collect_backend_capabilities(matrix, problems)
+    return problems
+
+
+def render_backend_caps(matrix):
+    """Emit the C table the descriptor query reads for vendor capability cells."""
+    rows = collect_backend_capabilities(matrix)
+    lines = [
+        "/* Generated from src/kernel/matrix.yml by .github/project/registry_gate.py. */",
+        "/* Do not edit by hand; run `.github/project/registry_gate.py --write` after changing the matrix. */",
+        "",
+        "static const infr_backend_cap_row kBackendCapabilities[] = {",
+    ]
+    if rows:
+        for row in rows:
+            lines.append(
+                "    {%s, \"%s\", %s, %s, %dU, %s, %s}," % (
+                    BACKEND_ENUM[row["backend"]], row["op"], DTYPE_ENUM[row["dtype"]],
+                    QUANT_ENUM[row["quant"]], row["rank"], BACKEND_LAYOUT[row["layout"]],
+                    BACKEND_CONDITIONS[row["requires"]],
+                )
+            )
+    else:
+        lines.append("    {INFR_BACKEND_CAP_CMSIS_NN, \"\", INFR_DTYPE_F32, INFR_QUANT_NONE, 0U, "
+                     "INFR_BACKEND_LAYOUT_ANY, INFR_BACKEND_COND_NONE},")
+    lines.extend([
+        "};",
+        "static const uint32_t kBackendCapabilityCount = %dU;" % len(rows),
+        "",
+    ])
+    return "\n".join(lines)
+
+
 def parse_rows(text):
     return [
         {
@@ -162,6 +283,7 @@ def check(matrix, registry_texts):
     if not isinstance(matrix.get("kernels"), dict) or not matrix["kernels"]:
         return ["registry: matrix.yml has no `kernels` map"]
 
+    problems.extend(check_backend_capabilities(matrix))
     claims = done_cells(matrix)
 
     for tier in sorted(claims):
@@ -313,6 +435,63 @@ def split_region(text):
     return ("".join(lines[: begin + 1]), "".join(lines[begin + 1 : end]), "".join(lines[end:]))
 
 
+def render_capacity(matrix):
+    """Generated capacity for the fixed-size registry.
+
+    The row counts come from `matrix.yml`; an architecture macro only selects
+    which counts are active for this translation unit. The old 96/80/64 numbers
+    are gone, so adding a matrix row grows the registry instead of eating the
+    last spare slot silently.
+    """
+    claims = done_cells(matrix)
+    counts = {tier: len(claims.get(tier, set())) for tier in TIER_DIRS}
+    lines = [
+        "/* Generated from src/kernel/matrix.yml by .github/project/registry_gate.py. */",
+        "/* Do not edit by hand; run `.github/project/registry_gate.py --write` after changing the matrix. */",
+        "",
+    ]
+    for tier in sorted(TIER_DIRS):
+        lines.append(f"#define INFR_KERNEL_ROWS_{tier.upper()} {counts[tier]}U")
+    lines.extend([
+        "",
+        "#ifndef INFR_KERNEL_REGISTRY_EXTRA_ROWS",
+        "#define INFR_KERNEL_REGISTRY_EXTRA_ROWS 0U",
+        "#endif",
+        "",
+        "#if defined(__SSE2__)",
+        "#define INFR_KERNEL_ACTIVE_X86 INFR_KERNEL_ROWS_X86",
+        "#else",
+        "#define INFR_KERNEL_ACTIVE_X86 0U",
+        "#endif",
+        "#if defined(__ARM_NEON)",
+        "#define INFR_KERNEL_ACTIVE_ARM_NEON INFR_KERNEL_ROWS_ARM_NEON",
+        "#else",
+        "#define INFR_KERNEL_ACTIVE_ARM_NEON 0U",
+        "#endif",
+        "#if defined(__ARM_FEATURE_DSP)",
+        "#define INFR_KERNEL_ACTIVE_ARM_M INFR_KERNEL_ROWS_ARM_M",
+        "#else",
+        "#define INFR_KERNEL_ACTIVE_ARM_M 0U",
+        "#endif",
+        "#if defined(__riscv_vector)",
+        "#define INFR_KERNEL_ACTIVE_RVV INFR_KERNEL_ROWS_RVV",
+        "#else",
+        "#define INFR_KERNEL_ACTIVE_RVV 0U",
+        "#endif",
+        "#if defined(INFR_WITH_CMSIS_NN) && defined(ARM_NN_ENABLE_F32) && ARM_NN_ENABLE_F32",
+        "#define INFR_KERNEL_ACTIVE_VENDOR INFR_KERNEL_ROWS_VENDOR",
+        "#else",
+        "#define INFR_KERNEL_ACTIVE_VENDOR 0U",
+        "#endif",
+        "",
+        "#define INFR_KERNEL_TABLE_CAPACITY (INFR_KERNEL_ROWS_SCALAR + INFR_KERNEL_ACTIVE_X86 + \\",
+        "    INFR_KERNEL_ACTIVE_ARM_NEON + INFR_KERNEL_ACTIVE_ARM_M + INFR_KERNEL_ACTIVE_RVV + \\",
+        "    INFR_KERNEL_ACTIVE_VENDOR + INFR_KERNEL_REGISTRY_EXTRA_ROWS)",
+        "",
+    ])
+    return "\n".join(lines)
+
+
 def write(matrix, root):
     """Fill every generated table from the matrix. Returns the files that changed."""
     root = pathlib.Path(root)
@@ -330,6 +509,18 @@ def write(matrix, root):
         if filled != text:
             path.write_text(filled, encoding="utf-8")
             changed.append(relative)
+    capacity_path = root / CAPACITY_INC
+    capacity_text = render_capacity(matrix)
+    if not capacity_path.is_file() or capacity_path.read_text(encoding="utf-8") != capacity_text:
+        capacity_path.parent.mkdir(parents=True, exist_ok=True)
+        capacity_path.write_text(capacity_text, encoding="utf-8")
+        changed.append(CAPACITY_INC)
+    backend_path = root / BACKEND_CAP_INC
+    backend_text = render_backend_caps(matrix)
+    if not backend_path.is_file() or backend_path.read_text(encoding="utf-8") != backend_text:
+        backend_path.parent.mkdir(parents=True, exist_ok=True)
+        backend_path.write_text(backend_text, encoding="utf-8")
+        changed.append(BACKEND_CAP_INC)
     return changed
 
 
@@ -369,6 +560,22 @@ def check_generated(matrix, root):
                 f"registry: {relative} has '{outside[0]['name']}' typed outside the generated "
                 f"region -- a row in a derived file must come from the matrix"
             )
+    capacity_path = root / CAPACITY_INC
+    if not capacity_path.is_file():
+        problems.append(f"registry: {CAPACITY_INC} is missing; run .github/project/registry_gate.py --write")
+    elif capacity_path.read_text(encoding="utf-8") != render_capacity(matrix):
+        problems.append(
+            f"registry: {CAPACITY_INC} differs from the matrix row counts; "
+            f"run .github/project/registry_gate.py --write"
+        )
+    backend_path = root / BACKEND_CAP_INC
+    if not backend_path.is_file():
+        problems.append(f"registry: {BACKEND_CAP_INC} is missing; run .github/project/registry_gate.py --write")
+    elif backend_path.read_text(encoding="utf-8") != render_backend_caps(matrix):
+        problems.append(
+            f"registry: {BACKEND_CAP_INC} differs from the matrix backend capabilities; "
+            f"run .github/project/registry_gate.py --write"
+        )
     for path in sorted((root / "src/kernel").glob("*/register*.c")):
         relative = path.relative_to(root).as_posix()
         if relative not in known:
@@ -381,7 +588,20 @@ def check_generated(matrix, root):
 
 
 def _matrix(fixtures):
-    return {"schema": 1, "kernels": fixtures}
+    return {
+        "schema": 1,
+        "kernels": fixtures,
+        "backend_capabilities": {
+            "cmsis_nn": [
+                {"op": "conv2d", "dtype": "int8", "quant": "tensor", "rank": 4,
+                 "layout": "nhwc", "status": "done"}
+            ],
+            "xnnpack": [
+                {"op": "conv2d", "dtype": "fp32", "quant": "none", "rank": 4,
+                 "layout": "nhwc", "status": "done"}
+            ],
+        },
+    }
 
 
 def selftest():
@@ -500,6 +720,12 @@ def selftest():
                 path = pathlib.Path(tmp) / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8")
+            capacity_path = pathlib.Path(tmp) / CAPACITY_INC
+            capacity_path.parent.mkdir(parents=True, exist_ok=True)
+            capacity_path.write_text(render_capacity(good_matrix), encoding="utf-8")
+            backend_path = pathlib.Path(tmp) / BACKEND_CAP_INC
+            backend_path.parent.mkdir(parents=True, exist_ok=True)
+            backend_path.write_text(render_backend_caps(good_matrix), encoding="utf-8")
             problems = check_generated(good_matrix, tmp)
         if phrase is None:
             if not problems:
@@ -514,6 +740,53 @@ def selftest():
         else:
             failures += 1
             print(f"[registry:selftest] FAIL {label}: expected '{phrase}', got {problems}")
+
+    small_capacity = render_capacity(_matrix(
+        {"relu": {"dtype_quant": [["fp32", "none"]], "tiers": {"scalar": "done"}}}
+    ))
+    larger_capacity = render_capacity(_matrix(
+        {
+            "relu": {"dtype_quant": [["fp32", "none"]], "tiers": {"scalar": "done"}},
+            "add": {"dtype_quant": [["fp32", "none"]], "tiers": {"scalar": "done"}},
+        }
+    ))
+    if ("INFR_KERNEL_ROWS_SCALAR 1U" in small_capacity
+            and "INFR_KERNEL_ROWS_SCALAR 2U" in larger_capacity):
+        print("[registry:selftest] PASS capacity rows follow the matrix counts")
+    else:
+        failures += 1
+        print("[registry:selftest] FAIL capacity rows did not follow matrix counts")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        capacity_path = pathlib.Path(tmp) / CAPACITY_INC
+        capacity_path.parent.mkdir(parents=True, exist_ok=True)
+        capacity_path.write_text(
+            render_capacity(good_matrix).replace("INFR_KERNEL_ROWS_SCALAR 1U", "INFR_KERNEL_ROWS_SCALAR 9U"),
+            encoding="utf-8")
+        backend_path = pathlib.Path(tmp) / BACKEND_CAP_INC
+        backend_path.parent.mkdir(parents=True, exist_ok=True)
+        backend_path.write_text(render_backend_caps(good_matrix), encoding="utf-8")
+        problems = check_generated(good_matrix, tmp)
+    if any("differs from the matrix row counts" in p for p in problems):
+        print("[registry:selftest] PASS a hand-edited capacity header is red")
+    else:
+        failures += 1
+        print(f"[registry:selftest] FAIL a hand-edited capacity header was accepted, got {problems}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        capacity_path = pathlib.Path(tmp) / CAPACITY_INC
+        capacity_path.parent.mkdir(parents=True, exist_ok=True)
+        capacity_path.write_text(render_capacity(good_matrix), encoding="utf-8")
+        backend_path = pathlib.Path(tmp) / BACKEND_CAP_INC
+        backend_path.parent.mkdir(parents=True, exist_ok=True)
+        backend_path.write_text(render_backend_caps(good_matrix).replace("INFR_DTYPE_I8", "INFR_DTYPE_F32"),
+                                 encoding="utf-8")
+        problems = check_generated(good_matrix, tmp)
+    if any("differs from the matrix backend capabilities" in p for p in problems):
+        print("[registry:selftest] PASS a hand-edited backend capability table is red")
+    else:
+        failures += 1
+        print(f"[registry:selftest] FAIL a hand-edited backend capability table was accepted, got {problems}")
 
     if failures:
         print(f"[registry:selftest] FAIL ({failures} fixture(s))", file=sys.stderr)

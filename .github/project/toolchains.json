@@ -303,6 +303,24 @@
       "why_not_in_ci": "needs a cross-built vendor stack that the gates job does not have; it produces correctness evidence (ADR-S7), never a claim, and qemu-user time is not admissible"
     },
     {
+      "id": "profile-sweep",
+      "command": "python3 .github/project/qa/kat/profile_sweep.py --profiles cortex-m23-32k --output workspace/audit/profile-sweep.json",
+      "profiles": [
+        "cortex-m23"
+      ],
+      "runs_from": "preflight or any machine with the house arm-toolchain/rv-toolchain, qemu/Renode and the workspace/ audit directory; builds the profile with its board toolchain, runs the target profile KAT chain, reads ELF section sizes and writes the recommendation record without editing repository data",
+      "why_not_in_ci": "needs the house ARM/RISC-V toolchains and an emulator, which the project-gates job does not carry; the CI-side part is schema/effective/default + board-profile build tests, while the sweep is local-only heavy evidence and makes no L5 performance claim"
+    },
+    {
+      "id": "model_block",
+      "command": "python3 .github/project/model_block_gate.py && python3 .github/project/model_block_gate.py --selftest",
+      "profiles": [
+        "host"
+      ],
+      "runs_from": "a host with numpy, onnx, onnxruntime and a built infinfer_python extension; --selftest requires the comparison to reject a perturbed weight",
+      "why_not_in_ci": "the gates job has no onnxruntime or built Python extension, so the gate would only print SKIP there; keeping it out of CI and declared here stops a missing dependency from masquerading as a passed gate (it now exits 2 when its dependencies are absent)"
+    },
+    {
       "id": "front-end-parity",
       "command": "python3 .github/project/format_parity_gate.py && python3 .github/project/format_parity_gate.py --selftest",
       "profiles": [

@@ -31,6 +31,7 @@ Exit codes: 0 = the expectation held, 1 = it did not, 3 = `--available` and it c
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import pathlib
 import subprocess
@@ -38,6 +39,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
+BOARDS_DIR = ROOT / ".github" / "project" / "qa" / "boards"
 #: The vendor header root. `INFR_CMSIS_NN_INC` wins, because `workspace/` is gitignored and a
 #: clean checkout has no referential copy -- the same resolution `vendor_gate` V4 uses, and the
 #: same reason: one env var, two consumers, no second convention.
@@ -47,8 +49,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[4]
 CMSIS = pathlib.Path(os.environ["INFR_CMSIS_NN_INC"]) if os.environ.get("INFR_CMSIS_NN_INC") \
     else ROOT / "workspace" / "referential_repos" / "CMSIS-NN" / "Include"
 
-#: Board CPU flags come from the profile, like every other image in this repository.
-BOARDS = {"m4-an386": "cortex-m4", "m7-an500": "cortex-m7"}
+#: Board CPU flags come from the board records; these fallbacks cover the two legacy board names.
+BOARDS = {"m4-an386": "cortex-m4", "m7-an500": "cortex-m7", "renode-m23-gd32l233": "cortex-m23"}
 
 #: The option each vendor family is switched by, and the include path its sources need. `xnnpack`
 #: deliberately has no include here: on a bare-metal target there is none, which is the point.
@@ -59,12 +61,59 @@ VENDORS = {
 }
 
 
-def _tool(suffix: str) -> pathlib.Path:
+_TOOL_CACHE: dict[tuple[str, str], pathlib.Path] = {}
+
+
+def _board_record(board: str) -> dict:
+    path = BOARDS_DIR / f"{board}.json"
+    if not path.is_file():
+        return {}
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _board_cpu(board: str) -> str:
+    cpu = _board_record(board).get("cpu")
+    if isinstance(cpu, str) and cpu:
+        return cpu
+    if board in BOARDS:
+        return BOARDS[board]
+    raise SystemExit(f"cross_build_vendor: unknown board '{board}'")
+
+
+def _tool(suffix: str, board: str = "m4-an386") -> pathlib.Path:
+    """Resolve the house ARM compiler by the board's declared version probe.
+
+    Picking the first cached `arm-*` directory made the evidence depend on cache
+    layout, and a different arm-toolchain train would compile a different target
+    than the board record names.  The probe belongs to the board, so the compiler
+    has to report it.
+    """
+    key = (suffix, board)
+    if key in _TOOL_CACHE:
+        return _TOOL_CACHE[key]
     name = "arm-none-eabi-g++" if suffix == ".cpp" else "arm-none-eabi-gcc"
+    record = _board_record(board)
+    toolchain = record.get("toolchain") if isinstance(record.get("toolchain"), dict) else {}
+    probe = toolchain.get("version_probe")
     found = sorted(pathlib.Path.home().glob(f".conan2/p/b/arm-*/p/bin/{name}"))
     if not found:
         raise SystemExit(f"cross_build_vendor: no {name} in the Conan cache")
-    return found[0]
+    tried = []
+    for candidate in found:
+        done = subprocess.run([str(candidate), "--version"], capture_output=True, text=True,
+                              check=False)
+        first = (done.stdout.splitlines() or [""])[0].strip()
+        tried.append(f"{candidate}: {first}")
+        if not probe or probe in first:
+            _TOOL_CACHE[key] = candidate
+            return candidate
+    raise SystemExit(
+        f"cross_build_vendor: no cached {name} reports {probe!r} for board {board}\n"
+        + "\n".join(f"  {line}" for line in tried))
 
 
 def _sources() -> list[pathlib.Path]:
@@ -88,7 +137,48 @@ def _cache_include(pattern: str) -> pathlib.Path | None:
     return found[0] if found else None
 
 
-def available() -> str | None:
+def _profile_flags(profile_id: str) -> tuple[list[str], dict]:
+    """Resolve a metadata.json build profile into compiler flags plus the effective record.
+
+    The profile is read from the same `profile_gate` resolution the build and KAT use, so a
+    profile that fails schema/extends/reference validation cannot reach a cross compilation.
+    """
+    project_dir = str(ROOT / ".github" / "project")
+    if project_dir not in sys.path:
+        sys.path.insert(0, project_dir)
+    import profile_gate  # noqa: E402  (sibling project helper, loaded lazily)
+
+    problems, resolved = profile_gate.check_profiles(ROOT)
+    if problems:
+        raise SystemExit("cross_build_vendor: profile data is invalid:\n  " + "\n  ".join(problems))
+    effective = resolved.get(profile_id)
+    if effective is None:
+        raise SystemExit(f"cross_build_vendor: unknown build profile '{profile_id}'")
+    metadata = json.loads((ROOT / "metadata.json").read_text(encoding="utf-8"))
+    raw = metadata.get("build_profiles") or {}
+    chain = []
+    current = profile_id
+    while isinstance(current, str):
+        chain.append(current)
+        entry = raw.get(current) or {}
+        current = entry.get("extends")
+    defines = {}
+    for name in reversed(chain):
+        entry = raw.get(name) or {}
+        for key, value in (entry.get("defines") or {}).items():
+            if isinstance(value, bool):
+                defines[key] = "1" if value else "0"
+            elif isinstance(value, (int, float)):
+                defines[key] = str(value)
+            else:
+                defines[key] = f'"{value}"'
+    flags = [f"-D{name}={value}" for name, value in sorted(defines.items())]
+    flags.append(f'-DHET_PROFILE_ID="{effective["id"]}"')
+    flags.append(f'-DHET_PROFILE_HASH="{effective["effective_sha256"]}"')
+    return flags, effective
+
+
+def available(vendor: str = "cmsis-nn", board: str = "m4-an386", profile: str | None = None) -> str | None:
     """None when the cross build can run here, else the sentence saying why not.
 
     The CI hook calls this instead of repeating the discovery: a leg that cannot run has to
@@ -101,10 +191,15 @@ def available() -> str | None:
     起在全新 runner 上每次 push 都红。
     """
     try:
-        _tool(".c")
-    except SystemExit:
-        return "no arm-none-eabi toolchain in the Conan cache"
-    if not CMSIS.is_dir():
+        _tool(".c", board)
+    except SystemExit as exc:
+        return str(exc)
+    if profile:
+        try:
+            _profile_flags(profile)
+        except SystemExit as exc:
+            return str(exc)
+    if vendor == "cmsis-nn" and not CMSIS.is_dir():
         return (f"no CMSIS-NN headers at {CMSIS} (set INFR_CMSIS_NN_INC; workspace/ is "
                 "gitignored, so a clean checkout has none)")
     return None
@@ -113,15 +208,28 @@ def available() -> str | None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--with", dest="vendor", default="cmsis-nn", choices=sorted(VENDORS))
-    ap.add_argument("--board", default="m4-an386", choices=sorted(BOARDS))
+    ap.add_argument("--board", default=None, choices=sorted(BOARDS),
+                    help="board record to compile for (default: profile board or m4-an386)")
+    ap.add_argument("--profile", default=None,
+                    help="metadata.json build profile whose defines/id/hash are compiled in")
     ap.add_argument("--available", action="store_true",
                     help="exit 0 when the cross build can run here, 3 when it cannot (reason printed)")
     ap.add_argument("--expect-fail", action="store_true",
                     help="require the cross build to FAIL (the answer the whitelist promises)")
     args = ap.parse_args()
 
+    profile_flags: list[str] = []
+    effective_profile = None
+    if args.profile:
+        profile_flags, effective_profile = _profile_flags(args.profile)
+    board = args.board
+    if board is None:
+        ref_board = (effective_profile or {}).get("refs", {}).get("board")
+        board = ref_board if isinstance(ref_board, str) and ref_board in BOARDS else "m4-an386"
+    args.board = board
+
     if args.available:
-        reason = available()
+        reason = available(args.vendor, args.board, args.profile)
         if reason is None:
             print("[cross] available")
             return 0
@@ -133,8 +241,9 @@ def main() -> int:
     dep_includes = [p for p in (_cache_include(".conan2/p/etl*/p/include"),
                                 _cache_include(".conan2/p/eigen*/p/include/eigen3")) if p]
     common = [
-        "-mcpu=" + BOARDS[args.board], "-mthumb", "-O2",
+        "-mcpu=" + _board_cpu(args.board), "-mthumb", "-O2",
         "-ffp-contract=off",
+        *profile_flags,
         "-I", str(ROOT / "include"),
         "-I", str(ROOT / "src" / "kernel" / "scalar"),
         "-I", str(ROOT / "src" / "kernel" / "vendor"),
@@ -143,6 +252,10 @@ def main() -> int:
     if define:
         common.append(f"-D{define}=1")
 
+    compiler = _tool(".c", args.board)
+    compiler_version = (subprocess.run([str(compiler), "--version"], capture_output=True, text=True,
+                                       check=False).stdout.splitlines() or [""])[0].strip()
+    print(f"[cross] compiler: {compiler} ({compiler_version})")
     failures: list[tuple[pathlib.Path, str]] = []
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp)
@@ -151,14 +264,17 @@ def main() -> int:
             #
             # 目标文件名带目录：六个档各有一个 `register.c`。
             obj = work / ((str(src.relative_to(ROOT))).replace("/", "_").replace(".", "_") + ".o")
-            driver = _tool(src.suffix)
+            driver = _tool(src.suffix, args.board)
             lang = ["-std=c11"] if src.suffix == ".c" else ["-std=c++17", "-fno-exceptions", "-fno-rtti"]
             done = subprocess.run([str(driver), *common, *lang, "-c", str(src), "-o", str(obj)],
                                   capture_output=True, text=True)
             if done.returncode != 0:
                 failures.append((src, (done.stderr.strip().splitlines() or [""])[0]))
 
-    label = f"{args.vendor} on {args.board} ({len(sources)} translation unit(s))"
+    label = f"{args.vendor} on {args.board}"
+    if args.profile:
+        label += f" profile {args.profile}"
+    label += f" ({len(sources)} translation unit(s))"
     if args.expect_fail:
         if failures:
             # The count matters as much as the verdict: "one unit failed and it is the option's own"

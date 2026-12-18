@@ -7,6 +7,9 @@
 #include "blob_graph.h"
 // Conan::ImportEnd
 
+/* Generated op and stored-dtype codes from src/spec/vocab.yml; do not hand-edit. */
+#include "vocab_generated_kat.h"
+
 /*!
  * @brief [en] The C executor for `INFRKAT` v2 blobs (see `blob_graph.h`).
  * @brief [zh] `INFRKAT` v2 blob 的 C 执行器（见 `blob_graph.h`）。
@@ -26,6 +29,7 @@
  * v5 把记录加宽到十六个引用：fused LSTM 读十五个操作数、写一个（gaps G-245），比 v4 为一步 LSTM
  * 定的上限多四个。 */
 #define KAT_BLOB_NODE_V5 84U
+#define KAT_BLOB_NODE_V6 92U
 #define KAT_BLOB_NODE_V4 60U
 #define KAT_BLOB_SLOT_V2 44U
 #define KAT_BLOB_SLOT_V3 60U
@@ -49,7 +53,6 @@
 #endif
 
 #define KAT_BLOB_NO_SLOT 0xFFFFFFFFU
-#define KAT_BLOB_OP_INPUT 0U
 /* A **declaration** node: `inputs = [slot...]`, no outputs, nothing computed. It is how a blob
  * says "these slots are the answer" when the answer is more than the last node's output -- a
  * detector's `boxes` and `scores`. A blob without one keeps the older rule, so every image built
@@ -58,28 +61,6 @@
  * 一个**声明**节点：`inputs = [槽...]`、无输出、不算任何东西。当答案不止最后一个节点的输出时
  * （检测器的 `boxes` 与 `scores`），blob 靠它说"这些槽是答案"。没有它的 blob 沿用旧规则，于是
  * 这一行之前构建的每个镜像解出同一张图（G-304）。 */
-#define KAT_BLOB_OP_OUTPUT 28U
-#define KAT_BLOB_OP_CONV2D 1U
-#define KAT_BLOB_OP_MAX_POOL2D 2U
-#define KAT_BLOB_OP_MEAN_HW 3U
-#define KAT_BLOB_OP_FC 4U
-#define KAT_BLOB_OP_MUL 5U
-#define KAT_BLOB_OP_ADD 6U
-#define KAT_BLOB_OP_SLICE 7U
-#define KAT_BLOB_OP_TRANSPOSE 8U
-#define KAT_BLOB_OP_CONCAT 9U
-#define KAT_BLOB_OP_RESIZE 10U
-#define KAT_BLOB_OP_SOFTMAX 11U
-#define KAT_BLOB_OP_LAYER_NORM 12U
-#define KAT_BLOB_OP_LSTM 13U
-#define KAT_BLOB_OP_SUB 14U
-#define KAT_BLOB_OP_MAXIMUM 15U
-#define KAT_BLOB_OP_MINIMUM 16U
-#define KAT_BLOB_OP_DIV 17U
-#define KAT_BLOB_OP_PAD 18U
-#define KAT_BLOB_OP_LSTM_FUSED 19U
-#define KAT_BLOB_OP_TRANSPOSE_CONV 20U
-#define KAT_BLOB_OP_SVDF 21U
 /* Attention over a prompt and one decode step over a key/value cache. Appended, as always.
  *
  * `attention`        p = (heads, scale bits, causal, 0), inputs = [q, k, v]
@@ -89,8 +70,6 @@
  *
  * `attention`        p = (头数, scale 的位, 是否因果, 0)，inputs = [q, k, v]
  * `attention_cache`  p = (头数, 槽位, scale 的位, 0)，inputs = [q, k, v, 键缓存, 值缓存] */
-#define KAT_BLOB_OP_ATTENTION 23U
-#define KAT_BLOB_OP_ATTENTION_CACHE 24U
 /* The three words a decoder's whole graph needs and a convolutional model never did.
  *
  * `embedding`  p = (tokens, 0, 0, 0), inputs = [table, **int32** indices]
@@ -102,15 +81,11 @@
  * `embedding`  p = (词数, 0, 0, 0)，inputs = [词表, **int32** 下标]
  * `rms_norm`   p = (epsilon 的位, 0, 0, 0)，inputs = [x, 权重]
  * `rope`       p = (位置数, 起点, 0, 0)，inputs = [x, cos, sin] */
-#define KAT_BLOB_OP_EMBEDDING 22U
-#define KAT_BLOB_OP_RMS_NORM 25U
-#define KAT_BLOB_OP_ROPE 26U
 /* The first operator whose outputs are int32 rather than its inputs. Its answers are indices, so
  * there is no fp32 view to bind: the two output slots are reached as raw int32.
  *
  * 第一个**输出**（而非输入）为 int32 的算子。它的答案是下标，所以没有 fp32 视图可绑：两个输出槽按
  * int32 直接取。 */
-#define KAT_BLOB_OP_NMS 27U
 /* The fused activation as an operator: `in` = pre-activation slot, `out` = post-activation slot,
  * `act` names the curve. Appended to the vocabulary (blobfmt.OP), so a blob without it keeps
  * its old meaning. The on-target executor needs it because a **bounded** curve has to write a
@@ -119,7 +94,6 @@
  * 作为算子的融合激活：`in` = 激活前的槽、`out` = 激活后的槽、`act` 说明是哪条曲线。词表追加项
  * （blobfmt.OP），没有它的 blob 保留旧含义。目标端执行器需要它，是因为**有界**曲线必须写一个按
  * 它产出范围定尺寸的槽，而发射器会把这样的生产者拆开（G-365/G-366）。 */
-#define KAT_BLOB_OP_ACTIVATION 29U
 /* The boundary operator pair ADR-011 added, of which only `dequantize` is runnable here: its output
  * is fp32, and this executor's arena is planned in floats. `quantize` writes an int8 runtime slot,
  * which would need the byte-planned arena the int8 reader has; it stays absent by name rather than
@@ -128,7 +102,6 @@
  * ADR-011 加的边界算子对，这里只有 `dequantize` 可跑：它的输出是 fp32，而本执行器的 arena 按
  * float 规划。`quantize` 写的是 int8 运行期槽，那需要一个按字节规划的 arena（int8 读取器有）；
  * 它按名字缺席，而不是静默地算错尺寸。 */
-#define KAT_BLOB_OP_DEQUANTIZE 31U
 /* The code exists and the **arm does not**, on purpose: `quantize` writes an int8 runtime slot and
  * this executor's arena is planned in floats (the same reason the dequantise arm states for the
  * other direction). The pair is asymmetric on purpose -- a graph that stores weights as int8 needs
@@ -140,7 +113,6 @@
  * 规划（反量化那一支对另一个方向写的是同一个理由）。这对算子刻意不对称——把权重存成 int8 的图只
  * 需要回来的那一条路。`blob_vocab_gate.py` 让这个缺席有名字，而不是让常量被忘掉——而那正是已经
  * 发生过的事：这个文件里根本没有 `quantize` 的码，另外两张表都有。 */
-#define KAT_BLOB_OP_QUANTIZE 30U
 /* The code exists and the **arm does not**, for the same reason `quantize` has no arm here: this
  * reader runs a graph for a target that has no rank-2 slot form to bind `a` and `b` to, and the
  * `fc` row it would compose is already reachable through the `fc` node. A blob that carries this
@@ -150,7 +122,6 @@
  * 码在、**分支不在**，理由与这里的 `quantize` 一致：本读取器服务的目标没有可用来绑 `a`、`b`
  * 的秩 2 槽形态，而它要组合的 `fc` 行已经可以经由 `fc` 节点到达。带这个码的 blob 会**按名**被
  * 拒绝（`KAT_BLOB_ERR_OP`）而不是跑错，而 `blob_vocab_gate.py` 让这个缺席有名字，常量不会被忘掉。 */
-#define KAT_BLOB_OP_MATMUL 32U
 /* The code exists and the **arm does not**: the target executor reaches `leaky_relu` through the
  * composed graph path this reader does not run (it only binds the fused node kinds its chains
  * ask for), so a blob carrying the code is refused **by name** (`KAT_BLOB_ERR_OP`) rather than
@@ -159,7 +130,6 @@
  * 码在、**分支不在**：目标端执行器走的是本读取器不跑的组合图路径（它只绑自己的链点名过的融合
  * 节点种类），所以带这个码的 blob 会**按名**被拒绝（`KAT_BLOB_ERR_OP`）而不是跑错，
  * `blob_vocab_gate.py` 让这个缺席有名字。 */
-#define KAT_BLOB_OP_LEAKY_RELU 33U
 /* The code exists and the **arm does not**: a lookup table is a node the composed graph path runs,
  * and this reader binds only the fused node kinds its chains ask for. A blob carrying it is refused
  * **by name** (`KAT_BLOB_ERR_OP`) rather than mis-run, and `blob_vocab_gate.py` keeps the absence
@@ -168,7 +138,6 @@
  * 码在、**分支不在**：查表是组合图路径跑的节点，而本读取器只绑自己的链点名过的融合节点种类。
  * 带这个码的 blob 会**按名**被拒绝（`KAT_BLOB_ERR_OP`）而不是跑错，`blob_vocab_gate.py` 让
  * 这个缺席有名字，常量不会被忘掉。 */
-#define KAT_BLOB_OP_LUT 34U
 /* Packed four-bit weights with one scale per group. This reader does not run the
  * composed path that decodes them -- the committed fixture runs the **product**
  * executor -- but the word has to be spelled here: the vocabulary gate compares
@@ -178,7 +147,6 @@
  * 每組一个 scale 的四比特打包权重。本读取器不跑解码它的组合路径——已提交的夹具跑的是
  * **产品**执行器——但这个词必须在这里拼出来：词表门禁比较三张表，缺在任何一张里的算子
  * 都是格式并不真的拥有的词。 */
-#define KAT_BLOB_OP_DEQUANTIZE_I4 35U
 /* Two equal halves along one axis, with two outputs. This reader binds the fused node kinds its
  * chains ask for and none of them splits, so the arm is not here -- but the word has to be spelled
  * out: the vocabulary gate compares the three tables, and an op missing from one of them is a word
@@ -186,7 +154,6 @@
  *
  * 沿一条轴切成两个相等的半，两个输出。本读取器只绑定它的链要的融合节点种类，没有一条会切分，所以
  * 分支不在这里——但这个词必须拼出来：词表门禁比较三张表，缺在任何一张里的算子都是格式并不真的拥有的词。 */
-#define KAT_BLOB_OP_SPLIT 36U
 /* The arm is compiled in only when a chain asks for it, the same rule the LSTM arm follows and for
  * the same reason: the MobileNet image already sits against a 32 KiB window, and a reader that
  * cannot run a node has to say so (`KAT_BLOB_ERR_OP`) rather than carry the code anyway.
@@ -206,9 +173,6 @@
  *
  * fp32 执行器能寻址的两种槽类型。数字是格式的，不是某个枚举的：`blobfmt.DTYPE_F32` 与
  * `blobfmt.DTYPE_I32`。 */
-#define KAT_BLOB_DTYPE_F32 1U
-#define KAT_BLOB_DTYPE_I8 2U
-#define KAT_BLOB_DTYPE_I32 3U
 /* The LSTM arm is compiled in only when the chain asks for it. Not a size guess: with the arm
  * present the k2 MobileNet image overflows AN505's 32 KiB sram0 window by 524 bytes, and 32 KiB is
  * what the board has, not a number to raise. A build without the macro reports `KAT_BLOB_ERR_OP`
@@ -265,6 +229,9 @@ static const char *binary_kernel_name(uint8_t op) {
 #define KAT_BLOB_VERSION_V3 3U
 #define KAT_BLOB_VERSION_V4 4U
 #define KAT_BLOB_VERSION_V5 5U
+#define KAT_BLOB_VERSION_V6 6U
+#define KAT_BLOB_VERSION_V7 7U
+#define KAT_BLOB_VERSION_V8 8U
 /* Packing rules for the multi-value operands; the format states them, this mirrors them. */
 #define KAT_BLOB_PERM_OF(packed, axis) (((packed) >> (3U * (axis))) & 0x7U)
 #define KAT_BLOB_DIM_OF(packed, axis) (((packed) >> (8U * (axis))) & 0xFFU)
@@ -308,6 +275,8 @@ typedef struct kat_blob_node {
     uint8_t out_count;
     uint32_t refs[KAT_BLOB_REF_MAX];
     uint32_t p[4];
+    uint32_t dilation_h;
+    uint32_t dilation_w;
 } kat_blob_node;
 
 static uint32_t rd_u32(const unsigned char *p) {
@@ -327,6 +296,65 @@ static float rd_f32(const unsigned char *p) {
 }
 
 static int32_t rd_i32(const unsigned char *p) { return (int32_t)rd_u32(p); }
+
+#if defined(KAT_BLOB_FIELD_DIGEST)
+/* Field-digest hook used by `.github/project/format_schema_gate.py` to compare
+ * the KAT reader's decoded fields with the schema, Python, product and test-hpp
+ * readers. It is compiled only for that probe; normal KAT images carry none of
+ * this code. 字段摘要钩子只给 format_schema_gate 对拍用，正常 KAT 镜像不带。 */
+static uint64_t kat_field_digest = 1469598103934665603ULL;
+static int kat_field_digest_active = 0;
+static uint64_t *kat_field_digest_out = 0;
+
+static void kat_field_mix_bytes(const unsigned char *data, uint32_t len) {
+    uint32_t i;
+    for (i = 0U; i < len; ++i) {
+        kat_field_digest ^= (uint64_t)data[i];
+        kat_field_digest *= 1099511628211ULL;
+    }
+}
+
+static void kat_field_mix_u32(uint32_t value) {
+    unsigned char bytes[4];
+    bytes[0] = (unsigned char)(value & 0xFFU);
+    bytes[1] = (unsigned char)((value >> 8) & 0xFFU);
+    bytes[2] = (unsigned char)((value >> 16) & 0xFFU);
+    bytes[3] = (unsigned char)((value >> 24) & 0xFFU);
+    kat_field_mix_bytes(bytes, 4U);
+}
+
+static void kat_field_mix_f32(float value) {
+    uint32_t bits = 0U;
+    memcpy(&bits, &value, sizeof bits);
+    kat_field_mix_u32(bits);
+}
+
+static void kat_field_mix_name(const unsigned char *name) {
+    uint32_t len = 0U;
+    while (len < 15U && name[len] != 0U) {
+        ++len;
+    }
+    kat_field_mix_u32(len);
+    kat_field_mix_bytes(name, len);
+}
+
+static uint32_t kat_field_dtype(uint32_t wire) {
+    switch (wire) {
+    case 1U:
+        return (uint32_t)INFR_DTYPE_F32;
+    case 2U:
+        return (uint32_t)INFR_DTYPE_I8;
+    case 3U:
+        return (uint32_t)INFR_DTYPE_I32;
+    case 4U:
+        return (uint32_t)INFR_DTYPE_F16;
+    case 5U:
+        return (uint32_t)INFR_DTYPE_BF16;
+    default:
+        return 0U;
+    }
+}
+#endif
 
 static uint32_t slot_floats(const kat_blob_slot *slot) {
     uint32_t count = 1U;
@@ -450,18 +478,37 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
         return KAT_BLOB_ERR_HEADER;
     }
     version = rd_u32(bytes + 8);
+#if defined(KAT_BLOB_FIELD_DIGEST)
+    if ((version < KAT_BLOB_VERSION_V2 ||
+         version > (kat_field_digest_active ? KAT_BLOB_VERSION_V8 : KAT_BLOB_VERSION_V5)) ||
+        rd_u32(bytes + 20) != 0U) {
+        return KAT_BLOB_ERR_VERSION;
+    }
+#else
     if ((version != KAT_BLOB_VERSION_V2 && version != KAT_BLOB_VERSION_V3 && version != KAT_BLOB_VERSION_V4 &&
          version != KAT_BLOB_VERSION_V5) ||
         rd_u32(bytes + 20) != 0U) {
         return KAT_BLOB_ERR_VERSION;
     }
+#endif
     node_count = rd_u32(bytes + 12);
     slot_count = rd_u32(bytes + 16);
     if (node_count > KAT_BLOB_MAX_NODES || slot_count > KAT_BLOB_MAX_SLOTS) {
         return KAT_BLOB_ERR_TABLE;
     }
-    node_stride = version == KAT_BLOB_VERSION_V5 ? KAT_BLOB_NODE_V5
-                                                 : (version == KAT_BLOB_VERSION_V4 ? KAT_BLOB_NODE_V4 : KAT_BLOB_NODE);
+#if defined(KAT_BLOB_FIELD_DIGEST)
+    if (kat_field_digest_active) {
+        kat_field_digest = 1469598103934665603ULL;
+        kat_field_mix_u32(version);
+        kat_field_mix_u32(node_count);
+        kat_field_mix_u32(slot_count);
+    }
+#endif
+    node_stride = version >= KAT_BLOB_VERSION_V6
+                      ? KAT_BLOB_NODE_V6
+                      : (version == KAT_BLOB_VERSION_V5 ? KAT_BLOB_NODE_V5
+                                                        : (version == KAT_BLOB_VERSION_V4 ? KAT_BLOB_NODE_V4
+                                                                                          : KAT_BLOB_NODE));
     slot_stride = version == KAT_BLOB_VERSION_V2 ? KAT_BLOB_SLOT_V2 : KAT_BLOB_SLOT_V3;
     offset = KAT_BLOB_HEADER + (node_count * node_stride);
     if (offset > byte_len) {
@@ -470,8 +517,10 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
     for (i = 0U; i < node_count; ++i) {
         const unsigned char *p = bytes + KAT_BLOB_HEADER + (i * node_stride);
         uint32_t at = 0U;
-        if (version == KAT_BLOB_VERSION_V4 || version == KAT_BLOB_VERSION_V5) {
-            uint32_t limit = version == KAT_BLOB_VERSION_V5 ? KAT_BLOB_REF_MAX : KAT_BLOB_REF_V4;
+        nodes[i].dilation_h = 1U;
+        nodes[i].dilation_w = 1U;
+        if (version >= KAT_BLOB_VERSION_V4) {
+            uint32_t limit = version >= KAT_BLOB_VERSION_V5 ? KAT_BLOB_REF_MAX : KAT_BLOB_REF_V4;
             nodes[i].op = p[0];
             nodes[i].act = p[1];
             nodes[i].in_count = p[2];
@@ -500,6 +549,10 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             }
             for (k = 0U; k < 4U; ++k) {
                 nodes[i].p[k] = rd_u32(p + 4 + (4U * limit) + (4U * k));
+            }
+            if (version >= KAT_BLOB_VERSION_V6) {
+                nodes[i].dilation_h = rd_u32(p + 84);
+                nodes[i].dilation_w = rd_u32(p + 88);
             }
             continue;
         }
@@ -588,13 +641,22 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
          * 这里可读两种四字节类型：fp32，以及嵌入消费的 **int32 下标表**。下面每个尺寸计算都是四
          * 字节为单位，而"这个操作数必须是下标表"在它的节点上检查而不是这里——一个直接拒绝该槽的
          * 读取器根本跑不了解码器。 */
-        if ((slots[i].dtype != KAT_BLOB_DTYPE_F32 && slots[i].dtype != KAT_BLOB_DTYPE_I32
-#if defined(KAT_BLOB_WITH_DEQUANTIZE)
-             && slots[i].dtype != KAT_BLOB_DTYPE_I8
+        {
+            int digest_narrow_float = 0;
+#if defined(KAT_BLOB_FIELD_DIGEST)
+            if (kat_field_digest_active) {
+                digest_narrow_float = slots[i].dtype == KAT_BLOB_DTYPE_F16 ||
+                                      slots[i].dtype == KAT_BLOB_DTYPE_BF16;
+            }
 #endif
-             ) ||
-            slots[i].rank > 4U) {
-            return KAT_BLOB_ERR_SLOT;
+            if ((slots[i].dtype != KAT_BLOB_DTYPE_F32 && slots[i].dtype != KAT_BLOB_DTYPE_I32
+#if defined(KAT_BLOB_WITH_DEQUANTIZE)
+                 && slots[i].dtype != KAT_BLOB_DTYPE_I8
+#endif
+                 && !digest_narrow_float) ||
+                slots[i].rank > 4U) {
+                return KAT_BLOB_ERR_SLOT;
+            }
         }
         /* An int8 slot is only ever a **constant image** here, for the reason the dequantise arm
          * states: this arena is planned in floats.
@@ -608,9 +670,17 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
         offset += slot_stride;
         if (slots[i].byte_len != 0U) {
 #if defined(KAT_BLOB_WITH_DEQUANTIZE)
-            const uint32_t width = slots[i].dtype == KAT_BLOB_DTYPE_I8 ? 1U : (uint32_t)sizeof(float);
+            const uint32_t width = slots[i].dtype == KAT_BLOB_DTYPE_I8
+                                       ? 1U
+                                       : ((slots[i].dtype == KAT_BLOB_DTYPE_F16 ||
+                                           slots[i].dtype == KAT_BLOB_DTYPE_BF16)
+                                              ? 2U
+                                              : (uint32_t)sizeof(float));
 #else
-            const uint32_t width = (uint32_t)sizeof(float);
+            const uint32_t width = (slots[i].dtype == KAT_BLOB_DTYPE_F16 ||
+                                     slots[i].dtype == KAT_BLOB_DTYPE_BF16)
+                                        ? 2U
+                                        : (uint32_t)sizeof(float);
 #endif
             if (slots[i].byte_len != slot_floats(&slots[i]) * width) {
                 return KAT_BLOB_ERR_SLOT;
@@ -640,10 +710,60 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             offset += slots[i].scale_count * 4U;
         }
 #endif /* KAT_BLOB_WITH_DEQUANTIZE */
+#if defined(KAT_BLOB_FIELD_DIGEST)
+        if (kat_field_digest_active) {
+            uint32_t c;
+            kat_field_mix_name(p);
+            kat_field_mix_u32(kat_field_dtype(slots[i].dtype));
+            kat_field_mix_u32(slots[i].rank);
+            for (k = 0U; k < 4U; ++k) {
+                kat_field_mix_u32(slots[i].dims[k]);
+            }
+            kat_field_mix_u32(slots[i].byte_len);
+            kat_field_mix_u32((uint32_t)slots[i].quant_kind);
+            kat_field_mix_f32(slots[i].scale);
+            kat_field_mix_u32((uint32_t)slots[i].zero_point);
+            kat_field_mix_u32(slots[i].scale_count);
+            kat_field_mix_u32(slots[i].flags);
+            kat_field_mix_u32((slots[i].flags & KAT_BLOB_SLOT_PERSISTENT) != 0U ? 1U : 0U);
+            kat_field_mix_u32((slots[i].flags & 2U) != 0U ? 1U : 0U);
+            for (c = 0U; c < slots[i].scale_count; ++c) {
+                kat_field_mix_f32(rd_f32(bytes + slots[i].scales_at + (4U * c)));
+            }
+            if (slots[i].byte_len != 0U) {
+                kat_field_mix_bytes(bytes + slots[i].offset, slots[i].byte_len);
+            }
+        }
+#endif
     }
     if (offset != byte_len) {
         return KAT_BLOB_ERR_SLOT;
     }
+#if defined(KAT_BLOB_FIELD_DIGEST)
+    if (kat_field_digest_active) {
+        for (i = 0U; i < node_count; ++i) {
+            uint32_t kk;
+            kat_field_mix_u32((uint32_t)nodes[i].op);
+            kat_field_mix_u32((uint32_t)nodes[i].act);
+            kat_field_mix_u32((uint32_t)nodes[i].in_count);
+            for (kk = 0U; kk < (uint32_t)nodes[i].in_count; ++kk) {
+                kat_field_mix_u32(nodes[i].refs[kk]);
+            }
+            kat_field_mix_u32((uint32_t)nodes[i].out_count);
+            for (kk = 0U; kk < (uint32_t)nodes[i].out_count; ++kk) {
+                kat_field_mix_u32(nodes[i].refs[(uint32_t)nodes[i].in_count + kk]);
+            }
+            for (kk = 0U; kk < 4U; ++kk) {
+                kat_field_mix_u32(nodes[i].p[kk]);
+            }
+            kat_field_mix_u32(nodes[i].dilation_h);
+            kat_field_mix_u32(nodes[i].dilation_w);
+        }
+        *kat_field_digest_out = kat_field_digest;
+        kat_field_digest_active = 0;
+        return KAT_BLOB_OK;
+    }
+#endif
 
     /* Layout: first-fit reuse over live ranges. A runtime slot goes back into the free
      * list after the node that last touches it, so node i's output may land on a slot
@@ -1776,6 +1896,25 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
     }
     return KAT_BLOB_OK;
 }
+
+#if defined(KAT_BLOB_FIELD_DIGEST)
+int kat_blob_field_digest(const unsigned char *bytes, uint32_t byte_len, uint64_t *out) {
+    float arena[1] = {0.0F};
+    infr_workspace workspace;
+    kat_blob_view view;
+    int status;
+    if (bytes == 0 || out == 0) {
+        return KAT_BLOB_ERR_HEADER;
+    }
+    memset(&workspace, 0, sizeof workspace);
+    memset(&view, 0, sizeof view);
+    kat_field_digest_out = out;
+    kat_field_digest_active = 1;
+    status = kat_blob_run_multi(bytes, byte_len, 0, 0U, 0, arena, 1U, &workspace, &view);
+    kat_field_digest_active = 0;
+    return status;
+}
+#endif
 
 /* ---------------------------------------------------------------------------------------------
  * v3, int8. One operator, byte-addressed arena, and the field offsets the format froze.

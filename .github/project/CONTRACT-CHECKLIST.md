@@ -16,6 +16,74 @@ const void *const *inputs, void *const *outputs, uint32_t element_count, const i
 
 Decisions: `G-76`, `G-565`
 
+## `infr_attr_descriptor`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-811` | public descriptor size for additive ABI evolution | ☐ |
+| 2 | `version` | `G-811` | manifest attr_schema_version carried by the descriptor | ☐ |
+| 3 | `name` | `G-811` | borrowed static attribute name | ☐ |
+| 4 | `type` | `G-811` | attribute value type enum | ☐ |
+| 5 | `flags` | `G-811` | attribute flags such as required | ☐ |
+| 6 | `default_value` | `G-811` | borrowed canonical default text or empty | ☐ |
+| 7 | `values` | `G-811` | borrowed comma-joined enum/activation names | ☐ |
+
+## `infr_backend_call`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `inputs` | `G-803` | input buffer pointers for one typed backend call | ☐ |
+| 2 | `input_count` | `G-803` | number of input buffers | ☐ |
+| 3 | `outputs` | `G-803` | output buffer pointers for one typed backend call | ☐ |
+| 4 | `output_count` | `G-803` | number of output buffers | ☐ |
+| 5 | `scratch` | `G-803` | caller-owned scratch buffer | ☐ |
+| 6 | `scratch_bytes` | `G-803` | size of the caller-owned scratch buffer | ☐ |
+
+## `infr_backend_descriptor`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-803` | allows additive extension of the versioned descriptor record | ☐ |
+| 2 | `version` | `G-803` | descriptor contract version checked by the query wrapper | ☐ |
+| 3 | `name` | `G-803` | stable backend or tier lookup name | ☐ |
+| 4 | `tier` | `G-803` | kernel tier represented by this descriptor | ☐ |
+| 5 | `platform_mask` | `G-803` | platform bits this build supports | ☐ |
+| 6 | `feature_flags` | `G-803` | compiled feature bits for this backend | ☐ |
+| 7 | `handle_bytes` | `G-803` | caller-owned prepared handle size (zero when stateless) | ☐ |
+| 8 | `handle_alignment` | `G-803` | alignment required for the prepared handle | ☐ |
+| 9 | `scratch_alignment` | `G-803` | alignment required for caller-owned scratch | ☐ |
+| 10 | `deterministic` | `G-803` | whether backend results are deterministic | ☐ |
+| 11 | `uses_threads` | `G-803` | whether the backend may use a thread pool | ☐ |
+| 12 | `baremetal_ok` | `G-803` | whether the backend is allowed on bare metal | ☐ |
+| 13 | `reserved` | `G-803` | reserved byte must stay zero for future layout stability | ☐ |
+| 14 | `query` | `G-803` | required capability query callback | ☐ |
+| 15 | `prepare` | `G-803` | optional prepare callback in the caller-owned lifecycle contract | ☐ |
+| 16 | `run` | `G-803` | optional run callback over a prepared handle | ☐ |
+| 17 | `release` | `G-803` | optional release callback for the caller-owned handle | ☐ |
+
+## `infr_backend_platform_info`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-803` | sizes the platform capability snapshot record | ☐ |
+| 2 | `version` | `G-803` | snapshot contract version | ☐ |
+| 3 | `platform_mask` | `G-803` | target platform bits observed at compile time | ☐ |
+| 4 | `feature_flags` | `G-803` | ISA/toolchain feature bits observed at compile time | ☐ |
+| 5 | `vlen_bits` | `G-803` | RISC-V VLEN query answer in bits, zero when unknown/not RVV | ☐ |
+| 6 | `backend_count` | `G-803` | number of descriptors in the static table | ☐ |
+
+## `infr_backend_query`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-803` | sizes the capability query record for additive future fields | ☐ |
+| 2 | `op` | `G-803` | names the operator or kernel capability being asked about | ☐ |
+| 3 | `dtype` | `G-803` | input/activation dtype the caller needs | ☐ |
+| 4 | `quant` | `G-803` | quantisation scheme of the requested cell | ☐ |
+| 5 | `shape` | `G-803` | optional shape constraint for shape-driven vendor capabilities | ☐ |
+| 6 | `layout` | `G-803` | required memory layout for the query | ☐ |
+| 7 | `quant_params` | `G-803` | optional quantisation record describing scales/zero points | ☐ |
+
 ## `infr_blob_plan`
 
 | # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
@@ -24,8 +92,37 @@ Decisions: `G-76`, `G-565`
 | 2 | `node_count` | `G-739` | translated node table extent, lowering chains included | ☐ |
 | 3 | `edge_count` | `G-739` | operand-id entries the translated nodes need, inputs and outputs together | ☐ |
 | 4 | `param_bytes` | `G-739` | bytes of typed parameter blocks plus copied per-channel scale tables, each aligned to 8 | ☐ |
-| 5 | `state_bytes` | `G-739` | state-leg floor for parameter slots, each rounded up to alignof(float) | ☐ |
-| 6 | `workspace_bytes` | `G-739` | workspace or activation-leg floor for non-parameter slots; forward scratch is excluded | ☐ |
+| 5 | `state_bytes` | `G-793` | state-leg floor for parameter slots and persistent runtime slots, each rounded up to alignof(float); a persistent slot keeps its buffer across calls without becoming a trainable parameter | ☐ |
+| 6 | `workspace_bytes` | `G-793` | workspace or activation-leg floor for non-parameter, non-persistent slots; forward scratch is excluded | ☐ |
+
+## `infr_blob_slot`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `name` | `G-76` | public slot record field decoded from an .infr graph image; retained verbatim since the first format reader | ☐ |
+| 2 | `dtype` | `G-76` | decoded stored dtype; v2 is f32-only while v3 onward carry the stored code | ☐ |
+| 3 | `rank` | `G-76` | number of meaningful dims in the slot geometry | ☐ |
+| 4 | `dims` | `G-76` | four wire dims padded to the fixed record width | ☐ |
+| 5 | `byte_len` | `G-76` | payload length; zero marks a runtime buffer | ☐ |
+| 6 | `payload` | `G-76` | borrowed pointer into the opened image; null for runtime buffers | ☐ |
+| 7 | `quant_kind` | `G-76` | quantisation scheme as the file spells it | ☐ |
+| 8 | `scale` | `G-76` | per-tensor scale from the slot record | ☐ |
+| 9 | `zero_point` | `G-76` | per-tensor zero point from the slot record | ☐ |
+| 10 | `channel_count` | `G-76` | number of per-channel scales following the slot | ☐ |
+| 11 | `channel_scales` | `G-76` | borrowed per-channel scale table | ☐ |
+| 12 | `flags` | `G-76` | raw slot flags byte, kept so unknown future bits survive a round trip | ☐ |
+| 13 | `persistent` | `G-793` | named decode of flags bit 0; reaches infr_graph_slot and the state-leg plan floor | ☐ |
+| 14 | `weight_layout` | `G-793` | named decode of flags bit 1; reaches the translated graph slot quant weight_layout | ☐ |
+
+## `infr_capability_gap`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `kind` | `G-792` | metadata kind that required an unavailable capability | ☐ |
+| 2 | `required_version` | `G-792` | version the image requires | ☐ |
+| 3 | `supported_version` | `G-792` | highest version this reader supports; zero when absent | ☐ |
+| 4 | `name_len` | `G-792` | borrowed capability name length | ☐ |
+| 5 | `name` | `G-792` | borrowed non-NUL-terminated capability name slice | ☐ |
 
 ## `infr_container_input`
 
@@ -45,6 +142,72 @@ Decisions: `G-76`, `G-565`
 | 3 | `data` | `G-316` | payload start inside the caller's buffer; zero copy | ☐ |
 | 4 | `size` | `G-316` | payload length in bytes | ☐ |
 
+## `infr_dtype_info`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `dtype` | `G-794` | the built-in scalar dtype this generated record describes | ☐ |
+| 2 | `size` | `G-794` | bytes per element from the L0 builtin_dtypes width field | ☐ |
+| 3 | `wire_code` | `G-794` | stored wire code for the blob subset, zero when the dtype is kernel-only | ☐ |
+| 4 | `is_float` | `G-794` | float versus integer class used by runtime byte and geometry paths | ☐ |
+| 5 | `is_signed` | `G-794` | signedness exposed by the dtype facts table | ☐ |
+| 6 | `stored` | `G-794` | whether a blob slot may store this dtype | ☐ |
+| 7 | `name` | `G-794` | stable short dtype name from src/spec/vocab.yml | ☐ |
+| 8 | `numpy` | `G-794` | NumPy dtype spelling consumed by the Python binding; bf16 is the uint16 raw view | ☐ |
+| 9 | `onnx` | `G-794` | ONNX TensorProto spelling from the L0 manifest | ☐ |
+| 10 | `tflite` | `G-794` | TFLite TensorType spelling from the L0 manifest | ☐ |
+| 11 | `since_version` | `G-805` | first blob wire version that may store this dtype, or zero when it is not a stored dtype | ☐ |
+| 12 | `quant_mask` | `G-805` | bit mask of supported quant kinds generated from the L0 builtin_dtypes quant_kinds list | ☐ |
+| 13 | `onnx_code` | `G-805` | numeric ONNX TensorProto code generated from the L0 manifest for importer mapping | ☐ |
+| 14 | `tflite_code` | `G-805` | numeric TFLite TensorType code generated from the L0 manifest for importer mapping | ☐ |
+
+## `infr_extension_decision`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-806` | versioned result record size set by infr_extension_query | ☐ |
+| 2 | `supported` | `G-806` | nonzero only for an exact capability match with sufficient version | ☐ |
+| 3 | `required_version` | `G-806` | needs side of the needs-vs-caps comparison | ☐ |
+| 4 | `supported_version` | `G-806` | caps side of the needs-vs-caps comparison; zero when no candidate | ☐ |
+| 5 | `reason` | `G-806` | static refusal reason so callers can report why an extension was rejected | ☐ |
+
+## `infr_extension_descriptor`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-806` | versioned record size; infr_extension_query rejects a mismatched caller record | ☐ |
+| 2 | `version` | `G-806` | minimum extension descriptor version from the .infr extension record | ☐ |
+| 3 | `kind` | `G-806` | separates out-of-tree scalar dtypes from packed weight formats | ☐ |
+| 4 | `flags` | `G-806` | declares packed/float/signed/scale/zero-point/group semantics | ☐ |
+| 5 | `element_bits` | `G-806` | logical bits per element of the extension | ☐ |
+| 6 | `pack_bits` | `G-806` | physical packing word width; scalar dtypes cannot smuggle packed layouts through it | ☐ |
+| 7 | `group_size` | `G-806` | grouped scale extent for packed weight formats | ☐ |
+| 8 | `name` | `G-806` | copied NUL-terminated extension name from the container record | ☐ |
+| 9 | `capability` | `G-806` | copied NUL-terminated dequantize/handler capability name | ☐ |
+
+## `infr_external_weight`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `slot_index` | `G-810` | graph slot index named by an external-weight record | ☐ |
+| 2 | `flags` | `G-810` | external-weight record flags; bit 0 mirrors record_flag_external | ☐ |
+| 3 | `offset` | `G-810` | byte offset into caller-owned external memory | ☐ |
+| 4 | `length` | `G-810` | byte length of the external payload | ☐ |
+| 5 | `crc32` | `G-810` | expected CRC32 of the external payload bytes | ☐ |
+
+## `infr_graph_slot`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `elem_count` | `G-76` | public graph slot element count since the first graph contract | ☐ |
+| 2 | `rows` | `G-76` | row extent for matrix operators; zero means 1-D | ☐ |
+| 3 | `cols` | `G-76` | column extent for matrix operators; zero means 1-D | ☐ |
+| 4 | `is_parameter` | `G-76` | selects the persist leg for weights and other caller-owned constants | ☐ |
+| 5 | `dtype` | `G-76` | slot element type; zero is the migration spelling for f32 | ☐ |
+| 6 | `quant` | `G-76` | embedded quantisation record read on every dispatch | ☐ |
+| 7 | `shape` | `G-739` | rank and dims carried from the blob slot; rank zero is the migration spelling | ☐ |
+| 8 | `persistent` | `G-793` | named persistent flag from the blob slot; allocated from the state leg while is_parameter stays zero | ☐ |
+
 ## `infr_kv_cache`
 
 | # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
@@ -57,6 +220,82 @@ Decisions: `G-76`, `G-565`
 | 6 | `max_seq` | `G-687` | S axis: token slots, the capacity reset keeps | ☐ |
 | 7 | `elem_size` | `G-687` | 1 = int8, 4 = fp32; 2 waits for P2-1 | ☐ |
 | 8 | `length` | `G-687` | tokens appended; zero after init and reset | ☐ |
+
+## `infr_meta_record`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `kind` | `G-792` | wire metadata kind; numeric values come from format.yml | ☐ |
+| 2 | `flags` | `G-792` | record flags; bit 0 means required and an unknown required record is refused | ☐ |
+| 3 | `version` | `G-792` | record capability version used for negotiation | ☐ |
+| 4 | `name_len` | `G-792` | borrowed name slice length | ☐ |
+| 5 | `name` | `G-792` | borrowed non-NUL-terminated name slice inside the opened image | ☐ |
+| 6 | `payload_len` | `G-792` | opaque extension payload length | ☐ |
+| 7 | `payload` | `G-792` | borrowed opaque extension payload slice inside the opened image | ☐ |
+
+## `infr_op_descriptor`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-811` | public descriptor size for additive ABI evolution | ☐ |
+| 2 | `version` | `G-811` | manifest op_schema_version carried by the descriptor | ☐ |
+| 3 | `code` | `G-811` | stable wire operator code | ☐ |
+| 4 | `arity_min` | `G-811` | minimum input operand count | ☐ |
+| 5 | `arity` | `G-811` | maximum input operand count | ☐ |
+| 6 | `outputs` | `G-811` | declared output slot count | ☐ |
+| 7 | `flags` | `G-811` | descriptor flags such as accepts_activation | ☐ |
+| 8 | `name` | `G-811` | borrowed static operator name | ☐ |
+| 9 | `handler` | `G-811` | borrowed static handler key | ☐ |
+| 10 | `lowering` | `G-811` | borrowed static lowering rule | ☐ |
+| 11 | `roles` | `G-811` | borrowed comma-joined operand roles | ☐ |
+| 12 | `attrs` | `G-811` | borrowed comma-joined attribute names | ☐ |
+| 13 | `layout` | `G-811` | borrowed layout key | ☐ |
+| 14 | `backend` | `G-811` | borrowed backend capability key | ☐ |
+| 15 | `matrix` | `G-811` | borrowed linked matrix row name or empty | ☐ |
+| 16 | `dtype_quant` | `G-811` | borrowed dtype/quant capability list | ☐ |
+| 17 | `onnx` | `G-811` | borrowed ONNX mapping list | ☐ |
+| 18 | `tflite` | `G-811` | borrowed TFLite mapping list | ☐ |
+| 19 | `grad` | `G-811` | borrowed gradient status word | ☐ |
+| 20 | `tests` | `G-811` | borrowed test/claim key list | ☐ |
+
+## `infr_op_handler`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-816` | sizes the public operator handler descriptor | ☐ |
+| 2 | `version` | `G-816` | operator handler contract version | ☐ |
+| 3 | `name` | `G-816` | operator name matched without a handwritten executor branch | ☐ |
+| 4 | `arity_min` | `G-816` | minimum input slots; zero means exactly arity | ☐ |
+| 5 | `arity` | `G-816` | maximum input slots accepted by the handler | ☐ |
+| 6 | `outputs` | `G-816` | output slots the handler writes | ☐ |
+| 7 | `validate` | `G-816` | optional pre-allocation validation hook | ☐ |
+| 8 | `deduce` | `G-816` | optional pre-allocation deduction hook | ☐ |
+| 9 | `scratch` | `G-816` | optional per-call workspace scratch request hook | ☐ |
+| 10 | `plan` | `G-816` | optional pre-allocation plan hook | ☐ |
+| 11 | `execute` | `G-816` | required execution hook for the custom operator | ☐ |
+
+## `infr_plan_hint`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-814` | size of the decoded plan hint structure | ☐ |
+| 2 | `version` | `G-814` | INFRPLAN schema version | ☐ |
+| 3 | `flags` | `G-814` | hint flags; schema 1 requires zero | ☐ |
+| 4 | `slot_count` | `G-814` | advisory slot count hint | ☐ |
+| 5 | `node_count` | `G-814` | advisory node count hint | ☐ |
+| 6 | `workspace_bytes` | `G-814` | advisory workspace byte estimate | ☐ |
+
+## `infr_plan_preflight`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-817` | sizes the public plan-preflight record for additive ABI evolution | ☐ |
+| 2 | `version` | `G-817` | plan-preflight contract version checked by the query | ☐ |
+| 3 | `plan` | `G-817` | needs and leg floors reported even when the profile capacity is short | ☐ |
+| 4 | `available_slots` | `G-817` | compiled profile graph slot capacity used for the deficit | ☐ |
+| 5 | `available_nodes` | `G-817` | compiled profile graph node capacity used for the deficit | ☐ |
+| 6 | `deficit_slots` | `G-817` | slots over capacity; zero when the translated plan fits | ☐ |
+| 7 | `deficit_nodes` | `G-817` | nodes over capacity; zero when the translated plan fits | ☐ |
 
 ## `infr_quant`
 
@@ -75,4 +314,29 @@ Decisions: `G-76`, `G-565`
 | 11 | `axis` | `G-76` | the quantised axis, ignored for per-tensor | ☐ |
 | 12 | `pixel_count` | `G-604` | how many activation windows one call covers; 0 and 1 both mean one window, so no existing caller moves. The kernel cell reads it to reuse one weight load across a pair of windows (measured -26.6% per MAC at the kernel), and the signature still carries only lengths, never a shape (INV-3) | ☐ |
 | 13 | `weight_layout` | `G-622` | the memory order of the weight rows: row major (the historical reading, 0) or 4x4 tiles that one vld4q_f32 de-interleaves. It is data rather than a build option -- the importer names it, the decoder reads it -- and a cell that does not implement packing answers only row major. Measured -8.6% on the fp32 operator (0.6016 -> 0.5500 instructions per MAC) because the weight loads in a pass drop from 32 to 8 | ☐ |
+
+## `infr_quant_kind_info`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `kind` | `G-805` | the quant kind this generated record describes | ☐ |
+| 2 | `uses_scale` | `G-805` | whether the scheme carries a scale | ☐ |
+| 3 | `uses_zero_point` | `G-805` | whether the scheme carries a zero point | ☐ |
+| 4 | `per_channel` | `G-805` | whether scale/zero point vary per channel | ☐ |
+| 5 | `per_group` | `G-805` | whether scale varies per group along the dot axis | ☐ |
+| 6 | `name` | `G-805` | stable short quant scheme name from the L0 manifest | ☐ |
+
+## `infr_runtime_profile`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-817` | sizes the public runtime profile snapshot for additive ABI evolution | ☐ |
+| 2 | `version` | `G-817` | runtime profile snapshot contract version | ☐ |
+| 3 | `graph_max_slots` | `G-817` | compiled INFR_GRAPH_MAX_SLOTS value in this build | ☐ |
+| 4 | `graph_max_nodes` | `G-817` | compiled INFR_GRAPH_MAX_NODES value in this build | ☐ |
+| 5 | `kernel_table_capacity` | `G-817` | static kernel registry capacity derived from generated rows and profile headroom | ☐ |
+| 6 | `kernel_registry_extra_rows` | `G-817` | optional registry headroom rows declared by the profile | ☐ |
+| 7 | `tensor_max_rank` | `G-817` | compiled tensor rank limit | ☐ |
+| 8 | `profile_id` | `G-817` | effective metadata profile id borrowed as a static string | ☐ |
+| 9 | `profile_hash` | `G-817` | effective metadata profile hash shared with the recipe; empty when no profile is selected | ☐ |
 

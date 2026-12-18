@@ -25,6 +25,7 @@ Usage::
 
     python3 .github/project/docs/gallery_surface.py            # rewrite docs/sphinx/source/evidence/gallery.rst
     python3 .github/project/docs/gallery_surface.py --check    # the page matches the sources (what CI runs)
+    python3 .github/project/docs/gallery_surface.py --selftest # prove a changed limit/verdict is visible
 """
 
 from __future__ import annotations
@@ -56,6 +57,13 @@ def load():
     metadata = json.loads(METADATA.read_text(encoding="utf-8"))
     claims = json.loads(CLAIMS.read_text(encoding="utf-8"))
     return metadata, claims
+
+
+def verdict_text(value) -> str:
+    """Render verdict totals without dropping their labels."""
+    if isinstance(value, dict):
+        return ", ".join("%s=%s" % (key, value[key]) for key in sorted(value))
+    return str(value)
 
 
 def _clean(text) -> str:
@@ -141,6 +149,11 @@ def render(metadata: dict, claims: dict) -> str:
                 "   * - scope",
                 "     - local only: the reproduce line needs toolchains a clean clone does not have",
             ]
+        if claim.get("verdicts") not in (None, "", {}, []):
+            lines += [
+                "   * - recorded verdicts",
+                f"     - {_clean(verdict_text(claim['verdicts']))}",
+            ]
         if claim.get("not_claimed"):
             lines += [
                 "   * - not claimed",
@@ -162,6 +175,42 @@ def render(metadata: dict, claims: dict) -> str:
 def main(argv):
     metadata, claims = load()
     rendered = render(metadata, claims)
+
+    if "--selftest" in argv:
+        limit_claims = [
+            c for c in claims.get("claims", [])
+            if c.get("not_claimed") or c.get("verdicts") not in (None, "", {}, [])
+        ]
+        if not limit_claims:
+            print("[gallery] FAIL selftest: no fixture carries verdicts/not_claimed")
+            return 1
+        for field in ("verdicts", "not_claimed"):
+            source = next((c for c in limit_claims if c.get(field)), None)
+            if source is None:
+                print("[gallery] FAIL selftest: fixture has no %s to prove visible" % field)
+                return 1
+            changed = json.loads(json.dumps(claims))
+            target = next(c for c in changed["claims"] if c["id"] == source["id"])
+            if isinstance(target[field], dict):
+                key = sorted(target[field])[0]
+                target[field] = dict(target[field])
+                target[field][key] = str(target[field][key]) + "!"
+            else:
+                target[field] = str(target[field]) + "!"
+            if render(metadata, changed) == rendered:
+                print("[gallery] FAIL selftest: a changed %s is invisible" % field)
+                return 1
+        expected_row = "   * - recorded verdicts" if any(
+            c.get("verdicts") not in (None, "", {}, []) for c in limit_claims
+        ) else None
+        if expected_row and expected_row not in rendered:
+            print("[gallery] FAIL selftest: a verdict total has no card row")
+            return 1
+        if "   * - not claimed" not in rendered:
+            print("[gallery] FAIL selftest: a not_claimed field has no card row")
+            return 1
+        print("[gallery] selftest: changed verdicts and not_claimed fields are visible")
+        return 0
 
     if "--check" in argv:
         if not TARGET.is_file():
