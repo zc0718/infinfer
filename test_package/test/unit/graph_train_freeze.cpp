@@ -327,4 +327,44 @@ TEST_F(TrainFreeze, MomentumAccumulatesAndZeroMomentumEqualsPlainSgd) {
   }
 }
 
+/* EVAL mode is the inference half of the budget table: only the parameter slot
+ * persists, the two non-parameter slots share a 24-byte reusable workspace, and
+ * no gradient buffer exists. The frozen-weight training fixture never allocates
+ * this leg, so this is its own build of the same graph.
+ *
+ * EVAL 模式是预算表的推理半边：只有参数槽持久，两个非参数槽共用 24
+ * 字节复用区，而且根本不存在梯度缓冲。冻结权重训练 fixture 从未分配这条腿，所以这里单独建同一张图。
+ */
+TEST_F(TrainFreeze, EvalModeUsesWorkspaceWithoutGradients) {
+  constexpr size_t kWorkspaceBytes = 6U * sizeof(float);
+
+  alignas(8) uint8_t persist[kStateBytes] = {};
+  alignas(8) uint8_t workspace_storage[kWorkspaceBytes] = {};
+  infr_state_region state{};
+  infr_workspace workspace{};
+  ASSERT_EQ(INFR_OK, infr_state_init(&state, persist, sizeof persist));
+  ASSERT_EQ(INFR_OK,
+            infr_workspace_init(&workspace, workspace_storage,
+                                sizeof workspace_storage));
+
+  infr_graph graph{};
+  ASSERT_EQ(INFR_OK,
+            infr_graph_init(&graph, INFR_GRAPH_EVAL, kSlots, S_COUNT, kNodes,
+                            1, &workspace, nullptr, &state));
+  ASSERT_EQ(INFR_OK, infr_state_seal(&state));
+
+  float *x = static_cast<float *>(infr_graph_slot_data(&graph, S_X));
+  x[0] = 0.5F;
+  x[1] = -1.0F;
+  x[2] = 0.25F;
+  x[3] = 1.5F;
+  ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+
+  EXPECT_EQ(kStateBytes, infr_state_used(&state));
+  EXPECT_EQ(kWorkspaceBytes, infr_workspace_used(&workspace));
+  EXPECT_EQ(nullptr, infr_graph_grad_data(&graph, S_Y))
+      << "an EVAL graph allocates no gradients";
+  EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_graph_backward(&graph));
+}
+
 } // namespace

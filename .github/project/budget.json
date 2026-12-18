@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "Every RAM figure an integrator has to plan with, per (model, mode). A row is only here if something in this tree measures it: `evidence` names the test or chain, and B2 refuses an evidence name that does not exist. Figures are in bytes and cover the two legs the library allocates from -- nothing here is a guess about a linker script or a stack.",
+  "note": "Every RAM figure an integrator has to plan with, per (model, mode). A row is only here if something in this tree measures it: `evidence` names the test or chain, and B2 refuses an evidence name that does not exist. Figures are in bytes and cover the two legs the library allocates from -- nothing here is a guess about a linker script or a stack. Stack frames use a separate host per-TU baseline in `stack_usage.json` and target `-fstack-usage` max static frames in the profile-sweep heavy evidence (G-821/G-823), not these leg figures.",
   "rows": [
     {
       "id": "mlp3-adapt",
@@ -32,6 +32,36 @@
         "AdaptKat/EvalModeNeedsAWorkspaceInsteadOfGradients"
       ],
       "note": "The same model with the graph built for inference: the parameters still persist, the activations move to the reusable leg, and no gradient buffer exists -- 448 + 144 B of the training figure disappear with the reverse pass."
+    },
+    {
+      "id": "train-freeze-fc",
+      "mode": "train",
+      "parameters": 8,
+      "persist_bytes": 32,
+      "retain_bytes": 112,
+      "activation_bytes": 24,
+      "gradient_bytes": 56,
+      "scratch_bytes": 32,
+      "workspace_bytes": 0,
+      "evidence": [
+        "TrainFreeze/FrozenWeightStillPropagatesItsInputGradient"
+      ],
+      "note": "One fc node (1x4) * (4x2) -> (1x2) in the TrainFreeze fixture: 8 parameter floats persist (32 B), non-parameter forward values are X(4)+Y(2)=6 floats (24 B), gradients cover every slot X+W+Y=14 floats (56 B), and scratch is the widest slot W=8 floats (32 B); retain is 24+56+32=112 B. The frozen-weight path still carries the input gradient."
+    },
+    {
+      "id": "train-freeze-fc",
+      "mode": "eval",
+      "parameters": 8,
+      "persist_bytes": 32,
+      "retain_bytes": 0,
+      "activation_bytes": 24,
+      "gradient_bytes": 0,
+      "scratch_bytes": 0,
+      "workspace_bytes": 24,
+      "evidence": [
+        "TrainFreeze/EvalModeUsesWorkspaceWithoutGradients"
+      ],
+      "note": "The same one-fc model under EVAL: only the 8 parameter floats persist (32 B) and the 6 non-parameter floats (24 B) move to the reusable workspace; the eval test asserts workspace_used == 24 and backward is refused."
     }
   ]
 }
