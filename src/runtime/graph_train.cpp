@@ -735,6 +735,7 @@ infr_status infr_graph_backward(infr_graph* graph) {
             const float* w = as_cfloats(graph->data[in_w]);
             float* gx = writable(graph, in_x);
             float* gw = writable(graph, in_w);
+            float* gb = node.input_count == 3U ? writable(graph, node.inputs[2]) : nullptr;
             /* dX = dY * W   (contract over N) and   dW = dY^T * X   (contract over
        * M). The same summation order as the forward, element by element: a
        * reverse that reassociated would be a second definition of the same dot
@@ -771,6 +772,23 @@ infr_status infr_graph_backward(infr_graph* graph) {
                         }
                         gw[c * ws.cols + k] += acc;
                     }
+                }
+            }
+            /* The optional bias is broadcast over every output row, so dY
+             * reaches each column's bias once per row. Summing over rows is
+             * therefore the whole reverse -- dropping it would make a biased
+             * `fc` train its weights while silently leaving the bias untouched.
+             *
+             * 可选偏置广播到每一输出行，所以 dY 每行都会到达该列偏置一次；
+             * 对行求和就是整个反向——漏掉它会让带偏置的 `fc` 训练权重却静默
+             * 不更新偏置。 */
+            if (gb != nullptr) {
+                for (uint32_t c = 0U; c < ys.cols; ++c) {
+                    float acc = 0.0F;
+                    for (uint32_t r = 0U; r < ys.rows; ++r) {
+                        acc += dy[r * ys.cols + c];
+                    }
+                    gb[c] += acc;
                 }
             }
             continue;
