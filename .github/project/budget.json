@@ -122,6 +122,36 @@
         "BudgetEmbedding/EvalLegsUseWorkspaceWithoutGradients"
       ],
       "note": "The same embedding lookup under EVAL: the 12 table floats (48 B) persist, the int32 index slot (8 B) and [2,3] output (24 B) move to the reusable workspace (32 B), and no gradient buffer exists; the eval test asserts workspace_used == 32 and backward is refused."
+    },
+    {
+      "id": "fc-bias",
+      "mode": "train",
+      "parameters": 6,
+      "persist_bytes": 24,
+      "retain_bytes": 104,
+      "activation_bytes": 32,
+      "gradient_bytes": 56,
+      "scratch_bytes": 16,
+      "workspace_bytes": 0,
+      "evidence": [
+        "BudgetFcBias/TrainLegsAreExactAndForwardBackwardRun"
+      ],
+      "note": "A two-row fc with the optional third bias operand: W has 4 parameter floats and B has 2 (24 B persist); X and Y contribute 8 non-parameter floats (32 B activation); gradients cover X(4)+W(4)+B(2)+Y(4) = 14 floats (56 B); scratch is the widest slot (4 floats = 16 B); retain is 32+56+16=104 B. The train case verifies the bias column gradient sums dY over both rows and that step updates the bias with it."
+    },
+    {
+      "id": "fc-bias",
+      "mode": "eval",
+      "parameters": 6,
+      "persist_bytes": 24,
+      "retain_bytes": 0,
+      "activation_bytes": 32,
+      "gradient_bytes": 0,
+      "scratch_bytes": 0,
+      "workspace_bytes": 32,
+      "evidence": [
+        "BudgetFcBias/EvalLegsUseWorkspaceWithoutGradients"
+      ],
+      "note": "The same biased fc under EVAL: the 6 parameter floats (24 B) persist, the 8 non-parameter floats (32 B) move to the reusable workspace, and no gradient buffer exists; the eval test asserts workspace_used == 32 and backward is refused."
     }
   ]
 }
