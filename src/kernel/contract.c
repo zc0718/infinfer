@@ -7,7 +7,11 @@
  *
  * 从 `src/spec/vocab.yml` 生成的算子与属性事实；下面的 C ABI 查询直接暴露
  * 它们，不再维护第二张手写表。 */
+#if defined(KAT_OP_FACTS_INCLUDE)
+#include KAT_OP_FACTS_INCLUDE
+#else
 #include "op_generated.inc"
+#endif
 
 /*!
  * @ingroup group_contract

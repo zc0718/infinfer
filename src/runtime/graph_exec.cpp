@@ -47,6 +47,9 @@ struct builtin_handler_entry {
 };
 
 const builtin_handler_entry kBuiltinHandlers[] = {
+#if defined(KAT_BUILTIN_HANDLERS_TABLE)
+#include KAT_BUILTIN_HANDLERS_TABLE
+#else
     {"relu", builtin_validate_generic, builtin_execute_generic, 0U},
     {"exp", builtin_validate_generic, builtin_execute_generic, 0U},
     {"sigmoid", builtin_validate_generic, builtin_execute_generic, 0U},
@@ -96,6 +99,7 @@ const builtin_handler_entry kBuiltinHandlers[] = {
     {"dequantize", builtin_validate_generic, builtin_execute_generic, 0U},
     {"dequantize_i4", builtin_validate_dequantize_i4, builtin_execute_dequantize_i4, 0U},
     {"fc_i4", builtin_validate_fc_i4, builtin_execute_fc_i4, 0U},
+#endif
 };
 
 const builtin_handler_entry* find_builtin_handler(const char* op) {

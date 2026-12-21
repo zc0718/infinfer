@@ -187,6 +187,19 @@
 #define KAT_BLOB_LSTM_ENABLED 0U
 #endif
 
+/* Per-chain arm trimming (G-382). Without `KAT_BLOB_TRIM` every arm that used to be
+ * unconditional stays compiled, so every existing image is unchanged. A small board defines
+ * `KAT_BLOB_TRIM` and names only the arms its chain reaches (`KAT_BLOB_FP32_*` or
+ * `KAT_BLOB_I8_*`); an unrequested arm still matches its dispatch condition and returns
+ * `KAT_BLOB_ERR_OP`, so a graph that needs it fails by name instead of falling into a
+ * neighbouring arm. The big optional arms keep their existing `KAT_BLOB_WITH_*` switches.
+ *
+ * 按链裁剪分支（G-382）。不定义 `KAT_BLOB_TRIM` 时，原先无条件编译的分支全部保留，
+ * 已有镜像不变。小容量板定义 `KAT_BLOB_TRIM`，并只点名本链走得到的分支
+ *（`KAT_BLOB_FP32_*` 或 `KAT_BLOB_I8_*`）；未点名的分支仍由分派条件匹配并返回
+ * `KAT_BLOB_ERR_OP`，需要它的图会按名失败，而不是落进相邻分支。大的可选分支沿用
+ * 原有的 `KAT_BLOB_WITH_*` 开关。 */
+
 /* One place maps a binary op code to the kernel that computes it, so the C reader and the C++
  * twin cannot drift: the op table, the name and the arm that uses it are one decision.
  *
@@ -1007,6 +1020,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             return KAT_BLOB_ERR_SLOT;
         }
         if (node->op == KAT_BLOB_OP_CONV2D) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_FP32_CONV2D)
             const kat_blob_slot *w_slot = &slots[w_idx];
             infr_tensor in_t;
             infr_tensor w_t;
@@ -1038,7 +1052,11 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             }
             status = infr_conv2d_f32(&in_t, &w_t, b_idx == KAT_BLOB_NO_SLOT ? 0 : constant_of(bytes, &slots[b_idx]),
                                      &params, &out_t, workspace);
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         } else if (node->op == KAT_BLOB_OP_MAX_POOL2D) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_FP32_POOL)
             infr_tensor in_t;
             infr_pool_params params;
             if (!bind_slot(bytes, &slots[in_idx], arena, &in_t)) {
@@ -1058,12 +1076,19 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                 return KAT_BLOB_ERR_SHAPE;
             }
             status = infr_max_pool2d_f32(&in_t, &params, &out_t, workspace);
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         } else if (node->op == KAT_BLOB_OP_MEAN_HW) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_FP32_POOL)
             infr_tensor in_t;
             if (!bind_slot(bytes, &slots[in_idx], arena, &in_t)) {
                 return KAT_BLOB_ERR_SLOT;
             }
             status = infr_mean_hw_f32(&in_t, &out_t, workspace);
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
 #if defined(KAT_BLOB_WITH_DEQUANTIZE)
         } else if (node->op == KAT_BLOB_OP_DEQUANTIZE) {
             /* int8 constant in, fp32 out: the one arm that reads a slot whose payload is not four
@@ -1130,6 +1155,7 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             }
 #endif
         } else if (node->op == KAT_BLOB_OP_DEQUANTIZE_I4) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_FP32_DEQUANTIZE_I4)
             /* Four bits per value, one scale per group: the packing a weight-heavy decoder ships
              * with, decoded here **by this reader's own arithmetic** rather than by
              * `infr_dequantize_i4`. A chain that called the product kernel would agree with the
@@ -1177,7 +1203,11 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                 floats[i] = (float)code * scales[i / per_group];
             }
             status = INFR_OK;
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         } else if (node->op == KAT_BLOB_OP_FC) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_FP32_FC)
             const kat_blob_slot *w_slot = &slots[w_idx];
             const infr_kernel_desc *fc;
             infr_tensor in_t;
@@ -1232,7 +1262,11 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                     row_out[oc] = acc + (b_data == 0 ? 0.0F : b_data[oc]);
                 }
             }
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         } else if (node->op == KAT_BLOB_OP_SLICE) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_FP32_LAYOUT)
             /* One axis, four numbers: `p[0]` axis, `p[1]` start, `p[2]` end (`TO_END` for the
              * whole axis), `p[3]` step (`0` means 1). Non-negative indices only -- a signed
              * encoding in a `u32` field would be a rule nobody remembers.
@@ -1257,7 +1291,11 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                 return KAT_BLOB_ERR_SHAPE;
             }
             status = infr_slice_f32(&in_t, &params, &out_t, workspace);
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         } else if (node->op == KAT_BLOB_OP_TRANSPOSE) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_FP32_LAYOUT)
             /* `p[0]` rank, `p[1]` the permutation packed 3 bits per axis. */
             infr_tensor in_t;
             infr_transpose_params params;
@@ -1278,7 +1316,11 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                 return KAT_BLOB_ERR_SHAPE;
             }
             status = infr_transpose_f32(&in_t, &params, &out_t, workspace);
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         } else if (node->op == KAT_BLOB_OP_CONCAT) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_FP32_LAYOUT)
             /* Two inputs (`in` and `w`) joined along `p[0]`. */
             infr_tensor a_t;
             infr_tensor b_t;
@@ -1296,7 +1338,11 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                 return KAT_BLOB_ERR_SHAPE;
             }
             status = infr_concat_f32(inputs, &params, &out_t, workspace);
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         } else if (node->op == KAT_BLOB_OP_RESIZE) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_FP32_LAYOUT)
             /* `p[0]` mode (0 = nearest), `p[1]` the output extents packed 8 bits per axis. */
             infr_tensor in_t;
             infr_resize_params params;
@@ -1330,7 +1376,11 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                 return KAT_BLOB_ERR_SHAPE;
             }
             status = infr_resize_f32(&in_t, &params, &out_t);
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         } else if (node->op == KAT_BLOB_OP_PAD) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_FP32_LAYOUT)
             /* `p[a] = before << 16 | after`, the packing `blobfmt` states next to the code. */
             infr_tensor in_t;
             infr_pad_params params;
@@ -1348,7 +1398,11 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
                 params.after[axis] = node->p[axis] & 0xFFFFU;
             }
             status = infr_pad_f32(&in_t, &params, &out_t);
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         } else if (node->op == KAT_BLOB_OP_SOFTMAX) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_FP32_LAYOUT)
             infr_tensor in_t;
             infr_softmax_params params;
             if (!bind_slot(bytes, &slots[in_idx], arena, &in_t)) {
@@ -1356,7 +1410,11 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             }
             params.axis = node->p[0];
             status = infr_softmax_f32(&in_t, &params, &out_t, workspace);
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         } else if (node->op == KAT_BLOB_OP_LAYER_NORM) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_FP32_LAYOUT)
             /* `w`/`b` are the second and third operands, which is where a v2/v3 record has always
              * kept a weight and a bias -- this arm simply never asked for them, so a node that
              * named them was decoded as a bare normalisation. A node that names neither keeps
@@ -1392,7 +1450,11 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             params.axis = node->p[0];
             memcpy(&params.epsilon, &node->p[1], sizeof(params.epsilon));
             status = infr_layer_norm_f32(&in_t, scale, bias, &params, &out_t);
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         } else if (binary_kernel_name(node->op) != 0) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_FP32_BINARY)
             /* Binary node: `in_slot` and `w_slot` are the two operands (the field a
              * weightful node uses for its filter), `b_slot` stays empty. */
             const kat_blob_slot *a_slot = &slots[in_idx];
@@ -1481,6 +1543,9 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             operands[1] = floats_of(bytes, b_slot, arena);
             product[0] = arena + out_slot->arena;
             status = binary->fn(operands, product, count, 0);
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
 #if defined(KAT_BLOB_WITH_LSTM)
         } else if (node->op == KAT_BLOB_OP_LSTM) {
             /* ONNX `LSTM` at `seq_length == 1`. Input order is positional, so the two optional
@@ -1860,11 +1925,15 @@ int kat_blob_run_multi(const unsigned char *bytes, uint32_t byte_len, const floa
             return (int)status;
         }
         if (node->act != 0U) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_FP32_ACTIVATION)
             const infr_act_f32_fn act = infr_activation_f32((infr_activation)node->act);
             if (act == 0) {
                 return KAT_BLOB_ERR_OP;
             }
             act(arena + out_slot->arena, arena + out_slot->arena, slot_floats(out_slot));
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         }
     }
 
@@ -2009,6 +2078,7 @@ typedef struct kat_i8_slot {
  * 通过 `infr_activation_i8` 回答同一个问题——一张表、一处会错的地方——所以这里把曲线交出去，而不是再写
  * 一遍。
  */
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_I8_ACTIVATION)
 static int apply_i8_activation(uint32_t act, int8_t *data, uint32_t count, float scale, int32_t zero_point) {
     infr_act_i8_fn body;
     infr_quant quant = {0};
@@ -2024,6 +2094,7 @@ static int apply_i8_activation(uint32_t act, int8_t *data, uint32_t count, float
     quant.zero_point = zero_point;
     return body(data, data, count, &quant) == INFR_OK ? 0 : -1;
 }
+#endif
 
 /* Bind an int8 tensor view over a slot: the caller's buffer, the blob's image, or the arena.
  *
@@ -2287,6 +2358,7 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
         kat_i8_last_node = (int)node;
 
         if (node_op[node] == KAT_BLOB_OP_ACTIVATION) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_I8_ACTIVATION)
             /* Two records: the producer's step in, the curve's own step out. An int8 body that takes
              * one `infr_quant` cannot serve, so this dequantises, takes the **fp32** curve (whose
              * int8 twin a half-step test pins), and requantises -- G-366.
@@ -2325,9 +2397,13 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
                 }
             }
             continue;
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         }
 
         if (node_op[node] == 9U) { /* concat */
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_I8_LAYOUT)
             infr_tensor a_tensor;
             infr_tensor b_tensor;
             infr_tensor out_tensor;
@@ -2356,9 +2432,13 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
                 return KAT_BLOB_ERR_OP;
             }
             continue;
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         }
 
         if (node_op[node] == 6U || node_op[node] == 14U) { /* add / sub */
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_I8_BINARY)
             /* The two operators that fold a zero point: `add` computes `a + b - zp`, `sub`
              * `a - b + zp`, and both are only correct when the three slots share one mapping. That is
              * checked rather than assumed -- an operator that does no requantisation cannot serve a
@@ -2442,9 +2522,13 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
                 return KAT_BLOB_ERR_OP;
             }
             continue;
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         }
 
         if (node_op[node] == 5U) { /* mul, three records wide */
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_I8_BINARY)
             /* The quantised multiply, which the TFLite detector's `silu` needs: `MUL(x, sigmoid(x))`
              * leaves two operands with their own steps and stores the product in a third. A node
              * whose three records happen to agree is served by the same entry point -- it is the
@@ -2483,9 +2567,13 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
                 return KAT_BLOB_ERR_OP;
             }
             continue;
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         }
 
         if (node_op[node] == 18U) { /* pad */
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_I8_PAD)
             /* `p[a] = before << 16 | after`. The int8 entry point writes the border in the tensor's
              * own quantisation, which is the whole reason it exists: a zero-byte fill would put a
              * real value one step off zero on the frame of any tensor whose zero point is not 0.
@@ -2518,10 +2606,14 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
                 return KAT_BLOB_ERR_OP;
             }
             continue;
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         }
 
         if (node_op[node] == 7U || node_op[node] == 8U || node_op[node] == 10U || node_op[node] == 2U ||
             node_op[node] == 11U) { /* slice / transpose / resize / max_pool2d / softmax */
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_I8_LAYOUT)
             infr_tensor x_tensor;
             infr_tensor y_tensor;
             infr_shape x_shape;
@@ -2597,12 +2689,25 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
                 }
             }
             continue;
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         }
 
         if (node_op[node] != 1U && node_op[node] != 4U) {
             /* Not ported yet: say which node, rather than pretending. */
             return KAT_BLOB_ERR_OP;
         }
+#if defined(KAT_BLOB_TRIM) && !defined(KAT_BLOB_I8_CONV)
+        if (node_op[node] == 1U) {
+            return KAT_BLOB_ERR_OP;
+        }
+#endif
+#if defined(KAT_BLOB_TRIM) && !defined(KAT_BLOB_I8_FC)
+        if (node_op[node] == 4U) {
+            return KAT_BLOB_ERR_OP;
+        }
+#endif
 
         const uint32_t in_index = node_in_slot[node];
         const uint32_t out_index = node_out_slot[node];
@@ -2658,6 +2763,7 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
             }
         }
         if (node_op[node] == 4U) {
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_I8_FC)
             /* Fully connected: the same two cells a convolution is built from -- a raw integer dot
              * product into an int32 accumulator, then one requantisation that adds the bias -- and
              * the input zero point folded into the bias per output channel, which is the only way
@@ -2717,12 +2823,22 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
                     return KAT_BLOB_ERR_OP;
                 }
             }
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_I8_ACTIVATION)
             if (apply_i8_activation(node_act[node], (int8_t *)out_data, out_count, out_slot->scale,
                                     out_slot->zero_point) != 0) {
                 return KAT_BLOB_ERR_OP;
             }
+#else
+            if (node_act[node] != 0U) {
+                return KAT_BLOB_ERR_OP;
+            }
+#endif
             continue;
+#else
+            return KAT_BLOB_ERR_OP;
+#endif
         }
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_I8_CONV)
         params.kernel_h = node_p[node][0];
         params.kernel_w = node_p[node][0];
         params.stride_h = node_p[node][1];
@@ -2738,10 +2854,19 @@ int kat_blob_run_i8(const unsigned char *bytes, uint32_t byte_len, const int8_t 
         if (status != INFR_OK) {
             return KAT_BLOB_ERR_OP;
         }
+#if !defined(KAT_BLOB_TRIM) || defined(KAT_BLOB_I8_ACTIVATION)
         if (apply_i8_activation(node_act[node], (int8_t *)out_data, slot_count_of[out_index], out_slot->scale,
                                 out_slot->zero_point) != 0) {
             return KAT_BLOB_ERR_OP;
         }
+#else
+        if (node_act[node] != 0U) {
+            return KAT_BLOB_ERR_OP;
+        }
+#endif
+#else
+        return KAT_BLOB_ERR_OP;
+#endif
     }
     memcpy(out, arena + slot_at[final_slot], slot_count_of[final_slot]);
     return KAT_BLOB_OK;

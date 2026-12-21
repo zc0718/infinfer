@@ -360,6 +360,9 @@ struct op_row {
 };
 
 inline constexpr op_row kOps[] = {
+#if defined(KAT_K_OPS_TABLE)
+#include KAT_K_OPS_TABLE
+#else
     {"relu", "relu_grad", false, 1U},
     {"exp", "exp_grad", true, 1U},
     {"sigmoid", "sigmoid_grad", true, 1U},
@@ -835,6 +838,7 @@ mute node to describe it;
      /*composed=*/false, /*arity_min=*/0U, /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false,
      /*outputs=*/1U, /*index_output=*/false, /*i32_operand=*/UINT32_MAX,
      /*float_operands=*/(1U << 1) | (1U << 2)},
+#endif
 };
 
 /* One row of the generated handler capability matrix (`handler_modes` in

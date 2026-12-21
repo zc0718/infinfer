@@ -217,7 +217,7 @@ CHAIN_FLAGS = {
     "k1": ["-DKAT_CHAIN_K1"],
     "k2": ["-DKAT_CHAIN_K2"],
     "k2m": ["-DKAT_CHAIN_K2M"],
-    "k2i8": ["-DKAT_CHAIN_K2I8"],
+    "k2i8": ["-DKAT_CHAIN_K2I8", "-DKAT_BLOB_TRIM", "-DKAT_BLOB_I8_CONV"],
     # The int8 reader's slot and node tables are sized per build (they are on the stack, and `k2i8`
     # has to fit a 32 KiB part). This chain is the one that runs `i8_wide` -- 11 nodes / 31 slots,
     # past the 8 / 16 default -- so it asks for the room and the default stays what small targets
@@ -226,14 +226,15 @@ CHAIN_FLAGS = {
     # int8 读取器的槽表与节点表按构建给尺寸（它们在栈上，而 `k2i8` 要装进 32 KiB 的片子）。
     # 跑 `i8_wide` 的是这条链——11 节点 / 31 槽，超过 8 / 16 的默认值——所以由它来要这块空间，
     # 默认值仍旧保持小目标能承受的那个。
-    "helloi8": ["-DKAT_CHAIN_HELLOI8", "-DKAT_I8_MAX_NODES=16", "-DKAT_I8_MAX_SLOTS=40"],
+    "helloi8": ["-DKAT_CHAIN_HELLOI8", "-DKAT_I8_MAX_NODES=16", "-DKAT_I8_MAX_SLOTS=40",
+                "-DKAT_BLOB_TRIM", "-DKAT_BLOB_I8_FC", "-DKAT_BLOB_I8_ACTIVATION"],
     # The fused arm is behind its own switch for the same reason the ONNX one is: only this chain
     # calls it, and an image that carries an operator it never runs pays flash for nothing.
     # fused 分支与 ONNX 那个同样放在自己的开关后面：只有这条链调它，带一个从不运行的算子进镜像
     # 等于白付 flash。
     "lstmreal": ["-DKAT_CHAIN_LSTMREAL", "-DKAT_BLOB_WITH_LSTM_FUSED"],
-    "transconv": ["-DKAT_CHAIN_TRANSCONV", "-DKAT_BLOB_WITH_TRANSPOSE_CONV"],
-    "svdf": ["-DKAT_CHAIN_SVDF", "-DKAT_BLOB_WITH_SVDF"],
+    "transconv": ["-DKAT_CHAIN_TRANSCONV", "-DKAT_BLOB_WITH_TRANSPOSE_CONV", "-DKAT_BLOB_TRIM"],
+    "svdf": ["-DKAT_CHAIN_SVDF", "-DKAT_BLOB_WITH_SVDF", "-DKAT_BLOB_TRIM"],
     "kvdecode": ["-DKAT_CHAIN_KVDECODE", "-DKAT_BLOB_WITH_ATTENTION"],
     # A decoder needs three words a convolutional model never did, so this chain is the one that
     # compiles them in -- and the only one whose blob carries both a rank-3 slot and an int32 one.
@@ -254,7 +255,7 @@ CHAIN_FLAGS = {
                    "-DKAT_BLOB_WITH_ATTENTION", "-DKAT_BLOB_WITH_DEQUANTIZE",
                    "-DMINIMIND_PROFILE_Q8", "-DKAT_BLOB_MAX_NODES=96",
                    "-DKAT_BLOB_MAX_SLOTS=112"],
-    "nms": ["-DKAT_CHAIN_NMS", "-DKAT_BLOB_WITH_NMS"],
+    "nms": ["-DKAT_CHAIN_NMS", "-DKAT_BLOB_WITH_NMS", "-DKAT_BLOB_TRIM"],
     # No per-operator switch: the reader compiles conv2d/max_pool2d/resize/softmax/slice/concat/
     # transpose/add/sub unconditionally, and only the large attention/lstm/cache arms are behind
     # macros.
@@ -286,7 +287,7 @@ CHAIN_FLAGS = {
     "detector_tflite": ["-DKAT_CHAIN_DETECTOR_TFLITE", "-DKAT_I8_MAX_SLOTS=112",
                         "-DKAT_I8_MAX_NODES=71"],
     "k3": ["-DKAT_CHAIN_K3"],
-    "k4": ["-DKAT_CHAIN_K4"],
+    "k4": ["-DKAT_CHAIN_K4", "-DKAT_BLOB_TRIM", "-DKAT_BLOB_FP32_LAYOUT"],
     # The reader parses a slot's quant record (and accepts an int8 slot at all) only in a build
     # that can act on it, so the four-bit chain has to ask for that arm: without it every slot
     # arrives with no kind and the decode refuses the payload -- measured, not guessed (the first
@@ -296,18 +297,173 @@ CHAIN_FLAGS = {
     # 主动要那条臂：没有它每个槽都没有种类，解码会拒绝载荷——这是实测而不是推断（第一次运行
     # 答 `KAT_BLOB_ERR_SLOT`）。
     "fci4": ["-DKAT_CHAIN_FCI4", "-DKAT_BLOB_WITH_DEQUANTIZE"],
-    "k5": ["-DKAT_CHAIN_K5"],
+    "k5": ["-DKAT_CHAIN_K5", "-DKAT_BLOB_TRIM", "-DKAT_BLOB_FP32_LAYOUT", "-DKAT_BLOB_FP32_BINARY"],
     # `KAT_BLOB_WITH_LSTM` is what compiles the reader's LSTM arm in: the k2 MobileNet image does
     # not fit AN505's 32 KiB window with it (524 B over), and 32 KiB is the board's fact.
     #
     # `KAT_BLOB_WITH_LSTM` 才是把读取器的 LSTM 分支编进来的开关：带着它 k2 的 MobileNet 镜像会
     # 超出 AN505 的 32 KiB 窗口 524 字节，而 32 KiB 是那块板子的事实。
-    "k6": ["-DKAT_CHAIN_K6", "-DKAT_BLOB_WITH_LSTM"],
+    "k6": ["-DKAT_CHAIN_K6", "-DKAT_BLOB_WITH_LSTM", "-DKAT_BLOB_TRIM"],
     "k7": ["-DKAT_CHAIN_K7"],
     "k8": ["-DKAT_CHAIN_K8"],
     "profile": ["-DKAT_CHAIN_PROFILE"],
     "fp16blocks": ["-DKAT_CHAIN_FP16"],
 }
+
+# Chains that link the product graph runtime and still have to fit a small target's flash
+# (G-382). The repository tables stay the single source: at build time we take the rows for
+# the operators named by the chain source and bake them as cache headers; the default
+# library build, where none of these KAT_*_TABLE macros is defined, keeps every row.
+#
+# 链接产品图运行时的链，仍需装进小目标的 flash（G-382）。仓内表仍是唯一来源：构建时从
+# 链源码点名的算子取出对应行，烘成缓存头文件；默认库构建不定义这些 KAT_*_TABLE 宏，
+# 因而保留全部行。
+GRAPH_TRIMMED_CHAINS = {"k7"}
+SCALAR_TRIMMED_CHAINS = {"k4", "k5"}
+_GRAPH_TRIM_FLAGS = {}
+_SCALAR_TRIM_FLAGS = {}
+
+
+def _strip_c_comments(text):
+    return re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+
+
+def _braced_entries(text):
+    entries = []
+    depth = 0
+    start = None
+    for index, char in enumerate(text):
+        if char == "{":
+            if depth == 0:
+                start = index
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0 and start is not None:
+                entries.append(text[start:index + 1])
+                start = None
+    return entries
+
+
+def _graph_chain_ops(chain):
+    source = HERE / f"kat_chain_{chain}.c"
+    ops = sorted(set(re.findall(r'\.op\s*=\s*"([a-z0-9_]+)"', source.read_text(encoding="utf-8"))))
+    if not ops:
+        raise SystemExit(f"run_kat: graph trim for {chain} found no .op nodes in {source.name}")
+    return ops
+
+
+def _write_if_changed(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.is_file() or path.read_text(encoding="utf-8") != text:
+        path.write_text(text, encoding="utf-8")
+
+
+def _trimmed_graph_flags(chain):
+    if chain not in GRAPH_TRIMMED_CHAINS:
+        return []
+    if chain in _GRAPH_TRIM_FLAGS:
+        return _GRAPH_TRIM_FLAGS[chain]
+    ops = _graph_chain_ops(chain)
+    opset = set(ops)
+
+    exec_text = (ROOT / "src/runtime/graph_exec.cpp").read_text(encoding="utf-8")
+    a = exec_text.index("const builtin_handler_entry kBuiltinHandlers[] = {")
+    b = exec_text.index("\n};", a)
+    handlers = []
+    seen = set()
+    for line in exec_text[a:b].splitlines():
+        match = re.match(r'\s*\{"([a-z0-9_]+)"', line)
+        if match and match.group(1) in opset:
+            handlers.append(line.strip())
+            seen.add(match.group(1))
+    if seen != opset:
+        raise SystemExit(f"run_kat: graph trim for {chain}: missing builtin handler rows {sorted(opset - seen)}")
+    handler_path = GENERATED / f"kat_{chain}_builtin_handlers.inc"
+    _write_if_changed(handler_path, "\n".join(handlers) + "\n")
+
+    internal_text = (ROOT / "src/runtime/graph_internal.hpp").read_text(encoding="utf-8")
+    a = internal_text.index("inline constexpr op_row kOps[] = {")
+    b = internal_text.index("\n};", a)
+    block = _strip_c_comments(internal_text[a + len("inline constexpr op_row kOps[] = {") : b])
+    rows = []
+    seen = set()
+    for entry in _braced_entries(block):
+        match = re.search(r'"([a-z0-9_]+)"', entry)
+        if match and match.group(1) in opset:
+            rows.append(entry.strip().rstrip(','))
+            seen.add(match.group(1))
+    if seen != opset:
+        raise SystemExit(f"run_kat: graph trim for {chain}: missing kOps rows {sorted(opset - seen)}")
+    kops_path = GENERATED / f"kat_{chain}_kops.inc"
+    _write_if_changed(kops_path, ",\n".join(rows) + ",\n")
+
+    register_text = (ROOT / "src/kernel/scalar/register.c").read_text(encoding="utf-8")
+    a = register_text.index("INFR-REGISTRY:GENERATED-BEGIN")
+    b = register_text.index("INFR-REGISTRY:GENERATED-END")
+    block = _strip_c_comments(register_text[a:b])
+    rows = []
+    seen = set()
+    for entry in _braced_entries(block):
+        match = re.search(r'\.name\s*=\s*"([^"]+)"', entry)
+        if match and match.group(1) in opset and ".dtype = INFR_DTYPE_F32" in entry:
+            rows.append(entry.strip().rstrip(','))
+            seen.add(match.group(1))
+    if seen != opset:
+        raise SystemExit(f"run_kat: graph trim for {chain}: missing scalar f32 rows {sorted(opset - seen)}")
+    register_path = GENERATED / f"kat_{chain}_scalar_register.inc"
+    _write_if_changed(register_path, ",\n".join(rows) + ",\n")
+
+    facts_lines = (ROOT / "src/kernel/op_generated.inc").read_text(encoding="utf-8").splitlines()
+    facts = []
+    in_op_facts = False
+    for line in facts_lines:
+        if line.startswith("static const infr_op_descriptor kOpFacts[] = {"):
+            in_op_facts = True
+            facts.append(line)
+            continue
+        if in_op_facts and line.startswith("};"):
+            in_op_facts = False
+            facts.append(line)
+            continue
+        if in_op_facts and line.strip().startswith("{sizeof(infr_op_descriptor)"):
+            match = re.search(r'"([^"]*)"', line)
+            if match and match.group(1) in opset:
+                facts.append(line)
+            continue
+        facts.append(line)
+    facts_path = GENERATED / f"kat_{chain}_op_facts.inc"
+    _write_if_changed(facts_path, "\n".join(facts) + "\n")
+
+    flags = [
+        f'-DKAT_BUILTIN_HANDLERS_TABLE="{handler_path}"',
+        f'-DKAT_K_OPS_TABLE="{kops_path}"',
+        f'-DKAT_SCALAR_REGISTER_TABLE="{register_path}"',
+        f'-DKAT_OP_FACTS_INCLUDE="{facts_path}"',
+    ]
+    _GRAPH_TRIM_FLAGS[chain] = flags
+    return flags
+
+
+def _trimmed_scalar_flags(chain):
+    if chain not in SCALAR_TRIMMED_CHAINS:
+        return []
+    if chain in _SCALAR_TRIM_FLAGS:
+        return _SCALAR_TRIM_FLAGS[chain]
+    register_text = (ROOT / "src/kernel/scalar/register.c").read_text(encoding="utf-8")
+    a = register_text.index("INFR-REGISTRY:GENERATED-BEGIN")
+    b = register_text.index("INFR-REGISTRY:GENERATED-END")
+    block = _strip_c_comments(register_text[a:b])
+    rows = []
+    for entry in _braced_entries(block):
+        if ".dtype = INFR_DTYPE_F32" in entry:
+            rows.append(entry.strip().rstrip(','))
+    register_path = GENERATED / f"kat_{chain}_scalar_register.inc"
+    _write_if_changed(register_path, ",\n".join(rows) + ",\n")
+    flags = [f'-DKAT_SCALAR_REGISTER_TABLE="{register_path}"']
+    _SCALAR_TRIM_FLAGS[chain] = flags
+    return flags
+
 CHAIN_IDS = {
     "k0": "k0_actquant",
     "k1": "k1_mlp3",
@@ -630,6 +786,7 @@ def objects_for(chain, cc, cxx, out_dir, extra_flags, opt="-O2", tier=None, extr
     is all a C++ runtime actually requires.
     """
     out_dir.mkdir(parents=True, exist_ok=True)  # every caller gets its own directory now
+    trim_flags = _trimmed_graph_flags(chain) + _trimmed_scalar_flags(chain)
     objects = []
     for src in sources(chain, tier, extra_sources):
         obj = out_dir / f"{chain}_{pathlib.Path(src).parent.name}_{pathlib.Path(src).stem}.o"
@@ -640,14 +797,14 @@ def objects_for(chain, cc, cxx, out_dir, extra_flags, opt="-O2", tier=None, extr
         is_cpp = pathlib.Path(src).suffix == ".cpp"
         compiler = cxx if is_cpp else cc
         lang_flags = ["-std=c++17", *CPP_FLAGS] if is_cpp else ["-std=c11"]
-        run([compiler, opt, *lang_flags, *CHAIN_FLAGS[chain], *PROFILE_FLAGS, *STACK_USAGE_FLAGS,
+        run([compiler, opt, *lang_flags, *CHAIN_FLAGS[chain], *trim_flags, *PROFILE_FLAGS, *STACK_USAGE_FLAGS,
              *SANITIZE_FLAGS, *extra_flags, *FP_FLAGS, *TRIM_FLAGS, *ref_flags, *INCLUDES, "-c",
              src, "-o", obj])
         objects.append(obj)
     if chain in CHAINS_NEEDING_CPP:
         for src in CPP_SOURCES:
             obj = out_dir / f"{chain}_{src.stem}.o"
-            run([cxx, opt, "-std=c++17", *CPP_FLAGS, *PROFILE_FLAGS, *STACK_USAGE_FLAGS, *SANITIZE_FLAGS,
+            run([cxx, opt, "-std=c++17", *CPP_FLAGS, *trim_flags, *PROFILE_FLAGS, *STACK_USAGE_FLAGS, *SANITIZE_FLAGS,
                  *extra_flags, *FP_FLAGS, *TRIM_FLAGS, *INCLUDES, "-c", src, "-o", obj])
             objects.append(obj)
     return objects
@@ -1678,7 +1835,8 @@ def build_target(board_name, chain, gcc_arm, gcc_rv, variant=None, tier=None, ti
     tag = f"{chain}_{board_name.replace('-', '_')}_{vid}" if variant else f"{chain}_{board_name.replace('-', '_')}"
     vflags = list(variant.get("flags", [])) if variant else []
     vflags = [*vflags, *tier_pin_flags(tier_pin)]
-    opt = variant.get("opt", "-O2") if variant else "-O2"
+    base_opt = board.get("opt", "-O2")
+    opt = variant.get("opt", base_opt) if variant else base_opt
     cc = gcc_arm if gcc_arm is not None else gcc_rv
     # A tier build is one (board, tier) pair, so its objects go to their own directory: every tier
     # has a `register.c`, and a shared directory would have one overwrite the other.

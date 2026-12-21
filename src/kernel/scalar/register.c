@@ -68,6 +68,9 @@ infr_status infr_kernel_register_scalar(void) {
    * 公式，把 `tanh` 写成 `2*sigmoid(2x) - 1` 恰好在候选值住的那一段损失精度）；
    * `dot` + `requant` 是量化卷积的两半，累加器是它们之间真实的接口，不是实现细节。 */
     static const infr_kernel_desc builtins[] = {
+#if defined(KAT_SCALAR_REGISTER_TABLE)
+#include KAT_SCALAR_REGISTER_TABLE
+#else
         /* INFR-REGISTRY:GENERATED-BEGIN (from src/kernel/matrix.yml; generated, do not edit) */
         {.name = "add",
          .dtype = INFR_DTYPE_F16,
@@ -354,7 +357,8 @@ infr_status infr_kernel_register_scalar(void) {
          .quant = INFR_QUANT_NONE,
          .tier = INFR_TIER_SCALAR,
          .fn = infr_scalar_tanh_f32},
-        /* INFR-REGISTRY:GENERATED-END */
+    /* INFR-REGISTRY:GENERATED-END */
+#endif
     };
     uint32_t i;
     infr_status status;
