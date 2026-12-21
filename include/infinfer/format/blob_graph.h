@@ -368,10 +368,13 @@ typedef struct infr_plan_preflight {
  * @note [en] P0 is the default and always applied; P1..P4 are explicit opt-ins. P2 performs
  *       reachability DCE plus bounded atomic constant folding (F32 ReLU over constant inputs,
  *       small fixed budget); P3 records fusion decisions (the runtime has no fused activation
- *       path, so P3 keeps the lowered chain); P4 is not applied yet.
+ *       path, so P3 keeps the lowered chain); P4 records report-only vendor/fallback decisions
+ *       for the bounded F32 add/mul cell from backend capability queries (prepack/scratch bytes
+ *       stay zero for this slice).
  * @note [zh] P0 是默认且始终执行；P1..P4 需显式选择。P2 执行 reachability DCE 加有界原子
  *       常量折叠（作用于常量输入的 F32 ReLU，固定小预算）；P3 记录融合决策（运行时没有融合
- *       激活路径，因此 P3 保留降级链）；P4 尚未应用。
+ *       激活路径，因此 P3 保留降级链）；P4 通过后端能力查询为有界 F32 add/mul 格记录仅报告的
+ *       vendor/fallback 决策（本切片 prepack/scratch 字节保持为零）。
  */
 typedef enum infr_plan_pass { /* NOLINT(performance-enum-size) */
                               INFR_PLAN_PASS_P0_CANONICALIZE = 1,
@@ -475,7 +478,7 @@ typedef struct infr_plan_report {
     uint32_t reused_slot_count;
     /** @brief [en] View aliases preserved in the plan; zero under P0. @brief [zh] 计划中保留的视图别名数；P0 为 0。 */
     uint32_t alias_count;
-    /** @brief [en] Nodes removed by P2 reachability DCE; zero under P0 or when P2 is not requested. @brief [zh] P2 reachability DCE 删除的节点数；P0 或未请求 P2 时为 0。 */
+    /** @brief [en] Nodes removed by P2 reachability DCE or bounded constant folding; zero under P0 or when P2 is not requested. @brief [zh] P2 reachability DCE 或有界常量折叠删除的节点数；P0 或未请求 P2 时为 0。 */
     uint32_t dropped_node_count;
     /** @brief [en] Stable decision records written. @brief [zh] 写入的稳定决策记录数。 */
     uint32_t decision_count;
@@ -493,11 +496,11 @@ typedef struct infr_plan_report {
 typedef struct infr_plan_decision {
     /** @brief [en] Pass bit that produced the decision. @brief [zh] 产生该决策的阶段位。 */
     uint32_t pass;
-    /** @brief [en] Node index; currently the blob record index for P3 records. @brief [zh] 节点下标；P3 记录当前为 blob 记录下标。 */
+    /** @brief [en] Node index; the blob record index for P3 and P4 records. @brief [zh] 节点下标；P3 与 P4 记录为 blob 记录下标。 */
     uint32_t node_index;
     /** @brief [en] Stable choice code (`infr_plan_decision_choice`). @brief [zh] 稳定的选择码（`infr_plan_decision_choice`）。 */
     uint32_t choice;
-    /** @brief [en] Stable detail code; zero when the choice has no detail. @brief [zh] 稳定的细节码；无细节时为 0。 */
+    /** @brief [en] Stable detail code; zero when the choice has no detail. P4 VENDOR uses bit0 for thread-pool eligibility; fallback detail is zero. @brief [zh] 稳定的细节码；无细节时为 0。P4 VENDOR 的 bit0 表示可能使用线程池；fallback 的 detail 为 0。 */
     uint32_t detail;
 } infr_plan_decision;
 
@@ -646,14 +649,16 @@ infr_status infr_blob_graph_plan_preflight(const infr_blob_graph *blob, infr_pla
  *       the hint is compared afterwards. External weights are reported, not bound; binding is
  *       C-02. P2 removes unreachable nodes from the reported/emitted plan (so its counts describe
  *       the post-DCE tables) and `dropped_node_count` reports the translated nodes removed,
- *       including lowered activation chains. P3 writes one decision per surviving activation-
- *       bearing record into the caller array up to `decision_capacity`; `decision_count` reports
- *       the total and a short array is not an error.
+ *       including lowered activation chains and bounded folded records. P3 writes one decision
+ *       per surviving activation-bearing record into the caller array up to `decision_capacity`;
+ *       P4 appends one vendor/fallback decision per surviving computation record after P3;
+ *       `decision_count` reports the total and a short array is not an error.
  * @note [zh] 报告绝不信任 v8 `INFRPLAN` 提示：计数来自图遍历，提示只用于事后比对。外部权重
  *       只报告不绑定；绑定属于 C-02。P2 从报告/生成计划中移除不可达节点（因此计数描述 DCE
- *       后的表），`dropped_node_count` 报告移除的翻译节点数（含激活降级链）。P3 为每个仍保留的
- *       带激活记录向调用方数组写入一条决策（最多 `decision_capacity` 条），`decision_count`
- *       报告总数；数组过短不是错误。
+ *       后的表），`dropped_node_count` 报告移除的翻译节点数（含激活降级链与有界折叠记录）。P3
+ *       为每个仍保留的带激活记录写入一条决策；P4 在 P3 之后为每个仍保留的计算记录追加一条
+ *       vendor/fallback 决策；最多写入 `decision_capacity` 条，`decision_count` 报告总数，
+ *       数组过短不是错误。
  * @since 0.1.0
  */
 infr_status infr_blob_graph_plan_report(const infr_blob_graph *blob, const infr_plan_options *options,
@@ -749,12 +754,13 @@ infr_status infr_blob_graph_build(const infr_blob_graph *blob, infr_graph_slot *
  *       P2 unreachable computation records and bounded constant-ReLU records are omitted (folded
  *       output slots become parameter slots), so allocate from a P2
  *       `infr_blob_graph_plan_report` for the same options and fill constants with
- *       `infr_blob_graph_constants_plan` using those options. P1/P3 do not change the table
- *       extents; P4 remains unsupported.
+ *       `infr_blob_graph_constants_plan` using those options. P1/P3/P4 do not change the table
+ *       extents; P4 is report-only and records vendor/fallback decisions without changing tables.
  * @note [zh] 使用 P0 或空选项时，这些表与 `infr_blob_graph_build` 逐字节相同。使用 P2 时不可达
  *       计算记录与有界常量 ReLU 记录被省略（折叠输出槽变为参数槽），因此应按同一选项的 P2
  *       `infr_blob_graph_plan_report` 分配容量，并用同一选项的
- *       `infr_blob_graph_constants_plan` 填充常量。P1/P3 不改变表规模；P4 仍不支持。
+ *       `infr_blob_graph_constants_plan` 填充常量。P1/P3/P4 不改变表规模；P4 仅报告
+ *       vendor/fallback 决策而不改变表。
  */
 infr_status infr_blob_graph_build_plan(const infr_blob_graph *blob, const infr_plan_options *options,
                                        infr_graph_slot *slots, uint32_t slot_capacity, infr_graph_node *nodes,

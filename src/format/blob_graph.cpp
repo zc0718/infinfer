@@ -17,6 +17,7 @@
 
 #include <string.h>
 
+#include <infinfer/runtime/backend.h>
 #include <infinfer/runtime/graph.h>
 
 namespace {
@@ -1984,10 +1985,10 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     if ((opts->decision_capacity != 0U) && (decisions == nullptr)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    const uint32_t supported = static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) |
-                               static_cast<uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE) |
-                               static_cast<uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD) |
-                               static_cast<uint32_t>(INFR_PLAN_PASS_P3_FUSE_DECISION);
+    const uint32_t supported =
+        static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) |
+        static_cast<uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE) | static_cast<uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD) |
+        static_cast<uint32_t>(INFR_PLAN_PASS_P3_FUSE_DECISION) | static_cast<uint32_t>(INFR_PLAN_PASS_P4_VENDOR);
     const uint32_t requested =
         opts->pass_mask == 0U ? static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) : opts->pass_mask;
     if ((requested & ~supported) != 0U) {
@@ -1997,6 +1998,7 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     const bool reuse = (applied & static_cast<uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE)) != 0U;
     const bool dce = (applied & static_cast<uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD)) != 0U;
     const bool fuse_decision = (applied & static_cast<uint32_t>(INFR_PLAN_PASS_P3_FUSE_DECISION)) != 0U;
+    const bool vendor_plan = (applied & static_cast<uint32_t>(INFR_PLAN_PASS_P4_VENDOR)) != 0U;
 
     infr_blob_plan plan{};
     uint32_t reused_slot_count = 0U;
@@ -2036,17 +2038,17 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
         workspace_peak = plan.workspace_bytes;
     }
     uint32_t decision_count = 0U;
+    infr_blob_node decision_node{};
     if (fuse_decision) {
         for (uint32_t i = 0U; i < blob->node_count; ++i) {
             if ((live_filter != nullptr) && (((live_filter[i / 64U] >> (i % 64U)) & 1ULL) == 0ULL)) {
                 continue;
             }
-            infr_blob_node node{};
-            const infr_status read = infr_blob_graph_node(blob, i, &node);
+            const infr_status read = infr_blob_graph_node(blob, i, &decision_node);
             if (read != INFR_OK) {
                 return read;
             }
-            if ((node.act == nullptr) || (strcmp(node.act, "none") == 0)) {
+            if ((decision_node.act == nullptr) || (strcmp(decision_node.act, "none") == 0)) {
                 continue;
             }
             if ((decisions != nullptr) && (decision_count < opts->decision_capacity)) {
@@ -2055,6 +2057,66 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
                 entry.node_index = i;
                 entry.choice = static_cast<uint32_t>(INFR_PLAN_DECISION_CHOICE_KEEP_LOWERED);
                 entry.detail = 0U;
+                decisions[decision_count] = entry;
+            }
+            decision_count += 1U;
+        }
+    }
+    if (vendor_plan) {
+        for (uint32_t i = 0U; i < blob->node_count; ++i) {
+            if ((live_filter != nullptr) && (((live_filter[i / 64U] >> (i % 64U)) & 1ULL) == 0ULL)) {
+                continue;
+            }
+            const infr_status read = infr_blob_graph_node(blob, i, &decision_node);
+            if (read != INFR_OK) {
+                return read;
+            }
+            if ((decision_node.op == nullptr) || (strcmp(decision_node.op, "input") == 0) ||
+                (strcmp(decision_node.op, "output") == 0)) {
+                continue;
+            }
+            uint32_t choice = static_cast<uint32_t>(INFR_PLAN_DECISION_CHOICE_SCALAR_FALLBACK);
+            uint32_t detail = 0U;
+            if ((strcmp(decision_node.op, "add") == 0) || (strcmp(decision_node.op, "mul") == 0)) {
+                if (decision_node.input_count != 0U) {
+                    infr_blob_slot slot{};
+                    const infr_status got = infr_blob_graph_slot(blob, decision_node.inputs[0], &slot);
+                    if (got != INFR_OK) {
+                        return got;
+                    }
+                    if ((slot.dtype == INFR_DTYPE_F32) && (slot.quant_kind == INFR_QUANT_NONE)) {
+                        infr_backend_query query{};
+                        query.struct_size = static_cast<uint32_t>(sizeof(query));
+                        query.op = decision_node.op;
+                        query.dtype = INFR_DTYPE_F32;
+                        query.quant = INFR_QUANT_NONE;
+                        query.shape = nullptr;
+                        query.layout = INFR_BACKEND_LAYOUT_ANY;
+                        query.quant_params = nullptr;
+                        for (uint32_t b = 0U; b < infr_backend_descriptor_count(); ++b) {
+                            const infr_backend_descriptor* backend = infr_backend_descriptor_at(b);
+                            if ((backend == nullptr) || (backend->tier != INFR_TIER_VENDOR)) {
+                                continue;
+                            }
+                            const infr_status queried = infr_backend_descriptor_query(backend, &query);
+                            if (queried == INFR_OK) {
+                                choice = static_cast<uint32_t>(INFR_PLAN_DECISION_CHOICE_VENDOR);
+                                detail = backend->uses_threads != 0U ? 1U : 0U;
+                                break;
+                            }
+                            if ((queried != INFR_ERR_UNSUPPORTED) && (queried != INFR_ERR_NOT_IMPLEMENTED)) {
+                                return queried;
+                            }
+                        }
+                    }
+                }
+            }
+            if ((decisions != nullptr) && (decision_count < opts->decision_capacity)) {
+                infr_plan_decision entry{};
+                entry.pass = static_cast<uint32_t>(INFR_PLAN_PASS_P4_VENDOR);
+                entry.node_index = i;
+                entry.choice = choice;
+                entry.detail = detail;
                 decisions[decision_count] = entry;
             }
             decision_count += 1U;
@@ -2247,7 +2309,8 @@ int32_t infr_blob_graph_constants_plan(const infr_blob_graph* blob, const infr_p
         const uint32_t supported = static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) |
                                    static_cast<uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE) |
                                    static_cast<uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD) |
-                                   static_cast<uint32_t>(INFR_PLAN_PASS_P3_FUSE_DECISION);
+                                   static_cast<uint32_t>(INFR_PLAN_PASS_P3_FUSE_DECISION) |
+                                   static_cast<uint32_t>(INFR_PLAN_PASS_P4_VENDOR);
         const uint32_t requested =
             options->pass_mask == 0U ? static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) : options->pass_mask;
         if ((requested & ~supported) != 0U) {
