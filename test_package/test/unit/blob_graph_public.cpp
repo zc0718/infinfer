@@ -477,7 +477,7 @@ TEST(BlobGraphPublic, PlanReportRefusesBadOptionsAndUnopenedBlob) {
     options.flags = 1U;
     EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan_report(&blob, &options, &report, nullptr));
     options = {};
-    options.pass_mask = static_cast<uint32_t>(INFR_PLAN_PASS_P4_VENDOR);
+    options.pass_mask = 0x20U;
     EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan_report(&blob, &options, &report, nullptr));
     options = {};
     options.decision_capacity = 1U;
