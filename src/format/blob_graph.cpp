@@ -299,6 +299,228 @@ struct PlanSink {
     }
 };
 
+constexpr uint32_t kLivenessMaxSlots = 128U;
+constexpr uint32_t kLivenessNodeLimit = 65534U;
+constexpr uint8_t kSlotUsed = 1U;
+constexpr uint8_t kSlotWorkspace = 2U;
+constexpr uint8_t kSlotOutputBound = 4U;
+
+struct PlanSlotLifetime {
+    uint32_t bytes{};
+    uint16_t first{};
+    uint16_t last{};
+    uint8_t flags{};
+};
+
+struct LivenessSink : PlanSink {
+    PlanSlotLifetime slots[kLivenessMaxSlots]{};
+    bool overflow{};
+
+    infr_status trace(uint32_t id, uint64_t bytes, bool workspace, bool starts_at_zero) {
+        if ((id >= kLivenessMaxSlots) || (bytes > static_cast<uint64_t>(UINT32_MAX))) {
+            overflow = true;
+            return INFR_OK;
+        }
+        slots[id].bytes = static_cast<uint32_t>(bytes);
+        slots[id].first = starts_at_zero ? 0U : UINT16_MAX;
+        slots[id].last = 0U;
+        slots[id].flags = static_cast<uint8_t>(kSlotUsed | (workspace ? kSlotWorkspace : 0U));
+        return INFR_OK;
+    }
+
+    infr_status base_slot(uint32_t index, const infr_blob_slot& slot) {
+        const infr_status status = PlanSink::base_slot(index, slot);
+        if (status != INFR_OK) {
+            return status;
+        }
+        const bool persistent = (slot.byte_len != 0U) || (slot.persistent != 0U);
+        return trace(index, slot_alloc_bytes(slot), !persistent, persistent);
+    }
+
+    infr_status spare_slot(uint32_t id, uint32_t like_id, const infr_blob_slot& like) {
+        const infr_status status = PlanSink::spare_slot(id, like_id, like);
+        if (status != INFR_OK) {
+            return status;
+        }
+        return trace(id, slot_alloc_bytes(like), true, false);
+    }
+
+    infr_status full_constant(uint32_t id, uint32_t like_id, const infr_blob_slot& like, float value) {
+        const infr_status status = PlanSink::full_constant(id, like_id, like, value);
+        if (status != INFR_OK) {
+            return status;
+        }
+        return trace(id, slot_alloc_bytes(like), false, true);
+    }
+
+    infr_status scalar_constant(uint32_t id, float value) {
+        const infr_status status = PlanSink::scalar_constant(id, value);
+        if (status != INFR_OK) {
+            return status;
+        }
+        return trace(id, kBytesPerFloat, false, true);
+    }
+
+    infr_status emit_node(const char* op, const uint32_t* inputs, uint32_t input_count, const uint32_t* outputs,
+                          uint32_t output_count, const void* params, uint32_t param_size) {
+        const bool too_many_nodes = node_count > static_cast<uint64_t>(kLivenessNodeLimit);
+        const uint16_t node_index = too_many_nodes ? 0U : static_cast<uint16_t>(node_count);
+        const infr_status status =
+            PlanSink::emit_node(op, inputs, input_count, outputs, output_count, params, param_size);
+        if (status != INFR_OK) {
+            return status;
+        }
+        if (too_many_nodes || overflow) {
+            overflow = true;
+            return INFR_OK;
+        }
+        const bool input_decl = (op != nullptr) && (strcmp(op, "input") == 0);
+        const bool output_decl = (op != nullptr) && (strcmp(op, "output") == 0);
+        for (uint32_t i = 0U; i < input_count; ++i) {
+            const uint32_t id = inputs[i];
+            if (id >= kLivenessMaxSlots) {
+                overflow = true;
+                return INFR_OK;
+            }
+            const uint8_t flags = slots[id].flags;
+            if ((flags & kSlotUsed) == 0U) {
+                continue;
+            }
+            if (node_index > slots[id].last) {
+                slots[id].last = node_index;
+            }
+            if (output_decl) {
+                slots[id].flags = static_cast<uint8_t>(flags | kSlotOutputBound);
+            }
+        }
+        for (uint32_t i = 0U; i < output_count; ++i) {
+            const uint32_t id = outputs[i];
+            if (id >= kLivenessMaxSlots) {
+                overflow = true;
+                return INFR_OK;
+            }
+            if ((slots[id].flags & kSlotUsed) == 0U) {
+                overflow = true;
+                return INFR_OK;
+            }
+            const uint16_t first = input_decl ? 0U : node_index;
+            if (first < slots[id].first) {
+                slots[id].first = first;
+            }
+            if (node_index > slots[id].last) {
+                slots[id].last = node_index;
+            }
+        }
+        return INFR_OK;
+    }
+
+    infr_status finish(uint32_t total_nodes, uint32_t* reused_out, uint32_t* peak_out) {
+        if (overflow || (total_nodes > kLivenessNodeLimit)) {
+            *reused_out = 0U;
+            *peak_out = static_cast<uint32_t>(workspace_bytes);
+            return INFR_OK;
+        }
+        const uint16_t total = static_cast<uint16_t>(total_nodes);
+        uint8_t order[kLivenessMaxSlots]{};
+        uint32_t order_count = 0U;
+        uint64_t floor = 0U;
+        for (uint32_t id = 0U; id < kLivenessMaxSlots; ++id) {
+            const uint8_t flags = slots[id].flags;
+            if (((flags & kSlotUsed) == 0U) || ((flags & kSlotWorkspace) == 0U)) {
+                continue;
+            }
+            if (slots[id].first == UINT16_MAX) {
+                slots[id].first = 0U;
+            }
+            if (((flags & kSlotOutputBound) != 0U) && (total > slots[id].last)) {
+                slots[id].last = total;
+            }
+            if (slots[id].last < slots[id].first) {
+                slots[id].last = slots[id].first;
+            }
+            floor += slots[id].bytes;
+            order[order_count++] = static_cast<uint8_t>(id);
+        }
+        if (floor != workspace_bytes) {
+            *reused_out = 0U;
+            *peak_out = static_cast<uint32_t>(workspace_bytes);
+            return INFR_OK;
+        }
+        auto less = [&](uint8_t a, uint8_t b) {
+            if (slots[a].first != slots[b].first) {
+                return slots[a].first < slots[b].first;
+            }
+            if (slots[a].last != slots[b].last) {
+                return slots[a].last < slots[b].last;
+            }
+            return a < b;
+        };
+        for (uint32_t i = 1U; i < order_count; ++i) {
+            const uint8_t key = order[i];
+            uint32_t j = i;
+            while ((j > 0U) && less(key, order[j - 1U])) {
+                order[j] = order[j - 1U];
+                --j;
+            }
+            order[j] = key;
+        }
+        uint32_t lane_bytes[kLivenessMaxSlots]{};
+        uint16_t lane_free[kLivenessMaxSlots]{};
+        uint32_t lane_count = 0U;
+        uint32_t reused = 0U;
+        for (uint32_t k = 0U; k < order_count; ++k) {
+            const PlanSlotLifetime& slot = slots[order[k]];
+            uint32_t best_ge = UINT32_MAX;
+            uint32_t best_ge_bytes = UINT32_MAX;
+            uint32_t best_lt = UINT32_MAX;
+            uint32_t best_lt_bytes = 0U;
+            for (uint32_t l = 0U; l < lane_count; ++l) {
+                if (lane_free[l] >= slot.first) {
+                    continue;
+                }
+                if (lane_bytes[l] >= slot.bytes) {
+                    if ((best_ge == UINT32_MAX) || (lane_bytes[l] < best_ge_bytes)) {
+                        best_ge = l;
+                        best_ge_bytes = lane_bytes[l];
+                    }
+                } else if ((best_lt == UINT32_MAX) || (lane_bytes[l] > best_lt_bytes)) {
+                    best_lt = l;
+                    best_lt_bytes = lane_bytes[l];
+                }
+            }
+            const uint32_t chosen = best_ge != UINT32_MAX ? best_ge : best_lt;
+            if (chosen != UINT32_MAX) {
+                if (slot.bytes > lane_bytes[chosen]) {
+                    lane_bytes[chosen] = slot.bytes;
+                }
+                lane_free[chosen] = slot.last;
+                reused += 1U;
+            } else {
+                if (lane_count >= kLivenessMaxSlots) {
+                    *reused_out = 0U;
+                    *peak_out = static_cast<uint32_t>(workspace_bytes);
+                    return INFR_OK;
+                }
+                lane_free[lane_count] = slot.last;
+                lane_bytes[lane_count] = slot.bytes;
+                lane_count += 1U;
+            }
+        }
+        uint64_t peak = 0U;
+        for (uint32_t l = 0U; l < lane_count; ++l) {
+            peak += lane_bytes[l];
+        }
+        if (peak > static_cast<uint64_t>(UINT32_MAX)) {
+            *reused_out = 0U;
+            *peak_out = static_cast<uint32_t>(workspace_bytes);
+            return INFR_OK;
+        }
+        *reused_out = reused;
+        *peak_out = static_cast<uint32_t>(peak);
+        return INFR_OK;
+    }
+};
+
 struct BuildSink {
     infr_graph_slot* slots{};
     infr_graph_node* nodes{};
@@ -977,6 +1199,27 @@ template <typename Sink> infr_status walk_translation(const infr_blob_graph* blo
     return INFR_OK;
 }
 
+template <typename Sink>
+infr_status translate_blob_plan_into(const infr_blob_graph* blob, Sink& sink, infr_blob_plan* out) {
+    uint32_t slot_count = 0U;
+    const infr_status walked = walk_translation(blob, sink, &slot_count);
+    if (walked != INFR_OK) {
+        return walked;
+    }
+    out->slot_count = slot_count;
+    out->node_count = static_cast<uint32_t>(sink.node_count);
+    out->edge_count = static_cast<uint32_t>(sink.edge_count);
+    out->param_bytes = static_cast<uint32_t>(sink.param_bytes);
+    out->state_bytes = static_cast<uint32_t>(sink.state_bytes);
+    out->workspace_bytes = static_cast<uint32_t>(sink.workspace_bytes);
+    return INFR_OK;
+}
+
+infr_status translate_blob_plan(const infr_blob_graph* blob, infr_blob_plan* out) {
+    PlanSink sink;
+    return translate_blob_plan_into(blob, sink, out);
+}
+
 } // namespace
 
 extern "C" {
@@ -1289,22 +1532,6 @@ uint32_t infr_blob_graph_ref_capacity(const infr_blob_graph* blob) {
 
 namespace {
 
-infr_status translate_blob_plan(const infr_blob_graph* blob, infr_blob_plan* out) {
-    PlanSink sink;
-    uint32_t slot_count = 0U;
-    const infr_status walked = walk_translation(blob, sink, &slot_count);
-    if (walked != INFR_OK) {
-        return walked;
-    }
-    out->slot_count = slot_count;
-    out->node_count = static_cast<uint32_t>(sink.node_count);
-    out->edge_count = static_cast<uint32_t>(sink.edge_count);
-    out->param_bytes = static_cast<uint32_t>(sink.param_bytes);
-    out->state_bytes = static_cast<uint32_t>(sink.state_bytes);
-    out->workspace_bytes = static_cast<uint32_t>(sink.workspace_bytes);
-    return INFR_OK;
-}
-
 infr_status read_plan_container_metadata(const infr_blob_graph* blob, const infr_blob_plan& plan,
                                          infr_plan_report* out) {
     if ((blob->container == 0U) || (blob->image == nullptr) || (blob->image_len == 0U)) {
@@ -1424,25 +1651,48 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     if ((opts->decision_capacity != 0U) && (decisions == nullptr)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
+    const uint32_t supported =
+        static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) | static_cast<uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE);
     const uint32_t requested =
         opts->pass_mask == 0U ? static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) : opts->pass_mask;
-    if ((requested & ~static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE)) != 0U) {
+    if ((requested & ~supported) != 0U) {
         return INFR_ERR_UNSUPPORTED;
     }
+    const uint32_t applied = requested | static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE);
+    const bool reuse = (applied & static_cast<uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE)) != 0U;
 
     infr_blob_plan plan{};
-    const infr_status translated = translate_blob_plan(blob, &plan);
-    if (translated != INFR_OK) {
-        return translated;
-    }
-    if ((plan.slot_count > INFR_GRAPH_MAX_SLOTS) || (plan.node_count > INFR_GRAPH_MAX_NODES)) {
-        return INFR_ERR_UNSUPPORTED;
+    uint32_t reused_slot_count = 0U;
+    uint32_t workspace_peak = 0U;
+    if (reuse) {
+        LivenessSink sink;
+        const infr_status translated = translate_blob_plan_into(blob, sink, &plan);
+        if (translated != INFR_OK) {
+            return translated;
+        }
+        if ((plan.slot_count > INFR_GRAPH_MAX_SLOTS) || (plan.node_count > INFR_GRAPH_MAX_NODES)) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        const infr_status finished =
+            sink.finish(static_cast<uint32_t>(sink.node_count), &reused_slot_count, &workspace_peak);
+        if (finished != INFR_OK) {
+            return finished;
+        }
+    } else {
+        const infr_status translated = translate_blob_plan(blob, &plan);
+        if (translated != INFR_OK) {
+            return translated;
+        }
+        if ((plan.slot_count > INFR_GRAPH_MAX_SLOTS) || (plan.node_count > INFR_GRAPH_MAX_NODES)) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        workspace_peak = plan.workspace_bytes;
     }
 
     infr_plan_report result{};
     result.struct_size = static_cast<uint32_t>(sizeof(result));
     result.version = INFR_PLAN_REPORT_VERSION;
-    result.pass_mask = static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE);
+    result.pass_mask = applied;
     result.slot_count = plan.slot_count;
     result.node_count = plan.node_count;
     result.edge_count = plan.edge_count;
@@ -1450,7 +1700,8 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     result.state_floor = plan.state_bytes;
     result.state_peak = plan.state_bytes;
     result.workspace_floor = plan.workspace_bytes;
-    result.workspace_peak = plan.workspace_bytes;
+    result.workspace_peak = workspace_peak;
+    result.reused_slot_count = reused_slot_count;
     result.hint_state = static_cast<uint32_t>(INFR_PLAN_HINT_NONE);
     const infr_status metadata = read_plan_container_metadata(blob, plan, &result);
     if (metadata != INFR_OK) {
