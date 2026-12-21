@@ -99,6 +99,12 @@
 #if !defined(KAT_EMIT) && !defined(KAT_CHAIN_K3) && !defined(KAT_CHAIN_PROFILE)
 #if defined(KAT_CHAIN_FP16)
 /* self-comparing: tolerance and reference travel in the chain, not a baked image */
+#elif defined(KAT_CHAIN_K5) || defined(KAT_CHAIN_K6) || defined(KAT_CHAIN_K7) || defined(KAT_CHAIN_K8)
+/* Self-comparing chains carry their fixtures in their own headers. Without this branch the
+ * final `#else` pulls in k0's image and a fresh cache cannot build one chain alone.
+ *
+ * 自比对链把夹具放在自己的头文件里。没有这条分支就会落到最后的 `#else` 引入 k0 映像，
+ * 空缓存单独构建一条链会失败。 */
 #elif defined(KAT_CHAIN_K2M)
 #include "generated/kat_k2m_image.h"
 #elif defined(KAT_CHAIN_K4)
