@@ -366,10 +366,12 @@ typedef struct infr_plan_preflight {
  * @brief [zh] 通过 `infr_plan_options.pass_mask` 选择的计划阶段。
  * @since 0.1.0
  * @note [en] P0 is the default and always applied; P1..P4 are explicit opt-ins. P2
- *       currently performs reachability DCE reporting; bounded constant folding is not
- *       applied yet.
- * @note [zh] P0 是默认且始终执行；P1..P4 需显式选择。P2 当前执行 reachability DCE 报告；
- *       有界常量折叠尚未应用。
+ *       currently performs reachability DCE reporting and P3 records fusion decisions
+ *       (the runtime has no fused activation path, so P3 keeps the lowered chain);
+ *       bounded constant folding and P4 are not applied yet.
+ * @note [zh] P0 是默认且始终执行；P1..P4 需显式选择。P2 当前执行 reachability DCE 报告，
+ *       P3 记录融合决策（运行时没有融合激活路径，因此 P3 保留降级链）；
+ *       有界常量折叠与 P4 尚未应用。
  */
 typedef enum infr_plan_pass { /* NOLINT(performance-enum-size) */
                               INFR_PLAN_PASS_P0_CANONICALIZE = 1,
@@ -378,6 +380,18 @@ typedef enum infr_plan_pass { /* NOLINT(performance-enum-size) */
                               INFR_PLAN_PASS_P3_FUSE_DECISION = 8,
                               INFR_PLAN_PASS_P4_VENDOR = 16
 } infr_plan_pass;
+
+/**
+ * @brief [en] Stable choices recorded in `infr_plan_decision.choice`.
+ * @brief [zh] 写入 `infr_plan_decision.choice` 的稳定选择码。
+ * @since 0.1.0
+ */
+typedef enum infr_plan_decision_choice { /* NOLINT(performance-enum-size) */
+                                         INFR_PLAN_DECISION_CHOICE_NONE = 0,
+                                         INFR_PLAN_DECISION_CHOICE_KEEP_LOWERED = 1,
+                                         INFR_PLAN_DECISION_CHOICE_SCALAR_FALLBACK = 2,
+                                         INFR_PLAN_DECISION_CHOICE_VENDOR = 3
+} infr_plan_decision_choice;
 
 /**
  * @brief [en] How an advisory v8 `INFRPLAN` hint related to the graph-derived report.
@@ -479,11 +493,11 @@ typedef struct infr_plan_report {
 typedef struct infr_plan_decision {
     /** @brief [en] Pass bit that produced the decision. @brief [zh] 产生该决策的阶段位。 */
     uint32_t pass;
-    /** @brief [en] Node index, or zero when not node-scoped. @brief [zh] 节点下标；非节点级时为 0。 */
+    /** @brief [en] Node index; currently the blob record index for P3 records. @brief [zh] 节点下标；P3 记录当前为 blob 记录下标。 */
     uint32_t node_index;
-    /** @brief [en] Stable choice code. @brief [zh] 稳定的选择码。 */
+    /** @brief [en] Stable choice code (`infr_plan_decision_choice`). @brief [zh] 稳定的选择码（`infr_plan_decision_choice`）。 */
     uint32_t choice;
-    /** @brief [en] Stable detail code. @brief [zh] 稳定的细节码。 */
+    /** @brief [en] Stable detail code; zero when the choice has no detail. @brief [zh] 稳定的细节码；无细节时为 0。 */
     uint32_t detail;
 } infr_plan_decision;
 
@@ -601,9 +615,9 @@ infr_status infr_blob_graph_plan(const infr_blob_graph *blob, infr_blob_plan *ou
 infr_status infr_blob_graph_plan_preflight(const infr_blob_graph *blob, infr_plan_preflight *out);
 
 /**
- * @brief [en] Run the deterministic P0 plan with optional P1/P2 analysis and fill a resource
+ * @brief [en] Run the deterministic P0 plan with optional P1/P2/P3 analysis and fill a resource
  *        report.
- * @brief [zh] 运行确定性的 P0 计划及可选 P1/P2 分析并填写资源报告。
+ * @brief [zh] 运行确定性的 P0 计划及可选 P1/P2/P3 分析并填写资源报告。
  * @param blob [en] A graph opened by `infr_blob_graph_open`.
  * @param blob [zh] 由 `infr_blob_graph_open` 打开的图。
  * @param options [en] Optional options; null or an all-zero record means P0 only.
@@ -630,10 +644,14 @@ infr_status infr_blob_graph_plan_preflight(const infr_blob_graph *blob, infr_pla
  *         会返回容器读取器的拒绝状态。
  * @note [en] The report never trusts a v8 `INFRPLAN` hint: counts come from the graph walk and
  *       the hint is compared afterwards. External weights are reported, not bound; binding is
- *       C-02. P2 reports reachability DCE over translated nodes without changing
- *       `node_count`/`edge_count`; `dropped_node_count` counts removed computation nodes,
- *       including lowered activation chains.
+ *       C-02. P2 reports reachability DCE ov P3 writes one decision per activation-bearing
+ *       record into the caller array up to `decision_capacity`, while `decision_count`
+ *       reports the total; a short array is not an error.
  * @note [zh] 报告绝不信任 v8 `INFRPLAN` 提示：计数来自图遍历，提示只用于事后比对。外部权重
+ *       只报告不绑定；绑定属于 C-02。P2 报告翻译后节点的 reachability DCE，不改变
+ *       `node_count`/`edge_count`；`dropped_node_count` 统计移除的计算节点（含激活降级链）。
+ *       P3 为每个带激活的记录向调用方数组写入一条决策（最多 `decision_capacity` 条），
+ *       `decision_count` 报告总数；数组过短不是错误
  *       只报告不绑定；绑定属于 C-02。P2 报告翻译后节点的 reachability DCE，不改变
  *       `node_count`/`edge_count`；`dropped_node_count` 统计移除的计算节点（含激活降级链）。
  * @since 0.1.0

@@ -1766,7 +1766,8 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     }
     const uint32_t supported = static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) |
                                static_cast<uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE) |
-                               static_cast<uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD);
+                               static_cast<uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD) |
+                               static_cast<uint32_t>(INFR_PLAN_PASS_P3_FUSE_DECISION);
     const uint32_t requested =
         opts->pass_mask == 0U ? static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) : opts->pass_mask;
     if ((requested & ~supported) != 0U) {
@@ -1775,6 +1776,7 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     const uint32_t applied = requested | static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE);
     const bool reuse = (applied & static_cast<uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE)) != 0U;
     const bool dce = (applied & static_cast<uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD)) != 0U;
+    const bool fuse_decision = (applied & static_cast<uint32_t>(INFR_PLAN_PASS_P3_FUSE_DECISION)) != 0U;
 
     infr_blob_plan plan{};
     uint32_t reused_slot_count = 0U;
@@ -1804,6 +1806,28 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
         workspace_peak = plan.workspace_bytes;
     }
     const uint32_t dropped_node_count = dce ? count_dropped_translated_nodes(blob) : 0U;
+    uint32_t decision_count = 0U;
+    if (fuse_decision) {
+        for (uint32_t i = 0U; i < blob->node_count; ++i) {
+            infr_blob_node node{};
+            const infr_status read = infr_blob_graph_node(blob, i, &node);
+            if (read != INFR_OK) {
+                return read;
+            }
+            if ((node.act == nullptr) || (strcmp(node.act, "none") == 0)) {
+                continue;
+            }
+            if ((decisions != nullptr) && (decision_count < opts->decision_capacity)) {
+                infr_plan_decision entry{};
+                entry.pass = static_cast<uint32_t>(INFR_PLAN_PASS_P3_FUSE_DECISION);
+                entry.node_index = i;
+                entry.choice = static_cast<uint32_t>(INFR_PLAN_DECISION_CHOICE_KEEP_LOWERED);
+                entry.detail = 0U;
+                decisions[decision_count] = entry;
+            }
+            decision_count += 1U;
+        }
+    }
 
     infr_plan_report result{};
     result.struct_size = static_cast<uint32_t>(sizeof(result));
@@ -1819,12 +1843,12 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     result.workspace_peak = workspace_peak;
     result.reused_slot_count = reused_slot_count;
     result.dropped_node_count = dropped_node_count;
+    result.decision_count = decision_count;
     result.hint_state = static_cast<uint32_t>(INFR_PLAN_HINT_NONE);
     const infr_status metadata = read_plan_container_metadata(blob, plan, &result);
     if (metadata != INFR_OK) {
         return metadata;
     }
-    (void)decisions;
     *report = result;
     return INFR_OK;
 }
