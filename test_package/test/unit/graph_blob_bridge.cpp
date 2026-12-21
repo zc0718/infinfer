@@ -213,6 +213,17 @@ SyntheticSlot runtime_slot(const char* name, std::uint32_t extent) {
     return slot;
 }
 
+SyntheticSlot constant_slot(const char* name, const std::vector<float>& values) {
+    SyntheticSlot slot;
+    slot.name = name;
+    slot.dims = {static_cast<std::uint32_t>(values.size())};
+    slot.payload.resize(values.size() * sizeof(float));
+    if (!values.empty()) {
+        std::memcpy(slot.payload.data(), values.data(), slot.payload.size());
+    }
+    return slot;
+}
+
 SyntheticNode input_node(std::uint32_t slot_index) {
     SyntheticNode node;
     node.op = kOpInput;
@@ -1484,6 +1495,274 @@ TEST(GraphBlobBridge, PlanReportP2DropsUnreachableTranslatedNodes) {
     *static_cast<float*>(infr_graph_slot_data(&graph, 0U)) = 3.0F;
     ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
     EXPECT_FLOAT_EQ(3.0F, *static_cast<const float*>(infr_graph_slot_data(&graph, 2U)));
+}
+
+TEST(GraphBlobBridge, PlanReportP2FoldsConstantReluWithBudget) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    const std::vector<float> values = {-1.5F, 0.0F, -0.0F, 3.25F};
+    std::vector<SyntheticSlot> slots = {constant_slot("c", values), runtime_slot("y", 4U)};
+    std::vector<SyntheticNode> nodes;
+    SyntheticNode relu;
+    relu.op = kOpActivation;
+    relu.act = kActRelu;
+    relu.inputs = {0U};
+    relu.outputs = {1U};
+    nodes.push_back(relu);
+    SyntheticNode out;
+    out.op = kOpOutput;
+    out.inputs = {1U};
+    nodes.push_back(out);
+    const auto bytes = make_v4_blob(slots, nodes);
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
+
+    infr_plan_report p0{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, nullptr, &p0, nullptr));
+    EXPECT_EQ(2U, p0.slot_count);
+    EXPECT_EQ(2U, p0.node_count);
+    EXPECT_EQ(3U, p0.edge_count);
+    EXPECT_EQ(16U, p0.state_floor);
+    EXPECT_EQ(16U, p0.workspace_floor);
+    EXPECT_EQ(0U, p0.dropped_node_count);
+
+    infr_plan_options options{};
+    options.pass_mask = static_cast<std::uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD);
+    infr_plan_report p2{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, &options, &p2, nullptr));
+    EXPECT_EQ(2U, p2.slot_count);
+    EXPECT_EQ(1U, p2.node_count);
+    EXPECT_EQ(1U, p2.edge_count);
+    EXPECT_EQ(32U, p2.state_floor);
+    EXPECT_EQ(0U, p2.workspace_floor);
+    EXPECT_EQ(1U, p2.dropped_node_count);
+
+    std::vector<infr_graph_slot> p0_slots(p0.slot_count);
+    std::vector<infr_graph_node> p0_nodes(p0.node_count);
+    std::vector<std::uint32_t> p0_edges(p0.edge_count);
+    ASSERT_EQ(INFR_OK, infr_blob_graph_build(&blob, p0_slots.data(), p0.slot_count, p0_nodes.data(), p0.node_count,
+                                             p0_edges.data(), p0.edge_count, nullptr, 0U));
+    std::vector<std::uint8_t> p0_ws(p0.workspace_floor, 0U);
+    std::vector<std::uint8_t> p0_state(p0.state_floor, 0U);
+    infr_workspace p0_workspace{};
+    infr_state_region p0_state_region{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&p0_workspace, p0_ws.data(), p0_ws.size()));
+    ASSERT_EQ(INFR_OK, infr_state_init(&p0_state_region, p0_state.data(), p0_state.size()));
+    infr_graph p0_graph{};
+    ASSERT_EQ(INFR_OK, infr_graph_init(&p0_graph, INFR_GRAPH_EVAL, p0_slots.data(), p0.slot_count, p0_nodes.data(),
+                                       p0.node_count, &p0_workspace, nullptr, &p0_state_region));
+    EXPECT_EQ(1, infr_blob_graph_constants(&blob, &p0_graph));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&p0_graph));
+    const auto* p0_output = static_cast<const float*>(infr_graph_slot_data(&p0_graph, 1U));
+    ASSERT_NE(nullptr, p0_output);
+    const std::vector<float> witnessed(p0_output, p0_output + values.size());
+
+    std::vector<infr_graph_slot> p2_slots(p2.slot_count);
+    std::vector<infr_graph_node> p2_nodes(p2.node_count);
+    std::vector<std::uint32_t> p2_edges(p2.edge_count);
+    ASSERT_EQ(INFR_OK, infr_blob_graph_build_plan(&blob, &options, p2_slots.data(), p2.slot_count, p2_nodes.data(),
+                                                  p2.node_count, p2_edges.data(), p2.edge_count, nullptr, 0U));
+    std::vector<std::uint8_t> p2_ws(16U, 0U);
+    std::vector<std::uint8_t> p2_state(p2.state_floor, 0U);
+    infr_workspace p2_workspace{};
+    infr_state_region p2_state_region{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&p2_workspace, p2_ws.data(), p2_ws.size()));
+    ASSERT_EQ(INFR_OK, infr_state_init(&p2_state_region, p2_state.data(), p2_state.size()));
+    infr_graph p2_graph{};
+    ASSERT_EQ(INFR_OK, infr_graph_init(&p2_graph, INFR_GRAPH_EVAL, p2_slots.data(), p2.slot_count, p2_nodes.data(),
+                                       p2.node_count, &p2_workspace, nullptr, &p2_state_region));
+    infr_plan_options bad_options{};
+    bad_options.struct_size = 1U;
+    EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT),
+              infr_blob_graph_constants_plan(&blob, &bad_options, &p2_graph));
+    bad_options = {};
+    bad_options.version = 2U;
+    EXPECT_EQ(static_cast<int32_t>(INFR_ERR_UNSUPPORTED),
+              infr_blob_graph_constants_plan(&blob, &bad_options, &p2_graph));
+    bad_options = {};
+    bad_options.flags = 1U;
+    EXPECT_EQ(static_cast<int32_t>(INFR_ERR_UNSUPPORTED),
+              infr_blob_graph_constants_plan(&blob, &bad_options, &p2_graph));
+    bad_options = {};
+    bad_options.pass_mask = static_cast<std::uint32_t>(INFR_PLAN_PASS_P4_VENDOR);
+    EXPECT_EQ(static_cast<int32_t>(INFR_ERR_UNSUPPORTED),
+              infr_blob_graph_constants_plan(&blob, &bad_options, &p2_graph));
+    EXPECT_EQ(2, infr_blob_graph_constants_plan(&blob, &options, &p2_graph));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&p2_graph));
+    const auto* p2_output = static_cast<const float*>(infr_graph_slot_data(&p2_graph, 1U));
+    ASSERT_NE(nullptr, p2_output);
+    ASSERT_EQ(values.size(), witnessed.size());
+    EXPECT_EQ(0, std::memcmp(witnessed.data(), p2_output, witnessed.size() * sizeof(float)));
+
+    std::vector<SyntheticSlot> budget_slots;
+    budget_slots.push_back(constant_slot("c", values));
+    for (std::uint32_t i = 0U; i < 5U; ++i) {
+        budget_slots.push_back(runtime_slot(("y" + std::to_string(i)).c_str(), 4U));
+    }
+    std::vector<SyntheticNode> budget_nodes;
+    for (std::uint32_t i = 0U; i < 5U; ++i) {
+        SyntheticNode chain_relu;
+        chain_relu.op = kOpActivation;
+        chain_relu.act = kActRelu;
+        chain_relu.inputs = {i};
+        chain_relu.outputs = {i + 1U};
+        budget_nodes.push_back(chain_relu);
+    }
+    SyntheticNode budget_out;
+    budget_out.op = kOpOutput;
+    budget_out.inputs = {5U};
+    budget_nodes.push_back(budget_out);
+    const auto budget_bytes = make_v4_blob(budget_slots, budget_nodes);
+    infr_blob_graph budget_blob{};
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_open(budget_bytes.data(), static_cast<std::uint32_t>(budget_bytes.size()), &budget_blob));
+    infr_plan_report budget_p0{};
+    infr_plan_report budget_p2{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&budget_blob, nullptr, &budget_p0, nullptr));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&budget_blob, &options, &budget_p2, nullptr));
+    EXPECT_EQ(budget_p0.slot_count, budget_p2.slot_count);
+    EXPECT_EQ(budget_p0.node_count, budget_p2.node_count);
+    EXPECT_EQ(budget_p0.edge_count, budget_p2.edge_count);
+    EXPECT_EQ(budget_p0.state_floor, budget_p2.state_floor);
+    EXPECT_EQ(budget_p0.workspace_floor, budget_p2.workspace_floor);
+    EXPECT_EQ(0U, budget_p2.dropped_node_count);
+
+    std::vector<SyntheticSlot> chain_slots = {
+        constant_slot("c", values),
+        runtime_slot("y1", 4U),
+        runtime_slot("y2", 4U),
+    };
+    std::vector<SyntheticNode> chain_nodes;
+    SyntheticNode first_relu;
+    first_relu.op = kOpActivation;
+    first_relu.act = kActRelu;
+    first_relu.inputs = {0U};
+    first_relu.outputs = {1U};
+    chain_nodes.push_back(first_relu);
+    SyntheticNode second_relu = first_relu;
+    second_relu.inputs = {1U};
+    second_relu.outputs = {2U};
+    chain_nodes.push_back(second_relu);
+    SyntheticNode chain_out;
+    chain_out.op = kOpOutput;
+    chain_out.inputs = {2U};
+    chain_nodes.push_back(chain_out);
+    const auto chain_bytes = make_v4_blob(chain_slots, chain_nodes);
+    infr_blob_graph chain_blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(chain_bytes.data(), static_cast<std::uint32_t>(chain_bytes.size()),
+                                            &chain_blob));
+    infr_plan_report chain_report{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&chain_blob, &options, &chain_report, nullptr));
+    EXPECT_EQ(3U, chain_report.slot_count);
+    EXPECT_EQ(1U, chain_report.node_count);
+    EXPECT_EQ(1U, chain_report.edge_count);
+    EXPECT_EQ(48U, chain_report.state_floor);
+    EXPECT_EQ(0U, chain_report.workspace_floor);
+    EXPECT_EQ(2U, chain_report.dropped_node_count);
+    std::vector<infr_graph_slot> chain_graph_slots(chain_report.slot_count);
+    std::vector<infr_graph_node> chain_graph_nodes(chain_report.node_count);
+    std::vector<std::uint32_t> chain_edges(chain_report.edge_count);
+    ASSERT_EQ(INFR_OK, infr_blob_graph_build_plan(&chain_blob, &options, chain_graph_slots.data(),
+                                                  chain_report.slot_count, chain_graph_nodes.data(),
+                                                  chain_report.node_count, chain_edges.data(), chain_report.edge_count,
+                                                  nullptr, 0U));
+    std::vector<std::uint8_t> chain_ws(16U, 0U);
+    std::vector<std::uint8_t> chain_state(chain_report.state_floor, 0U);
+    infr_workspace chain_workspace{};
+    infr_state_region chain_state_region{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&chain_workspace, chain_ws.data(), chain_ws.size()));
+    ASSERT_EQ(INFR_OK, infr_state_init(&chain_state_region, chain_state.data(), chain_state.size()));
+    infr_graph chain_graph{};
+    ASSERT_EQ(INFR_OK, infr_graph_init(&chain_graph, INFR_GRAPH_EVAL, chain_graph_slots.data(),
+                                       chain_report.slot_count, chain_graph_nodes.data(), chain_report.node_count,
+                                       &chain_workspace, nullptr, &chain_state_region));
+    EXPECT_EQ(3, infr_blob_graph_constants_plan(&chain_blob, &options, &chain_graph));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&chain_graph));
+    const auto* chain_output = static_cast<const float*>(infr_graph_slot_data(&chain_graph, 2U));
+    ASSERT_NE(nullptr, chain_output);
+    EXPECT_EQ(0, std::memcmp(witnessed.data(), chain_output, witnessed.size() * sizeof(float)));
+}
+
+TEST(GraphBlobBridge, PlanBuildDceKeepsLoweringConstantsAligned) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    std::vector<SyntheticSlot> slots = {
+        runtime_slot("x", 4U),
+        runtime_slot("y", 4U),
+        runtime_slot("dead_y", 4U),
+    };
+    std::vector<SyntheticNode> nodes;
+    nodes.push_back(input_node(0U));
+    SyntheticNode dead;
+    dead.op = kOpActivation;
+    dead.act = kActHardSigmoid;
+    dead.inputs = {0U};
+    dead.outputs = {2U};
+    nodes.push_back(dead);
+    SyntheticNode live;
+    live.op = kOpActivation;
+    live.act = kActHardSigmoid;
+    live.inputs = {0U};
+    live.outputs = {1U};
+    nodes.push_back(live);
+    SyntheticNode out;
+    out.op = kOpOutput;
+    out.inputs = {1U};
+    nodes.push_back(out);
+    const auto bytes = make_v4_blob(slots, nodes);
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
+
+    infr_plan_report p0{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, nullptr, &p0, nullptr));
+    infr_plan_options options{};
+    options.pass_mask = static_cast<std::uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD);
+    infr_plan_report p2{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, &options, &p2, nullptr));
+    EXPECT_LT(p2.slot_count, p0.slot_count);
+    EXPECT_LT(p2.node_count, p0.node_count);
+
+    std::vector<infr_graph_slot> p0_slots(p0.slot_count);
+    std::vector<infr_graph_node> p0_nodes(p0.node_count);
+    std::vector<std::uint32_t> p0_edges(p0.edge_count);
+    ASSERT_EQ(INFR_OK, infr_blob_graph_build(&blob, p0_slots.data(), p0.slot_count, p0_nodes.data(), p0.node_count,
+                                             p0_edges.data(), p0.edge_count, nullptr, 0U));
+    std::vector<std::uint8_t> p0_ws(p0.workspace_floor + 64U, 0U);
+    std::vector<std::uint8_t> p0_state(p0.state_floor, 0U);
+    infr_workspace p0_workspace{};
+    infr_state_region p0_state_region{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&p0_workspace, p0_ws.data(), p0_ws.size()));
+    ASSERT_EQ(INFR_OK, infr_state_init(&p0_state_region, p0_state.data(), p0_state.size()));
+    infr_graph p0_graph{};
+    ASSERT_EQ(INFR_OK, infr_graph_init(&p0_graph, INFR_GRAPH_EVAL, p0_slots.data(), p0.slot_count, p0_nodes.data(),
+                                       p0.node_count, &p0_workspace, nullptr, &p0_state_region));
+    EXPECT_GT(infr_blob_graph_constants(&blob, &p0_graph), 0);
+    const float inputs[4] = {-3.0F, 0.0F, 3.0F, 12.0F};
+    std::memcpy(infr_graph_slot_data(&p0_graph, 0U), inputs, sizeof(inputs));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&p0_graph));
+    const auto* p0_output = static_cast<const float*>(infr_graph_slot_data(&p0_graph, 1U));
+    ASSERT_NE(nullptr, p0_output);
+    std::array<float, 4> witnessed{};
+    std::memcpy(witnessed.data(), p0_output, sizeof(witnessed));
+
+    std::vector<infr_graph_slot> p2_slots(p2.slot_count);
+    std::vector<infr_graph_node> p2_nodes(p2.node_count);
+    std::vector<std::uint32_t> p2_edges(p2.edge_count);
+    ASSERT_EQ(INFR_OK, infr_blob_graph_build_plan(&blob, &options, p2_slots.data(), p2.slot_count, p2_nodes.data(),
+                                                  p2.node_count, p2_edges.data(), p2.edge_count, nullptr, 0U));
+    std::vector<std::uint8_t> p2_ws(p2.workspace_floor + 64U, 0U);
+    std::vector<std::uint8_t> p2_state(p2.state_floor, 0U);
+    infr_workspace p2_workspace{};
+    infr_state_region p2_state_region{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&p2_workspace, p2_ws.data(), p2_ws.size()));
+    ASSERT_EQ(INFR_OK, infr_state_init(&p2_state_region, p2_state.data(), p2_state.size()));
+    infr_graph p2_graph{};
+    ASSERT_EQ(INFR_OK, infr_graph_init(&p2_graph, INFR_GRAPH_EVAL, p2_slots.data(), p2.slot_count, p2_nodes.data(),
+                                       p2.node_count, &p2_workspace, nullptr, &p2_state_region));
+    EXPECT_GT(infr_blob_graph_constants_plan(&blob, &options, &p2_graph), 0);
+    std::memcpy(infr_graph_slot_data(&p2_graph, 0U), inputs, sizeof(inputs));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&p2_graph));
+    const auto* p2_output = static_cast<const float*>(infr_graph_slot_data(&p2_graph, 1U));
+    ASSERT_NE(nullptr, p2_output);
+    EXPECT_EQ(0, std::memcmp(witnessed.data(), p2_output, sizeof(witnessed)));
 }
 
 TEST(GraphBlobBridge, PlanReportP3RecordsLoweredFusionDecisions) {
