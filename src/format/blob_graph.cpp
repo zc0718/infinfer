@@ -309,11 +309,11 @@ struct PlanSlotLifetime {
     uint32_t bytes{};
     uint16_t first{};
     uint16_t last{};
-    uint8_t flags{};
 };
 
 struct LivenessSink : PlanSink {
     PlanSlotLifetime slots[kLivenessMaxSlots]{};
+    uint8_t flags[kLivenessMaxSlots]{};
     bool overflow{};
 
     infr_status trace(uint32_t id, uint64_t bytes, bool workspace, bool starts_at_zero) {
@@ -324,7 +324,7 @@ struct LivenessSink : PlanSink {
         slots[id].bytes = static_cast<uint32_t>(bytes);
         slots[id].first = starts_at_zero ? 0U : UINT16_MAX;
         slots[id].last = 0U;
-        slots[id].flags = static_cast<uint8_t>(kSlotUsed | (workspace ? kSlotWorkspace : 0U));
+        flags[id] = static_cast<uint8_t>(kSlotUsed | (workspace ? kSlotWorkspace : 0U));
         return INFR_OK;
     }
 
@@ -382,15 +382,15 @@ struct LivenessSink : PlanSink {
                 overflow = true;
                 return INFR_OK;
             }
-            const uint8_t flags = slots[id].flags;
-            if ((flags & kSlotUsed) == 0U) {
+            const uint8_t slot_flags = flags[id];
+            if ((slot_flags & kSlotUsed) == 0U) {
                 continue;
             }
             if (node_index > slots[id].last) {
                 slots[id].last = node_index;
             }
             if (output_decl) {
-                slots[id].flags = static_cast<uint8_t>(flags | kSlotOutputBound);
+                flags[id] = static_cast<uint8_t>(slot_flags | kSlotOutputBound);
             }
         }
         for (uint32_t i = 0U; i < output_count; ++i) {
@@ -399,7 +399,7 @@ struct LivenessSink : PlanSink {
                 overflow = true;
                 return INFR_OK;
             }
-            if ((slots[id].flags & kSlotUsed) == 0U) {
+            if ((flags[id] & kSlotUsed) == 0U) {
                 overflow = true;
                 return INFR_OK;
             }
@@ -425,14 +425,14 @@ struct LivenessSink : PlanSink {
         uint32_t order_count = 0U;
         uint64_t floor = 0U;
         for (uint32_t id = 0U; id < kLivenessMaxSlots; ++id) {
-            const uint8_t flags = slots[id].flags;
-            if (((flags & kSlotUsed) == 0U) || ((flags & kSlotWorkspace) == 0U)) {
+            const uint8_t slot_flags = flags[id];
+            if (((slot_flags & kSlotUsed) == 0U) || ((slot_flags & kSlotWorkspace) == 0U)) {
                 continue;
             }
             if (slots[id].first == UINT16_MAX) {
                 slots[id].first = 0U;
             }
-            if (((flags & kSlotOutputBound) != 0U) && (total > slots[id].last)) {
+            if (((slot_flags & kSlotOutputBound) != 0U) && (total > slots[id].last)) {
                 slots[id].last = total;
             }
             if (slots[id].last < slots[id].first) {
@@ -1165,9 +1165,36 @@ infr_status translate_node(const infr_blob_graph* blob, const infr_blob_node& no
     return INFR_OK;
 }
 
+constexpr uint32_t kFoldMaxNodes = 4U;
+constexpr uint32_t kFoldMaxElements = 64U;
+constexpr uint32_t kFoldMaxTotalElements = 128U;
+
+/* Bounded P2 atomic constant folding. A record is foldable only when it is a single-node F32
+ * ReLU over a constant input (an image constant or an earlier folded output), the output is a
+ * non-constant F32 slot with the same shape, and the whole set fits the small budget. Exceeding
+ * any bound disables the pass for the entire graph so the original tables are preserved.
+ *
+ * 有界的 P2 原子常量折叠。只有当记录是作用在常量输入（映像常量或更早的折叠输出）上的单节点
+ * F32 ReLU、输出为同形状的非常量 F32 槽，且整组折叠落在小预算内时才可折叠。任一边界超限都会
+ * 让整张图放弃折叠，从而保持原表。 */
+struct FoldSlots {
+    uint32_t count{};
+    uint16_t input[kFoldMaxNodes]{};
+    uint16_t output[kFoldMaxNodes]{};
+};
+
+inline bool fold_slot_is_output(const FoldSlots& fold, uint32_t slot) {
+    for (uint32_t i = 0U; i < fold.count; ++i) {
+        if (static_cast<uint32_t>(fold.output[i]) == slot) {
+            return true;
+        }
+    }
+    return false;
+}
+
 template <typename Sink>
 infr_status walk_translation(const infr_blob_graph* blob, Sink& sink, uint32_t* slot_count,
-                             const uint64_t* live_nodes = nullptr) {
+                             const uint64_t* live_nodes = nullptr, const FoldSlots* fold = nullptr) {
     if ((blob == nullptr) || (blob->ready == 0U) || (slot_count == nullptr)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
@@ -1180,6 +1207,9 @@ infr_status walk_translation(const infr_blob_graph* blob, Sink& sink, uint32_t* 
         }
         if (!per_channel_table_present(slot)) {
             return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if ((fold != nullptr) && fold_slot_is_output(*fold, i)) {
+            slot.byte_len = 1U;
         }
         const infr_status below = sink.base_slot(i, slot);
         if (below != INFR_OK) {
@@ -1206,9 +1236,9 @@ infr_status walk_translation(const infr_blob_graph* blob, Sink& sink, uint32_t* 
 
 template <typename Sink>
 infr_status translate_blob_plan_into(const infr_blob_graph* blob, Sink& sink, infr_blob_plan* out,
-                                     const uint64_t* live_nodes = nullptr) {
+                                     const uint64_t* live_nodes = nullptr, const FoldSlots* fold = nullptr) {
     uint32_t slot_count = 0U;
-    const infr_status walked = walk_translation(blob, sink, &slot_count, live_nodes);
+    const infr_status walked = walk_translation(blob, sink, &slot_count, live_nodes, fold);
     if (walked != INFR_OK) {
         return walked;
     }
@@ -1273,11 +1303,12 @@ void dce_set_bit(uint64_t* bits, uint32_t id) { bits[id / 64U] |= 1ULL << (id % 
  * records are retained; unreachable computation records are omitted from the live bitset and their
  * translated node count contributes to `dropped_node_count`. The bitset is consumed by the
  * DCE-aware emitter so the report and the emitted tables agree. */
-bool plan_live_nodes(const infr_blob_graph* blob, uint64_t* live_nodes, uint32_t* dropped_out) {
-    if ((blob == nullptr) || (blob->ready == 0U) || (blob->slot_count > INFR_GRAPH_MAX_SLOTS) ||
-        (blob->node_count > INFR_GRAPH_MAX_NODES)) {
+bool plan_live_nodes(const infr_blob_graph* blob, uint64_t* live_nodes, uint32_t* dropped_out, FoldSlots* fold) {
+    if ((blob == nullptr) || (live_nodes == nullptr) || (dropped_out == nullptr) || (fold == nullptr) ||
+        (blob->ready == 0U) || (blob->slot_count > INFR_GRAPH_MAX_SLOTS) || (blob->node_count > INFR_GRAPH_MAX_NODES)) {
         return false;
     }
+    fold->count = 0U;
     const VersionShape* shape = version_shape(blob->version);
     if (shape == nullptr) {
         return false;
@@ -1398,6 +1429,114 @@ bool plan_live_nodes(const infr_blob_graph* blob, uint64_t* live_nodes, uint32_t
             return false;
         }
         dropped += count;
+    }
+    uint32_t folded_raw[kFoldMaxNodes]{};
+    uint32_t folded_elements = 0U;
+    bool fold_aborted = false;
+    for (uint32_t i = 0U; i < blob->node_count; ++i) {
+        if (!dce_bit_is_set(live_nodes, i)) {
+            continue;
+        }
+        const uint8_t* at = blob->graph + kHeaderSize + (static_cast<uint64_t>(i) * shape->node_size);
+        const char* op = op_name(at[kNodeOpOffset]);
+        const char* act = act_name(at[kNodeActOffset]);
+        if ((op == nullptr) || (act == nullptr)) {
+            return false;
+        }
+        if ((strcmp(op, "activation") != 0)) {
+            continue;
+        }
+        const ActRow* act_row = find_act(act);
+        if ((act_row == nullptr) || (act_row->kind != ActKind::kRelu)) {
+            continue;
+        }
+        uint32_t in_slot = 0U;
+        uint32_t out_slot = 0U;
+        if (shape->variadic) {
+            const uint32_t in_count = at[kNodeInCountOffset];
+            const uint32_t out_count = at[kNodeOutCountOffset];
+            if ((in_count + out_count) > shape->ref_max) {
+                return false;
+            }
+            if ((in_count != 1U) || (out_count != 1U)) {
+                continue;
+            }
+            in_slot = read_u32(at + shape->node_refs_offset);
+            out_slot = read_u32(at + shape->node_refs_offset + 4U);
+        } else {
+            const uint32_t operands[3] = {read_u32(at + kNodeInOffset), read_u32(at + kNodeWOffset),
+                                          read_u32(at + kNodeBOffset)};
+            uint32_t count = 0U;
+            for (uint32_t k = 0U; k < 3U; ++k) {
+                if (operands[k] != kNoSlot) {
+                    in_slot = operands[k];
+                    count += 1U;
+                }
+            }
+            const uint32_t out_ref = read_u32(at + kNodeOutOffset);
+            if ((count != 1U) || (out_ref == kNoSlot)) {
+                continue;
+            }
+            out_slot = out_ref;
+        }
+        if ((in_slot >= blob->slot_count) || (out_slot >= blob->slot_count) || (in_slot == out_slot)) {
+            continue;
+        }
+        infr_blob_slot in_record{};
+        infr_blob_slot out_record{};
+        if ((infr_blob_graph_slot(blob, in_slot, &in_record) != INFR_OK) ||
+            (infr_blob_graph_slot(blob, out_slot, &out_record) != INFR_OK)) {
+            return false;
+        }
+        if ((out_record.byte_len != 0U) || (out_record.dtype != INFR_DTYPE_F32) ||
+            (out_record.quant_kind != INFR_QUANT_NONE) || (in_record.dtype != INFR_DTYPE_F32) ||
+            (in_record.quant_kind != INFR_QUANT_NONE) || (in_record.rank != out_record.rank)) {
+            continue;
+        }
+        bool same_shape = true;
+        for (uint32_t axis = 0U; axis < in_record.rank; ++axis) {
+            if (in_record.dims[axis] != out_record.dims[axis]) {
+                same_shape = false;
+                break;
+            }
+        }
+        if (!same_shape) {
+            continue;
+        }
+        const uint32_t elems = slot_elem_count(in_record);
+        if ((elems == 0U) || (elems != slot_elem_count(out_record)) || fold_slot_is_output(*fold, out_slot)) {
+            continue;
+        }
+        bool input_constant = false;
+        for (uint32_t f = 0U; f < fold->count; ++f) {
+            if (static_cast<uint32_t>(fold->output[f]) == in_slot) {
+                input_constant = true;
+                break;
+            }
+        }
+        if (!input_constant && ((in_record.byte_len == 0U) || (in_record.payload == nullptr) ||
+                                (in_record.byte_len != elems * kBytesPerFloat))) {
+            continue;
+        }
+        if ((elems > kFoldMaxElements) || (fold->count >= kFoldMaxNodes) ||
+            ((folded_elements + elems) > kFoldMaxTotalElements) || (out_slot > 0xFFFFU) || (in_slot > 0xFFFFU)) {
+            fold_aborted = true;
+            break;
+        }
+        fold->input[fold->count] = static_cast<uint16_t>(in_slot);
+        fold->output[fold->count] = static_cast<uint16_t>(out_slot);
+        folded_raw[fold->count] = i;
+        fold->count += 1U;
+        folded_elements += elems;
+    }
+    if (fold_aborted) {
+        fold->count = 0U;
+    } else {
+        for (uint32_t f = 0U; f < fold->count; ++f) {
+            const uint32_t id = folded_raw[f];
+            live_nodes[id / 64U] &= ~(1ULL << (id % 64U));
+        }
+        dropped += fold->count;
     }
     *dropped_out = dropped;
     return true;
@@ -1853,13 +1992,16 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     uint32_t workspace_peak = 0U;
     uint64_t live_nodes[kDceNodeBitsetWords]{};
     const uint64_t* live_filter = nullptr;
+    FoldSlots fold{};
+    const FoldSlots* fold_filter = nullptr;
     uint32_t dropped_node_count = 0U;
-    if (dce && plan_live_nodes(blob, live_nodes, &dropped_node_count)) {
+    if (dce && plan_live_nodes(blob, live_nodes, &dropped_node_count, &fold)) {
         live_filter = live_nodes;
+        fold_filter = &fold;
     }
     if (reuse) {
         LivenessSink sink;
-        const infr_status translated = translate_blob_plan_into(blob, sink, &plan, live_filter);
+        const infr_status translated = translate_blob_plan_into(blob, sink, &plan, live_filter, fold_filter);
         if (translated != INFR_OK) {
             return translated;
         }
@@ -1873,7 +2015,7 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
         }
     } else {
         PlanSink sink;
-        const infr_status translated = translate_blob_plan_into(blob, sink, &plan, live_filter);
+        const infr_status translated = translate_blob_plan_into(blob, sink, &plan, live_filter, fold_filter);
         if (translated != INFR_OK) {
             return translated;
         }
@@ -2008,10 +2150,13 @@ infr_status infr_blob_graph_build_plan(const infr_blob_graph* blob, const infr_p
     }
     uint64_t live_nodes[kDceNodeBitsetWords]{};
     const uint64_t* live_filter = nullptr;
+    FoldSlots fold{};
+    const FoldSlots* fold_filter = nullptr;
     uint32_t dropped_node_count = 0U;
     if (((report.pass_mask & static_cast<uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD)) != 0U) &&
-        plan_live_nodes(blob, live_nodes, &dropped_node_count)) {
+        plan_live_nodes(blob, live_nodes, &dropped_node_count, &fold)) {
         live_filter = live_nodes;
+        fold_filter = &fold;
     }
     BuildSink sink;
     sink.slots = slots;
@@ -2019,7 +2164,7 @@ infr_status infr_blob_graph_build_plan(const infr_blob_graph* blob, const infr_p
     sink.edges = edges;
     sink.arena = static_cast<uint8_t*>(params);
     uint32_t slot_count = 0U;
-    const infr_status built = walk_translation(blob, sink, &slot_count, live_filter);
+    const infr_status built = walk_translation(blob, sink, &slot_count, live_filter, fold_filter);
     if (built != INFR_OK) {
         return built;
     }
@@ -2072,9 +2217,42 @@ infr_status infr_blob_graph_to_runtime(const infr_blob_graph* blob, infr_graph_s
     return INFR_OK;
 }
 
-int32_t infr_blob_graph_constants(const infr_blob_graph* blob, infr_graph* graph) {
+int32_t infr_blob_graph_constants_plan(const infr_blob_graph* blob, const infr_plan_options* options,
+                                       infr_graph* graph) {
     if ((blob == nullptr) || (graph == nullptr) || (blob->ready == 0U)) {
         return static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT);
+    }
+    uint32_t applied = static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE);
+    if (options != nullptr) {
+        if ((options->struct_size != 0U) && (options->struct_size < static_cast<uint32_t>(sizeof(*options)))) {
+            return static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT);
+        }
+        if ((options->version != 0U) && (options->version != INFR_PLAN_OPTIONS_VERSION)) {
+            return static_cast<int32_t>(INFR_ERR_UNSUPPORTED);
+        }
+        if (options->flags != 0U) {
+            return static_cast<int32_t>(INFR_ERR_UNSUPPORTED);
+        }
+        const uint32_t supported = static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) |
+                                   static_cast<uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE) |
+                                   static_cast<uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD) |
+                                   static_cast<uint32_t>(INFR_PLAN_PASS_P3_FUSE_DECISION);
+        const uint32_t requested =
+            options->pass_mask == 0U ? static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) : options->pass_mask;
+        if ((requested & ~supported) != 0U) {
+            return static_cast<int32_t>(INFR_ERR_UNSUPPORTED);
+        }
+        applied = requested | static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE);
+    }
+    const bool dce = (applied & static_cast<uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD)) != 0U;
+    uint64_t live_nodes[kDceNodeBitsetWords]{};
+    const uint64_t* live_filter = nullptr;
+    FoldSlots fold{};
+    const FoldSlots* fold_filter = nullptr;
+    uint32_t dropped = 0U;
+    if (dce && plan_live_nodes(blob, live_nodes, &dropped, &fold)) {
+        live_filter = live_nodes;
+        fold_filter = &fold;
     }
     int32_t copied = 0;
     for (uint32_t i = 0U; i < blob->slot_count; ++i) {
@@ -2095,10 +2273,29 @@ int32_t infr_blob_graph_constants(const infr_blob_graph* blob, infr_graph* graph
         memcpy(destination, slot.payload, slot.byte_len); /* DevSkim: ignore DS121708 */
         copied += 1;
     }
+    if (fold_filter != nullptr) {
+        if (graph->slots == nullptr) {
+            return static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT);
+        }
+        for (uint32_t f = 0U; f < fold_filter->count; ++f) {
+            const uint32_t in_slot = fold_filter->input[f];
+            const uint32_t out_slot = fold_filter->output[f];
+            const auto* source = static_cast<const float*>(infr_graph_slot_data(graph, in_slot));
+            auto* destination = static_cast<float*>(infr_graph_slot_data(graph, out_slot));
+            if ((source == nullptr) || (destination == nullptr) || (out_slot >= graph->slot_count)) {
+                return static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT);
+            }
+            const uint32_t elems = graph->slots[out_slot].elem_count;
+            for (uint32_t i = 0U; i < elems; ++i) {
+                destination[i] = source[i] > 0.0F ? source[i] : 0.0F;
+            }
+            copied += 1;
+        }
+    }
     ConstantsSink sink;
     sink.graph = graph;
     uint32_t slot_count = 0U;
-    const infr_status status = walk_translation(blob, sink, &slot_count);
+    const infr_status status = walk_translation(blob, sink, &slot_count, live_filter, fold_filter);
     if (status == INFR_ERR_UNSUPPORTED) {
         /* A graph built by the raw transcription has no invented slots, and an image outside the
          * translation's vocabulary keeps the payload copy it always had.
@@ -2110,6 +2307,10 @@ int32_t infr_blob_graph_constants(const infr_blob_graph* blob, infr_graph* graph
         return static_cast<int32_t>(status);
     }
     return copied + sink.filled;
+}
+
+int32_t infr_blob_graph_constants(const infr_blob_graph* blob, infr_graph* graph) {
+    return infr_blob_graph_constants_plan(blob, nullptr, graph);
 }
 
 } /* extern "C" */

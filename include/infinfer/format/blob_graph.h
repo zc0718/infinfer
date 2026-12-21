@@ -365,13 +365,13 @@ typedef struct infr_plan_preflight {
  * @brief [en] Plan passes selected through `infr_plan_options.pass_mask`.
  * @brief [zh] 通过 `infr_plan_options.pass_mask` 选择的计划阶段。
  * @since 0.1.0
- * @note [en] P0 is the default and always applied; P1..P4 are explicit opt-ins. P2
- *       currently performs reachability DCE reporting and P3 records fusion decisions
- *       (the runtime has no fused activation path, so P3 keeps the lowered chain);
- *       bounded constant folding and P4 are not applied yet.
- * @note [zh] P0 是默认且始终执行；P1..P4 需显式选择。P2 当前执行 reachability DCE 报告，
- *       P3 记录融合决策（运行时没有融合激活路径，因此 P3 保留降级链）；
- *       有界常量折叠与 P4 尚未应用。
+ * @note [en] P0 is the default and always applied; P1..P4 are explicit opt-ins. P2 performs
+ *       reachability DCE plus bounded atomic constant folding (F32 ReLU over constant inputs,
+ *       small fixed budget); P3 records fusion decisions (the runtime has no fused activation
+ *       path, so P3 keeps the lowered chain); P4 is not applied yet.
+ * @note [zh] P0 是默认且始终执行；P1..P4 需显式选择。P2 执行 reachability DCE 加有界原子
+ *       常量折叠（作用于常量输入的 F32 ReLU，固定小预算）；P3 记录融合决策（运行时没有融合
+ *       激活路径，因此 P3 保留降级链）；P4 尚未应用。
  */
 typedef enum infr_plan_pass { /* NOLINT(performance-enum-size) */
                               INFR_PLAN_PASS_P0_CANONICALIZE = 1,
@@ -746,12 +746,15 @@ infr_status infr_blob_graph_build(const infr_blob_graph *blob, infr_graph_slot *
  *         返回 `INFR_ERR_INVALID_ARGUMENT`；容量低于报告时返回 `INFR_ERR_BUFFER_TOO_SMALL`；
  *         其余选项/翻译状态与 `infr_blob_graph_plan_report` 相同。
  * @note [en] With P0 or absent options the tables are identical to `infr_blob_graph_build`. With
- *       P2 the unreachable computation records are omitted, so allocate from a P2
- *       `infr_blob_graph_plan_report` for the same options. P1/P3 do not change the table
+ *       P2 unreachable computation records and bounded constant-ReLU records are omitted (folded
+ *       output slots become parameter slots), so allocate from a P2
+ *       `infr_blob_graph_plan_report` for the same options and fill constants with
+ *       `infr_blob_graph_constants_plan` using those options. P1/P3 do not change the table
  *       extents; P4 remains unsupported.
  * @note [zh] 使用 P0 或空选项时，这些表与 `infr_blob_graph_build` 逐字节相同。使用 P2 时不可达
- *       计算记录被省略，因此应按同一选项的 P2 `infr_blob_graph_plan_report` 分配容量。P1/P3 不改变
- *       表规模；P4 仍不支持。
+ *       计算记录与有界常量 ReLU 记录被省略（折叠输出槽变为参数槽），因此应按同一选项的 P2
+ *       `infr_blob_graph_plan_report` 分配容量，并用同一选项的
+ *       `infr_blob_graph_constants_plan` 填充常量。P1/P3 不改变表规模；P4 仍不支持。
  */
 infr_status infr_blob_graph_build_plan(const infr_blob_graph *blob, const infr_plan_options *options,
                                        infr_graph_slot *slots, uint32_t slot_capacity, infr_graph_node *nodes,
@@ -812,12 +815,42 @@ uint32_t infr_blob_graph_ref_capacity(const infr_blob_graph *blob);
  *            graph built by `infr_blob_graph_build` owns slots beyond `blob->slot_count` whose
  *            values come from the lowering rather than the image; this call fills both kinds. It
  *            must run **before** `infr_state_seal`, while the persist leg still accepts writes.
+ *            For graphs built with P2 use `infr_blob_graph_constants_plan` with the same options.
  * @note [zh] 这就是花 RAM 的那一步，而且它被做成单独一次调用、而不是藏进 `infr_graph_init`
  *           里，为的是让这份代价在调用方代码里看得见。`infr_blob_graph_build` 搭出的图拥有
  *           超出 `blob->slot_count` 的槽，它们的值来自降级而不是映像；本调用两种都填。它必须在
- *           `infr_state_seal` **之前**运行，趁持久腿还接受写入。
+ *           `infr_state_seal` **之前**运行，趁持久腿还接受写入。用 P2 建立的图应使用同一选项的
+ *           `infr_blob_graph_constants_plan`。
  */
 int32_t infr_blob_graph_constants(const infr_blob_graph *blob, infr_graph *graph);
+
+/**
+ * @brief [en] Fill constants for a graph built with `infr_blob_graph_build_plan`.
+ * @brief [zh] 为 `infr_blob_graph_build_plan` 建立的图填充常量。
+ * @since 0.1.0
+ * @param blob [en] A graph opened by `infr_blob_graph_open`.
+ * @param blob [zh] 由 `infr_blob_graph_open` 打开的图。
+ * @param options [en] Optional Plan options; null or all-zero means P0. The pass mask and
+ *        validation match `infr_blob_graph_plan_report`; `decision_capacity` is ignored.
+ * @param options [zh] 可选 Plan 选项；空指针或全零表示 P0。pass mask 与校验同
+ *        `infr_blob_graph_plan_report`；忽略 `decision_capacity`。
+ * @param graph [en] An initialised graph whose tables came from `infr_blob_graph_build_plan`
+ *        with the same options.
+ * @param graph [zh] 已初始化的图，其表来自同一选项的 `infr_blob_graph_build_plan`。
+ * @return [en] Number of constant slots filled (image payloads, bounded folded ReLU slots and
+ *         synthetic lowering constants), or a negative `infr_status` on failure.
+ * @return [zh] 填充的常量槽数（映像载荷、有界折叠 ReLU 槽与降级合成常量），失败时返回负的
+ *         `infr_status`。
+ * @note [en] With P0 or absent options this is identical to `infr_blob_graph_constants`. Under
+ *       P2 it writes the bounded folded ReLU values in record order and skips records the plan
+ *       removed when filling synthetic lowering constants. Pair it with the same options used
+ *       for `infr_blob_graph_build_plan`, and call it before `infr_state_seal`.
+ * @note [zh] 使用 P0 或空选项时与 `infr_blob_graph_constants` 相同。P2 下按记录顺序写入有界
+ *       折叠 ReLU 的值，并在填降级合成常量时跳过计划移除的记录。请与
+ *       `infr_blob_graph_build_plan` 使用同一选项，并在 `infr_state_seal` 之前调用。
+ */
+int32_t infr_blob_graph_constants_plan(const infr_blob_graph *blob, const infr_plan_options *options,
+                                       infr_graph *graph);
 
 #ifdef __cplusplus
 } /* extern "C" */
