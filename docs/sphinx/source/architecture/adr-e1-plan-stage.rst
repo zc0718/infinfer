@@ -12,8 +12,9 @@ Plan stage and plan report (ADR-E1)
 
    **Status:** accepted 2026-12-21 (owner delegated ADR closure to the agent). A1.2
    implements the P0 report skeleton, A1.3.1 adds the P1 liveness/reuse report, A1.3.2
-   adds opt-in EVAL runtime workspace reuse, and A1.4.1 adds opt-in P2 reachability DCE
-   reporting; the legacy plan/build APIs remain unchanged.
+   adds opt-in EVAL runtime workspace reuse, A1.4.1 adds opt-in P2 reachability DCE
+   reporting, and A1.4.2 adds opt-in P3 fusion-decision reporting; the legacy plan/build
+   APIs remain unchanged.
 
 Decision
 --------
@@ -96,7 +97,8 @@ Pass bits:
      - Opt-in; disabled in training unless explicitly requested.
    * - ``INFR_PLAN_PASS_P3_FUSE_DECISION``
      - Decide whether a fused kernel is actually available; otherwise keep the lowered
-       chain.
+       chain. A1.4.2 records one ``KEEP_LOWERED`` decision per activation-bearing
+       record; the runtime exposes no fused activation path yet.
      - Opt-in; no benefit means no change.
    * - ``INFR_PLAN_PASS_P4_VENDOR``
      - Query backend capability and record vendor/prepare/fallback choices.
@@ -259,8 +261,8 @@ A1.2 implementation notes
 A1.2 implements the P0 report skeleton in ``src/format/blob_graph.cpp``:
 
 - ``infr_blob_graph_plan_report`` validates options/report records, invokes the existing
-  canonical translation and writes the report. P0, P1 and (since A1.4.1) P2 are accepted;
-  any requested pass outside P0|P1|P2 returns ``INFR_ERR_UNSUPPORTED``.
+  canonical translation and writes the report. P0, P1, P2 (A1.4.1) and P3 (A1.4.2) are
+  accepted; any requested pass outside P0|P1|P2|P3 returns ``INFR_ERR_UNSUPPORTED``.
 - P0 leaves ``prepack_bytes``, ``scratch_peak``, ``reused_slot_count``, ``alias_count``
   and ``dropped_node_count`` at zero; ``state_peak == state_floor`` and
   ``workspace_peak == workspace_floor``.
@@ -325,7 +327,27 @@ A1.4.1 adds the report-side P2 analysis without changing the legacy plan/build p
   count for the eventual emitter. P1 liveness still plans over the pre-DCE translated
   graph, which is conservative for dead nodes.
 - Bounded constant folding is not applied yet; P2 currently reports reachability DCE only.
-  P3/P4 remain refused with ``INFR_ERR_UNSUPPORTED``.
+  P3 is handled by A1.4.2 and P4 remains refused with ``INFR_ERR_UNSUPPORTED``.
+
+A1.4.2 P3 fusion-decision notes
+-------------------------------
+
+A1.4.2 fills the previously unused decision-array contract for the fusion pass:
+
+- ``infr_plan_decision_choice`` adds the stable choice codes used in
+  ``infr_plan_decision.choice`` (``KEEP_LOWERED`` is the P3 result today).
+- When P3 is requested, ``infr_blob_graph_plan_report`` walks blob records in order and,
+  for each record whose activation is not ``none``, writes a decision with
+  ``pass = P3_FUSE_DECISION``, ``node_index = blob record index``,
+  ``choice = KEEP_LOWERED`` and ``detail = 0``. A short caller array receives the first
+  ``decision_capacity`` records while ``decision_count`` reports the total; an absent
+  array with capacity zero still reports the count and remains valid.
+- The runtime graph node has no activation field and no fused activation handler or
+  capability is exposed, so the translated lowered chain is retained and
+  ``slot_count``/``node_count``/``edge_count`` stay unchanged. If a future capability
+  exposes a fused execution path, the choice can move off ``KEEP_LOWERED`` without
+  changing the record shape.
+- P3 decisions are deterministic in blob record order; P4 remains refused.
 
 Decisions recorded (2026-12-21, owner delegated ADR closure to agent)
 ---------------------------------------------------------------------
@@ -334,13 +356,15 @@ Decisions recorded (2026-12-21, owner delegated ADR closure to agent)
    ``infr_plan_decision`` and the ``infr_blob_graph_plan_report`` entry point.
 2. Accepted P0 as the only default pass; P1 is opt-in, implemented at the report level
    in A1.3.1 and as opt-in EVAL runtime reuse in A1.3.2; P2 is opt-in and A1.4.1
-   implements its reachability DCE report (bounded folding is a follow-up); P3/P4 stay
-   rejected as unsupported until implemented with a measured baseline and red proof.
+   implements its reachability DCE report (bounded folding is a follow-up); P3 is
+   opt-in and A1.4.2 records its lowered-chain decisions; P4 stays rejected as
+   unsupported until implemented with a measured baseline and red proof.
 3. Accepted ``external_count`` / ``external_bytes`` and hint state in the plan report
    while runtime slot binding remains a separate C-02 decision.
 4. Approved and implemented A1.2 (Plan skeleton + P0 canonicalize), A1.3.1 (P1
-   liveness/reuse report), A1.3.2 (opt-in EVAL runtime workspace reuse) and A1.4.1 (P2
-   reachability DCE report); A1.4 constant folding/P3 and A1.5+ remain open.
+   liveness/reuse report), A1.3.2 (opt-in EVAL runtime workspace reuse), A1.4.1 (P2
+   reachability DCE report) and A1.4.2 (P3 fusion-decision report); A1.4 constant folding
+   and A1.5+ remain open.
 
 Evidence
 --------
@@ -365,7 +389,12 @@ Evidence
   builds a two-branch graph and checks P0 ``dropped_node_count == 0`` while P2 reports
   three dropped translated nodes (a fused add+ReLU pair plus a dead activation) and leaves
   the translated slot/node/edge extents unchanged; P3 remains unsupported.
-- ``conan create . -s build_type=Debug --build=missing`` -> 792/792 passed;
+- ``test_package/test/unit/graph_blob_bridge.cpp``:
+  ``PlanReportP3RecordsLoweredFusionDecisions`` checks two activation-bearing records
+  produce P3 ``KEEP_LOWERED`` decisions in record order, that a capacity-one array is
+  partially filled while ``decision_count`` reports both, and that a null array with
+  capacity zero is valid.
+- ``conan create . -s build_type=Debug --build=missing`` -> 793/793 passed;
   ``gates.py all`` 3/3; ``bash .github/project/ci.sh`` rc=0; coverage lines 91.6% /
-  functions 98.9% / branches 70.1%; ``stack_gate.py`` reports the plan-report frame at
-  2496 B (limits 4096 B per function / 7168 B per TU).
+  functions 98.9% / branches 70.2%; ``stack_gate.py`` reports the plan-report frame at
+  2448 B (limits 4096 B per function / 7168 B per TU).
