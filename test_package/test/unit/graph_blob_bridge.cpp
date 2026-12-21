@@ -1428,6 +1428,74 @@ TEST(GraphBlobBridge, PlanReportP2DropsUnreachableTranslatedNodes) {
     EXPECT_EQ(3U, p2.dropped_node_count);
 }
 
+TEST(GraphBlobBridge, PlanReportP3RecordsLoweredFusionDecisions) {
+    std::vector<SyntheticSlot> slots = {
+        runtime_slot("x", 1U),
+        runtime_slot("mid", 1U),
+        runtime_slot("out", 1U),
+    };
+    std::vector<SyntheticNode> nodes;
+    nodes.push_back(input_node(0U));
+    SyntheticNode relu;
+    relu.op = kOpActivation;
+    relu.act = kActRelu;
+    relu.inputs = {0U};
+    relu.outputs = {1U};
+    nodes.push_back(relu);
+    SyntheticNode tanh_node;
+    tanh_node.op = kOpActivation;
+    tanh_node.act = kActTanh;
+    tanh_node.inputs = {1U};
+    tanh_node.outputs = {2U};
+    nodes.push_back(tanh_node);
+    SyntheticNode out;
+    out.op = kOpOutput;
+    out.inputs = {2U};
+    nodes.push_back(out);
+
+    const auto bytes = make_v4_blob(slots, nodes);
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
+    infr_plan_report p0{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, nullptr, &p0, nullptr));
+    EXPECT_EQ(4U, p0.node_count);
+
+    infr_plan_decision entries[2]{};
+    infr_plan_options options{};
+    options.pass_mask = static_cast<std::uint32_t>(INFR_PLAN_PASS_P3_FUSE_DECISION);
+    options.decision_capacity = 2U;
+    infr_plan_report p3{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, &options, &p3, entries));
+    EXPECT_EQ(static_cast<std::uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) |
+                  static_cast<std::uint32_t>(INFR_PLAN_PASS_P3_FUSE_DECISION),
+              p3.pass_mask);
+    EXPECT_EQ(p0.node_count, p3.node_count);
+    EXPECT_EQ(p0.edge_count, p3.edge_count);
+    EXPECT_EQ(2U, p3.decision_count);
+    EXPECT_EQ(static_cast<std::uint32_t>(INFR_PLAN_PASS_P3_FUSE_DECISION), entries[0].pass);
+    EXPECT_EQ(1U, entries[0].node_index);
+    EXPECT_EQ(static_cast<std::uint32_t>(INFR_PLAN_DECISION_CHOICE_KEEP_LOWERED), entries[0].choice);
+    EXPECT_EQ(0U, entries[0].detail);
+    EXPECT_EQ(2U, entries[1].node_index);
+    EXPECT_EQ(static_cast<std::uint32_t>(INFR_PLAN_PASS_P3_FUSE_DECISION), entries[1].pass);
+    EXPECT_EQ(static_cast<std::uint32_t>(INFR_PLAN_DECISION_CHOICE_KEEP_LOWERED), entries[1].choice);
+    EXPECT_EQ(0U, entries[1].detail);
+
+    infr_plan_decision short_entries[2]{};
+    short_entries[1].pass = 0xDEADBEEFU;
+    options.decision_capacity = 1U;
+    infr_plan_report short_report{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, &options, &short_report, short_entries));
+    EXPECT_EQ(2U, short_report.decision_count);
+    EXPECT_EQ(0U, std::memcmp(&short_entries[0], &entries[0], sizeof(entries[0])));
+    EXPECT_EQ(0xDEADBEEFU, short_entries[1].pass);
+
+    options.decision_capacity = 0U;
+    infr_plan_report null_report{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, &options, &null_report, nullptr));
+    EXPECT_EQ(2U, null_report.decision_count);
+}
+
 TEST(GraphBlobBridge, RuntimeReuseMatchesP1WorkspacePeak) {
     ASSERT_EQ(INFR_OK, infr_kernel_init());
     std::vector<SyntheticSlot> slots = {
