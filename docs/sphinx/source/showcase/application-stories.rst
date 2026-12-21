@@ -1,5 +1,5 @@
 Nine application stories: control, markets, vision, audio and LLM
-===============================================================
+=================================================================
 
 .. admonition:: Scope of this page
 

@@ -13,8 +13,9 @@ Plan stage and plan report (ADR-E1)
    **Status:** accepted 2026-12-21 (owner delegated ADR closure to the agent). A1.2
    implements the P0 report skeleton, A1.3.1 adds the P1 liveness/reuse report, A1.3.2
    adds opt-in EVAL runtime workspace reuse, A1.4.1 adds opt-in P2 reachability DCE
-   reporting, and A1.4.2 adds opt-in P3 fusion-decision reporting; the legacy plan/build
-   APIs remain unchanged.
+   reporting, A1.4.2 adds opt-in P3 fusion-decision reporting, and A1.4.3 adds the
+   DCE-aware emitter ``infr_blob_graph_build_plan`` whose P2 tables and report counts
+   agree; the legacy plan/build APIs remain unchanged.
 
 Decision
 --------
@@ -93,7 +94,8 @@ Pass bits:
      - Opt-in after a measured baseline.
    * - ``INFR_PLAN_PASS_P2_DCE_FOLD``
      - Unreachable-node removal and bounded constant folding with a budget. A1.4.1
-       implements reachability DCE reporting; bounded folding is a follow-up.
+       implements reachability DCE reporting and A1.4.3 makes P2 report and emitter omit
+       unreachable records; bounded folding is a follow-up.
      - Opt-in; disabled in training unless explicitly requested.
    * - ``INFR_PLAN_PASS_P3_FUSE_DECISION``
      - Decide whether a fused kernel is actually available; otherwise keep the lowered
@@ -121,7 +123,8 @@ Pass bits:
      - Passes actually applied; may be smaller than requested when a dependency is absent.
    * - ``slot_count``, ``node_count``, ``edge_count``
      - ``uint32_t``
-     - Emitted table extents, including lowering nodes.
+     - Emitted table extents, including lowering nodes; under P2 these are post-DCE
+       extents.
    * - ``param_bytes``
      - ``uint32_t``
      - Inline typed parameters and channel-table copies written by ``build``.
@@ -148,10 +151,12 @@ Pass bits:
      - Slots sharing a non-overlapping buffer and view aliases preserved in the plan.
    * - ``dropped_node_count``
      - ``uint32_t``
-     - Nodes removed by a reachability/folding pass; zero under P0.
+     - Translated nodes removed by a reachability/folding pass; P2 report and emitter
+       agree; zero under P0.
    * - ``decision_count``
      - ``uint32_t``
-     - Number of stable ``infr_plan_decision`` records written.
+     - Number of stable ``infr_plan_decision`` records written; under P2 decisions cover
+       surviving records only.
    * - ``hint_state``, ``hint_mismatch_mask``
      - ``uint32_t``, ``uint32_t``
      - Whether a v8 ``INFRPLAN`` hint was present and which graph-derived counts it
@@ -163,9 +168,12 @@ array still receives the aggregate report; a short array fills up to capacity an
 the total ``decision_count`` so it can retry.
 
 The query entry point is ``infr_blob_graph_plan_report`` with the opened blob, options,
-a caller-owned report pointer and optional decision array. A later A1.2 emitter may add an
-``infr_plan_emit`` that writes the same tables as ``infr_blob_graph_build``; this ADR
-fixes the options/report vocabulary first so the emitter and the report cannot drift.
+a caller-owned report pointer and optional decision array. The table emitter is
+``infr_blob_graph_build_plan``: with P0 or absent options it writes the same tables as
+``infr_blob_graph_build``; with P2 it omits unreachable computation records, so callers
+allocate capacities from a P2 report with the same options. Its options/translation
+status matches the report, and ``decision_capacity`` is ignored because this entry point
+writes no decision records.
 
 Plan hint and external-weight boundary
 --------------------------------------
@@ -216,9 +224,11 @@ Call-site inventory
      - Calls the existing plan walk and reports slot/node deficits. Report fields are
        additive; deficit semantics stay unchanged.
    * - ``src/format/blob_graph.cpp``: ``infr_blob_graph_build``,
-       ``infr_blob_graph_to_runtime``, ``infr_blob_graph_constants``
-     - Current emitter and constant-copy path. P0 leaves them byte-identical; A1.2 may
-       route them through the same internal canonicalize helper without changing output.
+       ``infr_blob_graph_build_plan``, ``infr_blob_graph_to_runtime``,
+       ``infr_blob_graph_constants``
+     - Current emitter and constant-copy path. P0 leaves them byte-identical;
+       ``infr_blob_graph_build_plan`` is the opt-in P0/P2 emitter sharing the live-filtered
+       translation walk with the report.
    * - ``src/runtime/graph_exec.cpp``: ``infr_graph_init``,
        ``reshape_source_of``, ``infr_graph_forward``/``backward``/``step``,
        ``infr_graph_slot_data``
@@ -309,7 +319,8 @@ A1.3.2 adds an opt-in runtime consumer for the P1 lane plan:
 A1.4.1 P2 reachability DCE notes
 --------------------------------
 
-A1.4.1 adds the report-side P2 analysis without changing the legacy plan/build path:
+A1.4.1 adds the report-side P2 analysis; A1.4.3 extends the same liveness result to the
+emitter without changing the legacy P0 path:
 
 - ``src/format/blob_graph.cpp`` implements a bounded reachability analysis over the raw
   blob records: slots consumed by ``output`` declaration nodes are the roots, and one
@@ -318,16 +329,16 @@ A1.4.1 adds the report-side P2 analysis without changing the legacy plan/build p
   records contribute to ``dropped_node_count``. The count includes the activation-lowering
   chain each record would emit (for example a fused producer with ReLU contributes two
   nodes), so it matches the translated plan's node units.
-- If there is no ``output`` declaration, the slot count exceeds
-  ``INFR_GRAPH_MAX_SLOTS``, or a record reference is out of range, the analysis falls back
-  to ``dropped_node_count == 0`` rather than inventing a count. Graph traversal and
-  validation status are still the same as P0.
-- ``slot_count``, ``node_count`` and ``edge_count`` remain the translated pre-DCE extents
-  (matching the report field definitions); ``dropped_node_count`` is the removable node
-  count for the eventual emitter. P1 liveness still plans over the pre-DCE translated
-  graph, which is conservative for dead nodes.
-- Bounded constant folding is not applied yet; P2 currently reports reachability DCE only.
-  P3 is handled by A1.4.2 and P4 remains refused with ``INFR_ERR_UNSUPPORTED``.
+- The live bitset filters the translation walk used by both the report and
+  ``infr_blob_graph_build_plan``. P2 ``slot_count``/``node_count``/``edge_count`` are
+  therefore post-DCE extents, and ``dropped_node_count`` equals the translated node
+  reduction; P1 liveness plans over the same post-DCE tables.
+- If there is no ``output`` declaration, the analysis cannot establish roots and the P2
+  path falls back to the full translated plan with ``dropped_node_count == 0``; malformed
+  records still return the translation/validation refusal status. The legacy P0 plan and
+  build APIs remain unchanged.
+- Bounded constant folding is not applied yet; P2 currently implements reachability DCE
+  only. P3 is handled by A1.4.2 and P4 remains refused with ``INFR_ERR_UNSUPPORTED``.
 
 A1.4.2 P3 fusion-decision notes
 -------------------------------
@@ -349,28 +360,50 @@ A1.4.2 fills the previously unused decision-array contract for the fusion pass:
   changing the record shape.
 - P3 decisions are deterministic in blob record order; P4 remains refused.
 
+A1.4.3 DCE-aware emitter notes
+------------------------------
+
+A1.4.3 gives the P2 liveness analysis a real consumer:
+
+- ``include/infinfer/format/blob_graph.h`` declares ``infr_blob_graph_build_plan`` with
+  the same buffer/alignment contract as ``infr_blob_graph_build`` plus the optional
+  ``infr_plan_options`` record. Its docs state that P0/absent options reproduce the
+  legacy tables, P2 requires capacities from the matching P2 report, P1/P3 do not change
+  table extents, P4 remains unsupported and ``decision_capacity`` is ignored.
+- The report and emitter both run the live-filtered translation walk; P3 report decisions
+  skip dead records, and the emitted slot/node/edge/parameter cursors are checked against
+  the report before success is returned.
+- The reachability scan reads raw records without copying the full ``infr_blob_node``
+  into its frame, keeping the TU's static stack frames under the unchanged gate.
+- Public API tests cover P2 report/emitter agreement and forward output, P0 equivalence
+  with the legacy plan, short-buffer/invalid-option refusal, and parameter-buffer
+  alignment.
+
 Decisions recorded (2026-12-21, owner delegated ADR closure to agent)
 ---------------------------------------------------------------------
 
 1. Accepted the public spelling ``infr_plan_options`` / ``infr_plan_report`` /
    ``infr_plan_decision`` and the ``infr_blob_graph_plan_report`` entry point.
 2. Accepted P0 as the only default pass; P1 is opt-in, implemented at the report level
-   in A1.3.1 and as opt-in EVAL runtime reuse in A1.3.2; P2 is opt-in and A1.4.1
-   implements its reachability DCE report (bounded folding is a follow-up); P3 is
-   opt-in and A1.4.2 records its lowered-chain decisions; P4 stays rejected as
-   unsupported until implemented with a measured baseline and red proof.
+   in A1.3.1 and as opt-in EVAL runtime reuse in A1.3.2; P2 is opt-in, A1.4.1
+   implements its reachability DCE report and A1.4.3 consumes it in
+   ``infr_blob_graph_build_plan`` (bounded folding is a follow-up); P3 is opt-in and
+   A1.4.2 records its lowered-chain decisions; P4 stays rejected as unsupported until
+   implemented with a measured baseline and red proof.
 3. Accepted ``external_count`` / ``external_bytes`` and hint state in the plan report
    while runtime slot binding remains a separate C-02 decision.
 4. Approved and implemented A1.2 (Plan skeleton + P0 canonicalize), A1.3.1 (P1
    liveness/reuse report), A1.3.2 (opt-in EVAL runtime workspace reuse), A1.4.1 (P2
-   reachability DCE report) and A1.4.2 (P3 fusion-decision report); A1.4 constant folding
-   and A1.5+ remain open.
+   reachability DCE report), A1.4.2 (P3 fusion-decision report) and A1.4.3 (DCE-aware
+   emitter); A1.4 bounded constant folding and A1.5+ remain open.
 
 Evidence
 --------
 
 - ``test_package/test/unit/blob_graph_public.cpp``: report fields match the old plan and
-  are deterministic; invalid options/unopened blobs are refused.
+  are deterministic; invalid options/unopened blobs are refused;
+  ``BuildPlanMatchesP0ReportAndRefusesBadStorage`` checks P0 build-plan counts against the
+  legacy plan and refuses short parameter buffers and a misaligned parameter pointer.
 - ``test_package/test/unit/container_description.cpp``: external-weight counts, plan-hint
   match/mismatch/none, malformed table refusal and bare graph behavior.
 - ``test_package/test/unit/graph_blob_bridge.cpp``: P1 lane packing reports
@@ -387,14 +420,17 @@ Evidence
   that ``infr_workspace_used`` matches.
 - ``test_package/test/unit/graph_blob_bridge.cpp``: ``PlanReportP2DropsUnreachableTranslatedNodes``
   builds a two-branch graph and checks P0 ``dropped_node_count == 0`` while P2 reports
-  three dropped translated nodes (a fused add+ReLU pair plus a dead activation) and leaves
-  the translated slot/node/edge extents unchanged; P3 remains unsupported.
+  post-DCE extents (5 slots / 4 nodes / 5 edges) and three dropped translated nodes (a
+  fused add+ReLU pair plus a dead activation), builds the P2 graph with
+  ``infr_blob_graph_build_plan`` and checks its forward output, and refuses short buffers,
+  malformed options and P4.
 - ``test_package/test/unit/graph_blob_bridge.cpp``:
   ``PlanReportP3RecordsLoweredFusionDecisions`` checks two activation-bearing records
   produce P3 ``KEEP_LOWERED`` decisions in record order, that a capacity-one array is
   partially filled while ``decision_count`` reports both, and that a null array with
   capacity zero is valid.
-- ``conan create . -s build_type=Debug --build=missing`` -> 793/793 passed;
-  ``gates.py all`` 3/3; ``bash .github/project/ci.sh`` rc=0; coverage lines 91.6% /
-  functions 98.9% / branches 70.2%; ``stack_gate.py`` reports the plan-report frame at
-  2448 B (limits 4096 B per function / 7168 B per TU).
+- ``conan create . -s build_type=Debug --build=missing`` -> 794/794 passed;
+  ``gates.py all`` 3/3; ``bash .github/project/ci.sh`` rc=0; coverage lines 91.5% /
+  functions 98.9% / branches 70.1%; ``stack_gate.py`` OK with the plan-report frame at
+  2496 B and 7088 B total static frames for ``blob_graph.cpp`` (limits 4096 B per
+  function / 7168 B per TU).

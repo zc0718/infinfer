@@ -39,8 +39,9 @@ guards:
   (``infr_container_plan_hint``; see :doc:`../architecture/adr-e3-v8-external-weights`).
 - ``format/blob_graph.h`` -- graph image decoding, planning, needs-vs-caps preflight
   (``infr_blob_graph_plan_preflight``), the deterministic Plan report
-  (``infr_blob_graph_plan_report``, including opt-in P1 reuse and P2 reachability DCE
-  reporting; see :doc:`../architecture/adr-e1-plan-stage`) and translation into graph
+  (``infr_blob_graph_plan_report``, including opt-in P1 reuse, P2 reachability DCE
+  reporting and P3 fusion decisions; see :doc:`../architecture/adr-e1-plan-stage`), the
+  matching P0/P2 table emitter (``infr_blob_graph_build_plan``) and translation into graph
   tables.
 
 Operator vocabulary
