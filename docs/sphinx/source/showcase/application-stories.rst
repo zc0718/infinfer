@@ -1,5 +1,5 @@
-Eight device stories: control, vision, audio and LLM
-====================================================
+Nine application stories: control, markets, vision, audio and LLM
+===============================================================
 
 .. admonition:: Scope of this page
 
@@ -9,8 +9,9 @@ Eight device stories: control, vision, audio and LLM
    reference, or the full measured record (see :doc:`../evidence/evidence`).
 
 Most readers arrive with a scene in mind, not a feature list: *can a small device read a
-handwritten digit, hold a control loop, find objects in an image, hear a keyword,
-emit tokens, or keep a model tuned while a motor ages?* This section puts the scenes
+handwritten digit, hold a control loop, choose among market arms, find objects in an
+image, hear a keyword, emit tokens, or keep a model tuned while a motor ages?* This
+section puts the scenes
 first. Every story is written the same way:
 
 - **Scene** — the user need and the visible result.
@@ -40,6 +41,11 @@ At a glance
        encoder and applied-voltage data while a simulated motor ages; final static
        error at 100 rad/s is 0.0097 rad/s against 17.5 rad/s for a frozen head.
      - ``host`` + simulated plant; physical motor **not yet**
+   * - :doc:`nn-mab`
+     - A 63-parameter neural contextual bandit predicts rewards for three
+       Treasury-yield arms and explores with UCB; terminal wealth 1.187941 against
+       1.090588 for equal weight on the 2019–2024 host replay.
+     - ``host`` public Treasury data; target timing and cost model **not yet**
    * - :doc:`digit-recognizer`
      - The same 37,160 B ``.infr`` reads handwritten digits on a Cortex-M4 model and
        an AArch64 Linux target (historical asset not shipped; see the page's not-yet note).

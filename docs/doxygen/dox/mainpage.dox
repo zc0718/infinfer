@@ -74,6 +74,7 @@
  *     its own voltage and encoder data.
  *     \li `adaptive-pid.cxx` — adapt PID gains in place on a 10 ms plant.
  *     \li `adaptive-thermal.cxx` — the same learner on a 100 ms thermal plant.
+ *     \li `nn-mab.cxx` — a neural contextual bandit over public Treasury yields.
  *     \li `digit-recognizer.cxx` — a trained 37,160 B MNIST CNN on the public graph API.
  *     \li `vision-detector.cxx` — the advanced detector-plus-NMS branch.
  *     \li `real-time-audio.cxx` — two int8 operator calls for a keyword model.
@@ -87,6 +88,7 @@
  *     自身电压与编码器数据在线微调。
  *     \li `adaptive-pid.cxx` —— 在 10 ms 对象上就地调整 PID 增益。
  *     \li `adaptive-thermal.cxx` —— 同一学习器用于 100 ms 热对象。
+ *     \li `nn-mab.cxx` —— 公开国债收益率上的神经上下文老虎机。
  *     \li `digit-recognizer.cxx` —— 经公开图 API 跑训练好的 37,160 B MNIST CNN。
  *     \li `vision-detector.cxx` —— 进阶的检测器加 NMS 分支。
  *     \li `real-time-audio.cxx` —— 关键词模型的两次 int8 算子调用。

@@ -1,0 +1,71 @@
+/*!
+ * @example nn-mab.cxx
+ *
+ * @par [en] A neural contextual bandit over three Treasury-yield arms; the graph predicts next-day rewards and UCB explores.
+ * @par [zh] 一个面向三个国债收益率臂的神经上下文老虎机；图预测次日收益，UCB 负责探索。
+ *
+ * @section nn_mab_shows [en] What the example shows [zh] 这个例子展示了什么
+ * @par [en] A 6 -> 6 -> 3 graph in INFR_GRAPH_STEP mode maps six normalised yield-curve features to three arm rewards.
+ *      The caller adds a deterministic UCB bonus, picks an arm, writes the realised reward into the chosen arm's target
+ *      slot, runs forward once more for the masked squared loss, calls infr_graph_backward, and updates the 63 graph
+ *      parameters with infr_graph_step. The three arms are simplified carry-plus-duration proxies for cash, a 2-year
+ *      Treasury and a 10-year Treasury; the input is the public U.S. Treasury daily par yield curve (2019-2024).
+ * @par [zh] 一张处于 INFR_GRAPH_STEP 模式的 6 -> 6 -> 3 图把六个归一化收益率曲线特征映射到三个臂的预测收益。调用方加上
+ *      确定性 UCB 探索项、选臂、把实现收益写入被选臂的目标槽、再前向一次得到掩码平方损失，调用 infr_graph_backward，
+ *      并用 infr_graph_step 更新 63 个图参数。三个臂是现金、2 年期与 10 年期国债的简化 carry+久期代理；输入是公开的
+ *      美国财政部每日平价收益率曲线（2019–2024）。
+ *
+ * @section nn_mab_numbers [en] The numbers behind the figure [zh] 图背后的数字
+ * @par [en] The host demo evaluates 1,479 days after a 22-day warm-up. Terminal wealth starts at 1.0; max drawdown is
+ *      relative to the running peak. The result is one fixed configuration on one public-data sample, not a claim of
+ *      trading alpha; there are no transaction costs, financing spreads, taxes or slippage.
+ *
+ * | policy | terminal wealth | max drawdown (%) | picks/share (cash / 2Y / 10Y) |
+ * |---|---|---|---|
+ * | neural UCB | 1.187941 | 1.6479 | 1117 / 341 / 21 |
+ * | neural greedy | 1.158466 | 0.0000 | 1479 / 0 / 0 |
+ * | tabular UCB | 1.173866 | 2.3926 | 769 / 699 / 11 |
+ * | equal weight | 1.090588 | 9.2251 | — |
+ * | fixed cash | 1.158466 | 0.0000 | — |
+ * | fixed 2-year | 1.114263 | 6.0925 | — |
+ * | fixed 10-year | 0.996100 | 23.3642 | — |
+ * | best fixed, hindsight | 1.158466 | 0.0000 | — |
+ *
+ * \image html ALL_nn_mab.png "Cumulative wealth and 60-day neural-UCB arm shares on the public Treasury-yield sample; host proxy, not investment advice" width=760
+ *
+ * @par [zh] 宿主机演示在 22 天预热后评估 1,479 天。终值从 1.0 开始；最大回撤相对运行峰值。结果只是在一个公开数据样本上
+ *      的一套固定配置，不是交易 alpha 主张；没有交易成本、融资价差、税费或滑点。
+ *
+ * | policy | terminal wealth | max drawdown (%) | picks/share (cash / 2Y / 10Y) |
+ * |---|---|---|---|
+ * | neural UCB | 1.187941 | 1.6479 | 1117 / 341 / 21 |
+ * | neural greedy | 1.158466 | 0.0000 | 1479 / 0 / 0 |
+ * | tabular UCB | 1.173866 | 2.3926 | 769 / 699 / 11 |
+ * | equal weight | 1.090588 | 9.2251 | — |
+ * | fixed cash | 1.158466 | 0.0000 | — |
+ * | fixed 2-year | 1.114263 | 6.0925 | — |
+ * | fixed 10-year | 0.996100 | 23.3642 | — |
+ * | best fixed, hindsight | 1.158466 | 0.0000 | — |
+ *
+ * \image html ALL_nn_mab.png "公开国债收益率样本上的累计财富与 60 日神经 UCB 选臂份额；宿主机代理，不是投资建议" width=760
+ *
+ * @section nn_mab_run [en] Build and run [zh] 构建与运行
+ * @par [en] Run `python3 docs/sphinx/scripts/nn_mab_case/run_case.py --refresh --check`. It downloads the official
+ *      Treasury CSV into the local cache, builds the library and demo with the documented plain-compiler flags,
+ *      runs the demo, prints the summary and requires two reruns to produce byte-identical matrix and trace files.
+ * @par [zh] 运行 `python3 docs/sphinx/scripts/nn_mab_case/run_case.py --refresh --check`。它把官方财政部 CSV 下载到本地
+ *      缓存，用文档化的纯编译器参数构建库与示例，运行示例、打印摘要，并要求两次运行产生逐字节相同的矩阵与轨迹文件。
+ *
+ * @par [en] What it is not: not a trading system, not investment advice, not a claim of alpha, not a cost or slippage
+ *      model, not a target timing measurement, and not general training. The arms are duration-approximated proxies;
+ *      the page reports only what this host run produced.
+ * @par [zh] 不是什么：不是交易系统，不是投资建议，不是 alpha 主张，不含成本或滑点模型，不是目标端时序测量，也不是
+ *      通用训练。三个臂是久期近似代理；本页只报告这次宿主机运行得到的数字。
+ *
+ * @include nn-mab.cxx
+ *
+ * @note [en] Link the C++ and C archives produced by the documentation build or by Conan.
+ * @note [zh] 链接文档构建或 Conan 产出的 C++ 与 C 归档库。
+ *
+ * @since 0.1.0
+ */

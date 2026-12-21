@@ -283,7 +283,7 @@ A1.2 implements the P0 report skeleton in ``src/format/blob_graph.cpp``:
   ``constants`` APIs and output bytes are unchanged.
 
 A1.3.2 runtime workspace reuse notes
------------------------------------
+------------------------------------
 
 A1.3.2 adds an opt-in runtime consumer for the P1 lane plan:
 
@@ -305,7 +305,7 @@ A1.3.2 adds an opt-in runtime consumer for the P1 lane plan:
   ``workspace_peak`` (and ``infr_graph_slot_data`` with the shared lane addresses).
 
 A1.4.1 P2 reachability DCE notes
--------------------------------
+--------------------------------
 
 A1.4.1 adds the report-side P2 analysis without changing the legacy plan/build path:
 

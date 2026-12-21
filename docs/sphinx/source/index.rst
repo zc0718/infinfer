@@ -26,7 +26,7 @@ Where to start
    * - New to the library
      - :doc:`getting-started/first-run` — load one artifact and run one forward pass
    * - Evaluating what it enables
-     - :doc:`showcase/application-stories` — eight application stories with visible
+     - :doc:`showcase/application-stories` — nine application stories with visible
        results and honest status badges
    * - Trying to understand the design
      - :doc:`architecture/principles` — the abstraction ladder and the map of the
@@ -59,6 +59,7 @@ Contents
    showcase/application-stories
    showcase/adaptive-pid
    showcase/motor-aging
+   showcase/nn-mab
    showcase/digit-recognizer
    showcase/yolo-object-recognition
    showcase/real-time-audio
