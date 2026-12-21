@@ -376,3 +376,71 @@ TEST(BlobGraphPublic, NamedSlotBitsReachTheTranslatedGraphSlot) {
     EXPECT_EQ(1U, translated.persistent);
     EXPECT_EQ(INFR_WEIGHT_K_MAJOR_TILE4, translated.quant.weight_layout);
 }
+
+TEST(BlobGraphPublic, PlanReportMatchesP0PlanAndIsDeterministic) {
+    const std::vector<unsigned char> bytes = read_bytes(fixture_dir() + "/detector.blob");
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<uint32_t>(bytes.size()), &blob));
+    infr_blob_plan plan{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan(&blob, &plan));
+
+    infr_plan_report first{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, nullptr, &first, nullptr));
+    EXPECT_EQ(sizeof(infr_plan_report), first.struct_size);
+    EXPECT_EQ(INFR_PLAN_REPORT_VERSION, first.version);
+    EXPECT_EQ(static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE), first.pass_mask);
+    EXPECT_EQ(plan.slot_count, first.slot_count);
+    EXPECT_EQ(plan.node_count, first.node_count);
+    EXPECT_EQ(plan.edge_count, first.edge_count);
+    EXPECT_EQ(plan.param_bytes, first.param_bytes);
+    EXPECT_EQ(plan.state_bytes, first.state_floor);
+    EXPECT_EQ(plan.state_bytes, first.state_peak);
+    EXPECT_EQ(plan.workspace_bytes, first.workspace_floor);
+    EXPECT_EQ(plan.workspace_bytes, first.workspace_peak);
+    EXPECT_EQ(0U, first.external_count);
+    EXPECT_EQ(0U, first.external_bytes);
+    EXPECT_EQ(0U, first.prepack_bytes);
+    EXPECT_EQ(0U, first.scratch_peak);
+    EXPECT_EQ(0U, first.reused_slot_count);
+    EXPECT_EQ(0U, first.alias_count);
+    EXPECT_EQ(0U, first.dropped_node_count);
+    EXPECT_EQ(0U, first.decision_count);
+    EXPECT_EQ(static_cast<uint32_t>(INFR_PLAN_HINT_NONE), first.hint_state);
+    EXPECT_EQ(0U, first.hint_mismatch_mask);
+
+    infr_plan_report second{};
+    infr_plan_options options{};
+    options.pass_mask = static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE);
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, &options, &second, nullptr));
+    EXPECT_EQ(0U, std::memcmp(&first, &second, sizeof(first)));
+}
+
+TEST(BlobGraphPublic, PlanReportRefusesBadOptionsAndUnopenedBlob) {
+    const std::vector<unsigned char> bytes = read_bytes(fixture_dir() + "/detector.blob");
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<uint32_t>(bytes.size()), &blob));
+    infr_plan_report report{};
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_plan_report(nullptr, nullptr, &report, nullptr));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_plan_report(&blob, nullptr, nullptr, nullptr));
+    infr_blob_graph unopened{};
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_plan_report(&unopened, nullptr, &report, nullptr));
+
+    infr_plan_options options{};
+    options.struct_size = 1U;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_plan_report(&blob, &options, &report, nullptr));
+    options = {};
+    options.version = 2U;
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan_report(&blob, &options, &report, nullptr));
+    options = {};
+    options.flags = 1U;
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan_report(&blob, &options, &report, nullptr));
+    options = {};
+    options.pass_mask = static_cast<uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE);
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan_report(&blob, &options, &report, nullptr));
+    options = {};
+    options.decision_capacity = 1U;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_plan_report(&blob, &options, &report, nullptr));
+    report = {};
+    report.struct_size = 1U;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_plan_report(&blob, nullptr, &report, nullptr));
+}

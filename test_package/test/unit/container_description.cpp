@@ -850,3 +850,66 @@ TEST(ContainerDescription, PlanHintRefusesMalformedPayloads) {
   ASSERT_NE(nullptr, why);
   EXPECT_NE(std::string::npos, std::string(why).find("plan-hint section CRC32 mismatch"));
 }
+
+TEST(ContainerDescription, PlanReportReadsExternalWeightsAndHintAdvisory) {
+  const Bytes table = external_table({
+      {0U, 1U, 0U, 16U, 0U},
+      {3U, 1U, 16U, 8U, 0U},
+  });
+  const Bytes matching = build_container({
+      {INFR_SECTION_GRAPH, 1U, graph_header_v2()},
+      {INFR_SECTION_TENSORS, 0U, table},
+      {INFR_SECTION_PLAN, 0U, plan_hint(0U, 0U, 0U)},
+  });
+  infr_blob_graph blob{};
+  ASSERT_EQ(INFR_OK, infr_blob_graph_open(matching.data(), static_cast<std::uint32_t>(matching.size()),
+                                          &blob));
+  EXPECT_EQ(1U, blob.container);
+  EXPECT_EQ(matching.data(), blob.image);
+  EXPECT_EQ(matching.size(), blob.image_len);
+  infr_plan_report report{};
+  ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, nullptr, &report, nullptr));
+  EXPECT_EQ(2U, report.external_count);
+  EXPECT_EQ(24U, report.external_bytes);
+  EXPECT_EQ(static_cast<std::uint32_t>(INFR_PLAN_HINT_MATCH), report.hint_state);
+  EXPECT_EQ(0U, report.hint_mismatch_mask);
+
+  const Bytes mismatching = build_container({
+      {INFR_SECTION_GRAPH, 1U, graph_header_v2()},
+      {INFR_SECTION_PLAN, 0U, plan_hint(4U, 2U, 128U)},
+  });
+  ASSERT_EQ(INFR_OK, infr_blob_graph_open(mismatching.data(), static_cast<std::uint32_t>(mismatching.size()),
+                                          &blob));
+  report = {};
+  ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, nullptr, &report, nullptr));
+  EXPECT_EQ(static_cast<std::uint32_t>(INFR_PLAN_HINT_MISMATCH), report.hint_state);
+  EXPECT_EQ(static_cast<std::uint32_t>(INFR_PLAN_HINT_MISMATCH_SLOT_COUNT) |
+                static_cast<std::uint32_t>(INFR_PLAN_HINT_MISMATCH_NODE_COUNT) |
+                static_cast<std::uint32_t>(INFR_PLAN_HINT_MISMATCH_WORKSPACE_BYTES),
+            report.hint_mismatch_mask);
+
+  const Bytes no_hint = build_container({{INFR_SECTION_GRAPH, 1U, graph_header_v2()}});
+  ASSERT_EQ(INFR_OK, infr_blob_graph_open(no_hint.data(), static_cast<std::uint32_t>(no_hint.size()), &blob));
+  report = {};
+  ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, nullptr, &report, nullptr));
+  EXPECT_EQ(0U, report.external_count);
+  EXPECT_EQ(0U, report.external_bytes);
+  EXPECT_EQ(static_cast<std::uint32_t>(INFR_PLAN_HINT_NONE), report.hint_state);
+
+  Bytes bad = table;
+  bad[0] ^= 0xFFU;
+  const Bytes malformed = build_container({
+      {INFR_SECTION_GRAPH, 1U, graph_header_v2()},
+      {INFR_SECTION_TENSORS, 0U, bad},
+  });
+  ASSERT_EQ(INFR_OK, infr_blob_graph_open(malformed.data(), static_cast<std::uint32_t>(malformed.size()), &blob));
+  report = {};
+  EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan_report(&blob, nullptr, &report, nullptr));
+
+  const Bytes bare = graph_header_v2();
+  ASSERT_EQ(INFR_OK, infr_blob_graph_open(bare.data(), static_cast<std::uint32_t>(bare.size()), &blob));
+  EXPECT_EQ(0U, blob.container);
+  report = {};
+  ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, nullptr, &report, nullptr));
+  EXPECT_EQ(static_cast<std::uint32_t>(INFR_PLAN_HINT_NONE), report.hint_state);
+}
