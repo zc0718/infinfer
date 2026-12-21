@@ -988,6 +988,7 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
     const auto* image = static_cast<const uint8_t*>(bytes);
     const uint8_t* graph = image;
     uint32_t graph_len = byte_len;
+    bool is_container = false;
 
     /* A `.infr` is a container around a graph, but the ONNX importer writes the bare graph first
      * and the container is wrapped around it afterwards, so both land here. The container check is
@@ -998,6 +999,7 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
     infr_container container{};
     const char* why = nullptr;
     if (infr_container_open(&container, bytes, byte_len, &why) == INFR_OK) {
+        is_container = true;
         infr_capability_gap gap{};
         if (infr_container_check_requirements(&container, &gap, &why) != INFR_OK) {
             return INFR_ERR_UNSUPPORTED;
@@ -1076,6 +1078,9 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
     out->node_count = node_count;
     out->slot_count = slot_count;
     out->ready = 1U;
+    out->image = image;
+    out->image_len = byte_len;
+    out->container = is_container ? 1U : 0U;
     return INFR_OK;
 }
 
@@ -1300,6 +1305,58 @@ infr_status translate_blob_plan(const infr_blob_graph* blob, infr_blob_plan* out
     return INFR_OK;
 }
 
+infr_status read_plan_container_metadata(const infr_blob_graph* blob, const infr_blob_plan& plan,
+                                         infr_plan_report* out) {
+    if ((blob->container == 0U) || (blob->image == nullptr) || (blob->image_len == 0U)) {
+        return INFR_OK;
+    }
+    infr_container container{};
+    const char* why = nullptr;
+    const infr_status opened = infr_container_open(&container, blob->image, blob->image_len, &why);
+    if (opened != INFR_OK) {
+        return opened;
+    }
+    uint32_t count = 0U;
+    const infr_status counted = infr_container_external_count(&container, &count, &why);
+    if (counted != INFR_OK) {
+        return counted;
+    }
+    uint64_t bytes = 0U;
+    for (uint32_t i = 0U; i < count; ++i) {
+        infr_external_weight record{};
+        const infr_status got = infr_container_external_at(&container, i, &record, &why);
+        if (got != INFR_OK) {
+            return got;
+        }
+        bytes += record.length;
+    }
+    out->external_count = count;
+    out->external_bytes = bytes;
+
+    infr_plan_hint hint{};
+    hint.struct_size = sizeof(hint);
+    const infr_status hinted = infr_container_plan_hint(&container, &hint, &why);
+    if (hinted == INFR_OK) {
+        uint32_t mask = 0U;
+        if (hint.slot_count != plan.slot_count) {
+            mask |= static_cast<uint32_t>(INFR_PLAN_HINT_MISMATCH_SLOT_COUNT);
+        }
+        if (hint.node_count != plan.node_count) {
+            mask |= static_cast<uint32_t>(INFR_PLAN_HINT_MISMATCH_NODE_COUNT);
+        }
+        if (hint.workspace_bytes != plan.workspace_bytes) {
+            mask |= static_cast<uint32_t>(INFR_PLAN_HINT_MISMATCH_WORKSPACE_BYTES);
+        }
+        out->hint_state = static_cast<uint32_t>(mask == 0U ? INFR_PLAN_HINT_MATCH : INFR_PLAN_HINT_MISMATCH);
+        out->hint_mismatch_mask = mask;
+    } else if (hinted == INFR_ERR_UNSUPPORTED) {
+        out->hint_state = static_cast<uint32_t>(INFR_PLAN_HINT_NONE);
+    } else {
+        return hinted;
+    }
+    return INFR_OK;
+}
+
 } // namespace
 
 infr_status infr_blob_graph_plan(const infr_blob_graph* blob, infr_blob_plan* out) {
@@ -1342,6 +1399,65 @@ infr_status infr_blob_graph_plan_preflight(const infr_blob_graph* blob, infr_pla
     if ((out->deficit_slots != 0U) || (out->deficit_nodes != 0U)) {
         return INFR_ERR_BUFFER_TOO_SMALL;
     }
+    return INFR_OK;
+}
+
+infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_plan_options* options,
+                                        infr_plan_report* report, infr_plan_decision* decisions) {
+    if ((blob == nullptr) || (report == nullptr) || (blob->ready == 0U)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if ((report->struct_size != 0U) && (report->struct_size < static_cast<uint32_t>(sizeof(*report)))) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    infr_plan_options defaults{};
+    const infr_plan_options* opts = options != nullptr ? options : &defaults;
+    if ((opts->struct_size != 0U) && (opts->struct_size < static_cast<uint32_t>(sizeof(*opts)))) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if ((opts->version != 0U) && (opts->version != INFR_PLAN_OPTIONS_VERSION)) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (opts->flags != 0U) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if ((opts->decision_capacity != 0U) && (decisions == nullptr)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const uint32_t requested =
+        opts->pass_mask == 0U ? static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) : opts->pass_mask;
+    if ((requested & ~static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE)) != 0U) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+
+    infr_blob_plan plan{};
+    const infr_status translated = translate_blob_plan(blob, &plan);
+    if (translated != INFR_OK) {
+        return translated;
+    }
+    if ((plan.slot_count > INFR_GRAPH_MAX_SLOTS) || (plan.node_count > INFR_GRAPH_MAX_NODES)) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+
+    infr_plan_report result{};
+    result.struct_size = static_cast<uint32_t>(sizeof(result));
+    result.version = INFR_PLAN_REPORT_VERSION;
+    result.pass_mask = static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE);
+    result.slot_count = plan.slot_count;
+    result.node_count = plan.node_count;
+    result.edge_count = plan.edge_count;
+    result.param_bytes = plan.param_bytes;
+    result.state_floor = plan.state_bytes;
+    result.state_peak = plan.state_bytes;
+    result.workspace_floor = plan.workspace_bytes;
+    result.workspace_peak = plan.workspace_bytes;
+    result.hint_state = static_cast<uint32_t>(INFR_PLAN_HINT_NONE);
+    const infr_status metadata = read_plan_container_metadata(blob, plan, &result);
+    if (metadata != INFR_OK) {
+        return metadata;
+    }
+    (void)decisions;
+    *report = result;
     return INFR_OK;
 }
 

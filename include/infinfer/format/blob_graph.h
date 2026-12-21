@@ -202,6 +202,23 @@ typedef struct infr_blob_graph {
      * @brief [zh] `infr_blob_graph_open` 校验过头文件之后为 `1`。
      */
     uint8_t ready;
+    /**
+     * @brief [en] The original bytes passed to `infr_blob_graph_open`; borrowed. Equal to
+     *        `graph` for a bare graph and the container start for a `.infr` image.
+     * @brief [zh] 传给 `infr_blob_graph_open` 的原始字节；借来的。裸图时与 `graph` 相同，
+     *        `.infr` 映像时指向容器起点。
+     */
+    const uint8_t *image;
+    /**
+     * @brief [en] Byte length of `image`.
+     * @brief [zh] `image` 的字节长度。
+     */
+    uint32_t image_len;
+    /**
+     * @brief [en] Nonzero when `image` is an `.infr` container rather than a bare graph.
+     * @brief [zh] 非零表示 `image` 是 `.infr` 容器而不是裸图。
+     */
+    uint8_t container;
 } infr_blob_graph;
 
 /**
@@ -337,6 +354,137 @@ typedef struct infr_plan_preflight {
 } infr_plan_preflight;
 
 /**
+ * @brief [en] Version stamped into `infr_plan_options` and `infr_plan_report`.
+ * @brief [zh] 写入 `infr_plan_options` 与 `infr_plan_report` 的版本号。
+ * @since 0.1.0
+ */
+#define INFR_PLAN_OPTIONS_VERSION 1U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+#define INFR_PLAN_REPORT_VERSION 1U  /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+
+/**
+ * @brief [en] Plan passes selected through `infr_plan_options.pass_mask`.
+ * @brief [zh] 通过 `infr_plan_options.pass_mask` 选择的计划阶段。
+ * @since 0.1.0
+ * @note [en] P0 is the default and always applied; P1..P4 are explicit opt-ins.
+ * @note [zh] P0 是默认且始终执行；P1..P4 需显式选择。
+ */
+typedef enum infr_plan_pass { /* NOLINT(performance-enum-size) */
+                              INFR_PLAN_PASS_P0_CANONICALIZE = 1,
+                              INFR_PLAN_PASS_P1_LIVENESS_REUSE = 2,
+                              INFR_PLAN_PASS_P2_DCE_FOLD = 4,
+                              INFR_PLAN_PASS_P3_FUSE_DECISION = 8,
+                              INFR_PLAN_PASS_P4_VENDOR = 16
+} infr_plan_pass;
+
+/**
+ * @brief [en] How an advisory v8 `INFRPLAN` hint related to the graph-derived report.
+ * @brief [zh] v8 `INFRPLAN` 提示与图推导报告之间的关系。
+ * @since 0.1.0
+ */
+typedef enum infr_plan_hint_state { /* NOLINT(performance-enum-size) */
+                                    INFR_PLAN_HINT_NONE = 0,
+                                    INFR_PLAN_HINT_MATCH = 1,
+                                    INFR_PLAN_HINT_MISMATCH = 2
+} infr_plan_hint_state;
+
+/**
+ * @brief [en] Bits in `infr_plan_report.hint_mismatch_mask`.
+ * @brief [zh] `infr_plan_report.hint_mismatch_mask` 中的位。
+ * @since 0.1.0
+ */
+typedef enum infr_plan_hint_mismatch { /* NOLINT(performance-enum-size) */
+                                       INFR_PLAN_HINT_MISMATCH_SLOT_COUNT = 1,
+                                       INFR_PLAN_HINT_MISMATCH_NODE_COUNT = 2,
+                                       INFR_PLAN_HINT_MISMATCH_WORKSPACE_BYTES = 4
+} infr_plan_hint_mismatch;
+
+/**
+ * @brief [en] Caller-owned options for the Plan report entry point.
+ * @brief [zh] Plan 报告入口的调用方选项。
+ * @since 0.1.0
+ * @note [en] A null options pointer or an all-zero record means P0 canonicalize only.
+ * @note [zh] options 为空指针或全零记录时表示只执行 P0 canonicalize。
+ */
+typedef struct infr_plan_options {
+    /** @brief [en] Size of this record; zero means legacy default. @brief [zh] 本记录字节数；0 表示默认。 */
+    uint32_t struct_size;
+    /** @brief [en] Options contract version; zero or `INFR_PLAN_OPTIONS_VERSION`. @brief [zh] 选项契约版本；0 或 `INFR_PLAN_OPTIONS_VERSION`。 */
+    uint32_t version;
+    /** @brief [en] Requested pass bits. @brief [zh] 请求的阶段位。 */
+    uint32_t pass_mask;
+    /** @brief [en] Reserved flags; schema 1 requires zero. @brief [zh] 保留标志；schema 1 要求为零。 */
+    uint32_t flags;
+    /** @brief [en] Capacity of the optional decision array. @brief [zh] 可选决策数组的容量。 */
+    uint32_t decision_capacity;
+} infr_plan_options;
+
+/**
+ * @brief [en] Caller-owned Plan report counters; deterministic and pointer-free.
+ * @brief [zh] 调用方拥有的 Plan 报告计数；确定且不含指针。
+ * @since 0.1.0
+ */
+typedef struct infr_plan_report {
+    /** @brief [en] Size of this record; set by the call. @brief [zh] 本记录字节数；由调用写入。 */
+    uint32_t struct_size;
+    /** @brief [en] Report contract version (`INFR_PLAN_REPORT_VERSION`). @brief [zh] 报告契约版本（`INFR_PLAN_REPORT_VERSION`）。 */
+    uint32_t version;
+    /** @brief [en] Passes actually applied. @brief [zh] 实际应用的阶段位。 */
+    uint32_t pass_mask;
+    /** @brief [en] Translated slot count. @brief [zh] 翻译后的槽数。 */
+    uint32_t slot_count;
+    /** @brief [en] Translated node count, lowering chains included. @brief [zh] 翻译后的节点数，含降级链。 */
+    uint32_t node_count;
+    /** @brief [en] Operand-id entries. @brief [zh] 操作数编号项数。 */
+    uint32_t edge_count;
+    /** @brief [en] Inline parameter and channel-table bytes. @brief [zh] 内联参数与通道表字节数。 */
+    uint32_t param_bytes;
+    /** @brief [en] Declared external-weight records. @brief [zh] 声明式外部权重记录数。 */
+    uint32_t external_count;
+    /** @brief [en] Total declared external-weight payload bytes. @brief [zh] 声明式外部权重载荷总字节数。 */
+    uint64_t external_bytes;
+    /** @brief [en] Caller-owned prepacked bytes planned; zero when none. @brief [zh] 计划中的调用方预打包字节数；没有则为 0。 */
+    uint32_t prepack_bytes;
+    /** @brief [en] Persistent-leg floor. @brief [zh] 持久腿下界。 */
+    uint32_t state_floor;
+    /** @brief [en] Persistent-leg planned peak. @brief [zh] 持久腿计划峰值。 */
+    uint32_t state_peak;
+    /** @brief [en] Workspace/activation-leg floor. @brief [zh] 工作区/激活腿下界。 */
+    uint32_t workspace_floor;
+    /** @brief [en] Workspace/activation-leg planned peak. @brief [zh] 工作区/激活腿计划峰值。 */
+    uint32_t workspace_peak;
+    /** @brief [en] Forward scratch planned beyond the slot table; zero under P0. @brief [zh] 槽表之外计划的前向 scratch；P0 为 0。 */
+    uint32_t scratch_peak;
+    /** @brief [en] Slots sharing a buffer under reuse; zero under P0. @brief [zh] 复用下共享缓冲的槽数；P0 为 0。 */
+    uint32_t reused_slot_count;
+    /** @brief [en] View aliases preserved in the plan; zero under P0. @brief [zh] 计划中保留的视图别名数；P0 为 0。 */
+    uint32_t alias_count;
+    /** @brief [en] Nodes removed by DCE/folding; zero under P0. @brief [zh] 被 DCE/折叠删除的节点数；P0 为 0。 */
+    uint32_t dropped_node_count;
+    /** @brief [en] Stable decision records written. @brief [zh] 写入的稳定决策记录数。 */
+    uint32_t decision_count;
+    /** @brief [en] `infr_plan_hint_state` value. @brief [zh] `infr_plan_hint_state` 值。 */
+    uint32_t hint_state;
+    /** @brief [en] `infr_plan_hint_mismatch` mask. @brief [zh] `infr_plan_hint_mismatch` 掩码。 */
+    uint32_t hint_mismatch_mask;
+} infr_plan_report;
+
+/**
+ * @brief [en] One pointer-free Plan decision record.
+ * @brief [zh] 一条不含指针的 Plan 决策记录。
+ * @since 0.1.0
+ */
+typedef struct infr_plan_decision {
+    /** @brief [en] Pass bit that produced the decision. @brief [zh] 产生该决策的阶段位。 */
+    uint32_t pass;
+    /** @brief [en] Node index, or zero when not node-scoped. @brief [zh] 节点下标；非节点级时为 0。 */
+    uint32_t node_index;
+    /** @brief [en] Stable choice code. @brief [zh] 稳定的选择码。 */
+    uint32_t choice;
+    /** @brief [en] Stable detail code. @brief [zh] 稳定的细节码。 */
+    uint32_t detail;
+} infr_plan_decision;
+
+/**
  * @brief [en] Find the graph inside an `.infr` container and validate its header.
  * @brief [zh] 在 `.infr` 容器里找到图并校验其头。
  * @return [en] INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL pointer, an image shorter than
@@ -448,6 +596,43 @@ infr_status infr_blob_graph_plan(const infr_blob_graph *blob, infr_blob_plan *ou
  * @since 0.1.0
  */
 infr_status infr_blob_graph_plan_preflight(const infr_blob_graph *blob, infr_plan_preflight *out);
+
+/**
+ * @brief [en] Run the deterministic P0 canonicalize plan and fill a resource report.
+ * @brief [zh] 运行确定性的 P0 canonicalize 计划并填写资源报告。
+ * @param blob [en] A graph opened by `infr_blob_graph_open`.
+ * @param blob [zh] 由 `infr_blob_graph_open` 打开的图。
+ * @param options [en] Optional options; null or an all-zero record means P0 only.
+ * @param options [zh] 可选选项；空指针或全零记录表示只执行 P0。
+ * @param report [en] Receives the deterministic report; `struct_size` may be zero or at least
+ *        `sizeof(infr_plan_report)`.
+ * @param report [zh] 接收确定性报告；`struct_size` 可以为 0，或者不小于
+ *        `sizeof(infr_plan_report)`。
+ * @param decisions [en] Optional caller array for stable decision records; at least
+ *        `options->decision_capacity` entries when that capacity is nonzero.
+ * @param decisions [zh] 可选的调用方决策记录数组；当 `options->decision_capacity` 非零时至少
+ *        提供该数量的项。
+ * @return [en] `INFR_OK` when P0 translation succeeds and fits the compiled capacities;
+ *         `INFR_ERR_INVALID_ARGUMENT` for a null report/blob, an unopened graph, a short
+ *         `struct_size`, or a missing decision array for a nonzero capacity;
+ *         `INFR_ERR_UNSUPPORTED` for an unknown options version/flags/pass bit or an image
+ *         outside the translation's vocabulary; otherwise the same translation status as
+ *         `infr_blob_graph_plan`. Malformed optional v8 external-weight or plan-hint data
+ *         returns the container reader's refusal status.
+ * @return [zh] P0 翻译成功且不超过编译入容量时返回 `INFR_OK`；空报告/blob、未打开的图、
+ *         `struct_size` 过短或非零容量却没有决策数组时返回 `INFR_ERR_INVALID_ARGUMENT`；
+ *         选项版本/标志/阶段位未知或映像超出翻译词表时返回 `INFR_ERR_UNSUPPORTED`；其他
+ *         翻译状态与 `infr_blob_graph_plan` 相同。畸形的可选 v8 外部权重或 plan-hint 数据
+ *         会返回容器读取器的拒绝状态。
+ * @note [en] The report never trusts a v8 `INFRPLAN` hint: counts come from the graph walk and
+ *       the hint is compared afterwards. External weights are reported, not bound; binding is
+ *       C-02.
+ * @note [zh] 报告绝不信任 v8 `INFRPLAN` 提示：计数来自图遍历，提示只用于事后比对。外部权重
+ *       只报告不绑定；绑定属于 C-02。
+ * @since 0.1.0
+ */
+infr_status infr_blob_graph_plan_report(const infr_blob_graph *blob, const infr_plan_options *options,
+                                        infr_plan_report *report, infr_plan_decision *decisions);
 
 /**
  * @brief [en] Fill the two tables `infr_graph_init` wants from a decoded image: typed parameters

@@ -96,6 +96,20 @@ Decisions: `G-76`, `G-565`
 | 6 | `layout` | `G-803` | required memory layout for the query | ☐ |
 | 7 | `quant_params` | `G-803` | optional quantisation record describing scales/zero points | ☐ |
 
+## `infr_blob_graph`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `graph` | `G-847` | borrowed graph-section bytes inside the caller image | ☐ |
+| 2 | `graph_len` | `G-847` | byte length of the graph section | ☐ |
+| 3 | `version` | `G-847` | decoded graph record version | ☐ |
+| 4 | `node_count` | `G-847` | node records in the graph section | ☐ |
+| 5 | `slot_count` | `G-847` | slot records in the graph section | ☐ |
+| 6 | `ready` | `G-847` | one once the header has been validated | ☐ |
+| 7 | `image` | `G-847` | borrowed original image bytes passed to open | ☐ |
+| 8 | `image_len` | `G-847` | byte length of the original image | ☐ |
+| 9 | `container` | `G-847` | nonzero when the image is an .infr container rather than a bare graph | ☐ |
+
 ## `infr_blob_plan`
 
 | # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
@@ -298,6 +312,15 @@ Decisions: `G-76`, `G-565`
 | 13 | `modes` | `G-840` | handler capability bitmask: eval mandatory, grad/step optional, validated at graph init | ☐ |
 | 14 | `backward` | `G-840` | optional reverse callback required when modes declares grad or step | ☐ |
 
+## `infr_plan_decision`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `pass` | `G-847` | Plan pass bit that produced the decision | ☐ |
+| 2 | `node_index` | `G-847` | node index, or zero when the decision is not node-scoped | ☐ |
+| 3 | `choice` | `G-847` | stable choice code for the decision | ☐ |
+| 4 | `detail` | `G-847` | stable detail code for the decision | ☐ |
+
 ## `infr_plan_hint`
 
 | # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
@@ -308,6 +331,16 @@ Decisions: `G-76`, `G-565`
 | 4 | `slot_count` | `G-814` | advisory slot count hint | ☐ |
 | 5 | `node_count` | `G-814` | advisory node count hint | ☐ |
 | 6 | `workspace_bytes` | `G-814` | advisory workspace byte estimate | ☐ |
+
+## `infr_plan_options`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-847` | sizes the public Plan options record for additive ABI evolution | ☐ |
+| 2 | `version` | `G-847` | Plan options contract version checked by the report entry point | ☐ |
+| 3 | `pass_mask` | `G-847` | requested Plan pass bits; zero means P0 canonicalize only | ☐ |
+| 4 | `flags` | `G-847` | reserved option flags; schema 1 requires zero | ☐ |
+| 5 | `decision_capacity` | `G-847` | capacity of the optional caller-owned decision array | ☐ |
 
 ## `infr_plan_preflight`
 
@@ -320,6 +353,32 @@ Decisions: `G-76`, `G-565`
 | 5 | `available_nodes` | `G-817` | compiled profile graph node capacity used for the deficit | ☐ |
 | 6 | `deficit_slots` | `G-817` | slots over capacity; zero when the translated plan fits | ☐ |
 | 7 | `deficit_nodes` | `G-817` | nodes over capacity; zero when the translated plan fits | ☐ |
+
+## `infr_plan_report`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-847` | sizes the public Plan report record for additive ABI evolution | ☐ |
+| 2 | `version` | `G-847` | Plan report contract version stamped by the call | ☐ |
+| 3 | `pass_mask` | `G-847` | passes actually applied to this report | ☐ |
+| 4 | `slot_count` | `G-847` | translated slot table extent | ☐ |
+| 5 | `node_count` | `G-847` | translated node table extent, lowering chains included | ☐ |
+| 6 | `edge_count` | `G-847` | operand-id entries the translated nodes need | ☐ |
+| 7 | `param_bytes` | `G-847` | inline typed parameter and channel-table bytes | ☐ |
+| 8 | `external_count` | `G-847` | declared v8 external-weight record count; reported only | ☐ |
+| 9 | `external_bytes` | `G-847` | declared v8 external-weight payload bytes; binding stays C-02 | ☐ |
+| 10 | `prepack_bytes` | `G-847` | caller-owned prepacked bytes planned by the selected pass; zero under P0 | ☐ |
+| 11 | `state_floor` | `G-847` | persistent-leg lower bound from the canonical translation | ☐ |
+| 12 | `state_peak` | `G-847` | persistent-leg planned peak; equal to floor under P0 | ☐ |
+| 13 | `workspace_floor` | `G-847` | workspace or activation-leg lower bound from the canonical translation | ☐ |
+| 14 | `workspace_peak` | `G-847` | workspace or activation-leg planned peak; equal to floor under P0 | ☐ |
+| 15 | `scratch_peak` | `G-847` | forward scratch planned beyond the slot table; zero under P0 | ☐ |
+| 16 | `reused_slot_count` | `G-847` | slots sharing a buffer under a reuse pass; zero under P0 | ☐ |
+| 17 | `alias_count` | `G-847` | view aliases preserved in the plan; zero under P0 | ☐ |
+| 18 | `dropped_node_count` | `G-847` | nodes removed by DCE or folding; zero under P0 | ☐ |
+| 19 | `decision_count` | `G-847` | stable decision records available for the caller | ☐ |
+| 20 | `hint_state` | `G-847` | advisory v8 plan-hint comparison state (none/match/mismatch) | ☐ |
+| 21 | `hint_mismatch_mask` | `G-847` | which graph-derived counts disagreed with the v8 plan hint | ☐ |
 
 ## `infr_quant`
 

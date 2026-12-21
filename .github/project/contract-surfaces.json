@@ -785,6 +785,61 @@
         {"field": "feature_isa", "decision": "G-822", "why": "effective profile ISA list as a canonical borrowed static string"},
         {"field": "feature_vlen_bits", "decision": "G-822", "why": "effective profile RISC-V VLEN bits when declared"}
       ]
+    },
+    "infr_plan_options": {
+      "fields": [
+        {"field": "struct_size", "decision": "G-847", "why": "sizes the public Plan options record for additive ABI evolution"},
+        {"field": "version", "decision": "G-847", "why": "Plan options contract version checked by the report entry point"},
+        {"field": "pass_mask", "decision": "G-847", "why": "requested Plan pass bits; zero means P0 canonicalize only"},
+        {"field": "flags", "decision": "G-847", "why": "reserved option flags; schema 1 requires zero"},
+        {"field": "decision_capacity", "decision": "G-847", "why": "capacity of the optional caller-owned decision array"}
+      ]
+    },
+    "infr_plan_report": {
+      "fields": [
+        {"field": "struct_size", "decision": "G-847", "why": "sizes the public Plan report record for additive ABI evolution"},
+        {"field": "version", "decision": "G-847", "why": "Plan report contract version stamped by the call"},
+        {"field": "pass_mask", "decision": "G-847", "why": "passes actually applied to this report"},
+        {"field": "slot_count", "decision": "G-847", "why": "translated slot table extent"},
+        {"field": "node_count", "decision": "G-847", "why": "translated node table extent, lowering chains included"},
+        {"field": "edge_count", "decision": "G-847", "why": "operand-id entries the translated nodes need"},
+        {"field": "param_bytes", "decision": "G-847", "why": "inline typed parameter and channel-table bytes"},
+        {"field": "external_count", "decision": "G-847", "why": "declared v8 external-weight record count; reported only"},
+        {"field": "external_bytes", "decision": "G-847", "why": "declared v8 external-weight payload bytes; binding stays C-02"},
+        {"field": "prepack_bytes", "decision": "G-847", "why": "caller-owned prepacked bytes planned by the selected pass; zero under P0"},
+        {"field": "state_floor", "decision": "G-847", "why": "persistent-leg lower bound from the canonical translation"},
+        {"field": "state_peak", "decision": "G-847", "why": "persistent-leg planned peak; equal to floor under P0"},
+        {"field": "workspace_floor", "decision": "G-847", "why": "workspace or activation-leg lower bound from the canonical translation"},
+        {"field": "workspace_peak", "decision": "G-847", "why": "workspace or activation-leg planned peak; equal to floor under P0"},
+        {"field": "scratch_peak", "decision": "G-847", "why": "forward scratch planned beyond the slot table; zero under P0"},
+        {"field": "reused_slot_count", "decision": "G-847", "why": "slots sharing a buffer under a reuse pass; zero under P0"},
+        {"field": "alias_count", "decision": "G-847", "why": "view aliases preserved in the plan; zero under P0"},
+        {"field": "dropped_node_count", "decision": "G-847", "why": "nodes removed by DCE or folding; zero under P0"},
+        {"field": "decision_count", "decision": "G-847", "why": "stable decision records available for the caller"},
+        {"field": "hint_state", "decision": "G-847", "why": "advisory v8 plan-hint comparison state (none/match/mismatch)"},
+        {"field": "hint_mismatch_mask", "decision": "G-847", "why": "which graph-derived counts disagreed with the v8 plan hint"}
+      ]
+    },
+    "infr_plan_decision": {
+      "fields": [
+        {"field": "pass", "decision": "G-847", "why": "Plan pass bit that produced the decision"},
+        {"field": "node_index", "decision": "G-847", "why": "node index, or zero when the decision is not node-scoped"},
+        {"field": "choice", "decision": "G-847", "why": "stable choice code for the decision"},
+        {"field": "detail", "decision": "G-847", "why": "stable detail code for the decision"}
+      ]
+    },
+    "infr_blob_graph": {
+      "fields": [
+        {"field": "graph", "decision": "G-847", "why": "borrowed graph-section bytes inside the caller image"},
+        {"field": "graph_len", "decision": "G-847", "why": "byte length of the graph section"},
+        {"field": "version", "decision": "G-847", "why": "decoded graph record version"},
+        {"field": "node_count", "decision": "G-847", "why": "node records in the graph section"},
+        {"field": "slot_count", "decision": "G-847", "why": "slot records in the graph section"},
+        {"field": "ready", "decision": "G-847", "why": "one once the header has been validated"},
+        {"field": "image", "decision": "G-847", "why": "borrowed original image bytes passed to open"},
+        {"field": "image_len", "decision": "G-847", "why": "byte length of the original image"},
+        {"field": "container", "decision": "G-847", "why": "nonzero when the image is an .infr container rather than a bare graph"}
+      ]
     }
   },
   "kernel_signature": "const void *const *inputs, void *const *outputs, uint32_t element_count, const infr_quant *quant",
