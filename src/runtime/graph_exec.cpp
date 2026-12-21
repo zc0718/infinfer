@@ -593,9 +593,179 @@ infr_status infr_op_handler_unregister(const char* name) {
     return INFR_OK;
 }
 
-infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_graph_slot* slots, uint32_t slot_count,
-                            const infr_graph_node* nodes, uint32_t node_count, infr_workspace* workspace,
-                            infr_activation_region* activation, infr_state_region* state) {
+namespace {
+
+constexpr uint32_t kReuseMaxSlots = 96U;
+constexpr uint32_t kReuseNodeLimit = 65534U;
+constexpr uint8_t kReuseSlotUsed = 1U;
+constexpr uint8_t kReuseSlotOutput = 2U;
+
+infr_status plan_eval_workspace_reuse(const infr_graph_slot* slots, uint32_t slot_count, const infr_graph_node* nodes,
+                                      uint32_t node_count, infr_workspace* workspace, infr_graph* graph) {
+    if ((slot_count > kReuseMaxSlots) || (node_count > kReuseNodeLimit)) {
+        return INFR_OK;
+    }
+    for (uint32_t s = 0U; s < slot_count; ++s) {
+        if (reshape_source_of(nodes, node_count, s) != UINT32_MAX) {
+            return INFR_OK;
+        }
+    }
+    uint16_t first[kReuseMaxSlots]{};
+    uint16_t last[kReuseMaxSlots]{};
+    uint8_t flags[kReuseMaxSlots]{};
+    for (uint32_t s = 0U; s < kReuseMaxSlots; ++s) {
+        first[s] = UINT16_MAX;
+    }
+    for (uint32_t s = 0U; s < slot_count; ++s) {
+        if ((slots[s].is_parameter == 0U) && (slots[s].persistent == 0U)) {
+            flags[s] = kReuseSlotUsed;
+            const uint64_t raw =
+                static_cast<uint64_t>(slots[s].elem_count) * infr_detail_dtype_size(slot_dtype(slots[s]));
+            if (raw > (static_cast<uint64_t>(UINT32_MAX) - (alignof(float) - 1U))) {
+                return INFR_OK;
+            }
+        }
+    }
+    const uint16_t total = static_cast<uint16_t>(node_count);
+    for (uint32_t n = 0U; n < node_count; ++n) {
+        const infr_graph_node& node = nodes[n];
+        const uint16_t at = static_cast<uint16_t>(n);
+        const bool input_decl = (node.op != nullptr) && (std::strcmp(node.op, "input") == 0);
+        const bool output_decl = (node.op != nullptr) && (std::strcmp(node.op, "output") == 0);
+        for (uint32_t i = 0U; i < node.input_count; ++i) {
+            const uint32_t id = node.inputs[i];
+            if ((id < slot_count) && ((flags[id] & kReuseSlotUsed) != 0U)) {
+                if (at > last[id]) {
+                    last[id] = at;
+                }
+                if (output_decl) {
+                    flags[id] = static_cast<uint8_t>(flags[id] | kReuseSlotOutput);
+                }
+            }
+        }
+        for (uint32_t i = 0U; i < node.output_count; ++i) {
+            const uint32_t id = node.outputs[i];
+            if ((id < slot_count) && ((flags[id] & kReuseSlotUsed) != 0U)) {
+                const uint16_t first_at = input_decl ? 0U : at;
+                if (first_at < first[id]) {
+                    first[id] = first_at;
+                }
+                if (at > last[id]) {
+                    last[id] = at;
+                }
+            }
+        }
+    }
+
+    uint8_t order[kReuseMaxSlots]{};
+    uint32_t order_count = 0U;
+    for (uint32_t s = 0U; s < slot_count; ++s) {
+        if ((flags[s] & kReuseSlotUsed) == 0U) {
+            continue;
+        }
+        if (first[s] == UINT16_MAX) {
+            first[s] = 0U;
+        }
+        if (((flags[s] & kReuseSlotOutput) != 0U) && (total > last[s])) {
+            last[s] = total;
+        }
+        if (last[s] < first[s]) {
+            last[s] = first[s];
+        }
+        order[order_count++] = static_cast<uint8_t>(s);
+    }
+    auto less = [&](uint8_t a, uint8_t b) {
+        if (first[a] != first[b]) {
+            return first[a] < first[b];
+        }
+        if (last[a] != last[b]) {
+            return last[a] < last[b];
+        }
+        return a < b;
+    };
+    for (uint32_t i = 1U; i < order_count; ++i) {
+        const uint8_t key = order[i];
+        uint32_t j = i;
+        while ((j > 0U) && less(key, order[j - 1U])) {
+            order[j] = order[j - 1U];
+            --j;
+        }
+        order[j] = key;
+    }
+
+    uint32_t lane_bytes[kReuseMaxSlots]{};
+    uint16_t lane_free[kReuseMaxSlots]{};
+    uint8_t lane_of[kReuseMaxSlots]{};
+    uint32_t lane_count = 0U;
+    for (uint32_t k = 0U; k < order_count; ++k) {
+        const uint32_t id = order[k];
+        const size_t raw = static_cast<size_t>(slots[id].elem_count) * infr_detail_dtype_size(slot_dtype(slots[id]));
+        const uint32_t bytes = static_cast<uint32_t>((raw + (alignof(float) - 1U)) & ~(alignof(float) - 1U));
+        uint32_t best_ge = UINT32_MAX;
+        uint32_t best_ge_bytes = UINT32_MAX;
+        uint32_t best_lt = UINT32_MAX;
+        uint32_t best_lt_bytes = 0U;
+        for (uint32_t l = 0U; l < lane_count; ++l) {
+            if (lane_free[l] >= first[id]) {
+                continue;
+            }
+            if (lane_bytes[l] >= bytes) {
+                if ((best_ge == UINT32_MAX) || (lane_bytes[l] < best_ge_bytes)) {
+                    best_ge = l;
+                    best_ge_bytes = lane_bytes[l];
+                }
+            } else if ((best_lt == UINT32_MAX) || (lane_bytes[l] > best_lt_bytes)) {
+                best_lt = l;
+                best_lt_bytes = lane_bytes[l];
+            }
+        }
+        const uint32_t chosen = best_ge != UINT32_MAX ? best_ge : best_lt;
+        if (chosen != UINT32_MAX) {
+            if (bytes > lane_bytes[chosen]) {
+                lane_bytes[chosen] = bytes;
+            }
+            lane_free[chosen] = last[id];
+            lane_of[id] = static_cast<uint8_t>(chosen + 1U);
+        } else {
+            if (lane_count >= kReuseMaxSlots) {
+                return INFR_OK;
+            }
+            lane_free[lane_count] = last[id];
+            lane_bytes[lane_count] = bytes;
+            lane_of[id] = static_cast<uint8_t>(lane_count + 1U);
+            lane_count += 1U;
+        }
+    }
+    for (uint32_t l = 0U; l < lane_count; ++l) {
+        void* base = nullptr;
+        const infr_status status = infr_workspace_alloc(workspace, lane_bytes[l], alignof(float), &base);
+        if (status != INFR_OK) {
+            return status;
+        }
+        graph->grad[l] = base;
+    }
+    for (uint32_t s = 0U; s < slot_count; ++s) {
+        if ((flags[s] & kReuseSlotUsed) == 0U) {
+            continue;
+        }
+        const uint8_t tag = lane_of[s];
+        if ((tag == 0U) || (tag > lane_count)) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        graph->data[s] = graph->grad[tag - 1U];
+    }
+    for (uint32_t l = 0U; l < lane_count; ++l) {
+        graph->grad[l] = nullptr;
+    }
+    return INFR_OK;
+}
+
+} // namespace
+
+static infr_status graph_init_impl(infr_graph* graph, infr_graph_mode mode, const infr_graph_slot* slots,
+                                   uint32_t slot_count, const infr_graph_node* nodes, uint32_t node_count,
+                                   infr_workspace* workspace, infr_activation_region* activation,
+                                   infr_state_region* state, uint32_t flags) {
     if (graph == nullptr || slots == nullptr || nodes == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
@@ -605,9 +775,16 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
     if (node_count == 0U || node_count > INFR_GRAPH_MAX_NODES) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
+    if ((flags & ~static_cast<uint32_t>(INFR_GRAPH_INIT_REUSE_WORKSPACE)) != 0U) {
+        return INFR_ERR_UNSUPPORTED;
+    }
     const bool retains = mode == INFR_GRAPH_GRAD || mode == INFR_GRAPH_STEP;
     if (mode != INFR_GRAPH_EVAL && !retains) {
         return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const bool reuse_workspace = (flags & static_cast<uint32_t>(INFR_GRAPH_INIT_REUSE_WORKSPACE)) != 0U;
+    if (reuse_workspace && retains) {
+        return INFR_ERR_UNSUPPORTED;
     }
     if (retains ? activation == nullptr : workspace == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -983,6 +1160,14 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
         *graph = infr_graph{};
     };
 
+    if (reuse_workspace) {
+        const infr_status reuse_status =
+            plan_eval_workspace_reuse(slots, slot_count, nodes, node_count, workspace, graph);
+        if (reuse_status != INFR_OK) {
+            rollback();
+            return reuse_status;
+        }
+    }
     /* Allocation happens only after the whole graph is known to be well formed.
    * Parameters go to the persist leg, everything else to whichever leg the mode
    * names, and gradients get their own buffers because `exp`/`sigmoid`/`tanh`'s
@@ -1001,6 +1186,9 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
          * 在唯一能被观察到的地方——预算——上的差别。指针由下面的第二趟填，因为源槽的 id 可能比它
          * 喂的那个视图更大。 */
         if (reshape_source_of(nodes, node_count, s) != UINT32_MAX) {
+            continue;
+        }
+        if (graph->data[s] != nullptr) {
             continue;
         }
         /* Sized by the slot's own element width. Before this line every slot got four bytes per
@@ -1057,6 +1245,19 @@ infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_
         }
     }
     return INFR_OK;
+}
+
+infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_graph_slot* slots, uint32_t slot_count,
+                            const infr_graph_node* nodes, uint32_t node_count, infr_workspace* workspace,
+                            infr_activation_region* activation, infr_state_region* state) {
+    return graph_init_impl(graph, mode, slots, slot_count, nodes, node_count, workspace, activation, state, 0U);
+}
+
+infr_status infr_graph_init_ex(infr_graph* graph, infr_graph_mode mode, const infr_graph_slot* slots,
+                               uint32_t slot_count, const infr_graph_node* nodes, uint32_t node_count,
+                               infr_workspace* workspace, infr_activation_region* activation, infr_state_region* state,
+                               uint32_t flags) {
+    return graph_init_impl(graph, mode, slots, slot_count, nodes, node_count, workspace, activation, state, flags);
 }
 
 infr_status infr_graph_init_profile(infr_graph* graph, infr_graph_mode mode, const infr_graph_slot* slots,

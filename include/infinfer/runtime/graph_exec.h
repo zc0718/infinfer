@@ -784,6 +784,58 @@ infr_status infr_graph_init(infr_graph *graph, infr_graph_mode mode, const infr_
                             infr_activation_region *activation, infr_state_region *state);
 
 /**
+ * @brief [en] Optional flags for `infr_graph_init_ex`.
+ * @brief [zh] `infr_graph_init_ex` 的可选标志。
+ * @since 0.1.0
+ */
+typedef enum infr_graph_init_flags { /* NOLINT(performance-enum-size) */
+                                     /**
+                                      * @brief [en] Reuse non-overlapping EVAL workspace slot buffers.
+                                      * @brief [zh] 复用 EVAL 下生命周期不重叠的工作区槽缓冲。
+                                      */
+                                     INFR_GRAPH_INIT_REUSE_WORKSPACE = 1
+} infr_graph_init_flags;
+
+/**
+ * @brief [en] `infr_graph_init` with explicit optional flags.
+ * @brief [zh] 带显式可选标志的 `infr_graph_init`。
+ * @param graph [en] Graph to initialize; same contract as `infr_graph_init`.
+ * @param graph [zh] 要初始化的图；契约同 `infr_graph_init`。
+ * @param mode [en] Execution mode; reuse is limited to `INFR_MODE_EVAL`.
+ * @param mode [zh] 执行模式；复用仅限 `INFR_MODE_EVAL`。
+ * @param slots [en] Slot table; same shape and ownership as `infr_graph_init`.
+ * @param slots [zh] 槽表；形状与所有权同 `infr_graph_init`。
+ * @param slot_count [en] Number of slots in `slots`.
+ * @param slot_count [zh] `slots` 中的槽数。
+ * @param nodes [en] Node table; same validation as `infr_graph_init`.
+ * @param nodes [zh] 节点表；校验同 `infr_graph_init`。
+ * @param node_count [en] Number of nodes in `nodes`.
+ * @param node_count [zh] `nodes` 中的节点数。
+ * @param workspace [en] Borrowed workspace leg, advanced by allocations.
+ * @param workspace [zh] 借用的工作区腿，分配会推进其游标。
+ * @param activation [en] Optional persistent activation leg, unchanged.
+ * @param activation [zh] 可选的持久激活腿，行为不变。
+ * @param state [en] Optional persistent state leg, unchanged.
+ * @param state [zh] 可选的持久状态腿，行为不变。
+ * @param flags [en] `infr_graph_init_flags` bits; zero is identical to `infr_graph_init`.
+ * @param flags [zh] `infr_graph_init_flags` 位；0 与 `infr_graph_init` 等价。
+ * @return [en] Same as `infr_graph_init`; `INFR_ERR_UNSUPPORTED` for unknown flags, or for
+ *         `INFR_GRAPH_INIT_REUSE_WORKSPACE` with `GRAD`/`STEP`. When reuse is requested but the
+ *         graph is outside the bounded tracker (more than 96 slots, more than 65534 nodes, or
+ *         contains a `reshape` view), the call falls back to sequential allocation and still
+ *         succeeds; compare `infr_workspace_used` with the P1 plan report to observe it.
+ * @return [zh] 与 `infr_graph_init` 相同；未知标志、或在 `GRAD`/`STEP` 下请求
+ *         `INFR_GRAPH_INIT_REUSE_WORKSPACE` 返回 `INFR_ERR_UNSUPPORTED`。请求复用但图超出
+ *         有界追踪器（超过 96 个槽、超过 65534 个节点或含 `reshape` 视图）时回退顺序分配并
+ *         仍成功；可用 `infr_workspace_used` 与 P1 plan 报告对账观察。
+ * @since 0.1.0
+ */
+infr_status infr_graph_init_ex(infr_graph *graph, infr_graph_mode mode, const infr_graph_slot *slots,
+                               uint32_t slot_count, const infr_graph_node *nodes, uint32_t node_count,
+                               infr_workspace *workspace, infr_activation_region *activation, infr_state_region *state,
+                               uint32_t flags);
+
+/**
  * @brief [en] Address of a slot's forward buffer, or null for an out-of-range
  * slot.
  * @brief [zh] 某槽前向缓冲的地址；槽 id 越界时为空。

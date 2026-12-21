@@ -299,7 +299,7 @@ struct PlanSink {
     }
 };
 
-constexpr uint32_t kLivenessMaxSlots = 128U;
+constexpr uint32_t kLivenessMaxSlots = 96U;
 constexpr uint32_t kLivenessNodeLimit = 65534U;
 constexpr uint8_t kSlotUsed = 1U;
 constexpr uint8_t kSlotWorkspace = 2U;
