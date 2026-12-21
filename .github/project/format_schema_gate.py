@@ -55,6 +55,7 @@ PROBE_SOURCE = r"""
 #include <vector>
 
 #include <infinfer/format/blob_graph.h>
+#include <infinfer/runtime/backend.h>
 #include <infinfer/runtime/graph.h>
 
 namespace probe_vocab {
@@ -63,6 +64,12 @@ namespace probe_vocab {
 
 extern "C" void *infr_graph_slot_data(const infr_graph *, uint32_t) { return nullptr; }
 extern "C" size_t infr_dtype_size(infr_dtype) { return 0U; }
+extern "C" uint32_t infr_backend_descriptor_count(void) { return 0U; }
+extern "C" const infr_backend_descriptor *infr_backend_descriptor_at(uint32_t) { return nullptr; }
+extern "C" infr_status infr_backend_descriptor_query(const infr_backend_descriptor *,
+                                                      const infr_backend_query *) {
+    return INFR_ERR_UNSUPPORTED;
+}
 
 static uint32_t op_code_of(const char *name) {
     for (const auto &row : probe_vocab::kOps) {

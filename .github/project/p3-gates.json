@@ -426,6 +426,13 @@
       "what": "layered target profiles resolve explicitly from metadata.json as the single source: schema and unknown-key checks, extends chains with cycle detection, references to existing board/toolchain records without copying, a deterministic merge and content-addressed hash shared with the template recipe, and a generated header view of the same effective values"
     },
     {
+      "id": "plan-stage",
+      "from": "project",
+      "status": "covered",
+      "by": "plan_gate.py",
+      "what": "A1.6 keeps the Plan-stage public API, implementation, evidence tests and docs together: the three Plan entry points, all pass/choice enums and report fields are declared; the report/emitter/constants implementations and shared liveness/P4 capability-query paths exist; named deterministic/reconciliation and P0..P4 tests remain; and ADR-E1 plus the C API reference keep the contract vocabulary"
+    },
+    {
       "id": "docshape",
       "from": "project",
       "status": "covered",
