@@ -256,11 +256,18 @@ A1.2 implementation notes
 A1.2 implements the P0 report skeleton in ``src/format/blob_graph.cpp``:
 
 - ``infr_blob_graph_plan_report`` validates options/report records, invokes the existing
-  canonical translation and writes the report; any requested pass outside P0 returns
-  ``INFR_ERR_UNSUPPORTED``.
+  canonical translation and writes the report. P0 and P1 are accepted; any requested pass
+  outside P0|P1 returns ``INFR_ERR_UNSUPPORTED``.
 - P0 leaves ``prepack_bytes``, ``scratch_peak``, ``reused_slot_count``, ``alias_count``
   and ``dropped_node_count`` at zero; ``state_peak == state_floor`` and
   ``workspace_peak == workspace_floor``.
+- A1.3.1 implements P1 liveness arithmetic at the report level: read/write intervals over
+  translated nodes feed a deterministic strict-non-overlap lane packer, filling
+  ``reused_slot_count`` and ``workspace_peak``. A slot may reuse a lane only when the old
+  interval ends before the new one begins; parameters and persistent slots stay on the
+  state leg. Graphs beyond the bounded internal tracker (128 slots / 65534 nodes) fall
+  back to ``reused_slot_count == 0`` and ``workspace_peak == workspace_floor`` without
+  failing. This is a planned peak, not yet a runtime allocation change (A1.3.2).
 - ``infr_blob_graph`` appends the borrowed ``image`` / ``image_len`` / ``container``
   origin fields so the report can reopen container metadata while the caller's image is
   alive. A bare graph reports zero external records and ``INFR_PLAN_HINT_NONE``.
@@ -276,8 +283,9 @@ Decisions recorded (2026-12-21, owner delegated ADR closure to agent)
 
 1. Accepted the public spelling ``infr_plan_options`` / ``infr_plan_report`` /
    ``infr_plan_decision`` and the ``infr_blob_graph_plan_report`` entry point.
-2. Accepted P0 as the only default pass; P1..P4 stay opt-in and are rejected as
-   unsupported until implemented with a measured baseline and red proof.
+2. Accepted P0 as the only default pass; P1 is opt-in and implemented at the report
+   level in A1.3.1; P2..P4 stay rejected as unsupported until implemented with a measured
+   baseline and red proof.
 3. Accepted ``external_count`` / ``external_bytes`` and hint state in the plan report
    while runtime slot binding remains a separate C-02 decision.
 4. Approved and implemented A1.2 (Plan skeleton + P0 canonicalize); A1.3+ remain open.
@@ -289,6 +297,9 @@ Evidence
   are deterministic; invalid options/unopened blobs are refused.
 - ``test_package/test/unit/container_description.cpp``: external-weight counts, plan-hint
   match/mismatch/none, malformed table refusal and bare graph behavior.
-- ``conan create . -s build_type=Debug --build=missing`` -> 787/787 passed;
-  ``gates.py all`` 3/3; ``bash .github/project/ci.sh`` rc=0; coverage lines 92.1% /
-  functions 99.4% / branches 70.3%.
+- ``test_package/test/unit/graph_blob_bridge.cpp``: P1 lane packing reports
+  ``workspace_peak < workspace_floor`` and ``reused_slot_count == 1`` on a four-slot
+  chain; P0 keeps peak equal to floor.
+- ``conan create . -s build_type=Debug --build=missing`` -> 788/788 passed;
+  ``gates.py all`` 3/3; ``bash .github/project/ci.sh`` rc=0; coverage lines 91.8% /
+  functions 98.7% / branches 70.1%.
