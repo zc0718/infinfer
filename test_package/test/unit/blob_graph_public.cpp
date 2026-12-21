@@ -415,6 +415,48 @@ TEST(BlobGraphPublic, PlanReportMatchesP0PlanAndIsDeterministic) {
     EXPECT_EQ(0U, std::memcmp(&first, &second, sizeof(first)));
 }
 
+TEST(BlobGraphPublic, BuildPlanMatchesP0ReportAndRefusesBadStorage) {
+    const std::vector<unsigned char> bytes = read_bytes(fixture_dir() + "/detector.blob");
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<uint32_t>(bytes.size()), &blob));
+    infr_plan_report report{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, nullptr, &report, nullptr));
+    ASSERT_GT(report.param_bytes, 0U);
+
+    std::vector<infr_graph_slot> slots(report.slot_count);
+    std::vector<infr_graph_node> nodes(report.node_count);
+    std::vector<std::uint32_t> edges(report.edge_count);
+    std::vector<std::uint64_t> param_storage((report.param_bytes + 7U) / 8U);
+    void* params = param_storage.data();
+    EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL,
+              infr_blob_graph_build_plan(&blob, nullptr, slots.data(), report.slot_count, nodes.data(),
+                                         report.node_count, edges.data(), report.edge_count, params,
+                                         report.param_bytes - 1U));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              infr_blob_graph_build_plan(&blob, nullptr, slots.data(), report.slot_count, nodes.data(),
+                                         report.node_count, edges.data(), report.edge_count,
+                                         static_cast<std::uint8_t*>(params) + 1U, report.param_bytes));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_build_plan(&blob, nullptr, slots.data(), report.slot_count,
+                                                  nodes.data(), report.node_count, edges.data(),
+                                                  report.edge_count, params, report.param_bytes));
+
+    infr_blob_plan legacy{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan(&blob, &legacy));
+    EXPECT_EQ(legacy.slot_count, report.slot_count);
+    EXPECT_EQ(legacy.node_count, report.node_count);
+    EXPECT_EQ(legacy.edge_count, report.edge_count);
+    EXPECT_EQ(legacy.param_bytes, report.param_bytes);
+    EXPECT_EQ(legacy.state_bytes, report.state_floor);
+    EXPECT_EQ(legacy.workspace_bytes, report.workspace_floor);
+
+    infr_plan_options options{};
+    options.pass_mask = static_cast<std::uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE);
+    options.decision_capacity = 1U;
+    ASSERT_EQ(INFR_OK, infr_blob_graph_build_plan(&blob, &options, slots.data(), report.slot_count,
+                                                  nodes.data(), report.node_count, edges.data(),
+                                                  report.edge_count, params, report.param_bytes));
+}
+
 TEST(BlobGraphPublic, PlanReportRefusesBadOptionsAndUnopenedBlob) {
     const std::vector<unsigned char> bytes = read_bytes(fixture_dir() + "/detector.blob");
     infr_blob_graph blob{};
