@@ -1220,6 +1220,119 @@ infr_status translate_blob_plan(const infr_blob_graph* blob, infr_blob_plan* out
     return translate_blob_plan_into(blob, sink, out);
 }
 
+constexpr uint32_t kDceBitsetWords = (INFR_GRAPH_MAX_SLOTS + 63U) / 64U;
+
+uint32_t activation_chain_node_count(ActKind kind) {
+    switch (kind) {
+    case ActKind::kNone:
+    case ActKind::kRelu:
+    case ActKind::kTanh:
+    case ActKind::kSigmoid:
+    case ActKind::kRelu6:
+    case ActKind::kHardSwish:
+        return 1U;
+    case ActKind::kSilu:
+    case ActKind::kReluN1To1:
+        return 2U;
+    case ActKind::kHardSigmoid:
+        return 3U;
+    case ActKind::kSignBit:
+        return 0U;
+    }
+    return 0U;
+}
+
+uint32_t translated_node_count_for_record(const infr_blob_node& node, const ActRow* act_row) {
+    if ((node.op == nullptr) || (act_row == nullptr)) {
+        return 0U;
+    }
+    if (strcmp(node.op, "activation") == 0) {
+        return activation_chain_node_count(act_row->kind);
+    }
+    if (act_row->kind == ActKind::kNone) {
+        return 1U;
+    }
+    const uint32_t chain = activation_chain_node_count(act_row->kind);
+    return chain == 0U ? 0U : (1U + chain);
+}
+
+bool dce_bit_is_set(const uint64_t* bits, uint32_t id) { return ((bits[id / 64U] >> (id % 64U)) & 1ULL) != 0ULL; }
+
+void dce_set_bit(uint64_t* bits, uint32_t id) { bits[id / 64U] |= 1ULL << (id % 64U); }
+
+/* A1.4.1 reachability DCE analysis over the translated plan: output declarations are the roots,
+ * and a raw node is live when any of its output slots is needed by a later node. Nodes are translated
+ * in record order, so one reverse walk propagates need through a valid DAG. Declaration records are
+ * retained; only unreachable computation records contribute to `dropped_node_count`. The count
+ * includes the activation-lowering chains the translator would emit for that record.
+ *
+ * A1.4.1 对翻译计划的 reachability DCE 分析：output 声明是根，一个原始节点只要任一输出槽被后续
+ * 节点需要就是活的。节点按记录顺序翻译，所以对合法 DAG 走一趟逆序即可传播需要。声明记录保留；
+ * 只有不可达的计算记录计入 `dropped_node_count`，计数包含该记录会生成的激活降级链。 */
+uint32_t count_dropped_translated_nodes(const infr_blob_graph* blob) {
+    if ((blob == nullptr) || (blob->slot_count > INFR_GRAPH_MAX_SLOTS)) {
+        return 0U;
+    }
+    uint64_t needed[kDceBitsetWords]{};
+    bool has_output_decl = false;
+    for (uint32_t i = 0U; i < blob->node_count; ++i) {
+        infr_blob_node node{};
+        if (infr_blob_graph_node(blob, i, &node) != INFR_OK) {
+            return 0U;
+        }
+        if ((node.op != nullptr) && (strcmp(node.op, "output") == 0)) {
+            has_output_decl = true;
+            for (uint32_t k = 0U; k < node.input_count; ++k) {
+                const uint32_t id = node.inputs[k];
+                if (id >= blob->slot_count) {
+                    return 0U;
+                }
+                dce_set_bit(needed, id);
+            }
+        }
+    }
+    if (!has_output_decl) {
+        return 0U;
+    }
+    uint32_t dropped = 0U;
+    for (uint32_t remaining = blob->node_count; remaining > 0U; --remaining) {
+        infr_blob_node node{};
+        if (infr_blob_graph_node(blob, remaining - 1U, &node) != INFR_OK || node.op == nullptr) {
+            return 0U;
+        }
+        if ((strcmp(node.op, "input") == 0) || (strcmp(node.op, "output") == 0)) {
+            continue;
+        }
+        bool live = false;
+        for (uint32_t k = 0U; k < node.output_count; ++k) {
+            const uint32_t id = node.outputs[k];
+            if (id >= blob->slot_count) {
+                return 0U;
+            }
+            if (dce_bit_is_set(needed, id)) {
+                live = true;
+            }
+        }
+        if (live) {
+            for (uint32_t k = 0U; k < node.input_count; ++k) {
+                const uint32_t id = node.inputs[k];
+                if (id >= blob->slot_count) {
+                    return 0U;
+                }
+                dce_set_bit(needed, id);
+            }
+            continue;
+        }
+        const ActRow* act_row = find_act(node.act);
+        const uint32_t count = translated_node_count_for_record(node, act_row);
+        if (count == 0U) {
+            return 0U;
+        }
+        dropped += count;
+    }
+    return dropped;
+}
+
 } // namespace
 
 extern "C" {
@@ -1651,8 +1764,9 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     if ((opts->decision_capacity != 0U) && (decisions == nullptr)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    const uint32_t supported =
-        static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) | static_cast<uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE);
+    const uint32_t supported = static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) |
+                               static_cast<uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE) |
+                               static_cast<uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD);
     const uint32_t requested =
         opts->pass_mask == 0U ? static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) : opts->pass_mask;
     if ((requested & ~supported) != 0U) {
@@ -1660,6 +1774,7 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     }
     const uint32_t applied = requested | static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE);
     const bool reuse = (applied & static_cast<uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE)) != 0U;
+    const bool dce = (applied & static_cast<uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD)) != 0U;
 
     infr_blob_plan plan{};
     uint32_t reused_slot_count = 0U;
@@ -1688,6 +1803,7 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
         }
         workspace_peak = plan.workspace_bytes;
     }
+    const uint32_t dropped_node_count = dce ? count_dropped_translated_nodes(blob) : 0U;
 
     infr_plan_report result{};
     result.struct_size = static_cast<uint32_t>(sizeof(result));
@@ -1702,6 +1818,7 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     result.workspace_floor = plan.workspace_bytes;
     result.workspace_peak = workspace_peak;
     result.reused_slot_count = reused_slot_count;
+    result.dropped_node_count = dropped_node_count;
     result.hint_state = static_cast<uint32_t>(INFR_PLAN_HINT_NONE);
     const infr_status metadata = read_plan_container_metadata(blob, plan, &result);
     if (metadata != INFR_OK) {

@@ -365,8 +365,11 @@ typedef struct infr_plan_preflight {
  * @brief [en] Plan passes selected through `infr_plan_options.pass_mask`.
  * @brief [zh] 通过 `infr_plan_options.pass_mask` 选择的计划阶段。
  * @since 0.1.0
- * @note [en] P0 is the default and always applied; P1..P4 are explicit opt-ins.
- * @note [zh] P0 是默认且始终执行；P1..P4 需显式选择。
+ * @note [en] P0 is the default and always applied; P1..P4 are explicit opt-ins. P2
+ *       currently performs reachability DCE reporting; bounded constant folding is not
+ *       applied yet.
+ * @note [zh] P0 是默认且始终执行；P1..P4 需显式选择。P2 当前执行 reachability DCE 报告；
+ *       有界常量折叠尚未应用。
  */
 typedef enum infr_plan_pass { /* NOLINT(performance-enum-size) */
                               INFR_PLAN_PASS_P0_CANONICALIZE = 1,
@@ -458,7 +461,7 @@ typedef struct infr_plan_report {
     uint32_t reused_slot_count;
     /** @brief [en] View aliases preserved in the plan; zero under P0. @brief [zh] 计划中保留的视图别名数；P0 为 0。 */
     uint32_t alias_count;
-    /** @brief [en] Nodes removed by DCE/folding; zero under P0. @brief [zh] 被 DCE/折叠删除的节点数；P0 为 0。 */
+    /** @brief [en] Nodes removed by P2 reachability DCE; zero under P0 or when P2 is not requested. @brief [zh] P2 reachability DCE 删除的节点数；P0 或未请求 P2 时为 0。 */
     uint32_t dropped_node_count;
     /** @brief [en] Stable decision records written. @brief [zh] 写入的稳定决策记录数。 */
     uint32_t decision_count;
@@ -598,8 +601,9 @@ infr_status infr_blob_graph_plan(const infr_blob_graph *blob, infr_blob_plan *ou
 infr_status infr_blob_graph_plan_preflight(const infr_blob_graph *blob, infr_plan_preflight *out);
 
 /**
- * @brief [en] Run the deterministic P0 canonicalize plan and fill a resource report.
- * @brief [zh] 运行确定性的 P0 canonicalize 计划并填写资源报告。
+ * @brief [en] Run the deterministic P0 plan with optional P1/P2 analysis and fill a resource
+ *        report.
+ * @brief [zh] 运行确定性的 P0 计划及可选 P1/P2 分析并填写资源报告。
  * @param blob [en] A graph opened by `infr_blob_graph_open`.
  * @param blob [zh] 由 `infr_blob_graph_open` 打开的图。
  * @param options [en] Optional options; null or an all-zero record means P0 only.
@@ -626,9 +630,12 @@ infr_status infr_blob_graph_plan_preflight(const infr_blob_graph *blob, infr_pla
  *         会返回容器读取器的拒绝状态。
  * @note [en] The report never trusts a v8 `INFRPLAN` hint: counts come from the graph walk and
  *       the hint is compared afterwards. External weights are reported, not bound; binding is
- *       C-02.
+ *       C-02. P2 reports reachability DCE over translated nodes without changing
+ *       `node_count`/`edge_count`; `dropped_node_count` counts removed computation nodes,
+ *       including lowered activation chains.
  * @note [zh] 报告绝不信任 v8 `INFRPLAN` 提示：计数来自图遍历，提示只用于事后比对。外部权重
- *       只报告不绑定；绑定属于 C-02。
+ *       只报告不绑定；绑定属于 C-02。P2 报告翻译后节点的 reachability DCE，不改变
+ *       `node_count`/`edge_count`；`dropped_node_count` 统计移除的计算节点（含激活降级链）。
  * @since 0.1.0
  */
 infr_status infr_blob_graph_plan_report(const infr_blob_graph *blob, const infr_plan_options *options,
