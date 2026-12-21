@@ -13,9 +13,10 @@ Plan stage and plan report (ADR-E1)
    **Status:** accepted 2026-12-21 (owner delegated ADR closure to the agent). A1.2
    implements the P0 report skeleton, A1.3.1 adds the P1 liveness/reuse report, A1.3.2
    adds opt-in EVAL runtime workspace reuse, A1.4.1 adds opt-in P2 reachability DCE
-   reporting, A1.4.2 adds opt-in P3 fusion-decision reporting, and A1.4.3 adds the
+   reporting, A1.4.2 adds opt-in P3 fusion-decision reporting, A1.4.3 adds the
    DCE-aware emitter ``infr_blob_graph_build_plan`` whose P2 tables and report counts
-   agree; the legacy plan/build APIs remain unchanged.
+   agree, and A1.4.4 adds bounded atomic constant folding with
+   ``infr_blob_graph_constants_plan``; the legacy plan/build APIs remain unchanged.
 
 Decision
 --------
@@ -94,8 +95,8 @@ Pass bits:
      - Opt-in after a measured baseline.
    * - ``INFR_PLAN_PASS_P2_DCE_FOLD``
      - Unreachable-node removal and bounded constant folding with a budget. A1.4.1
-       implements reachability DCE reporting and A1.4.3 makes P2 report and emitter omit
-       unreachable records; bounded folding is a follow-up.
+       implements reachability DCE reporting, A1.4.3 makes P2 report and emitter omit
+       unreachable records, and A1.4.4 folds bounded constant-input F32 ReLU records.
      - Opt-in; disabled in training unless explicitly requested.
    * - ``INFR_PLAN_PASS_P3_FUSE_DECISION``
      - Decide whether a fused kernel is actually available; otherwise keep the lowered
@@ -170,10 +171,12 @@ the total ``decision_count`` so it can retry.
 The query entry point is ``infr_blob_graph_plan_report`` with the opened blob, options,
 a caller-owned report pointer and optional decision array. The table emitter is
 ``infr_blob_graph_build_plan``: with P0 or absent options it writes the same tables as
-``infr_blob_graph_build``; with P2 it omits unreachable computation records, so callers
-allocate capacities from a P2 report with the same options. Its options/translation
-status matches the report, and ``decision_capacity`` is ignored because this entry point
-writes no decision records.
+``infr_blob_graph_build``; with P2 it omits unreachable records and bounded-folded
+constant ReLU records, so callers allocate capacities from a P2 report with the same
+options. Folded outputs become parameter slots; pair the emitter with
+``infr_blob_graph_constants_plan`` using the same options. Its options/translation status
+matches the report, and ``decision_capacity`` is ignored because this entry point writes
+no decision records.
 
 Plan hint and external-weight boundary
 --------------------------------------
@@ -337,8 +340,8 @@ emitter without changing the legacy P0 path:
   path falls back to the full translated plan with ``dropped_node_count == 0``; malformed
   records still return the translation/validation refusal status. The legacy P0 plan and
   build APIs remain unchanged.
-- Bounded constant folding is not applied yet; P2 currently implements reachability DCE
-  only. P3 is handled by A1.4.2 and P4 remains refused with ``INFR_ERR_UNSUPPORTED``.
+- A1.4.4 adds the bounded constant-folding slice of P2 (see below). P3 is handled by
+  A1.4.2; P4 remains refused with ``INFR_ERR_UNSUPPORTED``.
 
 A1.4.2 P3 fusion-decision notes
 -------------------------------
@@ -379,6 +382,28 @@ A1.4.3 gives the P2 liveness analysis a real consumer:
   with the legacy plan, short-buffer/invalid-option refusal, and parameter-buffer
   alignment.
 
+A1.4.4 bounded constant-folding notes
+-------------------------------------
+
+A1.4.4 adds an atomic, bounded fold under P2 without changing the wire format or
+runtime kernel ABI:
+
+- Candidate records are live single-node F32 ``activation``/``relu`` records (one input,
+  one output) whose input is an image constant slot (F32, unquantized, payload length
+  ``elements * 4``) or an earlier folded output, whose output is a non-constant F32 slot
+  of the same shape, and whose input/output slot ids fit the packed fold table.
+- The budget is at most 4 folded records, 64 elements per record and 128 elements total.
+  If any eligible candidate exceeds a bound, folding is disabled for the entire graph
+  (the DCE result is kept and the original tables are emitted).
+- Folded outputs become parameter slots on the state leg; ``infr_blob_graph_constants_plan``
+  writes their values in record order using the same ``x > 0 ? x : 0`` F32 rule as the
+  scalar relu kernel, then fills lowering-synthesized constants over the retained records.
+  ``infr_blob_graph_constants`` stays the P0/legacy pair; callers must pass the same
+  options to the plan emitter and the plan-aware constants fill.
+- Tests compare folded P0/P2 outputs bit-for-bit, cover a two-record chain, exercise the
+  budget fallback and verify DCE keeps lowering constants aligned when dead records
+  precede live ones.
+
 Decisions recorded (2026-12-21, owner delegated ADR closure to agent)
 ---------------------------------------------------------------------
 
@@ -386,16 +411,16 @@ Decisions recorded (2026-12-21, owner delegated ADR closure to agent)
    ``infr_plan_decision`` and the ``infr_blob_graph_plan_report`` entry point.
 2. Accepted P0 as the only default pass; P1 is opt-in, implemented at the report level
    in A1.3.1 and as opt-in EVAL runtime reuse in A1.3.2; P2 is opt-in, A1.4.1
-   implements its reachability DCE report and A1.4.3 consumes it in
-   ``infr_blob_graph_build_plan`` (bounded folding is a follow-up); P3 is opt-in and
-   A1.4.2 records its lowered-chain decisions; P4 stays rejected as unsupported until
-   implemented with a measured baseline and red proof.
+   implements its reachability DCE report, A1.4.3 consumes it in
+   ``infr_blob_graph_build_plan`` and A1.4.4 adds bounded constant folding; P3 is
+   opt-in and A1.4.2 records its lowered-chain decisions; P4 stays rejected as
+   unsupported until implemented with a measured baseline and red proof.
 3. Accepted ``external_count`` / ``external_bytes`` and hint state in the plan report
    while runtime slot binding remains a separate C-02 decision.
 4. Approved and implemented A1.2 (Plan skeleton + P0 canonicalize), A1.3.1 (P1
    liveness/reuse report), A1.3.2 (opt-in EVAL runtime workspace reuse), A1.4.1 (P2
-   reachability DCE report), A1.4.2 (P3 fusion-decision report) and A1.4.3 (DCE-aware
-   emitter); A1.4 bounded constant folding and A1.5+ remain open.
+   reachability DCE report), A1.4.2 (P3 fusion-decision report), A1.4.3 (DCE-aware
+   emitter) and A1.4.4 (bounded constant folding); A1.5+ remain open.
 
 Evidence
 --------
@@ -429,8 +454,15 @@ Evidence
   produce P3 ``KEEP_LOWERED`` decisions in record order, that a capacity-one array is
   partially filled while ``decision_count`` reports both, and that a null array with
   capacity zero is valid.
-- ``conan create . -s build_type=Debug --build=missing`` -> 794/794 passed;
-  ``gates.py all`` 3/3; ``bash .github/project/ci.sh`` rc=0; coverage lines 91.5% /
+- ``test_package/test/unit/graph_blob_bridge.cpp``:
+  ``PlanReportP2FoldsConstantReluWithBudget`` checks the P0/P2 extents and state/workspace
+  floors, bit-identical folded forward output, the two-record chain, the all-or-nothing
+  budget fallback and ``constants_plan`` option refusal;
+  ``PlanBuildDceKeepsLoweringConstantsAligned`` checks DCE with dead and live
+  hard-sigmoid lowerings produces bit-identical forward output after
+  ``infr_blob_graph_constants_plan``.
+- ``conan create . -s build_type=Debug --build=missing`` -> 796/796 passed;
+  ``gates.py all`` 3/3; ``bash .github/project/ci.sh`` rc=0; coverage lines 91.4% /
   functions 98.9% / branches 70.1%; ``stack_gate.py`` OK with the plan-report frame at
-  2496 B and 7088 B total static frames for ``blob_graph.cpp`` (limits 4096 B per
+  2240 B and 7144 B total static frames for ``blob_graph.cpp`` (limits 4096 B per
   function / 7168 B per TU).

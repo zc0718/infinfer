@@ -41,8 +41,8 @@ guards:
   (``infr_blob_graph_plan_preflight``), the deterministic Plan report
   (``infr_blob_graph_plan_report``, including opt-in P1 reuse, P2 reachability DCE
   reporting and P3 fusion decisions; see :doc:`../architecture/adr-e1-plan-stage`), the
-  matching P0/P2 table emitter (``infr_blob_graph_build_plan``) and translation into graph
-  tables.
+  matching P0/P2 table emitter (``infr_blob_graph_build_plan``), the plan-aware constants
+  fill (``infr_blob_graph_constants_plan``) and translation into graph tables.
 
 Operator vocabulary
 -------------------
