@@ -1373,3 +1373,197 @@ TEST(GraphBlobBridge, PlanReportP1ReusesNonOverlappingWorkspaceSlots) {
     EXPECT_EQ(p0.state_floor, p1.state_floor);
     EXPECT_EQ(p0.state_floor, p1.state_peak);
 }
+
+TEST(GraphBlobBridge, RuntimeReuseMatchesP1WorkspacePeak) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    std::vector<SyntheticSlot> slots = {
+        runtime_slot("x", 1U),
+        runtime_slot("y", 1U),
+        runtime_slot("z", 1U),
+        runtime_slot("w", 1U),
+    };
+    std::vector<SyntheticNode> nodes;
+    nodes.push_back(input_node(0U));
+    SyntheticNode first;
+    first.op = kOpActivation;
+    first.act = kActRelu;
+    first.inputs = {0U};
+    first.outputs = {1U};
+    nodes.push_back(first);
+    SyntheticNode second = first;
+    second.inputs = {1U};
+    second.outputs = {2U};
+    nodes.push_back(second);
+    SyntheticNode third = first;
+    third.inputs = {0U};
+    third.outputs = {3U};
+    nodes.push_back(third);
+    SyntheticNode out;
+    out.op = kOpOutput;
+    out.inputs = {3U};
+    nodes.push_back(out);
+
+    const auto bytes = make_v4_blob(slots, nodes);
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
+    infr_plan_options options{};
+    options.pass_mask = static_cast<std::uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE);
+    infr_plan_report report{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, &options, &report, nullptr));
+
+    std::vector<infr_graph_slot> graph_slots(report.slot_count);
+    std::vector<infr_graph_node> graph_nodes(report.node_count);
+    std::vector<std::uint32_t> edges(report.edge_count);
+    ASSERT_EQ(INFR_OK, infr_blob_graph_build(&blob, graph_slots.data(), report.slot_count, graph_nodes.data(),
+                                             report.node_count, edges.data(), report.edge_count, nullptr, 0U));
+
+    std::vector<std::uint8_t> workspace_bytes(report.workspace_peak, 0U);
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
+    infr_graph graph{};
+    ASSERT_EQ(INFR_OK, infr_graph_init_ex(&graph, INFR_GRAPH_EVAL, graph_slots.data(), report.slot_count,
+                                          graph_nodes.data(), report.node_count, &workspace, nullptr, nullptr,
+                                          static_cast<std::uint32_t>(INFR_GRAPH_INIT_REUSE_WORKSPACE)));
+    EXPECT_EQ(static_cast<std::size_t>(report.workspace_peak), infr_workspace_used(&workspace));
+    EXPECT_EQ(infr_graph_slot_data(&graph, 1U), infr_graph_slot_data(&graph, 3U));
+    EXPECT_NE(infr_graph_slot_data(&graph, 0U), infr_graph_slot_data(&graph, 1U));
+    EXPECT_NE(infr_graph_slot_data(&graph, 1U), infr_graph_slot_data(&graph, 2U));
+    *static_cast<float*>(infr_graph_slot_data(&graph, 0U)) = 3.0F;
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+    EXPECT_FLOAT_EQ(3.0F, *static_cast<const float*>(infr_graph_slot_data(&graph, 3U)));
+
+    std::vector<std::uint8_t> tight_bytes(report.workspace_peak, 0U);
+    infr_workspace tight{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&tight, tight_bytes.data(), tight_bytes.size()));
+    infr_graph plain{};
+    EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL,
+              infr_graph_init(&plain, INFR_GRAPH_EVAL, graph_slots.data(), report.slot_count, graph_nodes.data(),
+                              report.node_count, &tight, nullptr, nullptr));
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED,
+              infr_graph_init_ex(&plain, INFR_GRAPH_EVAL, graph_slots.data(), report.slot_count, graph_nodes.data(),
+                                 report.node_count, &tight, nullptr, nullptr, 0x80U));
+    std::vector<std::uint8_t> activation_bytes(64U, 0U);
+    infr_activation_region activation{};
+    ASSERT_EQ(INFR_OK, infr_activation_init(&activation, activation_bytes.data(), activation_bytes.size()));
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED,
+              infr_graph_init_ex(&plain, INFR_GRAPH_GRAD, graph_slots.data(), report.slot_count, graph_nodes.data(),
+                                 report.node_count, &tight, &activation, nullptr,
+                                 static_cast<std::uint32_t>(INFR_GRAPH_INIT_REUSE_WORKSPACE)));
+}
+
+TEST(GraphBlobBridge, RuntimeReuseKeepsOverlappingWorkspaceSlotsDistinct) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    std::vector<SyntheticSlot> slots = {
+        runtime_slot("x", 1U),   runtime_slot("y", 1U), runtime_slot("a", 1U),
+        runtime_slot("b", 1U),   runtime_slot("out", 1U),
+    };
+    std::vector<SyntheticNode> nodes;
+    nodes.push_back(input_node(0U));
+    nodes.push_back(input_node(1U));
+    SyntheticNode relu_x;
+    relu_x.op = kOpActivation;
+    relu_x.act = kActRelu;
+    relu_x.inputs = {0U};
+    relu_x.outputs = {2U};
+    nodes.push_back(relu_x);
+    SyntheticNode relu_y = relu_x;
+    relu_y.inputs = {1U};
+    relu_y.outputs = {3U};
+    nodes.push_back(relu_y);
+    SyntheticNode add;
+    add.op = kOpAdd;
+    add.inputs = {2U, 3U};
+    add.outputs = {4U};
+    nodes.push_back(add);
+    SyntheticNode out;
+    out.op = kOpOutput;
+    out.inputs = {4U};
+    nodes.push_back(out);
+
+    const auto bytes = make_v4_blob(slots, nodes);
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
+    infr_plan_options options{};
+    options.pass_mask = static_cast<std::uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE);
+    infr_plan_report report{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, &options, &report, nullptr));
+    EXPECT_EQ(20U, report.workspace_floor);
+    EXPECT_EQ(12U, report.workspace_peak);
+    EXPECT_EQ(2U, report.reused_slot_count);
+
+    std::vector<infr_graph_slot> graph_slots(report.slot_count);
+    std::vector<infr_graph_node> graph_nodes(report.node_count);
+    std::vector<std::uint32_t> edges(report.edge_count);
+    ASSERT_EQ(INFR_OK, infr_blob_graph_build(&blob, graph_slots.data(), report.slot_count, graph_nodes.data(),
+                                             report.node_count, edges.data(), report.edge_count, nullptr, 0U));
+    std::vector<std::uint8_t> workspace_bytes(report.workspace_peak, 0U);
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
+    infr_graph graph{};
+    ASSERT_EQ(INFR_OK, infr_graph_init_ex(&graph, INFR_GRAPH_EVAL, graph_slots.data(), report.slot_count,
+                                          graph_nodes.data(), report.node_count, &workspace, nullptr, nullptr,
+                                          static_cast<std::uint32_t>(INFR_GRAPH_INIT_REUSE_WORKSPACE)));
+    EXPECT_EQ(static_cast<std::size_t>(report.workspace_peak), infr_workspace_used(&workspace));
+    const void* x_data = infr_graph_slot_data(&graph, 0U);
+    const void* y_data = infr_graph_slot_data(&graph, 1U);
+    const void* a_data = infr_graph_slot_data(&graph, 2U);
+    const void* b_data = infr_graph_slot_data(&graph, 3U);
+    EXPECT_NE(x_data, y_data);
+    EXPECT_NE(x_data, a_data);
+    EXPECT_NE(y_data, a_data);
+    EXPECT_NE(a_data, b_data);
+    *static_cast<float*>(infr_graph_slot_data(&graph, 0U)) = 3.0F;
+    *static_cast<float*>(infr_graph_slot_data(&graph, 1U)) = 5.0F;
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+    EXPECT_FLOAT_EQ(8.0F, *static_cast<const float*>(infr_graph_slot_data(&graph, 4U)));
+}
+
+TEST(GraphBlobBridge, RuntimeReuseFallsBackBeyondBoundedTracker) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    constexpr std::uint32_t kSlotCount = 97U;
+    std::vector<SyntheticSlot> slots;
+    slots.reserve(kSlotCount);
+    for (std::uint32_t i = 0U; i < kSlotCount; ++i) {
+        slots.push_back(runtime_slot(("s" + std::to_string(i)).c_str(), 1U));
+    }
+    std::vector<SyntheticNode> nodes;
+    nodes.push_back(input_node(0U));
+    for (std::uint32_t i = 1U; i < kSlotCount; ++i) {
+        SyntheticNode relu;
+        relu.op = kOpActivation;
+        relu.act = kActRelu;
+        relu.inputs = {i - 1U};
+        relu.outputs = {i};
+        nodes.push_back(relu);
+    }
+    SyntheticNode out;
+    out.op = kOpOutput;
+    out.inputs = {kSlotCount - 1U};
+    nodes.push_back(out);
+
+    const auto bytes = make_v4_blob(slots, nodes);
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
+    infr_plan_options options{};
+    options.pass_mask = static_cast<std::uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE);
+    infr_plan_report report{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, &options, &report, nullptr));
+    EXPECT_EQ(kSlotCount, report.slot_count);
+    EXPECT_EQ(0U, report.reused_slot_count);
+    EXPECT_EQ(report.workspace_floor, report.workspace_peak);
+    EXPECT_EQ(kSlotCount * 4U, report.workspace_floor);
+
+    std::vector<infr_graph_slot> graph_slots(report.slot_count);
+    std::vector<infr_graph_node> graph_nodes(report.node_count);
+    std::vector<std::uint32_t> edges(report.edge_count);
+    ASSERT_EQ(INFR_OK, infr_blob_graph_build(&blob, graph_slots.data(), report.slot_count, graph_nodes.data(),
+                                             report.node_count, edges.data(), report.edge_count, nullptr, 0U));
+    std::vector<std::uint8_t> workspace_bytes(report.workspace_peak, 0U);
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
+    infr_graph graph{};
+    ASSERT_EQ(INFR_OK, infr_graph_init_ex(&graph, INFR_GRAPH_EVAL, graph_slots.data(), report.slot_count,
+                                          graph_nodes.data(), report.node_count, &workspace, nullptr, nullptr,
+                                          static_cast<std::uint32_t>(INFR_GRAPH_INIT_REUSE_WORKSPACE)));
+    EXPECT_EQ(static_cast<std::size_t>(report.workspace_peak), infr_workspace_used(&workspace));
+}
