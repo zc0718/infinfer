@@ -1,0 +1,294 @@
+Plan stage and plan report (ADR-E1)
+===================================
+
+.. admonition:: Scope of this page
+
+   **Answers:** the accepted explicit Plan stage between an opened image and
+   ``infr_graph_*``, the public options/report shape it needs, the fields the report must
+   expose, and the existing call sites that must stay unchanged.
+   **Not here:** the implementation of individual passes, changes to the ``.infr`` wire
+   format, or runtime slot allocation and external-weight binding; later passes stay in
+   A1.3+ and binding stays in C-02.
+
+   **Status:** accepted 2026-12-21 (owner delegated ADR closure to the agent). A1.2
+   implements the P0 report skeleton; the legacy plan/build APIs remain unchanged.
+
+Decision
+--------
+
+Add an **optional, deterministic Plan stage** between a validated ``.infr`` image (or a
+future IR) and the existing graph tables consumed by ``infr_graph_init``. The stage is
+not a new container and does not change the ``.infr`` wire format or the ``infr_graph_slot``
+/ ``infr_graph_node`` layouts.
+
+The existing ``infr_blob_graph_plan``, ``infr_blob_graph_plan_preflight``,
+``infr_blob_graph_build``, ``infr_blob_graph_to_runtime`` and
+``infr_blob_graph_constants`` entry points remain valid. Their default path is the P0
+``canonicalize`` pass: for every existing fixture it must produce the same slot table,
+node table, operand order and parameter bytes as before. New passes are opt-in through
+an explicit options mask until their benefit is measured and their defaults are agreed.
+
+The Plan stage is caller-owned and deterministic:
+
+- no hidden heap allocation, no background thread and no pointer values in serialized
+  plan data;
+- table order follows record order, so the same input and options produce the same
+  counts, parameter bytes and report values on every run;
+- every reported size is a quantity a caller can reconcile with the existing
+  ``infr_*_used()`` and ``infr_graph_slot_data()`` APIs where those exist;
+- a ``.infr`` v8 plan hint is advisory. It may be compared with the graph-derived plan
+  report, but it never supplies counts, layouts, allocations or execution decisions
+  without checking the graph.
+
+Public shape (C11, accepted)
+----------------------------
+
+The record layout rule is the same as the rest of the public headers: append new fields
+after the existing ones and carry ``struct_size`` / ``version`` where a record can grow.
+
+``infr_plan_options``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 16 60
+
+   * - Field
+     - Type
+     - Meaning
+   * - ``struct_size``
+     - ``uint32_t``
+     - Size of the options record; zero means the legacy default.
+   * - ``version``
+     - ``uint32_t``
+     - Options contract version.
+   * - ``pass_mask``
+     - ``uint32_t``
+     - Requested pass bits; P0 ``canonicalize`` is always set and cannot be disabled.
+   * - ``flags``
+     - ``uint32_t``
+     - Reserved for future strictness flags; unknown bits are refused.
+   * - ``decision_capacity``
+     - ``uint32_t``
+     - Number of caller-provided ``infr_plan_decision`` records available.
+
+Pass bits:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 42 36
+
+   * - Bit
+     - Pass
+     - Default
+   * - ``INFR_PLAN_PASS_P0_CANONICALIZE``
+     - Fix current translation: activation lowering, aliases, parameter/scale expansion,
+       deterministic table order.
+     - Always on; output is byte-identical to the existing API path.
+   * - ``INFR_PLAN_PASS_P1_LIVENESS_REUSE``
+     - Liveness intervals and non-overlapping buffer reuse for EVAL; activation lifetime
+       for GRAD/STEP.
+     - Opt-in after a measured baseline.
+   * - ``INFR_PLAN_PASS_P2_DCE_FOLD``
+     - Unreachable-node removal and bounded constant folding with a budget.
+     - Opt-in; disabled in training unless explicitly requested.
+   * - ``INFR_PLAN_PASS_P3_FUSE_DECISION``
+     - Decide whether a fused kernel is actually available; otherwise keep the lowered
+       chain.
+     - Opt-in; no benefit means no change.
+   * - ``INFR_PLAN_PASS_P4_VENDOR``
+     - Query backend capability and record vendor/prepare/fallback choices.
+     - Opt-in; default policy keeps the current tier preference.
+
+``infr_plan_report`` counters and decisions:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 16 58
+
+   * - Field
+     - Type
+     - Meaning / source
+   * - ``struct_size``, ``version``
+     - ``uint32_t``
+     - Record size and report contract version.
+   * - ``pass_mask``
+     - ``uint32_t``
+     - Passes actually applied; may be smaller than requested when a dependency is absent.
+   * - ``slot_count``, ``node_count``, ``edge_count``
+     - ``uint32_t``
+     - Emitted table extents, including lowering nodes.
+   * - ``param_bytes``
+     - ``uint32_t``
+     - Inline typed parameters and channel-table copies written by ``build``.
+   * - ``external_count``, ``external_bytes``
+     - ``uint32_t``, ``uint64_t``
+     - Declared v8 external-weight records and their total declared payload length; zero
+       for inline-only images. Binding to runtime slots stays C-02.
+   * - ``prepack_bytes``
+     - ``uint32_t``
+     - Caller-owned prepacked weight bytes expected by the selected plan; zero when the
+       current fallback path reassembles weights.
+   * - ``state_floor``, ``state_peak``
+     - ``uint32_t``
+     - Persistent-leg lower bound and planned peak; equal when no reuse applies.
+   * - ``workspace_floor``, ``workspace_peak``
+     - ``uint32_t``
+     - Workspace (or activation) lower bound and planned peak; the gap is the measured
+       reuse effect.
+   * - ``scratch_peak``
+     - ``uint32_t``
+     - Forward scratch the selected plan must reserve beyond the slot table.
+   * - ``reused_slot_count``, ``alias_count``
+     - ``uint32_t``
+     - Slots sharing a non-overlapping buffer and view aliases preserved in the plan.
+   * - ``dropped_node_count``
+     - ``uint32_t``
+     - Nodes removed by a reachability/folding pass; zero under P0.
+   * - ``decision_count``
+     - ``uint32_t``
+     - Number of stable ``infr_plan_decision`` records written.
+   * - ``hint_state``, ``hint_mismatch_mask``
+     - ``uint32_t``, ``uint32_t``
+     - Whether a v8 ``INFRPLAN`` hint was present and which graph-derived counts it
+       disagreed with (slot, node, workspace); a mismatch is reported, not trusted.
+
+``infr_plan_decision`` records are fixed-size, pointer-free entries written in node/id
+order: ``pass``, ``node_index``, ``choice``, ``detail``. A caller that passes no decision
+array still receives the aggregate report; a short array fills up to capacity and reports
+the total ``decision_count`` so it can retry.
+
+The query entry point is ``infr_blob_graph_plan_report`` with the opened blob, options,
+a caller-owned report pointer and optional decision array. A later A1.2 emitter may add an
+``infr_plan_emit`` that writes the same tables as ``infr_blob_graph_build``; this ADR
+fixes the options/report vocabulary first so the emitter and the report cannot drift.
+
+Plan hint and external-weight boundary
+--------------------------------------
+
+The v8 ``INFRPLAN`` hint and the external-weight table are already validated by the
+container readers (see :doc:`adr-e3-v8-external-weights`). In the Plan stage:
+
+- The graph-derived counts are always computed first. The hint is read only to fill
+  ``hint_state`` and ``hint_mismatch_mask``; it never bypasses the graph walk.
+- A legacy, empty or unknown-schema plan hint keeps ``hint_state == NONE`` and does not
+  fail the plan; malformed plan-hint data was already refused when the graph was opened.
+- ``external_count`` / ``external_bytes`` describe the declaration only. The Plan stage
+  does not copy, verify or bind caller memory. C-02 owns the binding decision, the
+  zero-copy/copy-cost choice and the runtime-slot API.
+- No plan pass may silently turn an external-weight slot into an inline copy; if a caller
+  requests execution without the required external memory, the binding step must refuse
+  with a named gap rather than plan a different model.
+
+Compatibility invariants
+------------------------
+
+- P0 canonicalize output is byte-identical to the current ``infr_blob_graph_plan`` /
+  ``build`` path for all committed v2..v8 fixtures; existing tests require zero edits.
+- ``infr_graph_slot`` and ``infr_graph_node`` keep their current layout in A1. Any future
+  view/data-source extension is additive and owns its own compatibility note.
+- ``reshape`` remains the only existing alias mechanism; a reuse pass must respect it,
+  never reuse across overlapping lifetimes, and never share a persistent or parameter slot
+  with a non-persistent slot.
+- ``GRAD``/``STEP`` reverse order, ``infr_state_seal``, ``persistent`` slots, and the
+    workspace, activation and state leg split keep their current semantics; reuse is EVAL-first.
+- No hidden heap, no background thread, no vendor type in public headers, and no
+  shape/stride in kernel signatures (INV-1, INV-3, INV-5).
+
+Call-site inventory
+-------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Call site
+     - Role and migration boundary
+   * - ``src/format/blob_graph.cpp``: ``translate_blob_plan``,
+       ``walk_translation``, ``infr_blob_graph_plan``
+     - P0 canonicalize reference. The new report must reuse this walk and prove identical
+       counts/bytes; old functions remain unchanged.
+   * - ``src/format/blob_graph.cpp``: ``infr_blob_graph_plan_preflight``
+     - Calls the existing plan walk and reports slot/node deficits. Report fields are
+       additive; deficit semantics stay unchanged.
+   * - ``src/format/blob_graph.cpp``: ``infr_blob_graph_build``,
+       ``infr_blob_graph_to_runtime``, ``infr_blob_graph_constants``
+     - Current emitter and constant-copy path. P0 leaves them byte-identical; A1.2 may
+       route them through the same internal canonicalize helper without changing output.
+   * - ``src/runtime/graph_exec.cpp``: ``infr_graph_init``,
+       ``reshape_source_of``, ``infr_graph_forward``/``backward``/``step``,
+       ``infr_graph_slot_data``
+     - Allocation, alias and execution semantics. Liveness/reuse must be checked against
+       these functions; ``infr_graph_slot_data`` is the reconciliation probe for report
+       sizes.
+   * - ``api/python_bindings.cpp``: blob plan/build/constants wrapper
+     - Calls ``infr_blob_graph_plan``, ``build``, ``constants`` and ``infr_graph_init``.
+       It keeps compiling and behaving unchanged; exposing the new report is optional and
+       follows the C API.
+   * - ``test_package/test/unit``: ``graph_blob_bridge.cpp``, ``graph_blob_public.cpp``,
+       ``graph_init_guards.cpp``, budget/train/adaptation tests
+     - Existing regression surface: P0 requires zero edits. New report, determinism,
+       hint-mismatch and sentinel/reuse tests belong to A1.2/A1.6.
+   * - ``docs/sphinx/source/architecture/graph-and-memory.rst`` and this ADR
+     - Must be updated together when a reuse default changes; no page may claim buffer
+       reuse before an implemented pass is measured.
+
+Verification and red proofs (A1.2+)
+-----------------------------------
+
+1. Every committed v2..v8 fixture produces byte-identical tables and parameter bytes
+   through P0 and through the existing API path; repeated runs are deterministic.
+2. ``infr_plan_report`` floor/peak counts reconcile with
+   ``infr_workspace_used`` / ``infr_activation_used`` / ``infr_state_used`` and
+   ``infr_graph_slot_data`` in the graph tests.
+3. A non-overlapping chain achieves ``workspace_peak < workspace_floor`` only when reuse
+   is enabled; corrupting the lifetime check or reusing an overlapping slot must turn the
+   sentinel/ASan test red.
+4. A crafted v8 container whose ``INFRPLAN`` hint lies about slot/node/workspace counts
+   yields ``hint_state == MISMATCH`` with the exact mask bit and leaves the emitted tables
+   unchanged; removing an external weight declaration must not silently fall back to an
+   inline plan.
+5. Existing contract-surface, docs and claim gates stay green; new public fields and
+   functions are registered in the same change.
+
+A1.2 implementation notes
+-------------------------
+
+A1.2 implements the P0 report skeleton in ``src/format/blob_graph.cpp``:
+
+- ``infr_blob_graph_plan_report`` validates options/report records, invokes the existing
+  canonical translation and writes the report; any requested pass outside P0 returns
+  ``INFR_ERR_UNSUPPORTED``.
+- P0 leaves ``prepack_bytes``, ``scratch_peak``, ``reused_slot_count``, ``alias_count``
+  and ``dropped_node_count`` at zero; ``state_peak == state_floor`` and
+  ``workspace_peak == workspace_floor``.
+- ``infr_blob_graph`` appends the borrowed ``image`` / ``image_len`` / ``container``
+  origin fields so the report can reopen container metadata while the caller's image is
+  alive. A bare graph reports zero external records and ``INFR_PLAN_HINT_NONE``.
+- External-weight declarations are counted and summed through the container reader; a
+  malformed optional table returns that reader's refusal status. Plan hints are compared
+  only after the graph walk: matching counts set ``INFR_PLAN_HINT_MATCH``; otherwise the
+  exact mismatch bits are set.
+- The legacy ``infr_blob_graph_plan`` / ``preflight`` / ``build`` / ``to_runtime`` /
+  ``constants`` APIs and output bytes are unchanged.
+
+Decisions recorded (2026-12-21, owner delegated ADR closure to agent)
+---------------------------------------------------------------------
+
+1. Accepted the public spelling ``infr_plan_options`` / ``infr_plan_report`` /
+   ``infr_plan_decision`` and the ``infr_blob_graph_plan_report`` entry point.
+2. Accepted P0 as the only default pass; P1..P4 stay opt-in and are rejected as
+   unsupported until implemented with a measured baseline and red proof.
+3. Accepted ``external_count`` / ``external_bytes`` and hint state in the plan report
+   while runtime slot binding remains a separate C-02 decision.
+4. Approved and implemented A1.2 (Plan skeleton + P0 canonicalize); A1.3+ remain open.
+
+Evidence
+--------
+
+- ``test_package/test/unit/blob_graph_public.cpp``: report fields match the old plan and
+  are deterministic; invalid options/unopened blobs are refused.
+- ``test_package/test/unit/container_description.cpp``: external-weight counts, plan-hint
+  match/mismatch/none, malformed table refusal and bare graph behavior.
+- ``conan create . -s build_type=Debug --build=missing`` -> 787/787 passed;
+  ``gates.py all`` 3/3; ``bash .github/project/ci.sh`` rc=0; coverage lines 92.1% /
+  functions 99.4% / branches 70.3%.

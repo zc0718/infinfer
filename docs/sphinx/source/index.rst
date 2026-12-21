@@ -74,6 +74,7 @@ Contents
    architecture/graph-and-memory
    architecture/kernels-and-adaptation
    architecture/model-structure-extensions
+   architecture/adr-e1-plan-stage
    architecture/adr-e2-handler-modes
    architecture/adr-e3-v8-external-weights
 
