@@ -11,9 +11,9 @@ Plan stage and plan report (ADR-E1)
    A1.3+ and binding stays in C-02.
 
    **Status:** accepted 2026-12-21 (owner delegated ADR closure to the agent). A1.2
-   implements the P0 report skeleton, A1.3.1 adds the P1 liveness/reuse report, and
-   A1.3.2 adds opt-in EVAL runtime workspace reuse; the legacy plan/build APIs remain
-   unchanged.
+   implements the P0 report skeleton, A1.3.1 adds the P1 liveness/reuse report, A1.3.2
+   adds opt-in EVAL runtime workspace reuse, and A1.4.1 adds opt-in P2 reachability DCE
+   reporting; the legacy plan/build APIs remain unchanged.
 
 Decision
 --------
@@ -91,7 +91,8 @@ Pass bits:
        for GRAD/STEP.
      - Opt-in after a measured baseline.
    * - ``INFR_PLAN_PASS_P2_DCE_FOLD``
-     - Unreachable-node removal and bounded constant folding with a budget.
+     - Unreachable-node removal and bounded constant folding with a budget. A1.4.1
+       implements reachability DCE reporting; bounded folding is a follow-up.
      - Opt-in; disabled in training unless explicitly requested.
    * - ``INFR_PLAN_PASS_P3_FUSE_DECISION``
      - Decide whether a fused kernel is actually available; otherwise keep the lowered
@@ -258,8 +259,8 @@ A1.2 implementation notes
 A1.2 implements the P0 report skeleton in ``src/format/blob_graph.cpp``:
 
 - ``infr_blob_graph_plan_report`` validates options/report records, invokes the existing
-  canonical translation and writes the report. P0 and P1 are accepted; any requested pass
-  outside P0|P1 returns ``INFR_ERR_UNSUPPORTED``.
+  canonical translation and writes the report. P0, P1 and (since A1.4.1) P2 are accepted;
+  any requested pass outside P0|P1|P2 returns ``INFR_ERR_UNSUPPORTED``.
 - P0 leaves ``prepack_bytes``, ``scratch_peak``, ``reused_slot_count``, ``alias_count``
   and ``dropped_node_count`` at zero; ``state_peak == state_floor`` and
   ``workspace_peak == workspace_floor``.
@@ -303,19 +304,43 @@ A1.3.2 adds an opt-in runtime consumer for the P1 lane plan:
 - A caller can reconcile ``infr_workspace_used`` with the P1 report's
   ``workspace_peak`` (and ``infr_graph_slot_data`` with the shared lane addresses).
 
+A1.4.1 P2 reachability DCE notes
+-------------------------------
+
+A1.4.1 adds the report-side P2 analysis without changing the legacy plan/build path:
+
+- ``src/format/blob_graph.cpp`` implements a bounded reachability analysis over the raw
+  blob records: slots consumed by ``output`` declaration nodes are the roots, and one
+  reverse record-order walk marks each live node and propagates need to its inputs.
+  Declaration records (``input``/``output``) are retained; only unreachable computation
+  records contribute to ``dropped_node_count``. The count includes the activation-lowering
+  chain each record would emit (for example a fused producer with ReLU contributes two
+  nodes), so it matches the translated plan's node units.
+- If there is no ``output`` declaration, the slot count exceeds
+  ``INFR_GRAPH_MAX_SLOTS``, or a record reference is out of range, the analysis falls back
+  to ``dropped_node_count == 0`` rather than inventing a count. Graph traversal and
+  validation status are still the same as P0.
+- ``slot_count``, ``node_count`` and ``edge_count`` remain the translated pre-DCE extents
+  (matching the report field definitions); ``dropped_node_count`` is the removable node
+  count for the eventual emitter. P1 liveness still plans over the pre-DCE translated
+  graph, which is conservative for dead nodes.
+- Bounded constant folding is not applied yet; P2 currently reports reachability DCE only.
+  P3/P4 remain refused with ``INFR_ERR_UNSUPPORTED``.
+
 Decisions recorded (2026-12-21, owner delegated ADR closure to agent)
 ---------------------------------------------------------------------
 
 1. Accepted the public spelling ``infr_plan_options`` / ``infr_plan_report`` /
    ``infr_plan_decision`` and the ``infr_blob_graph_plan_report`` entry point.
 2. Accepted P0 as the only default pass; P1 is opt-in, implemented at the report level
-   in A1.3.1 and as opt-in EVAL runtime reuse in A1.3.2; P2..P4 stay rejected as
-   unsupported until implemented with a measured baseline and red proof.
+   in A1.3.1 and as opt-in EVAL runtime reuse in A1.3.2; P2 is opt-in and A1.4.1
+   implements its reachability DCE report (bounded folding is a follow-up); P3/P4 stay
+   rejected as unsupported until implemented with a measured baseline and red proof.
 3. Accepted ``external_count`` / ``external_bytes`` and hint state in the plan report
    while runtime slot binding remains a separate C-02 decision.
 4. Approved and implemented A1.2 (Plan skeleton + P0 canonicalize), A1.3.1 (P1
-   liveness/reuse report) and A1.3.2 (opt-in EVAL runtime workspace reuse); A1.4+ remain
-   open.
+   liveness/reuse report), A1.3.2 (opt-in EVAL runtime workspace reuse) and A1.4.1 (P2
+   reachability DCE report); A1.4 constant folding/P3 and A1.5+ remain open.
 
 Evidence
 --------
@@ -336,6 +361,11 @@ Evidence
   ``RuntimeReuseFallsBackBeyondBoundedTracker`` uses 97 slots to verify that both the P1
   report and runtime fall back to ``workspace_peak == workspace_floor`` (388 bytes) and
   that ``infr_workspace_used`` matches.
-- ``conan create . -s build_type=Debug --build=missing`` -> 791/791 passed;
-  ``gates.py all`` 3/3; ``bash .github/project/ci.sh`` rc=0; coverage lines 91.7% /
-  functions 98.9% / branches 70.2%.
+- ``test_package/test/unit/graph_blob_bridge.cpp``: ``PlanReportP2DropsUnreachableTranslatedNodes``
+  builds a two-branch graph and checks P0 ``dropped_node_count == 0`` while P2 reports
+  three dropped translated nodes (a fused add+ReLU pair plus a dead activation) and leaves
+  the translated slot/node/edge extents unchanged; P3 remains unsupported.
+- ``conan create . -s build_type=Debug --build=missing`` -> 792/792 passed;
+  ``gates.py all`` 3/3; ``bash .github/project/ci.sh`` rc=0; coverage lines 91.6% /
+  functions 98.9% / branches 70.1%; ``stack_gate.py`` reports the plan-report frame at
+  2496 B (limits 4096 B per function / 7168 B per TU).
