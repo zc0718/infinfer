@@ -435,7 +435,7 @@ TEST(BlobGraphPublic, PlanReportRefusesBadOptionsAndUnopenedBlob) {
     options.flags = 1U;
     EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan_report(&blob, &options, &report, nullptr));
     options = {};
-    options.pass_mask = static_cast<uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD);
+    options.pass_mask = static_cast<uint32_t>(INFR_PLAN_PASS_P3_FUSE_DECISION);
     EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan_report(&blob, &options, &report, nullptr));
     options = {};
     options.decision_capacity = 1U;

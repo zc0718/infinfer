@@ -1374,6 +1374,60 @@ TEST(GraphBlobBridge, PlanReportP1ReusesNonOverlappingWorkspaceSlots) {
     EXPECT_EQ(p0.state_floor, p1.state_peak);
 }
 
+TEST(GraphBlobBridge, PlanReportP2DropsUnreachableTranslatedNodes) {
+    std::vector<SyntheticSlot> slots = {
+        runtime_slot("x", 1U), runtime_slot("y", 1U),    runtime_slot("out", 1U),
+        runtime_slot("d1", 1U), runtime_slot("d2", 1U),
+    };
+    std::vector<SyntheticNode> nodes;
+    nodes.push_back(input_node(0U));
+    nodes.push_back(input_node(1U));
+    SyntheticNode used;
+    used.op = kOpActivation;
+    used.act = kActRelu;
+    used.inputs = {0U};
+    used.outputs = {2U};
+    nodes.push_back(used);
+    SyntheticNode dead_fused;
+    dead_fused.op = kOpAdd;
+    dead_fused.act = kActRelu;
+    dead_fused.inputs = {0U, 1U};
+    dead_fused.outputs = {3U};
+    nodes.push_back(dead_fused);
+    SyntheticNode dead_plain;
+    dead_plain.op = kOpActivation;
+    dead_plain.act = kActRelu;
+    dead_plain.inputs = {1U};
+    dead_plain.outputs = {4U};
+    nodes.push_back(dead_plain);
+    SyntheticNode out;
+    out.op = kOpOutput;
+    out.inputs = {2U};
+    nodes.push_back(out);
+
+    const auto bytes = make_v4_blob(slots, nodes);
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
+
+    infr_plan_report p0{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, nullptr, &p0, nullptr));
+    EXPECT_EQ(7U, p0.node_count);
+    EXPECT_EQ(6U, p0.slot_count);
+    EXPECT_EQ(0U, p0.dropped_node_count);
+
+    infr_plan_options options{};
+    options.pass_mask = static_cast<std::uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD);
+    infr_plan_report p2{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, &options, &p2, nullptr));
+    EXPECT_EQ(static_cast<std::uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) |
+                  static_cast<std::uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD),
+              p2.pass_mask);
+    EXPECT_EQ(p0.slot_count, p2.slot_count);
+    EXPECT_EQ(p0.node_count, p2.node_count);
+    EXPECT_EQ(p0.edge_count, p2.edge_count);
+    EXPECT_EQ(3U, p2.dropped_node_count);
+}
+
 TEST(GraphBlobBridge, RuntimeReuseMatchesP1WorkspacePeak) {
     ASSERT_EQ(INFR_OK, infr_kernel_init());
     std::vector<SyntheticSlot> slots = {
