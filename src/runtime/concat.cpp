@@ -3,6 +3,7 @@
 
 #include <infinfer/runtime/graph.h>
 
+#include "graph_internal.hpp"
 #include "shape_internal.hpp"
 // Conan::ImportEnd
 
@@ -162,37 +163,34 @@ infr_status build_concat_plan(const infr_tensor* const* inputs, const infr_conca
 
 } // namespace
 
-/**
- * @brief [en] Shape of the concatenation of `inputs` along `params->axis`.
- * @brief [zh] 各输入沿 `params->axis` 拼接后的形状。
- * @since 0.1.0
- */
-infr_status infr_concat_output_shape(const infr_tensor* const* inputs, const infr_concat_params* params,
-                                     infr_shape* out_shape) {
-    if (inputs == nullptr || params == nullptr || out_shape == nullptr || params->input_count == 0U) {
+namespace {
+template <typename Shapes>
+infr_status concat_output_shape_core(const infr_concat_params* params, const Shapes& shapes, infr_shape* out_shape) {
+    if (params == nullptr || out_shape == nullptr || params->input_count == 0U) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (inputs[0] == nullptr) {
+    const infr_shape* first = shapes.at(0U);
+    if (first == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    const infr_shape& first = inputs[0]->shape;
-    const uint32_t rank = first.rank;
+    const uint32_t rank = first->rank;
     if (rank == 0U || rank > INFR_TENSOR_MAX_RANK || params->axis >= rank) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
 
-    *out_shape = first;
+    *out_shape = *first;
     uint32_t total_axis = 0U;
     for (uint32_t i = 0U; i < params->input_count; ++i) {
-        if (inputs[i] == nullptr || inputs[i]->shape.rank != rank) {
+        const infr_shape* shape = shapes.at(i);
+        if (shape == nullptr || shape->rank != rank) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
         for (uint32_t a = 0U; a < rank; ++a) {
-            if (a != params->axis && inputs[i]->shape.dims[a] != first.dims[a]) {
+            if (a != params->axis && shape->dims[a] != first->dims[a]) {
                 return INFR_ERR_INVALID_ARGUMENT;
             }
         }
-        total_axis += inputs[i]->shape.dims[params->axis];
+        total_axis += shape->dims[params->axis];
     }
     /* The result is built through `infr_shape_init` rather than by overwriting `dims[axis]` on the
      * copy made above, because `elem_count` is **derived** from the dims and copying the input's
@@ -207,10 +205,51 @@ infr_status infr_concat_output_shape(const infr_tensor* const* inputs, const inf
      * 做的——都会拒掉一次完全合法的拼接。这个 bug 在本函数没有调用方的时候是看不见的。 */
     uint32_t joined[INFR_TENSOR_MAX_RANK] = {0U, 0U, 0U, 0U};
     for (uint32_t a = 0U; a < rank; ++a) {
-        joined[a] = a == params->axis ? total_axis : first.dims[a];
+        joined[a] = a == params->axis ? total_axis : first->dims[a];
     }
     return infr_shape_init(out_shape, static_cast<uint8_t>(rank), joined);
 }
+
+struct TensorShapes {
+    const infr_tensor* const* inputs;
+
+    const infr_shape* at(uint32_t i) const {
+        if (inputs[i] == nullptr) {
+            return nullptr;
+        }
+        return &inputs[i]->shape;
+    }
+};
+
+struct ShapePointers {
+    const infr_shape* const* shapes;
+
+    const infr_shape* at(uint32_t i) const { return shapes[i]; }
+};
+} // namespace
+
+/**
+ * @brief [en] Shape of the concatenation of `inputs` along `params->axis`.
+ * @brief [zh] 各输入沿 `params->axis` 拼接后的形状。
+ * @since 0.1.0
+ */
+infr_status infr_concat_output_shape(const infr_tensor* const* inputs, const infr_concat_params* params,
+                                     infr_shape* out_shape) {
+    if (inputs == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    return concat_output_shape_core(params, TensorShapes{inputs}, out_shape);
+}
+
+namespace infr_detail {
+infr_status concat_output_shape_from_shapes(const infr_shape* const* shapes, const infr_concat_params* params,
+                                            infr_shape* out_shape) {
+    if (shapes == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    return concat_output_shape_core(params, ShapePointers{shapes}, out_shape);
+}
+} // namespace infr_detail
 
 /**
  * @brief [en] fp32 concatenation of `params->input_count` tensors along one axis.

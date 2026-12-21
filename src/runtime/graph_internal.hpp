@@ -81,6 +81,13 @@ namespace infr_detail {
  */
 inline infr_dtype slot_dtype(const infr_graph_slot& slot) { return slot.dtype == 0 ? INFR_DTYPE_F32 : slot.dtype; }
 
+/* Shape-only concat validation used by the variadic handler so it does not need an
+ * eight-element `infr_tensor` array (empty quant/data fields included) on its stack.
+ *
+ * 变长处理器使用的仅形状拼接校验，避免在栈上放八项 `infr_tensor` 数组（含空的 quant/data 字段）。 */
+infr_status concat_output_shape_from_shapes(const infr_shape* const* shapes, const infr_concat_params* params,
+                                            infr_shape* out_shape);
+
 /**
  * @brief [en] The slot's quantisation kind, forced to `NONE` for a float slot.
  * @brief [zh] 槽的量化种类，浮点槽一律为 `NONE`。

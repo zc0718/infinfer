@@ -37,16 +37,14 @@ infr_status builtin_validate_concat(const infr_graph_slot* slots, uint32_t slot_
     if (join->input_count != node->input_count) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    infr_tensor tensor_storage[8] = {};
-    const infr_tensor* views[8] = {};
+    infr_shape shapes[8] = {};
+    const infr_shape* shape_views[8] = {};
     for (uint32_t i = 0U; i < node->input_count; ++i) {
-        tensor_storage[i].shape = slot_shape(slots[node->inputs[i]]);
-        tensor_storage[i].dtype = slot_dtype(slots[node->inputs[i]]);
-        tensor_storage[i].quant = slots[node->inputs[i]].quant;
-        views[i] = &tensor_storage[i];
+        shapes[i] = slot_shape(slots[node->inputs[i]]);
+        shape_views[i] = &shapes[i];
     }
     infr_shape expected{};
-    if (infr_concat_output_shape(views, join, &expected) != INFR_OK) {
+    if (concat_output_shape_from_shapes(shape_views, join, &expected) != INFR_OK) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
     return same_shape_heavy(slot_shape(slots[node->outputs[0]]), expected);
