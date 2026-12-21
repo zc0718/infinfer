@@ -109,6 +109,7 @@ bool build_and_init(Bridge* bridge, std::size_t workspace_headroom) {
  * 一个极小的 v4 编码器，让测试不必准备夹具就能把一条节点送进公开桥：没有载荷的槽是运行期
  * 缓冲，每条节点用两张表拼出操作数。 */
 constexpr std::uint8_t kOpInput = 0U;
+constexpr std::uint8_t kOpOutput = 28U;
 constexpr std::uint8_t kOpConv2d = 1U;
 constexpr std::uint8_t kOpMaxPool2d = 2U;
 constexpr std::uint8_t kOpAdd = 6U;
@@ -1316,4 +1317,59 @@ TEST(GraphBlobBridge, PlanPreflightReportsNeedsAgainstProfileCaps) {
     infr_plan_preflight undersized{};
     undersized.struct_size = 1U;
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_plan_preflight(&fits, &undersized));
+}
+
+TEST(GraphBlobBridge, PlanReportP1ReusesNonOverlappingWorkspaceSlots) {
+    std::vector<SyntheticSlot> slots = {
+        runtime_slot("x", 1U),
+        runtime_slot("y", 1U),
+        runtime_slot("z", 1U),
+        runtime_slot("w", 1U),
+    };
+    std::vector<SyntheticNode> nodes;
+    nodes.push_back(input_node(0U));
+    SyntheticNode first;
+    first.op = kOpActivation;
+    first.act = kActRelu;
+    first.inputs = {0U};
+    first.outputs = {1U};
+    nodes.push_back(first);
+    SyntheticNode second = first;
+    second.inputs = {1U};
+    second.outputs = {2U};
+    nodes.push_back(second);
+    SyntheticNode third = first;
+    third.inputs = {0U};
+    third.outputs = {3U};
+    nodes.push_back(third);
+    SyntheticNode out;
+    out.op = kOpOutput;
+    out.inputs = {3U};
+    nodes.push_back(out);
+
+    const auto bytes = make_v4_blob(slots, nodes);
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
+
+    infr_plan_report p0{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, nullptr, &p0, nullptr));
+    EXPECT_EQ(16U, p0.workspace_floor);
+    EXPECT_EQ(16U, p0.workspace_peak);
+    EXPECT_EQ(0U, p0.reused_slot_count);
+
+    infr_plan_options options{};
+    options.pass_mask = static_cast<std::uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE);
+    infr_plan_report p1{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, &options, &p1, nullptr));
+    EXPECT_EQ(static_cast<std::uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE) |
+                  static_cast<std::uint32_t>(INFR_PLAN_PASS_P1_LIVENESS_REUSE),
+              p1.pass_mask);
+    EXPECT_EQ(4U, p1.slot_count);
+    EXPECT_EQ(5U, p1.node_count);
+    EXPECT_EQ(8U, p1.edge_count);
+    EXPECT_EQ(16U, p1.workspace_floor);
+    EXPECT_EQ(12U, p1.workspace_peak);
+    EXPECT_EQ(1U, p1.reused_slot_count);
+    EXPECT_EQ(p0.state_floor, p1.state_floor);
+    EXPECT_EQ(p0.state_floor, p1.state_peak);
 }
