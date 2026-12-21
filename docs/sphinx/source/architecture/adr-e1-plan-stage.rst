@@ -15,8 +15,11 @@ Plan stage and plan report (ADR-E1)
    adds opt-in EVAL runtime workspace reuse, A1.4.1 adds opt-in P2 reachability DCE
    reporting, A1.4.2 adds opt-in P3 fusion-decision reporting, A1.4.3 adds the
    DCE-aware emitter ``infr_blob_graph_build_plan`` whose P2 tables and report counts
-   agree, and A1.4.4 adds bounded atomic constant folding with
-   ``infr_blob_graph_constants_plan``; the legacy plan/build APIs remain unchanged.
+   agree, A1.4.4 adds bounded atomic constant folding with
+   ``infr_blob_graph_constants_plan``, A1.5 adds report-only P4 vendor/fallback
+   decisions for the bounded F32 add/mul cell, and A1.6 adds ``plan_gate.py`` to keep
+   the API, implementation, evidence tests and docs together; the legacy plan/build
+   APIs remain unchanged.
 
 Decision
 --------
@@ -104,8 +107,10 @@ Pass bits:
        record; the runtime exposes no fused activation path yet.
      - Opt-in; no benefit means no change.
    * - ``INFR_PLAN_PASS_P4_VENDOR``
-     - Query backend capability and record vendor/prepare/fallback choices.
-     - Opt-in; default policy keeps the current tier preference.
+     - Query backend capability and record vendor/prepare/fallback choices. A1.5 records
+       report-only ``VENDOR``/``SCALAR_FALLBACK`` decisions for the bounded F32
+       ``add``/``mul`` cell; prepack and scratch bytes remain zero for this slice.
+     - Opt-in; default policy keeps the current tier preference and tables unchanged.
 
 ``infr_plan_report`` counters and decisions:
 
@@ -164,9 +169,11 @@ Pass bits:
        disagreed with (slot, node, workspace); a mismatch is reported, not trusted.
 
 ``infr_plan_decision`` records are fixed-size, pointer-free entries written in node/id
-order: ``pass``, ``node_index``, ``choice``, ``detail``. A caller that passes no decision
-array still receives the aggregate report; a short array fills up to capacity and reports
-the total ``decision_count`` so it can retry.
+order: ``pass``, ``node_index``, ``choice``, ``detail``. P3 decisions precede P4
+decisions; both use the blob record index as ``node_index``. A P4 ``VENDOR`` decision
+uses ``detail`` bit 0 for descriptor thread-pool eligibility and fallback detail is zero.
+A caller that passes no decision array still receives the aggregate report; a short
+array fills up to capacity and reports the total ``decision_count`` so it can retry.
 
 The query entry point is ``infr_blob_graph_plan_report`` with the opened blob, options,
 a caller-owned report pointer and optional decision array. The table emitter is
@@ -341,7 +348,7 @@ emitter without changing the legacy P0 path:
   records still return the translation/validation refusal status. The legacy P0 plan and
   build APIs remain unchanged.
 - A1.4.4 adds the bounded constant-folding slice of P2 (see below). P3 is handled by
-  A1.4.2; P4 remains refused with ``INFR_ERR_UNSUPPORTED``.
+  A1.4.2; A1.5 adds the report-only P4 vendor decision slice.
 
 A1.4.2 P3 fusion-decision notes
 -------------------------------
@@ -361,7 +368,8 @@ A1.4.2 fills the previously unused decision-array contract for the fusion pass:
   ``slot_count``/``node_count``/``edge_count`` stay unchanged. If a future capability
   exposes a fused execution path, the choice can move off ``KEEP_LOWERED`` without
   changing the record shape.
-- P3 decisions are deterministic in blob record order; P4 remains refused.
+- P3 decisions are deterministic in blob record order. P4 decisions append after P3
+  and are deterministic too (see A1.5).
 
 A1.4.3 DCE-aware emitter notes
 ------------------------------
@@ -371,8 +379,8 @@ A1.4.3 gives the P2 liveness analysis a real consumer:
 - ``include/infinfer/format/blob_graph.h`` declares ``infr_blob_graph_build_plan`` with
   the same buffer/alignment contract as ``infr_blob_graph_build`` plus the optional
   ``infr_plan_options`` record. Its docs state that P0/absent options reproduce the
-  legacy tables, P2 requires capacities from the matching P2 report, P1/P3 do not change
-  table extents, P4 remains unsupported and ``decision_capacity`` is ignored.
+  legacy tables, P2 requires capacities from the matching P2 report, P1/P3/P4 do not
+  change table extents and ``decision_capacity`` is ignored.
 - The report and emitter both run the live-filtered translation walk; P3 report decisions
   skip dead records, and the emitted slot/node/edge/parameter cursors are checked against
   the report before success is returned.
@@ -404,6 +412,47 @@ runtime kernel ABI:
   budget fallback and verify DCE keeps lowering constants aligned when dead records
   precede live ones.
 
+A1.5 P4 vendor-plan notes
+--------------------------
+
+A1.5 adds the first report-only P4 vendor-plan slice without changing the emitted
+runtime tables:
+
+- ``infr_blob_graph_plan_report`` and ``infr_blob_graph_constants_plan`` accept
+  ``INFR_PLAN_PASS_P4_VENDOR``; ``build_plan`` accepts it through the report and still
+  emits the P0 tables. P4 decisions are appended after P3 decisions in live blob record
+  order; input/output declarations are skipped.
+- The bounded first cell is unquantized F32 ``add``/``mul``. For each live computation
+  record with that op and an F32 unquantized first input, the plan constructs the public
+  ``infr_backend_query`` and asks each vendor descriptor (in static table order) through
+  ``infr_backend_descriptor_query``. The first descriptor returning ``INFR_OK`` records
+  ``VENDOR``; unsupported or not-implemented answers fall through to another descriptor
+  and finally record ``SCALAR_FALLBACK``. Other ops or non-F32 records record fallback.
+- For ``VENDOR``, ``decision.detail`` bit 0 is the descriptor's ``uses_threads``
+  (fallback detail is zero). The cell has no weight prepack or scratch requirement in
+  this slice, so ``prepack_bytes`` and ``scratch_peak`` remain zero; unknown query errors
+  are returned rather than hidden. No runtime execution policy changes.
+- Tests cover the capability-query-derived choice, deterministic record order, short
+  decision arrays, P4 table extents, forward output after ``build_plan`` and
+  ``constants_plan``, and P4 option refusal paths.
+
+A1.6 plan-gate notes
+--------------------
+
+A1.6 adds ``.github/project/plan_gate.py`` with two roles:
+
+- The check mode validates G1 public declarations (three entry points, all pass and
+  choice enums, report counters), G2 implementation definitions and shared
+  liveness/P4 capability-query references, G3 named deterministic/reconciliation and
+  P0..P4 tests, G4 byte-wise determinism and runtime/report reconciliation tokens in the
+  test corpus, and G5 ADR-E1/C API documentation tokens.
+- ``--selftest`` builds a minimal clean fixture and one red fixture per rule, proving
+  that removing a public symbol, report field, implementation definition, pass
+  reference, named test, determinism token, ADR token or C API token fails the gate.
+- The gate is wired into ``.github/project/ci.sh`` as part of ``GATES`` and registered
+  in ``.github/project/p3-gates.json`` (``plan-stage``); CI runs both the check and its
+  self-test.
+
 Decisions recorded (2026-12-21, owner delegated ADR closure to agent)
 ---------------------------------------------------------------------
 
@@ -413,14 +462,17 @@ Decisions recorded (2026-12-21, owner delegated ADR closure to agent)
    in A1.3.1 and as opt-in EVAL runtime reuse in A1.3.2; P2 is opt-in, A1.4.1
    implements its reachability DCE report, A1.4.3 consumes it in
    ``infr_blob_graph_build_plan`` and A1.4.4 adds bounded constant folding; P3 is
-   opt-in and A1.4.2 records its lowered-chain decisions; P4 stays rejected as
-   unsupported until implemented with a measured baseline and red proof.
+   opt-in and A1.4.2 records its lowered-chain decisions; P4 is opt-in and A1.5
+   records report-only vendor/fallback decisions for the bounded add/mul cell; the full
+   vendor prepare/prepack/scratch path remains open.
 3. Accepted ``external_count`` / ``external_bytes`` and hint state in the plan report
    while runtime slot binding remains a separate C-02 decision.
 4. Approved and implemented A1.2 (Plan skeleton + P0 canonicalize), A1.3.1 (P1
    liveness/reuse report), A1.3.2 (opt-in EVAL runtime workspace reuse), A1.4.1 (P2
    reachability DCE report), A1.4.2 (P3 fusion-decision report), A1.4.3 (DCE-aware
-   emitter) and A1.4.4 (bounded constant folding); A1.5+ remain open.
+   emitter), A1.4.4 (bounded constant folding), A1.5 (report-only P4 vendor
+   decisions) and A1.6 (plan gate); the full prepare/prepack/scratch vendor path and
+   C-02 remain open.
 
 Evidence
 --------
@@ -448,12 +500,20 @@ Evidence
   post-DCE extents (5 slots / 4 nodes / 5 edges) and three dropped translated nodes (a
   fused add+ReLU pair plus a dead activation), builds the P2 graph with
   ``infr_blob_graph_build_plan`` and checks its forward output, and refuses short buffers,
-  malformed options and P4.
+  malformed options and an unknown pass bit.
 - ``test_package/test/unit/graph_blob_bridge.cpp``:
   ``PlanReportP3RecordsLoweredFusionDecisions`` checks two activation-bearing records
   produce P3 ``KEEP_LOWERED`` decisions in record order, that a capacity-one array is
   partially filled while ``decision_count`` reports both, and that a null array with
   capacity zero is valid.
+- ``.github/project/plan_gate.py``: G1..G5 contract/evidence/doc checks and nine red
+  fixtures in ``--selftest``; registered as ``plan-stage`` in ``p3-gates.json`` and
+  executed twice by ``ci.sh`` (check and self-test).
+- ``test_package/test/unit/graph_blob_bridge.cpp``:
+  ``PlanReportP4RecordsVendorDecisionAndKeepsTables`` checks capability-query-derived
+  ``VENDOR``/``SCALAR_FALLBACK`` choices, thread detail, deterministic decisions, short
+  decision arrays, unchanged P0/P4 table extents and forward output through
+  ``build_plan`` and ``constants_plan``.
 - ``test_package/test/unit/graph_blob_bridge.cpp``:
   ``PlanReportP2FoldsConstantReluWithBudget`` checks the P0/P2 extents and state/workspace
   floors, bit-identical folded forward output, the two-record chain, the all-or-nothing
@@ -461,8 +521,8 @@ Evidence
   ``PlanBuildDceKeepsLoweringConstantsAligned`` checks DCE with dead and live
   hard-sigmoid lowerings produces bit-identical forward output after
   ``infr_blob_graph_constants_plan``.
-- ``conan create . -s build_type=Debug --build=missing`` -> 796/796 passed;
-  ``gates.py all`` 3/3; ``bash .github/project/ci.sh`` rc=0; coverage lines 91.4% /
-  functions 98.9% / branches 70.1%; ``stack_gate.py`` OK with the plan-report frame at
-  2240 B and 7144 B total static frames for ``blob_graph.cpp`` (limits 4096 B per
+- ``conan create . -s build_type=Debug --build=missing`` -> 797/797 passed;
+  ``gates.py all`` 3/3; ``bash .github/project/ci.sh`` rc=0; coverage lines 91.3% /
+  functions 98.9% / branches 70.0%; ``stack_gate.py`` OK with the plan-report frame at
+  1840 B and 6664 B total static frames for ``blob_graph.cpp`` (limits 4096 B per
   function / 7168 B per TU).
