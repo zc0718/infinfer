@@ -11,7 +11,9 @@ Plan stage and plan report (ADR-E1)
    A1.3+ and binding stays in C-02.
 
    **Status:** accepted 2026-12-21 (owner delegated ADR closure to the agent). A1.2
-   implements the P0 report skeleton; the legacy plan/build APIs remain unchanged.
+   implements the P0 report skeleton, A1.3.1 adds the P1 liveness/reuse report, and
+   A1.3.2 adds opt-in EVAL runtime workspace reuse; the legacy plan/build APIs remain
+   unchanged.
 
 Decision
 --------
@@ -265,9 +267,10 @@ A1.2 implements the P0 report skeleton in ``src/format/blob_graph.cpp``:
   translated nodes feed a deterministic strict-non-overlap lane packer, filling
   ``reused_slot_count`` and ``workspace_peak``. A slot may reuse a lane only when the old
   interval ends before the new one begins; parameters and persistent slots stay on the
-  state leg. Graphs beyond the bounded internal tracker (128 slots / 65534 nodes) fall
-  back to ``reused_slot_count == 0`` and ``workspace_peak == workspace_floor`` without
-  failing. This is a planned peak, not yet a runtime allocation change (A1.3.2).
+  state leg. Graphs beyond the bounded internal tracker (96 slots / 65534 nodes, or
+  containing a ``reshape`` view) fall back to ``reused_slot_count == 0`` and
+  ``workspace_peak == workspace_floor`` without failing. A1.3.2 consumes the same bound
+  for runtime allocation.
 - ``infr_blob_graph`` appends the borrowed ``image`` / ``image_len`` / ``container``
   origin fields so the report can reopen container metadata while the caller's image is
   alive. A bare graph reports zero external records and ``INFR_PLAN_HINT_NONE``.
@@ -278,17 +281,41 @@ A1.2 implements the P0 report skeleton in ``src/format/blob_graph.cpp``:
 - The legacy ``infr_blob_graph_plan`` / ``preflight`` / ``build`` / ``to_runtime`` /
   ``constants`` APIs and output bytes are unchanged.
 
+A1.3.2 runtime workspace reuse notes
+-----------------------------------
+
+A1.3.2 adds an opt-in runtime consumer for the P1 lane plan:
+
+- ``include/infinfer/runtime/graph_exec.h`` adds ``infr_graph_init_flags`` with
+  ``INFR_GRAPH_INIT_REUSE_WORKSPACE = 1`` and ``infr_graph_init_ex``. Passing flags 0 is
+  identical to ``infr_graph_init``; unknown flags and reuse requests under ``GRAD`` or
+  ``STEP`` return ``INFR_ERR_UNSUPPORTED``.
+- ``src/runtime/graph_exec.cpp`` tracks EVAL workspace-slot lifetimes with the same
+  strict non-overlap rule (a lane is reusable only when the previous lifetime ends
+  strictly before the next begins), allocates each lane once through
+  ``infr_workspace_alloc`` and assigns the shared buffer to each member slot. Parameter
+  and persistent slots stay outside reuse, and ``reshape`` views keep their existing
+  behavior.
+- The bounded tracker accepts up to 96 workspace slots and 65534 nodes; larger graphs,
+  or graphs containing a ``reshape`` view, fall back to sequential allocation and still
+  succeed. ``src/format/blob_graph.cpp`` uses the same 96-slot bound so the P1 report and
+  runtime fallback point stay aligned.
+- A caller can reconcile ``infr_workspace_used`` with the P1 report's
+  ``workspace_peak`` (and ``infr_graph_slot_data`` with the shared lane addresses).
+
 Decisions recorded (2026-12-21, owner delegated ADR closure to agent)
 ---------------------------------------------------------------------
 
 1. Accepted the public spelling ``infr_plan_options`` / ``infr_plan_report`` /
    ``infr_plan_decision`` and the ``infr_blob_graph_plan_report`` entry point.
-2. Accepted P0 as the only default pass; P1 is opt-in and implemented at the report
-   level in A1.3.1; P2..P4 stay rejected as unsupported until implemented with a measured
-   baseline and red proof.
+2. Accepted P0 as the only default pass; P1 is opt-in, implemented at the report level
+   in A1.3.1 and as opt-in EVAL runtime reuse in A1.3.2; P2..P4 stay rejected as
+   unsupported until implemented with a measured baseline and red proof.
 3. Accepted ``external_count`` / ``external_bytes`` and hint state in the plan report
    while runtime slot binding remains a separate C-02 decision.
-4. Approved and implemented A1.2 (Plan skeleton + P0 canonicalize); A1.3+ remain open.
+4. Approved and implemented A1.2 (Plan skeleton + P0 canonicalize), A1.3.1 (P1
+   liveness/reuse report) and A1.3.2 (opt-in EVAL runtime workspace reuse); A1.4+ remain
+   open.
 
 Evidence
 --------
@@ -299,7 +326,16 @@ Evidence
   match/mismatch/none, malformed table refusal and bare graph behavior.
 - ``test_package/test/unit/graph_blob_bridge.cpp``: P1 lane packing reports
   ``workspace_peak < workspace_floor`` and ``reused_slot_count == 1`` on a four-slot
-  chain; P0 keeps peak equal to floor.
-- ``conan create . -s build_type=Debug --build=missing`` -> 788/788 passed;
-  ``gates.py all`` 3/3; ``bash .github/project/ci.sh`` rc=0; coverage lines 91.8% /
-  functions 98.7% / branches 70.1%.
+  chain; P0 keeps peak equal to floor. ``RuntimeReuseMatchesP1WorkspacePeak`` initializes
+  the same graph with ``infr_graph_init_ex(..., INFR_GRAPH_INIT_REUSE_WORKSPACE)`` and
+  checks ``infr_workspace_used == report.workspace_peak`` (12 bytes), shared slot
+  addresses, distinct overlapping addresses, forward output, legacy tight-buffer
+  refusal, unknown-flag refusal and GRAD refusal.
+  ``RuntimeReuseKeepsOverlappingWorkspaceSlotsDistinct`` runs a two-branch add graph,
+  keeps overlapping slots at distinct addresses and checks the combined output;
+  ``RuntimeReuseFallsBackBeyondBoundedTracker`` uses 97 slots to verify that both the P1
+  report and runtime fall back to ``workspace_peak == workspace_floor`` (388 bytes) and
+  that ``infr_workspace_used`` matches.
+- ``conan create . -s build_type=Debug --build=missing`` -> 791/791 passed;
+  ``gates.py all`` 3/3; ``bash .github/project/ci.sh`` rc=0; coverage lines 91.7% /
+  functions 98.9% / branches 70.2%.
