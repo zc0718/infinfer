@@ -1165,7 +1165,9 @@ infr_status translate_node(const infr_blob_graph* blob, const infr_blob_node& no
     return INFR_OK;
 }
 
-template <typename Sink> infr_status walk_translation(const infr_blob_graph* blob, Sink& sink, uint32_t* slot_count) {
+template <typename Sink>
+infr_status walk_translation(const infr_blob_graph* blob, Sink& sink, uint32_t* slot_count,
+                             const uint64_t* live_nodes = nullptr) {
     if ((blob == nullptr) || (blob->ready == 0U) || (slot_count == nullptr)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
@@ -1185,6 +1187,9 @@ template <typename Sink> infr_status walk_translation(const infr_blob_graph* blo
         }
     }
     for (uint32_t i = 0U; i < blob->node_count; ++i) {
+        if ((live_nodes != nullptr) && (((live_nodes[i / 64U] >> (i % 64U)) & 1ULL) == 0ULL)) {
+            continue;
+        }
         infr_blob_node node{};
         const infr_status status = infr_blob_graph_node(blob, i, &node);
         if (status != INFR_OK) {
@@ -1200,9 +1205,10 @@ template <typename Sink> infr_status walk_translation(const infr_blob_graph* blo
 }
 
 template <typename Sink>
-infr_status translate_blob_plan_into(const infr_blob_graph* blob, Sink& sink, infr_blob_plan* out) {
+infr_status translate_blob_plan_into(const infr_blob_graph* blob, Sink& sink, infr_blob_plan* out,
+                                     const uint64_t* live_nodes = nullptr) {
     uint32_t slot_count = 0U;
-    const infr_status walked = walk_translation(blob, sink, &slot_count);
+    const infr_status walked = walk_translation(blob, sink, &slot_count, live_nodes);
     if (walked != INFR_OK) {
         return walked;
     }
@@ -1221,6 +1227,7 @@ infr_status translate_blob_plan(const infr_blob_graph* blob, infr_blob_plan* out
 }
 
 constexpr uint32_t kDceBitsetWords = (INFR_GRAPH_MAX_SLOTS + 63U) / 64U;
+constexpr uint32_t kDceNodeBitsetWords = (INFR_GRAPH_MAX_NODES + 63U) / 64U;
 
 uint32_t activation_chain_node_count(ActKind kind) {
     switch (kind) {
@@ -1242,11 +1249,11 @@ uint32_t activation_chain_node_count(ActKind kind) {
     return 0U;
 }
 
-uint32_t translated_node_count_for_record(const infr_blob_node& node, const ActRow* act_row) {
-    if ((node.op == nullptr) || (act_row == nullptr)) {
+uint32_t translated_node_count_for_record(const char* op, const ActRow* act_row) {
+    if ((op == nullptr) || (act_row == nullptr)) {
         return 0U;
     }
-    if (strcmp(node.op, "activation") == 0) {
+    if (strcmp(op, "activation") == 0) {
         return activation_chain_node_count(act_row->kind);
     }
     if (act_row->kind == ActKind::kNone) {
@@ -1260,77 +1267,140 @@ bool dce_bit_is_set(const uint64_t* bits, uint32_t id) { return ((bits[id / 64U]
 
 void dce_set_bit(uint64_t* bits, uint32_t id) { bits[id / 64U] |= 1ULL << (id % 64U); }
 
-/* A1.4.1 reachability DCE analysis over the translated plan: output declarations are the roots,
- * and a raw node is live when any of its output slots is needed by a later node. Nodes are translated
- * in record order, so one reverse walk propagates need through a valid DAG. Declaration records are
- * retained; only unreachable computation records contribute to `dropped_node_count`. The count
- * includes the activation-lowering chains the translator would emit for that record.
- *
- * A1.4.1 对翻译计划的 reachability DCE 分析：output 声明是根，一个原始节点只要任一输出槽被后续
- * 节点需要就是活的。节点按记录顺序翻译，所以对合法 DAG 走一趟逆序即可传播需要。声明记录保留；
- * 只有不可达的计算记录计入 `dropped_node_count`，计数包含该记录会生成的激活降级链。 */
-uint32_t count_dropped_translated_nodes(const infr_blob_graph* blob) {
-    if ((blob == nullptr) || (blob->slot_count > INFR_GRAPH_MAX_SLOTS)) {
-        return 0U;
+/* A1.4.3 reachability DCE analysis over the translated plan: output declarations are the roots,
+ * and a raw node is live when any of its output slots is needed by a later node. Nodes are
+ * translated in record order, so one reverse walk propagates need through a valid DAG. Declaration
+ * records are retained; unreachable computation records are omitted from the live bitset and their
+ * translated node count contributes to `dropped_node_count`. The bitset is consumed by the
+ * DCE-aware emitter so the report and the emitted tables agree. */
+bool plan_live_nodes(const infr_blob_graph* blob, uint64_t* live_nodes, uint32_t* dropped_out) {
+    if ((blob == nullptr) || (blob->ready == 0U) || (blob->slot_count > INFR_GRAPH_MAX_SLOTS) ||
+        (blob->node_count > INFR_GRAPH_MAX_NODES)) {
+        return false;
+    }
+    const VersionShape* shape = version_shape(blob->version);
+    if (shape == nullptr) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < kDceNodeBitsetWords; ++i) {
+        live_nodes[i] = 0ULL;
     }
     uint64_t needed[kDceBitsetWords]{};
     bool has_output_decl = false;
     for (uint32_t i = 0U; i < blob->node_count; ++i) {
-        infr_blob_node node{};
-        if (infr_blob_graph_node(blob, i, &node) != INFR_OK) {
-            return 0U;
+        const uint8_t* at = blob->graph + kHeaderSize + (static_cast<uint64_t>(i) * shape->node_size);
+        const char* op = op_name(at[kNodeOpOffset]);
+        const char* act = act_name(at[kNodeActOffset]);
+        if ((op == nullptr) || (act == nullptr)) {
+            return false;
         }
-        if ((node.op != nullptr) && (strcmp(node.op, "output") == 0)) {
-            has_output_decl = true;
-            for (uint32_t k = 0U; k < node.input_count; ++k) {
-                const uint32_t id = node.inputs[k];
+        if ((strcmp(op, "input") == 0) || (strcmp(op, "output") == 0)) {
+            dce_set_bit(live_nodes, i);
+        }
+        if (strcmp(op, "output") != 0) {
+            continue;
+        }
+        has_output_decl = true;
+        if (shape->variadic) {
+            const uint32_t in_count = at[kNodeInCountOffset];
+            const uint32_t out_count = at[kNodeOutCountOffset];
+            if ((in_count + out_count) > shape->ref_max) {
+                return false;
+            }
+            for (uint32_t k = 0U; k < in_count; ++k) {
+                const uint32_t id = read_u32(at + shape->node_refs_offset + (k * 4U));
                 if (id >= blob->slot_count) {
-                    return 0U;
+                    return false;
                 }
                 dce_set_bit(needed, id);
+            }
+        } else {
+            const uint32_t operands[3] = {read_u32(at + kNodeInOffset), read_u32(at + kNodeWOffset),
+                                          read_u32(at + kNodeBOffset)};
+            for (uint32_t k = 0U; k < 3U; ++k) {
+                if (operands[k] == kNoSlot) {
+                    continue;
+                }
+                if (operands[k] >= blob->slot_count) {
+                    return false;
+                }
+                dce_set_bit(needed, operands[k]);
             }
         }
     }
     if (!has_output_decl) {
-        return 0U;
+        return false;
     }
     uint32_t dropped = 0U;
     for (uint32_t remaining = blob->node_count; remaining > 0U; --remaining) {
-        infr_blob_node node{};
-        if (infr_blob_graph_node(blob, remaining - 1U, &node) != INFR_OK || node.op == nullptr) {
-            return 0U;
+        const uint32_t index = remaining - 1U;
+        const uint8_t* at = blob->graph + kHeaderSize + (static_cast<uint64_t>(index) * shape->node_size);
+        const char* op = op_name(at[kNodeOpOffset]);
+        const char* act = act_name(at[kNodeActOffset]);
+        if ((op == nullptr) || (act == nullptr)) {
+            return false;
         }
-        if ((strcmp(node.op, "input") == 0) || (strcmp(node.op, "output") == 0)) {
+        if ((strcmp(op, "input") == 0) || (strcmp(op, "output") == 0)) {
             continue;
         }
+        uint32_t in_count = 0U;
+        uint32_t out_count = 0U;
+        uint32_t fixed_out = kNoSlot;
+        if (shape->variadic) {
+            in_count = at[kNodeInCountOffset];
+            out_count = at[kNodeOutCountOffset];
+            if ((in_count + out_count) > shape->ref_max) {
+                return false;
+            }
+        } else {
+            fixed_out = read_u32(at + kNodeOutOffset);
+            out_count = fixed_out == kNoSlot ? 0U : 1U;
+        }
         bool live = false;
-        for (uint32_t k = 0U; k < node.output_count; ++k) {
-            const uint32_t id = node.outputs[k];
+        for (uint32_t k = 0U; k < out_count; ++k) {
+            const uint32_t id =
+                shape->variadic ? read_u32(at + shape->node_refs_offset + ((in_count + k) * 4U)) : fixed_out;
             if (id >= blob->slot_count) {
-                return 0U;
+                return false;
             }
             if (dce_bit_is_set(needed, id)) {
                 live = true;
             }
         }
         if (live) {
-            for (uint32_t k = 0U; k < node.input_count; ++k) {
-                const uint32_t id = node.inputs[k];
-                if (id >= blob->slot_count) {
-                    return 0U;
+            dce_set_bit(live_nodes, index);
+            if (shape->variadic) {
+                for (uint32_t k = 0U; k < in_count; ++k) {
+                    const uint32_t id = read_u32(at + shape->node_refs_offset + (k * 4U));
+                    if (id >= blob->slot_count) {
+                        return false;
+                    }
+                    dce_set_bit(needed, id);
                 }
-                dce_set_bit(needed, id);
+            } else {
+                const uint32_t operands[3] = {read_u32(at + kNodeInOffset), read_u32(at + kNodeWOffset),
+                                              read_u32(at + kNodeBOffset)};
+                for (uint32_t k = 0U; k < 3U; ++k) {
+                    if (operands[k] == kNoSlot) {
+                        continue;
+                    }
+                    if (operands[k] >= blob->slot_count) {
+                        return false;
+                    }
+                    dce_set_bit(needed, operands[k]);
+                }
             }
             continue;
         }
-        const ActRow* act_row = find_act(node.act);
-        const uint32_t count = translated_node_count_for_record(node, act_row);
+        const ActRow* act_row = find_act(act);
+        const uint32_t count = translated_node_count_for_record(op, act_row);
         if (count == 0U) {
-            return 0U;
+            return false;
         }
         dropped += count;
     }
-    return dropped;
+    *dropped_out = dropped;
+    return true;
 }
 
 } // namespace
@@ -1781,9 +1851,15 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     infr_blob_plan plan{};
     uint32_t reused_slot_count = 0U;
     uint32_t workspace_peak = 0U;
+    uint64_t live_nodes[kDceNodeBitsetWords]{};
+    const uint64_t* live_filter = nullptr;
+    uint32_t dropped_node_count = 0U;
+    if (dce && plan_live_nodes(blob, live_nodes, &dropped_node_count)) {
+        live_filter = live_nodes;
+    }
     if (reuse) {
         LivenessSink sink;
-        const infr_status translated = translate_blob_plan_into(blob, sink, &plan);
+        const infr_status translated = translate_blob_plan_into(blob, sink, &plan, live_filter);
         if (translated != INFR_OK) {
             return translated;
         }
@@ -1796,7 +1872,8 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
             return finished;
         }
     } else {
-        const infr_status translated = translate_blob_plan(blob, &plan);
+        PlanSink sink;
+        const infr_status translated = translate_blob_plan_into(blob, sink, &plan, live_filter);
         if (translated != INFR_OK) {
             return translated;
         }
@@ -1805,10 +1882,12 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
         }
         workspace_peak = plan.workspace_bytes;
     }
-    const uint32_t dropped_node_count = dce ? count_dropped_translated_nodes(blob) : 0U;
     uint32_t decision_count = 0U;
     if (fuse_decision) {
         for (uint32_t i = 0U; i < blob->node_count; ++i) {
+            if ((live_filter != nullptr) && (((live_filter[i / 64U] >> (i % 64U)) & 1ULL) == 0ULL)) {
+                continue;
+            }
             infr_blob_node node{};
             const infr_status read = infr_blob_graph_node(blob, i, &node);
             if (read != INFR_OK) {
@@ -1887,6 +1966,65 @@ infr_status infr_blob_graph_build(const infr_blob_graph* blob, infr_graph_slot* 
     }
     if ((slot_count != plan.slot_count) || (sink.node_cursor != plan.node_count) ||
         (sink.edge_cursor != plan.edge_count) || (sink.param_cursor != plan.param_bytes)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    return INFR_OK;
+}
+
+infr_status infr_blob_graph_build_plan(const infr_blob_graph* blob, const infr_plan_options* options,
+                                       infr_graph_slot* slots, uint32_t slot_capacity, infr_graph_node* nodes,
+                                       uint32_t node_capacity, uint32_t* edges, uint32_t edge_capacity, void* params,
+                                       uint32_t param_capacity) {
+    if ((blob == nullptr) || (blob->ready == 0U)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    infr_plan_options local_options{};
+    const infr_plan_options* report_options = options;
+    if (options != nullptr) {
+        if ((options->struct_size != 0U) && (options->struct_size < static_cast<uint32_t>(sizeof(*options)))) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (options->decision_capacity != 0U) {
+            local_options = *options;
+            local_options.decision_capacity = 0U;
+            report_options = &local_options;
+        }
+    }
+    infr_plan_report report{};
+    const infr_status reported = infr_blob_graph_plan_report(blob, report_options, &report, nullptr);
+    if (reported != INFR_OK) {
+        return reported;
+    }
+    if (((report.slot_count != 0U) && (slots == nullptr)) || ((report.node_count != 0U) && (nodes == nullptr)) ||
+        ((report.edge_count != 0U) && (edges == nullptr)) || ((report.param_bytes != 0U) && (params == nullptr))) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if ((params != nullptr) && ((reinterpret_cast<uintptr_t>(params) % kParamAlignment) != 0U)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if ((slot_capacity < report.slot_count) || (node_capacity < report.node_count) ||
+        (edge_capacity < report.edge_count) || (param_capacity < report.param_bytes)) {
+        return INFR_ERR_BUFFER_TOO_SMALL;
+    }
+    uint64_t live_nodes[kDceNodeBitsetWords]{};
+    const uint64_t* live_filter = nullptr;
+    uint32_t dropped_node_count = 0U;
+    if (((report.pass_mask & static_cast<uint32_t>(INFR_PLAN_PASS_P2_DCE_FOLD)) != 0U) &&
+        plan_live_nodes(blob, live_nodes, &dropped_node_count)) {
+        live_filter = live_nodes;
+    }
+    BuildSink sink;
+    sink.slots = slots;
+    sink.nodes = nodes;
+    sink.edges = edges;
+    sink.arena = static_cast<uint8_t*>(params);
+    uint32_t slot_count = 0U;
+    const infr_status built = walk_translation(blob, sink, &slot_count, live_filter);
+    if (built != INFR_OK) {
+        return built;
+    }
+    if ((slot_count != report.slot_count) || (sink.node_cursor != report.node_count) ||
+        (sink.edge_cursor != report.edge_count) || (sink.param_cursor != report.param_bytes)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
     return INFR_OK;

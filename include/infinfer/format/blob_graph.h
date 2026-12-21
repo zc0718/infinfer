@@ -644,16 +644,16 @@ infr_status infr_blob_graph_plan_preflight(const infr_blob_graph *blob, infr_pla
  *         会返回容器读取器的拒绝状态。
  * @note [en] The report never trusts a v8 `INFRPLAN` hint: counts come from the graph walk and
  *       the hint is compared afterwards. External weights are reported, not bound; binding is
- *       C-02. P2 reports reachability DCE ov P3 writes one decision per activation-bearing
- *       record into the caller array up to `decision_capacity`, while `decision_count`
- *       reports the total; a short array is not an error.
+ *       C-02. P2 removes unreachable nodes from the reported/emitted plan (so its counts describe
+ *       the post-DCE tables) and `dropped_node_count` reports the translated nodes removed,
+ *       including lowered activation chains. P3 writes one decision per surviving activation-
+ *       bearing record into the caller array up to `decision_capacity`; `decision_count` reports
+ *       the total and a short array is not an error.
  * @note [zh] 报告绝不信任 v8 `INFRPLAN` 提示：计数来自图遍历，提示只用于事后比对。外部权重
- *       只报告不绑定；绑定属于 C-02。P2 报告翻译后节点的 reachability DCE，不改变
- *       `node_count`/`edge_count`；`dropped_node_count` 统计移除的计算节点（含激活降级链）。
- *       P3 为每个带激活的记录向调用方数组写入一条决策（最多 `decision_capacity` 条），
- *       `decision_count` 报告总数；数组过短不是错误
- *       只报告不绑定；绑定属于 C-02。P2 报告翻译后节点的 reachability DCE，不改变
- *       `node_count`/`edge_count`；`dropped_node_count` 统计移除的计算节点（含激活降级链）。
+ *       只报告不绑定；绑定属于 C-02。P2 从报告/生成计划中移除不可达节点（因此计数描述 DCE
+ *       后的表），`dropped_node_count` 报告移除的翻译节点数（含激活降级链）。P3 为每个仍保留的
+ *       带激活记录向调用方数组写入一条决策（最多 `decision_capacity` 条），`decision_count`
+ *       报告总数；数组过短不是错误。
  * @since 0.1.0
  */
 infr_status infr_blob_graph_plan_report(const infr_blob_graph *blob, const infr_plan_options *options,
@@ -709,6 +709,54 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph *blob, const infr_
 infr_status infr_blob_graph_build(const infr_blob_graph *blob, infr_graph_slot *slots, uint32_t slot_capacity,
                                   infr_graph_node *nodes, uint32_t node_capacity, uint32_t *edges,
                                   uint32_t edge_capacity, void *params, uint32_t param_capacity);
+
+/**
+ * @brief [en] Fill the graph tables using the optional Plan passes.
+ * @brief [zh] 按可选 Plan 阶段填充图表。
+ * @since 0.1.0
+ * @param blob [en] A graph opened by `infr_blob_graph_open`.
+ * @param blob [zh] 由 `infr_blob_graph_open` 打开的图。
+ * @param options [en] Optional options; null or an all-zero record means P0 canonicalize only;
+ *        `decision_capacity` is ignored because this entry point writes no decision records.
+ * @param options [zh] 可选选项；空指针或全零记录表示只执行 P0 canonicalize；此入口不写决策记录，
+ *        因此忽略 `decision_capacity`。
+ * @param slots [en] Caller's array, at least the report's `slot_count` entries.
+ * @param slots [zh] 调用方的数组，至少报告中的 `slot_count` 项。
+ * @param slot_capacity [en] Entries available in `slots`.
+ * @param slot_capacity [zh] `slots` 里可用的项数。
+ * @param nodes [en] Caller's array, at least the report's `node_count` entries.
+ * @param nodes [zh] 调用方的数组，至少报告中的 `node_count` 项。
+ * @param node_capacity [en] Entries available in `nodes`.
+ * @param node_capacity [zh] `nodes` 里可用的项数。
+ * @param edges [en] Operand-id storage, at least the report's `edge_count` entries.
+ * @param edges [zh] 操作数编号存储，至少报告中的 `edge_count` 项。
+ * @param edge_capacity [en] Entries available in `edges`.
+ * @param edge_capacity [zh] `edges` 里可用的项数。
+ * @param params [en] Typed parameter and channel-table storage, at least the report's
+ *        `param_bytes` bytes and aligned to 8; may be NULL when that is zero.
+ * @param params [zh] 定型参数与通道表存储，至少报告中的 `param_bytes` 字节且按 8 字节对齐；
+ *        该值为零时可以是 NULL。
+ * @param param_capacity [en] Bytes available in `params`.
+ * @param param_capacity [zh] `params` 里可用的字节数。
+ * @return [en] `INFR_OK`; `INFR_ERR_INVALID_ARGUMENT` for a null pointer where the plan needs
+ *         storage, an unopened graph, misaligned `params`, or a translation inconsistency;
+ *         `INFR_ERR_BUFFER_TOO_SMALL` when a capacity is below the report; otherwise the same
+ *         options/translation status as `infr_blob_graph_plan_report`.
+ * @return [zh] `INFR_OK`；计划需要存储却给空指针、图未打开、`params` 未按 8 字节对齐或翻译不一致时
+ *         返回 `INFR_ERR_INVALID_ARGUMENT`；容量低于报告时返回 `INFR_ERR_BUFFER_TOO_SMALL`；
+ *         其余选项/翻译状态与 `infr_blob_graph_plan_report` 相同。
+ * @note [en] With P0 or absent options the tables are identical to `infr_blob_graph_build`. With
+ *       P2 the unreachable computation records are omitted, so allocate from a P2
+ *       `infr_blob_graph_plan_report` for the same options. P1/P3 do not change the table
+ *       extents; P4 remains unsupported.
+ * @note [zh] 使用 P0 或空选项时，这些表与 `infr_blob_graph_build` 逐字节相同。使用 P2 时不可达
+ *       计算记录被省略，因此应按同一选项的 P2 `infr_blob_graph_plan_report` 分配容量。P1/P3 不改变
+ *       表规模；P4 仍不支持。
+ */
+infr_status infr_blob_graph_build_plan(const infr_blob_graph *blob, const infr_plan_options *options,
+                                       infr_graph_slot *slots, uint32_t slot_capacity, infr_graph_node *nodes,
+                                       uint32_t node_capacity, uint32_t *edges, uint32_t edge_capacity, void *params,
+                                       uint32_t param_capacity);
 
 /**
  * @brief [en] Decode the image's slots and nodes as raw records: a transcription, not a translation.
