@@ -426,6 +426,13 @@
       "what": "layered target profiles resolve explicitly from metadata.json as the single source: schema and unknown-key checks, extends chains with cycle detection, references to existing board/toolchain records without copying, a deterministic merge and content-addressed hash shared with the template recipe, and a generated header view of the same effective values"
     },
     {
+      "id": "vendor-capability",
+      "from": "project",
+      "status": "covered",
+      "by": "vendor_capability_gate.py",
+      "what": "C-03 checks every done matrix backend capability through the real descriptor query under vendor-off, XNNPACK-on, CMSIS-NN-on and CMSIS-NN-without-f32 configurations (plus wrong-rank/layout refusals), requires the generated capability table to match the matrix, and compiles the production xnnpack_ops.c against a counting mock XNNPACK to require zero create/delete on steady-state repeated forwards while weight/bias/scale edits recreate the handle; --selftest proves missing/extra/condition-mismatch capability rows and disabled cache reuse all turn red"
+    },
+    {
       "id": "plan-stage",
       "from": "project",
       "status": "covered",

@@ -4,6 +4,7 @@
 #if defined(INFR_WITH_XNNPACK)
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <pthreadpool.h>
 #include <xnnpack.h>
@@ -131,6 +132,143 @@ static infr_status ensure_xnn_ready(void) {
     return INFR_OK;
 }
 
+/* Keep one prepared operator per bridge. XNNPACK prices creation into the first call and copies the
+ * packed weights into the handle, so a repeated forward with unchanged weights reuses it. The key
+ * covers every create-time argument plus the referenced weight/bias/scale bytes: a caller who
+ * rewrites a buffer gets a fresh handle instead of stale packed weights. Like the ready and pool
+ * guards this is intentionally not a thread-safe singleton; no concurrent backend contract exists.
+ *
+ * 每座桥保留一个已准备算子。XNNPACK 的创建代价落在第一次调用，且把打包权重复制进句柄，
+ * 所以权重未变的重复前向可直接复用。键覆盖 create 看到的每个参数以及所引用的权重/偏置/尺度
+ * 字节：调用方改写缓冲会重建句柄，而不会读到过期的打包权重。与就绪和池守卫一样，这里刻意
+ * 不是线程安全单例，项目尚无并发后端契约。 */
+typedef struct {
+    int valid;
+    xnn_operator_t op;
+    uint64_t key;
+} xnn_cached_operator_t;
+
+static xnn_cached_operator_t s_conv_f32_cache;
+static xnn_cached_operator_t s_conv_i8_cache;
+static xnn_cached_operator_t s_fc_i8_cache;
+
+static uint64_t xnn_hash_bytes(uint64_t hash, const void *data, size_t bytes) {
+    const unsigned char *at = (const unsigned char *)data;
+    for (size_t index = 0U; index < bytes; ++index) {
+        hash ^= (uint64_t)at[index];
+        hash *= 1099511628211ULL;
+    }
+    return hash;
+}
+
+static uint64_t xnn_hash_u64(uint64_t hash, uint64_t value) { return xnn_hash_bytes(hash, &value, sizeof(value)); }
+
+static uint64_t xnn_hash_pointer(uint64_t hash, const void *pointer) {
+    return xnn_hash_u64(hash, (uint64_t)(uintptr_t)pointer);
+}
+
+static uint64_t xnn_hash_f32(uint64_t hash, float value) {
+    uint32_t bits = 0U;
+    memcpy(&bits, &value, sizeof(bits));
+    return xnn_hash_u64(hash, bits);
+}
+
+static void destroy_cached_operators(void) {
+    if (s_conv_f32_cache.op != NULL) {
+        (void)xnn_delete_operator(s_conv_f32_cache.op);
+    }
+    if (s_conv_i8_cache.op != NULL) {
+        (void)xnn_delete_operator(s_conv_i8_cache.op);
+    }
+    if (s_fc_i8_cache.op != NULL) {
+        (void)xnn_delete_operator(s_fc_i8_cache.op);
+    }
+    s_conv_f32_cache = (xnn_cached_operator_t){0, NULL, 0U};
+    s_conv_i8_cache = (xnn_cached_operator_t){0, NULL, 0U};
+    s_fc_i8_cache = (xnn_cached_operator_t){0, NULL, 0U};
+}
+
+static void register_cache_cleanup(void) {
+    static int s_registered = 0;
+    if (s_registered == 0) {
+        if (atexit(destroy_cached_operators) == 0) {
+            s_registered = 1;
+        }
+    }
+}
+
+static void clear_cached_operator(xnn_cached_operator_t *cache) {
+    if (cache->op != NULL) {
+        (void)xnn_delete_operator(cache->op);
+    }
+    *cache = (xnn_cached_operator_t){0, NULL, 0U};
+}
+
+static uint64_t conv_f32_cache_key(const infr_backend_conv2d_f32_args *args) {
+    uint64_t key = 1469598103934665603ULL;
+    key = xnn_hash_u64(key, args->in_c);
+    key = xnn_hash_u64(key, args->out_c);
+    key = xnn_hash_u64(key, args->kernel_h);
+    key = xnn_hash_u64(key, args->kernel_w);
+    key = xnn_hash_u64(key, args->stride_h);
+    key = xnn_hash_u64(key, args->stride_w);
+    key = xnn_hash_u64(key, args->pad_h);
+    key = xnn_hash_u64(key, args->pad_w);
+    key = xnn_hash_u64(key, args->groups);
+    key = xnn_hash_pointer(key, args->filter);
+    key = xnn_hash_pointer(key, args->bias);
+    const uint64_t filter_elems = (uint64_t)args->out_c * args->kernel_h * args->kernel_w * (args->in_c / args->groups);
+    key = xnn_hash_bytes(key, args->filter, (size_t)(filter_elems * sizeof(float)));
+    if (args->bias != NULL) {
+        key = xnn_hash_bytes(key, args->bias, (size_t)((uint64_t)args->out_c * sizeof(float)));
+    }
+    return key;
+}
+
+static uint64_t conv_i8_cache_key(const infr_backend_conv2d_i8_args *args, const float *scales) {
+    uint64_t key = 1469598103934665603ULL;
+    key = xnn_hash_u64(key, args->in_c);
+    key = xnn_hash_u64(key, args->out_c);
+    key = xnn_hash_u64(key, args->kernel_h);
+    key = xnn_hash_u64(key, args->kernel_w);
+    key = xnn_hash_u64(key, args->stride_h);
+    key = xnn_hash_u64(key, args->stride_w);
+    key = xnn_hash_u64(key, args->pad_h);
+    key = xnn_hash_u64(key, args->pad_w);
+    key = xnn_hash_u64(key, args->groups);
+    key = xnn_hash_u64(key, (uint64_t)(int64_t)args->input_zero_point);
+    key = xnn_hash_u64(key, (uint64_t)(int64_t)args->output_zero_point);
+    key = xnn_hash_f32(key, args->input_scale);
+    key = xnn_hash_f32(key, args->output_scale);
+    key = xnn_hash_pointer(key, args->filter);
+    key = xnn_hash_pointer(key, args->bias);
+    key = xnn_hash_pointer(key, args->scratch);
+    const uint64_t filter_bytes = (uint64_t)args->out_c * args->kernel_h * args->kernel_w * (args->in_c / args->groups);
+    key = xnn_hash_bytes(key, args->filter, (size_t)filter_bytes);
+    if (args->bias != NULL) {
+        key = xnn_hash_bytes(key, args->bias, (size_t)((uint64_t)args->out_c * sizeof(int32_t)));
+    }
+    key = xnn_hash_bytes(key, scales, (size_t)((uint64_t)args->out_c * sizeof(float)));
+    return key;
+}
+
+static uint64_t fc_i8_cache_key(const infr_backend_fc_i8_args *args) {
+    uint64_t key = 1469598103934665603ULL;
+    key = xnn_hash_u64(key, args->terms);
+    key = xnn_hash_u64(key, args->out_c);
+    key = xnn_hash_u64(key, (uint64_t)(int64_t)args->multiplier_q31);
+    key = xnn_hash_u64(key, (uint64_t)(int64_t)args->shift);
+    key = xnn_hash_u64(key, (uint64_t)(int64_t)args->output_zero_point);
+    key = xnn_hash_pointer(key, args->filter);
+    key = xnn_hash_pointer(key, args->bias);
+    key = xnn_hash_pointer(key, args->scratch);
+    key = xnn_hash_bytes(key, args->filter, (size_t)((uint64_t)args->terms * args->out_c));
+    if (args->bias != NULL) {
+        key = xnn_hash_bytes(key, args->bias, (size_t)((uint64_t)args->out_c * sizeof(int32_t)));
+    }
+    return key;
+}
+
 infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
     if (args == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -156,23 +294,26 @@ infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
         return ready;
     }
 
-    xnn_operator_t op = NULL;
-    /* No code cache and no weights cache in this first cut. A weights cache would have to be keyed on
-     * the caller's filter pointer, and a caller is free to rewrite those bytes between calls -- a
-     * cache that cannot tell the difference returns stale numbers, which is a correctness risk in
-     * exchange for a speed-up nobody has measured yet. S3.5 measures the ratio first.
-     *
-     * 第一版不带代码缓存、也不带权重缓存。权重缓存只能以调用方的 filter 指针为键，而调用方随时可以
-     * 改写那批字节——分不出差别的缓存会返回过期数字，用一个还没人量过的提速去换正确性风险，不划算。
-     * 先让 S3.5 把比值量出来。 */
-    enum xnn_status status = xnn_create_convolution2d_nhwc_f32(
-        args->pad_h, args->pad_w, args->pad_h, args->pad_w, args->kernel_h, args->kernel_w, args->stride_h,
-        args->stride_w, /* dilation */ 1U, 1U, args->groups, (size_t)(args->in_c / args->groups),
-        (size_t)(args->out_c / args->groups), (size_t)args->in_c, (size_t)args->out_c, args->filter, args->bias,
-        -INFINITY, INFINITY, /* flags */ 0U,
-        /* code cache */ NULL, /* weights cache */ NULL, &op);
-    if (status != xnn_status_success) {
-        return INFR_ERR_UNSUPPORTED;
+    const uint64_t cache_key = conv_f32_cache_key(args);
+    const int cache_hit =
+        (s_conv_f32_cache.valid != 0) && (s_conv_f32_cache.op != NULL) && (s_conv_f32_cache.key == cache_key);
+    if (!cache_hit) {
+        clear_cached_operator(&s_conv_f32_cache);
+    }
+    xnn_operator_t op = cache_hit ? s_conv_f32_cache.op : NULL;
+    enum xnn_status status = xnn_status_success;
+    if (!cache_hit) {
+        status = xnn_create_convolution2d_nhwc_f32(
+            args->pad_h, args->pad_w, args->pad_h, args->pad_w, args->kernel_h, args->kernel_w, args->stride_h,
+            args->stride_w, /* dilation */ 1U, 1U, args->groups, (size_t)(args->in_c / args->groups),
+            (size_t)(args->out_c / args->groups), (size_t)args->in_c, (size_t)args->out_c, args->filter, args->bias,
+            -INFINITY, INFINITY, /* flags */ 0U,
+            /* code cache */ NULL, /* weights cache */ NULL, &op);
+        if (status != xnn_status_success) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        s_conv_f32_cache = (xnn_cached_operator_t){1, op, cache_key};
+        register_cache_cleanup();
     }
 
     /* A NULL workspace lets XNNPACK own whatever scratch the operator needs. The single-threaded
@@ -196,7 +337,7 @@ infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
     status = xnn_reshape_convolution2d_nhwc_f32(op, 1U, (size_t)args->in_h, (size_t)args->in_w, &workspace_size,
                                                 &workspace_alignment, &out_h, &out_w, NULL);
     if (status != xnn_status_success) {
-        (void)xnn_delete_operator(op);
+        clear_cached_operator(&s_conv_f32_cache);
         return INFR_ERR_UNSUPPORTED;
     }
     /* The reshape reports the geometry it derived; a caller whose output tensor disagrees is a caller
@@ -205,7 +346,7 @@ infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
      * reshape 会报出它推出来的几何；输出张量与它不符时，这个接缝必须拒绝而不是越界写，所以拒绝放在
      * 这里，而不是留给内存。 */
     if (out_h != (size_t)args->out_h || out_w != (size_t)args->out_w) {
-        (void)xnn_delete_operator(op);
+        clear_cached_operator(&s_conv_f32_cache);
         return INFR_ERR_UNSUPPORTED;
     }
 
@@ -243,9 +384,11 @@ infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
                               (uint64_t)(args->in_c / args->groups);
         status = xnn_run_operator(op, infr_backend_conv2d_f32_use_pool(macs) != 0 ? run_pool() : NULL);
     }
-    const infr_status result = status == xnn_status_success ? INFR_OK : INFR_ERR_UNSUPPORTED;
-    (void)xnn_delete_operator(op);
-    return result;
+    if (status != xnn_status_success) {
+        clear_cached_operator(&s_conv_f32_cache);
+        return INFR_ERR_UNSUPPORTED;
+    }
+    return INFR_OK;
 }
 
 uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint32_t in_c, uint32_t out_c,
@@ -325,16 +468,27 @@ infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args) {
      * （G-390）。同一次探测还量了这个主体依赖的另外两条约定：int32 偏置按累加器单位收，再量化在
      * 非对称零点上与"半远离零舍入"逐位一致（稠密 3x3/1x1、深卷积 3x3/5x5；错字节 0/216、0/75、
      * 0/108、0/196，最大 |差| 0）。 */
-    xnn_operator_t op = NULL;
-    enum xnn_status status = xnn_create_convolution2d_nhwc_qs8_qc8w(
-        args->pad_h, args->pad_w, args->pad_h, args->pad_w, args->kernel_h, args->kernel_w, args->stride_h,
-        args->stride_w, /* dilation */ 1U, 1U, args->groups, (size_t)(args->in_c / args->groups),
-        (size_t)(args->out_c / args->groups), (size_t)args->in_c, (size_t)args->out_c, (int8_t)args->input_zero_point,
-        args->input_scale, scales, (const int8_t *)args->filter, args->bias, (int8_t)args->output_zero_point,
-        args->output_scale, /* the activation is applied by the runtime */
-        (int8_t)-128, (int8_t)127, /* flags */ 0U, /* code cache */ NULL, /* weights cache */ NULL, &op);
-    if (status != xnn_status_success) {
-        return INFR_ERR_UNSUPPORTED;
+    const uint64_t cache_key = conv_i8_cache_key(args, scales);
+    const int cache_hit =
+        (s_conv_i8_cache.valid != 0) && (s_conv_i8_cache.op != NULL) && (s_conv_i8_cache.key == cache_key);
+    if (!cache_hit) {
+        clear_cached_operator(&s_conv_i8_cache);
+    }
+    xnn_operator_t op = cache_hit ? s_conv_i8_cache.op : NULL;
+    enum xnn_status status = xnn_status_success;
+    if (!cache_hit) {
+        status = xnn_create_convolution2d_nhwc_qs8_qc8w(
+            args->pad_h, args->pad_w, args->pad_h, args->pad_w, args->kernel_h, args->kernel_w, args->stride_h,
+            args->stride_w, /* dilation */ 1U, 1U, args->groups, (size_t)(args->in_c / args->groups),
+            (size_t)(args->out_c / args->groups), (size_t)args->in_c, (size_t)args->out_c,
+            (int8_t)args->input_zero_point, args->input_scale, scales, (const int8_t *)args->filter, args->bias,
+            (int8_t)args->output_zero_point, args->output_scale, /* the activation is applied by the runtime */
+            (int8_t)-128, (int8_t)127, /* flags */ 0U, /* code cache */ NULL, /* weights cache */ NULL, &op);
+        if (status != xnn_status_success) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        s_conv_i8_cache = (xnn_cached_operator_t){1, op, cache_key};
+        register_cache_cleanup();
     }
 
     /* Same create -> reshape -> setup -> run order as the float body, for the same measured reason:
@@ -349,11 +503,11 @@ infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args) {
     status = xnn_reshape_convolution2d_nhwc_qs8_qc8w(op, 1U, (size_t)args->in_h, (size_t)args->in_w, &workspace_size,
                                                      &workspace_alignment, &out_h, &out_w, NULL);
     if (status != xnn_status_success) {
-        (void)xnn_delete_operator(op);
+        clear_cached_operator(&s_conv_i8_cache);
         return INFR_ERR_UNSUPPORTED;
     }
     if (out_h != (size_t)args->out_h || out_w != (size_t)args->out_w) {
-        (void)xnn_delete_operator(op);
+        clear_cached_operator(&s_conv_i8_cache);
         return INFR_ERR_UNSUPPORTED;
     }
 
@@ -363,9 +517,11 @@ infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args) {
                               (uint64_t)(args->in_c / args->groups);
         status = xnn_run_operator(op, infr_backend_conv2d_f32_use_pool(macs) != 0 ? run_pool() : NULL);
     }
-    const infr_status result = status == xnn_status_success ? INFR_OK : INFR_ERR_UNSUPPORTED;
-    (void)xnn_delete_operator(op);
-    return result;
+    if (status != xnn_status_success) {
+        clear_cached_operator(&s_conv_i8_cache);
+        return INFR_ERR_UNSUPPORTED;
+    }
+    return INFR_OK;
 }
 
 uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c) {
@@ -441,15 +597,25 @@ infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args) {
      * 滤波是 `[out_c][terms]` 行主序，正是 QC8W 全连接读的布局（`[output_channels][input_channels]`），
      * 所以与深卷积不同，这里没有需要重述的东西。输入由图层定心后进来，本接缝的零点传 0，与
      * CMSIS-NN 主体一致（G-388）。 */
-    xnn_operator_t op = NULL;
-    enum xnn_status status = xnn_create_fully_connected_nc_qs8_qc8w(
-        (size_t)args->terms, (size_t)args->out_c, (size_t)args->terms, (size_t)args->out_c,
-        /* input zero point */ 0, /* input scale */ 1.0F, scales, args->filter, args->bias,
-        (int8_t)args->output_zero_point, /* output scale */ 1.0F,
-        /* the activation is applied by the runtime */ (int8_t)-128, (int8_t)127, /* flags */ 0U,
-        /* code cache */ NULL, /* weights cache */ NULL, &op);
-    if (status != xnn_status_success) {
-        return INFR_ERR_UNSUPPORTED;
+    const uint64_t cache_key = fc_i8_cache_key(args);
+    const int cache_hit = (s_fc_i8_cache.valid != 0) && (s_fc_i8_cache.op != NULL) && (s_fc_i8_cache.key == cache_key);
+    if (!cache_hit) {
+        clear_cached_operator(&s_fc_i8_cache);
+    }
+    xnn_operator_t op = cache_hit ? s_fc_i8_cache.op : NULL;
+    enum xnn_status status = xnn_status_success;
+    if (!cache_hit) {
+        status = xnn_create_fully_connected_nc_qs8_qc8w(
+            (size_t)args->terms, (size_t)args->out_c, (size_t)args->terms, (size_t)args->out_c,
+            /* input zero point */ 0, /* input scale */ 1.0F, scales, args->filter, args->bias,
+            (int8_t)args->output_zero_point, /* output scale */ 1.0F,
+            /* the activation is applied by the runtime */ (int8_t)-128, (int8_t)127, /* flags */ 0U,
+            /* code cache */ NULL, /* weights cache */ NULL, &op);
+        if (status != xnn_status_success) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        s_fc_i8_cache = (xnn_cached_operator_t){1, op, cache_key};
+        register_cache_cleanup();
     }
     /* This one reshapes without reporting a workspace: the fully-connected signature has no
      * workspace outputs, unlike the convolution's.
@@ -463,9 +629,11 @@ infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args) {
         const uint64_t macs = (uint64_t)args->terms * args->out_c;
         status = xnn_run_operator(op, infr_backend_conv2d_f32_use_pool(macs) != 0 ? run_pool() : NULL);
     }
-    const infr_status result = status == xnn_status_success ? INFR_OK : INFR_ERR_UNSUPPORTED;
-    (void)xnn_delete_operator(op);
-    return result;
+    if (status != xnn_status_success) {
+        clear_cached_operator(&s_fc_i8_cache);
+        return INFR_ERR_UNSUPPORTED;
+    }
+    return INFR_OK;
 }
 
 #else
