@@ -1341,6 +1341,21 @@ infr_status infr_quantize_i8(const float *in, int8_t *out, uint32_t n, const inf
 infr_status infr_dequantize_i8(const int8_t *in, float *out, uint32_t n, const infr_quant *quant);
 
 /**
+ * @brief [en] Explicit group-size parameter for the four-bit kernel cells.
+ * @brief [zh] 四位内核格的显式组大小参数。
+ * @note [en] The legacy `infr_quant::channel_count` carries the same number; a
+ *            kernel-v2 call hands it through this record instead, so the count
+ *            stops being overloaded with the per-channel scale count.
+ * @note [zh] 旧 `infr_quant::channel_count` 携带同一个数；kernel-v2 调用改从本
+ *            记录传入，使这个计数不再与逐通道 scale 数混用。
+ * @since 0.1.0
+ */
+typedef struct infr_group_size_params {
+    /** @brief [en] Values covered by one scale entry. @brief [zh] 一个 scale 项覆盖的值的个数。 */
+    uint32_t group_size;
+} infr_group_size_params;
+
+/**
  * @brief [en] Decode packed 4-bit weights into floats, one scale per group.
  * @brief [zh] 把打包的 4 位权重解码成 float，每组一个 scale。
  * @param in [en] Packed nibbles; element `i` is the low nibble of byte `i / 2` when `i` is
@@ -1360,6 +1375,10 @@ infr_status infr_dequantize_i8(const int8_t *in, float *out, uint32_t n, const i
  *         `INFR_QUANT_PER_GROUP`, a zero group size, or a missing scale table.
  * @return [zh] INFR_OK；空指针、`kind` 不是 `INFR_QUANT_PER_GROUP`、组大小为 0 或缺少
  *         scale 表时返回 INFR_ERR_INVALID_ARGUMENT。
+ * @note [en] The legacy call reads the group size from `quant->channel_count`; the
+ *            kernel-v2 path carries it in `infr_group_size_params` instead.
+ * @note [zh] 旧调用从 `quant->channel_count` 读取组大小；kernel-v2 路径改由
+ *            `infr_group_size_params` 携带。
  * @since 0.1.0
  */
 infr_status infr_dequantize_i4(const uint8_t *in, float *out, uint32_t n, const infr_quant *quant);
@@ -1452,6 +1471,122 @@ typedef struct infr_kernel_desc {
 } infr_kernel_desc;
 
 /**
+ * @brief [en] Optional explicit parameter channel for a kernel-v2 body.
+ * @brief [zh] kernel-v2 主体的可选显式参数通道。
+ * @note [en] `bytes` points at an operation-specific, versioned parameter record
+ *            (`abi_version`) and never carries shape or stride; geometry stays
+ *            with the graph layer and is not restated in kernel parameters. The
+ *            caller owns the bytes for the duration of the call.
+ * @note [zh] `bytes` 指向算子特定、带 `abi_version` 的参数记录，绝不含 shape 或
+ *            stride；几何仍由图层的 `shape` 拥有，不在内核参数里重复声明。
+ * @since 0.1.0
+ */
+typedef struct infr_kernel_params {
+    /** @brief [en] Parameter record bytes. @brief [zh] 参数记录字节。 */
+    const void *bytes;
+    /** @brief [en] Size of the parameter record in bytes. @brief [zh] 参数记录字节数。 */
+    uint32_t size;
+    /** @brief [en] Parameter ABI version; see `INFR_KERNEL_PARAMS_ABI_VERSION`. @brief [zh] 参数 ABI 版本；见 `INFR_KERNEL_PARAMS_ABI_VERSION`。 */
+    uint32_t abi_version;
+} infr_kernel_params;
+
+#define INFR_KERNEL_PARAMS_ABI_VERSION 1U /* NOLINT(cppcoreguidelines-macro-usage) */
+
+/**
+ * @brief [en] Kernel-v2 body: the legacy arguments plus an explicit parameter channel.
+ * @brief [zh] kernel-v2 主体：旧实参加显式参数通道。
+ * @note [en] The legacy `infr_kernel_fn` remains callable; the adapter chooses this
+ *            hook when a caller supplies `infr_kernel_params`.
+ * @note [zh] 旧 `infr_kernel_fn` 仍可调用；调用方给出 `infr_kernel_params` 时
+ *            适配层选择这个钩子。
+ * @since 0.1.0
+ */
+typedef infr_status (*infr_kernel_v2_fn)(const infr_kernel_params *params, const void *const *inputs,
+                                         void *const *outputs, uint32_t element_count, const infr_quant *quant);
+
+/**
+ * @brief [en] Versioned registration record for a kernel with an explicit parameter hook.
+ * @brief [zh] 带显式参数钩子的内核版本化登记记录。
+ * @note [en] `fn` must remain non-NULL so legacy callers can still invoke the row;
+ *            `fn_v2` is the explicit-parameter companion. `struct_size` and
+ *            `version` make the record additive across ABI versions.
+ * @note [zh] `fn` 必须保持非空，旧调用方仍可调用该行；`fn_v2` 是显式参数同伴。
+ *            `struct_size` 与 `version` 让记录在 ABI 版本间可追加。
+ * @since 0.1.0
+ */
+typedef struct infr_kernel_desc_v2 {
+    /** @brief [en] Size of this record in bytes. @brief [zh] 本记录的字节数。 */
+    uint32_t struct_size;
+    /** @brief [en] Registration record version. @brief [zh] 登记记录版本。 */
+    uint32_t version;
+    /** @brief [en] Matrix kernel key. @brief [zh] 矩阵 kernel 键。 */
+    const char *name;
+    /** @brief [en] Element type. @brief [zh] 元素类型。 */
+    infr_dtype dtype;
+    /** @brief [en] Quantization scheme. @brief [zh] 量化方案。 */
+    infr_quant_kind quant;
+    /** @brief [en] Implementation tier. @brief [zh] 实现档位。 */
+    infr_tier tier;
+    /** @brief [en] Legacy body, non-NULL. @brief [zh] 旧主体，非空。 */
+    infr_kernel_fn fn;
+    /** @brief [en] Explicit-parameter body, non-NULL. @brief [zh] 显式参数主体，非空。 */
+    infr_kernel_v2_fn fn_v2;
+} infr_kernel_desc_v2;
+
+#define INFR_KERNEL_DESC_V2_VERSION 1U /* NOLINT(cppcoreguidelines-macro-usage) */
+
+/**
+ * @brief [en] Declared tolerance class for one kernel cell.
+ * @brief [zh] 单个内核格的声明容差类。
+ * @since 0.1.0
+ */
+typedef enum infr_kernel_tolerance {
+    /** @brief [en] No tolerance declared. @brief [zh] 未声明容差。 */
+    INFR_KERNEL_TOLERANCE_UNSPECIFIED = 0,
+    /** @brief [en] Results are expected bit-exact. @brief [zh] 结果应逐位一致。 */
+    INFR_KERNEL_TOLERANCE_BIT_EXACT = 1,
+    /** @brief [en] Results are compared within an ULP window. @brief [zh] 结果在 ULP 窗口内比较。 */
+    INFR_KERNEL_TOLERANCE_ULP_WINDOW = 2,
+    /** @brief [en] Results are compared within a relative window. @brief [zh] 结果在相对窗口内比较。 */
+    INFR_KERNEL_TOLERANCE_REL_WINDOW = 3
+} infr_kernel_tolerance;
+
+#define INFR_KERNEL_CAP_DECLARED 1U          /* NOLINT(cppcoreguidelines-macro-usage) */
+#define INFR_KERNEL_CAP_IMPLEMENTED 2U       /* NOLINT(cppcoreguidelines-macro-usage) */
+#define INFR_KERNEL_CAP_SUPPORTS_GRAD 4U     /* NOLINT(cppcoreguidelines-macro-usage) */
+#define INFR_KERNEL_CAP_SUPPORTS_FUSION 8U   /* NOLINT(cppcoreguidelines-macro-usage) */
+#define INFR_KERNEL_CAP_PREPACK_REQUIRED 16U /* NOLINT(cppcoreguidelines-macro-usage) */
+
+/**
+ * @brief [en] Read-only capability answer for one matrix kernel cell.
+ * @brief [zh] 单个矩阵内核格的只读能力答复。
+ * @note [en] `flags` combines `INFR_KERNEL_CAP_*`; `implemented` is answered by
+ *            the live registry, while its declared dtype/quant pairs and parameter
+ *            metadata come from the generated matrix table.
+ * @note [zh] `flags` 组合 `INFR_KERNEL_CAP_*`；是否实现由实时注册表回答，声明的
+ *            dtype/quant 对与参数元数据来自生成的矩阵表。
+ * @since 0.1.0
+ */
+typedef struct infr_kernel_capability_info {
+    /** @brief [en] Size of this record in bytes. @brief [zh] 本记录的字节数。 */
+    uint32_t struct_size;
+    /** @brief [en] Capability record version. @brief [zh] 能力记录版本。 */
+    uint32_t version;
+    /** @brief [en] `INFR_KERNEL_CAP_*` flags. @brief [zh] `INFR_KERNEL_CAP_*` 标志。 */
+    uint32_t flags;
+    /** @brief [en] Explicit parameter record size; zero when none. @brief [zh] 显式参数记录大小；无则为零。 */
+    uint32_t param_bytes;
+    /** @brief [en] Explicit parameter ABI version; zero when none. @brief [zh] 显式参数 ABI 版本；无则为零。 */
+    uint32_t param_abi_version;
+    /** @brief [en] Required scratch alignment in bytes. @brief [zh] 所需临时缓冲对齐字节数。 */
+    uint32_t scratch_alignment;
+    /** @brief [en] `infr_kernel_tolerance` class. @brief [zh] `infr_kernel_tolerance` 容差类。 */
+    uint32_t tolerance;
+} infr_kernel_capability_info;
+
+#define INFR_KERNEL_CAPABILITY_VERSION 1U /* NOLINT(cppcoreguidelines-macro-usage) */
+
+/**
  * @brief [en] Register one kernel row.
  * @brief [zh] 注册一行内核。
  * @param kernel [en] Descriptor; the registry copies it, the caller keeps
@@ -1468,6 +1603,64 @@ typedef struct infr_kernel_desc {
  * @since 0.1.0
  */
 infr_status infr_kernel_register(const infr_kernel_desc *kernel);
+
+/**
+ * @brief [en] Register one kernel row with an explicit-parameter v2 body.
+ * @brief [zh] 登记一行带显式参数 v2 主体的内核。
+ * @param kernel [en] Versioned descriptor; `struct_size` and `version` must be current.
+ * @param kernel [zh] 版本化描述符；`struct_size` 与 `version` 必须为当前值。
+ * @return [en] INFR_OK; INFR_ERR_INVALID_ARGUMENT for a malformed or conflicting
+ *         record; INFR_ERR_BUFFER_TOO_SMALL when the fixed registry table is full.
+ * @return [zh] INFR_OK；记录畸形或冲突返回 INFR_ERR_INVALID_ARGUMENT；固定注册表满
+ *         返回 INFR_ERR_BUFFER_TOO_SMALL。
+ * @since 0.1.0
+ */
+infr_status infr_kernel_register_v2(const infr_kernel_desc_v2 *kernel);
+
+/**
+ * @brief [en] Execute one registered kernel row, using its v2 hook when explicit
+ * parameters are supplied.
+ * @brief [zh] 执行一行已登记内核；提供显式参数时使用其 v2 钩子。
+ * @param kernel [en] Row returned by a registry lookup.
+ * @param kernel [zh] 由注册表查到的行。
+ * @param params [en] Explicit parameters, or NULL for the legacy body.
+ * @param params [zh] 显式参数；NULL 表示走旧主体。
+ * @param inputs [en] Input pointer array passed through to the body.
+ * @param inputs [zh] 传给主体的输入指针数组。
+ * @param outputs [en] Output pointer array passed through to the body.
+ * @param outputs [zh] 传给主体的输出指针数组。
+ * @param element_count [en] Element count passed through to the body.
+ * @param element_count [zh] 传给主体的元素个数。
+ * @param quant [en] Quantisation record passed through to the body.
+ * @param quant [zh] 传给主体的量化记录。
+ * @return [en] The body's status; INFR_ERR_INVALID_ARGUMENT for NULL arguments; 
+ *         INFR_ERR_UNSUPPORTED when `params` is supplied but the row has no v2 hook.
+ * @return [zh] 主体状态；空参数返回 INFR_ERR_INVALID_ARGUMENT；提供 `params` 但该行
+ *         没有 v2 钩子时返回 INFR_ERR_UNSUPPORTED。
+ * @since 0.1.0
+ */
+infr_status infr_kernel_execute(const infr_kernel_desc *kernel, const infr_kernel_params *params,
+                                const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                const infr_quant *quant);
+
+/**
+ * @brief [en] Query the matrix-derived capability record for one kernel cell.
+ * @brief [zh] 查询单个内核格由矩阵派生的能力记录。
+ * @param name [en] Matrix kernel name. @param name [zh] 矩阵 kernel 名。
+ * @param dtype [en] Element type. @param dtype [zh] 元素类型。
+ * @param quant [en] Quantisation scheme. @param quant [zh] 量化方案。
+ * @param tier [en] Requested implementation tier. @param tier [zh] 请求的实现档位。
+ * @param out [en] Destination; `struct_size` may be zero or at least `sizeof(*out)`.
+ * @param out [zh] 输出；`struct_size` 可为 0 或至少为 `sizeof(*out)`。
+ * @return [en] INFR_OK for a declared cell (with or without a registered body in
+ *         this build); INFR_ERR_UNSUPPORTED for an undeclared cell; 
+ *         INFR_ERR_INVALID_ARGUMENT for malformed arguments.
+ * @return [zh] 已声明格返回 INFR_OK（无论本次构建是否登记主体）；未声明格返回
+ *         INFR_ERR_UNSUPPORTED；参数畸形返回 INFR_ERR_INVALID_ARGUMENT。
+ * @since 0.1.0
+ */
+infr_status infr_kernel_capability(const char *name, infr_dtype dtype, infr_quant_kind quant, infr_tier tier,
+                                   infr_kernel_capability_info *out);
 
 /**
  * @brief [en] Find a registered kernel row.

@@ -422,9 +422,10 @@ infr_status builtin_execute_dequantize_i4(infr_graph* graph, const infr_graph_no
     (void)why;
     const uint32_t n = static_cast<uint32_t>(slot_shape(graph->slots[node->outputs[0]]).elem_count);
     const uint32_t groups = static_cast<uint32_t>(slot_shape(graph->slots[node->inputs[1]]).elem_count);
+    const uint32_t group_size = n / groups;
     infr_quant quant{};
     quant.kind = INFR_QUANT_PER_GROUP;
-    quant.channel_count = n / groups;
+    quant.channel_count = group_size;
     quant.channel_scales = static_cast<const float*>(graph->data[node->inputs[1]]);
     const infr_kernel_desc* body = infr_kernel_find_best("dequantize_i4", INFR_DTYPE_I8, INFR_QUANT_PER_GROUP);
     if (body == nullptr || body->fn == nullptr) {
@@ -432,7 +433,13 @@ infr_status builtin_execute_dequantize_i4(infr_graph* graph, const infr_graph_no
     }
     const void* inputs_one[1] = {graph->data[node->inputs[0]]};
     void* outputs_one[1] = {graph->data[node->outputs[0]]};
-    return body->fn(inputs_one, outputs_one, n, &quant);
+    infr_group_size_params group_params{};
+    group_params.group_size = group_size;
+    infr_kernel_params params{};
+    params.bytes = &group_params;
+    params.size = sizeof(group_params);
+    params.abi_version = INFR_KERNEL_PARAMS_ABI_VERSION;
+    return infr_kernel_execute(body, &params, inputs_one, outputs_one, n, &quant);
 }
 
 infr_status builtin_execute_fc_i4(infr_graph* graph, const infr_graph_node* node, void* scratch, uint32_t scratch_bytes,
@@ -461,12 +468,18 @@ infr_status builtin_execute_fc_i4(infr_graph* graph, const infr_graph_node* node
     }
     quant.kind = INFR_QUANT_PER_GROUP;
     quant.channel_count = group;
+    infr_group_size_params group_params{};
+    group_params.group_size = group;
+    infr_kernel_params params{};
+    params.bytes = &group_params;
+    params.size = sizeof(group_params);
+    params.abi_version = INFR_KERNEL_PARAMS_ABI_VERSION;
     for (uint32_t b = 0U; b < rows; ++b) {
         for (uint32_t o = 0U; o < n; ++o) {
             const void* ins[2] = {packed + ((size_t)o * (k / 2U)), xf + ((size_t)b * k)};
             void* outs[1] = {yf + ((size_t)b * n) + o};
             quant.channel_scales = sc + ((size_t)o * scales_per_row);
-            const infr_status fused = body->fn(ins, outs, k, &quant);
+            const infr_status fused = infr_kernel_execute(body, &params, ins, outs, k, &quant);
             if (fused != INFR_OK) {
                 return fused;
             }

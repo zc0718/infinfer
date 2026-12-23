@@ -855,6 +855,49 @@
         {"field": "image_len", "decision": "G-847", "why": "byte length of the original image"},
         {"field": "container", "decision": "G-847", "why": "nonzero when the image is an .infr container rather than a bare graph"}
       ]
+    },
+    "infr_group_size_params": {
+      "fields": [
+        {"field": "group_size", "decision": "G-872", "why": "explicit group size moved out of the overloaded infr_quant::channel_count field"}
+      ]
+    },
+    "infr_kernel_params": {
+      "fields": [
+        {"field": "bytes", "decision": "G-872", "why": "borrowed operation-specific parameter record for the kernel-v2 channel"},
+        {"field": "size", "decision": "G-872", "why": "byte length of the parameter record"},
+        {"field": "abi_version", "decision": "G-872", "why": "parameter record ABI version checked by the adapter"}
+      ]
+    },
+    "infr_kernel_desc_v2": {
+      "fields": [
+        {"field": "struct_size", "decision": "G-872", "why": "additive versioning of the kernel-v2 registration record"},
+        {"field": "version", "decision": "G-872", "why": "registration record contract version"},
+        {"field": "name", "decision": "G-872", "why": "matrix kernel key"},
+        {"field": "dtype", "decision": "G-872", "why": "element type of the registered cell"},
+        {"field": "quant", "decision": "G-872", "why": "quantisation scheme of the registered cell"},
+        {"field": "tier", "decision": "G-872", "why": "implementation tier of the registered cell"},
+        {"field": "fn", "decision": "G-872", "why": "legacy kernel body retained for old callers"},
+        {"field": "fn_v2", "decision": "G-872", "why": "explicit-parameter kernel-v2 body"}
+      ]
+    },
+    "infr_kernel_capability_info": {
+      "fields": [
+        {"field": "struct_size", "decision": "G-872", "why": "additive capability record size"},
+        {"field": "version", "decision": "G-872", "why": "capability record contract version"},
+        {"field": "flags", "decision": "G-872", "why": "INFR_KERNEL_CAP_* declared/implemented/grad/fusion/prepack bits"},
+        {"field": "param_bytes", "decision": "G-872", "why": "matrix-derived explicit parameter record size"},
+        {"field": "param_abi_version", "decision": "G-872", "why": "matrix-derived explicit parameter ABI version"},
+        {"field": "scratch_alignment", "decision": "G-872", "why": "matrix-derived scratch alignment requirement"},
+        {"field": "tolerance", "decision": "G-872", "why": "matrix-derived infr_kernel_tolerance class"}
+      ]
+    },
+    "infr_conv2d_trace": {
+      "fields": [
+        {"field": "struct_size", "decision": "G-874", "why": "sizes the public convolution execution trace record"},
+        {"field": "version", "decision": "G-874", "why": "trace contract version stamped by the call"},
+        {"field": "path", "decision": "G-874", "why": "selected infr_conv2d_path as a public trace value"},
+        {"field": "fallback_mask", "decision": "G-874", "why": "public infr_conv2d_fallback_bit mask for silent fallbacks"}
+      ]
     }
   },
   "kernel_signature": "const void *const *inputs, void *const *outputs, uint32_t element_count, const infr_quant *quant",

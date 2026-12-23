@@ -64,7 +64,23 @@ infr_status infr_activation_from_code(uint32_t code, infr_activation *out) {
 
 #include "registry_capacity_generated.inc"
 
+#if !defined(KAT_OP_FACTS_INCLUDE)
+typedef struct infr_kernel_cap_row {
+    const char *name;
+    uint32_t dq_mask;
+    uint32_t tier_mask;
+    uint32_t param_bytes;
+    uint32_t param_abi_version;
+    uint32_t flags;
+    uint32_t tolerance_override;
+    uint32_t scratch_alignment;
+} infr_kernel_cap_row;
+
+#include "kernel_capability_generated.inc"
+#endif
+
 static infr_kernel_desc g_kernel_table[INFR_KERNEL_TABLE_CAPACITY];
+static infr_kernel_v2_fn g_kernel_v2_table[INFR_KERNEL_TABLE_CAPACITY];
 /* No initializer on purpose: `= 0U` would put this in `.data`, and on a bare-metal
  * image `.data` only holds its values if a startup routine copies it out of FLASH.
  * A counter that happens to be garbage before registration then reads past the
@@ -184,7 +200,7 @@ const infr_attr_descriptor *infr_attr_get_info(const char *name) {
  * @brief [zh] 注册一行内核；同一个体重复注册幂等，冲突的体一律拒绝。
  * @since 0.1.0
  */
-infr_status infr_kernel_register(const infr_kernel_desc *kernel) {
+static infr_status register_kernel_row(const infr_kernel_desc *kernel, infr_kernel_v2_fn fn_v2) {
     uint32_t i;
 
     if (kernel == NULL || kernel->name == NULL || kernel->fn == NULL) {
@@ -194,17 +210,152 @@ infr_status infr_kernel_register(const infr_kernel_desc *kernel) {
         const infr_kernel_desc *row = &g_kernel_table[i];
         if (row->dtype == kernel->dtype && row->quant == kernel->quant && row->tier == kernel->tier &&
             name_equal(row->name, kernel->name)) {
-            /* Idempotent re-registration is fine; a conflicting body is not. */
-            return row->fn == kernel->fn ? INFR_OK : INFR_ERR_INVALID_ARGUMENT;
+            /* Idempotent re-registration is fine; a conflicting body is not. A legacy
+             * re-registration must not erase an already attached v2 hook. */
+            if (row->fn != kernel->fn) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (fn_v2 == NULL) {
+                return INFR_OK;
+            }
+            if (g_kernel_v2_table[i] == NULL) {
+                g_kernel_v2_table[i] = fn_v2;
+                return INFR_OK;
+            }
+            return g_kernel_v2_table[i] == fn_v2 ? INFR_OK : INFR_ERR_INVALID_ARGUMENT;
         }
     }
     if (g_kernel_count >= INFR_KERNEL_TABLE_CAPACITY) {
         return INFR_ERR_BUFFER_TOO_SMALL;
     }
     g_kernel_table[g_kernel_count] = *kernel;
+    g_kernel_v2_table[g_kernel_count] = fn_v2;
     ++g_kernel_count;
     return INFR_OK;
 }
+
+infr_status infr_kernel_register(const infr_kernel_desc *kernel) { return register_kernel_row(kernel, NULL); }
+
+/**
+ * @brief [en] Register one row with the optional explicit-parameter v2 body.
+ * @brief [zh] 登记一行并附带可选的显式参数 v2 主体。
+ * @since 0.1.0
+ */
+infr_status infr_kernel_register_v2(const infr_kernel_desc_v2 *kernel) {
+    infr_kernel_desc base = {0};
+
+    if (kernel == NULL || kernel->struct_size < (uint32_t)sizeof(infr_kernel_desc_v2) ||
+        kernel->version != INFR_KERNEL_DESC_V2_VERSION || kernel->name == NULL || kernel->fn == NULL ||
+        kernel->fn_v2 == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    base.name = kernel->name;
+    base.dtype = kernel->dtype;
+    base.quant = kernel->quant;
+    base.tier = kernel->tier;
+    base.fn = kernel->fn;
+    return register_kernel_row(&base, kernel->fn_v2);
+}
+
+/**
+ * @brief [en] Execute one registered row, using its v2 hook when params are supplied.
+ * @brief [zh] 执行一行已登记内核；提供参数时使用其 v2 钩子。
+ * @since 0.1.0
+ */
+infr_status infr_kernel_execute(const infr_kernel_desc *kernel, const infr_kernel_params *params,
+                                const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                const infr_quant *quant) {
+    uint32_t i;
+
+    if (kernel == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (params == NULL) {
+        return kernel->fn == NULL ? INFR_ERR_INVALID_ARGUMENT : kernel->fn(inputs, outputs, element_count, quant);
+    }
+    if (params->bytes == NULL || params->size == 0U || params->abi_version != INFR_KERNEL_PARAMS_ABI_VERSION) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    for (i = 0U; i < g_kernel_count; ++i) {
+        const infr_kernel_desc *row = &g_kernel_table[i];
+        const int same_slot = (row == kernel) || (row->dtype == kernel->dtype && row->quant == kernel->quant &&
+                                                  row->tier == kernel->tier && row->fn == kernel->fn &&
+                                                  name_equal(row->name, kernel->name));
+        if (same_slot) {
+            if (g_kernel_v2_table[i] == NULL) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            return g_kernel_v2_table[i](params, inputs, outputs, element_count, quant);
+        }
+    }
+    return INFR_ERR_UNSUPPORTED;
+}
+
+/**
+ * @brief [en] Report the matrix-derived capability record for one kernel cell.
+ * @brief [zh] 报告单个内核格由矩阵派生的能力记录。
+ * @since 0.1.0
+ */
+#if defined(KAT_OP_FACTS_INCLUDE)
+infr_status infr_kernel_capability(const char *name, infr_dtype dtype, infr_quant_kind quant, infr_tier tier,
+                                   infr_kernel_capability_info *out) {
+    (void)name;
+    (void)dtype;
+    (void)quant;
+    (void)tier;
+    (void)out;
+    return INFR_ERR_NOT_IMPLEMENTED;
+}
+#else
+infr_status infr_kernel_capability(const char *name, infr_dtype dtype, infr_quant_kind quant, infr_tier tier,
+                                   infr_kernel_capability_info *out) {
+    uint32_t i;
+    uint32_t bit;
+
+    if (name == NULL || out == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (out->struct_size != 0U && out->struct_size < (uint32_t)sizeof(infr_kernel_capability_info)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if ((uint32_t)dtype < (uint32_t)INFR_DTYPE_F32 || (uint32_t)dtype > (uint32_t)INFR_DTYPE_BF16 ||
+        (uint32_t)quant > (uint32_t)INFR_QUANT_PER_GROUP || (uint32_t)tier > (uint32_t)INFR_TIER_VENDOR) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    for (i = 0U; i < kKernelCapabilityRowCount; ++i) {
+        if (name_equal(kKernelCapabilityRows[i].name, name)) {
+            break;
+        }
+    }
+    if (i == kKernelCapabilityRowCount) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    bit = 1U << (((uint32_t)dtype - 1U) * 4U + (uint32_t)quant);
+    if ((kKernelCapabilityRows[i].dq_mask & bit) == 0U ||
+        (kKernelCapabilityRows[i].tier_mask & (1U << (uint32_t)tier)) == 0U) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    infr_kernel_capability_info caps = {0};
+    caps.struct_size = (uint32_t)sizeof(caps);
+    caps.version = INFR_KERNEL_CAPABILITY_VERSION;
+    caps.flags = INFR_KERNEL_CAP_DECLARED | kKernelCapabilityRows[i].flags;
+    if (infr_kernel_find(name, dtype, quant, tier) != NULL) {
+        caps.flags |= INFR_KERNEL_CAP_IMPLEMENTED;
+    }
+    caps.param_bytes = kKernelCapabilityRows[i].param_bytes;
+    caps.param_abi_version = kKernelCapabilityRows[i].param_abi_version;
+    caps.scratch_alignment = kKernelCapabilityRows[i].scratch_alignment;
+    if (kKernelCapabilityRows[i].tolerance_override != INFR_KERNEL_TOLERANCE_UNSPECIFIED) {
+        caps.tolerance = kKernelCapabilityRows[i].tolerance_override;
+    } else if (dtype == INFR_DTYPE_F32 || dtype == INFR_DTYPE_F16 || dtype == INFR_DTYPE_BF16) {
+        caps.tolerance = kKernelToleranceFloating;
+    } else {
+        caps.tolerance = kKernelToleranceInteger;
+    }
+    *out = caps;
+    return INFR_OK;
+}
+#endif
 
 /**
  * @brief [en] Find a registered row by (name, dtype, quant, tier); NULL means absent, not an error.

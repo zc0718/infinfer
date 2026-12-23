@@ -55,6 +55,14 @@
 # pending and does not fail the gate (`--strict` promotes it at release time).
 # Only write `done` after the parity test exists and passes.
 schema: 1
+# A2.3 capability metadata: the generator turns these defaults and the optional
+# per-row `capability` block into `src/kernel/kernel_capability_generated.inc`.
+# `infr_kernel_capability` reports `bit_exact` for integer cells and the floating
+# class below for float cells unless a row overrides it.
+kernel_capability_defaults:
+  tolerance_integer: bit_exact
+  tolerance_floating: ulp_window
+  scratch_alignment: 4
 kernels:
   relu:
     tflite: [RELU]
@@ -314,6 +322,11 @@ kernels:
     # 曾写着 `tensor`——`registry_gate` 报的"矩阵没有认领那一格"正是它（G-736）。
     dtype_quant:
       - [int8, group]
+    capability:
+      param_struct: infr_group_size_params
+      param_bytes: 4
+      param_abi_version: 1
+      tolerance: bit_exact
     tiers:
       scalar: done
       autovec: na
@@ -341,6 +354,11 @@ kernels:
     # (int8, 逐组)。不同的是算术——这一行边解包边相乘，而不是先把矩阵物化出来。
     dtype_quant:
       - [int8, group]
+    capability:
+      param_struct: infr_group_size_params
+      param_bytes: 4
+      param_abi_version: 1
+      tolerance: bit_exact
     tiers:
       scalar: done
       autovec: na

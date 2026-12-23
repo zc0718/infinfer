@@ -369,5 +369,29 @@ infr_status infr_kernel_register_scalar(void) {
             return status;
         }
     }
+    static const infr_kernel_desc_v2 group_v2[] = {
+        {.struct_size = sizeof(infr_kernel_desc_v2),
+         .version = INFR_KERNEL_DESC_V2_VERSION,
+         .name = "dequantize_i4",
+         .dtype = INFR_DTYPE_I8,
+         .quant = INFR_QUANT_PER_GROUP,
+         .tier = INFR_TIER_SCALAR,
+         .fn = infr_scalar_dequantize_i4_i8,
+         .fn_v2 = scalar_dequantize_i4_v2},
+        {.struct_size = sizeof(infr_kernel_desc_v2),
+         .version = INFR_KERNEL_DESC_V2_VERSION,
+         .name = "fc_i4",
+         .dtype = INFR_DTYPE_I8,
+         .quant = INFR_QUANT_PER_GROUP,
+         .tier = INFR_TIER_SCALAR,
+         .fn = infr_scalar_fc_i4_i8,
+         .fn_v2 = scalar_fc_i4_v2},
+    };
+    for (i = 0; i < (uint32_t)(sizeof(group_v2) / sizeof(group_v2[0])); ++i) {
+        status = infr_kernel_register_v2(&group_v2[i]);
+        if (status != INFR_OK) {
+            return status;
+        }
+    }
     return INFR_OK;
 }

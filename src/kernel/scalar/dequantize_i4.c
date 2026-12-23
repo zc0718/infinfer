@@ -33,17 +33,9 @@
 
 #include <infinfer/kernel/kernel.h>
 
-infr_status infr_dequantize_i4(const uint8_t *in, float *out, uint32_t n, const infr_quant *quant) {
-    if (in == NULL || out == NULL || quant == NULL) {
-        return INFR_ERR_INVALID_ARGUMENT;
-    }
-    /* `PER_GROUP` is the only reading that has a group size; accepting `PER_TENSOR` here would
-     * silently decode every value with `scale[0]`, which is a wrong number rather than a
-     * missing feature.
-     *
-     * 只有 `PER_GROUP` 带组大小；在这里接受 `PER_TENSOR` 会悄悄用 `scale[0]` 解全部值，那是
-     * 错数，不是少一个功能。 */
-    if (quant->kind != INFR_QUANT_PER_GROUP || quant->channel_count == 0U || quant->channel_scales == NULL) {
+infr_status scalar_dequantize_i4_group(const uint8_t *in, float *out, uint32_t n, const float *scales,
+                                       uint32_t group_size) {
+    if (in == NULL || out == NULL || scales == NULL || group_size == 0U) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
     for (uint32_t i = 0U; i < n; ++i) {
@@ -61,10 +53,26 @@ infr_status infr_dequantize_i4(const uint8_t *in, float *out, uint32_t n, const 
          * 守卫，就得从 `channel_count` 猜组数，而那是组的**大小**：本循环第一版把下标与那个大小
          * 相比，于是拒掉了每一个"组数多于每组值数"的解码，也就是每一个真实的权重矩阵。发现它的是
          * 夹具 `fc_i4group`（每组 32 个值、128 组）。 */
-        const uint32_t group = i / quant->channel_count;
+        const uint32_t group = i / group_size;
         const uint32_t shift = (i & 1U) != 0U ? 4U : 0U;
         const int32_t code = (int32_t)((in[i / 2U] >> shift) & 0x0FU) - 8;
-        out[i] = (float)code * quant->channel_scales[group];
+        out[i] = (float)code * scales[group];
     }
     return INFR_OK;
+}
+
+infr_status infr_dequantize_i4(const uint8_t *in, float *out, uint32_t n, const infr_quant *quant) {
+    if (in == NULL || out == NULL || quant == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* `PER_GROUP` is the only reading that has a group size; accepting `PER_TENSOR` here would
+     * silently decode every value with `scale[0]`, which is a wrong number rather than a
+     * missing feature.
+     *
+     * 只有 `PER_GROUP` 带组大小；在这里接受 `PER_TENSOR` 会悄悄用 `scale[0]` 解全部值，那是
+     * 错数，不是少一个功能。 */
+    if (quant->kind != INFR_QUANT_PER_GROUP || quant->channel_count == 0U || quant->channel_scales == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    return scalar_dequantize_i4_group(in, out, n, quant->channel_scales, quant->channel_count);
 }

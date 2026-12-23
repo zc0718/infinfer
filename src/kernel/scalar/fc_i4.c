@@ -24,11 +24,26 @@
  * @since 0.1.0
  */
 
+static infr_status scalar_fc_i4_group(const int8_t *packed, const float *x, float *out, uint32_t n, const float *scales,
+                                      uint32_t group_size) {
+    float acc = 0.0F;
+    uint32_t i;
+
+    if (packed == NULL || x == NULL || out == NULL || scales == NULL || group_size == 0U) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    for (i = 0U; i < n; ++i) {
+        const uint32_t shift = (i & 1U) != 0U ? 4U : 0U;
+        const int32_t code = (int32_t)((((const uint8_t *)packed)[i / 2U] >> shift) & 0x0FU) - 8;
+        acc += x[i] * (float)code * scales[i / group_size];
+    }
+    *out = acc;
+    return INFR_OK;
+}
+
 infr_status infr_scalar_fc_i4_i8(const void *const *inputs, void *const *outputs, uint32_t n, const infr_quant *quant) {
     const int8_t *packed;
     const float *x;
-    float acc = 0.0F;
-    uint32_t i;
 
     if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -46,13 +61,20 @@ infr_status infr_scalar_fc_i4_i8(const void *const *inputs, void *const *outputs
     }
     packed = (const int8_t *)inputs[0];
     x = (const float *)inputs[1];
-    for (i = 0U; i < n; ++i) {
-        const uint32_t shift = (i & 1U) != 0U ? 4U : 0U;
-        const int32_t code = (int32_t)((((const uint8_t *)packed)[i / 2U] >> shift) & 0x0FU) - 8;
-        acc += x[i] * (float)code * quant->channel_scales[i / quant->channel_count];
+    return scalar_fc_i4_group(packed, x, (float *)outputs[0], n, quant->channel_scales, quant->channel_count);
+}
+
+infr_status scalar_fc_i4_v2(const infr_kernel_params *params, const void *const *inputs, void *const *outputs,
+                            uint32_t element_count, const infr_quant *quant) {
+    if (params == NULL || params->bytes == NULL || params->size < sizeof(infr_group_size_params) ||
+        params->abi_version != INFR_KERNEL_PARAMS_ABI_VERSION || inputs == NULL || outputs == NULL ||
+        inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL || quant == NULL ||
+        quant->kind != INFR_QUANT_PER_GROUP || quant->channel_scales == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
     }
-    *(float *)outputs[0] = acc;
-    return INFR_OK;
+    const infr_group_size_params *group = (const infr_group_size_params *)params->bytes;
+    return scalar_fc_i4_group((const int8_t *)inputs[0], (const float *)inputs[1], (float *)outputs[0], element_count,
+                              quant->channel_scales, group->group_size);
 }
 
 infr_status infr_fc_i4group_f32(const float *x, const uint8_t *packed, const float *scales, uint32_t k, uint32_t group,

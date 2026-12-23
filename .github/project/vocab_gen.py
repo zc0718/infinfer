@@ -1946,6 +1946,8 @@ def selftest() -> int:
             shutil.copyfile(ROOT / "src/kernel/contract.c", probe_kernel / "contract.c")
             shutil.copyfile(ROOT / "src/kernel/registry_capacity_generated.inc",
                             probe_kernel / "registry_capacity_generated.inc")
+            shutil.copyfile(ROOT / "src/kernel/kernel_capability_generated.inc",
+                            probe_kernel / "kernel_capability_generated.inc")
             probe_main = root / "probe_main.c"
             probe_main.write_text(
                 "#include <string.h>\n"

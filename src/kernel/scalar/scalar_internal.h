@@ -86,6 +86,12 @@ infr_status infr_scalar_dequantize_i4_i8(const void *const *inputs, void *const 
                                          const infr_quant *quant);
 infr_status infr_scalar_fc_i4_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                  const infr_quant *quant);
+infr_status scalar_dequantize_i4_group(const uint8_t *in, float *out, uint32_t n, const float *scales,
+                                       uint32_t group_size);
+infr_status scalar_dequantize_i4_v2(const infr_kernel_params *params, const void *const *inputs, void *const *outputs,
+                                    uint32_t element_count, const infr_quant *quant);
+infr_status scalar_fc_i4_v2(const infr_kernel_params *params, const void *const *inputs, void *const *outputs,
+                            uint32_t element_count, const infr_quant *quant);
 
 /**
  * @brief [en] Registry-shaped int8-to-fp32 dequantize: `outputs[0]` gets `(q -

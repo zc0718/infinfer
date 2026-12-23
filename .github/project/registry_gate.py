@@ -95,6 +95,18 @@ BEGIN = "INFR-REGISTRY:GENERATED-BEGIN"
 END = "INFR-REGISTRY:GENERATED-END"
 CAPACITY_INC = "src/kernel/registry_capacity_generated.inc"
 BACKEND_CAP_INC = "src/backend/backend_capability_generated.inc"
+CAPABILITY_INC = "src/kernel/kernel_capability_generated.inc"
+KERNEL_DTYPE_VALUE = {"fp32": 1, "int8": 2, "u8": 3, "int16": 4, "i32": 5, "fp16": 6, "bf16": 7}
+KERNEL_QUANT_VALUE = {"none": 0, "tensor": 1, "channel": 2, "group": 3}
+KERNEL_TOLERANCE_ENUM = {
+    "bit_exact": "INFR_KERNEL_TOLERANCE_BIT_EXACT",
+    "ulp_window": "INFR_KERNEL_TOLERANCE_ULP_WINDOW",
+    "rel_window": "INFR_KERNEL_TOLERANCE_REL_WINDOW",
+}
+TIER_ORDER = {"scalar": 0, "autovec": 1, "x86": 2, "arm_neon": 3, "arm_m": 4, "rvv": 5, "vendor": 6}
+PARAM_STRUCT_SIZES = {"infr_group_size_params": 4}
+CAPABILITY_KEYS = {"param_struct", "param_bytes", "param_abi_version", "tolerance", "scratch_alignment",
+                   "prepack", "fusion"}
 BACKEND_ENUM = {"cmsis_nn": "INFR_BACKEND_CAP_CMSIS_NN", "xnnpack": "INFR_BACKEND_CAP_XNNPACK"}
 BACKEND_LAYOUT = {"any": "INFR_BACKEND_LAYOUT_ANY", "nhwc": "INFR_BACKEND_LAYOUT_NHWC",
                   "row_major": "INFR_BACKEND_LAYOUT_ROW_MAJOR"}
@@ -233,6 +245,154 @@ def check_backend_capabilities(matrix):
     return problems
 
 
+def collect_kernel_capabilities(matrix, problems=None):
+    """Validate and expand the matrix's kernel capability metadata.
+
+    Every kernel row contributes one compact record; dtype/quant pairs are encoded
+    as a 28-bit mask so the C query stays a single lookup instead of a second
+    hand-written table. Optional `capability` keys may refine parameter metadata,
+    tolerance, alignment and fusion/prepack flags, but an unknown key or a
+    parameter size that disagrees with the declared struct is a matrix error.
+    """
+    if problems is None:
+        problems = []
+    defaults = matrix.get("kernel_capability_defaults") if isinstance(matrix, dict) else None
+    if not isinstance(defaults, dict) or not defaults:
+        problems.append("registry: matrix.yml must declare kernel_capability_defaults")
+        defaults = {}
+    int_token = defaults.get("tolerance_integer", "bit_exact")
+    flt_token = defaults.get("tolerance_floating", "ulp_window")
+    align_default = defaults.get("scratch_alignment", 4)
+    for where, token in (("tolerance_integer", int_token), ("tolerance_floating", flt_token)):
+        if token not in KERNEL_TOLERANCE_ENUM:
+            problems.append(f"registry: kernel_capability_defaults.{where} has unknown tolerance '{token}'")
+    if not isinstance(align_default, int) or isinstance(align_default, bool) or align_default <= 0:
+        problems.append("registry: kernel_capability_defaults.scratch_alignment must be a positive integer")
+        align_default = 4
+    rows = []
+    kernels = matrix.get("kernels") if isinstance(matrix, dict) else None
+    for name, entry in sorted((kernels or {}).items()):
+        if not isinstance(entry, dict):
+            problems.append(f"registry: kernel '{name}' must be a mapping")
+            continue
+        mask = 0
+        pairs = entry.get("dtype_quant") or []
+        if not isinstance(pairs, list) or not pairs:
+            problems.append(f"registry: kernel '{name}' has no dtype_quant pairs")
+        for pair in pairs:
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                problems.append(f"registry: kernel '{name}' has malformed dtype_quant pair {pair!r}")
+                continue
+            dtype, quant = pair
+            if dtype not in KERNEL_DTYPE_VALUE or quant not in KERNEL_QUANT_VALUE:
+                problems.append(f"registry: kernel '{name}' has unknown capability pair {dtype}/{quant}")
+                continue
+            mask |= 1 << ((KERNEL_DTYPE_VALUE[dtype] - 1) * 4 + KERNEL_QUANT_VALUE[quant])
+        cap = entry.get("capability", {})
+        if cap is None:
+            cap = {}
+        if not isinstance(cap, dict):
+            problems.append(f"registry: kernel '{name}' capability must be a mapping")
+            cap = {}
+        unknown = set(cap) - CAPABILITY_KEYS
+        if unknown:
+            problems.append(f"registry: kernel '{name}' capability has unknown keys {sorted(unknown)}")
+        param_bytes = 0
+        param_abi = 0
+        if "param_struct" in cap:
+            struct_name = cap.get("param_struct")
+            if struct_name not in PARAM_STRUCT_SIZES:
+                problems.append(f"registry: kernel '{name}' capability.param_struct '{struct_name}' is unknown")
+            else:
+                expected = PARAM_STRUCT_SIZES[struct_name]
+                param_bytes = cap.get("param_bytes", expected)
+                if param_bytes != expected:
+                    problems.append(
+                        f"registry: kernel '{name}' capability param_bytes {param_bytes!r} does not "
+                        f"match {struct_name} ({expected})")
+                param_abi = cap.get("param_abi_version", 1)
+                if param_abi != 1:
+                    problems.append(
+                        f"registry: kernel '{name}' capability param_abi_version {param_abi!r} must be 1")
+        elif cap.get("param_bytes", 0) not in (0, None):
+            problems.append(f"registry: kernel '{name}' capability param_bytes requires param_struct")
+        tolerance = cap.get("tolerance")
+        if tolerance is not None and tolerance not in KERNEL_TOLERANCE_ENUM:
+            problems.append(f"registry: kernel '{name}' capability has unknown tolerance '{tolerance}'")
+            tolerance = None
+        alignment = cap.get("scratch_alignment", align_default)
+        if not isinstance(alignment, int) or isinstance(alignment, bool) or alignment <= 0:
+            problems.append(f"registry: kernel '{name}' capability scratch_alignment must be positive")
+            alignment = align_default
+        flags = []
+        if entry.get("grad") == "done":
+            flags.append("INFR_KERNEL_CAP_SUPPORTS_GRAD")
+        if cap.get("fusion") is True:
+            flags.append("INFR_KERNEL_CAP_SUPPORTS_FUSION")
+        elif cap.get("fusion") not in (None, False):
+            problems.append(f"registry: kernel '{name}' capability.fusion must be a boolean")
+        if cap.get("prepack") is True:
+            flags.append("INFR_KERNEL_CAP_PREPACK_REQUIRED")
+        elif cap.get("prepack") not in (None, False):
+            problems.append(f"registry: kernel '{name}' capability.prepack must be a boolean")
+        tiers = entry.get("tiers") or {}
+        tier_mask = 0
+        for tier_name, claim in tiers.items():
+            if tier_name not in TIER_ORDER:
+                problems.append(f"registry: kernel '{name}' has unknown tier '{tier_name}'")
+                continue
+            if isinstance(claim, str):
+                active = claim != "na"
+            elif isinstance(claim, dict):
+                active = any(value != "na" for value in claim.values())
+            else:
+                active = False
+            if active:
+                tier_mask |= 1 << TIER_ORDER[tier_name]
+        rows.append({
+            "name": name,
+            "dq_mask": mask,
+            "tier_mask": tier_mask,
+            "param_bytes": param_bytes,
+            "param_abi_version": param_abi,
+            "flags": flags,
+            "tolerance": KERNEL_TOLERANCE_ENUM.get(tolerance, "INFR_KERNEL_TOLERANCE_UNSPECIFIED"),
+            "scratch_alignment": alignment,
+        })
+    return rows, int_token, flt_token, align_default
+
+
+def render_kernel_capabilities(matrix):
+    rows, int_token, flt_token, align_default = collect_kernel_capabilities(matrix)
+    lines = [
+        "/* Generated from src/kernel/matrix.yml by .github/project/registry_gate.py. */",
+        "/* Do not edit by hand; run `.github/project/registry_gate.py --write` after changing the matrix. */",
+        "",
+        "static const infr_kernel_cap_row kKernelCapabilityRows[] = {",
+    ]
+    for row in rows:
+        flags = "0U"
+        if row["flags"]:
+            flags = "(" + " | ".join(row["flags"]) + ")"
+        lines.append(
+            '    {"%s", 0x%08XU, 0x%02XU, %dU, %dU, %s, %s, %dU},' % (
+                row["name"], row["dq_mask"], row["tier_mask"], row["param_bytes"], row["param_abi_version"],
+                flags, row["tolerance"], row["scratch_alignment"],
+            )
+        )
+    lines.extend([
+        "};",
+        "static const uint32_t kKernelCapabilityRowCount = %dU;" % len(rows),
+        "static const uint32_t kKernelToleranceInteger = %s;" % KERNEL_TOLERANCE_ENUM.get(int_token,
+                                                                                    "INFR_KERNEL_TOLERANCE_BIT_EXACT"),
+        "static const uint32_t kKernelToleranceFloating = %s;" % KERNEL_TOLERANCE_ENUM.get(
+            flt_token, "INFR_KERNEL_TOLERANCE_ULP_WINDOW"),
+        "static const uint32_t kKernelDefaultScratchAlignment = %dU;" % align_default,
+        "",
+    ])
+    return "\n".join(lines)
+
+
 def render_backend_caps(matrix):
     """Emit the C table the descriptor query reads for vendor capability cells."""
     rows = collect_backend_capabilities(matrix)
@@ -284,6 +444,7 @@ def check(matrix, registry_texts):
         return ["registry: matrix.yml has no `kernels` map"]
 
     problems.extend(check_backend_capabilities(matrix))
+    collect_kernel_capabilities(matrix, problems)
     claims = done_cells(matrix)
 
     for tier in sorted(claims):
@@ -521,6 +682,12 @@ def write(matrix, root):
         backend_path.parent.mkdir(parents=True, exist_ok=True)
         backend_path.write_text(backend_text, encoding="utf-8")
         changed.append(BACKEND_CAP_INC)
+    capability_path = root / CAPABILITY_INC
+    capability_text = render_kernel_capabilities(matrix)
+    if not capability_path.is_file() or capability_path.read_text(encoding="utf-8") != capability_text:
+        capability_path.parent.mkdir(parents=True, exist_ok=True)
+        capability_path.write_text(capability_text, encoding="utf-8")
+        changed.append(CAPABILITY_INC)
     return changed
 
 
@@ -576,6 +743,14 @@ def check_generated(matrix, root):
             f"registry: {BACKEND_CAP_INC} differs from the matrix backend capabilities; "
             f"run .github/project/registry_gate.py --write"
         )
+    capability_path = root / CAPABILITY_INC
+    if not capability_path.is_file():
+        problems.append(f"registry: {CAPABILITY_INC} is missing; run .github/project/registry_gate.py --write")
+    elif capability_path.read_text(encoding="utf-8") != render_kernel_capabilities(matrix):
+        problems.append(
+            f"registry: {CAPABILITY_INC} differs from the matrix kernel capabilities; "
+            f"run .github/project/registry_gate.py --write"
+        )
     for path in sorted((root / "src/kernel").glob("*/register*.c")):
         relative = path.relative_to(root).as_posix()
         if relative not in known:
@@ -590,6 +765,11 @@ def check_generated(matrix, root):
 def _matrix(fixtures):
     return {
         "schema": 1,
+        "kernel_capability_defaults": {
+            "tolerance_integer": "bit_exact",
+            "tolerance_floating": "ulp_window",
+            "scratch_alignment": 4,
+        },
         "kernels": fixtures,
         "backend_capabilities": {
             "cmsis_nn": [
@@ -726,6 +906,9 @@ def selftest():
             backend_path = pathlib.Path(tmp) / BACKEND_CAP_INC
             backend_path.parent.mkdir(parents=True, exist_ok=True)
             backend_path.write_text(render_backend_caps(good_matrix), encoding="utf-8")
+            capability_path = pathlib.Path(tmp) / CAPABILITY_INC
+            capability_path.parent.mkdir(parents=True, exist_ok=True)
+            capability_path.write_text(render_kernel_capabilities(good_matrix), encoding="utf-8")
             problems = check_generated(good_matrix, tmp)
         if phrase is None:
             if not problems:
@@ -766,6 +949,9 @@ def selftest():
         backend_path = pathlib.Path(tmp) / BACKEND_CAP_INC
         backend_path.parent.mkdir(parents=True, exist_ok=True)
         backend_path.write_text(render_backend_caps(good_matrix), encoding="utf-8")
+        capability_path = pathlib.Path(tmp) / CAPABILITY_INC
+        capability_path.parent.mkdir(parents=True, exist_ok=True)
+        capability_path.write_text(render_kernel_capabilities(good_matrix), encoding="utf-8")
         problems = check_generated(good_matrix, tmp)
     if any("differs from the matrix row counts" in p for p in problems):
         print("[registry:selftest] PASS a hand-edited capacity header is red")
@@ -781,12 +967,49 @@ def selftest():
         backend_path.parent.mkdir(parents=True, exist_ok=True)
         backend_path.write_text(render_backend_caps(good_matrix).replace("INFR_DTYPE_I8", "INFR_DTYPE_F32"),
                                  encoding="utf-8")
+        capability_path = pathlib.Path(tmp) / CAPABILITY_INC
+        capability_path.parent.mkdir(parents=True, exist_ok=True)
+        capability_path.write_text(render_kernel_capabilities(good_matrix), encoding="utf-8")
         problems = check_generated(good_matrix, tmp)
     if any("differs from the matrix backend capabilities" in p for p in problems):
         print("[registry:selftest] PASS a hand-edited backend capability table is red")
     else:
         failures += 1
         print(f"[registry:selftest] FAIL a hand-edited backend capability table was accepted, got {problems}")
+
+    bad_cap = _matrix({
+        "dequantize_i4": {
+            "dtype_quant": [["int8", "group"]],
+            "capability": {"param_struct": "infr_group_size_params", "param_bytes": 8,
+                           "param_abi_version": 1},
+            "tiers": {"scalar": "done"},
+        }
+    })
+    cap_problems = []
+    collect_kernel_capabilities(bad_cap, cap_problems)
+    if any("does not match infr_group_size_params" in p for p in cap_problems):
+        print("[registry:selftest] PASS a parameter size mismatch in the matrix is red")
+    else:
+        failures += 1
+        print(f"[registry:selftest] FAIL a parameter size mismatch was accepted, got {cap_problems}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        capacity_path = pathlib.Path(tmp) / CAPACITY_INC
+        capacity_path.parent.mkdir(parents=True, exist_ok=True)
+        capacity_path.write_text(render_capacity(good_matrix), encoding="utf-8")
+        backend_path = pathlib.Path(tmp) / BACKEND_CAP_INC
+        backend_path.parent.mkdir(parents=True, exist_ok=True)
+        backend_path.write_text(render_backend_caps(good_matrix), encoding="utf-8")
+        capability_path = pathlib.Path(tmp) / CAPABILITY_INC
+        capability_path.parent.mkdir(parents=True, exist_ok=True)
+        capability_path.write_text(render_kernel_capabilities(good_matrix).replace("0x", "0x0", 1),
+                                   encoding="utf-8")
+        problems = check_generated(good_matrix, tmp)
+    if any("differs from the matrix kernel capabilities" in p for p in problems):
+        print("[registry:selftest] PASS a hand-edited kernel capability table is red")
+    else:
+        failures += 1
+        print(f"[registry:selftest] FAIL a hand-edited kernel capability table was accepted, got {problems}")
 
     if failures:
         print(f"[registry:selftest] FAIL ({failures} fixture(s))", file=sys.stderr)

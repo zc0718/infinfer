@@ -48,6 +48,10 @@ DEFAULT_STRUCTS = {
     "infr_quant_kind_info": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
     "infr_op_descriptor": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
     "infr_attr_descriptor": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
+    "infr_group_size_params": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
+    "infr_kernel_params": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
+    "infr_kernel_desc_v2": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
+    "infr_kernel_capability_info": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
     "infr_extension_descriptor": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
     "infr_extension_decision": ROOT / "include" / "infinfer" / "kernel" / "kernel.h",
     "infr_blob_plan": ROOT / "include" / "infinfer" / "format" / "blob_graph.h",
@@ -73,6 +77,7 @@ DEFAULT_STRUCTS = {
     "infr_backend_descriptor": ROOT / "include" / "infinfer" / "runtime" / "backend.h",
     "infr_backend_platform_info": ROOT / "include" / "infinfer" / "runtime" / "backend.h",
     "infr_runtime_profile": ROOT / "include" / "infinfer" / "runtime" / "profile.h",
+    "infr_conv2d_trace": ROOT / "include" / "infinfer" / "runtime" / "graph.h",
 }
 
 

@@ -170,6 +170,15 @@ Decisions: `G-76`, `G-565`
 | 3 | `data` | `G-316` | payload start inside the caller's buffer; zero copy | ☐ |
 | 4 | `size` | `G-316` | payload length in bytes | ☐ |
 
+## `infr_conv2d_trace`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-874` | sizes the public convolution execution trace record | ☐ |
+| 2 | `version` | `G-874` | trace contract version stamped by the call | ☐ |
+| 3 | `path` | `G-874` | selected infr_conv2d_path as a public trace value | ☐ |
+| 4 | `fallback_mask` | `G-874` | public infr_conv2d_fallback_bit mask for silent fallbacks | ☐ |
+
 ## `infr_dtype_info`
 
 | # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
@@ -236,6 +245,45 @@ Decisions: `G-76`, `G-565`
 | 7 | `shape` | `G-739` | rank and dims carried from the blob slot; rank zero is the migration spelling | ☐ |
 | 8 | `persistent` | `G-793` | named persistent flag from the blob slot; allocated from the state leg while is_parameter stays zero | ☐ |
 | 9 | `external_data` | `G-858` | caller-owned zero-copy parameter bytes set by infr_blob_graph_bind_external or by the caller; EVAL-only, skipped by the state leg and constants copy (C-02.1) | ☐ |
+
+## `infr_group_size_params`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `group_size` | `G-872` | explicit group size moved out of the overloaded infr_quant::channel_count field | ☐ |
+
+## `infr_kernel_capability_info`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-872` | additive capability record size | ☐ |
+| 2 | `version` | `G-872` | capability record contract version | ☐ |
+| 3 | `flags` | `G-872` | INFR_KERNEL_CAP_* declared/implemented/grad/fusion/prepack bits | ☐ |
+| 4 | `param_bytes` | `G-872` | matrix-derived explicit parameter record size | ☐ |
+| 5 | `param_abi_version` | `G-872` | matrix-derived explicit parameter ABI version | ☐ |
+| 6 | `scratch_alignment` | `G-872` | matrix-derived scratch alignment requirement | ☐ |
+| 7 | `tolerance` | `G-872` | matrix-derived infr_kernel_tolerance class | ☐ |
+
+## `infr_kernel_desc_v2`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `struct_size` | `G-872` | additive versioning of the kernel-v2 registration record | ☐ |
+| 2 | `version` | `G-872` | registration record contract version | ☐ |
+| 3 | `name` | `G-872` | matrix kernel key | ☐ |
+| 4 | `dtype` | `G-872` | element type of the registered cell | ☐ |
+| 5 | `quant` | `G-872` | quantisation scheme of the registered cell | ☐ |
+| 6 | `tier` | `G-872` | implementation tier of the registered cell | ☐ |
+| 7 | `fn` | `G-872` | legacy kernel body retained for old callers | ☐ |
+| 8 | `fn_v2` | `G-872` | explicit-parameter kernel-v2 body | ☐ |
+
+## `infr_kernel_params`
+
+| # | 字段 / field | 决策 / decided by | 它为什么在那儿 / why it exists | 要改吗 / change? |
+|---|---|---|---|---|
+| 1 | `bytes` | `G-872` | borrowed operation-specific parameter record for the kernel-v2 channel | ☐ |
+| 2 | `size` | `G-872` | byte length of the parameter record | ☐ |
+| 3 | `abi_version` | `G-872` | parameter record ABI version checked by the adapter | ☐ |
 
 ## `infr_kv_cache`
 

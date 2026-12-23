@@ -1,5 +1,5 @@
 // Conan::ImportStart
-#include <infinfer/kernel/kernel.h>
+#include "scalar_internal.h"
 
 #include <math.h>
 
@@ -184,6 +184,19 @@ infr_status infr_scalar_dequantize_i4_i8(const void *const *inputs, void *const 
     }
     packed = (const int8_t *)inputs[0];
     return infr_dequantize_i4((const uint8_t *)(const void *)packed, (float *)outputs[0], element_count, quant);
+}
+
+infr_status scalar_dequantize_i4_v2(const infr_kernel_params *params, const void *const *inputs, void *const *outputs,
+                                    uint32_t element_count, const infr_quant *quant) {
+    if (params == NULL || params->bytes == NULL || params->size < sizeof(infr_group_size_params) ||
+        params->abi_version != INFR_KERNEL_PARAMS_ABI_VERSION || inputs == NULL || outputs == NULL ||
+        inputs[0] == NULL || outputs[0] == NULL || quant == NULL || quant->kind != INFR_QUANT_PER_GROUP ||
+        quant->channel_scales == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const infr_group_size_params *group = (const infr_group_size_params *)params->bytes;
+    return scalar_dequantize_i4_group((const uint8_t *)inputs[0], (float *)outputs[0], element_count,
+                                      quant->channel_scales, group->group_size);
 }
 
 /**
