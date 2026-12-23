@@ -48,7 +48,7 @@ infr_status infr_rvv_sum_f32(const void *const *inputs, void *const *outputs, ui
 
         while (i < element_count) {
             const size_t vl = __riscv_vsetvl_e32m1((size_t)(element_count - i));
-            acc = __riscv_vfadd_vv_f32m1(acc, __riscv_vle32_v_f32m1(&in[i], vl), vl);
+            acc = __riscv_vfadd_vv_f32m1_tu(acc, acc, __riscv_vle32_v_f32m1(&in[i], vl), vl);
             i += (uint32_t)vl;
         }
         seed = __riscv_vfmv_v_f_f32m1(0.0F, 1U);
