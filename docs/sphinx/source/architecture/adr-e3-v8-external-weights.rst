@@ -4,10 +4,11 @@ Format v8 and external weights (ADR-E3)
 .. admonition:: Scope of this page
 
    **Answers:** why graph format v8 exists, how the optional external-weight table in
-   ``INFR_SECTION_TENSORS`` is laid out, who owns the payload bytes, and what remains for
-   the C-02 binding work.
-   **Not here:** a runtime executor or planner binding for external weights; that remains
-   an explicit C-02 deliverable rather than an implicit promise of v8.
+   ``INFR_SECTION_TENSORS`` is laid out, who owns the payload bytes, how C-02.1 binds
+   verified records to runtime slots, and what remains open in C-02.
+   **Not here:** prepacked weight layouts produced at import or plan time, payload-less
+   external slots, and cross-target load-time or RAM measurements; those remain explicit
+   C-02 deliverables rather than implicit promises of v8.
 
 Decision
 --------
@@ -175,16 +176,44 @@ payloads or non-zero reserved fields as ``INFR_ERR_INVALID_ARGUMENT``. The Pytho
 exposes ``encode_plan_hint`` / ``decode_plan_hint`` / ``container_plan_hint`` and an
 optional ``plan_hint`` argument to ``container_from_graph``.
 
-Ownership and open items
-------------------------
+Ownership and binding (C-02.1)
+------------------------------
 
 The payload bytes are owned by the caller (for example flash/PSRAM mapped by a board
-port); this reader only validates the declaration. Binding a verified record to a runtime
-slot, deciding whether a slot may be zero-copy, and reporting external bytes through
-``infr_blob_plan`` are deliberately deferred to **C-02**. Existing inline-weight graphs
-and old readers are unaffected; a v7 or older reader refuses v8 by version, and a v8
-reader that sees a table in a graph without external slots still reports it accurately
-rather than silently dropping it.
+port); the reader only validates the declaration and never allocates or retains that
+memory. C-02.1 adds the runtime binding half without introducing a silent inline
+fallback:
+
+- ``infr_blob_graph_bind_external`` takes the opened blob, the caller's memory buffer
+  and length, and a runtime slot table. It verifies every declared record against the
+  table, caller range, CRC32 and slot geometry before mutating any slot. A refused call
+  leaves the slot table unchanged. Bare images and containers with no external records
+  are a no-op; a v2..v7 image carrying a table is refused as unsupported.
+- On success the declared slots receive ``infr_graph_slot.external_data =
+  memory + offset``; no allocation or copy occurs. This C-02.1 slice binds inline
+  parameter slots whose declared external record matches the slot's inline length and
+  geometry; payload-less external slots are deferred.
+- ``infr_graph_init`` in EVAL mode skips the state-leg allocation for a slot with
+  non-null ``external_data`` and points the graph directly at the caller's bytes. It
+  rejects bound non-parameter slots, misaligned pointers, and GRAD/STEP modes (which
+  write parameters in place through ``infr_graph_step``). When every parameter is bound,
+  the caller may pass a null state region; the actual saving is observable through
+  ``infr_state_used``.
+- ``infr_blob_plan`` and ``infr_plan_report`` expose ``external_count`` and
+  ``external_bytes`` for the declared table. ``state_bytes`` remains the inline plan
+  floor until slots are bound, so the binding gain is measured rather than assumed in
+  the plan.
+- ``infr_blob_graph_constants`` and ``infr_blob_graph_constants_plan`` skip bound slots
+  and do not count them as filled. If the blob declares an external record for an
+  unbound slot, both entry points refuse with ``INFR_ERR_INVALID_ARGUMENT`` instead of
+  copying the inline payload over the declaration.
+
+Remaining C-02 items are prepack of ``weight_layout`` at import or plan time (no forward
+repack), payload-less external slots, measured RAM/load-time/pack-count reductions, and
+cross-target loading of the same blob. Existing inline-weight graphs and old readers are
+unaffected; a v7 or older reader refuses v8 by version, and a v8 reader that sees a table
+in a graph without external slots still reports it accurately rather than silently
+dropping it.
 
 Evidence
 --------
@@ -195,6 +224,14 @@ Evidence
 - ``test_package/test/unit/container_description.cpp`` checks C-side round trip, caller
   memory CRC verification, short-memory refusal, duplicate section/record refusal, and
   each malformed header/record rule with named reasons.
+- ``test_package/test/unit/external_weights.cpp`` checks plan/report external fields,
+  zero-copy forward reads and in-place external mutation, state-leg allocation skipping,
+  unbound external refusal in the constants entry points, atomic refusal on bad range,
+  CRC, geometry, runtime slot or old graph version, EVAL-only/alignment rules, and the
+  unchanged inline-weight path.
+- ``.github/project/external_weight_gate.py`` pins the public header declarations,
+  source paths, named evidence tests and documentation tokens, with ``--selftest``
+  fixtures proving each rule can turn red.
 - ``.github/project/format_schema_gate.py`` extends its field-digest parity loop to v8
   across the schema decoder, Python writer, product C++ reader and test-header reader;
   the KAT reader still refuses v6..v8 by explicit version status.
