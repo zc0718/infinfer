@@ -2528,7 +2528,33 @@ infr_status infr_blob_graph_bind_external(const infr_blob_graph* blob, const voi
             elem_count *= read_u32(slot_at + kSlotDimsOffset + (axis * 4U));
         }
         const uint64_t expected = static_cast<uint64_t>(elem_count) * kDtypes[stored - 1U].width;
-        if ((byte_len == 0U) || (record.length != static_cast<uint64_t>(byte_len)) || (record.length != expected)) {
+        if (byte_len == 0U) {
+            if (record.length != expected) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            /* A payload-less slot is only a constant when no node writes it. Input/output
+             * declarations and produced runtime buffers name slots that nodes write, so an
+             * external record for one of those is refused rather than turning a writable buffer
+             * into caller-owned constant storage.
+             * 无载荷槽只有在没有任何节点写它时才是常量。input/output 声明与节点产出的运行期
+             * 缓冲都指向被写的槽，因此拒绝给它们绑定外部记录，而不是把可写缓冲变成调用方
+             * 拥有的常量存储。 */
+            for (uint32_t n = 0U; n < blob->node_count; ++n) {
+                const uint8_t* node_at = blob->graph + kHeaderSize + (static_cast<uint64_t>(n) * shape->node_size);
+                const uint32_t in_count = node_at[kNodeInCountOffset];
+                const uint32_t out_count = node_at[kNodeOutCountOffset];
+                if ((in_count > shape->ref_max) || (out_count > shape->ref_max) ||
+                    ((in_count + out_count) > shape->ref_max)) {
+                    return INFR_ERR_UNSUPPORTED;
+                }
+                for (uint32_t o = 0U; o < out_count; ++o) {
+                    const uint32_t ref = read_u32(node_at + shape->node_refs_offset + ((in_count + o) * 4U));
+                    if (ref == record.slot_index) {
+                        return INFR_ERR_INVALID_ARGUMENT;
+                    }
+                }
+            }
+        } else if ((record.length != static_cast<uint64_t>(byte_len)) || (record.length != expected)) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
         if ((record.offset > static_cast<uint64_t>(SIZE_MAX)) || (record.length > static_cast<uint64_t>(SIZE_MAX))) {
@@ -2536,8 +2562,9 @@ infr_status infr_blob_graph_bind_external(const infr_blob_graph* blob, const voi
         }
         const infr_graph_slot& bound = slots[record.slot_index];
         const infr_dtype runtime_dtype = bound.dtype == static_cast<infr_dtype>(0) ? INFR_DTYPE_F32 : bound.dtype;
-        if ((bound.is_parameter == 0U) || (bound.elem_count == 0U) ||
-            (static_cast<uint64_t>(bound.elem_count) * element_width(runtime_dtype) != record.length)) {
+        if ((bound.elem_count == 0U) ||
+            (static_cast<uint64_t>(bound.elem_count) * element_width(runtime_dtype) != record.length) ||
+            ((byte_len != 0U) && (bound.is_parameter == 0U))) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
         status = infr_container_external_verify(&container, i, memory, memory_len, nullptr);
@@ -2553,6 +2580,7 @@ infr_status infr_blob_graph_bind_external(const infr_blob_graph* blob, const voi
             return status;
         }
         slots[record.slot_index].external_data = base + static_cast<size_t>(record.offset);
+        slots[record.slot_index].is_parameter = 1U;
     }
     return INFR_OK;
 }

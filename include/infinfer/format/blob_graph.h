@@ -910,30 +910,33 @@ int32_t infr_blob_graph_constants_plan(const infr_blob_graph *blob, const infr_p
  * @param slot_count [zh] `slots` 中的可用项数。
  * @return [en] `INFR_OK` when every declared record is validated and bound; an image with no
  *         external table (including a bare graph) is a no-op. `INFR_ERR_INVALID_ARGUMENT` for a
- *         null argument, a record naming a non-parameter slot, a record length that disagrees
- *         with the slot geometry, a malformed table or a CRC32 mismatch;
- *         `INFR_ERR_BUFFER_TOO_SMALL` when a declared range runs past `memory_len`;
+ *         null argument, an inline record naming a non-parameter slot, a payload-less record
+ *         naming a slot some node writes (including graph `input`/`output` declarations), a
+ *         record length that disagrees with the slot geometry, a malformed table or a CRC32
+ *         mismatch; `INFR_ERR_BUFFER_TOO_SMALL` when a declared range runs past `memory_len`;
  *         `INFR_ERR_UNSUPPORTED` when a v2..v7 image carries a table, the table uses an
  *         unsupported word/flag, or a bound slot header has an unsupported dtype, rank or
  *         quantisation code.
  * @return [zh] 所有声明记录通过校验并绑定后返回 `INFR_OK`；没有外部权重表（含裸图）时为空
- *         操作。空参数、记录指向非参数槽、记录长度与槽几何不符、表畸形或 CRC32 不匹配返回
+ *         操作。空参数、内联记录指向非参数槽、无载荷记录指向被节点写入的槽（含图
+ *         `input`/`output` 声明）、记录长度与槽几何不符、表畸形或 CRC32 不匹配返回
  *         `INFR_ERR_INVALID_ARGUMENT`；声明区间越过 `memory_len` 返回
  *         `INFR_ERR_BUFFER_TOO_SMALL`；v2..v7 映像带表、表字/标志不支持，或绑定槽头的
  *         dtype、rank、量化码不支持返回 `INFR_ERR_UNSUPPORTED`。
  * @note [en] Validation is completed for every record before any slot is modified, so a refused
  *       call leaves `slots` untouched. The binding sets `slots[slot_index].external_data` to
- *       `memory + record.offset`; it never allocates or copies bytes. The bound slots must be
- *       used with `INFR_GRAPH_EVAL`: `infr_graph_init` rejects bound slots in `GRAD`/`STEP`
- *       because `infr_graph_step` writes parameter buffers in place.
+ *       `memory + record.offset` and marks the slot as a parameter; it never allocates or copies
+ *       bytes. A slot with an inline payload must already be a parameter. A payload-less slot
+ *       (`byte_len == 0`) is accepted only when no node writes it: its record `length` must equal
+ *       the slot's `dims`/dtype geometry, and its bytes live only in `memory`. The bound slots
+ *       must be used with `INFR_GRAPH_EVAL`: `infr_graph_init` rejects bound slots in
+ *       `GRAD`/`STEP` because `infr_graph_step` writes parameter buffers in place.
  * @note [zh] 先在全部记录都通过校验之后才修改槽，因此被拒绝的调用不会改动 `slots`。绑定把
- *       `slots[slot_index].external_data` 设为 `memory + record.offset`，不分配也不拷贝字节。
- *       绑定槽只能用于 `INFR_GRAPH_EVAL`：`infr_graph_init` 会拒绝 `GRAD`/`STEP` 的绑定槽，
- *       因为 `infr_graph_step` 会原地写参数缓冲。
- * @note [en] This slice binds inline slots only: a record's `length` must equal the slot's
- *       recorded inline `byte_len`, and payload-less external slots remain a later C-02 step.
- * @note [zh] 本切片只绑定带内联载荷的槽：记录的 `length` 必须等于槽记录的内联 `byte_len`，
- *       无载荷外部槽留待后续 C-02 步骤。
+ *       `slots[slot_index].external_data` 设为 `memory + record.offset` 并把该槽标记为参数；
+ *       不分配也不拷贝字节。带内联载荷的槽必须本来就是参数。无载荷槽（`byte_len == 0`）只
+ *       在没有节点写它时接受：记录 `length` 必须等于该槽 `dims`/dtype 推出的几何长度，其字节
+ *       只存在于 `memory` 中。绑定槽只能用于 `INFR_GRAPH_EVAL`：`infr_graph_init` 会拒绝
+ *       `GRAD`/`STEP` 的绑定槽，因为 `infr_graph_step` 会原地写参数缓冲。
  */
 infr_status infr_blob_graph_bind_external(const infr_blob_graph *blob, const void *memory, uint64_t memory_len,
                                           infr_graph_slot *slots, uint32_t slot_count);

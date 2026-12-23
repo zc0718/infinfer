@@ -281,6 +281,10 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
     if (status != INFR_OK) {
         return status;
     }
+    const bool pretiled = filter->quant.weight_layout == INFR_WEIGHT_K_MAJOR_TILE4;
+    if (pretiled && f16_pair) {
+        return INFR_ERR_UNSUPPORTED;
+    }
 
     if (f16_pair) {
         /* FP16 is storage/IO only: gather each window into f32, expand the matching filter
@@ -390,7 +394,7 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
      * 非对称填充与 int8 路径同因拒绝：厂商每个轴只收一个填充值，交给它公共值会让一侧静默被裁。 */
     const bool pad_is_square = (params->pad_bottom == 0U || params->pad_bottom == params->pad_h) &&
                                (params->pad_right == 0U || params->pad_right == params->pad_w);
-    if (pad_is_square) {
+    if (pad_is_square && !pretiled) {
         infr_backend_conv2d_f32_args vendor_args{};
         vendor_args.input = static_cast<const float*>(input->data);
         vendor_args.filter = static_cast<const float*>(filter->data);
@@ -491,6 +495,27 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
      * 窗口没人算——正是 int8 路径旧对象上发现的缺陷。这是构建事实，不是第二条规则。 */
     const uint32_t pair_slots = 1U;
 #endif
+#if defined(__aarch64__)
+    const bool packed_consumer = (!fused3x3) && (plan.groups == 1U) && (pair_slots == 2U) &&
+                                 ((plan.out_c % 8U) == 0U) && ((plan.window_len % 4U) == 0U) &&
+                                 (plan.dense_window != 0U) && (plan.pad_h == 0U) && (plan.pad_w == 0U) &&
+                                 (plan.pad_bottom == 0U) && (plan.pad_right == 0U) && ((plan.out_w % 2U) == 0U) &&
+                                 (dot->tier == INFR_TIER_ARM_NEON);
+#elif defined(__ARM_NEON) && !defined(__aarch64__)
+    const bool packed_consumer = (!fused3x3) && (plan.groups == 1U) && ((plan.out_c % 8U) == 0U) &&
+                                 ((plan.window_len % 4U) == 0U) && (dot->tier == INFR_TIER_ARM_NEON);
+#else
+    const bool packed_consumer = false;
+#endif
+    if (pretiled && !packed_consumer) {
+        /* A tiled filter has no row-major copy to fall back on: handing it to a body that reads
+         * rows, or to a single-window edge path, would compute wrong numbers silently. Refuse it
+         * when this target/geometry has no packed consumer.
+         *
+         * 分块滤波器没有行主序副本可退回：把它交给按行读取的体或单窗口边界路径，会静默算出
+         * 错数。当前目标/几何没有打包消费体时直接拒绝。 */
+        return INFR_ERR_UNSUPPORTED;
+    }
     const size_t window_floats =
         fused3x3 ? (static_cast<size_t>(plan.out_c) * 9U) : plan.window_len * static_cast<size_t>(pair_slots);
     status = infr_workspace_alloc(workspace, window_floats * sizeof(float), alignof(float), &window_raw);
@@ -563,23 +588,28 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
 #if defined(__aarch64__)
     if ((!fused3x3) && (plan.groups == 1U) && (pair_slots == 2U) && ((plan.out_c % 8U) == 0U) &&
         ((plan.window_len % 4U) == 0U)) {
-        const size_t packed_floats = static_cast<size_t>(plan.out_c) * plan.window_len;
-        void* packed_raw = nullptr;
-        if (infr_workspace_alloc(workspace, packed_floats * sizeof(float), alignof(float), &packed_raw) == INFR_OK) {
-            auto* packed = static_cast<float*>(packed_raw);
-            const uint32_t k_tiles = plan.window_len / 4U;
-            for (uint32_t rb = 0U; rb < plan.out_c / 4U; ++rb) {
-                for (uint32_t kb = 0U; kb < k_tiles; ++kb) {
-                    float* tile = packed + ((static_cast<size_t>(rb) * k_tiles + kb) * 16U);
-                    for (uint32_t k = 0U; k < 4U; ++k) {
-                        for (uint32_t rr = 0U; rr < 4U; ++rr) {
-                            tile[(k * 4U) + rr] =
-                                weights[(((static_cast<size_t>(rb) * 4U) + rr) * plan.window_len) + (kb * 4U) + k];
+        if (pretiled) {
+            packed_weights = weights;
+        } else {
+            const size_t packed_floats = static_cast<size_t>(plan.out_c) * plan.window_len;
+            void* packed_raw = nullptr;
+            if (infr_workspace_alloc(workspace, packed_floats * sizeof(float), alignof(float), &packed_raw) ==
+                INFR_OK) {
+                auto* packed = static_cast<float*>(packed_raw);
+                const uint32_t k_tiles = plan.window_len / 4U;
+                for (uint32_t rb = 0U; rb < plan.out_c / 4U; ++rb) {
+                    for (uint32_t kb = 0U; kb < k_tiles; ++kb) {
+                        float* tile = packed + ((static_cast<size_t>(rb) * k_tiles + kb) * 16U);
+                        for (uint32_t k = 0U; k < 4U; ++k) {
+                            for (uint32_t rr = 0U; rr < 4U; ++rr) {
+                                tile[(k * 4U) + rr] =
+                                    weights[(((static_cast<size_t>(rb) * 4U) + rr) * plan.window_len) + (kb * 4U) + k];
+                            }
                         }
                     }
                 }
+                packed_weights = packed;
             }
-            packed_weights = packed;
         }
     }
 #endif
@@ -595,45 +625,50 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
      * 调用者绝不能拿到分块缓冲——把它当行读会算出错的数字，而不是失败。 */
     if ((!fused3x3) && (plan.groups == 1U) && ((plan.out_c % 8U) == 0U) && ((plan.window_len % 4U) == 0U) &&
         (dot->tier == INFR_TIER_ARM_NEON)) {
-        const size_t packed_floats = static_cast<size_t>(plan.out_c) * plan.window_len;
-        void* packed_raw = nullptr;
-        if (infr_workspace_alloc(workspace, packed_floats * sizeof(float), alignof(float), &packed_raw) == INFR_OK) {
-            auto* packed = static_cast<float*>(packed_raw);
-            const uint32_t k_tiles = plan.window_len / 4U;
-            /* Row pointers hoisted out of the tile loop and the sixteen-element tile written as a
-             * flat 4x4: the index expression form costs **twelve** instructions per float on this
-             * target (measured 0.036 instructions per MAC for the pack), which is a tenth of
-             * what the packed body saves. Same permutation, three instructions per float.
-             *
-             * 行指针提到小块循环之外、十六个元素的块写成平铺的 4x4：下标表达式那种写法在这个
-             * 目标上每个 float 要**十二条**指令（实测打包占 0.036 条/MAC），是打包体省下
-             * 的十分之一。同一个置换，每个 float 三条。 */
-            for (uint32_t rb = 0U; rb < plan.out_c / 4U; ++rb) {
-                const float* r0 = weights + (static_cast<size_t>(rb) * 4U) * plan.window_len;
-                const float* r1 = r0 + plan.window_len;
-                const float* r2 = r1 + plan.window_len;
-                const float* r3 = r2 + plan.window_len;
-                float* tile = packed + (static_cast<size_t>(rb) * k_tiles * 16U);
-                for (uint32_t kb = 0U; kb < k_tiles; ++kb, r0 += 4U, r1 += 4U, r2 += 4U, r3 += 4U, tile += 16U) {
-                    tile[0] = r0[0];
-                    tile[1] = r1[0];
-                    tile[2] = r2[0];
-                    tile[3] = r3[0];
-                    tile[4] = r0[1];
-                    tile[5] = r1[1];
-                    tile[6] = r2[1];
-                    tile[7] = r3[1];
-                    tile[8] = r0[2];
-                    tile[9] = r1[2];
-                    tile[10] = r2[2];
-                    tile[11] = r3[2];
-                    tile[12] = r0[3];
-                    tile[13] = r1[3];
-                    tile[14] = r2[3];
-                    tile[15] = r3[3];
+        if (pretiled) {
+            packed_weights = weights;
+        } else {
+            const size_t packed_floats = static_cast<size_t>(plan.out_c) * plan.window_len;
+            void* packed_raw = nullptr;
+            if (infr_workspace_alloc(workspace, packed_floats * sizeof(float), alignof(float), &packed_raw) ==
+                INFR_OK) {
+                auto* packed = static_cast<float*>(packed_raw);
+                const uint32_t k_tiles = plan.window_len / 4U;
+                /* Row pointers hoisted out of the tile loop and the sixteen-element tile written as a
+                 * flat 4x4: the index expression form costs **twelve** instructions per float on this
+                 * target (measured 0.036 instructions per MAC for the pack), which is a tenth of
+                 * what the packed body saves. Same permutation, three instructions per float.
+                 *
+                 * 行指针提到小块循环之外、十六个元素的块写成平铺的 4x4：下标表达式那种写法在这个
+                 * 目标上每个 float 要**十二条**指令（实测打包占 0.036 条/MAC），是打包体省下
+                 * 的十分之一。同一个置换，每个 float 三条。 */
+                for (uint32_t rb = 0U; rb < plan.out_c / 4U; ++rb) {
+                    const float* r0 = weights + (static_cast<size_t>(rb) * 4U) * plan.window_len;
+                    const float* r1 = r0 + plan.window_len;
+                    const float* r2 = r1 + plan.window_len;
+                    const float* r3 = r2 + plan.window_len;
+                    float* tile = packed + (static_cast<size_t>(rb) * k_tiles * 16U);
+                    for (uint32_t kb = 0U; kb < k_tiles; ++kb, r0 += 4U, r1 += 4U, r2 += 4U, r3 += 4U, tile += 16U) {
+                        tile[0] = r0[0];
+                        tile[1] = r1[0];
+                        tile[2] = r2[0];
+                        tile[3] = r3[0];
+                        tile[4] = r0[1];
+                        tile[5] = r1[1];
+                        tile[6] = r2[1];
+                        tile[7] = r3[1];
+                        tile[8] = r0[2];
+                        tile[9] = r1[2];
+                        tile[10] = r2[2];
+                        tile[11] = r3[2];
+                        tile[12] = r0[3];
+                        tile[13] = r1[3];
+                        tile[14] = r2[3];
+                        tile[15] = r3[3];
+                    }
                 }
+                packed_weights = packed;
             }
-            packed_weights = packed;
         }
     }
 #endif
