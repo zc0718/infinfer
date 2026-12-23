@@ -250,3 +250,29 @@ carries one, but against the already-split per-dtype bodies it produces the
 same instruction count and slightly more code, so there is no blanket rewrite
 mandate. Host ns/rep is recorded for direction only and is noisy; the
 instruction counts, code size and compile time are the reproducible ledger.
+
+A6.8 profile-budget integration
+-------------------------------
+
+The profile budgets in ``metadata.json`` add ``template_flash_bytes`` and
+``template_compile_ms`` as compile-time policy values (the default committed
+values are 1916 B and 129 ms, rounded up from the shipped ``split`` baseline in
+the A2.5 record). ``profile_gate.py`` validates and inherits them and emits
+``INFR_PROFILE_TEMPLATE_FLASH_BYTES``/``INFR_PROFILE_TEMPLATE_COMPILE_MS`` in
+the generated header; the runtime profile ABI is unchanged because these are
+not runtime allocations.
+
+``profile_sweep.py`` now attaches a ``template_specialization`` report to every
+profile record and checks the measured ``if_constexpr`` candidate against those
+budgets. For the committed baseline it names both over-budget reasons
+(1924 > 1916 bytes and 131.75 > 129 ms) and sets the verdict to
+``REJECT_OR_NARROW``; a candidate that fits both limits becomes
+``WITHIN_BUDGET``. Unset budgets are reported as ``BUDGET_UNSET`` and a missing
+A2.5 record as ``NO_MEASUREMENT`` so neither case can masquerade as a pass.
+Reproduce the gate and sweep verdict locally with:
+
+.. code-block:: sh
+
+   python3 .github/project/profile_gate.py --selftest
+   python3 .github/project/qa/kat/profile_sweep.py --selftest
+   python3 .github/project/qa/kat/profile_sweep.py --profiles default --output -

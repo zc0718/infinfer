@@ -80,7 +80,9 @@
         "budgets": {
           "arena_bytes": 0,
           "stack_bytes": 0,
-          "flash_bytes": 0
+          "flash_bytes": 0,
+          "template_flash_bytes": 1916,
+          "template_compile_ms": 129
         },
         "plan": {
           "reuse_workspace": false

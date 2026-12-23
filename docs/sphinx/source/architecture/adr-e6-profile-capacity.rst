@@ -52,6 +52,13 @@ matrix-derived registry sizing:
 - The committed ``default`` profile keeps the historical 256-slot/256-node
   compatibility; smaller profiles such as ``cortex-m23-32k`` and
   ``cortex-m4-qemu`` override only the limits and budgets they need.
+- ``metadata.budgets`` also carries the build-side template policy:
+  ``template_flash_bytes`` and ``template_compile_ms``. They are non-negative
+  integers inherited like the runtime budgets; ``profile_gate.py --emit-header``
+  exposes them as ``INFR_PROFILE_TEMPLATE_FLASH_BYTES`` and
+  ``INFR_PROFILE_TEMPLATE_COMPILE_MS``. They are compile-time policy values,
+  not new runtime allocations, so the ``infr_runtime_profile`` layout is
+  unchanged.
 
 Kernel registry sizing
 ----------------------
@@ -112,6 +119,18 @@ and generated header/table; ``runtime_profile.cpp``,
 ``graph_init_guards.cpp`` and ``graph_blob_bridge.cpp`` exercise runtime
 limits, profile mismatch refusal, rollback and short-profile preflight; the
 default host build preserves the 256/256 behavior.
+
+A6.8 folds the A2.5 specialization measurement
+(``.github/project/qa/measure/a2_5_dtype_specialization.json``) into
+``profile_sweep.py``. Each sweep record includes a ``template_specialization``
+object with the measured ``generic``/``if_constexpr``/``split`` variants, the
+effective template budget, named ``over_budget`` reasons and a
+``WITHIN_BUDGET`` / ``REJECT_OR_NARROW`` / ``BUDGET_UNSET`` /
+``NO_MEASUREMENT`` verdict. The committed default budget uses the shipped
+``split`` baseline (1916 B, 129 ms); the measured ``if_constexpr`` candidate
+(1924 B, 131.75 ms) is therefore reported as ``REJECT_OR_NARROW`` rather than
+silently promoted. ``profile_sweep.py --selftest`` proves the rejection,
+acceptance, unset-budget and missing-record verdicts can all be distinguished.
 
 Compatibility and regression radius
 -----------------------------------

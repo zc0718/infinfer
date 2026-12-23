@@ -6,7 +6,7 @@
 static const infr_runtime_profile_entry kRuntimeProfileTable[] = {
     {
         "cortex-m23-32k",
-        "80826e9e56396fbf06705dc9ea28de505f02e676b123c5574acc05453ce8c5ef",
+        "55f950a1be63b2fd30f4a8a739a52017f927258c02b6598e7e1c4bc3e577e2b3",
         16384U,
         4096U,
         0U,
@@ -17,7 +17,7 @@ static const infr_runtime_profile_entry kRuntimeProfileTable[] = {
     },
     {
         "cortex-m4-qemu",
-        "a8fb76b6b46a82106586ff1632eda85561cd789e4dba200e9d53b0c595878375",
+        "8403faf7d33b04cfe09ddc24eaf02fec216ad3f421d448e83857c7fd672ea3d9",
         65536U,
         8192U,
         0U,
@@ -28,7 +28,7 @@ static const infr_runtime_profile_entry kRuntimeProfileTable[] = {
     },
     {
         "default",
-        "d27ff3cb0bc386055dc99894abc95fea95ee90901e25367eeeae9c04ff5f6506",
+        "87c9b29010186c0d4f5884c675e2ae524f6363173c10f978b75ac494eb4cb6d8",
         0U,
         0U,
         0U,

@@ -69,7 +69,10 @@ DEFINE_LIMITS = {
     "INFR_GRAPH_MAX_NODES": "graph_max_nodes",
     "INFR_KERNEL_REGISTRY_EXTRA_ROWS": "kernel_registry_extra_rows",
 }
-BUDGET_KEYS = ("arena_bytes", "stack_bytes", "flash_bytes")
+BUDGET_KEYS = (
+    "arena_bytes", "stack_bytes", "flash_bytes",
+    "template_flash_bytes", "template_compile_ms",
+)
 REFS_KEYS = ("board", "toolchain")
 PLAN_KEYS = ("reuse_workspace",)
 FEATURE_KEYS = {"tier", "backends", "isa", "vlen"}
@@ -518,6 +521,8 @@ def emit_header(effective):
         f"#define INFR_PROFILE_ARENA_BYTES {effective['budgets']['arena_bytes']}U",
         f"#define INFR_PROFILE_STACK_BYTES {effective['budgets']['stack_bytes']}U",
         f"#define INFR_PROFILE_FLASH_BYTES {effective['budgets']['flash_bytes']}U",
+        f"#define INFR_PROFILE_TEMPLATE_FLASH_BYTES {effective['budgets']['template_flash_bytes']}U",
+        f"#define INFR_PROFILE_TEMPLATE_COMPILE_MS {effective['budgets']['template_compile_ms']}U",
         f'#define INFR_PROFILE_TIER "{features["tier"]}"',
         f'#define INFR_PROFILE_BACKENDS "{backends}"',
         f'#define INFR_PROFILE_ISA "{isa}"',
@@ -554,7 +559,8 @@ def selftest():
                 "description": "base",
                 "refs": {"board": None, "toolchain": None},
                 "features": {"tier": "scalar", "backends": ["scalar"]},
-                "budgets": {"arena_bytes": 0, "stack_bytes": 0, "flash_bytes": 0},
+                "budgets": {"arena_bytes": 0, "stack_bytes": 0, "flash_bytes": 0,
+                            "template_flash_bytes": 0, "template_compile_ms": 0},
                 "plan": {"reuse_workspace": False},
             },
         }
@@ -564,6 +570,7 @@ def selftest():
             "metadata": {
                 "schema_version": 1,
                 "refs": {"board": "board-a"},
+                "budgets": {"template_flash_bytes": 1916, "template_compile_ms": 129},
             },
         }
 
@@ -587,6 +594,9 @@ def selftest():
                 failures.append("board reference did not derive the toolchain package")
             if effective["chain"] != ["default", "child"]:
                 failures.append("effective chain is not root-to-leaf")
+            if (effective["budgets"]["template_flash_bytes"] != 1916
+                    or effective["budgets"]["template_compile_ms"] != 129):
+                failures.append("template specialization budgets were not inherited")
             if len(effective["effective_sha256"]) != 64:
                 failures.append("effective hash is not a sha256 hex digest")
             raw, _ = load_raw_profiles(root, [])
@@ -597,7 +607,9 @@ def selftest():
                 failures.append("effective hash is not deterministic")
             header = emit_header(effective)
             for needle in ("INFR_PROFILE_ID", "INFR_PROFILE_HASH", "INFR_GRAPH_MAX_SLOTS 16U",
-                           "INFR_GRAPH_MAX_NODES 64U", "INFR_PROFILE_TIER"):
+                           "INFR_GRAPH_MAX_NODES 64U", "INFR_PROFILE_TIER",
+                           "INFR_PROFILE_TEMPLATE_FLASH_BYTES 1916U",
+                           "INFR_PROFILE_TEMPLATE_COMPILE_MS 129U"):
                 if needle not in header:
                     failures.append(f"generated header is missing {needle}")
             if emit_header(effective) != header:
@@ -648,6 +660,10 @@ def selftest():
                  lambda p: p.setdefault("metadata", {}).setdefault("budgets", {}).update(
                      {"arena_bytes": -1}),
                  "budgets.arena_bytes must be an integer >= 0")
+        with_bad("negative-template-budget",
+                 lambda p: p.setdefault("metadata", {}).setdefault("budgets", {}).update(
+                     {"template_compile_ms": -1}),
+                 "budgets.template_compile_ms must be an integer >= 0")
         with_bad("bad-board",
                  lambda p: p.setdefault("metadata", {}).setdefault("refs", {}).update(
                      {"board": "ghost-board"}),
