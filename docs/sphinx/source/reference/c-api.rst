@@ -45,10 +45,10 @@ guards:
   (``infr_blob_graph_build_plan``), the plan-aware constants fill
   (``infr_blob_graph_constants_plan``), v8 external-weight slot binding
   (``infr_blob_graph_bind_external``, which sets ``infr_graph_slot.external_data`` to
-  caller-owned zero-copy bytes, reports ``infr_blob_plan.external_count`` and
-  ``external_bytes``, and refuses an unbound declaration rather than copying inline
-  weights; see :doc:`../architecture/adr-e3-v8-external-weights`) and translation into
-  graph tables.
+  caller-owned zero-copy bytes for inline or payload-less constant slots, reports
+  ``infr_blob_plan.external_count`` and ``external_bytes``, and refuses an unbound
+  declaration rather than copying inline weights; see
+  :doc:`../architecture/adr-e3-v8-external-weights`) and translation into graph tables.
 
 Operator vocabulary
 -------------------

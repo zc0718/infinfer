@@ -4,11 +4,12 @@ Format v8 and external weights (ADR-E3)
 .. admonition:: Scope of this page
 
    **Answers:** why graph format v8 exists, how the optional external-weight table in
-   ``INFR_SECTION_TENSORS`` is laid out, who owns the payload bytes, how C-02.1 binds
-   verified records to runtime slots, and what remains open in C-02.
-   **Not here:** prepacked weight layouts produced at import or plan time, payload-less
-   external slots, and cross-target load-time or RAM measurements; those remain explicit
-   C-02 deliverables rather than implicit promises of v8.
+   ``INFR_SECTION_TENSORS`` is laid out, who owns the payload bytes, how C-02.1/C-02.2
+   bind verified inline and payload-less records to runtime slots, and what remains open
+   in C-02.
+   **Not here:** prepacked weight layouts produced at import or plan time, measured
+   cross-target load-time or RAM savings, and the remaining C-02 sizing work; those remain
+   explicit deliverables rather than implicit promises of v8.
 
 Decision
 --------
@@ -190,9 +191,11 @@ fallback:
   leaves the slot table unchanged. Bare images and containers with no external records
   are a no-op; a v2..v7 image carrying a table is refused as unsupported.
 - On success the declared slots receive ``infr_graph_slot.external_data =
-  memory + offset``; no allocation or copy occurs. This C-02.1 slice binds inline
-  parameter slots whose declared external record matches the slot's inline length and
-  geometry; payload-less external slots are deferred.
+  memory + offset`` and are marked as parameters; no allocation or copy occurs. Inline
+  parameter slots require the record length to match the slot's inline length and
+  geometry. Payload-less external slots (``byte_len == 0``) are bound when their record
+  length matches the slot's ``dims``/dtype geometry and no node writes the slot (graph
+  ``input``/``output`` declarations and produced runtime buffers are refused).
 - ``infr_graph_init`` in EVAL mode skips the state-leg allocation for a slot with
   non-null ``external_data`` and points the graph directly at the caller's bytes. It
   rejects bound non-parameter slots, misaligned pointers, and GRAD/STEP modes (which
@@ -208,27 +211,43 @@ fallback:
   unbound slot, both entry points refuse with ``INFR_ERR_INVALID_ARGUMENT`` instead of
   copying the inline payload over the declaration.
 
-Remaining C-02 items are prepack of ``weight_layout`` at import or plan time (no forward
-repack), payload-less external slots, measured RAM/load-time/pack-count reductions, and
-cross-target loading of the same blob. Existing inline-weight graphs and old readers are
-unaffected; a v7 or older reader refuses v8 by version, and a v8 reader that sees a table
-in a graph without external slots still reports it accurately rather than silently
-dropping it.
+Prepacked filter consumption (C-02.3)
+-------------------------------------
+
+``infr_conv2d_f32`` accepts a filter whose ``infr_quant.weight_layout`` is
+``INFR_WEIGHT_K_MAJOR_TILE4`` and uses those caller-owned bytes directly: on a compatible
+ARM NEON packed consumer the forward pass skips the per-call workspace pack, so the
+prepacked payload is read in place. A tiled filter has no row-major copy to fall back on,
+so every other case — a build without a packed consumer, an incompatible tier or
+geometry, an F16 pair, or a path that would fall back to a single-window or vendor body —
+is refused with ``INFR_ERR_UNSUPPORTED`` rather than read as rows. Row-major filters keep
+the existing one-time workspace pack fallback unchanged.
+
+Remaining C-02 items are prepack emission/plan accounting at import or plan time,
+measured RAM/load-time/pack-count reductions, and cross-target loading of the same blob.
+Existing inline-weight graphs and old readers are unaffected; a v7 or older reader
+refuses v8 by version, and a v8 reader that sees a table in a graph without external
+slots still reports it accurately rather than silently dropping it.
 
 Evidence
 --------
 
 - ``api/infinfer_import/blobfmt.py --selftest`` checks v8 F16/BF16 rebuild, the external
-  table encode/decode round trip, empty ``TENSORS`` as no table, and malformed table
-  refusals.
+  table encode/decode round trip, empty ``TENSORS`` as no table, malformed table
+  refusals, and the ``tile4_pack``/``tile4_unpack`` 96-element layout round trip with
+  shape and length refusals.
 - ``test_package/test/unit/container_description.cpp`` checks C-side round trip, caller
   memory CRC verification, short-memory refusal, duplicate section/record refusal, and
   each malformed header/record rule with named reasons.
 - ``test_package/test/unit/external_weights.cpp`` checks plan/report external fields,
   zero-copy forward reads and in-place external mutation, state-leg allocation skipping,
-  unbound external refusal in the constants entry points, atomic refusal on bad range,
-  CRC, geometry, runtime slot or old graph version, EVAL-only/alignment rules, and the
-  unchanged inline-weight path.
+  payload-less external slot binding (marks the slot parameter, refuses graph-written
+  slots and bad geometry), unbound external refusal in the constants entry points,
+  atomic refusal on bad range, CRC, geometry, runtime slot or old graph version,
+  EVAL-only/alignment rules, and the unchanged inline-weight path.
+- ``test_package/test/unit/graph_conv2d_f32.cpp`` checks that a ``K_MAJOR_TILE4`` filter
+  is refused with ``INFR_ERR_UNSUPPORTED`` on a build without a packed consumer while the
+  row-major path stays correct and the output/workspace are untouched.
 - ``.github/project/external_weight_gate.py`` pins the public header declarations,
   source paths, named evidence tests and documentation tokens, with ``--selftest``
   fixtures proving each rule can turn red.
