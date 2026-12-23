@@ -1840,6 +1840,53 @@ def dtype_selftest() -> int:
     return failures
 
 
+def tile4_selftest() -> int:
+    """Prove the tile4 pack/unpack pair and its shape refusals.
+
+    证明 tile4 打包/解包这一对及其形状拒绝。
+    """
+    failures = 0
+    rows, k = 8, 12
+    original = [float(i) * 0.25 - 3.0 for i in range(rows * k)]
+    packed = tile4_pack(original, rows, k)
+    unpacked = tile4_unpack(packed, rows, k)
+    if unpacked != original or len(packed) != rows * k * 4:
+        failures += 1
+        print("[blobfmt:selftest] FAIL tile4 pack/unpack round trip")
+    else:
+        k_tiles = k // 4
+        agree = all(
+            struct.unpack_from("<f", packed, (((rb * k_tiles + kb) * 16) + (kk * 4) + rr) * 4)[0]
+            == original[(rb * 4 + rr) * k + (kb * 4 + kk)]
+            for rb in range(rows // 4)
+            for kb in range(k_tiles)
+            for kk in range(4)
+            for rr in range(4))
+        if agree:
+            print("[blobfmt:selftest] PASS tile4 pack/unpack 96/96 elements")
+        else:
+            failures += 1
+            print("[blobfmt:selftest] FAIL tile4 layout disagrees with the documented tile order")
+    for bad_rows, bad_k in ((6, 8), (8, 6)):
+        try:
+            tile4_pack([0.0] * (bad_rows * bad_k), bad_rows, bad_k)
+        except SystemExit:
+            pass
+        else:
+            failures += 1
+            print(f"[blobfmt:selftest] FAIL tile4 accepted {bad_rows}x{bad_k}")
+    try:
+        tile4_unpack(packed[:-1], rows, k)
+    except SystemExit:
+        pass
+    else:
+        failures += 1
+        print("[blobfmt:selftest] FAIL tile4 unpack accepted a truncated payload")
+    if not failures:
+        print("[blobfmt:selftest] PASS tile4 shape and length refusals")
+    return failures
+
+
 def container_selftest() -> int:
     """Rebuild every committed `.infr` from its own sections and require identical bytes.
 
@@ -1946,6 +1993,7 @@ def container_selftest() -> int:
     # 共享同一个误解，而那正是这个检查值得存在的唯一理由。
     failures += rebuild_check()
     failures += dtype_selftest()
+    failures += tile4_selftest()
 
     if failures:
         print(f"[blobfmt:selftest] FAIL ({failures} problem(s))")

@@ -49,11 +49,9 @@ std::vector<double> reference_conv(const std::vector<float>& in, uint32_t in_h, 
                                 ix >= static_cast<int64_t>(in_w)) {
                                 continue;
                             }
-                            const size_t in_index =
-                                ((static_cast<size_t>(iy) * in_w + static_cast<size_t>(ix)) * in_c +
-                                 (static_cast<size_t>(group) * in_per_group) + ci);
-                            const size_t w_index =
-                                ((static_cast<size_t>(oc) * kh + ky) * kw + kx) * in_per_group + ci;
+                            const size_t in_index = ((static_cast<size_t>(iy) * in_w + static_cast<size_t>(ix)) * in_c +
+                                                     (static_cast<size_t>(group) * in_per_group) + ci);
+                            const size_t w_index = ((static_cast<size_t>(oc) * kh + ky) * kw + kx) * in_per_group + ci;
                             acc += static_cast<double>(in[in_index]) * static_cast<double>(weights[w_index]);
                         }
                     }
@@ -101,7 +99,7 @@ void bind(conv_fixture* fixture, std::vector<float>* input_data, std::vector<flo
 
 constexpr size_t kWorkspaceBytes = 4096U;
 
-}  // namespace
+} // namespace
 
 TEST(GraphConv2d, OutputShapeMatchesHandComputedExtents) {
     const uint32_t in_dims[4] = {1U, 5U, 5U, 3U};
@@ -158,11 +156,11 @@ TEST(GraphConv2d, DenseMatchesDoubleReference) {
     infr_workspace workspace{};
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
 
-    ASSERT_EQ(INFR_OK, infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output,
-                                       &workspace));
+    ASSERT_EQ(INFR_OK,
+              infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output, &workspace));
 
-    const auto want = reference_conv(input_data, 4U, 4U, 1U, filter_data, 2U, 2U, 2U, 3U, 3U, 1U, 1U, 0U, 0U, 1U,
-                                     nullptr);
+    const auto want =
+        reference_conv(input_data, 4U, 4U, 1U, filter_data, 2U, 2U, 2U, 3U, 3U, 1U, 1U, 0U, 0U, 1U, nullptr);
     const std::vector<float> want_f(want.begin(), want.end());
     infr_test::expect_float_buffers_near(want_f.data(), output_data.data(), want_f.size(), "conv2d dense");
 
@@ -187,11 +185,11 @@ TEST(GraphConv2d, SamePaddingKeepsSpatialExtent) {
     alignas(8) uint8_t workspace_bytes[kWorkspaceBytes] = {};
     infr_workspace workspace{};
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
-    ASSERT_EQ(INFR_OK, infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output,
-                                       &workspace));
+    ASSERT_EQ(INFR_OK,
+              infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output, &workspace));
 
-    const auto want = reference_conv(input_data, 3U, 3U, 2U, filter_data, 3U, 3U, 1U, 3U, 3U, 1U, 1U, 1U, 1U, 1U,
-                                     nullptr);
+    const auto want =
+        reference_conv(input_data, 3U, 3U, 2U, filter_data, 3U, 3U, 1U, 3U, 3U, 1U, 1U, 1U, 1U, 1U, nullptr);
     const std::vector<float> want_f(want.begin(), want.end());
     infr_test::expect_float_buffers_near(want_f.data(), output_data.data(), want_f.size(), "conv2d same-pad");
 }
@@ -223,11 +221,11 @@ TEST(GraphConv2d, InteriorAndFramePixelsReadTheSameWindow) {
     alignas(8) uint8_t workspace_bytes[kWorkspaceBytes] = {};
     infr_workspace workspace{};
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
-    ASSERT_EQ(INFR_OK, infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output,
-                                       &workspace));
+    ASSERT_EQ(INFR_OK,
+              infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output, &workspace));
 
-    const auto want = reference_conv(input_data, 5U, 5U, 1U, filter_data, 5U, 5U, 1U, 3U, 3U, 1U, 1U, 1U, 1U, 1U,
-                                     nullptr);
+    const auto want =
+        reference_conv(input_data, 5U, 5U, 1U, filter_data, 5U, 5U, 1U, 3U, 3U, 1U, 1U, 1U, 1U, 1U, nullptr);
     const std::vector<float> want_f(want.begin(), want.end());
     infr_test::expect_float_buffers_near(want_f.data(), output_data.data(), want_f.size(), "conv2d 5x5 same-pad");
 
@@ -253,11 +251,11 @@ TEST(GraphConv2d, StridedMatchesDoubleReference) {
     alignas(8) uint8_t workspace_bytes[kWorkspaceBytes] = {};
     infr_workspace workspace{};
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
-    ASSERT_EQ(INFR_OK, infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output,
-                                       &workspace));
+    ASSERT_EQ(INFR_OK,
+              infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output, &workspace));
 
-    const auto want = reference_conv(input_data, 5U, 5U, 1U, filter_data, 2U, 2U, 1U, 3U, 3U, 2U, 2U, 0U, 0U, 1U,
-                                     nullptr);
+    const auto want =
+        reference_conv(input_data, 5U, 5U, 1U, filter_data, 2U, 2U, 1U, 3U, 3U, 2U, 2U, 0U, 0U, 1U, nullptr);
     const std::vector<float> want_f(want.begin(), want.end());
     infr_test::expect_float_buffers_near(want_f.data(), output_data.data(), want_f.size(), "conv2d stride 2");
 }
@@ -265,7 +263,7 @@ TEST(GraphConv2d, StridedMatchesDoubleReference) {
 TEST(GraphConv2d, DepthwiseUsesOneFilterRowPerChannel) {
     const uint32_t in_dims[4] = {1U, 4U, 4U, 3U};
     const uint32_t filter_dims[4] = {3U, 3U, 3U, 1U}; /* groups == in_channels */
-    const uint32_t out_dims[4] = {1U, 4U, 4U, 3U};     /* pad 1 keeps the extent */
+    const uint32_t out_dims[4] = {1U, 4U, 4U, 3U};    /* pad 1 keeps the extent */
 
     auto input_data = ramp(48U, 0.05F, -0.7F);
     auto filter_data = ramp(27U, 0.1F, -0.9F);
@@ -278,11 +276,11 @@ TEST(GraphConv2d, DepthwiseUsesOneFilterRowPerChannel) {
     alignas(8) uint8_t workspace_bytes[kWorkspaceBytes] = {};
     infr_workspace workspace{};
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
-    ASSERT_EQ(INFR_OK, infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output,
-                                       &workspace));
+    ASSERT_EQ(INFR_OK,
+              infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output, &workspace));
 
-    const auto want = reference_conv(input_data, 4U, 4U, 3U, filter_data, 4U, 4U, 3U, 3U, 3U, 1U, 1U, 1U, 1U, 3U,
-                                     nullptr);
+    const auto want =
+        reference_conv(input_data, 4U, 4U, 3U, filter_data, 4U, 4U, 3U, 3U, 3U, 1U, 1U, 1U, 1U, 3U, nullptr);
     const std::vector<float> want_f(want.begin(), want.end());
     infr_test::expect_float_buffers_near(want_f.data(), output_data.data(), want_f.size(), "conv2d depthwise");
 }
@@ -318,8 +316,8 @@ TEST(GraphConv2d, BiasIsAddedPerOutputChannel) {
         EXPECT_NEAR(out_plain[oc] + bias[oc], out_with_bias[oc], 1e-6F) << "channel " << oc;
     }
 
-    const auto want = reference_conv(input_data, 3U, 3U, 1U, filter_data, 1U, 1U, 2U, 3U, 3U, 1U, 1U, 0U, 0U, 1U,
-                                     &bias);
+    const auto want =
+        reference_conv(input_data, 3U, 3U, 1U, filter_data, 1U, 1U, 2U, 3U, 3U, 1U, 1U, 0U, 0U, 1U, &bias);
     const std::vector<float> want_f(want.begin(), want.end());
     infr_test::expect_float_buffers_near(want_f.data(), out_with_bias.data(), want_f.size(), "conv2d bias");
 }
@@ -346,8 +344,8 @@ TEST(GraphConv2d, SmallWorkspaceIsReportedAndLeavesTheCursorAlone) {
     alignas(8) uint8_t workspace_bytes[16] = {};
     infr_workspace workspace{};
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
-    const infr_status status = infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params,
-                                               &fixture.output, &workspace);
+    const infr_status status =
+        infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output, &workspace);
     if (infr_backend_conv2d_f32_present() == 0) {
         EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL, status);
     } else {
@@ -374,22 +372,65 @@ TEST(GraphConv2d, RejectsArgumentsOutsideTheStatedSubset) {
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
 
     /* General grouped convolution is expressible but not promised. */
-    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params,
-                                                    &fixture.output, &workspace));
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED,
+              infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output, &workspace));
 
     /* NULL anywhere is an argument error, not a crash. */
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
               infr_conv2d_f32(nullptr, &fixture.filter, nullptr, &fixture.params, &fixture.output, &workspace));
-    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, nullptr,
-                                                         &fixture.output, &workspace));
-    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params,
-                                                         &fixture.output, nullptr));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, nullptr, &fixture.output, &workspace));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output, nullptr));
 
     /* A quantized tensor is outside the subset this operator declares. */
     infr_tensor quantized = fixture.input;
     quantized.quant.kind = INFR_QUANT_PER_TENSOR;
     quantized.quant.scale = 0.5F;
     fixture.params.groups = 1U;
-    EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_conv2d_f32(&quantized, &fixture.filter, nullptr, &fixture.params,
-                                                    &fixture.output, &workspace));
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED,
+              infr_conv2d_f32(&quantized, &fixture.filter, nullptr, &fixture.params, &fixture.output, &workspace));
+}
+
+TEST(GraphConv2d, PretiledFilterIsRefusedWithoutPackedConsumer) {
+#if defined(__aarch64__) || (defined(__ARM_NEON) && !defined(__aarch64__))
+    GTEST_SKIP() << "ARM NEON builds have a packed consumer for compatible shapes";
+#else
+    const uint32_t in_dims[4] = {1U, 2U, 4U, 1U};
+    const uint32_t filter_dims[4] = {8U, 1U, 4U, 1U};
+    const uint32_t out_dims[4] = {1U, 2U, 1U, 8U};
+
+    auto input_data = ramp(8U, 0.25F, -1.0F);
+    auto filter_data = ramp(32U, 0.125F, -0.5F);
+    std::vector<float> output_data(16U, 0.0F);
+
+    conv_fixture fixture{};
+    bind(&fixture, &input_data, &filter_data, &output_data, in_dims, filter_dims, out_dims);
+    fixture.params = infr_conv2d_params{1U, 4U, 1U, 1U, 0U, 0U, 1U, 8U, 1U};
+
+    alignas(8) uint8_t workspace_bytes[kWorkspaceBytes] = {};
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    ASSERT_EQ(INFR_OK,
+              infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output, &workspace));
+    const auto want =
+        reference_conv(input_data, 2U, 4U, 1U, filter_data, 2U, 1U, 8U, 1U, 4U, 1U, 1U, 0U, 0U, 1U, nullptr);
+    const std::vector<float> want_f(want.begin(), want.end());
+    infr_test::expect_float_buffers_near(want_f.data(), output_data.data(), want_f.size(), "conv2d row-major");
+
+    /* Same tensors with the tile4 layout: without a packed consumer the operator must refuse
+     * rather than read tiles as rows. The output buffer and workspace stay untouched.
+     *
+     * 同一组张量改标 tile4：没有打包消费体时必须拒绝，而不是把小块当行读。输出缓冲与工作区
+     * 保持不变。 */
+    fixture.filter.quant.weight_layout = INFR_WEIGHT_K_MAJOR_TILE4;
+    std::vector<float> refused_output(16U, -9.0F);
+    fixture.output.data = refused_output.data();
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED,
+              infr_conv2d_f32(&fixture.input, &fixture.filter, nullptr, &fixture.params, &fixture.output, &workspace));
+    EXPECT_EQ(0U, infr_workspace_used(&workspace));
+    for (float value : refused_output) {
+        EXPECT_FLOAT_EQ(-9.0F, value);
+    }
+#endif
 }

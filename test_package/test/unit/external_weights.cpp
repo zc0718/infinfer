@@ -53,15 +53,13 @@ void append_u64(Bytes& out, std::uint64_t value) {
 
 void put_u32_at(Bytes& out, std::size_t at, std::uint32_t value) {
     for (int i = 0; i < 4; ++i) {
-        out[at + static_cast<std::size_t>(i)] =
-            static_cast<std::uint8_t>((value >> (8 * i)) & 0xFFU);
+        out[at + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>((value >> (8 * i)) & 0xFFU);
     }
 }
 
 void put_u64_at(Bytes& out, std::size_t at, std::uint64_t value) {
     for (int i = 0; i < 8; ++i) {
-        out[at + static_cast<std::size_t>(i)] =
-            static_cast<std::uint8_t>((value >> (8 * i)) & 0xFFU);
+        out[at + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>((value >> (8 * i)) & 0xFFU);
     }
 }
 
@@ -76,8 +74,7 @@ struct NodeSpec {
     std::vector<std::uint32_t> outputs;
 };
 
-Bytes make_graph(std::uint32_t version, const std::vector<SlotSpec>& slots,
-                 const std::vector<NodeSpec>& nodes) {
+Bytes make_graph(std::uint32_t version, const std::vector<SlotSpec>& slots, const std::vector<NodeSpec>& nodes) {
     Bytes out;
     const std::uint8_t magic[8] = {'I', 'N', 'F', 'R', 'K', 'A', 'T', 0U};
     out.insert(out.end(), magic, magic + 8);
@@ -183,25 +180,23 @@ bool pack_container(const Bytes& graph, const Bytes& table, Bytes* image) {
     image->assign(required, 0U);
     std::uint32_t written = 0U;
     const char* why = nullptr;
-    const infr_status status = infr_container_build(
-        image->data(), required, sections.data(), static_cast<std::uint32_t>(sections.size()),
-        &written, &why);
+    const infr_status status = infr_container_build(image->data(), required, sections.data(),
+                                                    static_cast<std::uint32_t>(sections.size()), &written, &why);
     return (status == INFR_OK) && (written == required);
 }
 
 Bytes fixture_graph() {
-    return make_graph(
-        8U,
-        {
-            {"input", {}},
-            {"weight", {10.0F, 20.0F}},
-            {"output", {}},
-        },
-        {
-            {infrb::kOpInput, {}, {0U}},
-            {infrb::kOpAdd, {0U, kWeightSlot}, {2U}},
-            {infrb::kOpOutput, {2U}, {}},
-        });
+    return make_graph(8U,
+                      {
+                          {"input", {}},
+                          {"weight", {10.0F, 20.0F}},
+                          {"output", {}},
+                      },
+                      {
+                          {infrb::kOpInput, {}, {0U}},
+                          {infrb::kOpAdd, {0U, kWeightSlot}, {2U}},
+                          {infrb::kOpOutput, {2U}, {}},
+                      });
 }
 
 Bytes fixture_image(const Bytes& table) {
@@ -214,18 +209,37 @@ Bytes fixture_image(const Bytes& table) {
 }
 
 Bytes external_fixture_image(std::uint32_t version, std::vector<ExternalRecordSpec> records) {
-    const Bytes graph = make_graph(
-        version,
-        {
-            {"input", {}},
-            {"weight", {10.0F, 20.0F}},
-            {"output", {}},
-        },
-        {
-            {infrb::kOpInput, {}, {0U}},
-            {infrb::kOpAdd, {0U, kWeightSlot}, {2U}},
-            {infrb::kOpOutput, {2U}, {}},
-        });
+    const Bytes graph = make_graph(version,
+                                   {
+                                       {"input", {}},
+                                       {"weight", {10.0F, 20.0F}},
+                                       {"output", {}},
+                                   },
+                                   {
+                                       {infrb::kOpInput, {}, {0U}},
+                                       {infrb::kOpAdd, {0U, kWeightSlot}, {2U}},
+                                       {infrb::kOpOutput, {2U}, {}},
+                                   });
+    const Bytes table = external_table(records);
+    Bytes image;
+    if (!pack_container(graph, table, &image)) {
+        return Bytes{};
+    }
+    return image;
+}
+
+Bytes payloadless_fixture_image(std::vector<ExternalRecordSpec> records) {
+    const Bytes graph = make_graph(8U,
+                                   {
+                                       {"input", {}},
+                                       {"weight", {}},
+                                       {"output", {}},
+                                   },
+                                   {
+                                       {infrb::kOpInput, {}, {0U}},
+                                       {infrb::kOpAdd, {0U, kWeightSlot}, {2U}},
+                                       {infrb::kOpOutput, {2U}, {}},
+                                   });
     const Bytes table = external_table(records);
     Bytes image;
     if (!pack_container(graph, table, &image)) {
@@ -253,10 +267,9 @@ bool prepare_tables(infr_blob_graph* blob, Prepared* prepared) {
         prepared->params.assign((prepared->plan.param_bytes + 7U) / 8U, 0U);
     }
     const infr_status status = infr_blob_graph_build(
-        blob, prepared->slots.data(), prepared->plan.slot_count, prepared->nodes.data(),
-        prepared->plan.node_count, prepared->edges.data(), prepared->plan.edge_count,
-        prepared->plan.param_bytes != 0U ? prepared->params.data() : nullptr,
-        prepared->plan.param_bytes);
+        blob, prepared->slots.data(), prepared->plan.slot_count, prepared->nodes.data(), prepared->plan.node_count,
+        prepared->edges.data(), prepared->plan.edge_count,
+        prepared->plan.param_bytes != 0U ? prepared->params.data() : nullptr, prepared->plan.param_bytes);
     return status == INFR_OK;
 }
 
@@ -266,15 +279,14 @@ const ExternalRecordSpec kDefaultRecord = {kWeightSlot, 1U, 0U, 8U, 0U};
 
 TEST(ExternalWeights, BlobPlanReportsExternalDeclaration) {
     const std::vector<float> external = {2.0F, 3.0F};
-    const std::uint32_t crc = infr_container_crc32(
-        external.data(), static_cast<std::uint32_t>(external.size() * sizeof(float)));
+    const std::uint32_t crc =
+        infr_container_crc32(external.data(), static_cast<std::uint32_t>(external.size() * sizeof(float)));
     ExternalRecordSpec record = kDefaultRecord;
     record.crc32 = crc;
     const Bytes image = external_fixture_image(8U, {record});
     ASSERT_FALSE(image.empty());
     infr_blob_graph blob{};
-    ASSERT_EQ(INFR_OK,
-              infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob));
     infr_blob_plan plan{};
     ASSERT_EQ(INFR_OK, infr_blob_graph_plan(&blob, &plan));
     EXPECT_EQ(1U, plan.external_count);
@@ -294,8 +306,8 @@ TEST(ExternalWeights, BlobPlanReportsExternalDeclaration) {
 
     const Bytes inline_image = fixture_image(Bytes{});
     ASSERT_FALSE(inline_image.empty());
-    ASSERT_EQ(INFR_OK, infr_blob_graph_open(inline_image.data(),
-                                            static_cast<std::uint32_t>(inline_image.size()), &blob));
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_open(inline_image.data(), static_cast<std::uint32_t>(inline_image.size()), &blob));
     ASSERT_EQ(INFR_OK, infr_blob_graph_plan(&blob, &plan));
     EXPECT_EQ(0U, plan.external_count);
     EXPECT_EQ(0U, plan.external_bytes);
@@ -305,18 +317,15 @@ TEST(ExternalWeights, BlobPlanReportsExternalDeclaration) {
 TEST(ExternalWeights, BindingRunsZeroCopyFromExternalMemory) {
     std::vector<float> external = {2.0F, 3.0F};
     ExternalRecordSpec record = kDefaultRecord;
-    record.crc32 = infr_container_crc32(
-        external.data(), static_cast<std::uint32_t>(external.size() * sizeof(float)));
+    record.crc32 = infr_container_crc32(external.data(), static_cast<std::uint32_t>(external.size() * sizeof(float)));
     const Bytes image = external_fixture_image(8U, {record});
     ASSERT_FALSE(image.empty());
     infr_blob_graph blob{};
-    ASSERT_EQ(INFR_OK,
-              infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob));
     Prepared prepared;
     ASSERT_TRUE(prepare_tables(&blob, &prepared));
-    ASSERT_EQ(INFR_OK, infr_blob_graph_bind_external(
-                           &blob, external.data(), external.size() * sizeof(float),
-                           prepared.slots.data(), prepared.plan.slot_count));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_bind_external(&blob, external.data(), external.size() * sizeof(float),
+                                                     prepared.slots.data(), prepared.plan.slot_count));
     ASSERT_EQ(static_cast<const void*>(external.data()), prepared.slots[kWeightSlot].external_data);
 
     std::vector<std::uint8_t> state_bytes(128U, 0U);
@@ -326,9 +335,8 @@ TEST(ExternalWeights, BindingRunsZeroCopyFromExternalMemory) {
     ASSERT_EQ(INFR_OK, infr_state_init(&state, state_bytes.data(), state_bytes.size()));
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
     infr_graph graph{};
-    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, prepared.slots.data(),
-                                       prepared.plan.slot_count, prepared.nodes.data(),
-                                       prepared.plan.node_count, &workspace, nullptr, &state));
+    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, prepared.slots.data(), prepared.plan.slot_count,
+                                       prepared.nodes.data(), prepared.plan.node_count, &workspace, nullptr, &state));
     EXPECT_EQ(0U, infr_state_used(&state));
     EXPECT_EQ(static_cast<void*>(external.data()), infr_graph_slot_data(&graph, kWeightSlot));
     EXPECT_EQ(0, infr_blob_graph_constants_plan(&blob, nullptr, &graph));
@@ -356,23 +364,71 @@ TEST(ExternalWeights, BindingRunsZeroCopyFromExternalMemory) {
     infr_workspace workspace2{};
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace2, workspace2_bytes.data(), workspace2_bytes.size()));
     infr_graph without_state{};
-    ASSERT_EQ(INFR_OK, infr_graph_init(&without_state, INFR_GRAPH_EVAL, prepared.slots.data(),
-                                       prepared.plan.slot_count, prepared.nodes.data(),
-                                       prepared.plan.node_count, &workspace2, nullptr, nullptr));
-    EXPECT_EQ(static_cast<void*>(external.data()),
-              infr_graph_slot_data(&without_state, kWeightSlot));
+    ASSERT_EQ(INFR_OK, infr_graph_init(&without_state, INFR_GRAPH_EVAL, prepared.slots.data(), prepared.plan.slot_count,
+                                       prepared.nodes.data(), prepared.plan.node_count, &workspace2, nullptr, nullptr));
+    EXPECT_EQ(static_cast<void*>(external.data()), infr_graph_slot_data(&without_state, kWeightSlot));
+}
+
+TEST(ExternalWeights, PayloadlessExternalSlotBindsAndRunsZeroCopy) {
+    std::vector<float> external = {2.0F, 3.0F};
+    ExternalRecordSpec record = kDefaultRecord;
+    record.crc32 = infr_container_crc32(external.data(), static_cast<std::uint32_t>(external.size() * sizeof(float)));
+    const Bytes image = payloadless_fixture_image({record});
+    ASSERT_FALSE(image.empty());
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob));
+    infr_blob_plan plan{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan(&blob, &plan));
+    EXPECT_EQ(1U, plan.external_count);
+    EXPECT_EQ(8U, plan.external_bytes);
+    Prepared prepared;
+    ASSERT_TRUE(prepare_tables(&blob, &prepared));
+    EXPECT_EQ(0U, prepared.slots[kWeightSlot].is_parameter);
+    EXPECT_EQ(nullptr, prepared.slots[kWeightSlot].external_data);
+    infr_graph unbound_graph{};
+    EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT),
+              infr_blob_graph_constants_plan(&blob, nullptr, &unbound_graph));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_bind_external(&blob, external.data(), external.size() * sizeof(float),
+                                                     prepared.slots.data(), prepared.plan.slot_count));
+    EXPECT_EQ(1U, prepared.slots[kWeightSlot].is_parameter);
+    EXPECT_EQ(static_cast<const void*>(external.data()), prepared.slots[kWeightSlot].external_data);
+
+    std::vector<std::uint8_t> workspace_bytes(256U, 0U);
+    infr_workspace workspace{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
+    infr_graph graph{};
+    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, prepared.slots.data(), prepared.plan.slot_count,
+                                       prepared.nodes.data(), prepared.plan.node_count, &workspace, nullptr, nullptr));
+    EXPECT_EQ(static_cast<void*>(external.data()), infr_graph_slot_data(&graph, kWeightSlot));
+    EXPECT_EQ(0, infr_blob_graph_constants_plan(&blob, nullptr, &graph));
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    auto* input = static_cast<float*>(infr_graph_slot_data(&graph, 0U));
+    ASSERT_NE(nullptr, input);
+    input[0] = 1.0F;
+    input[1] = 2.0F;
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+    const auto* output = static_cast<const float*>(infr_graph_slot_data(&graph, 2U));
+    ASSERT_NE(nullptr, output);
+    EXPECT_FLOAT_EQ(3.0F, output[0]);
+    EXPECT_FLOAT_EQ(5.0F, output[1]);
+
+    external[0] = 4.0F;
+    external[1] = 5.0F;
+    input[0] = 1.0F;
+    input[1] = 2.0F;
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+    EXPECT_FLOAT_EQ(5.0F, output[0]);
+    EXPECT_FLOAT_EQ(7.0F, output[1]);
 }
 
 TEST(ExternalWeights, UnboundExternalRefusesInlineCopy) {
     std::vector<float> external = {2.0F, 3.0F};
     ExternalRecordSpec record = kDefaultRecord;
-    record.crc32 = infr_container_crc32(
-        external.data(), static_cast<std::uint32_t>(external.size() * sizeof(float)));
+    record.crc32 = infr_container_crc32(external.data(), static_cast<std::uint32_t>(external.size() * sizeof(float)));
     const Bytes image = external_fixture_image(8U, {record});
     ASSERT_FALSE(image.empty());
     infr_blob_graph blob{};
-    ASSERT_EQ(INFR_OK,
-              infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob));
     Prepared prepared;
     ASSERT_TRUE(prepare_tables(&blob, &prepared));
     std::vector<std::uint8_t> state_bytes(128U, 0U);
@@ -382,31 +438,28 @@ TEST(ExternalWeights, UnboundExternalRefusesInlineCopy) {
     ASSERT_EQ(INFR_OK, infr_state_init(&state, state_bytes.data(), state_bytes.size()));
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
     infr_graph graph{};
-    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, prepared.slots.data(),
-                                       prepared.plan.slot_count, prepared.nodes.data(),
-                                       prepared.plan.node_count, &workspace, nullptr, &state));
-    EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT),
-              infr_blob_graph_constants_plan(&blob, nullptr, &graph));
+    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, prepared.slots.data(), prepared.plan.slot_count,
+                                       prepared.nodes.data(), prepared.plan.node_count, &workspace, nullptr, &state));
+    EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT), infr_blob_graph_constants_plan(&blob, nullptr, &graph));
     EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT), infr_blob_graph_constants(&blob, &graph));
 }
 
 TEST(ExternalWeights, BindingRefusesBadMemoryAndGeometry) {
     std::vector<float> external = {2.0F, 3.0F};
-    const std::uint32_t crc = infr_container_crc32(
-        external.data(), static_cast<std::uint32_t>(external.size() * sizeof(float)));
+    const std::uint32_t crc =
+        infr_container_crc32(external.data(), static_cast<std::uint32_t>(external.size() * sizeof(float)));
     ExternalRecordSpec good = kDefaultRecord;
     good.crc32 = crc;
     const Bytes image = external_fixture_image(8U, {good});
     ASSERT_FALSE(image.empty());
     infr_blob_graph blob{};
-    ASSERT_EQ(INFR_OK,
-              infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob));
 
     Prepared prepared;
     ASSERT_TRUE(prepare_tables(&blob, &prepared));
-    EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL,
-              infr_blob_graph_bind_external(&blob, external.data(), 4U, prepared.slots.data(),
-                                            prepared.plan.slot_count));
+    EXPECT_EQ(
+        INFR_ERR_BUFFER_TOO_SMALL,
+        infr_blob_graph_bind_external(&blob, external.data(), 4U, prepared.slots.data(), prepared.plan.slot_count));
     EXPECT_EQ(nullptr, prepared.slots[kWeightSlot].external_data);
     std::vector<float> tampered = external;
     tampered[0] = 9.0F;
@@ -415,8 +468,8 @@ TEST(ExternalWeights, BindingRefusesBadMemoryAndGeometry) {
                                             prepared.slots.data(), prepared.plan.slot_count));
     EXPECT_EQ(nullptr, prepared.slots[kWeightSlot].external_data);
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
-              infr_blob_graph_bind_external(&blob, nullptr, external.size() * sizeof(float),
-                                            prepared.slots.data(), prepared.plan.slot_count));
+              infr_blob_graph_bind_external(&blob, nullptr, external.size() * sizeof(float), prepared.slots.data(),
+                                            prepared.plan.slot_count));
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
               infr_blob_graph_bind_external(&blob, external.data(), external.size() * sizeof(float),
                                             prepared.slots.data(), 1U));
@@ -424,28 +477,41 @@ TEST(ExternalWeights, BindingRefusesBadMemoryAndGeometry) {
               infr_blob_graph_bind_external(nullptr, external.data(), external.size() * sizeof(float),
                                             prepared.slots.data(), prepared.plan.slot_count));
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
-              infr_blob_graph_bind_external(&blob, external.data(), external.size() * sizeof(float),
-                                            nullptr, prepared.plan.slot_count));
+              infr_blob_graph_bind_external(&blob, external.data(), external.size() * sizeof(float), nullptr,
+                                            prepared.plan.slot_count));
 
     ExternalRecordSpec wrong_length = good;
     wrong_length.length = 4U;
     wrong_length.crc32 = infr_container_crc32(external.data(), 4U);
     const Bytes short_image = external_fixture_image(8U, {wrong_length});
     ASSERT_FALSE(short_image.empty());
-    ASSERT_EQ(INFR_OK, infr_blob_graph_open(short_image.data(),
-                                            static_cast<std::uint32_t>(short_image.size()), &blob));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(short_image.data(), static_cast<std::uint32_t>(short_image.size()), &blob));
     ASSERT_TRUE(prepare_tables(&blob, &prepared));
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
               infr_blob_graph_bind_external(&blob, external.data(), external.size() * sizeof(float),
                                             prepared.slots.data(), prepared.plan.slot_count));
     EXPECT_EQ(nullptr, prepared.slots[kWeightSlot].external_data);
 
+    ExternalRecordSpec payloadless_bad = good;
+    payloadless_bad.length = 4U;
+    payloadless_bad.crc32 = infr_container_crc32(external.data(), 4U);
+    const Bytes payloadless_image = payloadless_fixture_image({payloadless_bad});
+    ASSERT_FALSE(payloadless_image.empty());
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(payloadless_image.data(),
+                                            static_cast<std::uint32_t>(payloadless_image.size()), &blob));
+    ASSERT_TRUE(prepare_tables(&blob, &prepared));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              infr_blob_graph_bind_external(&blob, external.data(), external.size() * sizeof(float),
+                                            prepared.slots.data(), prepared.plan.slot_count));
+    EXPECT_EQ(nullptr, prepared.slots[kWeightSlot].external_data);
+    EXPECT_EQ(0U, prepared.slots[kWeightSlot].is_parameter);
+
     ExternalRecordSpec runtime_slot = good;
     runtime_slot.slot_index = 0U;
     const Bytes runtime_image = external_fixture_image(8U, {runtime_slot});
     ASSERT_FALSE(runtime_image.empty());
-    ASSERT_EQ(INFR_OK, infr_blob_graph_open(runtime_image.data(),
-                                            static_cast<std::uint32_t>(runtime_image.size()), &blob));
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_open(runtime_image.data(), static_cast<std::uint32_t>(runtime_image.size()), &blob));
     ASSERT_TRUE(prepare_tables(&blob, &prepared));
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
               infr_blob_graph_bind_external(&blob, external.data(), external.size() * sizeof(float),
@@ -455,8 +521,8 @@ TEST(ExternalWeights, BindingRefusesBadMemoryAndGeometry) {
     missing_slot.slot_index = 9U;
     const Bytes missing_image = external_fixture_image(8U, {missing_slot});
     ASSERT_FALSE(missing_image.empty());
-    ASSERT_EQ(INFR_OK, infr_blob_graph_open(missing_image.data(),
-                                            static_cast<std::uint32_t>(missing_image.size()), &blob));
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_open(missing_image.data(), static_cast<std::uint32_t>(missing_image.size()), &blob));
     ASSERT_TRUE(prepare_tables(&blob, &prepared));
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
               infr_blob_graph_bind_external(&blob, external.data(), external.size() * sizeof(float),
@@ -464,8 +530,7 @@ TEST(ExternalWeights, BindingRefusesBadMemoryAndGeometry) {
 
     const Bytes old_image = external_fixture_image(7U, {good});
     ASSERT_FALSE(old_image.empty());
-    ASSERT_EQ(INFR_OK,
-              infr_blob_graph_open(old_image.data(), static_cast<std::uint32_t>(old_image.size()), &blob));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(old_image.data(), static_cast<std::uint32_t>(old_image.size()), &blob));
     ASSERT_TRUE(prepare_tables(&blob, &prepared));
     EXPECT_EQ(INFR_ERR_UNSUPPORTED,
               infr_blob_graph_bind_external(&blob, external.data(), external.size() * sizeof(float),
@@ -474,25 +539,22 @@ TEST(ExternalWeights, BindingRefusesBadMemoryAndGeometry) {
 
     const Bytes inline_image = fixture_image(Bytes{});
     ASSERT_FALSE(inline_image.empty());
-    ASSERT_EQ(INFR_OK, infr_blob_graph_open(inline_image.data(),
-                                            static_cast<std::uint32_t>(inline_image.size()), &blob));
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_open(inline_image.data(), static_cast<std::uint32_t>(inline_image.size()), &blob));
     ASSERT_TRUE(prepare_tables(&blob, &prepared));
-    EXPECT_EQ(INFR_OK, infr_blob_graph_bind_external(
-                           &blob, external.data(), external.size() * sizeof(float),
-                           prepared.slots.data(), prepared.plan.slot_count));
+    EXPECT_EQ(INFR_OK, infr_blob_graph_bind_external(&blob, external.data(), external.size() * sizeof(float),
+                                                     prepared.slots.data(), prepared.plan.slot_count));
     EXPECT_EQ(nullptr, prepared.slots[kWeightSlot].external_data);
 }
 
 TEST(ExternalWeights, RuntimeSlotRequiresEvalAndAlignedParameter) {
     std::vector<float> external = {2.0F, 3.0F};
     ExternalRecordSpec record = kDefaultRecord;
-    record.crc32 = infr_container_crc32(
-        external.data(), static_cast<std::uint32_t>(external.size() * sizeof(float)));
+    record.crc32 = infr_container_crc32(external.data(), static_cast<std::uint32_t>(external.size() * sizeof(float)));
     const Bytes image = external_fixture_image(8U, {record});
     ASSERT_FALSE(image.empty());
     infr_blob_graph blob{};
-    ASSERT_EQ(INFR_OK,
-              infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob));
 
     Prepared prepared;
     ASSERT_TRUE(prepare_tables(&blob, &prepared));
@@ -501,23 +563,21 @@ TEST(ExternalWeights, RuntimeSlotRequiresEvalAndAlignedParameter) {
     infr_workspace workspace{};
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
     infr_graph graph{};
-    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, prepared.slots.data(),
-                                       prepared.plan.slot_count, prepared.nodes.data(),
-                                       prepared.plan.node_count, &workspace, nullptr, nullptr));
+    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, prepared.slots.data(), prepared.plan.slot_count,
+                                       prepared.nodes.data(), prepared.plan.node_count, &workspace, nullptr, nullptr));
     EXPECT_EQ(static_cast<void*>(external.data()), infr_graph_slot_data(&graph, kWeightSlot));
 
     Prepared misaligned;
     ASSERT_TRUE(prepare_tables(&blob, &misaligned));
-    misaligned.slots[kWeightSlot].external_data = reinterpret_cast<const void*>(
-        reinterpret_cast<std::uintptr_t>(external.data()) + 1U);
+    misaligned.slots[kWeightSlot].external_data =
+        reinterpret_cast<const void*>(reinterpret_cast<std::uintptr_t>(external.data()) + 1U);
     infr_workspace workspace_misaligned{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace_misaligned, workspace_bytes.data(),
-                                           workspace_bytes.size()));
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace_misaligned, workspace_bytes.data(), workspace_bytes.size()));
     infr_graph misaligned_graph{};
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
-              infr_graph_init(&misaligned_graph, INFR_GRAPH_EVAL, misaligned.slots.data(),
-                              misaligned.plan.slot_count, misaligned.nodes.data(),
-                              misaligned.plan.node_count, &workspace_misaligned, nullptr, nullptr));
+              infr_graph_init(&misaligned_graph, INFR_GRAPH_EVAL, misaligned.slots.data(), misaligned.plan.slot_count,
+                              misaligned.nodes.data(), misaligned.plan.node_count, &workspace_misaligned, nullptr,
+                              nullptr));
 
     Prepared non_parameter;
     ASSERT_TRUE(prepare_tables(&blob, &non_parameter));
@@ -526,14 +586,12 @@ TEST(ExternalWeights, RuntimeSlotRequiresEvalAndAlignedParameter) {
     infr_state_region state{};
     ASSERT_EQ(INFR_OK, infr_state_init(&state, state_bytes.data(), state_bytes.size()));
     infr_workspace workspace_non_parameter{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace_non_parameter, workspace_bytes.data(),
-                                           workspace_bytes.size()));
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace_non_parameter, workspace_bytes.data(), workspace_bytes.size()));
     infr_graph non_parameter_graph{};
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
               infr_graph_init(&non_parameter_graph, INFR_GRAPH_EVAL, non_parameter.slots.data(),
-                              non_parameter.plan.slot_count, non_parameter.nodes.data(),
-                              non_parameter.plan.node_count, &workspace_non_parameter, nullptr,
-                              &state));
+                              non_parameter.plan.slot_count, non_parameter.nodes.data(), non_parameter.plan.node_count,
+                              &workspace_non_parameter, nullptr, &state));
 
     Prepared training;
     ASSERT_TRUE(prepare_tables(&blob, &training));
@@ -543,21 +601,19 @@ TEST(ExternalWeights, RuntimeSlotRequiresEvalAndAlignedParameter) {
     ASSERT_EQ(INFR_OK, infr_activation_init(&activation, activation_bytes.data(), activation_bytes.size()));
     infr_graph training_graph{};
     EXPECT_EQ(INFR_ERR_UNSUPPORTED,
-              infr_graph_init(&training_graph, INFR_GRAPH_GRAD, training.slots.data(),
-                              training.plan.slot_count, training.nodes.data(),
-                              training.plan.node_count, nullptr, &activation, nullptr));
+              infr_graph_init(&training_graph, INFR_GRAPH_GRAD, training.slots.data(), training.plan.slot_count,
+                              training.nodes.data(), training.plan.node_count, nullptr, &activation, nullptr));
 }
 
 TEST(ExternalWeights, InlineImageStillCopiesConstants) {
     const Bytes image = fixture_image(Bytes{});
     ASSERT_FALSE(image.empty());
     infr_blob_graph blob{};
-    ASSERT_EQ(INFR_OK,
-              infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob));
     Prepared prepared;
     ASSERT_TRUE(prepare_tables(&blob, &prepared));
-    ASSERT_EQ(INFR_OK, infr_blob_graph_bind_external(&blob, nullptr, 0U, prepared.slots.data(),
-                                                     prepared.plan.slot_count));
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_bind_external(&blob, nullptr, 0U, prepared.slots.data(), prepared.plan.slot_count));
     std::vector<std::uint8_t> state_bytes(128U, 0U);
     std::vector<std::uint8_t> workspace_bytes(256U, 0U);
     infr_state_region state{};
@@ -565,9 +621,8 @@ TEST(ExternalWeights, InlineImageStillCopiesConstants) {
     ASSERT_EQ(INFR_OK, infr_state_init(&state, state_bytes.data(), state_bytes.size()));
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
     infr_graph graph{};
-    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, prepared.slots.data(),
-                                       prepared.plan.slot_count, prepared.nodes.data(),
-                                       prepared.plan.node_count, &workspace, nullptr, &state));
+    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, prepared.slots.data(), prepared.plan.slot_count,
+                                       prepared.nodes.data(), prepared.plan.node_count, &workspace, nullptr, &state));
     EXPECT_EQ(1, infr_blob_graph_constants_plan(&blob, nullptr, &graph));
     ASSERT_EQ(INFR_OK, infr_kernel_init());
     auto* input = static_cast<float*>(infr_graph_slot_data(&graph, 0U));
