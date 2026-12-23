@@ -148,6 +148,110 @@ typedef struct infr_conv2d_params {
 } infr_conv2d_params;
 
 /**
+ * @brief [en] Version of the convolution execution trace record.
+ * @brief [zh] 卷积执行轨迹记录的版本。
+ * @since 0.1.0
+ */
+#define INFR_CONV2D_TRACE_VERSION 1U /* NOLINT(cppcoreguidelines-macro-usage) */
+
+/**
+ * @brief [en] Which execution path a convolution selected.
+ * @brief [zh] 卷积实际选择的执行路径。
+ * @since 0.1.0
+ */
+typedef enum infr_conv2d_path { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written. */
+                                /**
+   * @brief [en] The composed scalar/kernel path, including fused 3x3 and packed
+   *            weight bodies.
+   * @brief [zh] 组合式标量/内核路径，包括融合 3x3 与打包权重主体。
+   */
+                                INFR_CONV2D_PATH_SCALAR = 0,
+                                /**
+   * @brief [en] The whole convolution ran on the vendor backend.
+   * @brief [zh] 整次卷积在厂商后端上运行。
+   */
+                                INFR_CONV2D_PATH_VENDOR = 1,
+                                /**
+   * @brief [en] The fp16 storage path widened windows to f32.
+   * @brief [zh] fp16 存储路径把窗口扩成 f32 后计算。
+   */
+                                INFR_CONV2D_PATH_F16 = 2
+} infr_conv2d_path;
+
+/**
+ * @brief [en] Why a convolution fell back from an opportunistic path.
+ * @brief [zh] 卷积从机会性路径回退的原因。
+ * @note [en] Bits accumulate; zero means no fallback occurred. The fallback
+ *            paths produce bit-identical output to the path they replace.
+ * @note [zh] 位会累积；零表示没有发生回退。回退路径与被替代路径的输出逐位相同。
+ * @since 0.1.0
+ */
+typedef enum infr_conv2d_fallback_bit { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written. */
+                                        /**
+   * @brief [en] No fallback; the selected path ran directly.
+   * @brief [zh] 无回退；所选路径直接运行。
+   */
+                                        INFR_CONV2D_FALLBACK_NONE = 0,
+                                        /**
+   * @brief [en] The int8 vendor path could not allocate its caller-owned scratch.
+   * @brief [zh] int8 厂商路径无法分配调用方持有的临时缓冲。
+   */
+                                        INFR_CONV2D_FALLBACK_VENDOR_SCRATCH = 1U << 0,
+                                        /**
+   * @brief [en] A compiled vendor backend was asked and refused the call.
+   * @brief [zh] 已编入的厂商后端被调用但拒绝了本次调用。
+   */
+                                        INFR_CONV2D_FALLBACK_VENDOR_REFUSED = 1U << 1,
+                                        /**
+   * @brief [en] Halo staging could not fit in the workspace; the border-checked
+   *            gather was used.
+   * @brief [zh] 边框暂存放不进工作区；改用带边界检查的 gather。
+   */
+                                        INFR_CONV2D_FALLBACK_HALO_WORKSPACE = 1U << 2,
+                                        /**
+   * @brief [en] Packed weight tiles could not fit in the workspace; row-major
+   *            weights were used.
+   * @brief [zh] 打包权重小块放不进工作区；改用行主序权重。
+   */
+                                        INFR_CONV2D_FALLBACK_PACK_WORKSPACE = 1U << 3
+} infr_conv2d_fallback_bit;
+
+/**
+ * @brief [en] Per-call execution trace for one convolution.
+ * @brief [zh] 单次卷积的逐调用执行轨迹。
+ * @note [en] The trace is caller-owned and has no hidden state. A caller
+ *            zero-initialises it and passes it to the `_trace` entry points;
+ *            `struct_size == 0` or the current size is accepted, and `version`
+ *            may be zero or `INFR_CONV2D_TRACE_VERSION`.
+ * @note [zh] 轨迹归调用方持有、无隐藏状态。调用方清零后传给 `_trace` 入口；
+ *           `struct_size` 为 0 或当前大小均可，`version` 可为 0 或
+ *           `INFR_CONV2D_TRACE_VERSION`。
+ * @since 0.1.0
+ */
+typedef struct infr_conv2d_trace {
+    /**
+     * @brief [en] Size of this record; the call writes the current size.
+     * @brief [zh] 本记录大小；调用会写入当前大小。
+     */
+    uint32_t struct_size;
+    /**
+     * @brief [en] Trace contract version written by the call.
+     * @brief [zh] 调用写入的轨迹契约版本。
+     */
+    uint32_t version;
+    /**
+     * @brief [en] Selected execution path as an `infr_conv2d_path`.
+     * @brief [zh] 所选执行路径，取值属于 `infr_conv2d_path`。
+     */
+    uint32_t path;
+    /**
+     * @brief [en] Accumulated `infr_conv2d_fallback_bit` mask.
+     * @brief [zh] 累积的 `infr_conv2d_fallback_bit` 位掩码。
+     */
+    uint32_t fallback_mask;
+} infr_conv2d_trace;
+
+/**
  * @brief [en] Output shape of a convolution, so callers do not re-derive it.
  * @brief [zh] 卷积的输出形状，免得每个调用方自己再推一遍。
  * @param params [en] Geometry; must not be NULL.
@@ -296,6 +400,70 @@ infr_status infr_conv2d_f32(const infr_tensor *input, const infr_tensor *filter,
  */
 infr_status infr_conv2d_i8(const infr_tensor *input, const infr_tensor *filter, const int32_t *bias,
                            const infr_conv2d_params *params, infr_tensor *output, infr_workspace *workspace);
+
+/**
+ * @brief [en] fp32/fp16 convolution with a caller-owned execution trace.
+ * @brief [zh] 带调用方持有的执行轨迹的 fp32/fp16 卷积。
+ * @param input [en] Rank-4 NHWC fp32/fp16 input, `[1, in_h, in_w, in_channels]`; input, filter
+ *             and output must share fp32 or fp16 dtype.
+ * @param input [zh] 4 维 NHWC fp32/fp16 输入，`[1, in_h, in_w, in_channels]`；输入、滤波器与
+ *            输出必须同为 fp32 或同为 fp16。
+ * @param filter [en] OHWI filter, `[out_channels, kernel_h, kernel_w, in_channels/groups]`.
+ * @param filter [zh] OHWI 滤波器，`[out_channels, kernel_h, kernel_w, in_channels/groups]`。
+ * @param bias [en] `out_channels` per-channel offsets, or NULL for none.
+ * @param bias [zh] `out_channels` 个逐通道偏移；不使用时为 NULL。
+ * @param params [en] Geometry; `in_channels`/`out_channels` must match the tensors.
+ * @param params [zh] 几何参数；`in_channels`/`out_channels` 必须与张量一致。
+ * @param output [en] Rank-4 NHWC output whose shape must already equal `infr_conv2d_output_shape`; the data is overwritten.
+ * @param output [zh] 4 维 NHWC 输出，其形状必须已等于 `infr_conv2d_output_shape`；数据会被覆盖。
+ * @param workspace [en] Scratch source; rewound before returning, on every path.
+ * @param workspace [zh] 临时空间来源；任何返回路径上都会先回退。
+ * @param trace [en] Optional trace destination; NULL behaves exactly like `infr_conv2d_f32`.
+ * @param trace [zh] 可选的轨迹输出；NULL 时行为与 `infr_conv2d_f32` 完全一致。
+ * @return INFR_OK; the same refusal codes as `infr_conv2d_f32`, plus
+ *         INFR_ERR_INVALID_ARGUMENT for a malformed trace (`struct_size` below the
+ *         record size or an unknown non-zero `version`).
+ * @note [en] The output is bit-identical to the base entry point. On success the
+ *            trace records the selected `infr_conv2d_path` and any accumulated
+ *            `infr_conv2d_fallback_bit` mask, making opportunistic halo, packed-weight
+ *            or vendor fallbacks visible to the caller.
+ * @note [zh] 输出与基础入口逐位相同。成功时轨迹记录所选 `infr_conv2d_path` 与累积的
+ *           `infr_conv2d_fallback_bit` 掩码，使机会性的边框暂存、打包权重或厂商路径
+ *           回退对调用方可见。
+ * @since 0.1.0
+ */
+infr_status infr_conv2d_f32_trace(const infr_tensor *input, const infr_tensor *filter, const float *bias,
+                                  const infr_conv2d_params *params, infr_tensor *output, infr_workspace *workspace,
+                                  infr_conv2d_trace *trace);
+
+/**
+ * @brief [en] int8 convolution with a caller-owned execution trace.
+ * @brief [zh] 带调用方持有的执行轨迹的 int8 卷积。
+ * @param input [en] Rank-4 NHWC int8 input, quantised per tensor.
+ * @param input [zh] 4 维 NHWC int8 输入，按张量量化。
+ * @param filter [en] OHWI int8 filter, quantised per channel or per tensor.
+ * @param filter [zh] OHWI int8 滤波器，逐通道或逐张量量化。
+ * @param bias [en] `out_channels` int32 offsets, or NULL for none.
+ * @param bias [zh] `out_channels` 个 int32 偏移；不使用时为 NULL。
+ * @param params [en] Geometry; `in_channels`/`out_channels` must match the tensors.
+ * @param params [zh] 几何参数；`in_channels`/`out_channels` 必须与张量一致。
+ * @param output [en] Rank-4 NHWC int8 output whose shape must already equal `infr_conv2d_output_shape`; the data is overwritten.
+ * @param output [zh] 4 维 NHWC int8 输出，其形状必须已等于 `infr_conv2d_output_shape`；数据会被覆盖。
+ * @param workspace [en] Scratch source; rewound before returning, on every path.
+ * @param workspace [zh] 临时空间来源；任何返回路径上都会先回退。
+ * @param trace [en] Optional trace destination; NULL behaves exactly like `infr_conv2d_i8`.
+ * @param trace [zh] 可选的轨迹输出；NULL 时行为与 `infr_conv2d_i8` 完全一致。
+ * @return INFR_OK; the same refusal codes as `infr_conv2d_i8`, plus
+ *         INFR_ERR_INVALID_ARGUMENT for a malformed trace.
+ * @note [en] The trace records vendor scratch/refusal and halo-workspace fallbacks
+ *            while preserving the bit-identical output of the base entry point.
+ * @note [zh] 轨迹记录厂商临时缓冲分配/拒绝与边框暂存工作区回退，同时保持基础入口的
+ *           逐位相同输出。
+ * @since 0.1.0
+ */
+infr_status infr_conv2d_i8_trace(const infr_tensor *input, const infr_tensor *filter, const int32_t *bias,
+                                 const infr_conv2d_params *params, infr_tensor *output, infr_workspace *workspace,
+                                 infr_conv2d_trace *trace);
 
 /**
  * @brief [en] Which way the second operand of a matrix product is stored.

@@ -19,8 +19,11 @@ guards:
 - ``kernel/kernel.h`` -- status codes, dtype and quantisation enums, generated dtype/quant
   facts, generated operator/attribute descriptor queries and extension descriptor queries,
   kernel descriptor and registry calls.
-- ``runtime/graph.h`` -- shapes, graph slots, nodes, typed operator parameter records and the
-  ``infr_graph_*`` entry points.
+- ``runtime/graph.h`` -- shapes, graph slots, nodes, typed operator parameter records,
+  the ``infr_graph_*`` entry points and L2 convolution entry points; the optional
+  ``infr_conv2d_f32_trace`` / ``infr_conv2d_i8_trace`` calls fill a caller-owned
+  ``infr_conv2d_trace`` with the selected path and any opportunistic-path fallback bits
+  while the legacy entry points keep their signatures.
 - ``runtime/graph_exec.h`` -- graph execution modes, initialisation (including opt-in EVAL
   workspace reuse via ``infr_graph_init_ex``), forward/backward/step, slot accessors,
   registered operator handlers and generic typed attribute records

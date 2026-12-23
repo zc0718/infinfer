@@ -218,6 +218,40 @@ bool channel_multiplier(const infr_tensor& filter, const infr_tensor& input, con
     return quant->requant_multiplier > 0.0F;
 }
 
+struct Conv2dTraceWriter {
+    infr_conv2d_trace* out;
+    uint32_t path;
+    uint32_t fallback_mask;
+
+    explicit Conv2dTraceWriter(infr_conv2d_trace* trace)
+        : out(trace), path(static_cast<uint32_t>(INFR_CONV2D_PATH_SCALAR)), fallback_mask(0U) {}
+
+    ~Conv2dTraceWriter() {
+        if (out != nullptr) {
+            out->struct_size = static_cast<uint32_t>(sizeof(*out));
+            out->version = INFR_CONV2D_TRACE_VERSION;
+            out->path = path;
+            out->fallback_mask = fallback_mask;
+        }
+    }
+
+    void set_path(infr_conv2d_path value) { path = static_cast<uint32_t>(value); }
+    void add_fallback(uint32_t bit) { fallback_mask |= bit; }
+};
+
+infr_status validate_conv2d_trace(const infr_conv2d_trace* trace) {
+    if (trace == nullptr || trace->struct_size == 0U) {
+        return INFR_OK;
+    }
+    if (trace->struct_size < static_cast<uint32_t>(sizeof(infr_conv2d_trace))) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if ((trace->version != 0U) && (trace->version != INFR_CONV2D_TRACE_VERSION)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    return INFR_OK;
+}
+
 } // namespace infr_detail
 
 /**
@@ -258,8 +292,10 @@ infr_status infr_conv2d_output_shape(const infr_conv2d_params* params, const inf
  * @brief [zh] 在 NHWC 张量上做 fp32 卷积（普通或逐通道）。
  * @since 0.1.0
  */
-infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter, const float* bias,
-                            const infr_conv2d_params* params, infr_tensor* output, infr_workspace* workspace) {
+static infr_status conv2d_f32_impl(const infr_tensor* input, const infr_tensor* filter, const float* bias,
+                                   const infr_conv2d_params* params, infr_tensor* output, infr_workspace* workspace,
+                                   infr_conv2d_trace* trace) {
+    infr_detail::Conv2dTraceWriter trace_out(trace);
     if (input == nullptr || filter == nullptr || params == nullptr || output == nullptr || workspace == nullptr ||
         input->data == nullptr || filter->data == nullptr || output->data == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -287,6 +323,7 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
     }
 
     if (f16_pair) {
+        trace_out.set_path(INFR_CONV2D_PATH_F16);
         /* FP16 is storage/IO only: gather each window into f32, expand the matching filter
          * rows into f32, let the registered f32 `fc`/`add` cells do the arithmetic, and round
          * each output element once. A per-channel loop covers dense, depthwise and dilated
@@ -394,7 +431,7 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
      * 非对称填充与 int8 路径同因拒绝：厂商每个轴只收一个填充值，交给它公共值会让一侧静默被裁。 */
     const bool pad_is_square = (params->pad_bottom == 0U || params->pad_bottom == params->pad_h) &&
                                (params->pad_right == 0U || params->pad_right == params->pad_w);
-    if (pad_is_square && !pretiled) {
+    if (pad_is_square && !pretiled && infr_backend_conv2d_f32_present() != 0) {
         infr_backend_conv2d_f32_args vendor_args{};
         vendor_args.input = static_cast<const float*>(input->data);
         vendor_args.filter = static_cast<const float*>(filter->data);
@@ -414,8 +451,10 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
         vendor_args.pad_w = params->pad_w;
         vendor_args.groups = params->groups;
         if (infr_backend_conv2d_f32(&vendor_args) == INFR_OK) {
+            trace_out.set_path(INFR_CONV2D_PATH_VENDOR);
             return INFR_OK;
         }
+        trace_out.add_fallback(INFR_CONV2D_FALLBACK_VENDOR_REFUSED);
     }
 
     /* The composition is the point: both halves come from the registry, so the
@@ -573,6 +612,8 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
             plan.pad_w = 0U;
             plan.pad_bottom = 0U;
             plan.pad_right = 0U;
+        } else {
+            trace_out.add_fallback(INFR_CONV2D_FALLBACK_HALO_WORKSPACE);
         }
     }
 
@@ -609,6 +650,8 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
                     }
                 }
                 packed_weights = packed;
+            } else {
+                trace_out.add_fallback(INFR_CONV2D_FALLBACK_PACK_WORKSPACE);
             }
         }
     }
@@ -668,6 +711,8 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
                     }
                 }
                 packed_weights = packed;
+            } else {
+                trace_out.add_fallback(INFR_CONV2D_FALLBACK_PACK_WORKSPACE);
             }
         }
     }
@@ -917,6 +962,21 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
     return infr_workspace_release(workspace, mark);
 }
 
+infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter, const float* bias,
+                            const infr_conv2d_params* params, infr_tensor* output, infr_workspace* workspace) {
+    return conv2d_f32_impl(input, filter, bias, params, output, workspace, nullptr);
+}
+
+infr_status infr_conv2d_f32_trace(const infr_tensor* input, const infr_tensor* filter, const float* bias,
+                                  const infr_conv2d_params* params, infr_tensor* output, infr_workspace* workspace,
+                                  infr_conv2d_trace* trace) {
+    const infr_status trace_status = infr_detail::validate_conv2d_trace(trace);
+    if (trace_status != INFR_OK) {
+        return trace_status;
+    }
+    return conv2d_f32_impl(input, filter, bias, params, output, workspace, trace);
+}
+
 /* The quantised counterpart of the operator above. The structure is the same on
  * purpose -- gather, dot product per output channel, offset -- and only two
  * things differ: the gather reads bytes and the last step is a requantization
@@ -932,8 +992,10 @@ infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter,
  * int32，全程只再量化一次。
  * @since 0.1.0
  */
-infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, const int32_t* bias,
-                           const infr_conv2d_params* params, infr_tensor* output, infr_workspace* workspace) {
+static infr_status conv2d_i8_impl(const infr_tensor* input, const infr_tensor* filter, const int32_t* bias,
+                                  const infr_conv2d_params* params, infr_tensor* output, infr_workspace* workspace,
+                                  infr_conv2d_trace* trace) {
+    infr_detail::Conv2dTraceWriter trace_out(trace);
     if (input == nullptr || filter == nullptr || params == nullptr || output == nullptr || workspace == nullptr ||
         input->data == nullptr || filter->data == nullptr || output->data == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -1054,8 +1116,12 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
                      * `KAT_BLOB_ERR_ARENA`（-46）。float 厂商路径没有这块分配（后端自己拥有缓冲），
                      * 所以只有 int8 面暴露了它。 */
                     (void)infr_workspace_release(workspace, vendor_mark);
+                    trace_out.set_path(INFR_CONV2D_PATH_VENDOR);
                     return INFR_OK;
                 }
+                trace_out.add_fallback(INFR_CONV2D_FALLBACK_VENDOR_REFUSED);
+            } else {
+                trace_out.add_fallback(INFR_CONV2D_FALLBACK_VENDOR_SCRATCH);
             }
             (void)infr_workspace_release(workspace, vendor_mark);
         }
@@ -1149,6 +1215,8 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
             plan.pad_w = 0U;
             plan.pad_bottom = 0U;
             plan.pad_right = 0U;
+        } else {
+            trace_out.add_fallback(INFR_CONV2D_FALLBACK_HALO_WORKSPACE);
         }
     }
     const auto* weights = static_cast<const int8_t*>(filter->data);
@@ -1488,4 +1556,19 @@ infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, 
 
     const infr_status released = infr_workspace_release(workspace, mark);
     return status == INFR_OK ? released : status;
+}
+
+infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, const int32_t* bias,
+                           const infr_conv2d_params* params, infr_tensor* output, infr_workspace* workspace) {
+    return conv2d_i8_impl(input, filter, bias, params, output, workspace, nullptr);
+}
+
+infr_status infr_conv2d_i8_trace(const infr_tensor* input, const infr_tensor* filter, const int32_t* bias,
+                                 const infr_conv2d_params* params, infr_tensor* output, infr_workspace* workspace,
+                                 infr_conv2d_trace* trace) {
+    const infr_status trace_status = infr_detail::validate_conv2d_trace(trace);
+    if (trace_status != INFR_OK) {
+        return trace_status;
+    }
+    return conv2d_i8_impl(input, filter, bias, params, output, workspace, trace);
 }
