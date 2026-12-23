@@ -95,6 +95,7 @@ Contents
    evidence/evidence
    evidence/gallery
    evidence/performance
+   evidence/budget-and-specialization
 
 .. toctree::
    :maxdepth: 1

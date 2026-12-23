@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""C-05 -- keep the budget/stack/specialization evidence ledger present and honest.
+
+Rules:
+  M1 budget.json covers at least three landing models, each with train and eval.
+  M2 stack_usage.json records its host measurement recipe and positive limits.
+  M3 the A2.5 record has all 3 workloads x 2 dtypes x 3 variants, equal checksums,
+     positive instruction/host/code-size/compile-time fields, and a claim level
+     explicitly below L4/L5 (engineering note only).
+  M4 README names the specialization harness and the product tests still reconcile
+     the plan report with actual workspace/state/constants leg usage.
+
+C-05：让预算、栈与编译期特化证据台账存在且诚实。M1 预算至少覆盖三个落地
+模型且各有 train/eval；M2 栈记录宿主量法与正上限；M3 A2.5 记录覆盖全矩阵、校验和
+一致、指标为正且分级明确低于 L4/L5；M4 README 点名特化夹具，产品测试仍对账
+plan report 与实际 workspace/state/constants 腿用量。
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+BUDGET = ROOT / ".github/project/budget.json"
+STACK = ROOT / ".github/project/stack_usage.json"
+A25 = ROOT / ".github/project/qa/measure/a2_5_dtype_specialization.json"
+MEASURE_README = ROOT / ".github/project/qa/measure/README.md"
+BRIDGE_TEST = ROOT / "test_package/test/unit/graph_blob_bridge.cpp"
+EXTERNAL_TEST = ROOT / "test_package/test/unit/external_weights.cpp"
+
+WORKLOADS = {"add", "fc", "conv"}
+DTYPES = {"f32", "i8"}
+VARIANTS = {"generic", "if_constexpr", "split"}
+
+
+def check_budget(budget):
+    problems = []
+    rows = budget.get("rows") if isinstance(budget, dict) else None
+    if not isinstance(rows, list) or not rows:
+        return ["M1 budget: no rows"]
+    by_id = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            problems.append("M1 budget: row is not an object")
+            continue
+        by_id.setdefault(row.get("id"), set()).add(row.get("mode"))
+    if len(by_id) < 3:
+        problems.append(f"M1 budget: fewer than 3 landing models ({len(by_id)})")
+    for model, modes in sorted(by_id.items()):
+        if modes != {"train", "eval"}:
+            problems.append(f"M1 budget: {model} lacks both train and eval rows ({sorted(modes)})")
+    return problems
+
+
+def check_stack(stack):
+    problems = []
+    if not isinstance(stack, dict):
+        return ["M2 stack_usage: not an object"]
+    measured = stack.get("measured_with")
+    limits = stack.get("limits")
+    if not isinstance(measured, dict) or not measured.get("cc") or not measured.get("optimisation"):
+        problems.append("M2 stack_usage: missing measured_with cc/optimisation")
+    if not isinstance(limits, dict) or not all(
+        isinstance(limits.get(k), int) and limits[k] > 0 for k in ("per_function_bytes", "per_tu_bytes")
+    ):
+        problems.append("M2 stack_usage: limits must be positive integers")
+    return problems
+
+
+def check_a25(record):
+    problems = []
+    if not isinstance(record, dict) or record.get("schema") != 1:
+        return ["M3 a2.5: missing schema 1 record"]
+    claim = str(record.get("claim_level", ""))
+    if "below L4/L5" not in claim:
+        problems.append("M3 a2.5: claim_level must stay below L4/L5")
+    if record.get("checksums_equal") is not True:
+        problems.append("M3 a2.5: checksums_equal must be true")
+    variants = record.get("variants")
+    if not isinstance(variants, dict) or set(variants) != VARIANTS:
+        problems.append("M3 a2.5: variants must be generic/if_constexpr/split")
+    rows = record.get("rows")
+    if not isinstance(rows, list):
+        return problems + ["M3 a2.5: no rows"]
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            problems.append("M3 a2.5: non-object row")
+            continue
+        seen.add((row.get("workload"), row.get("dtype"), row.get("variant")))
+        for key in ("arm_instr_per_unit", "host_ns_per_rep", "arm_text_bytes", "host_compile_ms_median"):
+            value = row.get(key)
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+                problems.append(f"M3 a2.5: {row.get('workload')}/{row.get('dtype')}/{row.get('variant')} "
+                                f"missing positive {key}")
+    expected = {(w, d, v) for w in WORKLOADS for d in DTYPES for v in VARIANTS}
+    if seen != expected:
+        missing = sorted(expected - seen)
+        problems.append(f"M3 a2.5: row matrix incomplete, missing {missing[:4]}")
+    # Steady-state template vs split codegen must agree on instruction counts when the same
+    # template bodies are compiled; a drift means the harness stopped comparing like with like.
+    by_key = {(r.get("workload"), r.get("dtype"), r.get("variant")): r for r in rows if isinstance(r, dict)}
+    for workload in sorted(WORKLOADS):
+        for dtype in sorted(DTYPES):
+            ic = by_key.get((workload, dtype, "if_constexpr"))
+            sp = by_key.get((workload, dtype, "split"))
+            if ic and sp and abs(float(ic.get("arm_instr_per_unit", 0)) - float(sp.get("arm_instr_per_unit", 0))) > 1e-6:
+                problems.append(f"M3 a2.5: {workload}/{dtype} if_constexpr and split instruction counts diverged")
+    return problems
+
+
+def check_refs(readme, bridge_text, external_text):
+    problems = []
+    if "measure_dtype_specialization.py" not in readme:
+        problems.append("M4 measurement: README lacks measure_dtype_specialization.py")
+    if "report.workspace_peak" not in bridge_text or "infr_workspace_used(&workspace)" not in bridge_text:
+        problems.append("M4 measurement: graph_blob_bridge lacks report/workspace_used reconciliation")
+    if "infr_blob_graph_constants_plan" not in external_text or "infr_state_used" not in external_text:
+        problems.append("M4 measurement: external_weights lacks state/constants reconciliation")
+    return problems
+
+
+def _load(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def audit():
+    problems = []
+    problems += check_budget(_load(BUDGET))
+    problems += check_stack(_load(STACK))
+    problems += check_a25(_load(A25))
+    problems += check_refs(
+        MEASURE_README.read_text(encoding="utf-8"),
+        BRIDGE_TEST.read_text(encoding="utf-8"),
+        EXTERNAL_TEST.read_text(encoding="utf-8"),
+    )
+    for problem in problems:
+        print(f"[measurement] {problem}")
+    print(f"[measurement] {'FAIL' if problems else 'OK'} ({len(problems)} problem(s))")
+    return 0 if not problems else 1
+
+
+def selftest():
+    failures = 0
+    budget = _load(BUDGET)
+    stack = _load(STACK)
+    a25 = _load(A25)
+    readme = MEASURE_README.read_text(encoding="utf-8")
+    bridge = BRIDGE_TEST.read_text(encoding="utf-8")
+    external = EXTERNAL_TEST.read_text(encoding="utf-8")
+
+    def expect(label, problems, phrase):
+        nonlocal failures
+        ok = (not problems) if phrase is None else any(phrase in p for p in problems)
+        if ok:
+            print(f"[measurement:selftest] PASS {label}")
+        else:
+            failures += 1
+            print(f"[measurement:selftest] FAIL {label}: {problems}")
+
+    good_budget = copy.deepcopy(budget)
+    expect("a consistent budget is green", check_budget(good_budget), None)
+    bad = copy.deepcopy(budget)
+    bad["rows"] = [r for r in bad["rows"] if r.get("mode") != "eval"]
+    expect("a missing eval row is red", check_budget(bad), "lacks both train and eval")
+    bad = copy.deepcopy(budget)
+    only_one = "mlp3-adapt"
+    bad["rows"] = [r for r in bad["rows"] if r.get("id") == only_one]
+    expect("fewer than three models is red", check_budget(bad), "fewer than 3 landing models")
+
+    bad = copy.deepcopy(stack)
+    bad["limits"] = {"per_function_bytes": 0, "per_tu_bytes": -1}
+    expect("non-positive stack limits are red", check_stack(bad), "limits must be positive")
+    bad = copy.deepcopy(stack)
+    bad.pop("measured_with", None)
+    expect("missing stack recipe is red", check_stack(bad), "missing measured_with")
+
+    expect("a complete A2.5 record is green", check_a25(copy.deepcopy(a25)), None)
+    bad = copy.deepcopy(a25)
+    bad["claim_level"] = "L4 silicon throughput claim"
+    expect("an L4/L5 claim level is red", check_a25(bad), "below L4/L5")
+    bad = copy.deepcopy(a25)
+    bad["checksums_equal"] = False
+    expect("a checksum mismatch is red", check_a25(bad), "checksums_equal")
+    bad = copy.deepcopy(a25)
+    bad["rows"] = bad["rows"][:-1]
+    expect("a missing matrix row is red", check_a25(bad), "row matrix incomplete")
+    bad = copy.deepcopy(a25)
+    for row in bad["rows"]:
+        if row.get("variant") == "generic":
+            row["arm_instr_per_unit"] = 0
+            break
+    expect("a non-positive metric is red", check_a25(bad), "missing positive")
+
+    expect("a clean reference set is green", check_refs(readme, bridge, external), None)
+    expect("a README without the harness is red",
+           check_refs(readme.replace("measure_dtype_specialization.py", "removed"), bridge, external),
+           "README lacks measure_dtype_specialization.py")
+    expect("a bridge without workspace reconciliation is red",
+           check_refs(readme, bridge.replace("report.workspace_peak", "removed"), external),
+           "graph_blob_bridge lacks")
+    expect("external weights without state reconciliation is red",
+           check_refs(readme, bridge, external.replace("infr_state_used", "removed")),
+           "external_weights lacks")
+
+    print(f"[measurement:selftest] {'OK' if not failures else 'FAIL'} ({failures} failure(s))")
+    return 0 if not failures else 1
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--selftest", action="store_true")
+    args = parser.parse_args(argv)
+    return selftest() if args.selftest else audit()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

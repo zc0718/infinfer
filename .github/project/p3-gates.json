@@ -419,6 +419,13 @@
       "what": "with the vendor option off, the object defines none of the backend's symbols; with it on, it defines them (V2), so V1 cannot pass because the branch is empty"
     },
     {
+      "id": "measurement-evidence",
+      "from": "project",
+      "status": "covered",
+      "by": "measurement_gate.py",
+      "what": "C-05 keeps the budget rows covering at least three landing models with both modes, the host stack recipe and limits present, the A2.5 specialization record complete with matching checksums and a claim level below L4/L5, and the README plus product tests still naming the harness and plan/runtime leg reconciliation; --selftest proves each rule can fail"
+    },
+    {
       "id": "profile",
       "from": "project",
       "status": "covered",

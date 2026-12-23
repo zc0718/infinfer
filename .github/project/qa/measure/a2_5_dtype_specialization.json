@@ -1,0 +1,263 @@
+{
+  "schema": 1,
+  "experiment": "A2.5 / C-05 if constexpr vs runtime-branch vs split per-dtype bodies",
+  "claim_level": "engineering-note (below L4/L5; no silicon or throughput claim)",
+  "host": {
+    "compiler": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "flags": [
+      "-O2",
+      "-std=c++17",
+      "-ffp-contract=off",
+      "-fno-exceptions",
+      "-fno-rtti"
+    ]
+  },
+  "arm": {
+    "compiler": "arm-none-linux-gnueabihf-g++ (Arm GNU Toolchain 11.3.Rel1) 11.3.1 20220712",
+    "flags": [
+      "-O2",
+      "-std=c++17",
+      "-ffp-contract=off",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-march=armv7-a",
+      "-mfpu=neon-vfpv4",
+      "-mfloat-abi=hard",
+      "-static"
+    ],
+    "qemu": "qemu-arm version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.18)"
+  },
+  "workloads": {
+    "add": {
+      "units": 4096,
+      "unit_name": "element",
+      "host_reps": 20000
+    },
+    "fc": {
+      "units": 1024,
+      "unit_name": "MAC",
+      "host_reps": 20000
+    },
+    "conv": {
+      "units": 2304,
+      "unit_name": "nominal-MAC",
+      "host_reps": 1000
+    }
+  },
+  "variants": {
+    "generic": {
+      "arm_text_bytes": 1740,
+      "host_compile_ms_median": 120.83
+    },
+    "if_constexpr": {
+      "arm_text_bytes": 1924,
+      "host_compile_ms_median": 131.75
+    },
+    "split": {
+      "arm_text_bytes": 1916,
+      "host_compile_ms_median": 128.19
+    }
+  },
+  "rows": [
+    {
+      "workload": "add",
+      "dtype": "f32",
+      "variant": "generic",
+      "checksum": "c0900000",
+      "arm_instr_per_rep": 57376,
+      "arm_instr_per_unit": 14.0078,
+      "host_ns_per_rep": 1556.77,
+      "arm_text_bytes": 1740,
+      "host_compile_ms_median": 120.83
+    },
+    {
+      "workload": "add",
+      "dtype": "f32",
+      "variant": "if_constexpr",
+      "checksum": "c0900000",
+      "arm_instr_per_rep": 24588,
+      "arm_instr_per_unit": 6.0029,
+      "host_ns_per_rep": 553.56,
+      "arm_text_bytes": 1924,
+      "host_compile_ms_median": 131.75
+    },
+    {
+      "workload": "add",
+      "dtype": "f32",
+      "variant": "split",
+      "checksum": "c0900000",
+      "arm_instr_per_rep": 24588,
+      "arm_instr_per_unit": 6.0029,
+      "host_ns_per_rep": 385.35,
+      "arm_text_bytes": 1916,
+      "host_compile_ms_median": 128.19
+    },
+    {
+      "workload": "add",
+      "dtype": "i8",
+      "variant": "generic",
+      "checksum": "000000e6",
+      "arm_instr_per_rep": 61478,
+      "arm_instr_per_unit": 15.0093,
+      "host_ns_per_rep": 1266.61,
+      "arm_text_bytes": 1740,
+      "host_compile_ms_median": 120.83
+    },
+    {
+      "workload": "add",
+      "dtype": "i8",
+      "variant": "if_constexpr",
+      "checksum": "000000e6",
+      "arm_instr_per_rep": 24591,
+      "arm_instr_per_unit": 6.0037,
+      "host_ns_per_rep": 139.52,
+      "arm_text_bytes": 1924,
+      "host_compile_ms_median": 131.75
+    },
+    {
+      "workload": "add",
+      "dtype": "i8",
+      "variant": "split",
+      "checksum": "000000e6",
+      "arm_instr_per_rep": 24591,
+      "arm_instr_per_unit": 6.0037,
+      "host_ns_per_rep": 137.89,
+      "arm_text_bytes": 1916,
+      "host_compile_ms_median": 128.19
+    },
+    {
+      "workload": "fc",
+      "dtype": "f32",
+      "variant": "generic",
+      "checksum": "bf380000",
+      "arm_instr_per_rep": 5372,
+      "arm_instr_per_unit": 5.2461,
+      "host_ns_per_rep": 345.25,
+      "arm_text_bytes": 1740,
+      "host_compile_ms_median": 120.83
+    },
+    {
+      "workload": "fc",
+      "dtype": "f32",
+      "variant": "if_constexpr",
+      "checksum": "bf380000",
+      "arm_instr_per_rep": 5257,
+      "arm_instr_per_unit": 5.1338,
+      "host_ns_per_rep": 316.74,
+      "arm_text_bytes": 1924,
+      "host_compile_ms_median": 131.75
+    },
+    {
+      "workload": "fc",
+      "dtype": "f32",
+      "variant": "split",
+      "checksum": "bf380000",
+      "arm_instr_per_rep": 5257,
+      "arm_instr_per_unit": 5.1338,
+      "host_ns_per_rep": 362.32,
+      "arm_text_bytes": 1916,
+      "host_compile_ms_median": 128.19
+    },
+    {
+      "workload": "fc",
+      "dtype": "i8",
+      "variant": "generic",
+      "checksum": "fffffff5",
+      "arm_instr_per_rep": 5436,
+      "arm_instr_per_unit": 5.3086,
+      "host_ns_per_rep": 194.8,
+      "arm_text_bytes": 1740,
+      "host_compile_ms_median": 120.83
+    },
+    {
+      "workload": "fc",
+      "dtype": "i8",
+      "variant": "if_constexpr",
+      "checksum": "fffffff5",
+      "arm_instr_per_rep": 5304,
+      "arm_instr_per_unit": 5.1797,
+      "host_ns_per_rep": 216.69,
+      "arm_text_bytes": 1924,
+      "host_compile_ms_median": 131.75
+    },
+    {
+      "workload": "fc",
+      "dtype": "i8",
+      "variant": "split",
+      "checksum": "fffffff5",
+      "arm_instr_per_rep": 5304,
+      "arm_instr_per_unit": 5.1797,
+      "host_ns_per_rep": 148.43,
+      "arm_text_bytes": 1916,
+      "host_compile_ms_median": 128.19
+    },
+    {
+      "workload": "conv",
+      "dtype": "f32",
+      "variant": "generic",
+      "checksum": "3f280000",
+      "arm_instr_per_rep": 37941,
+      "arm_instr_per_unit": 16.4674,
+      "host_ns_per_rep": 4445.65,
+      "arm_text_bytes": 1740,
+      "host_compile_ms_median": 120.83
+    },
+    {
+      "workload": "conv",
+      "dtype": "f32",
+      "variant": "if_constexpr",
+      "checksum": "3f280000",
+      "arm_instr_per_rep": 33492,
+      "arm_instr_per_unit": 14.5365,
+      "host_ns_per_rep": 4479.35,
+      "arm_text_bytes": 1924,
+      "host_compile_ms_median": 131.75
+    },
+    {
+      "workload": "conv",
+      "dtype": "f32",
+      "variant": "split",
+      "checksum": "3f280000",
+      "arm_instr_per_rep": 33492,
+      "arm_instr_per_unit": 14.5365,
+      "host_ns_per_rep": 3164.07,
+      "arm_text_bytes": 1916,
+      "host_compile_ms_median": 128.19
+    },
+    {
+      "workload": "conv",
+      "dtype": "i8",
+      "variant": "generic",
+      "checksum": "00000008",
+      "arm_instr_per_rep": 38718,
+      "arm_instr_per_unit": 16.8047,
+      "host_ns_per_rep": 3662.55,
+      "arm_text_bytes": 1740,
+      "host_compile_ms_median": 120.83
+    },
+    {
+      "workload": "conv",
+      "dtype": "i8",
+      "variant": "if_constexpr",
+      "checksum": "00000008",
+      "arm_instr_per_rep": 36265,
+      "arm_instr_per_unit": 15.74,
+      "host_ns_per_rep": 2041.28,
+      "arm_text_bytes": 1924,
+      "host_compile_ms_median": 131.75
+    },
+    {
+      "workload": "conv",
+      "dtype": "i8",
+      "variant": "split",
+      "checksum": "00000008",
+      "arm_instr_per_rep": 36265,
+      "arm_instr_per_unit": 15.74,
+      "host_ns_per_rep": 3356.01,
+      "arm_text_bytes": 1916,
+      "host_compile_ms_median": 128.19
+    }
+  ],
+  "checksums_equal": true,
+  "conclusion": "if_constexpr removes an inner dtype branch only when a generic loop carries it; against the shipped split per-dtype bodies its instruction and code-size delta is the measured comparison in rows, so promotion requires the split candidate to lose on the same workload without exceeding the profile budget. This run is an engineering note, not an L4/L5 claim."
+}
