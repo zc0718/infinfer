@@ -239,11 +239,19 @@ def check() -> int:
         if paths is None:
             return 1
     include, lib = paths
-    archives = sorted(lib.glob("libinfinfer*")) + sorted(lib.glob("infinfer*"))
+    archives = sorted(p for p in lib.glob("libinfinfer*.a") if p.is_file()) + \
+        sorted(p for p in lib.glob("infinfer*.a") if p.is_file())
     if not archives:
-        print(f"[bare] FAIL {lib} has no library to link against")
+        print(f"[bare] FAIL {lib} has no static library to link against")
         return 1
-    archive = archives[0]
+    # The package split the C facade and C++ runtime into two archives. A C++ consumer
+    # needs both, and the C++ archive must come first so the linker can resolve its C
+    # references from the archive scanned after it; one archive remains valid for a
+    # single-archive layout.
+    #
+    # 包把 C 门面与 C++ 运行时拆成两个归档。C++ 消费者需要两者，且 C++ 归档必须排在前面，
+    # 这样链接器才能从随后扫描的归档里解析它对 C 的引用；单归档布局仍然兼容。
+    archives.sort(key=lambda archive: (0 if "_cpp" in archive.name else 1, archive.name))
     # `work`, not `tmp`: the outer `tmp` above owns the directory the archive was built into, and
     # rebinding it here would let that directory be collected while the archive is still needed.
     #
@@ -255,7 +263,7 @@ def check() -> int:
         (tmp_path / "main.cpp").write_text(CONSUMER_CPP)
         for source, compiler, exe in (("main.c", "cc", "consumer_c"), ("main.cpp", "c++", "consumer_cpp")):
             command = [compiler, "-std=" + ("c11" if source.endswith(".c") else "c++17"), "-O2",
-                       "-I", str(include), str(tmp_path / source), str(archive),
+                       "-I", str(include), str(tmp_path / source), *map(str, archives),
                        "-lm", "-o", str(tmp_path / exe)]
             result = subprocess.run(command, capture_output=True, text=True)
             if result.returncode != 0:
@@ -265,7 +273,8 @@ def check() -> int:
             if run.returncode != 0:
                 print(f"[bare] FAIL {exe} exited {run.returncode}")
                 return 1
-    print(f"[bare] OK: a plain cc/c++ consumer links and runs against {archive.name} in {lib.parent.name}")
+    print(f"[bare] OK: a plain cc/c++ consumer links and runs against "
+          f"{', '.join(archive.name for archive in archives)} in {lib.parent.name}")
     return 0
 
 
