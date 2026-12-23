@@ -281,8 +281,9 @@ A1.2 implementation notes
 A1.2 implements the P0 report skeleton in ``src/format/blob_graph.cpp``:
 
 - ``infr_blob_graph_plan_report`` validates options/report records, invokes the existing
-  canonical translation and writes the report. P0, P1, P2 (A1.4.1) and P3 (A1.4.2) are
-  accepted; any requested pass outside P0|P1|P2|P3 returns ``INFR_ERR_UNSUPPORTED``.
+  canonical translation and writes the report. P0, P1, P2 (A1.4.1), P3 (A1.4.2) and P4
+  (A1.5) are accepted; any requested pass outside P0|P1|P2|P3|P4 returns
+  ``INFR_ERR_UNSUPPORTED``.
 - P0 leaves ``scratch_peak``, ``reused_slot_count``, ``alias_count`` and
   ``dropped_node_count`` at zero; ``state_peak == state_floor`` and
   ``workspace_peak == workspace_floor``. ``prepack_bytes`` reports the sum of
@@ -470,7 +471,13 @@ Decisions recorded (2026-12-21, owner delegated ADR closure to agent)
    ``infr_blob_graph_build_plan`` and A1.4.4 adds bounded constant folding; P3 is
    opt-in and A1.4.2 records its lowered-chain decisions; P4 is opt-in and A1.5
    records report-only vendor/fallback decisions for the bounded add/mul cell; the full
-   vendor prepare/prepack/scratch path remains open.
+   vendor prepare/prepack/scratch path remains open. Only P1 (runtime workspace reuse)
+   and P2 (DCE/bounded constant folding) change execution today: P3 always records
+   ``KEEP_LOWERED`` because there is no fused-activation execution path, and P4 never
+   changes emitted tables, prepack/scratch bytes or runtime vendor dispatch. The C-01
+   entry is therefore a report-and-slice status, not a claim that every pass is an
+   executable optimizer; the remaining pass/layout planning work is tracked under
+   Sprint V with the same trigger as the full Plan layer.
 3. Accepted ``external_count`` / ``external_bytes`` and hint state in the plan report
    while runtime slot binding remains a separate C-02 decision.
 4. Approved and implemented A1.2 (Plan skeleton + P0 canonicalize), A1.3.1 (P1
