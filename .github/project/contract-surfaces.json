@@ -322,6 +322,16 @@
           "field": "workspace_bytes",
           "decision": "G-793",
           "why": "workspace or activation-leg floor for non-parameter, non-persistent slots; forward scratch is excluded"
+        },
+        {
+          "field": "external_count",
+          "decision": "G-858",
+          "why": "declared v8 external-weight record count mirrored into the plan (C-02.1)"
+        },
+        {
+          "field": "external_bytes",
+          "decision": "G-858",
+          "why": "declared v8 external-weight payload bytes mirrored into the plan (C-02.1)"
         }
       ]
     },
@@ -440,6 +450,11 @@
           "field": "persistent",
           "decision": "G-793",
           "why": "named persistent flag from the blob slot; allocated from the state leg while is_parameter stays zero"
+        },
+        {
+          "field": "external_data",
+          "decision": "G-858",
+          "why": "caller-owned zero-copy parameter bytes set by infr_blob_graph_bind_external or by the caller; EVAL-only, skipped by the state leg and constants copy (C-02.1)"
         }
       ]
     },

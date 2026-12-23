@@ -295,6 +295,17 @@ typedef struct infr_blob_plan {
      *        `alignof(float)`。前向临时空间不计入。
      */
     uint32_t workspace_bytes;
+    /**
+     * @brief [en] Declared v8 external-weight records; zero for bare or inline-only images.
+     * @brief [zh] 声明式 v8 外部权重记录数；裸图或纯内联映像为零。
+     */
+    uint32_t external_count;
+    /**
+     * @brief [en] Total declared external-weight payload bytes; zero for bare or inline-only
+     *        images.
+     * @brief [zh] 声明式外部权重载荷总字节数；裸图或纯内联映像为零。
+     */
+    uint64_t external_bytes;
 } infr_blob_plan;
 
 /**
@@ -590,6 +601,13 @@ infr_status infr_blob_graph_slot_index(const infr_blob_graph *blob, const char *
  *         一个的激活节点、声明逐通道量化却没有表的槽）返回 INFR_ERR_INVALID_ARGUMENT；翻译覆盖不了
  *         的映像返回 INFR_ERR_UNSUPPORTED——执行器没有行的算子（`lstm`、`nms`）、`sign_bit` 激活、
  *         逐元素算子的逐通道形式（`p[0] == 1`），或超过执行器槽表与节点表上限的图。
+ * @note [en] `external_count` / `external_bytes` mirror the container's declared v8
+ *       external-weight table (zero for bare or inline-only images); they do not bind caller
+ *       memory, so `state_bytes` remains the inline plan floor until `infr_blob_graph_bind_external`
+ *       plus `infr_graph_init` skip the bound parameter slots.
+ * @note [zh] `external_count` / `external_bytes` 只镜像容器声明的 v8 外部权重表（裸图或纯内联
+ *       映像为零），不绑定调用方内存；因此 `state_bytes` 仍是内联计划下界，直到
+ *       `infr_blob_graph_bind_external` 与 `infr_graph_init` 跳过已绑定的参数槽。
  */
 infr_status infr_blob_graph_plan(const infr_blob_graph *blob, infr_blob_plan *out);
 
@@ -827,6 +845,11 @@ uint32_t infr_blob_graph_ref_capacity(const infr_blob_graph *blob);
  *           超出 `blob->slot_count` 的槽，它们的值来自降级而不是映像；本调用两种都填。它必须在
  *           `infr_state_seal` **之前**运行，趁持久腿还接受写入。用 P2 建立的图应使用同一选项的
  *           `infr_blob_graph_constants_plan`。
+ * @note [en] Slots bound by `infr_blob_graph_bind_external` are skipped and not counted. A blob
+ *       that declares external-weight records with any unbound slot is refused rather than
+ *       silently falling back to an inline copy.
+ * @note [zh] 经 `infr_blob_graph_bind_external` 绑定的槽会被跳过且不计入填充数。若 blob 声明
+ *       了外部权重记录但存在未绑定槽，本调用会拒绝而不是静默退回内联拷贝。
  */
 int32_t infr_blob_graph_constants(const infr_blob_graph *blob, infr_graph *graph);
 
@@ -854,9 +877,66 @@ int32_t infr_blob_graph_constants(const infr_blob_graph *blob, infr_graph *graph
  * @note [zh] 使用 P0 或空选项时与 `infr_blob_graph_constants` 相同。P2 下按记录顺序写入有界
  *       折叠 ReLU 的值，并在填降级合成常量时跳过计划移除的记录。请与
  *       `infr_blob_graph_build_plan` 使用同一选项，并在 `infr_state_seal` 之前调用。
+ * @note [en] Slots bound by `infr_blob_graph_bind_external` carry a non-null
+ *       `infr_graph_slot.external_data` and are skipped (not counted as filled). If the blob
+ *       declares external-weight records and any of their slots is unbound, this entry point
+ *       refuses instead of silently copying the inline payload over the declaration.
+ * @note [zh] 经 `infr_blob_graph_bind_external` 绑定的槽带有非空的
+ *       `infr_graph_slot.external_data`，本入口跳过它们（不计入填充数）。如果 blob 声明了
+ *       外部权重记录而其槽未绑定，本入口会拒绝，而不是把内联载荷悄悄拷进去。
  */
 int32_t infr_blob_graph_constants_plan(const infr_blob_graph *blob, const infr_plan_options *options,
                                        infr_graph *graph);
+
+/**
+ * @brief [en] Verify the image's declared external weights against caller memory and bind them
+ *        to the caller's translated graph slots.
+ * @brief [zh] 用调用方内存校验映像声明的外部权重，并把它们绑定到调用方翻译好的图槽上。
+ * @since 0.1.0
+ * @param blob [en] A graph opened by `infr_blob_graph_open`.
+ * @param blob [zh] 由 `infr_blob_graph_open` 打开的图。
+ * @param memory [en] Caller-owned buffer holding the declared payloads; must be non-null when
+ *        at least one external-weight record is declared.
+ * @param memory [zh] 持有声明载荷的调用方缓冲区；存在外部权重记录时不得为空。
+ * @param memory_len [en] Byte length of `memory`.
+ * @param memory_len [zh] `memory` 的字节长度。
+ * @param slots [en] Caller's translated graph slot array (`infr_blob_graph_build` /
+ *        `infr_blob_graph_build_plan` / `infr_blob_graph_to_runtime`); must be non-null and
+ *        have at least `blob->slot_count` entries.
+ * @param slots [zh] 调用方翻译出的图槽数组（`infr_blob_graph_build` /
+ *        `infr_blob_graph_build_plan` / `infr_blob_graph_to_runtime`）；不得为空，且至少包含
+ *        `blob->slot_count` 项。
+ * @param slot_count [en] Entries available in `slots`.
+ * @param slot_count [zh] `slots` 中的可用项数。
+ * @return [en] `INFR_OK` when every declared record is validated and bound; an image with no
+ *         external table (including a bare graph) is a no-op. `INFR_ERR_INVALID_ARGUMENT` for a
+ *         null argument, a record naming a non-parameter slot, a record length that disagrees
+ *         with the slot geometry, a malformed table or a CRC32 mismatch;
+ *         `INFR_ERR_BUFFER_TOO_SMALL` when a declared range runs past `memory_len`;
+ *         `INFR_ERR_UNSUPPORTED` when a v2..v7 image carries a table, the table uses an
+ *         unsupported word/flag, or a bound slot header has an unsupported dtype, rank or
+ *         quantisation code.
+ * @return [zh] 所有声明记录通过校验并绑定后返回 `INFR_OK`；没有外部权重表（含裸图）时为空
+ *         操作。空参数、记录指向非参数槽、记录长度与槽几何不符、表畸形或 CRC32 不匹配返回
+ *         `INFR_ERR_INVALID_ARGUMENT`；声明区间越过 `memory_len` 返回
+ *         `INFR_ERR_BUFFER_TOO_SMALL`；v2..v7 映像带表、表字/标志不支持，或绑定槽头的
+ *         dtype、rank、量化码不支持返回 `INFR_ERR_UNSUPPORTED`。
+ * @note [en] Validation is completed for every record before any slot is modified, so a refused
+ *       call leaves `slots` untouched. The binding sets `slots[slot_index].external_data` to
+ *       `memory + record.offset`; it never allocates or copies bytes. The bound slots must be
+ *       used with `INFR_GRAPH_EVAL`: `infr_graph_init` rejects bound slots in `GRAD`/`STEP`
+ *       because `infr_graph_step` writes parameter buffers in place.
+ * @note [zh] 先在全部记录都通过校验之后才修改槽，因此被拒绝的调用不会改动 `slots`。绑定把
+ *       `slots[slot_index].external_data` 设为 `memory + record.offset`，不分配也不拷贝字节。
+ *       绑定槽只能用于 `INFR_GRAPH_EVAL`：`infr_graph_init` 会拒绝 `GRAD`/`STEP` 的绑定槽，
+ *       因为 `infr_graph_step` 会原地写参数缓冲。
+ * @note [en] This slice binds inline slots only: a record's `length` must equal the slot's
+ *       recorded inline `byte_len`, and payload-less external slots remain a later C-02 step.
+ * @note [zh] 本切片只绑定带内联载荷的槽：记录的 `length` 必须等于槽记录的内联 `byte_len`，
+ *       无载荷外部槽留待后续 C-02 步骤。
+ */
+infr_status infr_blob_graph_bind_external(const infr_blob_graph *blob, const void *memory, uint64_t memory_len,
+                                          infr_graph_slot *slots, uint32_t slot_count);
 
 #ifdef __cplusplus
 } /* extern "C" */

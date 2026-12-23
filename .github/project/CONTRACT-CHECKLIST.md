@@ -120,6 +120,8 @@ Decisions: `G-76`, `G-565`
 | 4 | `param_bytes` | `G-739` | bytes of typed parameter blocks plus copied per-channel scale tables, each aligned to 8 | ☐ |
 | 5 | `state_bytes` | `G-793` | state-leg floor for parameter slots and persistent runtime slots, each rounded up to alignof(float); a persistent slot keeps its buffer across calls without becoming a trainable parameter | ☐ |
 | 6 | `workspace_bytes` | `G-793` | workspace or activation-leg floor for non-parameter, non-persistent slots; forward scratch is excluded | ☐ |
+| 7 | `external_count` | `G-858` | declared v8 external-weight record count mirrored into the plan (C-02.1) | ☐ |
+| 8 | `external_bytes` | `G-858` | declared v8 external-weight payload bytes mirrored into the plan (C-02.1) | ☐ |
 
 ## `infr_blob_slot`
 
@@ -233,6 +235,7 @@ Decisions: `G-76`, `G-565`
 | 6 | `quant` | `G-76` | embedded quantisation record read on every dispatch | ☐ |
 | 7 | `shape` | `G-739` | rank and dims carried from the blob slot; rank zero is the migration spelling | ☐ |
 | 8 | `persistent` | `G-793` | named persistent flag from the blob slot; allocated from the state leg while is_parameter stays zero | ☐ |
+| 9 | `external_data` | `G-858` | caller-owned zero-copy parameter bytes set by infr_blob_graph_bind_external or by the caller; EVAL-only, skipped by the state leg and constants copy (C-02.1) | ☐ |
 
 ## `infr_kv_cache`
 

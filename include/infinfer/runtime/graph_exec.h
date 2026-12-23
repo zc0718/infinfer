@@ -259,6 +259,26 @@ typedef struct infr_graph_slot {
    * @since 0.1.0
    */
     uint8_t persistent;
+    /**
+     * @brief [en] Optional caller-owned payload pointer for a parameter bound from a v8
+     *        external-weight declaration; null for ordinary slots.
+     * @brief [zh] 可选的、由调用方拥有的参数载荷指针；只由外部权重绑定写入，普通槽为
+     *       空。
+     * @note [en] When non-null, `infr_graph_init` uses this pointer directly instead of
+     *       allocating the slot from the state leg, and the constants-fill entry points skip
+     *       writing it. Only `INFR_GRAPH_EVAL` accepts bound slots because `infr_graph_step`
+     *       updates parameter buffers in place; the slot must be a parameter and the pointer
+     *       must be aligned to `alignof(float)`. When every parameter slot is bound, the state
+     *       region may be null. `0` (null) is the migration value for every slot written before
+     *       this member existed.
+     * @note [zh] 非空时 `infr_graph_init` 直接使用该指针、不从持久腿分配该槽，常量填充入
+     *       口也跳过写入它。只有 `INFR_GRAPH_EVAL` 接受绑定槽，因为 `infr_graph_step` 会
+     *       原地更新参数缓冲；该槽必须是参数槽，且指针必须按 `alignof(float)` 对齐。
+     *       所有参数槽都绑定时，持久腿可以为空。该成员存在之前写下的每个槽，其迁移值为
+     *       0（空）。
+     * @since 0.1.0
+     */
+    const void *external_data;
 } infr_graph_slot;
 
 /**

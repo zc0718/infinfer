@@ -1574,11 +1574,10 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
      * `.infr` 是套在图上的一层容器，但 ONNX 导入器先写裸图、之后才包容器，所以两种形态都会到
      * 这里。先试容器，它失败不算错误——那只表示"这一份本来就是图"。 */
     infr_container container{};
-    const char* why = nullptr;
-    if (infr_container_open(&container, bytes, byte_len, &why) == INFR_OK) {
+    if (infr_container_open(&container, bytes, byte_len, nullptr) == INFR_OK) {
         is_container = true;
         infr_capability_gap gap{};
-        if (infr_container_check_requirements(&container, &gap, &why) != INFR_OK) {
+        if (infr_container_check_requirements(&container, &gap, nullptr) != INFR_OK) {
             return INFR_ERR_UNSUPPORTED;
         }
         infr_container_section section{};
@@ -1598,8 +1597,7 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
          * schema），仍作为提示性内容，不阻止图打开。 */
         infr_plan_hint hint{};
         hint.struct_size = sizeof(hint);
-        const char* hint_why = nullptr;
-        if (infr_container_plan_hint(&container, &hint, &hint_why) == INFR_ERR_INVALID_ARGUMENT) {
+        if (infr_container_plan_hint(&container, &hint, nullptr) == INFR_ERR_INVALID_ARGUMENT) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
     }
@@ -1872,20 +1870,19 @@ infr_status read_plan_container_metadata(const infr_blob_graph* blob, const infr
         return INFR_OK;
     }
     infr_container container{};
-    const char* why = nullptr;
-    const infr_status opened = infr_container_open(&container, blob->image, blob->image_len, &why);
+    const infr_status opened = infr_container_open(&container, blob->image, blob->image_len, nullptr);
     if (opened != INFR_OK) {
         return opened;
     }
     uint32_t count = 0U;
-    const infr_status counted = infr_container_external_count(&container, &count, &why);
+    const infr_status counted = infr_container_external_count(&container, &count, nullptr);
     if (counted != INFR_OK) {
         return counted;
     }
     uint64_t bytes = 0U;
     for (uint32_t i = 0U; i < count; ++i) {
         infr_external_weight record{};
-        const infr_status got = infr_container_external_at(&container, i, &record, &why);
+        const infr_status got = infr_container_external_at(&container, i, &record, nullptr);
         if (got != INFR_OK) {
             return got;
         }
@@ -1896,7 +1893,7 @@ infr_status read_plan_container_metadata(const infr_blob_graph* blob, const infr
 
     infr_plan_hint hint{};
     hint.struct_size = sizeof(hint);
-    const infr_status hinted = infr_container_plan_hint(&container, &hint, &why);
+    const infr_status hinted = infr_container_plan_hint(&container, &hint, nullptr);
     if (hinted == INFR_OK) {
         uint32_t mask = 0U;
         if (hint.slot_count != plan.slot_count) {
@@ -1918,6 +1915,56 @@ infr_status read_plan_container_metadata(const infr_blob_graph* blob, const infr
     return INFR_OK;
 }
 
+/* One container pass for the declared external-weight summary and, when `graph` is non-null,
+ * the requirement that every declared slot is bound. Keeping both in one helper avoids a second
+ * copy of the container/record locals on every caller's stack.
+ *
+ * 一次容器遍历同时给出声明摘要，并在 `graph` 非空时要求每个声明槽已绑定。放在同一个助手
+ * 里，避免每个调用方的栈上再摆一套容器/记录局部量。 */
+infr_status inspect_external_records(const infr_blob_graph* blob, uint32_t* count, uint64_t* bytes,
+                                     const infr_graph* graph) {
+    if (count != nullptr) {
+        *count = 0U;
+    }
+    if (bytes != nullptr) {
+        *bytes = 0U;
+    }
+    if ((blob->container == 0U) || (blob->image == nullptr) || (blob->image_len == 0U)) {
+        return INFR_OK;
+    }
+    infr_container container{};
+    infr_status status = infr_container_open(&container, blob->image, blob->image_len, nullptr);
+    if (status != INFR_OK) {
+        return status;
+    }
+    uint32_t total = 0U;
+    status = infr_container_external_count(&container, &total, nullptr);
+    if (status != INFR_OK) {
+        return status;
+    }
+    uint64_t payload = 0U;
+    for (uint32_t i = 0U; i < total; ++i) {
+        infr_external_weight record{};
+        status = infr_container_external_at(&container, i, &record, nullptr);
+        if (status != INFR_OK) {
+            return status;
+        }
+        payload += record.length;
+        if ((graph != nullptr) &&
+            ((graph->slots == nullptr) || (graph->slot_count == 0U) || (record.slot_index >= graph->slot_count) ||
+             (graph->slots[record.slot_index].external_data == nullptr))) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+    }
+    if (count != nullptr) {
+        *count = total;
+    }
+    if (bytes != nullptr) {
+        *bytes = payload;
+    }
+    return INFR_OK;
+}
+
 } // namespace
 
 infr_status infr_blob_graph_plan(const infr_blob_graph* blob, infr_blob_plan* out) {
@@ -1931,6 +1978,10 @@ infr_status infr_blob_graph_plan(const infr_blob_graph* blob, infr_blob_plan* ou
     }
     if ((plan.slot_count > INFR_GRAPH_MAX_SLOTS) || (plan.node_count > INFR_GRAPH_MAX_NODES)) {
         return INFR_ERR_UNSUPPORTED;
+    }
+    const infr_status external = inspect_external_records(blob, &plan.external_count, &plan.external_bytes, nullptr);
+    if (external != INFR_OK) {
+        return external;
     }
     *out = plan;
     return INFR_OK;
@@ -1947,6 +1998,10 @@ infr_status infr_blob_graph_plan_preflight(const infr_blob_graph* blob, infr_pla
     const infr_status translated = translate_blob_plan(blob, &plan);
     if (translated != INFR_OK) {
         return translated;
+    }
+    const infr_status external = inspect_external_records(blob, &plan.external_count, &plan.external_bytes, nullptr);
+    if (external != INFR_OK) {
+        return external;
     }
     const uint32_t available_slots = static_cast<uint32_t>(INFR_GRAPH_MAX_SLOTS);
     const uint32_t available_nodes = static_cast<uint32_t>(INFR_GRAPH_MAX_NODES);
@@ -2295,6 +2350,10 @@ int32_t infr_blob_graph_constants_plan(const infr_blob_graph* blob, const infr_p
     if ((blob == nullptr) || (graph == nullptr) || (blob->ready == 0U)) {
         return static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT);
     }
+    const infr_status bound = inspect_external_records(blob, nullptr, nullptr, graph);
+    if (bound != INFR_OK) {
+        return static_cast<int32_t>(bound);
+    }
     uint32_t applied = static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE);
     if (options != nullptr) {
         if ((options->struct_size != 0U) && (options->struct_size < static_cast<uint32_t>(sizeof(*options)))) {
@@ -2335,6 +2394,9 @@ int32_t infr_blob_graph_constants_plan(const infr_blob_graph* blob, const infr_p
             return static_cast<int32_t>(INFR_ERR_UNSUPPORTED);
         }
         if (slot.byte_len == 0U) {
+            continue;
+        }
+        if ((graph->slots != nullptr) && (i < graph->slot_count) && (graph->slots[i].external_data != nullptr)) {
             continue;
         }
         void* destination = infr_graph_slot_data(graph, i);
@@ -2381,6 +2443,118 @@ int32_t infr_blob_graph_constants_plan(const infr_blob_graph* blob, const infr_p
         return static_cast<int32_t>(status);
     }
     return copied + sink.filled;
+}
+
+infr_status infr_blob_graph_bind_external(const infr_blob_graph* blob, const void* memory, uint64_t memory_len,
+                                          infr_graph_slot* slots, uint32_t slot_count) {
+    if ((blob == nullptr) || (blob->ready == 0U) || (slots == nullptr) || (slot_count == 0U)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if ((blob->container == 0U) || (blob->image == nullptr) || (blob->image_len == 0U)) {
+        return INFR_OK;
+    }
+    infr_container container{};
+    infr_status status = infr_container_open(&container, blob->image, blob->image_len, nullptr);
+    if (status != INFR_OK) {
+        return status;
+    }
+    uint32_t count = 0U;
+    status = infr_container_external_count(&container, &count, nullptr);
+    if (status != INFR_OK) {
+        return status;
+    }
+    if (count == 0U) {
+        return INFR_OK;
+    }
+    if (blob->version < kVersionMax) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if ((memory == nullptr) || (slot_count < blob->slot_count)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const VersionShape* shape = version_shape(blob->version);
+    if (shape == nullptr) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    /* Validate every record and the caller's bytes before touching any slot, so a refused
+     * call leaves the table unchanged. Slot geometry is decoded directly rather than through
+     * an `infr_blob_slot` local (88 bytes): this TU is stack-gated and the binding loop needs
+     * only byte_len and element width.
+     * 先校验全部记录与调用方字节再写槽，因此被拒的调用不会改动槽表。槽几何直接解码而不
+     * 声明 `infr_blob_slot` 局部量（88 字节）：本翻译单元受栈门禁约束，绑定循环只需要
+     * byte_len 与元素宽度。 */
+    for (uint32_t i = 0U; i < count; ++i) {
+        infr_external_weight record{};
+        status = infr_container_external_at(&container, i, &record, nullptr);
+        if (status != INFR_OK) {
+            return status;
+        }
+        if (record.slot_index >= blob->slot_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        uint64_t at = kHeaderSize + (static_cast<uint64_t>(blob->node_count) * shape->node_size);
+        for (uint32_t prior = 0U; prior < record.slot_index; ++prior) {
+            const uint8_t* slot_at = blob->graph + at;
+            const uint32_t byte_len = read_u32(slot_at + kSlotByteLenOffset);
+            uint32_t channels = 0U;
+            if (shape->slot_quant_offset != 0U) {
+                channels = read_u32(slot_at + kSlotChannelCountOffset);
+            }
+            at += shape->slot_header + byte_len + (static_cast<uint64_t>(channels) * 4U);
+        }
+        const uint8_t* slot_at = blob->graph + at;
+        const uint32_t stored = read_u32(slot_at + kSlotDtypeOffset);
+        const uint32_t rank = read_u32(slot_at + kSlotRankOffset);
+        if ((rank > INFR_BLOB_MAX_DIMS) || (stored == 0U) || (stored > kDtypeCount) ||
+            ((blob->version == 2U) && (stored != 1U)) || ((stored > kDtypeCountV6) && (blob->version < 7U))) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        if (shape->slot_quant_offset != 0U) {
+            const uint32_t kind = slot_at[kSlotQuantKindOffset];
+            bool known = false;
+            for (uint32_t q = 0U; q < kQuantCount; ++q) {
+                if (kQuantRows[q].code == kind) {
+                    known = true;
+                    break;
+                }
+            }
+            if (!known) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+        }
+        const uint32_t byte_len = read_u32(slot_at + kSlotByteLenOffset);
+        uint32_t elem_count = 1U;
+        for (uint32_t axis = 0U; axis < rank; ++axis) {
+            elem_count *= read_u32(slot_at + kSlotDimsOffset + (axis * 4U));
+        }
+        const uint64_t expected = static_cast<uint64_t>(elem_count) * kDtypes[stored - 1U].width;
+        if ((byte_len == 0U) || (record.length != static_cast<uint64_t>(byte_len)) || (record.length != expected)) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if ((record.offset > static_cast<uint64_t>(SIZE_MAX)) || (record.length > static_cast<uint64_t>(SIZE_MAX))) {
+            return INFR_ERR_BUFFER_TOO_SMALL;
+        }
+        const infr_graph_slot& bound = slots[record.slot_index];
+        const infr_dtype runtime_dtype = bound.dtype == static_cast<infr_dtype>(0) ? INFR_DTYPE_F32 : bound.dtype;
+        if ((bound.is_parameter == 0U) || (bound.elem_count == 0U) ||
+            (static_cast<uint64_t>(bound.elem_count) * element_width(runtime_dtype) != record.length)) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        status = infr_container_external_verify(&container, i, memory, memory_len, nullptr);
+        if (status != INFR_OK) {
+            return status;
+        }
+    }
+    const auto* base = static_cast<const unsigned char*>(memory);
+    for (uint32_t i = 0U; i < count; ++i) {
+        infr_external_weight record{};
+        status = infr_container_external_at(&container, i, &record, nullptr);
+        if (status != INFR_OK) {
+            return status;
+        }
+        slots[record.slot_index].external_data = base + static_cast<size_t>(record.offset);
+    }
+    return INFR_OK;
 }
 
 int32_t infr_blob_graph_constants(const infr_blob_graph* blob, infr_graph* graph) {

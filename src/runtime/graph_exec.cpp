@@ -817,7 +817,25 @@ static infr_status graph_init_impl(infr_graph* graph, infr_graph_mode mode, cons
         if (retains && (dtype_size < sizeof(float) || (slots[s].is_parameter != 0U && dtype != INFR_DTYPE_F32))) {
             return INFR_ERR_UNSUPPORTED;
         }
-        if ((slots[s].is_parameter != 0U || slots[s].persistent != 0U) && state == nullptr) {
+        if (slots[s].external_data != nullptr) {
+            /* A bound slot stands in for a parameter's state-leg allocation. Training writes
+             * parameters in place through `infr_graph_step`, so bound slots are EVAL-only; the
+             * pointer must also honour the float alignment the state leg would have given it.
+             *
+             * 绑定槽代替参数的持久腿分配。训练会通过 `infr_graph_step` 原地写参数，所以绑定槽
+             * 只允许 EVAL；指针还必须满足持久腿本来给出的 float 对齐。 */
+            if (slots[s].is_parameter == 0U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+            if (retains) {
+                return INFR_ERR_UNSUPPORTED;
+            }
+            if ((reinterpret_cast<uintptr_t>(slots[s].external_data) % alignof(float)) != 0U) {
+                return INFR_ERR_INVALID_ARGUMENT;
+            }
+        }
+        if ((slots[s].is_parameter != 0U || slots[s].persistent != 0U) && state == nullptr &&
+            slots[s].external_data == nullptr) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
         if (slots[s].elem_count > widest) {
@@ -1189,6 +1207,16 @@ static infr_status graph_init_impl(infr_graph* graph, infr_graph_mode mode, cons
             continue;
         }
         if (graph->data[s] != nullptr) {
+            continue;
+        }
+        if (slots[s].external_data != nullptr) {
+            /* Zero-copy binding: the caller owns this parameter's bytes (flash, PSRAM, or a
+             * mapped image), so the state leg allocates nothing for it and the graph points at
+             * the caller's pointer directly.
+             *
+             * 零拷贝绑定：该参数的字节由调用方拥有（flash、PSRAM 或映射映像），所以持久腿
+             * 不为它分配，图直接指向调用方的指针。 */
+            graph->data[s] = const_cast<void*>(slots[s].external_data);
             continue;
         }
         /* Sized by the slot's own element width. Before this line every slot got four bytes per
