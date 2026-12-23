@@ -487,6 +487,27 @@ Decisions recorded (2026-12-21, owner delegated ADR closure to agent)
    decisions) and A1.6 (plan gate); the full prepare/prepack/scratch vendor path and
    C-02 remain open.
 
+C-01 closure boundary
+---------------------
+
+The executable slice accepted here is measurable and pinned in tests:
+
+- P1 workspace reuse: a four-slot chain reports ``workspace_floor == 16 B``,
+  ``workspace_peak == 12 B`` and ``reused_slot_count == 1``; the runtime
+  ``infr_workspace_used`` equals the report peak. The overlapping-branch case
+  keeps distinct live buffers at distinct addresses.
+- P2 reachability DCE: the two-branch fixture drops three translated nodes
+  (``dropped_node_count == 3``) and the P2 emitter's forward output matches P0;
+  bounded constant ReLU folding is recorded with its budget fallback.
+- P3/P4 report-only decisions: the bounded fixtures produce two P3
+  ``KEEP_LOWERED`` decisions and two P4 vendor/fallback decisions while P0 table
+  extents and output stay unchanged.
+
+The remaining full fused-activation execution and general layout planning stay
+trigger-bound: they need a real fused kernel consumer or a layout-consuming
+runtime/vendor path (D-01/D-04). They are not silently implemented by the plan
+report and are not claimed as executable optimizers here.
+
 Evidence
 --------
 

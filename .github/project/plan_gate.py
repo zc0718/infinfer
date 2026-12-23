@@ -19,12 +19,15 @@ Rules:
      checks and the runtime/report reconciliation probes.
   G5 documentation surface: ADR-E1 and the C API reference name the Plan entry points,
      passes, choices and report counters.
+  G6 structural metric baseline: the C-01 tests keep the measured workspace reuse
+     (floor/peak/reused slots), DCE dropped-node count and P3/P4 decision-count
+     assertions, so the baseline cannot silently lose its pinned numbers.
 
 ``--selftest`` gives every rule a fixture that removes one required element and asserts
 that the corresponding rule turns red.
 
 本门禁把 Plan 阶段的公共 API、实现、证据测试和文档绑在一起；任一入口、pass、报告字段、
-测试名或证据检查缺失都会变红。``--selftest`` 为每条规则提供独立的红色夹具。
+测试名、结构指标或证据检查缺失都会变红。``--selftest`` 为每条规则提供独立的红色夹具。
 """
 
 from __future__ import annotations
@@ -105,6 +108,15 @@ DETERMINISM_TOKENS = (
     "15872",
 )
 
+METRIC_TOKENS = (
+    "EXPECT_EQ(16U, p1.workspace_floor);",
+    "EXPECT_EQ(12U, p1.workspace_peak);",
+    "EXPECT_EQ(1U, p1.reused_slot_count);",
+    "EXPECT_EQ(3U, p2.dropped_node_count);",
+    "EXPECT_EQ(2U, p3.decision_count);",
+    "EXPECT_EQ(2U, p4.decision_count);",
+)
+
 ADOC_TOKENS = (
     "infr_blob_graph_plan_report",
     "infr_blob_graph_build_plan",
@@ -175,6 +187,10 @@ def check(root: pathlib.Path = ROOT) -> list[str]:
         if token not in tests:
             problems.append(f"G4 test evidence is missing '{token}'")
 
+    for token in METRIC_TOKENS:
+        if token not in tests:
+            problems.append(f"G6 C-01 metric baseline is missing '{token}'")
+
     for token in ADOC_TOKENS:
         if token not in adr:
             problems.append(f"G5 ADR-E1 is missing '{token}'")
@@ -205,6 +221,7 @@ def write_fixture(root: pathlib.Path) -> None:
 
     tests = [f"TEST(PlanGateFixture, {name}) {{}}" for name in REQUIRED_TESTS]
     tests.append("/* " + " ".join(DETERMINISM_TOKENS) + " */")
+    tests.append("/* " + " ".join(METRIC_TOKENS) + " */")
     (root / UNIT_TESTS / "plan_gate_fixture.cpp").write_text("\n".join(tests) + "\n", encoding="utf-8")
 
     (root / ADR).write_text("\n".join(f"/* {token} */" for token in ADOC_TOKENS) + "\n", encoding="utf-8")
@@ -239,7 +256,7 @@ def selftest() -> int:
             failures += 1
             print(f"[plan-gate:selftest] FAIL clean fixture, got {clean}")
         else:
-            print("[plan-gate:selftest] PASS G1..G5 a complete fixture is green")
+            print("[plan-gate:selftest] PASS G1..G6 a complete fixture is green")
 
         mutations = (
             ("G1 missing public function", HEADER, "infr_blob_graph_constants_plan", "G1"),
@@ -248,6 +265,8 @@ def selftest() -> int:
             ("G2 missing pass reference", SOURCE, "INFR_PLAN_PASS_P4_VENDOR", "G2"),
             ("G3 missing named test", UNIT_TESTS / "plan_gate_fixture.cpp",
              "PlanReportP4RecordsVendorDecisionAndKeepsTables", "G3"),
+            ("G6 missing C-01 metric baseline", UNIT_TESTS / "plan_gate_fixture.cpp",
+             "EXPECT_EQ(12U, p1.workspace_peak);", "G6"),
             ("G4 missing determinism evidence", UNIT_TESTS / "plan_gate_fixture.cpp", "entries_again", "G4"),
             ("G5 missing ADR token", ADR, "infr_blob_graph_constants_plan", "G5"),
             ("G5 missing C API token", CAPI, "infr_blob_graph_build_plan", "G5"),

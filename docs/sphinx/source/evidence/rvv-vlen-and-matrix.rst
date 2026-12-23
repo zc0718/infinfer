@@ -36,12 +36,25 @@ than only the compile-time floor. The committed record is
    * - 512
      - ``VLEN_MATRIX_OK vlen=512 platform_vlen=512 cells=23``
 
-``--check`` verifies the committed record against the current matrix; ``--selftest``
-proves a stale matrix review and a wrong expected VLEN are rejected. The
-runtime-width report is implemented by executing ``vsetvli`` in
+``--check`` verifies the committed record against the current matrix and the
+house ``rv-toolchain/14.3.rel1`` compiler identity; ``--selftest`` proves a stale
+matrix review, a non-house toolchain record and a wrong expected VLEN are
+rejected. The runtime-width report is implemented by executing ``vsetvli`` in
 ``backend_registry.c`` (falling back to ``__riscv_v_min_vlen`` when no GNU-style
 inline asm is available); the check is a correctness/ISA fact, not a qemu-time
 measurement.
+
+Toolchain regression boundary
+-----------------------------
+
+The committed record names the Linux compiler from the pinned house package
+``rv-toolchain/14.3.rel1`` (``riscv64-buildroot-linux-gnu-gcc`` reporting
+14.3.0). A second compiler candidate is not currently pinned or installed in the
+tree; adding one is a toolchain upgrade with the same rebuild/parity/record
+update as the house package, not an implicit claim that any RISC-V GCC works.
+The bare-metal xpack compiler in the same recipe reports 14.2.0 (see
+``toolchains.json`` and G-437) and is not silently substituted for the Linux
+VLEN leg.
 
 RVV matrix ledger
 -----------------
@@ -63,6 +76,16 @@ The current matrix has 23 RVV ``done`` cells (the 23 checked above), 22
   ``requant``, int4 group cells, ``copy``/``sigmoid``/``softmax_row``,
   ``dwconv3x3``). They are not-applicable for this tier rather than silently
   pending work.
+
+Bare-metal V boundary
+---------------------
+
+Under owner decision D-07(a), in-tree RVV remains the bare-metal fallback and
+parity oracle, while SoC accelerated cells stay on the XNNPACK side. The 22
+open cells above are therefore an explicit trigger backlog, not an unrecorded
+implementation gap; adding in-tree RVV conv/dwconv or expanding the todo cells
+needs the real bare-metal V product trigger (D-07(b)) before any matrix row is
+reopened.
 
 No performance value on this page comes from qemu time; the VLEN rows are
 correctness and ISA evidence only.

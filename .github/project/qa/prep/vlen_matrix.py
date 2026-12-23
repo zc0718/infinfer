@@ -221,6 +221,14 @@ def selftest():
     else:
         print("[vlen:selftest] FAIL a stale matrix review stayed green")
         return 1
+    if record and not check_record(record, review):
+        bad_toolchain = json.loads(json.dumps(record))
+        bad_toolchain.setdefault("toolchain", {})["compiler"] = "riscv64-buildroot-linux-gnu-gcc 12.3.0"
+        if check_record(bad_toolchain, review):
+            print("[vlen:selftest] PASS a non-house toolchain record is red")
+        else:
+            print("[vlen:selftest] FAIL a non-house toolchain record stayed green")
+            return 1
     reason = available()
     if reason is not None:
         print(f"[vlen:selftest] SKIP runtime leg {reason} (record check already ran)")
