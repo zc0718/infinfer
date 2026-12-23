@@ -91,6 +91,7 @@ REQUIRED_TESTS = (
     "PlanBuildDceKeepsLoweringConstantsAligned",
     "PlanReportP3RecordsLoweredFusionDecisions",
     "PlanReportP4RecordsVendorDecisionAndKeepsTables",
+    "PlanReportExcludesAlreadyTiledWeightsFromPrepackBytes",
 )
 
 DETERMINISM_TOKENS = (
@@ -100,6 +101,8 @@ DETERMINISM_TOKENS = (
     "legacy.slot_count",
     "infr_blob_graph_build_plan",
     "infr_blob_graph_constants_plan",
+    "prepack_bytes",
+    "15872",
 )
 
 ADOC_TOKENS = (
