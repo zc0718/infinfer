@@ -7,8 +7,8 @@ Format v8 and external weights (ADR-E3)
    ``INFR_SECTION_TENSORS`` is laid out, who owns the payload bytes, how C-02.1/C-02.2
    bind verified inline and payload-less records to runtime slots, and what remains open
    in C-02.
-   **Not here:** prepacked weight layouts produced at import or plan time, measured
-   cross-target load-time or RAM savings, and the remaining C-02 sizing work; those remain
+   **Not here:** prepacked weight layouts emitted at import time, cross-target loading of
+   one blob, or wall-clock load timing; C-02 keeps structural counts and leaves those
    explicit deliverables rather than implicit promises of v8.
 
 Decision
@@ -228,8 +228,20 @@ unquantized conv2d filter bytes whose shapes satisfy the tile4 multiples (the sa
 condition the packed consumer requires); already-tiled filters are excluded, so a
 prepacked image reports zero caller prepack bytes.
 
-Remaining C-02 items are prepack emission at import time, measured
-RAM/load-time/pack-count reductions, and cross-target loading of the same blob.
+Structural footprint measurement (C-02.5)
+-----------------------------------------
+
+``StructuralBoundWeightFootprintMeasurement`` fixes a 256-float (1024-byte) weight fixture
+and compares the same graph as an inline image and as a payload-less external image. The
+payload-less image is smaller; its plan reports ``external_count == 1``,
+``external_bytes == 1024`` and ``state_bytes == 0``. After binding, ``infr_state_used`` is
+zero and ``infr_blob_graph_constants_plan`` copies zero constants, whereas the inline image
+reports ``state_bytes == 1024``, allocates 1024 state bytes and copies one constant. These
+are structural counts (image, leg and copy), not wall-clock load timings or target pack
+counts.
+
+Remaining C-02 items are prepack emission at import time, measured wall-clock load-time and
+forward pack-count reductions on targets, and cross-target loading of the same blob.
 Existing inline-weight graphs and old readers are unaffected; a v7 or older reader
 refuses v8 by version, and a v8 reader that sees a table in a graph without external
 slots still reports it accurately rather than silently dropping it.
@@ -237,7 +249,8 @@ slots still reports it accurately rather than silently dropping it.
 Evidence
 --------
 
-- ``api/infinfer_import/blobfmt.py --selftest`` checks v8 F16/BF16 rebuild, the external
+- ``api/infinfer_import/blobfthe unchanged inline-weight path, and the structural
+  footprint measurement (smaller image, zero state bytes and zero constant copies)6 rebuild, the external
   table encode/decode round trip, empty ``TENSORS`` as no table, malformed table
   refusals, and the ``tile4_pack``/``tile4_unpack`` 96-element layout round trip with
   shape and length refusals.

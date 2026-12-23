@@ -100,6 +100,7 @@ REQUIRED_TESTS = (
     "RuntimeSlotRequiresEvalAndAlignedParameter",
     "InlineImageStillCopiesConstants",
     "PretiledFilterIsRefusedWithoutPackedConsumer",
+    "StructuralBoundWeightFootprintMeasurement",
 )
 
 EVIDENCE_TOKENS = (

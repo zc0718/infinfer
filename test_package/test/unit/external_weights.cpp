@@ -66,6 +66,7 @@ void put_u64_at(Bytes& out, std::size_t at, std::uint64_t value) {
 struct SlotSpec {
     const char* name;
     std::vector<float> payload;
+    std::uint32_t extent = 2U;
 };
 
 struct NodeSpec {
@@ -109,7 +110,7 @@ Bytes make_graph(std::uint32_t version, const std::vector<SlotSpec>& slots, cons
         out.insert(out.end(), name, name + 16);
         append_u32(out, kDtypeF32);
         append_u32(out, 1U);
-        append_u32(out, 2U);
+        append_u32(out, slot.extent);
         append_u32(out, 0U);
         append_u32(out, 0U);
         append_u32(out, 0U);
@@ -241,6 +242,25 @@ Bytes payloadless_fixture_image(std::vector<ExternalRecordSpec> records) {
                                        {infrb::kOpOutput, {2U}, {}},
                                    });
     const Bytes table = external_table(records);
+    Bytes image;
+    if (!pack_container(graph, table, &image)) {
+        return Bytes{};
+    }
+    return image;
+}
+
+Bytes weight_fixture_image(std::uint32_t extent, const std::vector<float>& payload, const Bytes& table) {
+    const Bytes graph = make_graph(8U,
+                                   {
+                                       {"input", {}, extent},
+                                       {"weight", payload, extent},
+                                       {"output", {}, extent},
+                                   },
+                                   {
+                                       {infrb::kOpInput, {}, {0U}},
+                                       {infrb::kOpAdd, {0U, kWeightSlot}, {2U}},
+                                       {infrb::kOpOutput, {2U}, {}},
+                                   });
     Bytes image;
     if (!pack_container(graph, table, &image)) {
         return Bytes{};
@@ -632,4 +652,74 @@ TEST(ExternalWeights, InlineImageStillCopiesConstants) {
     const auto* output = static_cast<const float*>(infr_graph_slot_data(&graph, 2U));
     EXPECT_FLOAT_EQ(11.0F, output[0]);
     EXPECT_FLOAT_EQ(21.0F, output[1]);
+}
+
+TEST(ExternalWeights, StructuralBoundWeightFootprintMeasurement) {
+    constexpr std::uint32_t kExtent = 256U;
+    constexpr std::uint32_t kPayloadBytes = kExtent * sizeof(float);
+    const std::vector<float> weights(kExtent, 2.0F);
+    ExternalRecordSpec record = kDefaultRecord;
+    record.length = kPayloadBytes;
+    record.crc32 = infr_container_crc32(weights.data(), kPayloadBytes);
+    const Bytes table = external_table({record});
+    const Bytes external_image = weight_fixture_image(kExtent, {}, table);
+    const Bytes inline_image = weight_fixture_image(kExtent, weights, Bytes{});
+    ASSERT_FALSE(external_image.empty());
+    ASSERT_FALSE(inline_image.empty());
+    EXPECT_GT(inline_image.size(), external_image.size());
+
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_open(external_image.data(), static_cast<std::uint32_t>(external_image.size()), &blob));
+    Prepared external;
+    ASSERT_TRUE(prepare_tables(&blob, &external));
+    EXPECT_EQ(1U, external.plan.external_count);
+    EXPECT_EQ(kPayloadBytes, external.plan.external_bytes);
+    EXPECT_EQ(0U, external.plan.state_bytes);
+    ASSERT_EQ(INFR_OK, infr_blob_graph_bind_external(&blob, weights.data(), kPayloadBytes, external.slots.data(),
+                                                     external.plan.slot_count));
+    std::vector<std::uint8_t> external_state_bytes(4096U, 0U);
+    std::vector<std::uint8_t> external_workspace_bytes(4096U, 0U);
+    infr_state_region external_state{};
+    infr_workspace external_workspace{};
+    ASSERT_EQ(INFR_OK,
+              infr_state_init(&external_state, external_state_bytes.data(), external_state_bytes.size()));
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&external_workspace, external_workspace_bytes.data(),
+                                           external_workspace_bytes.size()));
+    infr_graph external_graph{};
+    ASSERT_EQ(INFR_OK, infr_graph_init(&external_graph, INFR_GRAPH_EVAL, external.slots.data(),
+                                       external.plan.slot_count, external.nodes.data(), external.plan.node_count,
+                                       &external_workspace, nullptr, &external_state));
+    EXPECT_EQ(0U, infr_state_used(&external_state));
+    EXPECT_EQ(0, infr_blob_graph_constants_plan(&blob, nullptr, &external_graph));
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    auto* external_input = static_cast<float*>(infr_graph_slot_data(&external_graph, 0U));
+    ASSERT_NE(nullptr, external_input);
+    external_input[0] = 1.0F;
+    external_input[kExtent - 1U] = 4.0F;
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&external_graph));
+    const auto* external_output = static_cast<const float*>(infr_graph_slot_data(&external_graph, 2U));
+    ASSERT_NE(nullptr, external_output);
+    EXPECT_FLOAT_EQ(3.0F, external_output[0]);
+    EXPECT_FLOAT_EQ(6.0F, external_output[kExtent - 1U]);
+
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_open(inline_image.data(), static_cast<std::uint32_t>(inline_image.size()), &blob));
+    Prepared inline_prepared;
+    ASSERT_TRUE(prepare_tables(&blob, &inline_prepared));
+    EXPECT_EQ(0U, inline_prepared.plan.external_count);
+    EXPECT_EQ(kPayloadBytes, inline_prepared.plan.state_bytes);
+    std::vector<std::uint8_t> inline_state_bytes(4096U, 0U);
+    std::vector<std::uint8_t> inline_workspace_bytes(4096U, 0U);
+    infr_state_region inline_state{};
+    infr_workspace inline_workspace{};
+    ASSERT_EQ(INFR_OK, infr_state_init(&inline_state, inline_state_bytes.data(), inline_state_bytes.size()));
+    ASSERT_EQ(INFR_OK,
+              infr_workspace_init(&inline_workspace, inline_workspace_bytes.data(), inline_workspace_bytes.size()));
+    infr_graph inline_graph{};
+    ASSERT_EQ(INFR_OK, infr_graph_init(&inline_graph, INFR_GRAPH_EVAL, inline_prepared.slots.data(),
+                                       inline_prepared.plan.slot_count, inline_prepared.nodes.data(),
+                                       inline_prepared.plan.node_count, &inline_workspace, nullptr, &inline_state));
+    EXPECT_EQ(kPayloadBytes, infr_state_used(&inline_state));
+    EXPECT_EQ(1, infr_blob_graph_constants_plan(&blob, nullptr, &inline_graph));
 }
