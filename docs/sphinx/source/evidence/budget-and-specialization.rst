@@ -54,6 +54,125 @@ published as chip performance, and no claim below L4/L5 carries a throughput
 number. The generated performance surface remains the only page that renders
 host tier timings.
 
+``.github/project/qa/measure/per_op_cost.json`` records the elementwise and
+transcendental rows from ``measure_elem_ab.c`` on the ARMv7/QEMU leg (house
+``arm-none-linux-gnueabihf-gcc`` 11.3.1, ``qemu-arm`` 8.2.2, Cortex-A7).
+Instructions per element are net counts from the harness's 1-vs-4 repetition
+difference; ``missing`` means the harness reported no row for that tier, not a
+zero cost. ``measurement_gate.py`` M5 keeps the row matrix, provenance and the
+instruction-only claim level checked. Reproduce with:
+
+.. code-block:: sh
+
+   bash .github/project/qa/measure/run_elem_ab.sh armv7hf default
+   bash .github/project/qa/measure/run_elem_ab.sh armv7hf default \
+       i8:add i8:sub i8:relu i8:max i8:copy softmax_row
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 8 20 20
+
+   * - op
+     - dtype
+     - scalar instr/elem
+     - arm_neon instr/elem
+   * - add
+     - f32
+     - 6.0071
+     - 2.0088
+   * - sub
+     - f32
+     - 6.0071
+     - 2.0085
+   * - mul
+     - f32
+     - 6.0071
+     - 2.0088
+   * - div
+     - f32
+     - 6.0071
+     - 6.0071
+   * - maximum
+     - f32
+     - 18.0061
+     - 3.5093
+   * - minimum
+     - f32
+     - 18.0061
+     - 3.5093
+   * - leaky_relu
+     - f32
+     - 8.0063
+     - 8.0063
+   * - relu
+     - f32
+     - 8.0059
+     - 10.0090
+   * - scale
+     - f32
+     - 5.0063
+     - 1.7593
+   * - shift
+     - f32
+     - 5.0063
+     - 1.7585
+   * - exp
+     - f32
+     - 42.0059
+     - 27.7625
+   * - tanh
+     - f32
+     - 113.2637
+     - 43.0129
+   * - sigmoid
+     - f32
+     - 45.0066
+     - 38.7615
+   * - rsqrt
+     - f32
+     - 16.9680
+     - 4.2600
+   * - sum
+     - f32
+     - 4.0061
+     - 1.5095
+   * - max
+     - f32
+     - 7.0056
+     - 11.7615
+   * - copy
+     - f32
+     - 1.0881
+     - missing
+   * - dwconv3x3
+     - f32
+     - 32.0293
+     - missing
+   * - add
+     - i8
+     - 13.0088
+     - 1.2593
+   * - sub
+     - i8
+     - 13.0088
+     - missing
+   * - relu
+     - i8
+     - 5.0063
+     - 0.4458
+   * - max
+     - i8
+     - 6.0068
+     - 0.5303
+   * - copy
+     - i8
+     - 0.2837
+     - missing
+   * - softmax_row
+     - i8
+     - 178.3750
+     - missing
+
 A2.5 ``if constexpr`` / template experiment
 -------------------------------------------
 

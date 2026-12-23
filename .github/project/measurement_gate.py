@@ -9,11 +9,14 @@ Rules:
      explicitly below L4/L5 (engineering note only).
   M4 README names the specialization harness and the product tests still reconcile
      the plan report with actual workspace/state/constants leg usage.
+  M5 the per-op cost record covers the default f32 ops and selected i8 ops for
+     scalar and arm_neon tiers, and its claim stays instruction counts only.
 
 C-05：让预算、栈与编译期特化证据台账存在且诚实。M1 预算至少覆盖三个落地
 模型且各有 train/eval；M2 栈记录宿主量法与正上限；M3 A2.5 记录覆盖全矩阵、校验和
 一致、指标为正且分级明确低于 L4/L5；M4 README 点名特化夹具，产品测试仍对账
-plan report 与实际 workspace/state/constants 腿用量。
+plan report 与实际 workspace/state/constants 腿用量；M5 per-op 成本记录覆盖
+default f32 行与选定的 i8 行、scalar/arm_neon 两档，并保持只作指令计数的分级。
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 BUDGET = ROOT / ".github/project/budget.json"
 STACK = ROOT / ".github/project/stack_usage.json"
 A25 = ROOT / ".github/project/qa/measure/a2_5_dtype_specialization.json"
+PEROP = ROOT / ".github/project/qa/measure/per_op_cost.json"
 MEASURE_README = ROOT / ".github/project/qa/measure/README.md"
 BRIDGE_TEST = ROOT / "test_package/test/unit/graph_blob_bridge.cpp"
 EXTERNAL_TEST = ROOT / "test_package/test/unit/external_weights.cpp"
@@ -35,6 +39,13 @@ EXTERNAL_TEST = ROOT / "test_package/test/unit/external_weights.cpp"
 WORKLOADS = {"add", "fc", "conv"}
 DTYPES = {"f32", "i8"}
 VARIANTS = {"generic", "if_constexpr", "split"}
+PEROP_F32 = {
+    "add", "sub", "mul", "div", "maximum", "minimum", "leaky_relu", "relu",
+    "scale", "shift", "exp", "tanh", "sigmoid", "rsqrt", "sum", "max", "copy",
+    "dwconv3x3",
+}
+PEROP_I8 = {"add", "sub", "relu", "max", "copy", "softmax_row"}
+PEROP_TIERS = {"scalar", "arm_neon"}
 
 
 def check_budget(budget):
@@ -113,6 +124,51 @@ def check_a25(record):
     return problems
 
 
+def check_per_op(record):
+    problems = []
+    if not isinstance(record, dict) or record.get("schema") != 1:
+        return ["M5 per_op: missing schema 1 record"]
+    claim = str(record.get("claim_level", ""))
+    if "below L4/L5" not in claim or "no timing" not in claim:
+        problems.append("M5 per_op: claim_level must stay below L4/L5 and make no timing claim")
+    for key in ("target", "cpu", "toolchain", "qemu", "source", "harness"):
+        if not isinstance(record.get(key), str) or not record[key].strip():
+            problems.append(f"M5 per_op: missing provenance field {key}")
+    commands = record.get("commands")
+    if not isinstance(commands, list) or not all(isinstance(c, str) and c.strip() for c in commands):
+        problems.append("M5 per_op: missing commands")
+    rows = record.get("rows")
+    if not isinstance(rows, list):
+        return problems + ["M5 per_op: no rows"]
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            problems.append("M5 per_op: non-object row")
+            continue
+        key = (row.get("op"), row.get("dtype"), row.get("tier"))
+        if key in seen:
+            problems.append(f"M5 per_op: duplicate row {key}")
+        seen.add(key)
+        if row.get("tier") not in PEROP_TIERS or row.get("dtype") not in DTYPES:
+            problems.append(f"M5 per_op: invalid tier/dtype in {key}")
+        has_metric = "instr_per_elem" in row
+        is_missing = row.get("missing") is True
+        if has_metric and is_missing:
+            problems.append(f"M5 per_op: {key} has both metric and missing")
+        elif not has_metric and not is_missing:
+            problems.append(f"M5 per_op: {key} must have either instr_per_elem or missing=true")
+        if has_metric:
+            value = row.get("instr_per_elem")
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+                problems.append(f"M5 per_op: {key} missing positive instr_per_elem")
+    expected = {(op, "f32", tier) for op in PEROP_F32 for tier in PEROP_TIERS}
+    expected |= {(op, "i8", tier) for op in PEROP_I8 for tier in PEROP_TIERS}
+    if seen != expected:
+        missing = sorted(expected - seen)
+        problems.append(f"M5 per_op: row matrix incomplete, missing {missing[:4]}")
+    return problems
+
+
 def check_refs(readme, bridge_text, external_text):
     problems = []
     if "measure_dtype_specialization.py" not in readme:
@@ -133,6 +189,7 @@ def audit():
     problems += check_budget(_load(BUDGET))
     problems += check_stack(_load(STACK))
     problems += check_a25(_load(A25))
+    problems += check_per_op(_load(PEROP))
     problems += check_refs(
         MEASURE_README.read_text(encoding="utf-8"),
         BRIDGE_TEST.read_text(encoding="utf-8"),
@@ -149,6 +206,7 @@ def selftest():
     budget = _load(BUDGET)
     stack = _load(STACK)
     a25 = _load(A25)
+    perop = _load(PEROP)
     readme = MEASURE_README.read_text(encoding="utf-8")
     bridge = BRIDGE_TEST.read_text(encoding="utf-8")
     external = EXTERNAL_TEST.read_text(encoding="utf-8")
@@ -195,6 +253,24 @@ def selftest():
             row["arm_instr_per_unit"] = 0
             break
     expect("a non-positive metric is red", check_a25(bad), "missing positive")
+
+    expect("a complete per-op record is green", check_per_op(copy.deepcopy(perop)), None)
+    bad = copy.deepcopy(perop)
+    bad["rows"] = [r for r in bad["rows"] if not (r.get("op") == "add" and r.get("dtype") == "f32"
+                                                 and r.get("tier") == "arm_neon")]
+    expect("a missing per-op row is red", check_per_op(bad), "row matrix incomplete")
+    bad = copy.deepcopy(perop)
+    for row in bad["rows"]:
+        if row.get("op") == "copy" and row.get("missing"):
+            row["instr_per_elem"] = 1.0
+            break
+    expect("a row with both metric and missing is red", check_per_op(bad), "both metric and missing")
+    bad = copy.deepcopy(perop)
+    bad["claim_level"] = "L4 silicon throughput"
+    expect("a per-op L4/L5 timing claim is red", check_per_op(bad), "below L4/L5")
+    bad = copy.deepcopy(perop)
+    bad.pop("qemu", None)
+    expect("a per-op record without provenance is red", check_per_op(bad), "provenance field qemu")
 
     expect("a clean reference set is green", check_refs(readme, bridge, external), None)
     expect("a README without the harness is red",
