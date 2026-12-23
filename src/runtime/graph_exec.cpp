@@ -596,7 +596,8 @@ infr_status infr_op_handler_unregister(const char* name) {
 namespace {
 
 constexpr uint32_t kReuseMaxSlots = 96U;
-constexpr uint32_t kReuseNodeLimit = 65534U;
+constexpr uint32_t kReuseNodeLimit = 254U;
+constexpr uint32_t kReuseMaxSlotBytes = 0xFFFFU * 4U;
 constexpr uint8_t kReuseSlotUsed = 1U;
 constexpr uint8_t kReuseSlotOutput = 2U;
 
@@ -621,7 +622,8 @@ infr_status plan_eval_workspace_reuse(const infr_graph_slot* slots, uint32_t slo
             flags[s] = kReuseSlotUsed;
             const uint64_t raw =
                 static_cast<uint64_t>(slots[s].elem_count) * infr_detail_dtype_size(slot_dtype(slots[s]));
-            if (raw > (static_cast<uint64_t>(UINT32_MAX) - (alignof(float) - 1U))) {
+            const uint64_t aligned = (raw + (alignof(float) - 1U)) & ~(alignof(float) - 1U);
+            if (aligned > kReuseMaxSlotBytes) {
                 return INFR_OK;
             }
         }

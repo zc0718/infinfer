@@ -292,10 +292,12 @@ A1.2 implements the P0 report skeleton in ``src/format/blob_graph.cpp``:
   translated nodes feed a deterministic strict-non-overlap lane packer, filling
   ``reused_slot_count`` and ``workspace_peak``. A slot may reuse a lane only when the old
   interval ends before the new one begins; parameters and persistent slots stay on the
-  state leg. Graphs beyond the bounded internal tracker (96 slots / 65534 nodes, or
-  containing a ``reshape`` view) fall back to ``reused_slot_count == 0`` and
-  ``workspace_peak == workspace_floor`` without failing. A1.3.2 consumes the same bound
-  for runtime allocation.
+  state leg. The tracker stores each slot lifetime in four bytes (16-bit workspace bytes
+  in 4-byte units plus 8-bit first/last node indices) with bitsets for membership, so its
+  stack frame fits the per-TU budget; graphs beyond its bounds (96 slots, 254 translated
+  nodes, a workspace slot above 262140 bytes, or a ``reshape`` view) fall back to
+  ``reused_slot_count == 0`` and ``workspace_peak == workspace_floor`` without failing.
+  A1.3.2 consumes the same bounds for runtime allocation.
 - ``infr_blob_graph`` appends the borrowed ``image`` / ``image_len`` / ``container``
   origin fields so the report can reopen container metadata while the caller's image is
   alive. A bare graph reports zero external records and ``INFR_PLAN_HINT_NONE``.
@@ -321,10 +323,11 @@ A1.3.2 adds an opt-in runtime consumer for the P1 lane plan:
   ``infr_workspace_alloc`` and assigns the shared buffer to each member slot. Parameter
   and persistent slots stay outside reuse, and ``reshape`` views keep their existing
   behavior.
-- The bounded tracker accepts up to 96 workspace slots and 65534 nodes; larger graphs,
-  or graphs containing a ``reshape`` view, fall back to sequential allocation and still
-  succeed. ``src/format/blob_graph.cpp`` uses the same 96-slot bound so the P1 report and
-  runtime fallback point stay aligned.
+- The bounded tracker accepts up to 96 slots, 254 translated nodes, and 262140 bytes
+  per workspace slot; larger graphs, graphs with a larger workspace slot, or graphs
+  containing a ``reshape`` view fall back to sequential allocation and still succeed.
+  ``src/format/blob_graph.cpp`` uses the same bounds so the P1 report and runtime
+  fallback point stay aligned.
 - A caller can reconcile ``infr_workspace_used`` with the P1 report's
   ``workspace_peak`` (and ``infr_graph_slot_data`` with the shared lane addresses).
 

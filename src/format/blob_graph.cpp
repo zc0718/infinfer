@@ -301,31 +301,54 @@ struct PlanSink {
 };
 
 constexpr uint32_t kLivenessMaxSlots = 96U;
-constexpr uint32_t kLivenessNodeLimit = 65534U;
-constexpr uint8_t kSlotUsed = 1U;
-constexpr uint8_t kSlotWorkspace = 2U;
-constexpr uint8_t kSlotOutputBound = 4U;
+constexpr uint32_t kLivenessMaxNodes = 254U;
+constexpr uint32_t kLivenessMaxSlotBytes = 0xFFFFU * kSlotAlignment;
+constexpr uint32_t kLivenessBitsetBytes = (kLivenessMaxSlots + 7U) / 8U;
+constexpr uint8_t kLivenessNoIndex = 0xFFU;
+constexpr uint8_t kLivenessEndOfGraph = 0xFFU;
 
 struct PlanSlotLifetime {
-    uint32_t bytes{};
-    uint16_t first{};
-    uint16_t last{};
+    uint16_t bytes_units{};
+    uint8_t first{};
+    uint8_t last{};
 };
+
+static_assert(sizeof(PlanSlotLifetime) == 4U, "liveness slot record must stay four bytes");
+static_assert(kLivenessBitsetBytes == 12U, "liveness bitset must stay twelve bytes");
 
 struct LivenessSink : PlanSink {
     PlanSlotLifetime slots[kLivenessMaxSlots]{};
-    uint8_t flags[kLivenessMaxSlots]{};
+    uint8_t used[kLivenessBitsetBytes]{};
+    uint8_t workspace[kLivenessBitsetBytes]{};
     bool overflow{};
 
+    static bool bit_get(const uint8_t* bits, uint32_t id) {
+        return (bits[id >> 3U] & static_cast<uint8_t>(1U << (id & 7U))) != 0U;
+    }
+
+    static void bit_set(uint8_t* bits, uint32_t id) {
+        bits[id >> 3U] = static_cast<uint8_t>(bits[id >> 3U] | static_cast<uint8_t>(1U << (id & 7U)));
+    }
+
+    static void bit_clear(uint8_t* bits, uint32_t id) {
+        bits[id >> 3U] = static_cast<uint8_t>(bits[id >> 3U] & static_cast<uint8_t>(~(1U << (id & 7U))));
+    }
+
     infr_status trace(uint32_t id, uint64_t bytes, bool workspace, bool starts_at_zero) {
-        if ((id >= kLivenessMaxSlots) || (bytes > static_cast<uint64_t>(UINT32_MAX))) {
+        if ((id >= kLivenessMaxSlots) ||
+            (workspace && ((bytes > kLivenessMaxSlotBytes) || ((bytes % kSlotAlignment) != 0U)))) {
             overflow = true;
             return INFR_OK;
         }
-        slots[id].bytes = static_cast<uint32_t>(bytes);
-        slots[id].first = starts_at_zero ? 0U : UINT16_MAX;
+        slots[id].bytes_units = workspace ? static_cast<uint16_t>(bytes / kSlotAlignment) : 0U;
+        slots[id].first = starts_at_zero ? 0U : kLivenessNoIndex;
         slots[id].last = 0U;
-        flags[id] = static_cast<uint8_t>(kSlotUsed | (workspace ? kSlotWorkspace : 0U));
+        bit_set(used, id);
+        if (workspace) {
+            bit_set(this->workspace, id);
+        } else {
+            bit_clear(this->workspace, id);
+        }
         return INFR_OK;
     }
 
@@ -364,8 +387,8 @@ struct LivenessSink : PlanSink {
 
     infr_status emit_node(const char* op, const uint32_t* inputs, uint32_t input_count, const uint32_t* outputs,
                           uint32_t output_count, const void* params, uint32_t param_size) {
-        const bool too_many_nodes = node_count > static_cast<uint64_t>(kLivenessNodeLimit);
-        const uint16_t node_index = too_many_nodes ? 0U : static_cast<uint16_t>(node_count);
+        const bool too_many_nodes = node_count >= kLivenessMaxNodes;
+        const uint8_t node_index = too_many_nodes ? 0U : static_cast<uint8_t>(node_count);
         const infr_status status =
             PlanSink::emit_node(op, inputs, input_count, outputs, output_count, params, param_size);
         if (status != INFR_OK) {
@@ -383,15 +406,14 @@ struct LivenessSink : PlanSink {
                 overflow = true;
                 return INFR_OK;
             }
-            const uint8_t slot_flags = flags[id];
-            if ((slot_flags & kSlotUsed) == 0U) {
+            if (!bit_get(used, id)) {
                 continue;
             }
-            if (node_index > slots[id].last) {
+            if ((slots[id].last != kLivenessEndOfGraph) && (node_index > slots[id].last)) {
                 slots[id].last = node_index;
             }
             if (output_decl) {
-                flags[id] = static_cast<uint8_t>(slot_flags | kSlotOutputBound);
+                slots[id].last = kLivenessEndOfGraph;
             }
         }
         for (uint32_t i = 0U; i < output_count; ++i) {
@@ -400,15 +422,15 @@ struct LivenessSink : PlanSink {
                 overflow = true;
                 return INFR_OK;
             }
-            if ((flags[id] & kSlotUsed) == 0U) {
+            if (!bit_get(used, id)) {
                 overflow = true;
                 return INFR_OK;
             }
-            const uint16_t first = input_decl ? 0U : node_index;
+            const uint8_t first = input_decl ? 0U : node_index;
             if (first < slots[id].first) {
                 slots[id].first = first;
             }
-            if (node_index > slots[id].last) {
+            if ((slots[id].last != kLivenessEndOfGraph) && (node_index > slots[id].last)) {
                 slots[id].last = node_index;
             }
         }
@@ -416,85 +438,94 @@ struct LivenessSink : PlanSink {
     }
 
     infr_status finish(uint32_t total_nodes, uint32_t* reused_out, uint32_t* peak_out) {
-        if (overflow || (total_nodes > kLivenessNodeLimit)) {
+        if (overflow || (total_nodes > kLivenessMaxNodes)) {
             *reused_out = 0U;
             *peak_out = static_cast<uint32_t>(workspace_bytes);
             return INFR_OK;
         }
-        const uint16_t total = static_cast<uint16_t>(total_nodes);
-        uint32_t order_count = 0U;
+        const uint8_t total = static_cast<uint8_t>(total_nodes);
         uint64_t floor = 0U;
         for (uint32_t id = 0U; id < kLivenessMaxSlots; ++id) {
-            const uint8_t slot_flags = flags[id];
-            if (((slot_flags & kSlotUsed) == 0U) || ((slot_flags & kSlotWorkspace) == 0U)) {
+            if (!bit_get(workspace, id)) {
                 continue;
             }
-            if (slots[id].first == UINT16_MAX) {
+            if (slots[id].first == kLivenessNoIndex) {
                 slots[id].first = 0U;
             }
-            if (((slot_flags & kSlotOutputBound) != 0U) && (total > slots[id].last)) {
+            if (slots[id].last == kLivenessEndOfGraph) {
                 slots[id].last = total;
             }
             if (slots[id].last < slots[id].first) {
                 slots[id].last = slots[id].first;
             }
-            floor += slots[id].bytes;
-            flags[order_count++] = static_cast<uint8_t>(id);
+            floor += static_cast<uint64_t>(slots[id].bytes_units) * kSlotAlignment;
         }
         if (floor != workspace_bytes) {
             *reused_out = 0U;
             *peak_out = static_cast<uint32_t>(workspace_bytes);
             return INFR_OK;
         }
-        auto less = [&](uint8_t a, uint8_t b) {
-            if (slots[a].first != slots[b].first) {
-                return slots[a].first < slots[b].first;
-            }
-            if (slots[a].last != slots[b].last) {
-                return slots[a].last < slots[b].last;
-            }
-            return a < b;
-        };
-        for (uint32_t i = 1U; i < order_count; ++i) {
-            const uint8_t key = flags[i];
-            uint32_t j = i;
-            while ((j > 0U) && less(key, flags[j - 1U])) {
-                flags[j] = flags[j - 1U];
-                --j;
-            }
-            flags[j] = key;
-        }
+        /* `used` becomes the set of active lane records; `workspace` is consumed one id at a
+         * time to walk the interval order without another slot-sized array on the stack.
+         *
+         * `used` 改为活动 lane 记录集合；`workspace` 逐个消费槽 id，按区间顺序遍历，
+         * 栈上不再多摆一个与槽数同大的数组。 */
+        memset(used, 0, sizeof(used));
         uint32_t lane_count = 0U;
         uint32_t reused = 0U;
-        for (uint32_t k = 0U; k < order_count; ++k) {
-            const uint8_t id = flags[k];
-            const uint32_t slot_bytes = slots[id].bytes;
-            const uint16_t slot_first = slots[id].first;
-            const uint16_t slot_last = slots[id].last;
+        for (;;) {
+            uint32_t id = kLivenessMaxSlots;
+            for (uint32_t candidate = 0U; candidate < kLivenessMaxSlots; ++candidate) {
+                if (!bit_get(workspace, candidate)) {
+                    continue;
+                }
+                if (id == kLivenessMaxSlots) {
+                    id = candidate;
+                    continue;
+                }
+                if ((slots[candidate].first < slots[id].first) ||
+                    ((slots[candidate].first == slots[id].first) &&
+                     ((slots[candidate].last < slots[id].last) ||
+                      ((slots[candidate].last == slots[id].last) && (candidate < id))))) {
+                    id = candidate;
+                }
+            }
+            if (id == kLivenessMaxSlots) {
+                break;
+            }
+            bit_clear(workspace, id);
+            const uint32_t slot_units = slots[id].bytes_units;
+            const uint32_t slot_bytes = slot_units * kSlotAlignment;
+            const uint8_t slot_first = slots[id].first;
+            const uint8_t slot_last = slots[id].last;
             uint32_t best_ge = UINT32_MAX;
             uint32_t best_ge_bytes = UINT32_MAX;
             uint32_t best_lt = UINT32_MAX;
             uint32_t best_lt_bytes = 0U;
-            for (uint32_t l = 0U; l < lane_count; ++l) {
-                const PlanSlotLifetime& lane = slots[flags[l]];
+            for (uint32_t lid = 0U; lid < kLivenessMaxSlots; ++lid) {
+                if (!bit_get(used, lid)) {
+                    continue;
+                }
+                const PlanSlotLifetime& lane = slots[lid];
                 if (lane.last >= slot_first) {
                     continue;
                 }
-                if (lane.bytes >= slot_bytes) {
-                    if ((best_ge == UINT32_MAX) || (lane.bytes < best_ge_bytes)) {
-                        best_ge = l;
-                        best_ge_bytes = lane.bytes;
+                const uint32_t lane_bytes = static_cast<uint32_t>(lane.bytes_units) * kSlotAlignment;
+                if (lane_bytes >= slot_bytes) {
+                    if ((best_ge == UINT32_MAX) || (lane_bytes < best_ge_bytes)) {
+                        best_ge = lid;
+                        best_ge_bytes = lane_bytes;
                     }
-                } else if ((best_lt == UINT32_MAX) || (lane.bytes > best_lt_bytes)) {
-                    best_lt = l;
-                    best_lt_bytes = lane.bytes;
+                } else if ((best_lt == UINT32_MAX) || (lane_bytes > best_lt_bytes)) {
+                    best_lt = lid;
+                    best_lt_bytes = lane_bytes;
                 }
             }
             const uint32_t chosen = best_ge != UINT32_MAX ? best_ge : best_lt;
             if (chosen != UINT32_MAX) {
-                PlanSlotLifetime& lane = slots[flags[chosen]];
-                if (slot_bytes > lane.bytes) {
-                    lane.bytes = slot_bytes;
+                PlanSlotLifetime& lane = slots[chosen];
+                if (slot_units > lane.bytes_units) {
+                    lane.bytes_units = static_cast<uint16_t>(slot_units);
                 }
                 lane.last = slot_last;
                 reused += 1U;
@@ -504,15 +535,18 @@ struct LivenessSink : PlanSink {
                     *peak_out = static_cast<uint32_t>(workspace_bytes);
                     return INFR_OK;
                 }
-                PlanSlotLifetime& lane = slots[flags[lane_count]];
-                lane.bytes = slot_bytes;
+                PlanSlotLifetime& lane = slots[id];
+                lane.bytes_units = static_cast<uint16_t>(slot_units);
                 lane.last = slot_last;
+                bit_set(used, id);
                 lane_count += 1U;
             }
         }
         uint64_t peak = 0U;
-        for (uint32_t l = 0U; l < lane_count; ++l) {
-            peak += slots[flags[l]].bytes;
+        for (uint32_t lid = 0U; lid < kLivenessMaxSlots; ++lid) {
+            if (bit_get(used, lid)) {
+                peak += static_cast<uint64_t>(slots[lid].bytes_units) * kSlotAlignment;
+            }
         }
         if (peak > static_cast<uint64_t>(UINT32_MAX)) {
             *reused_out = 0U;

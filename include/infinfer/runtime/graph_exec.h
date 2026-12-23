@@ -841,13 +841,15 @@ typedef enum infr_graph_init_flags { /* NOLINT(performance-enum-size) */
  * @param flags [zh] `infr_graph_init_flags` 位；0 与 `infr_graph_init` 等价。
  * @return [en] Same as `infr_graph_init`; `INFR_ERR_UNSUPPORTED` for unknown flags, or for
  *         `INFR_GRAPH_INIT_REUSE_WORKSPACE` with `GRAD`/`STEP`. When reuse is requested but the
- *         graph is outside the bounded tracker (more than 96 slots, more than 65534 nodes, or
- *         contains a `reshape` view), the call falls back to sequential allocation and still
- *         succeeds; compare `infr_workspace_used` with the P1 plan report to observe it.
+ *         graph is outside the bounded tracker (more than 96 slots, more than 254 nodes, a
+ *         workspace slot above 262140 bytes, or contains a `reshape` view), the call falls back
+ *         to sequential allocation and still succeeds; compare `infr_workspace_used` with the P1
+ *         plan report to observe it.
  * @return [zh] 与 `infr_graph_init` 相同；未知标志、或在 `GRAD`/`STEP` 下请求
  *         `INFR_GRAPH_INIT_REUSE_WORKSPACE` 返回 `INFR_ERR_UNSUPPORTED`。请求复用但图超出
- *         有界追踪器（超过 96 个槽、超过 65534 个节点或含 `reshape` 视图）时回退顺序分配并
- *         仍成功；可用 `infr_workspace_used` 与 P1 plan 报告对账观察。
+ *         有界追踪器（超过 96 个槽、超过 254 个节点、任一工作区槽超过 262140 字节或含
+ *         `reshape` 视图）时回退顺序分配并仍成功；可用 `infr_workspace_used` 与 P1 plan
+ *         报告对账观察。
  * @since 0.1.0
  */
 infr_status infr_graph_init_ex(infr_graph *graph, infr_graph_mode mode, const infr_graph_slot *slots,
