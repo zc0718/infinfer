@@ -253,11 +253,11 @@ without external slots still reports it accurately rather than silently dropping
 Evidence
 --------
 
-- ``api/infinfer_import/blobfthe unchanged inline-weight path, and the structural
-  footprint measurement (smaller image, zero state bytes and zero constant copies)6 rebuild, the external
+- ``api/infinfer_import/blobfmt.py`` checks the v2..v8 fixture rebuild, the external
   table encode/decode round trip, empty ``TENSORS`` as no table, malformed table
   refusals, and the ``tile4_pack``/``tile4_unpack`` 96-element layout round trip with
-  shape and length refusals.
+  shape and length refusals; the structural footprint measurement (smaller image,
+  zero state bytes and zero constant copies) is recorded separately.
 - ``test_package/test/unit/container_description.cpp`` checks C-side round trip, caller
   memory CRC verification, short-memory refusal, duplicate section/record refusal, and
   each malformed header/record rule with named reasons.

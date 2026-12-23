@@ -76,8 +76,13 @@ Contents
    architecture/kernels-and-adaptation
    architecture/model-structure-extensions
    architecture/adr-e1-plan-stage
+   architecture/adr-e2-kernel-contract
    architecture/adr-e2-handler-modes
    architecture/adr-e3-v8-external-weights
+   architecture/adr-e4-backend-contract
+   architecture/adr-e5-validation-gates
+   architecture/adr-e6-profile-capacity
+   architecture/adr-e7-manifest-schema
 
 .. toctree::
    :maxdepth: 1
