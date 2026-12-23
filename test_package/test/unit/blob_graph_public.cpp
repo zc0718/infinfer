@@ -428,22 +428,42 @@ TEST(BlobGraphPublic, PlanReportExcludesAlreadyTiledWeightsFromPrepackBytes) {
     ASSERT_EQ(kExpectedNodes, u32_at(12U));
     ASSERT_EQ(kExpectedSlots, u32_at(16U));
     std::size_t at = 24U + (kExpectedNodes * 84U);
+    uint32_t weight_slots = 0U;
     for (uint32_t i = 0U; i < kExpectedSlots; ++i) {
         ASSERT_LE(at + 60U, bytes.size());
         const uint32_t byte_len = u32_at(at + 40U);
         const uint32_t channels = u32_at(at + 56U);
         if (byte_len != 0U) {
             bytes[at + 45U] |= 2U; /* SLOT_FLAG_WEIGHT_TILE4 */
+            ++weight_slots;
         }
         at += 60U + static_cast<std::size_t>(byte_len) + (static_cast<std::size_t>(channels) * 4U);
     }
     ASSERT_EQ(bytes.size(), at);
+    ASSERT_GT(weight_slots, 0U);
 
     infr_blob_graph blob{};
     ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<uint32_t>(bytes.size()), &blob));
     infr_plan_report report{};
     ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, nullptr, &report, nullptr));
     EXPECT_EQ(0U, report.prepack_bytes);
+
+    /* The plan-level flag must survive plan build for every weight slot: the graph
+     * slot carries TILE4 rather than silently reverting to row-major. */
+    std::vector<infr_graph_slot> slots(report.slot_count);
+    std::vector<infr_graph_node> nodes(report.node_count);
+    std::vector<std::uint32_t> edges(report.edge_count);
+    std::vector<std::uint64_t> param_storage((report.param_bytes + 7U) / 8U);
+    ASSERT_EQ(INFR_OK, infr_blob_graph_build_plan(
+                          &blob, nullptr, slots.data(), report.slot_count, nodes.data(), report.node_count,
+                          edges.data(), report.edge_count, param_storage.data(), report.param_bytes));
+    uint32_t tiled_slots = 0U;
+    for (const infr_graph_slot& slot : slots) {
+        if (slot.quant.weight_layout == INFR_WEIGHT_K_MAJOR_TILE4) {
+            ++tiled_slots;
+        }
+    }
+    EXPECT_EQ(weight_slots, tiled_slots);
 }
 
 TEST(BlobGraphPublic, BuildPlanMatchesP0ReportAndRefusesBadStorage) {

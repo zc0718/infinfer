@@ -103,6 +103,33 @@ No field is added to ``infr_quant`` for this migration. Future per-cell options
 use explicit parameter records or a versioned extension, not another overloaded
 field in the quantization record.
 
+Weight layout lifecycle (A2.4)
+------------------------------
+
+The packed layout is data, not a hidden caller convention:
+
+- ``infr_blob_graph_open`` maps slot flag bit 1 to
+  ``infr_blob_slot.weight_layout``; ``infr_blob_graph_build`` and
+  ``infr_blob_graph_build_plan`` copy it to
+  ``infr_graph_slot.quant.weight_layout``. The plan report excludes already
+  tiled payloads from ``prepack_bytes`` while row-major eligible F32 conv2d
+  filters still report their one-time prepack bytes.
+- ``infr_conv2d_f32`` accepts a ``K_MAJOR_TILE4`` filter only when the target
+  has a packed consumer (the NEON pair/32-bit packed body); otherwise it
+  returns ``INFR_ERR_UNSUPPORTED`` instead of reading tiles as rows. Row-major
+  filters keep the one-time workspace pack fallback, whose allocation failure
+  is visible as ``PACK_WORKSPACE`` in ``infr_conv2d_trace``.
+- ``test_package/test/unit/blob_graph_public.cpp`` checks the slot bits through
+  plan and graph-slot build, ``graph_conv2d_f32.cpp`` checks the no-consumer
+  refusal, and ``kernel_parity_fc_two_windows.cpp`` checks the packed and
+  row-major FC arithmetic bit for bit on a NEON build.
+- A2.4 closes this end-to-end layout path. Unrelated kernel cells that still
+  carry legacy overloaded ``infr_quant`` fields keep their compatibility
+  readers until a named parameter record replaces them; they are not a blocker
+  for the layout path. Kernel-level scratch/prepack values are not ABI fields:
+  workspace and prepack accounting live in the C-02 plan report, while template
+  flash/compile costs live in the A6.8 profile budget.
+
 Compatibility and migration
 ---------------------------
 
