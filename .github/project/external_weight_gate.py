@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""C-02.1 external-weight gate: keep the binding contract, evidence and docs together.
+"""C-02 external-weight and prepack gate: keep binding, evidence and docs together.
 
-C-02.1 adds a public runtime slot field, two plan fields and a binding entry
-point, plus zero-copy execution and constants-refusal behaviour. Without one
-gate that checks all three surfaces together, a declaration or a refusal rule
-can disappear while the tree still compiles.
+C-02 adds a public runtime slot field, two plan fields and a binding entry
+point, plus zero-copy execution, constants refusal, payload-less external
+slots and safe prepacked-filter consumption. Without one gate that checks all
+surfaces together, a declaration or a refusal rule can disappear while the tree
+still compiles.
 
 Rules:
 
@@ -12,11 +13,14 @@ Rules:
      ``infr_blob_plan`` carries ``external_count``/``external_bytes`` and
      ``infr_blob_graph_bind_external`` is declared in its header.
   G2 implementation surface: the binding function, table summary helpers,
-     CRC/range verification, constants skip/refusal, and graph-init zero-copy
-     skip are implemented in ``blob_graph.cpp``/``graph_exec.cpp``.
-  G3 evidence tests: the named external-weight tests exist in the unit suite.
-  G4 binding evidence: the test corpus keeps plan, zero-copy, unbound refusal,
-     bad-input, runtime-slot and inline-regression checks.
+     CRC/range verification, payload-less slot checks, constants skip/refusal,
+     graph-init zero-copy skip and conv2d prepack consumption/refusal are
+     implemented in ``blob_graph.cpp``/``graph_exec.cpp``/``conv2d.cpp``.
+  G3 evidence tests: the named external-weight and prepack tests exist in the
+     unit suite.
+  G4 binding evidence: the test corpus keeps plan, zero-copy, payload-less,
+     unbound refusal, bad-input, runtime-slot, inline-regression and pretiled
+     refusal checks.
   G5 documentation surface: ADR-E3 and the C API reference name the binding
      entry point, fields and zero-copy/refusal semantics.
 
@@ -40,6 +44,7 @@ GRAPH_HEADER = pathlib.Path("include/infinfer/runtime/graph_exec.h")
 BLOB_HEADER = pathlib.Path("include/infinfer/format/blob_graph.h")
 BLOB_SOURCE = pathlib.Path("src/format/blob_graph.cpp")
 GRAPH_SOURCE = pathlib.Path("src/runtime/graph_exec.cpp")
+CONV_SOURCE = pathlib.Path("src/runtime/conv2d.cpp")
 ADR = pathlib.Path("docs/sphinx/source/architecture/adr-e3-v8-external-weights.rst")
 CAPI = pathlib.Path("docs/sphinx/source/reference/c-api.rst")
 UNIT_TESTS = pathlib.Path("test_package/test/unit")
@@ -63,6 +68,10 @@ BLOB_SOURCE_TOKENS = (
     "infr_container_external_at",
     "kVersionMax",
     "record.slot_index >= blob->slot_count",
+    "byte_len == 0U",
+    "node_at[kNodeInCountOffset]",
+    "node_at[kNodeOutCountOffset]",
+    "slots[record.slot_index].is_parameter = 1U",
     "element_width",
     "external_data != nullptr",
 )
@@ -74,13 +83,23 @@ GRAPH_SOURCE_TOKENS = (
     "retains",
 )
 
+CONV_SOURCE_TOKENS = (
+    "INFR_WEIGHT_K_MAJOR_TILE4",
+    "packed_consumer",
+    "packed_weights = weights",
+    "pretiled",
+    "INFR_ERR_UNSUPPORTED",
+)
+
 REQUIRED_TESTS = (
     "BlobPlanReportsExternalDeclaration",
     "BindingRunsZeroCopyFromExternalMemory",
+    "PayloadlessExternalSlotBindsAndRunsZeroCopy",
     "UnboundExternalRefusesInlineCopy",
     "BindingRefusesBadMemoryAndGeometry",
     "RuntimeSlotRequiresEvalAndAlignedParameter",
     "InlineImageStillCopiesConstants",
+    "PretiledFilterIsRefusedWithoutPackedConsumer",
 )
 
 EVIDENCE_TOKENS = (
@@ -88,6 +107,10 @@ EVIDENCE_TOKENS = (
     "infr_blob_graph_constants_plan",
     "infr_state_used",
     "infr_graph_slot_data",
+    "payloadless_fixture_image",
+    "is_parameter",
+    "refused_output",
+    "INFR_WEIGHT_K_MAJOR_TILE4",
     "INFR_ERR_BUFFER_TOO_SMALL",
     "INFR_ERR_UNSUPPORTED",
     "external[0] = 4.0F",
@@ -101,9 +124,13 @@ ADR_TOKENS = (
     "external_bytes",
     "infr_state_used",
     "C-02.1",
+    "C-02.3",
     "unbound",
-    "payload-less external slots",
+    "Payload-less external slots",
     "prepack",
+    "packed consumer",
+    "INFR_WEIGHT_K_MAJOR_TILE4",
+    "INFR_ERR_UNSUPPORTED",
     "EVAL",
 )
 
@@ -137,6 +164,7 @@ def check(root: pathlib.Path = ROOT) -> list[str]:
         blob_header = read_text(root / BLOB_HEADER)
         blob_source = read_text(root / BLOB_SOURCE)
         graph_source = read_text(root / GRAPH_SOURCE)
+        conv_source = read_text(root / CONV_SOURCE)
         adr = read_text(root / ADR)
         capi = read_text(root / CAPI)
         tests = test_text(root)
@@ -159,6 +187,9 @@ def check(root: pathlib.Path = ROOT) -> list[str]:
     for token in GRAPH_SOURCE_TOKENS:
         if token not in graph_source:
             problems.append(f"G2 graph_exec.cpp is missing '{token}'")
+    for token in CONV_SOURCE_TOKENS:
+        if token not in conv_source:
+            problems.append(f"G2 conv2d.cpp is missing '{token}'")
 
     if not tests:
         problems.append("G3 no unit test source was found")
@@ -182,7 +213,7 @@ def check(root: pathlib.Path = ROOT) -> list[str]:
 
 
 def write_fixture(root: pathlib.Path) -> None:
-    for path in (GRAPH_HEADER, BLOB_HEADER, BLOB_SOURCE, GRAPH_SOURCE, ADR, CAPI):
+    for path in (GRAPH_HEADER, BLOB_HEADER, BLOB_SOURCE, GRAPH_SOURCE, CONV_SOURCE, ADR, CAPI):
         (root / path.parent).mkdir(parents=True, exist_ok=True)
     (root / UNIT_TESTS).mkdir(parents=True, exist_ok=True)
 
@@ -195,6 +226,8 @@ def write_fixture(root: pathlib.Path) -> None:
     (root / BLOB_SOURCE).write_text("\n".join(blob_source_lines) + "\n", encoding="utf-8")
     graph_source_lines = ["/* " + " ".join(GRAPH_SOURCE_TOKENS) + " */"]
     (root / GRAPH_SOURCE).write_text("\n".join(graph_source_lines) + "\n", encoding="utf-8")
+    conv_source_lines = ["/* " + " ".join(CONV_SOURCE_TOKENS) + " */"]
+    (root / CONV_SOURCE).write_text("\n".join(conv_source_lines) + "\n", encoding="utf-8")
 
     tests = [f"TEST(ExternalWeights, {name}) {{}}" for name in REQUIRED_TESTS]
     tests.append("/* " + " ".join(EVIDENCE_TOKENS) + " */")
@@ -235,12 +268,14 @@ def selftest() -> int:
             ("G1 missing plan field", BLOB_HEADER, "external_bytes", "G1"),
             ("G2 missing bind definition", BLOB_SOURCE, "infr_status infr_blob_graph_bind_external(", "G2"),
             ("G2 missing table verification", BLOB_SOURCE, "infr_container_external_verify", "G2"),
+            ("G2 missing prepack consumer", CONV_SOURCE, "packed_consumer", "G2"),
+            ("G2 missing payload-less node scan", BLOB_SOURCE, "node_at[kNodeInCountOffset]", "G2"),
             ("G2 missing zero-copy skip", GRAPH_SOURCE, "const_cast<void*>(slots[s].external_data)", "G2"),
             ("G3 missing named test", UNIT_TESTS / "external_weights_fixture.cpp",
              "BindingRefusesBadMemoryAndGeometry", "G3"),
             ("G4 missing zero-copy evidence", UNIT_TESTS / "external_weights_fixture.cpp",
              "external[0] = 4.0F", "G4"),
-            ("G5 missing ADR token", ADR, "payload-less external slots", "G5"),
+            ("G5 missing ADR token", ADR, "Payload-less external slots", "G5"),
             ("G5 missing C API token", CAPI, "infr_blob_graph_bind_external", "G5"),
         )
         for index, (label, relative, token, prefix) in enumerate(mutations):

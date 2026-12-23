@@ -437,7 +437,7 @@
       "from": "project",
       "status": "covered",
       "by": "external_weight_gate.py",
-      "what": "C-02.1 keeps the v8 external-weight binding public API (infr_graph_slot.external_data, infr_blob_plan.external_count/external_bytes, infr_blob_graph_bind_external), its implementation paths (CRC/range verification, constants skip/refusal, graph-init zero-copy skip), named zero-copy/refusal tests and the ADR-E3/C API documentation contract together, with --selftest proving each rule can fail"
+      "what": "C-02 keeps the v8 external-weight binding and prepack public API (infr_graph_slot.external_data, infr_blob_plan.external_count/external_bytes, infr_blob_graph_bind_external), its implementation paths (CRC/range verification, payload-less constant-slot checks, constants skip/refusal, graph-init zero-copy skip, conv2d prepacked-filter consumption/refusal), named zero-copy/refusal tests and the ADR-E3/C API documentation contract together, with --selftest proving each rule can fail"
     },
     {
       "id": "docshape",
