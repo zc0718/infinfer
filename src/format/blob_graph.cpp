@@ -2092,8 +2092,45 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
         }
         workspace_peak = plan.workspace_bytes;
     }
-    uint32_t decision_count = 0U;
+    /* Caller-owned prepacked weight bytes the forward can reuse without a per-call pack:
+     * row-major F32 unquantized conv2d filters whose shape satisfies the tile4 multiples.
+     * Already-tiled filters need no caller prepack and are excluded.
+     *
+     * 前向无需每次调用重排即可复用的调用方预打包权重字节：行主序、F32、非量化、形状满足
+     * tile4 倍数条件的 conv2d 滤波器。已打包滤波器不再需要调用方预打包，因此排除。 */
+    uint32_t prepack_bytes = 0U;
     infr_blob_node decision_node{};
+    for (uint32_t i = 0U; i < blob->node_count; ++i) {
+        if ((live_filter != nullptr) && (((live_filter[i / 64U] >> (i % 64U)) & 1ULL) == 0ULL)) {
+            continue;
+        }
+        const infr_status read = infr_blob_graph_node(blob, i, &decision_node);
+        if (read != INFR_OK) {
+            return read;
+        }
+        if ((decision_node.op == nullptr) || (strcmp(decision_node.op, "conv2d") != 0) ||
+            (decision_node.input_count < 2U)) {
+            continue;
+        }
+        infr_blob_slot slot{};
+        const infr_status got = infr_blob_graph_slot(blob, decision_node.inputs[1], &slot);
+        if (got != INFR_OK) {
+            return got;
+        }
+        if ((slot.dtype != INFR_DTYPE_F32) || (slot.quant_kind != INFR_QUANT_NONE) || (slot.weight_layout != 0U) ||
+            (slot.rank != 4U) || (slot.byte_len == 0U) || ((slot.dims[0] % 8U) != 0U)) {
+            continue;
+        }
+        const uint64_t window_len = static_cast<uint64_t>(slot.dims[1]) * slot.dims[2] * slot.dims[3];
+        if ((window_len == 0U) || (window_len > UINT32_MAX) || ((window_len % 4U) != 0U)) {
+            continue;
+        }
+        if (slot.byte_len > (UINT32_MAX - prepack_bytes)) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+        prepack_bytes += slot.byte_len;
+    }
+    uint32_t decision_count = 0U;
     if (fuse_decision) {
         for (uint32_t i = 0U; i < blob->node_count; ++i) {
             if ((live_filter != nullptr) && (((live_filter[i / 64U] >> (i % 64U)) & 1ULL) == 0ULL)) {
@@ -2186,6 +2223,7 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     result.node_count = plan.node_count;
     result.edge_count = plan.edge_count;
     result.param_bytes = plan.param_bytes;
+    result.prepack_bytes = prepack_bytes;
     result.state_floor = plan.state_bytes;
     result.state_peak = plan.state_bytes;
     result.workspace_floor = plan.workspace_bytes;
