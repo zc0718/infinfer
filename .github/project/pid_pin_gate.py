@@ -95,7 +95,14 @@ def package_ids(workdir, prefix, option_args):
     """The ids this graph gives the package whose reference starts with `prefix`."""
     cmd = [_conan(), "graph", "info", ".", "-pr:b=default", "-pr:h=default", "-s", "build_type=Debug"]
     cmd += option_args + ["--format=json"]
-    done = _run(cmd, workdir)
+    # Package ids only need the graph, not binary lookup on a remote; trying the cache first keeps
+    # this gate deterministic when a configured remote wants credentials. Fall back to the normal
+    # resolution when a recipe itself is not cached.
+    # package_id 只需要图而不需要远端二进制查询；先查缓存可避免远端要凭据时门禁变红，
+    # 配方本身不在缓存时再退回正常解析。
+    done = _run(cmd + ["-nr"], workdir)
+    if done.returncode != 0:
+        done = _run(cmd, workdir)
     if done.returncode != 0:
         return None, (done.stderr or done.stdout).strip().splitlines()[-1][:300]
     try:
