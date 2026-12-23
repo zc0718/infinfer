@@ -644,7 +644,7 @@ def nchw_to_nhwc_payload(array):
 BINARY_OPS = ("Mul", "Add", "Sub", "Div", "Max", "Min")
 
 
-def ensure_constant_slot(name, declare, shape_of, slot_of, weights):
+def ensure_constant_slot(name, declare, shape_of, slot_of, slots, weights):
     """Declare a constant as a blob slot if the node table is about to point at it.
 
     Returns its shape. A constant that some node names has to be a slot with its payload, because
@@ -660,12 +660,11 @@ def ensure_constant_slot(name, declare, shape_of, slot_of, weights):
         return shape_of[name]
     if name in slot_of:
         # Already a slot but never went through `shape_of` (a constant declared by an earlier
-        # node): its shape still has to be readable, and it comes from the initializer.
-        # 已经是槽但没进 `shape_of`（被更早的节点声明的常量）：形状仍要能读，从 initializer 取。
-        array = weights.get(name)
-        if array is None:
-            raise Unsupported(f"the constant {name!r} has a slot but no shape")
-        return [int(d) for d in np.asarray(array).shape]
+        # node): its shape is the slot's recorded blob shape, already in NHWC order for rank-4
+        # constants.
+        # 已经是槽但没进 `shape_of`（被更早的节点声明的常量）：形状取槽记录里的 blob 形状；
+        # rank-4 常量在那里已经是 NHWC 顺序。
+        return list(slots[slot_of[name]][1])
 
     array = weights.get(name)
     if array is None:
@@ -928,7 +927,7 @@ def translate(model):
                 # 助手现在声明 rank-4 常量时已经置换过，所以它的答案和其它操作数一样是 blob 的布局。
                 # 置换原先住在这里，于是**槽**是 ONNX 顺序、返回给本分支的 dims 是 NHWC：两者对不上，
                 # `concat` 拒掉了那个节点（G-735）。
-                return list(ensure_constant_slot(name, declare, shape_of, slot_of, weights))
+                return list(ensure_constant_slot(name, declare, shape_of, slot_of, slots, weights))
 
             src_shape = concat_operand_dims(operands[0])
             rank = len(src_shape)
