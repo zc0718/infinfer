@@ -433,6 +433,13 @@
       "what": "A1.6 keeps the Plan-stage public API, implementation, evidence tests and docs together: the three Plan entry points, all pass/choice enums and report fields are declared; the report/emitter/constants implementations and shared liveness/P4 capability-query paths exist; named deterministic/reconciliation and P0..P4 tests remain; and ADR-E1 plus the C API reference keep the contract vocabulary"
     },
     {
+      "id": "external-weights",
+      "from": "project",
+      "status": "covered",
+      "by": "external_weight_gate.py",
+      "what": "C-02.1 keeps the v8 external-weight binding public API (infr_graph_slot.external_data, infr_blob_plan.external_count/external_bytes, infr_blob_graph_bind_external), its implementation paths (CRC/range verification, constants skip/refusal, graph-init zero-copy skip), named zero-copy/refusal tests and the ADR-E3/C API documentation contract together, with --selftest proving each rule can fail"
+    },
+    {
       "id": "docshape",
       "from": "project",
       "status": "covered",
