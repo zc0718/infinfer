@@ -74,11 +74,10 @@ TEST(GraphBlobI8, RunsTheCommittedV3Fixture) {
                               got.size(), &arena, &workspace, &err))
         << err;
 
-    // Byte equality, not a tolerance: both sides are integers and the rule is written down. A
-    // tolerance here would hide exactly the rounding differences this format exists to expose.
-    for (std::size_t i = 0; i < expected.size(); ++i) {
-        EXPECT_EQ(static_cast<int>(static_cast<std::int8_t>(expected[i])), static_cast<int>(got[i])) << "element " << i;
-    }
+    // The reference is exact when no vendor int8 backend is present. A compiled-in vendor backend
+    // may differ by the declared one-LSB rounding allowance (G-440).
+    infr_test::expect_i8_buffers_parity(reinterpret_cast<const std::int8_t*>(expected.data()), got.data(),
+                                        expected.size(), "k2_i8_conv committed fixture");
     // And the scratch came back, which is the operator's promise and the reason a chain can run
     // several graphs through one workspace.
     EXPECT_EQ(0U, infr_workspace_used(&workspace));
@@ -118,9 +117,8 @@ TEST(GraphBlobI8, RunsAChainOfTwoDifferentOperators) {
     ASSERT_TRUE(infrb::run_i8(blob, reinterpret_cast<const std::int8_t*>(input.data()), input.size(), got.data(),
                               got.size(), &arena, &workspace, &err))
         << err;
-    for (std::size_t i = 0; i < expected.size(); ++i) {
-        EXPECT_EQ(static_cast<int>(static_cast<std::int8_t>(expected[i])), static_cast<int>(got[i])) << "element " << i;
-    }
+    infr_test::expect_i8_buffers_parity(reinterpret_cast<const std::int8_t*>(expected.data()), got.data(),
+                                        expected.size(), "k_i8_conv_fc chain");
     EXPECT_EQ(0U, infr_workspace_used(&workspace));
 }
 

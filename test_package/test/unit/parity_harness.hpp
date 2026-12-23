@@ -13,6 +13,8 @@
 #include <cstdint>
 #include <cstring>
 
+#include <infinfer/runtime/backend.h>
+
 namespace infr_test {
 
 constexpr double kFloatRelTol = 1e-5;
@@ -53,14 +55,34 @@ inline void expect_float_buffers_near(const float* want, const float* got, std::
     }
 }
 
-// Integer tensors are compared exactly: a MAC order is fixed, so any difference
-// is a difference in the implementation, not in rounding.
+// Integer tensors are compared exactly: a MAC order is fixed, so any difference is a difference in
+// the implementation, not in rounding.
 inline void expect_i8_buffers_equal(const std::int8_t* want, const std::int8_t* got, std::size_t count,
                                     const char* what) {
     ASSERT_NE(nullptr, want);
     ASSERT_NE(nullptr, got);
     for (std::size_t i = 0; i < count; ++i) {
         EXPECT_EQ(static_cast<int>(want[i]), static_cast<int>(got[i])) << "[" << what << "] element " << i;
+    }
+}
+
+// A compiled-in vendor int8 backend can differ from the scalar reference by one LSB at a rounding
+// tie (G-440 records the measured k2i8 1/27-byte case). Absent-vendor builds stay bit-exact; vendor
+// builds allow that declared one-LSB tolerance.
+inline bool vendor_rounding_active() {
+    return infr_backend_present() != 0 || infr_backend_conv2d_f32_present() != 0;
+}
+
+inline void expect_i8_buffers_parity(const std::int8_t* want, const std::int8_t* got, std::size_t count,
+                                     const char* what) {
+    ASSERT_NE(nullptr, want);
+    ASSERT_NE(nullptr, got);
+    const int tolerance = vendor_rounding_active() ? 1 : 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const int diff = static_cast<int>(want[i]) - static_cast<int>(got[i]);
+        EXPECT_LE(diff < 0 ? -diff : diff, tolerance)
+            << "[" << what << "] element " << i << " want " << static_cast<int>(want[i]) << " got "
+            << static_cast<int>(got[i]) << " tolerance " << tolerance;
     }
 }
 

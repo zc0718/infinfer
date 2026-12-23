@@ -456,9 +456,8 @@ TEST(GraphBlobBridge, PerChannelScaleTablesAreCopiedIntoTheArenaAndTheI8ChainRun
     const auto* got = static_cast<const std::int8_t*>(infr_graph_slot_data(&b.graph, output_index));
     ASSERT_NE(nullptr, got);
     ASSERT_EQ(expect.size(), static_cast<std::size_t>(b.slots[output_index].elem_count));
-    for (std::size_t i = 0; i < expect.size(); ++i) {
-        EXPECT_EQ(static_cast<int>(static_cast<std::int8_t>(expect[i])), static_cast<int>(got[i])) << "element " << i;
-    }
+    infr_test::expect_i8_buffers_parity(reinterpret_cast<const std::int8_t*>(expect.data()), got, expect.size(),
+                                        "k2_i8_conv via plan/build");
 }
 
 TEST(GraphBlobBridge, EveryFusedActivationLowersToARunnableChain) {

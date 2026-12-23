@@ -21,6 +21,8 @@
 
 #include <infinfer/infinfer.h>
 
+#include "parity_harness.hpp"
+
 namespace {
 
 constexpr size_t kWorkspaceBytes = 4096U;
@@ -260,9 +262,7 @@ void expect_conv_i8(uint32_t in_h, uint32_t in_w, uint32_t in_c, uint32_t out_c,
     const auto want = reference_conv_i8(input_data, in_h, in_w, in_c, filter_data, out_h, out_w, out_c, kh, kw, stride,
                                         stride, pad, pad, groups, with_bias ? &bias_data : nullptr, weight_scales,
                                         input_scale, output_scale, output_zero_point, input_zero_point);
-    for (size_t i = 0; i < want.size(); ++i) {
-        EXPECT_EQ(static_cast<int>(want[i]), static_cast<int>(output_data[i])) << "element " << i;
-    }
+    infr_test::expect_i8_buffers_parity(want.data(), output_data.data(), want.size(), "conv2d_i8 reference");
 }
 
 // The asymmetric case, which is the one real exported models actually use: TFLite picks

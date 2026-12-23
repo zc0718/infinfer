@@ -55,6 +55,7 @@ TEST(BackendFcDot, AnswersInBothConfigurations) {
 }
 
 TEST(BackendFcDot, TheInt8CapabilitiesAlsoAnswerInBothConfigurations) {
+  const int no_vendor = infr_backend_present() == 0 && infr_backend_conv2d_f32_present() == 0;
   /* The int8 capabilities are asked the same question the float one is, and the answer has to be
    * usable without an `#ifdef`: a caller decides whether to build the arguments from the size the
    * query returns, and a configuration that has no backend must say "zero bytes" rather than
@@ -74,7 +75,7 @@ TEST(BackendFcDot, TheInt8CapabilitiesAlsoAnswerInBothConfigurations) {
   const uint32_t conv_scratch = infr_backend_conv2d_i8_scratch_bytes(8U, 8U, 4U, 4U, 3U, 3U, 1U);
   const uint32_t dw_scratch = infr_backend_conv2d_i8_scratch_bytes(8U, 8U, 4U, 4U, 3U, 3U, 4U);
   const uint32_t fc_scratch = infr_backend_fc_i8_scratch_bytes(64U, 8U);
-  if (infr_backend_present() == 0) {
+  if (no_vendor) {
     EXPECT_EQ(0U, conv_scratch) << "no backend must ask for no scratch";
     EXPECT_EQ(0U, dw_scratch) << "the depthwise form answers the same way";
     EXPECT_EQ(0U, fc_scratch) << "and so does the fully-connected query";
@@ -95,12 +96,12 @@ TEST(BackendFcDot, TheInt8CapabilitiesAlsoAnswerInBothConfigurations) {
    * 行为，且与上面的浮点兄弟一致，所以这里是断言而不是"修掉"：一个会校验实参的桩，等于在一个它
    * 无物可调的配置里声称自己知道什么样的调用是合法的。空指针检查在 `#if` 的另一侧，那才是它该在
    * 的地方。 */
-  if (infr_backend_present() == 0) {
+  if (no_vendor) {
     EXPECT_EQ(INFR_ERR_NOT_IMPLEMENTED, infr_backend_conv2d_i8(nullptr));
     EXPECT_EQ(INFR_ERR_NOT_IMPLEMENTED, infr_backend_fc_i8(nullptr));
   }
 
-  if (infr_backend_present() == 0) {
+  if (no_vendor) {
     std::vector<std::int8_t> in(64U, 1);
     std::vector<std::int8_t> filter(8U * 64U, 1);
     std::vector<std::int8_t> out(8U, 0);

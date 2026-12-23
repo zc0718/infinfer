@@ -405,6 +405,9 @@ void build_reference(Case *c, Run run, Out *want) {
  */
 TEST(Conv2dVariantMatrix, F32ShapesAndScratchCapacitiesMatchScalarBitwise) {
   ASSERT_EQ(INFR_OK, infr_kernel_init());
+  if (infr_backend_conv2d_f32_present() != 0) {
+    GTEST_SKIP() << "a vendor f32 convolution owns the whole call and uses no scalar scratch";
+  }
   ASSERT_EQ(INFR_OK, infr_kernel_set_tier(INFR_TIER_SCALAR));
 
   const Geometry shapes[] = {
@@ -715,6 +718,11 @@ TEST(Conv2dVariantMatrix, EveryShapeTakesTheExpectedBranch) {
 
   for (const Geometry &g : f32_shapes) {
     SCOPED_TRACE(g.name);
+    if (infr_backend_conv2d_f32_present() != 0) {
+      /* A vendor f32 convolution takes the whole call before the scalar/AUTOVEC
+       * shims; that path is covered by the vendor-aware convolution tests. */
+      continue;
+    }
     F32Case c{};
     c.g = g;
     build_shapes(&c);

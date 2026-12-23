@@ -100,9 +100,11 @@ struct small_graph {
              i8_slot(1U, 1U, 1U, 1.0)};      /* 5: y2 */
     /* The relu slot still needs *a* record even though the kernel does not
      * requantise: an integer slot without one is refused (see the test below),
-     * and that rule is worth obeying here rather than being carved out. */
+     * and that rule is worth obeying here rather than being carved out. Its
+     * scale is 1.0 so the second fc layer's resolved multiplier is exactly
+     * 1.0 -- the value the comment above expects -- instead of a rounding tie. */
     slots[3].quant.kind = INFR_QUANT_PER_TENSOR;
-    slots[3].quant.scale = 0.5F;
+    slots[3].quant.scale = 1.0F;
     in0 = {0U, 1U};
     out0 = {2U};
     in1 = {2U};

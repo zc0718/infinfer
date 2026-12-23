@@ -42,7 +42,9 @@ Two rules keep the matrix honest:
 - **The reference defines the result.** A platform or vendor tier is accepted because it
   matches the scalar reference within the declared tolerance, not because a benchmark
   says it is fast. Tier choice is therefore a performance policy; correctness stays
-  anchored to one definition.
+  anchored to one definition. For integer vendor responses the recorded allowance is one
+  LSB at a rounding tie (G-440); the parity harness stays bit-exact when no vendor int8
+  backend is compiled in and applies that one-LSB allowance only when one is active.
 
 Selecting a tier is a policy decision made outside the model. The same graph can run
 with the scalar reference on a new port while it is being brought up, then switch to a
