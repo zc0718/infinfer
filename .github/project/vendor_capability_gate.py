@@ -14,15 +14,19 @@ The gate has two halves:
       create/delete calls. A repeated forward with unchanged weights must create zero and
       delete zero operators; changing a weight, bias or scale byte must invalidate the cached
       handle and recreate it.
+  C3  the vendor int8 fully-connected parity test and the graph input/output zero-point
+      correction test stay present, so the evidence for the C-03 fc_i8 closure is not lost.
 
 `--selftest` proves C1 can turn red for a missing capability, an extra capability and a wrong
-condition, and that C2 can turn red when cache reuse is disabled.
+condition, C2 can turn red when cache reuse is disabled, and C3 can turn red when an evidence
+test disappears.
 
 C-03：厂商能力声明必须与编译后的查询面一致，且稳态前向不得逐次创建/销毁 XNNPACK 算子。
 第一半用真实 `infr_backend_descriptor_query` 在四种编译配置下核对矩阵中每个 `done` 格与
 生成表；第二半把 `xnnpack_ops.c` 与一个计数版模拟 XNNPACK 一起编译，证明重复前向的
-create/delete 为 0，而权重、偏置或尺度字节变化会重建句柄。`--selftest` 提供三类能力
-红灯与缓存复用被关掉时的红灯证明。
+create/delete 为 0，而权重、偏置或尺度字节变化会重建句柄；第三半把 vendor fc_i8 对拍与
+非零输入/输出零点图用例钉在证据面。`--selftest` 提供三类能力红灯、缓存复用被关掉与证据
+用例被删的红灯证明。
 """
 
 from __future__ import annotations
@@ -607,6 +611,29 @@ def check_xnnpack_cache(source, workdir):
     return [f"C2 cache probe produced no CACHE_GATE_OK: {output!r}"]
 
 
+FC_I8_EVIDENCE_FILES = (
+    ROOT / "test_package" / "test" / "unit" / "backend_fc_dot.cpp",
+    ROOT / "test_package" / "test" / "unit" / "graph_i8_exec.cpp",
+)
+FC_I8_EVIDENCE_TOKENS = (
+    "TEST(BackendFcDot, Int8MatchesTheScalarReferenceWhenPresent)",
+    "TEST(GraphI8Exec, AnInt8FcFoldsInputZeroPointIntoTheAccumulatorBias)",
+)
+
+
+def check_fc_i8_evidence(paths=FC_I8_EVIDENCE_FILES, tokens=FC_I8_EVIDENCE_TOKENS):
+    texts = []
+    for path in paths:
+        if not pathlib.Path(path).is_file():
+            return [f"C3 evidence file {path} does not exist"]
+        texts.append(pathlib.Path(path).read_text(encoding="utf-8"))
+    joined = "\n".join(texts)
+    missing = [token for token in tokens if token not in joined]
+    if missing:
+        return [f"C3 fc_i8 evidence test(s) missing: {missing}"]
+    return []
+
+
 def _load_inputs():
     matrix = yaml.safe_load(MATRIX.read_text(encoding="utf-8"))
     rows = matrix_rows(matrix)
@@ -620,6 +647,7 @@ def audit():
     if not rows:
         return ["C1 matrix.yml has no usable backend_capabilities rows"]
     problems += check_alignment(rows, inc_text)
+    problems += check_fc_i8_evidence()
     with tempfile.TemporaryDirectory(prefix="vendor-capability-") as workdir:
         work = pathlib.Path(workdir)
         problems += check_capability_queries(rows, inc_text, work)
@@ -702,6 +730,22 @@ def selftest():
             else:
                 failures += 1
                 print("[vendor-capability:selftest] FAIL cache reuse disabled was not red")
+
+        # Evidence red proof: drop one pinned fc_i8 test token from a fixture copy.
+        evidence_good = work / "evidence_good.c"
+        evidence_missing = work / "evidence_missing.c"
+        evidence_good.write_text("\n".join(FC_I8_EVIDENCE_TOKENS) + "\n", encoding="utf-8")
+        evidence_missing.write_text(FC_I8_EVIDENCE_TOKENS[0] + "\n", encoding="utf-8")
+        good_problems = check_fc_i8_evidence((evidence_good,), FC_I8_EVIDENCE_TOKENS)
+        missing_problems = check_fc_i8_evidence((evidence_missing,), FC_I8_EVIDENCE_TOKENS)
+        if good_problems:
+            failures += 1
+            print(f"[vendor-capability:selftest] FAIL evidence fixture should pass, got {good_problems}")
+        elif missing_problems:
+            print(f"[vendor-capability:selftest] PASS evidence test missing -> {missing_problems[0][:90]}")
+        else:
+            failures += 1
+            print("[vendor-capability:selftest] FAIL missing fc_i8 evidence was not red")
 
     print(f"[vendor-capability:selftest] {'OK' if not failures else 'FAIL'} ({failures} failure(s))")
     return 0 if not failures else 1

@@ -470,20 +470,39 @@ infr_status builtin_execute_fc(infr_graph* graph, const infr_graph_node* node, v
         }
         const int32_t* bias =
             node->input_count == 3U ? static_cast<const int32_t*>(graph->data[node->inputs[2]]) : nullptr;
+        const int32_t input_zero_point = xs.quant.zero_point;
         bool vendor_ran = resolved.requant_multiplier_q31 != 0;
         if (vendor_ran) {
             const uint32_t need = infr_backend_fc_i8_scratch_bytes(xs.cols, ys.cols);
-            const size_t vendor_mark = infr_workspace_mark(graph->workspace);
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch_ws = borrow_workspace(graph, &empty_workspace);
+            const size_t vendor_mark = infr_workspace_mark(scratch_ws);
             void* vendor_scratch = nullptr;
+            void* corrected_raw = nullptr;
+            const int32_t* vendor_bias = bias;
             if (need != 0U) {
-                vendor_ran =
-                    infr_workspace_alloc(graph->workspace, need, alignof(std::int32_t), &vendor_scratch) == INFR_OK;
+                vendor_ran = infr_workspace_alloc(scratch_ws, need, alignof(std::int32_t), &vendor_scratch) == INFR_OK;
+            }
+            if (vendor_ran && input_zero_point != 0) {
+                vendor_ran = infr_workspace_alloc(scratch_ws, static_cast<size_t>(ys.cols) * sizeof(int32_t),
+                                                  alignof(std::int32_t), &corrected_raw) == INFR_OK;
+                if (vendor_ran) {
+                    auto* corrected = static_cast<int32_t*>(corrected_raw);
+                    for (uint32_t c = 0U; c < ys.cols; ++c) {
+                        int32_t weight_sum = 0;
+                        for (uint32_t i = 0U; i < xs.cols; ++i) {
+                            weight_sum += static_cast<int32_t>(wi[(static_cast<size_t>(c) * xs.cols) + i]);
+                        }
+                        corrected[c] = (bias != nullptr ? bias[c] : 0) - input_zero_point * weight_sum;
+                    }
+                    vendor_bias = corrected;
+                }
             }
             for (uint32_t r = 0U; vendor_ran && r < ys.rows; ++r) {
                 infr_backend_fc_i8_args args{};
                 args.input = xi + (r * xs.cols);
                 args.filter = wi;
-                args.bias = bias;
+                args.bias = vendor_bias;
                 args.output = yi + (r * ys.cols);
                 args.terms = xs.cols;
                 args.out_c = ys.cols;
@@ -495,12 +514,12 @@ infr_status builtin_execute_fc(infr_graph* graph, const infr_graph_node* node, v
                 vendor_ran = infr_backend_fc_i8(&args) == INFR_OK;
             }
             if (vendor_ran) {
-                (void)infr_workspace_release(graph->workspace, vendor_mark);
+                (void)infr_workspace_release(scratch_ws, vendor_mark);
                 return INFR_OK;
             }
-            (void)infr_workspace_release(graph->workspace, vendor_mark);
+            (void)infr_workspace_release(scratch_ws, vendor_mark);
         }
-        if (bias != nullptr) {
+        if (bias != nullptr || input_zero_point != 0) {
             const infr_kernel_desc* dot_body = find_kernel_body("dot", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR);
             const infr_kernel_desc* requant_body = find_kernel_body("requant", INFR_DTYPE_I32, INFR_QUANT_PER_TENSOR);
             if (dot_body == nullptr || requant_body == nullptr) {
@@ -515,7 +534,14 @@ infr_status builtin_execute_fc(infr_graph* graph, const infr_graph_node* node, v
                     if (status != INFR_OK) {
                         return status;
                     }
-                    const int32_t column_bias = bias[c];
+                    int32_t column_bias = bias != nullptr ? bias[c] : 0;
+                    if (input_zero_point != 0) {
+                        int32_t weight_sum = 0;
+                        for (uint32_t i = 0U; i < xs.cols; ++i) {
+                            weight_sum += static_cast<int32_t>(wi[(static_cast<size_t>(c) * xs.cols) + i]);
+                        }
+                        column_bias -= input_zero_point * weight_sum;
+                    }
                     const void* requant_inputs[2] = {&accumulator, &column_bias};
                     void* requant_outputs[1] = {yi + (r * ys.cols + c)};
                     status = requant_body->fn(requant_inputs, requant_outputs, 1U, &resolved);

@@ -7,6 +7,8 @@
 
 #include <infinfer/infinfer.h>
 #include <infinfer/runtime/backend.h>
+
+#include "parity_harness.hpp"
 // Conan::ImportEnd
 
 /*!
@@ -116,6 +118,41 @@ TEST(BackendFcDot, TheInt8CapabilitiesAlsoAnswerInBothConfigurations) {
     EXPECT_EQ(INFR_ERR_NOT_IMPLEMENTED, infr_backend_fc_i8(&args))
         << "an absent backend must say so rather than compute";
   }
+}
+
+TEST(BackendFcDot, Int8MatchesTheScalarReferenceWhenPresent) {
+    const uint32_t need = infr_backend_fc_i8_scratch_bytes(4U, 2U);
+    if (infr_backend_present() == 0 && infr_backend_conv2d_f32_present() == 0) {
+        GTEST_SKIP() << "no vendor int8 fully-connected backend compiled in";
+    }
+    /* The graph layer folds a non-zero input zero point into the per-output
+     * bias before calling this seam: with input zero point 2, filter row sums
+     * 2 and 3, and zero caller bias, the corrected bias is {-4, -6}. The raw
+     * dots of {3, -1, 0, 0} are {2, -2}; after correction {-2, -8}; ratio 0.5
+     * plus output zero point 1 gives {0, -3}. */
+    const std::int8_t input[4] = {3, -1, 0, 0};
+    const std::int8_t filter[8] = {1, 1, 0, 0, 0, 2, 1, 0};
+    const std::int32_t bias[2] = {-4, -6};
+    std::int8_t out[2] = {0, 0};
+    std::vector<std::uint8_t> scratch(need, 0U);
+    infr_quant quant{};
+    quant.kind = INFR_QUANT_PER_TENSOR;
+    infr_quant_set_requant(&quant, 0.5);
+    infr_backend_fc_i8_args args{};
+    args.input = input;
+    args.filter = filter;
+    args.bias = bias;
+    args.output = out;
+    args.terms = 4U;
+    args.out_c = 2U;
+    args.multiplier_q31 = quant.requant_multiplier_q31;
+    args.shift = quant.requant_shift;
+    args.output_zero_point = 1;
+    args.scratch = need != 0U ? scratch.data() : nullptr;
+    args.scratch_bytes = need;
+    ASSERT_EQ(INFR_OK, infr_backend_fc_i8(&args));
+    const std::int8_t expected[2] = {0, -3};
+    infr_test::expect_i8_buffers_parity(expected, out, 2U, "vendor fc_i8 zero-point-corrected bias");
 }
 
 TEST(BackendFcDot, MatchesTheScalarReferenceWhenPresent) {

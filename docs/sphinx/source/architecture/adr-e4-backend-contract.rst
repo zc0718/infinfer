@@ -115,8 +115,17 @@ Compatibility and evidence
   cell answers and refusal codes. ``vendor_gate.py`` covers off/on symbol
   presence, V5 matrix/query checks and V6 both-enabled refusal;
   ``vendor_capability_gate.py`` checks the generated capability table, query
-  answers and the steady-state cache counters, with selftests for each failure
-  class.
+  answers, the steady-state cache counters and the preserved C-03 int8
+  fully-connected evidence tests, with selftests for each failure class.
+- The C-03 fully-connected closure folds a non-zero input zero point into the
+  per-output-channel accumulator bias
+  (``bias[c] - input_zero_point * sum(weight[c, :])``) for both the vendor
+  ``infr_backend_fc_i8`` path and the scalar dot/requant fallback.
+  ``GraphI8Exec.AnInt8FcFoldsInputZeroPointIntoTheAccumulatorBias`` and
+  ``BackendFcDot.Int8MatchesTheScalarReferenceWhenPresent`` pin the graph and
+  vendor parity behavior; ``vendor_capability_gate.py`` C3 fails if either
+  test disappears. The general descriptor ``prepare``/``run``/``release``
+  callbacks remain optional placeholders tracked by the lifecycle milestone.
 - The regression radius is the backend header, the static registry and
   capability table, client backends and vendor adapters plus their gates.
   Kernel signatures, blob formats and the default scalar/autovec paths are

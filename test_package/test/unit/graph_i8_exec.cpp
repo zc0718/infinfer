@@ -6,6 +6,8 @@
 #include <vector>
 
 #include <infinfer/infinfer.h>
+
+#include "parity_harness.hpp"
 // Conan::ImportEnd
 
 /*!
@@ -310,6 +312,52 @@ TEST(GraphI8Exec, AnInt8FcAddsInt32BiasBeforeTheSingleRequantization) {
   const auto *y = static_cast<const std::int8_t *>(infr_graph_slot_data(&graph, 3U));
   EXPECT_EQ(2, y[0]);
   EXPECT_EQ(1, y[1]);
+}
+
+TEST(GraphI8Exec, AnInt8FcFoldsInputZeroPointIntoTheAccumulatorBias) {
+  /* A quantised input with zero point 2 contributes `zero_point * sum(w)`
+   * to the raw integer dot product; the layer must subtract it in the
+   * accumulator bias before requantising. The output zero point is also
+   * non-zero, so this case exercises both zero points in one call:
+   * row 0: dot=3*1 + (-1)*1=2, correction -2*(1+1)=-4 -> acc=-2, *0.5+1=0;
+   * row 1: dot=3*0 + (-1)*2 + 0*1=-2, correction -2*(0+2+1)=-6 -> acc=-8,
+   * *0.5+1=-3.
+   *
+   * 非零输入零点 2 会给整数点积贡献 `zero_point * sum(w)`，图层必须在累加偏置里
+   * 先减掉它再再量化。输出零点也非零，一例同时覆盖两个零点：
+   * 第 0 行 dot=3*1+(-1)*1=2，校正 -2*(1+1)=-4 -> acc=-2，*0.5+1=0；
+   * 第 1 行 dot=3*0+(-1)*2+0*1=-2，校正 -2*(0+2+1)=-6 -> acc=-8，*0.5+1=-3。 */
+  ASSERT_EQ(INFR_OK, infr_kernel_init());
+  infr_graph_slot slots[3] = {
+      i8_slot(4U, 1U, 4U, 1.0), i8_slot(8U, 2U, 4U, 1.0, true), i8_slot(2U, 1U, 2U, 2.0)};
+  slots[0].quant.zero_point = 2;
+  slots[2].quant.zero_point = 1;
+  const std::uint32_t inputs[2] = {0U, 1U};
+  const std::uint32_t outputs[1] = {2U};
+  const infr_graph_node node = {.op = "fc",
+                                .inputs = inputs,
+                                .input_count = 2U,
+                                .outputs = outputs,
+                                .output_count = 1U};
+  alignas(8) std::uint8_t workspace_bytes[kLegBytes] = {};
+  infr_workspace workspace{};
+  ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+  alignas(8) std::uint8_t state_bytes[kLegBytes] = {};
+  infr_state_region state{};
+  ASSERT_EQ(INFR_OK, infr_state_init(&state, state_bytes, sizeof(state_bytes)));
+  infr_graph graph{};
+  ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 3U, &node, 1U, &workspace,
+                                     nullptr, &state));
+  auto *x = static_cast<std::int8_t *>(infr_graph_slot_data(&graph, 0U));
+  auto *w = static_cast<std::int8_t *>(infr_graph_slot_data(&graph, 1U));
+  const std::int8_t input[4] = {3, -1, 0, 0};
+  const std::int8_t weights[8] = {1, 1, 0, 0, 0, 2, 1, 0};
+  std::memcpy(x, input, sizeof(input));
+  std::memcpy(w, weights, sizeof(weights));
+  ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+  const auto *y = static_cast<const std::int8_t *>(infr_graph_slot_data(&graph, 2U));
+  const std::int8_t expected[2] = {0, -3};
+  infr_test::expect_i8_buffers_parity(expected, y, 2U, "fc input zero point correction");
 }
 
 TEST(GraphI8Exec, TrainingRefusesNarrowSlotsBeforeAllocating) {
