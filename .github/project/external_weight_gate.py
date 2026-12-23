@@ -133,6 +133,7 @@ ADR_TOKENS = (
     "INFR_WEIGHT_K_MAJOR_TILE4",
     "INFR_ERR_UNSUPPORTED",
     "EVAL",
+    "cross_target_external_blob.py",
 )
 
 CAPI_TOKENS = (

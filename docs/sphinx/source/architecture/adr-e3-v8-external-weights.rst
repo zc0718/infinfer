@@ -7,9 +7,10 @@ Format v8 and external weights (ADR-E3)
    ``INFR_SECTION_TENSORS`` is laid out, who owns the payload bytes, how C-02.1/C-02.2
    bind verified inline and payload-less records to runtime slots, and what remains open
    in C-02.
-   **Not here:** prepacked weight layouts emitted at import time, cross-target loading of
-   one blob, or wall-clock load timing; C-02 keeps structural counts and leaves those
-   explicit deliverables rather than implicit promises of v8.
+   **Not here:** prepacked weight layouts emitted at import time or wall-clock load/pack
+   timing on a target; C-02 keeps structural counts, proves the same v8 blob on host and
+   ARMv7/QEMU, and leaves timing claims to the evidence ladder rather than implicit
+   promises of v8.
 
 Decision
 --------
@@ -240,11 +241,14 @@ reports ``state_bytes == 1024``, allocates 1024 state bytes and copies one const
 are structural counts (image, leg and copy), not wall-clock load timings or target pack
 counts.
 
-Remaining C-02 items are prepack emission at import time, measured wall-clock load-time and
-forward pack-count reductions on targets, and cross-target loading of the same blob.
-Existing inline-weight graphs and old readers are unaffected; a v7 or older reader
-refuses v8 by version, and a v8 reader that sees a table in a graph without external
-slots still reports it accurately rather than silently dropping it.
+Import-time tile4 emission is a recorded no-go decision (G-668): the measured upper
+bound was below the 3% gate and tiled payloads would be silently wrong on x86/RVV.
+The same v8 blob is consumed on the host and on the house ARMv7 Linux/QEMU leg with
+identical output bits and zero-copy structure. Remaining C-02 evidence is target-side
+load-time/pack-count measurement under the C-05 evidence policy (no wall-clock claim
+below L4/L5). Existing inline-weight graphs and old readers are unaffected; a v7 or
+older reader refuses v8 by version, and a v8 reader that sees a table in a graph
+without external slots still reports it accurately rather than silently dropping it.
 
 Evidence
 --------
@@ -269,6 +273,11 @@ Evidence
 - ``test_package/test/unit/blob_graph_public.cpp`` checks that ``prepack_bytes`` reports
   the 15872 eligible row-major conv2d bytes in ``detector.blob`` and drops to zero after
   every weight slot carries the tile4 flag.
+- ``.github/project/qa/prep/cross_target_external_blob.py`` builds one v8 container
+  with a payload-less external slot and runs the same blob through the product library
+  on the host and on the house ``arm-toolchain/11.3.rel1`` ARMv7 Linux/QEMU leg,
+  requiring identical output bits, zero state/constant copies and the bound pointer;
+  ``--selftest`` tampers caller bytes and requires refusal.
 - ``.github/project/external_weight_gate.py`` pins the public header declarations,
   source paths, named evidence tests and documentation tokens, with ``--selftest``
   fixtures proving each rule can turn red.

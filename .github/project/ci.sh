@@ -212,6 +212,16 @@ else
     python3 .github/project/qa/prep/cross_build_vendor.py --available 2>&1 | sed 's/^\[cross\]/[ci] cross_build_vendor/'
 fi
 
+# C-02.6: one v8 external-weight blob, host and house ARMv7 Linux/QEMU consumer. The same
+# blob and caller bytes must produce the same zero-copy structure and output bits. A runner
+# without the house compiler/qemu-arm prints why it skipped; a toolchain gap is not a red gate.
+if python3 .github/project/qa/prep/cross_target_external_blob.py --available >/dev/null 2>&1; then
+    echo "--- qa/prep/cross_target_external_blob.py --selftest"
+    python3 .github/project/qa/prep/cross_target_external_blob.py --selftest || status=1
+else
+    python3 .github/project/qa/prep/cross_target_external_blob.py --available 2>&1 | sed 's/^\[cross-target\]/[ci] cross_target_external_blob/'
+fi
+
 # S3.7a：门限是"证据 → 决策"的一个点。这条腿**不是**计时：它读记录下来的六个点、重算区间，并在
 # 源码与证据不一致时报红。把它留在 CI 里而不是留在某人的记忆里，是因为"注释说这个数是从测量来的"
 # 是唯一一种不会失败的证据——数字可以漂走，而注释看起来仍然成立。
