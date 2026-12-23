@@ -40,7 +40,8 @@ guards:
 - ``format/blob_graph.h`` -- graph image decoding, planning, needs-vs-caps preflight
   (``infr_blob_graph_plan_preflight``), the deterministic Plan report
   (``infr_blob_graph_plan_report``, including opt-in P1 reuse, P2 reachability DCE,
-  bounded constant folding, P3 fusion decisions and P4 vendor/fallback decisions; see
+  bounded constant folding, P3 fusion decisions, P4 vendor/fallback decisions and
+  row-major conv2d ``prepack_bytes`` accounting; see
   :doc:`../architecture/adr-e1-plan-stage`), the matching P0/P2 table emitter
   (``infr_blob_graph_build_plan``), the plan-aware constants fill
   (``infr_blob_graph_constants_plan``), v8 external-weight slot binding

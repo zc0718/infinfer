@@ -223,8 +223,13 @@ geometry, an F16 pair, or a path that would fall back to a single-window or vend
 is refused with ``INFR_ERR_UNSUPPORTED`` rather than read as rows. Row-major filters keep
 the existing one-time workspace pack fallback unchanged.
 
-Remaining C-02 items are prepack emission/plan accounting at import or plan time,
-measured RAM/load-time/pack-count reductions, and cross-target loading of the same blob.
+``infr_plan_report.prepack_bytes`` accounts for the eligible row-major F32
+unquantized conv2d filter bytes whose shapes satisfy the tile4 multiples (the same
+condition the packed consumer requires); already-tiled filters are excluded, so a
+prepacked image reports zero caller prepack bytes.
+
+Remaining C-02 items are prepack emission at import time, measured
+RAM/load-time/pack-count reductions, and cross-target loading of the same blob.
 Existing inline-weight graphs and old readers are unaffected; a v7 or older reader
 refuses v8 by version, and a v8 reader that sees a table in a graph without external
 slots still reports it accurately rather than silently dropping it.
@@ -248,6 +253,9 @@ Evidence
 - ``test_package/test/unit/graph_conv2d_f32.cpp`` checks that a ``K_MAJOR_TILE4`` filter
   is refused with ``INFR_ERR_UNSUPPORTED`` on a build without a packed consumer while the
   row-major path stays correct and the output/workspace are untouched.
+- ``test_package/test/unit/blob_graph_public.cpp`` checks that ``prepack_bytes`` reports
+  the 15872 eligible row-major conv2d bytes in ``detector.blob`` and drops to zero after
+  every weight slot carries the tile4 flag.
 - ``.github/project/external_weight_gate.py`` pins the public header declarations,
   source paths, named evidence tests and documentation tokens, with ``--selftest``
   fixtures proving each rule can turn red.

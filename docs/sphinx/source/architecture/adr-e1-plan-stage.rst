@@ -283,9 +283,11 @@ A1.2 implements the P0 report skeleton in ``src/format/blob_graph.cpp``:
 - ``infr_blob_graph_plan_report`` validates options/report records, invokes the existing
   canonical translation and writes the report. P0, P1, P2 (A1.4.1) and P3 (A1.4.2) are
   accepted; any requested pass outside P0|P1|P2|P3 returns ``INFR_ERR_UNSUPPORTED``.
-- P0 leaves ``prepack_bytes``, ``scratch_peak``, ``reused_slot_count``, ``alias_count``
-  and ``dropped_node_count`` at zero; ``state_peak == state_floor`` and
-  ``workspace_peak == workspace_floor``.
+- P0 leaves ``scratch_peak``, ``reused_slot_count``, ``alias_count`` and
+  ``dropped_node_count`` at zero; ``state_peak == state_floor`` and
+  ``workspace_peak == workspace_floor``. ``prepack_bytes`` reports the sum of
+  row-major F32 unquantized conv2d filter bytes whose shapes satisfy the tile4
+  multiples (C-02.4), and is zero when none are eligible or all are already tiled.
 - A1.3.1 implements P1 liveness arithmetic at the report level: read/write intervals over
   translated nodes feed a deterministic strict-non-overlap lane packer, filling
   ``reused_slot_count`` and ``workspace_peak``. A slot may reuse a lane only when the old
@@ -429,9 +431,10 @@ runtime tables:
   ``VENDOR``; unsupported or not-implemented answers fall through to another descriptor
   and finally record ``SCALAR_FALLBACK``. Other ops or non-F32 records record fallback.
 - For ``VENDOR``, ``decision.detail`` bit 0 is the descriptor's ``uses_threads``
-  (fallback detail is zero). The cell has no weight prepack or scratch requirement in
-  this slice, so ``prepack_bytes`` and ``scratch_peak`` remain zero; unknown query errors
-  are returned rather than hidden. No runtime execution policy changes.
+  (fallback detail is zero). The add/mul cell has no weight prepack or scratch requirement,
+  so it adds nothing to ``prepack_bytes`` or ``scratch_peak``; conv2d prepack accounting
+  is independent of P4; unknown query errors are returned rather than hidden. No runtime
+  execution policy changes.
 - Tests cover the capability-query-derived choice, deterministic record order, short
   decision arrays, P4 table extents, forward output after ``build_plan`` and
   ``constants_plan``, and P4 option refusal paths.
