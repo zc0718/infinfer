@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "claim_level": "instruction/correctness evidence only; no qemu timing as chip performance",
+  "toolchain": {
+    "compiler": "riscv64-buildroot-linux-gnu-gcc.br_real (Buildroot 2021.11-18033-g83947c7bb6) 14.3.0",
+    "triplet": "riscv64-buildroot-linux-gnu",
+    "package": "rv-toolchain/14.3.rel1"
+  },
+  "qemu": "qemu-riscv64 version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.18)",
+  "vlen_rows": [
+    {
+      "vlen_bits": 128,
+      "result": "VLEN_MATRIX_OK vlen=128 platform_vlen=128 cells=23"
+    },
+    {
+      "vlen_bits": 256,
+      "result": "VLEN_MATRIX_OK vlen=256 platform_vlen=256 cells=23"
+    },
+    {
+      "vlen_bits": 512,
+      "result": "VLEN_MATRIX_OK vlen=512 platform_vlen=512 cells=23"
+    }
+  ],
+  "cells_checked": 23,
+  "matrix_review": {
+    "counts": {
+      "done": 23,
+      "na": 19,
+      "todo": 22
+    },
+    "done_cells": 23,
+    "todo_cells": 22,
+    "na_cells": 19,
+    "todo_fp16": [
+      "relu/fp16/none",
+      "fc/fp16/none",
+      "add/fp16/none",
+      "mul/fp16/none",
+      "sub/fp16/none",
+      "maximum/fp16/none",
+      "minimum/fp16/none",
+      "div/fp16/none",
+      "leaky_relu/fp16/none",
+      "exp/fp16/none",
+      "shift/fp16/none",
+      "rsqrt/fp16/none",
+      "tanh/fp16/none",
+      "sum/fp16/none",
+      "scale/fp16/none",
+      "max/fp16/none"
+    ],
+    "todo_int8": [
+      "add/int8/tensor",
+      "mul/int8/tensor",
+      "sub/int8/tensor",
+      "lut/int8/tensor",
+      "minimum/int8/none",
+      "scale/int8/tensor"
+    ],
+    "todo_other": [],
+    "na_cells_list": [
+      "relu_grad/fp32/none",
+      "requant/i32/tensor",
+      "dequantize_i4/int8/group",
+      "fc_i4/int8/group",
+      "leaky_relu_grad/fp32/none",
+      "mul_grad/fp32/none",
+      "copy/fp32/none",
+      "copy/int8/none",
+      "copy/fp16/none",
+      "exp_grad/fp32/none",
+      "softmax_row/int8/tensor",
+      "rsqrt_grad/fp32/none",
+      "sigmoid/fp32/none",
+      "sigmoid/int8/tensor",
+      "sigmoid/fp16/none",
+      "sigmoid_grad/fp32/none",
+      "tanh_grad/fp32/none",
+      "dwconv3x3/fp32/none",
+      "dwconv3x3/fp16/none"
+    ]
+  },
+  "note": "D-07(a): in-tree RVV stays the bare-metal fallback/oracle; int8 elementwise todo cells and fp16 vector todo cells remain open by trigger, while the 19 na cells are recorded as not-applicable for this tier."
+}

@@ -96,6 +96,7 @@ Contents
    evidence/gallery
    evidence/performance
    evidence/budget-and-specialization
+   evidence/rvv-vlen-and-matrix
 
 .. toctree::
    :maxdepth: 1

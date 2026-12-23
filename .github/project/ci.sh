@@ -222,6 +222,20 @@ else
     python3 .github/project/qa/prep/cross_target_external_blob.py --available 2>&1 | sed 's/^\[cross-target\]/[ci] cross_target_external_blob/'
 fi
 
+# C-04: the RVV done cells across QEMU VLEN 128/256/512 and the runtime VLEN query.
+# The committed record is checked on every runner; the QEMU legs run when the house RV
+# compiler and qemu-riscv64 are present and otherwise name the skip.
+echo "--- qa/prep/vlen_matrix.py --check"
+python3 .github/project/qa/prep/vlen_matrix.py --check || status=1
+if python3 .github/project/qa/prep/vlen_matrix.py --available >/dev/null 2>&1; then
+    echo "--- qa/prep/vlen_matrix.py"
+    python3 .github/project/qa/prep/vlen_matrix.py || status=1
+    echo "--- qa/prep/vlen_matrix.py --selftest"
+    python3 .github/project/qa/prep/vlen_matrix.py --selftest || status=1
+else
+    python3 .github/project/qa/prep/vlen_matrix.py --available 2>&1 | sed 's/^\[vlen\]/[ci] vlen_matrix/'
+fi
+
 # S3.7a：门限是"证据 → 决策"的一个点。这条腿**不是**计时：它读记录下来的六个点、重算区间，并在
 # 源码与证据不一致时报红。把它留在 CI 里而不是留在某人的记忆里，是因为"注释说这个数是从测量来的"
 # 是唯一一种不会失败的证据——数字可以漂走，而注释看起来仍然成立。

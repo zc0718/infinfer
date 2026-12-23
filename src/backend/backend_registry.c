@@ -84,6 +84,26 @@ typedef struct infr_backend_cap_row {
 #endif
 #endif
 
+/* The runtime VLEN can be wider than the compiler's minimum (`__riscv_v_min_vlen`), and the
+ * platform query promises the VLEN of the machine that answers, not the compile-time floor.
+ * `vsetvli` with an e8/m1 configuration reports VLMAX = VLEN/8; on non-RVV builds the branch is
+ * compiled out and the 0 macro is returned. On a vector build without GNU-style inline asm the
+ * compile-time minimum remains the fallback.
+ *
+ * 运行时 VLEN 可以宽于编译器最小值（`__riscv_v_min_vlen`），而平台查询承诺的是回答者的
+ * 机器 VLEN，不是编译期下限。e8/m1 的 `vsetvli` 报 VLMAX = VLEN/8；非 RVV 构建整段编掉并
+ * 返回 0 宏，矢量构建若没有 GNU 风格内联汇编则退回编译期最小值。 */
+static uint32_t rvv_runtime_vlen_bits(void) {
+#if defined(__riscv_vector) && (defined(__GNUC__) || defined(__clang__))
+    unsigned long vlmax = 0UL;
+    __asm__ volatile("vsetvli %0, zero, e8, m1, ta, ma" : "=r"(vlmax));
+    if (vlmax > 0UL) {
+        return (uint32_t)(vlmax * 8UL);
+    }
+#endif
+    return (uint32_t)INFR_BACKEND_RVV_VLEN_BITS;
+}
+
 static int backend_condition_met(uint8_t condition) {
     switch (condition) {
     case INFR_BACKEND_COND_NONE:
@@ -369,7 +389,7 @@ infr_status infr_backend_platform_query(infr_backend_platform_info *out) {
     out->platform_mask = INFR_BACKEND_TARGET_PLATFORM;
     out->feature_flags =
         INFR_BACKEND_HOST_DSP | INFR_BACKEND_HOST_NEON | INFR_BACKEND_HOST_RVV | INFR_BACKEND_HOST_X86_SIMD;
-    out->vlen_bits = (uint32_t)INFR_BACKEND_RVV_VLEN_BITS;
+    out->vlen_bits = rvv_runtime_vlen_bits();
     out->backend_count = (uint32_t)INFR_BACKEND_DESCRIPTOR_COUNT;
     return INFR_OK;
 }
