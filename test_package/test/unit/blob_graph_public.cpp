@@ -399,7 +399,9 @@ TEST(BlobGraphPublic, PlanReportMatchesP0PlanAndIsDeterministic) {
     EXPECT_EQ(plan.workspace_bytes, first.workspace_peak);
     EXPECT_EQ(0U, first.external_count);
     EXPECT_EQ(0U, first.external_bytes);
-    EXPECT_EQ(0U, first.prepack_bytes);
+    /* detector.blob carries row-major F32 conv2d weights with tile4-eligible shapes:
+     * 4608 + 512 + 2304 + 2304 + 1024 + 512 + 2048 + 1536 + 1024 = 15872 bytes. */
+    EXPECT_EQ(15872U, first.prepack_bytes);
     EXPECT_EQ(0U, first.scratch_peak);
     EXPECT_EQ(0U, first.reused_slot_count);
     EXPECT_EQ(0U, first.alias_count);
@@ -413,6 +415,35 @@ TEST(BlobGraphPublic, PlanReportMatchesP0PlanAndIsDeterministic) {
     options.pass_mask = static_cast<uint32_t>(INFR_PLAN_PASS_P0_CANONICALIZE);
     ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, &options, &second, nullptr));
     EXPECT_EQ(0U, std::memcmp(&first, &second, sizeof(first)));
+}
+
+TEST(BlobGraphPublic, PlanReportExcludesAlreadyTiledWeightsFromPrepackBytes) {
+    std::vector<unsigned char> bytes = read_bytes(fixture_dir() + "/detector.blob");
+    const auto u32_at = [&bytes](std::size_t at) {
+        uint32_t value = 0U;
+        std::memcpy(&value, bytes.data() + at, sizeof value);
+        return value;
+    };
+    ASSERT_EQ(5U, u32_at(8U));
+    ASSERT_EQ(kExpectedNodes, u32_at(12U));
+    ASSERT_EQ(kExpectedSlots, u32_at(16U));
+    std::size_t at = 24U + (kExpectedNodes * 84U);
+    for (uint32_t i = 0U; i < kExpectedSlots; ++i) {
+        ASSERT_LE(at + 60U, bytes.size());
+        const uint32_t byte_len = u32_at(at + 40U);
+        const uint32_t channels = u32_at(at + 56U);
+        if (byte_len != 0U) {
+            bytes[at + 45U] |= 2U; /* SLOT_FLAG_WEIGHT_TILE4 */
+        }
+        at += 60U + static_cast<std::size_t>(byte_len) + (static_cast<std::size_t>(channels) * 4U);
+    }
+    ASSERT_EQ(bytes.size(), at);
+
+    infr_blob_graph blob{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<uint32_t>(bytes.size()), &blob));
+    infr_plan_report report{};
+    ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, nullptr, &report, nullptr));
+    EXPECT_EQ(0U, report.prepack_bytes);
 }
 
 TEST(BlobGraphPublic, BuildPlanMatchesP0ReportAndRefusesBadStorage) {
