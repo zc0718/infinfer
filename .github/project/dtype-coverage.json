@@ -20,7 +20,7 @@
   "cells": {
     "micro-speech": {
       "f32": {"status": "planned", "gap": "the committed model is int8; no fp32 baseline claim"},
-      "f16": {"status": "planned", "gap": "FP16 scalar reference cells landed (G-769) and the speech block has a host FP16 check, but no committed FP16 model/KAT and tiny FP16 is a should cell"},
+      "f16": {"status": "proven", "claim": "micro-speech-f16-real-model", "proof": "ctest:MicroSpeechFp16.RealWeightsMatchFloatReferenceWithinTolerance"},
       "int8": {"status": "proven", "claim": "micro-speech-real-model", "proof": "local-package-track"}
     },
     "keyword-spotting": {
@@ -65,6 +65,18 @@
     }
   },
   "evidence": {
+    "micro-speech/f16": {
+      "claim": "micro-speech-f16-real-model",
+      "kat": "ctest MicroSpeechFp16.RealWeightsMatchFloatReferenceWithinTolerance",
+      "host": "zc Linux, CPU",
+      "date": "2026-12-24",
+      "structure": {
+        "kind": "real-model-f16-block",
+        "parameters": 16640,
+        "workspace_bytes": 65536,
+        "tensors": "public micro_speech_quantized.tflite weights dequantized to F16: conv 10x8x8 + fc 4x4000"
+      }
+    },
     "micro-speech/int8": {
       "claim": "micro-speech-real-model",
       "kat": "k8_speech (run_kat.py --chain k8; host ctest MicroSpeechCase)",

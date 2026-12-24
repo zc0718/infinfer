@@ -499,6 +499,18 @@
       "level": 2
     },
     {
+      "id": "micro-speech-f16-real-model",
+      "claim": "the public micro_speech classifier weights, dequantized once from micro_speech_quantized.tflite and rounded to F16, run through the product convolution/1x1-convolution path with an F16 RELU and match the float reference computed from the F16-decoded weights within 0.01 absolute on all four logits",
+      "gate": "ctest",
+      "commit": "8470a8b",
+      "host": "zc Linux, CPU",
+      "date": "2026-12-24",
+      "unit": "test_package/test/unit/micro_speech_f16_case.cpp::MicroSpeechFp16.RealWeightsMatchFloatReferenceWithinTolerance",
+      "not_claimed": "derived F16 weight promotion, not a separately trained F16 speech model; no target KAT or silicon timing",
+      "reproduce": "conan create . -s build_type=Debug --build=missing && ctest -R MicroSpeechFp16",
+      "level": 1
+    },
+    {
       "id": "speech-int8-shared-chain",
       "claim": "the DS-CNN keyword-spotting INT8 block path is exercised through the shared cells: asymmetric per-tensor activations and per-channel weights on dense/depthwise conv2d, quantised relu6/hard_swish, mean, matmul, scale and embedding, with the three-record add/sub/mul requantisation helper boundary suite; together with the micro-speech real-model claim this closes the tiny family INT8 target cells at block level",
       "gate": "ctest",
