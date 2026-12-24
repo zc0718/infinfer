@@ -231,6 +231,102 @@ static infr_status k9_vision(infr_kernel_desc *relu16, infr_kernel_desc *relu32,
     return INFR_OK;
 }
 
+static infr_status k9_speech(infr_kernel_desc *relu16, infr_kernel_desc *relu32,
+                             kat_fp16_result *result) {
+    const uint32_t in_dims[4] = {1U, 4U, 4U, 1U};
+    const uint32_t f1_dims[4] = {2U, 3U, 3U, 1U};
+    const uint32_t c1_dims[4] = {1U, 4U, 4U, 2U};
+    const uint32_t pool_dims[4] = {1U, 1U, 1U, 2U};
+    const uint32_t w2_dims[2] = {2U, 3U};
+    const uint32_t row_dims[2] = {1U, 2U};
+    const uint32_t logits_dims[2] = {1U, 3U};
+    static uint16_t in16[16], f1_16[18], w2_16[6], c1_16[32], pool16[2], logits16[3], probs16[3];
+    static float in32[16], f1_32[18], w2_32[6], c1_32[32], pool32[2], logits32[3], probs32[3];
+    static uint8_t ws16_bytes[512], ws32_bytes[512];
+    const float bias1[2] = {0.125F, -0.25F};
+    infr_tensor in16_t, f1_16_t, c1_16_t, pool16_t, row16_t, w2_16_t, logits16_t, probs16_t;
+    infr_tensor in32_t, f1_32_t, c1_32_t, pool32_t, row32_t, w2_32_t, logits32_t, probs32_t;
+    infr_conv2d_params conv;
+    infr_matmul_params mm;
+    infr_softmax_params sm;
+    infr_workspace ws16, ws32;
+    infr_status status;
+
+    k9_fill_f16(in16, 16U, 21U, 0.25F);
+    k9_fill_f16(f1_16, 18U, 22U, 0.1F);
+    k9_fill_f16(w2_16, 6U, 23U, 0.2F);
+    k9_decode(in16, in32, 16U);
+    k9_decode(f1_16, f1_32, 18U);
+    k9_decode(w2_16, w2_32, 6U);
+
+    status = k9_bind(&in16_t, in16, INFR_DTYPE_F16, 4U, in_dims);
+    if (status != INFR_OK) return status;
+    status = k9_bind(&f1_16_t, f1_16, INFR_DTYPE_F16, 4U, f1_dims);
+    if (status != INFR_OK) return status;
+    status = k9_bind(&c1_16_t, c1_16, INFR_DTYPE_F16, 4U, c1_dims);
+    if (status != INFR_OK) return status;
+    status = k9_bind(&pool16_t, pool16, INFR_DTYPE_F16, 4U, pool_dims);
+    if (status != INFR_OK) return status;
+    status = k9_bind(&row16_t, pool16, INFR_DTYPE_F16, 2U, row_dims);
+    if (status != INFR_OK) return status;
+    status = k9_bind(&w2_16_t, w2_16, INFR_DTYPE_F16, 2U, w2_dims);
+    if (status != INFR_OK) return status;
+    status = k9_bind(&logits16_t, logits16, INFR_DTYPE_F16, 2U, logits_dims);
+    if (status != INFR_OK) return status;
+    status = k9_bind(&probs16_t, probs16, INFR_DTYPE_F16, 2U, logits_dims);
+    if (status != INFR_OK) return status;
+    status = k9_workspace(&ws16, ws16_bytes, sizeof ws16_bytes);
+    if (status != INFR_OK) return status;
+
+    conv = k9_conv_params(3U, 3U, 1U, 1U, 2U, 1U);
+    status = infr_conv2d_f32(&in16_t, &f1_16_t, bias1, &conv, &c1_16_t, &ws16);
+    if (status != INFR_OK) return status;
+    status = k9_relu(relu16, c1_16, 32U);
+    if (status != INFR_OK) return status;
+    status = infr_mean_hw_f32(&c1_16_t, &pool16_t, &ws16);
+    if (status != INFR_OK) return status;
+    memset(&mm, 0, sizeof mm);
+    status = infr_matmul_f32(&row16_t, &w2_16_t, &mm, &logits16_t, &ws16);
+    if (status != INFR_OK) return status;
+    memset(&sm, 0, sizeof sm);
+    sm.axis = 1U;
+    status = infr_softmax_f32(&logits16_t, &sm, &probs16_t, &ws16);
+    if (status != INFR_OK) return status;
+
+    status = k9_bind(&in32_t, in32, INFR_DTYPE_F32, 4U, in_dims);
+    if (status != INFR_OK) return status;
+    status = k9_bind(&f1_32_t, f1_32, INFR_DTYPE_F32, 4U, f1_dims);
+    if (status != INFR_OK) return status;
+    status = k9_bind(&c1_32_t, c1_32, INFR_DTYPE_F32, 4U, c1_dims);
+    if (status != INFR_OK) return status;
+    status = k9_bind(&pool32_t, pool32, INFR_DTYPE_F32, 4U, pool_dims);
+    if (status != INFR_OK) return status;
+    status = k9_bind(&row32_t, pool32, INFR_DTYPE_F32, 2U, row_dims);
+    if (status != INFR_OK) return status;
+    status = k9_bind(&w2_32_t, w2_32, INFR_DTYPE_F32, 2U, w2_dims);
+    if (status != INFR_OK) return status;
+    status = k9_bind(&logits32_t, logits32, INFR_DTYPE_F32, 2U, logits_dims);
+    if (status != INFR_OK) return status;
+    status = k9_bind(&probs32_t, probs32, INFR_DTYPE_F32, 2U, logits_dims);
+    if (status != INFR_OK) return status;
+    status = k9_workspace(&ws32, ws32_bytes, sizeof ws32_bytes);
+    if (status != INFR_OK) return status;
+
+    status = infr_conv2d_f32(&in32_t, &f1_32_t, bias1, &conv, &c1_32_t, &ws32);
+    if (status != INFR_OK) return status;
+    status = k9_relu(relu32, c1_32, 32U);
+    if (status != INFR_OK) return status;
+    status = infr_mean_hw_f32(&c1_32_t, &pool32_t, &ws32);
+    if (status != INFR_OK) return status;
+    status = infr_matmul_f32(&row32_t, &w2_32_t, &mm, &logits32_t, &ws32);
+    if (status != INFR_OK) return status;
+    status = infr_softmax_f32(&logits32_t, &sm, &probs32_t, &ws32);
+    if (status != INFR_OK) return status;
+
+    (void)k9_compare(probs32, probs16, 3U, 3U, result);
+    return INFR_OK;
+}
+
 static infr_status k9_detection_segmentation(infr_kernel_desc *relu16,
                                              infr_kernel_desc *relu32,
                                              kat_fp16_result *result) {
@@ -519,6 +615,9 @@ int kat_fp16_run(kat_fp16_result *result) {
     }
 
     status = k9_vision((infr_kernel_desc *)relu16, (infr_kernel_desc *)relu32, result);
+    if (status != INFR_OK) return (int)status;
+    if (result->mismatched != ~0U) return (int)INFR_OK;
+    status = k9_speech((infr_kernel_desc *)relu16, (infr_kernel_desc *)relu32, result);
     if (status != INFR_OK) return (int)status;
     if (result->mismatched != ~0U) return (int)INFR_OK;
     status = k9_detection_segmentation((infr_kernel_desc *)relu16,
