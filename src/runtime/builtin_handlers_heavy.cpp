@@ -427,6 +427,10 @@ infr_status builtin_execute_dequantize_i4(infr_graph* graph, const infr_graph_no
     quant.kind = INFR_QUANT_PER_GROUP;
     quant.channel_count = group_size;
     quant.channel_scales = static_cast<const float*>(graph->data[node->inputs[1]]);
+    const infr_status init = infr_kernel_init();
+    if (init != INFR_OK) {
+        return init;
+    }
     const infr_kernel_desc* body = infr_kernel_find_best("dequantize_i4", INFR_DTYPE_I8, INFR_QUANT_PER_GROUP);
     if (body == nullptr || body->fn == nullptr) {
         return INFR_ERR_UNSUPPORTED;
@@ -457,6 +461,10 @@ infr_status builtin_execute_fc_i4(infr_graph* graph, const infr_graph_node* node
     const uint32_t weight_values = n * k;
     const uint32_t group = weight_values / ss.elem_count;
     const uint32_t scales_per_row = k / group;
+    const infr_status init = infr_kernel_init();
+    if (init != INFR_OK) {
+        return init;
+    }
     const infr_kernel_desc* body = infr_kernel_find_best("fc_i4", INFR_DTYPE_I8, INFR_QUANT_PER_GROUP);
     const uint8_t* packed = static_cast<const uint8_t*>(graph->data[node->inputs[0]]);
     const float* xf = static_cast<const float*>(graph->data[node->inputs[1]]);

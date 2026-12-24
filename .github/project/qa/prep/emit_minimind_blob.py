@@ -106,6 +106,125 @@ def payload(values) -> bytes:
     return b"".join(struct.pack("<f", float(value)) for value in values)
 
 
+I4_GROUP = 32
+I4_OFFSET = 8
+I4_WEIGHTS = ("self_attn.q_proj.weight", "self_attn.k_proj.weight", "self_attn.v_proj.weight",
+              "self_attn.o_proj.weight", "mlp.gate_proj.weight", "mlp.up_proj.weight",
+              "mlp.down_proj.weight")
+
+
+def quantise_i4(values: list[float], rows: int, cols: int) -> tuple[bytes, list[float], list[float]]:
+    """Pack a flat row-major matrix as unsigned offset-8 nibbles with group-32 scales.
+
+    The decoder reads `(code - 8) * scale[flat_index // group]`; the packed payload has two
+    codes per byte with the low nibble first.  The returned decoded list is the reference's
+    weight matrix, computed from the same packed codes and scales that go into the blob.
+    """
+    import numpy as np
+
+    flat = np.asarray(values, dtype=np.float32).reshape(-1)
+    if flat.size != rows * cols or flat.size % I4_GROUP != 0:
+        raise SystemExit(f"quantise_i4: {rows}x{cols} is not divisible by group {I4_GROUP}")
+    scales: list[float] = []
+    codes: list[int] = []
+    for start in range(0, flat.size, I4_GROUP):
+        segment = flat[start:start + I4_GROUP]
+        peak = float(np.max(np.abs(segment)))
+        scale = np.float32(peak / 7.0) if peak > 0.0 else np.float32(1.0)
+        scales.append(float(scale))
+        q = np.clip(np.rint(segment / scale) + I4_OFFSET, 0, 15).astype(np.uint8)
+        codes.extend(int(value) for value in q)
+    packed = bytes((codes[index] & 0x0F) | ((codes[index + 1] & 0x0F) << 4)
+                   for index in range(0, len(codes), 2))
+    decoded: list[float] = []
+    for group_index, scale in enumerate(scales):
+        for code in codes[group_index * I4_GROUP:(group_index + 1) * I4_GROUP]:
+            decoded.append((code - I4_OFFSET) * scale)
+    return packed, scales, decoded
+
+
+def _i4_prompt_logits(source: "fixture", quantised: dict[str, list[float]]) -> list[float]:
+    """Float32 reference for the tiny decoder using the INT4-decoded block weights."""
+    import numpy as np
+
+    positions = source.integer("positions")
+    hidden = source.integer("hidden_size")
+    layers = source.integer("num_hidden_layers")
+    heads = source.integer("num_attention_heads")
+    kv_heads = source.integer("num_key_value_heads")
+    head_dim = source.integer("head_dim")
+    intermediate = source.integer("intermediate_size")
+    vocabulary = source.integer("vocab_size")
+    epsilon = np.float32(source.real("rms_norm_eps"))
+
+    def matrix(name: str, rows: int, cols: int) -> np.ndarray:
+        if name in quantised:
+            values = quantised[name]
+        else:
+            values = source.floats(name)
+        return np.asarray(values, dtype=np.float32).reshape(rows, cols)
+
+    def gain(name: str) -> np.ndarray:
+        values = source.floats(name)
+        return np.asarray(values, dtype=np.float32).reshape(-1)
+
+    def rms_norm(x: np.ndarray, weight: np.ndarray) -> np.ndarray:
+        mean = np.mean(x * x, axis=-1, keepdims=True) + epsilon
+        return x * (np.float32(1.0) / np.sqrt(mean)).astype(np.float32) * weight
+
+    def rope(x: np.ndarray, cosine: np.ndarray, sine: np.ndarray) -> np.ndarray:
+        half = x.shape[-1] // 2
+        low, high = x[..., :half], x[..., half:]
+        cos_low, cos_high = cosine[..., :half], cosine[..., half:]
+        sin_low, sin_high = sine[..., :half], sine[..., half:]
+        return np.concatenate([low * cos_low - high * sin_low,
+                               high * cos_high + low * sin_high], axis=-1)
+
+    token_ids = source.ints("tokens")[:positions]
+    x = matrix("model.embed_tokens.weight", vocabulary, hidden)[token_ids]
+    cosine = np.asarray(source.floats("freqs_cos"), dtype=np.float32).reshape(positions, head_dim)
+    sine = np.asarray(source.floats("freqs_sin"), dtype=np.float32).reshape(positions, head_dim)
+    scale = np.float32(1.0) / np.sqrt(np.float32(head_dim))
+    mask = np.triu(np.ones((positions, positions), dtype=np.float32), k=1)
+
+    for layer in range(layers):
+        prefix = f"model.layers.{layer}."
+        normed = rms_norm(x, gain(prefix + "input_layernorm.weight"))
+        q = (normed @ matrix(prefix + "self_attn.q_proj.weight", heads * head_dim, hidden).T)
+        k = (normed @ matrix(prefix + "self_attn.k_proj.weight", kv_heads * head_dim, hidden).T)
+        v = (normed @ matrix(prefix + "self_attn.v_proj.weight", kv_heads * head_dim, hidden).T)
+        q = q.reshape(positions, heads, head_dim)
+        k = k.reshape(positions, kv_heads, head_dim)
+        v = v.reshape(positions, kv_heads, head_dim)
+        q = rope(rms_norm(q, gain(prefix + "self_attn.q_norm.weight")),
+                 cosine[:, None, :], sine[:, None, :])
+        k = rope(rms_norm(k, gain(prefix + "self_attn.k_norm.weight")),
+                 cosine[:, None, :], sine[:, None, :])
+        if heads != kv_heads:
+            repeat = heads // kv_heads
+            k = np.repeat(k, repeat, axis=1)
+            v = np.repeat(v, repeat, axis=1)
+        qh = np.transpose(q, (1, 0, 2))
+        kh = np.transpose(k, (1, 0, 2))
+        vh = np.transpose(v, (1, 0, 2))
+        scores = np.einsum("htd,hsd->hts", qh, kh).astype(np.float32) * scale
+        scores = scores - mask * np.float32(1e30)
+        scores = scores - scores.max(axis=-1, keepdims=True)
+        probabilities = np.exp(scores)
+        probabilities = probabilities / probabilities.sum(axis=-1, keepdims=True)
+        attended = np.einsum("hts,hsd->htd", probabilities.astype(np.float32), vh)
+        context = np.transpose(attended, (1, 0, 2)).reshape(positions, hidden)
+        residual = x + (context @ matrix(prefix + "self_attn.o_proj.weight", hidden, hidden).T)
+        post = rms_norm(residual, gain(prefix + "post_attention_layernorm.weight"))
+        gate = post @ matrix(prefix + "mlp.gate_proj.weight", intermediate, hidden).T
+        up = post @ matrix(prefix + "mlp.up_proj.weight", intermediate, hidden).T
+        activated = (gate / (np.float32(1.0) + np.exp(-gate))).astype(np.float32) * up
+        x = residual + (activated @ matrix(prefix + "mlp.down_proj.weight", hidden, intermediate).T)
+    final = rms_norm(x, gain("model.norm.weight"))
+    logits = final @ matrix("lm_head.weight", vocabulary, hidden).T
+    return [float(value) for value in logits.reshape(-1)]
+
+
 class fixture:
     """The committed tiny model: config, manifest and bytes, read the way the host test reads
     them.
@@ -173,12 +292,15 @@ class fixture:
         return [cols]
 
 
-def build(out_dir: pathlib.Path, decode_steps: int = 0):
+def build(out_dir: pathlib.Path, decode_steps: int = 0, int4: bool = False):
     """Emit a blob and its expectation. `decode_steps == 0` is the prompt pass; otherwise the blob
-    is that many **decode steps**, one token each, over a persistent key/value cache.
+    is that many **decode steps**, one token each, over a persistent key/value cache.  With
+    `int4=True` the seven block matrices per layer are packed four-bit weights decoded by
+    `dequantize_i4` nodes, and the expectation is recomputed from those decoded weights.
 
     Emit 一张 blob 与它的期望值。`decode_steps == 0` 是整段提示；否则这张 blob 是那么多**步解码**，
-    每步一个词，走一份持久的键/值缓存。"""
+    每步一个词，走一份持久的键/值缓存。`int4=True` 时每层七个块矩阵是四比特打包权重、由
+    `dequantize_i4` 节点解码，期望值用解码后的权重重算。"""
     source = fixture(SOURCE)
     positions = source.integer("positions")
     hidden = source.integer("hidden_size")
@@ -248,6 +370,7 @@ def build(out_dir: pathlib.Path, decode_steps: int = 0):
     # prompt blob does, because it is the same model.
     #
     # 所有权重只装一次、被每一步共用：解码 blob 点名的常量与整段 blob 完全相同，因为是同一个模型。
+    quantised_i4: dict[str, list[float]] = {}
     for layer in range(layers):
         prefix = f"model.layers.{layer}."
         for name, short in (("input_layernorm.weight", f"w_in{layer}"),
@@ -262,8 +385,19 @@ def build(out_dir: pathlib.Path, decode_steps: int = 0):
                             ("mlp.up_proj.weight", f"w_u{layer}"),
                             ("mlp.down_proj.weight", f"w_d{layer}")):
             full = prefix + name
-            constant(short, source.gain_dims(full) if full.endswith("norm.weight") else
-                     source.dims(full), source.floats(full))
+            if int4 and name in I4_WEIGHTS:
+                rows, cols = source.dims(full)
+                packed, scales, decoded = quantise_i4(source.floats(full), rows, cols)
+                specs.append((f"{short}_q", [len(packed)], packed, blobfmt.DTYPE_I8,
+                              {"kind": "group", "scale": 0.0, "zero_point": 0}, 0))
+                specs.append((f"{short}_s", [len(scales)], payload(scales), blobfmt.DTYPE_F32, None,
+                              0))
+                runtime(short, [rows, cols])
+                add("dequantize_i4", [f"{short}_q", f"{short}_s"], short)
+                quantised_i4[full] = decoded
+            else:
+                constant(short, source.gain_dims(full) if full.endswith("norm.weight") else
+                         source.dims(full), source.floats(full))
 
     head_perm = swap_first_two(3)
 
@@ -375,7 +509,8 @@ def build(out_dir: pathlib.Path, decode_steps: int = 0):
         # 这里不需要收拢用的 `concat`。
         leaf = runtime("logits", [axis_tokens, vocabulary])
         add("fc", [final_normed, "lm_head"], leaf, (0, 0, 0, 0))
-        expectation = source.floats("logits")
+        expectation = (_i4_prompt_logits(source, quantised_i4) if int4 else
+                       source.floats("logits"))
         note = ("the whole decoder is constant, tokens included: this blob is a closed object, and "
                 "its single leaf is the [tokens, vocab] logits")
     else:
@@ -418,7 +553,9 @@ def build(out_dir: pathlib.Path, decode_steps: int = 0):
             merged = runtime(f"cat{index}", [index + 1, vocabulary])
             add("concat", [leaf, pieces[index]], merged, (0, 0, 0, 0))
             leaf = merged
-        expectation = source.floats("logits")[:decode_steps * vocabulary]
+        base_expectation = (_i4_prompt_logits(source, quantised_i4) if int4 else
+                            source.floats("logits"))
+        expectation = base_expectation[:decode_steps * vocabulary]
         note = ("one decode step per token, each rotating from its own row of the tables and "
                 "appending to a persistent key/value cache; the leaf is [steps, vocab] and must "
                 "equal the prompt pass's first `steps` rows")
@@ -429,10 +566,9 @@ def build(out_dir: pathlib.Path, decode_steps: int = 0):
                          (len(expectation), axis_tokens * vocabulary))
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "model.blob").write_bytes(blob)
-    (out_dir / "expect.f32").write_bytes(payload(expectation))
-    (out_dir / "manifest.json").write_text(json.dumps({
-        "graph": "minimind_decode" if decode_steps else "minimind",
+    manifest = {
+        "graph": ("minimind_i4_decode" if decode_steps else "minimind_i4") if int4 else
+                 ("minimind_decode" if decode_steps else "minimind"),
         "blob_version": blobfmt.VERSION_V5,
         "blob_bytes": len(blob),
         "nodes": len(nodes),
@@ -448,7 +584,18 @@ def build(out_dir: pathlib.Path, decode_steps: int = 0):
         "vocab": vocabulary,
         "model_minimind_sha256_16": source.settings.get("model_minimind_sha256_16", ""),
         "note": note,
-    }, indent=2) + "\n")
+    }
+    if int4:
+        manifest.update({
+            "weight_format": "int4-group32-offset8-nibbles",
+            "group_size": I4_GROUP,
+            "offset": I4_OFFSET,
+            "quantised_matrices_per_layer": len(I4_WEIGHTS),
+            "tolerance_abs": 0.01,
+        })
+    (out_dir / "model.blob").write_bytes(blob)
+    (out_dir / "expect.f32").write_bytes(payload(expectation))
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     return blob, expectation, nodes, specs
 
 
@@ -581,6 +728,8 @@ def main() -> int:
                              "prompt pass")
     parser.add_argument("--profile", choices=sorted(SOURCES), default="tiny",
                         help="which fixture to emit a blob from")
+    parser.add_argument("--int4", action="store_true",
+                        help="pack the per-layer block matrices as group-32 INT4 weights")
     parser.add_argument("--selftest", action="store_true")
     arguments = parser.parse_args()
     if arguments.selftest:
@@ -592,11 +741,17 @@ def main() -> int:
     global SOURCE
     SOURCE = SOURCES[arguments.profile]
     suffix = "" if arguments.profile == "tiny" else arguments.profile
-    default_out = (FIXTURE if not suffix else FIXTURE.with_name(FIXTURE.name + "_" + suffix)) \
-        if not arguments.decode_steps else \
-        (DECODE_FIXTURE if not suffix else DECODE_FIXTURE.with_name(DECODE_FIXTURE.name + "_" + suffix))
+    if arguments.int4:
+        base = (ROOT / "test_package" / "resources" / "kat" /
+                ("minimind_i4_decode" if arguments.decode_steps else "minimind_i4"))
+        default_out = base if not suffix else base.with_name(base.name + "_" + suffix)
+    else:
+        default_out = (FIXTURE if not suffix else FIXTURE.with_name(FIXTURE.name + "_" + suffix)) \
+            if not arguments.decode_steps else \
+            (DECODE_FIXTURE if not suffix else DECODE_FIXTURE.with_name(DECODE_FIXTURE.name + "_" + suffix))
     out = arguments.out or str(default_out)
-    blob, expectation, nodes, specs = build(pathlib.Path(out), decode_steps=arguments.decode_steps)
+    blob, expectation, nodes, specs = build(pathlib.Path(out), decode_steps=arguments.decode_steps,
+                                             int4=arguments.int4)
     print("wrote %s (%d B, %d nodes, %d slots, %d floats of expectation)" %
           (out, len(blob), len(nodes), len(specs), len(expectation)))
     return 0

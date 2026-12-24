@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "metric": "minimind_int4_forward",
+  "available": true,
+  "host": "zc Linux, CPU",
+  "date": "2026-12-24",
+  "claim_level": "real-model INT4 weight-only forward accuracy on host; below L4/L5; no chip performance claim",
+  "source_script": ".github/project/qa/prep/minimind_int4_probe.py",
+  "source_script_sha256": "8d1450b46314196d71f4c83b85dec5a578ce5d3fcc7c25c037e33c9e994d92b1",
+  "source_harness": ".github/project/qa/prep/minimind_plan_harness.cpp",
+  "model": {
+    "id": "minimind-3",
+    "source": "jingyaogong/minimind-3",
+    "architecture": "Qwen3ForCausalLM",
+    "dtype": "f16",
+    "model_sha256": "3adf69402b5d22e693151cabadc12528f923c4ba6bf343738aaf13f0892162e8",
+    "parameter_count": 63912192,
+    "weight_bytes": 127824384,
+    "tokens": [
+      1,
+      5,
+      9,
+      3
+    ],
+    "positions": 4
+  },
+  "quantization": {
+    "format": "int4-group32-offset8-nibbles",
+    "group_size": 32,
+    "offset": 8,
+    "quantized_tensors": 56,
+    "packed_weight_bytes": 29491200,
+    "scale_bytes": 7372800,
+    "dequantized_f32_bytes": 235929600
+  },
+  "graph": {
+    "node_count": 235,
+    "slot_count": 385,
+    "external_count": 0,
+    "external_bytes": 0,
+    "op_histogram": {
+      "add": 16,
+      "attention": 8,
+      "dequantize_i4": 56,
+      "embedding": 1,
+      "fc": 57,
+      "mul": 16,
+      "rms_norm": 33,
+      "rope": 16,
+      "transpose": 32
+    },
+    "container_bytes": 56668032,
+    "profile": "soc-aarch64-linux",
+    "leaf_elements": 25600,
+    "workspace_bytes": 239398912,
+    "state_bytes": 56625168,
+    "forward_rc": 0,
+    "forward_constants": 150,
+    "bound_workspace_used": 239398912,
+    "bound_state_used": 56625168,
+    "forward_leaf_dtype": 1
+  },
+  "accuracy": {
+    "method": "HuggingFace Qwen3ForCausalLM float32 forward with the same INT4-dequantised linear weights",
+    "max_abs": 4.4345855712890625e-05,
+    "mean_abs": 6.02759377215989e-06,
+    "tolerance_max_abs": 0.1,
+    "argmax_actual": [
+      6245,
+      6051,
+      294,
+      3738
+    ],
+    "argmax_reference": [
+      6245,
+      6051,
+      294,
+      3738
+    ],
+    "argmax_match": true,
+    "accepted": true
+  },
+  "host_measurement": {
+    "harness_elapsed_ms": 334.76667664945126,
+    "scope": "host wall time for this generated harness run only; not a chip, emulator or L4/L5 performance claim"
+  },
+  "method": "read real config/safetensors; quantise 56 block matrices to group-32 packed INT4; build a F32 v5 prompt graph with dequantize_i4 boundary nodes; run infr_graph_forward under the SoC profile; compare F32 logits with torch float32 reference on the same decoded weights",
+  "not_claimed": "weight-only INT4 storage with F32 activations, not int8/int4 activation or requantisation; the real-weight probe is a four-token prompt forward while the committed three-step decode-loop fixture uses the tiny MiniMind weights; no target KAT, silicon timing or L4/L5 performance claim"
+}

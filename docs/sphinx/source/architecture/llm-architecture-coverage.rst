@@ -206,3 +206,29 @@ as ``.github/project/qa/measure/minimind_forward.json`` and checked by
 This is a host-side accuracy claim for the real F16 prompt forward only. It
 does not claim the decode-with-cache loop, a full accuracy benchmark, or
 silicon throughput.
+
+Real-model INT4 weight-forward evidence
+---------------------------------------
+
+The companion local-only probe
+``.github/project/qa/prep/minimind_int4_probe.py`` quantises the 56 transformer
+block matrices of the real ``minimind-3`` checkpoint to packed group-32 INT4
+weights (offset-8 nibbles, low nibble first, 29,491,200 B packed plus
+7,372,800 B of scales), inserts a ``dequantize_i4`` boundary node before each
+F32 ``fc``, and runs the same four-token prompt through the product v5 graph
+executor under ``soc-aarch64-linux``. Against the HuggingFace float32 reference
+computed on the same dequantised weights the maximum absolute logit difference
+is **4.43e-5** with identical argmax at all four positions; the graph has 235
+nodes / 385 slots, a 56,668,032 B container, 239,398,912 B workspace floor and
+56,625,168 B state floor. The record is committed as
+``.github/project/qa/measure/minimind_int4.json`` and checked by
+``measurement_gate.py`` M9.
+
+The committed three-step decode-loop fixture ``minimind_i4_decode`` uses the
+same packed format over the tiny MiniMind model and is exercised by
+``GraphBlobMinimindI4.DecodeLoopMatchesQuantizedPromptReference``; the
+``fci4`` KAT chain passes on host and ``aarch64-linux``. These are weight-only
+INT4 storage claims with F32 activations; they do not claim int8/int4
+activation requantisation, a real-model decode-with-cache run, or silicon
+timing/L4/L5 performance. The host harness wall time recorded in the measurement
+JSON is local-only evidence, not a chip claim.

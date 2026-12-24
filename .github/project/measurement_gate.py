@@ -19,13 +19,18 @@ Rules:
   M8 the MiniMind forward record proves the real F16 prompt forward ran under
      the SoC profile and matched the torch float32 reference within tolerance
      with matching argmax, below L4/L5.
+  M9 the MiniMind INT4 record proves the real weights-only INT4 prompt forward
+     ran through dequantize_i4 boundary nodes, kept packed/scales/dequantized
+     byte accounting honest, matched the torch float32 reference on the same
+     decoded weights, and stayed below L4/L5.
 
 C-05：让预算、栈与编译期特化证据台账存在且诚实。M1 预算至少覆盖三个落地
 模型且各有 train/eval；M2 栈记录宿主量法与正上限；M3 A2.5 记录覆盖全矩阵、校验和
 一致、指标为正且分级明确低于 L4/L5；M4 README 点名特化夹具，产品测试仍对账
 plan report 与实际 workspace/state/constants 腿用量；M5 per-op 成本记录覆盖
 default f32 行与选定的 i8 行、scalar/arm_neon 两档，并保持只作指令计数的分级；
-M6 能力表 flash 记录；M7 MiniMind 真实结构 plan 记录。
+M6 能力表 flash 记录；M7 MiniMind 真实结构 plan 记录；M8 真实 F16 前向；
+M9 真实 INT4 权重前向（dequantize_i4 边界、打包字节账与精度）。
 """
 
 from __future__ import annotations
@@ -48,6 +53,8 @@ MINIMIND_PLAN = ROOT / ".github/project/qa/measure/minimind_plan.json"
 MINIMIND_PROBE = ROOT / ".github/project/qa/prep/minimind_plan_probe.py"
 MINIMIND_FORWARD = ROOT / ".github/project/qa/measure/minimind_forward.json"
 MINIMIND_FORWARD_PROBE = ROOT / ".github/project/qa/prep/minimind_forward_probe.py"
+MINIMIND_INT4 = ROOT / ".github/project/qa/measure/minimind_int4.json"
+MINIMIND_INT4_PROBE = ROOT / ".github/project/qa/prep/minimind_int4_probe.py"
 MINIMIND_MODEL_SHA = "3adf69402b5d22e693151cabadc12528f923c4ba6bf343738aaf13f0892162e8"
 MEASURE_README = ROOT / ".github/project/qa/measure/README.md"
 BRIDGE_TEST = ROOT / "test_package/test/unit/graph_blob_bridge.cpp"
@@ -357,6 +364,93 @@ def check_minimind_forward(record):
     return problems
 
 
+def check_minimind_int4(record):
+    problems = []
+    if not isinstance(record, dict) or record.get("schema_version") != 1:
+        return ["M9 minimind_int4: missing schema 1 record"]
+    if record.get("metric") != "minimind_int4_forward":
+        problems.append("M9 minimind_int4: metric must be minimind_int4_forward")
+    claim = str(record.get("claim_level", ""))
+    if "below L4/L5" not in claim or "no chip performance claim" not in claim:
+        problems.append("M9 minimind_int4: claim_level must stay below L4/L5 with no chip performance claim")
+    if record.get("source_script") != ".github/project/qa/prep/minimind_int4_probe.py":
+        problems.append("M9 minimind_int4: source_script must name the INT4 probe")
+    if MINIMIND_INT4_PROBE.is_file():
+        actual = hashlib.sha256(MINIMIND_INT4_PROBE.read_bytes()).hexdigest()
+        if record.get("source_script_sha256") != actual:
+            problems.append("M9 minimind_int4: source_script_sha256 does not match the probe")
+    model = record.get("model")
+    if not isinstance(model, dict):
+        return problems + ["M9 minimind_int4: model must be an object"]
+    for key, expected in (
+            ("id", "minimind-3"), ("source", "jingyaogong/minimind-3"),
+            ("architecture", "Qwen3ForCausalLM"), ("dtype", "f16"),
+            ("model_sha256", MINIMIND_MODEL_SHA), ("parameter_count", 63912192),
+            ("weight_bytes", 127824384), ("tokens", [1, 5, 9, 3]), ("positions", 4)):
+        if model.get(key) != expected:
+            problems.append(f"M9 minimind_int4: model.{key} must be {expected!r}")
+    quant = record.get("quantization")
+    if not isinstance(quant, dict):
+        return problems + ["M9 minimind_int4: quantization must be an object"]
+    for key, expected in (
+            ("format", "int4-group32-offset8-nibbles"), ("group_size", 32),
+            ("offset", 8), ("quantized_tensors", 56),
+            ("packed_weight_bytes", 29491200), ("scale_bytes", 7372800),
+            ("dequantized_f32_bytes", 235929600)):
+        if quant.get(key) != expected:
+            problems.append(f"M9 minimind_int4: quantization.{key} must be {expected!r}")
+    graph = record.get("graph")
+    accuracy = record.get("accuracy")
+    if not isinstance(graph, dict) or not isinstance(accuracy, dict):
+        return problems + ["M9 minimind_int4: graph/accuracy must be objects"]
+    for key, expected in (
+            ("node_count", 235), ("slot_count", 385), ("external_count", 0),
+            ("external_bytes", 0), ("profile", "soc-aarch64-linux"),
+            ("leaf_elements", 25600), ("forward_rc", 0), ("forward_leaf_dtype", 1)):
+        if graph.get(key) != expected:
+            problems.append(f"M9 minimind_int4: graph.{key} must be {expected!r}")
+    if not isinstance(graph.get("forward_constants"), int) or graph.get("forward_constants") <= 0:
+        problems.append("M9 minimind_int4: forward_constants must be positive")
+    for key in ("bound_workspace_used", "bound_state_used", "container_bytes",
+                "workspace_bytes", "state_bytes"):
+        if not isinstance(graph.get(key), int) or graph.get(key) <= 0:
+            problems.append(f"M9 minimind_int4: graph.{key} must be positive")
+    if graph.get("bound_workspace_used") != graph.get("workspace_bytes"):
+        problems.append("M9 minimind_int4: bound_workspace_used must equal workspace_bytes")
+    if graph.get("bound_state_used") != graph.get("state_bytes"):
+        problems.append("M9 minimind_int4: bound_state_used must equal state_bytes")
+    if isinstance(quant.get("packed_weight_bytes"), int) and isinstance(graph.get("container_bytes"), int):
+        if graph["container_bytes"] <= quant["packed_weight_bytes"]:
+            problems.append("M9 minimind_int4: container must include more than the packed payload")
+    tolerance = accuracy.get("tolerance_max_abs")
+    max_abs = accuracy.get("max_abs")
+    if not isinstance(tolerance, (int, float)) or tolerance <= 0:
+        problems.append("M9 minimind_int4: tolerance_max_abs must be positive")
+    if not isinstance(max_abs, (int, float)) or max_abs < 0:
+        problems.append("M9 minimind_int4: max_abs must be non-negative")
+    elif isinstance(tolerance, (int, float)) and max_abs > tolerance:
+        problems.append("M9 minimind_int4: max_abs exceeds tolerance")
+    if accuracy.get("argmax_match") is not True or accuracy.get("accepted") is not True:
+        problems.append("M9 minimind_int4: argmax_match and accepted must be true")
+    if accuracy.get("argmax_actual") != accuracy.get("argmax_reference"):
+        problems.append("M9 minimind_int4: argmax lists must match")
+    if not isinstance(accuracy.get("argmax_actual"), list) or len(accuracy.get("argmax_actual")) != 4:
+        problems.append("M9 minimind_int4: argmax must cover 4 positions")
+    host_measurement = record.get("host_measurement")
+    if not isinstance(host_measurement, dict):
+        problems.append("M9 minimind_int4: host_measurement must be an object")
+    else:
+        elapsed = host_measurement.get("harness_elapsed_ms")
+        if not isinstance(elapsed, (int, float)) or isinstance(elapsed, bool) or elapsed <= 0:
+            problems.append("M9 minimind_int4: harness_elapsed_ms must be positive")
+        scope = host_measurement.get("scope")
+        if not isinstance(scope, str) or "not a chip" not in scope:
+            problems.append("M9 minimind_int4: host measurement scope must state it is not a chip claim")
+    if not str(record.get("not_claimed", "")).strip():
+        problems.append("M9 minimind_int4: not_claimed must name the boundary")
+    return problems
+
+
 def check_refs(readme, bridge_text, external_text):
     problems = []
     if "measure_dtype_specialization.py" not in readme:
@@ -381,6 +475,7 @@ def audit():
     problems += check_capability_flash(_load(CAPFLASH))
     problems += check_minimind_plan(_load(MINIMIND_PLAN))
     problems += check_minimind_forward(_load(MINIMIND_FORWARD))
+    problems += check_minimind_int4(_load(MINIMIND_INT4))
     problems += check_refs(
         MEASURE_README.read_text(encoding="utf-8"),
         BRIDGE_TEST.read_text(encoding="utf-8"),
@@ -400,6 +495,7 @@ def selftest():
     perop = _load(PEROP)
     minimind_plan = _load(MINIMIND_PLAN)
     minimind_forward = _load(MINIMIND_FORWARD)
+    minimind_int4 = _load(MINIMIND_INT4)
     capflash = _load(CAPFLASH)
     readme = MEASURE_README.read_text(encoding="utf-8")
     bridge = BRIDGE_TEST.read_text(encoding="utf-8")
@@ -525,6 +621,37 @@ def selftest():
     bad["claim_level"] = "L4 silicon throughput claim"
     expect("a MiniMind forward L4 claim is red",
            check_minimind_forward(bad), "below L4/L5")
+
+    expect("a complete MiniMind INT4 record is green",
+           check_minimind_int4(copy.deepcopy(minimind_int4)), None)
+    bad = copy.deepcopy(minimind_int4)
+    bad["source_script_sha256"] = "0" * 64
+    expect("a stale MiniMind INT4 probe digest is red",
+           check_minimind_int4(bad), "source_script_sha256 does not match")
+    bad = copy.deepcopy(minimind_int4)
+    bad["quantization"]["packed_weight_bytes"] += 2
+    expect("a MiniMind INT4 packed-byte drift is red",
+           check_minimind_int4(bad), "packed_weight_bytes")
+    bad = copy.deepcopy(minimind_int4)
+    bad["accuracy"]["max_abs"] = bad["accuracy"]["tolerance_max_abs"] + 1.0
+    expect("a MiniMind INT4 over-tolerance result is red",
+           check_minimind_int4(bad), "max_abs exceeds tolerance")
+    bad = copy.deepcopy(minimind_int4)
+    bad["accuracy"]["argmax_match"] = False
+    expect("a MiniMind INT4 argmax mismatch is red",
+           check_minimind_int4(bad), "argmax_match and accepted")
+    bad = copy.deepcopy(minimind_int4)
+    bad["claim_level"] = "L4 silicon throughput claim"
+    expect("a MiniMind INT4 L4 claim is red",
+           check_minimind_int4(bad), "below L4/L5")
+    bad = copy.deepcopy(minimind_int4)
+    bad["host_measurement"]["scope"] = "chip timing"
+    expect("a MiniMind INT4 host measurement without boundary is red",
+           check_minimind_int4(bad), "not a chip")
+    bad = copy.deepcopy(minimind_int4)
+    bad["graph"]["bound_workspace_used"] += 1
+    expect("a MiniMind INT4 workspace reconciliation mismatch is red",
+           check_minimind_int4(bad), "bound_workspace_used must equal workspace_bytes")
 
     expect("a clean reference set is green", check_refs(readme, bridge, external), None)
     expect("a README without the harness is red",

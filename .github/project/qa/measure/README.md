@@ -48,6 +48,7 @@ toolchain from the Conan cache + `qemu-arm -cpu cortex-a7` |
 | `../prep/measure_capability_flash.py` | **G-872/A2 MCU flash**: compiles the generated `kernel_capability_generated.inc` table plus its string literals in isolation with the house Cortex-M toolchain and records the `.rodata`/`.data` footprint for M23 and M4 (1382 B: 1088 B table + 294 B strings). Record: `capability_flash.json`, checked by `measurement_gate.py` M6; object-section evidence only, no runtime/throughput claim | house `arm-none-eabi-gcc`/`arm-none-eabi-size` from the Conan cache |
 | `../prep/minimind_plan_probe.py` | **D-08/real MiniMind plan**: reads the local `minimind-3` config and safetensors header, builds a v8 container with 90 payload-less F16 external weight slots, and runs the product preflight/plan/bind/graph-init path under the default and `soc-aarch64-linux` profiles. Record: `minimind_plan.json`, checked by `measurement_gate.py` M7; structural plan only, no forward pass/runtime/throughput claim | local `workspace/models/minimind-3` checkpoint + host C/C++ compiler |
 | `../prep/minimind_forward_probe.py` | **D-08/real MiniMind F16 forward**: builds the real Qwen3 prompt graph with real token IDs and RoPE tables, binds the 90 external F16 weights, runs `infr_graph_forward` under `soc-aarch64-linux`, and compares logits with the HuggingFace float32 reference. Record: `minimind_forward.json`, checked by `measurement_gate.py` M8; host accuracy only, no decode-with-cache or chip performance claim | local `workspace/models/minimind-3` checkpoint + `torch`/`transformers` + host C/C++ compiler |
+| `../prep/minimind_int4_probe.py` | **D-05/real MiniMind INT4 forward**: quantises the real MiniMind-3 checkpoint to packed group-32 offset-8 INT4 weights (low nibble first), inserts `dequantize_i4` boundary nodes before the F32 `fc` nodes, runs `infr_graph_forward` under `soc-aarch64-linux`, and compares logits with the HuggingFace float32 reference computed on the same decoded weights. Record: `minimind_int4.json`, checked by `measurement_gate.py` M9; weight-only INT4 storage with F32 activations, host accuracy/memory only, no chip timing claim; the file also records host harness wall time as local-only evidence, and the committed three-step decode-loop shape is `minimind_i4_decode` | local `workspace/models/minimind-3` checkpoint + `torch`/`transformers` + host C/C++ compiler |
 | `op_census.py` | which ONNX operators real exported models need, checked against `matrix.yml` | `torch`, `torchvision`, `onnx`, `pyyaml` |
 
 ## Running them
@@ -152,6 +153,18 @@ summary input is `minimind_forward.json`:
 $HOME/.venvs/foc-tools/bin/python3 .github/project/qa/prep/minimind_forward_probe.py --available
 $HOME/.venvs/foc-tools/bin/python3 .github/project/qa/prep/minimind_forward_probe.py --write
 python3 .github/project/qa/prep/minimind_forward_probe.py --selftest
+```
+
+The real MiniMind INT4 weight-forward probe uses the same checkpoint and oracle
+environment; it writes `workspace/audit/minimind-int4-forward-report.json` and
+the committed summary input is `minimind_int4.json`. The three-step decode-loop
+fixture is regenerated from the committed tiny MiniMind fixture:
+
+```sh
+$HOME/.venvs/foc-tools/bin/python3 .github/project/qa/prep/minimind_int4_probe.py --available
+$HOME/.venvs/foc-tools/bin/python3 .github/project/qa/prep/minimind_int4_probe.py --write
+$HOME/.venvs/foc-tools/bin/python3 .github/project/qa/prep/minimind_int4_probe.py --selftest
+python3 .github/project/qa/prep/emit_minimind_blob.py --decode-steps 3 --int4 --out test_package/resources/kat/minimind_i4_decode
 ```
 
 **A denominator for an architecture the cache does not cover** (e.g. the

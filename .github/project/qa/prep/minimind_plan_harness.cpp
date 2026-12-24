@@ -138,7 +138,16 @@ int main(int argc, char** argv) {
         auto* params = plan.param_bytes == 0U
                            ? nullptr
                            : static_cast<unsigned char*>(std::calloc(plan.param_bytes, 1U));
-        const std::size_t workspace_bytes = plan.workspace_bytes == 0U ? 1U : plan.workspace_bytes;
+        /* The plan's workspace floor accounts for slot buffers, not the runtime
+         * scratch a handler may borrow during a forward (G1).  Keep one MiB of
+         * headroom so the same harness can execute embedded-constant graphs as
+         * well as external-weight graphs whose non-external floor leaves room.
+         *
+         * 计划的 workspace 下界只算槽缓冲，不算前向中处理器借用的暂存（G1）。
+         * 留 1 MiB 余量，让同一个骨架既能跑外置权重图（其非外置下界本身留了
+         * 空间），也能跑内嵌常量图。 */
+        const std::size_t workspace_bytes =
+            (plan.workspace_bytes == 0U ? 1U : plan.workspace_bytes) + (1U << 20U);
         const std::size_t state_bytes = (plan.state_bytes == 0U ? 64U : plan.state_bytes) + 64U;
         auto* workspace_mem = static_cast<unsigned char*>(std::calloc(workspace_bytes, 1U));
         auto* state_mem = static_cast<unsigned char*>(std::calloc(state_bytes, 1U));
