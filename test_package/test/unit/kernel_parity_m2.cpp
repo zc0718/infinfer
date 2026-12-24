@@ -236,6 +236,13 @@ void check_leaky(const char *name, infr_dtype dtype, infr_tier tier) {
     }
 }
 
+void check_invalid_arguments(const char *name, infr_dtype dtype, infr_quant_kind quant,
+                             infr_tier tier) {
+    const infr_kernel_desc *other = cell(name, dtype, quant, tier);
+    ASSERT_NE(nullptr, other) << name;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, other->fn(nullptr, nullptr, 0U, nullptr)) << name;
+}
+
 } // namespace
 
 TEST(KernelParityM2X86, SubMatchesScalarBitwise) {
@@ -260,6 +267,33 @@ TEST(KernelParityM2X86, LeakyReluMatchesScalarBitwise) {
     check_leaky("leaky_relu", INFR_DTYPE_F16, INFR_TIER_X86);
 }
 TEST(KernelParityM2X86, MaxInt8MatchesScalarBitwise) { check_int8_max("max", INFR_TIER_X86); }
+TEST(KernelParityM2X86, InvalidArgumentsAreRefused) {
+    const infr_kernel_desc *sub_i8 = cell("sub", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, INFR_TIER_X86);
+    ASSERT_NE(nullptr, sub_i8);
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, sub_i8->fn(nullptr, nullptr, 0U, nullptr));
+    int8_t a = 0;
+    int8_t b = 0;
+    int8_t y = 0;
+    const void *i8_inputs[2] = {&a, &b};
+    void *i8_outputs[1] = {&y};
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, sub_i8->fn(i8_inputs, i8_outputs, 1U, nullptr));
+    check_invalid_arguments("sub", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_X86);
+    check_invalid_arguments("maximum", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_X86);
+    check_invalid_arguments("maximum", INFR_DTYPE_F16, INFR_QUANT_NONE, INFR_TIER_X86);
+    check_invalid_arguments("minimum", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_X86);
+    check_invalid_arguments("minimum", INFR_DTYPE_I8, INFR_QUANT_NONE, INFR_TIER_X86);
+    check_invalid_arguments("minimum", INFR_DTYPE_F16, INFR_QUANT_NONE, INFR_TIER_X86);
+    check_invalid_arguments("div", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_X86);
+    check_invalid_arguments("div", INFR_DTYPE_F16, INFR_QUANT_NONE, INFR_TIER_X86);
+    check_invalid_arguments("leaky_relu", INFR_DTYPE_F32, INFR_QUANT_NONE, INFR_TIER_X86);
+    check_invalid_arguments("leaky_relu", INFR_DTYPE_F16, INFR_QUANT_NONE, INFR_TIER_X86);
+    const infr_kernel_desc *max_i8 = cell("max", INFR_DTYPE_I8, INFR_QUANT_NONE, INFR_TIER_X86);
+    ASSERT_NE(nullptr, max_i8);
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, max_i8->fn(nullptr, nullptr, 0U, nullptr));
+    const void *i8_one[1] = {&a};
+    void *i8_out[1] = {&y};
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, max_i8->fn(i8_one, i8_out, 0U, nullptr));
+}
 
 TEST(KernelParityM2Neon, SubInt8MatchesScalarBitwise) { check_int8_addsub("sub", INFR_TIER_ARM_NEON); }
 TEST(KernelParityM2Rvv, AddInt8MatchesScalarBitwise) { check_int8_addsub("add", INFR_TIER_RVV); }

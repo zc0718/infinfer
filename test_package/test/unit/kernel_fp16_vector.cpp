@@ -162,6 +162,15 @@ void check_sum(infr_tier tier) {
     }
 }
 
+void check_invalid_arguments(const char *name, infr_tier tier) {
+    const infr_kernel_desc *scalar = cell(name, INFR_TIER_SCALAR);
+    const infr_kernel_desc *other = cell(name, tier);
+    ASSERT_NE(nullptr, scalar) << name;
+    ASSERT_NE(nullptr, other) << name;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, scalar->fn(nullptr, nullptr, 0U, nullptr)) << name;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, other->fn(nullptr, nullptr, 0U, nullptr)) << name;
+}
+
 void check_fc(infr_tier tier, bool exact) {
     const infr_kernel_desc *scalar = cell("fc", INFR_TIER_SCALAR);
     const infr_kernel_desc *other = cell("fc", tier);
@@ -210,6 +219,24 @@ TEST(KernelParityFp16X86, ScaleF16MatchesScalarBitwise) { check_scale(INFR_TIER_
 TEST(KernelParityFp16X86, MaxF16MatchesScalarBitwise) { check_max(INFR_TIER_X86); }
 TEST(KernelParityFp16X86, SumF16MatchesScalarOnExactIntegers) { check_sum(INFR_TIER_X86); }
 TEST(KernelParityFp16X86, FcF16MatchesScalarBitwise) { check_fc(INFR_TIER_X86, true); }
+TEST(KernelParityFp16X86, InvalidArgumentsAreRefused) {
+    for (const char *name : {"relu", "add", "mul", "scale", "max", "sum", "fc"}) {
+        check_invalid_arguments(name, INFR_TIER_X86);
+    }
+    const infr_kernel_desc *scalar_max = cell("max", INFR_TIER_SCALAR);
+    const infr_kernel_desc *x86_max = cell("max", INFR_TIER_X86);
+    ASSERT_NE(nullptr, scalar_max);
+    ASSERT_NE(nullptr, x86_max);
+    uint16_t value = 0U;
+    const void *inputs[1] = {&value};
+    void *outputs[1] = {&value};
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, scalar_max->fn(inputs, outputs, 0U, nullptr));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, x86_max->fn(inputs, outputs, 0U, nullptr));
+    const infr_kernel_desc *copy = cell("copy", INFR_TIER_SCALAR);
+    ASSERT_NE(nullptr, copy);
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, copy->fn(nullptr, nullptr, 0U, nullptr));
+    EXPECT_EQ(INFR_OK, copy->fn(inputs, outputs, 0U, nullptr));
+}
 
 TEST(KernelParityFp16Neon, ReluF16MatchesScalarBitwise) { check_relu(INFR_TIER_ARM_NEON); }
 TEST(KernelParityFp16Neon, AddF16MatchesScalarBitwise) { check_binary("add", INFR_TIER_ARM_NEON); }
