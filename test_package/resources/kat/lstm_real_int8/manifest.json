@@ -1,0 +1,1 @@
+{"graph":"lstm_real_int8","source":"public trained_lstm_int8.tflite","mode":"weight_only_int8_storage","tolerance_abs":0.001,"model_sha256_16":"a44e4d8a6c051db5","note":"real int8 weight bytes dequantized by graph boundary nodes; F32 activations"}
