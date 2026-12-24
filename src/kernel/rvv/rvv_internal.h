@@ -181,3 +181,22 @@ infr_status infr_rvv_fc_i8(const void *const *inputs, void *const *outputs, uint
  */
 infr_status infr_rvv_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
                             const infr_quant *quant);
+
+infr_status infr_rvv_relu_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                              const infr_quant *quant);
+infr_status infr_rvv_add_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant);
+infr_status infr_rvv_mul_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant);
+infr_status infr_rvv_scale_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                               const infr_quant *quant);
+infr_status infr_rvv_max_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant);
+infr_status infr_rvv_sum_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant);
+infr_status infr_rvv_fc_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                            const infr_quant *quant);
+infr_status infr_rvv_add_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                            const infr_quant *quant);
+infr_status infr_rvv_sub_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                            const infr_quant *quant);

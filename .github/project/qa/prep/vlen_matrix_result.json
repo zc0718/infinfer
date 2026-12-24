@@ -10,32 +10,28 @@
   "vlen_rows": [
     {
       "vlen_bits": 128,
-      "result": "VLEN_MATRIX_OK vlen=128 platform_vlen=128 cells=23"
+      "result": "VLEN_MATRIX_OK vlen=128 platform_vlen=128 cells=32"
     },
     {
       "vlen_bits": 256,
-      "result": "VLEN_MATRIX_OK vlen=256 platform_vlen=256 cells=23"
+      "result": "VLEN_MATRIX_OK vlen=256 platform_vlen=256 cells=32"
     },
     {
       "vlen_bits": 512,
-      "result": "VLEN_MATRIX_OK vlen=512 platform_vlen=512 cells=23"
+      "result": "VLEN_MATRIX_OK vlen=512 platform_vlen=512 cells=32"
     }
   ],
-  "cells_checked": 23,
+  "cells_checked": 32,
   "matrix_review": {
     "counts": {
-      "done": 23,
-      "na": 19,
-      "todo": 22
+      "done": 32,
+      "na": 20,
+      "todo": 12
     },
-    "done_cells": 23,
-    "todo_cells": 22,
-    "na_cells": 19,
+    "done_cells": 32,
+    "todo_cells": 12,
+    "na_cells": 20,
     "todo_fp16": [
-      "relu/fp16/none",
-      "fc/fp16/none",
-      "add/fp16/none",
-      "mul/fp16/none",
       "sub/fp16/none",
       "maximum/fp16/none",
       "minimum/fp16/none",
@@ -44,16 +40,10 @@
       "exp/fp16/none",
       "shift/fp16/none",
       "rsqrt/fp16/none",
-      "tanh/fp16/none",
-      "sum/fp16/none",
-      "scale/fp16/none",
-      "max/fp16/none"
+      "tanh/fp16/none"
     ],
     "todo_int8": [
-      "add/int8/tensor",
       "mul/int8/tensor",
-      "sub/int8/tensor",
-      "lut/int8/tensor",
       "minimum/int8/none",
       "scale/int8/tensor"
     ],
@@ -63,6 +53,7 @@
       "requant/i32/tensor",
       "dequantize_i4/int8/group",
       "fc_i4/int8/group",
+      "lut/int8/tensor",
       "leaky_relu_grad/fp32/none",
       "mul_grad/fp32/none",
       "copy/fp32/none",
@@ -80,5 +71,5 @@
       "dwconv3x3/fp16/none"
     ]
   },
-  "note": "D-07(a): in-tree RVV stays the bare-metal fallback/oracle; int8 elementwise todo cells and fp16 vector todo cells remain open by trigger, while the 19 na cells are recorded as not-applicable for this tier."
+  "note": "D-07(a): in-tree RVV stays the bare-metal fallback/oracle; the 32 done cells now include the FP16 hottest-path vector cells and int8 add/sub, while the remaining todo cells stay open by trigger and the na cells are recorded as not-applicable."
 }

@@ -2,7 +2,7 @@
  * QEMU VLEN selected on the command line, and read the runtime platform VLEN query.
  *
  * Usage: vlen_matrix_probe <expected-vlen-bits>
- * Prints `VLEN_MATRIX_OK vlen=<bits> platform_vlen=<bits> cells=23` on success.
+ * Prints `VLEN_MATRIX_OK vlen=<bits> platform_vlen=<bits> cells=32` on success.
  *
  * C-04 VLEN 矩阵探针：在命令行选定的 QEMU VLEN 下，把 RVV 档每个 done 格与 scalar
  * 参考对拍，并读取运行期平台 VLEN 查询；成功打印 VLEN_MATRIX_OK。
@@ -31,6 +31,11 @@ static int16_t s_a[N];
 static int16_t s_b[N];
 static int32_t i32_want[4];
 static int32_t i32_got[4];
+static uint16_t h_a[N];
+static uint16_t h_b[N];
+static uint16_t h_want[N];
+static uint16_t h_got[N];
+static uint16_t h_alpha;
 
 static infr_quant per_tensor(float scale, int32_t zero_point) {
     infr_quant quant;
@@ -59,6 +64,11 @@ static void fill_arrays(void) {
     i_a[1] = -1;
     i_a[2] = 0;
     i_a[3] = INT8_MAX;
+    for (uint32_t i = 0U; i < N; ++i) {
+        h_a[i] = infr_f16_from_f32(f_a[i]);
+        h_b[i] = infr_f16_from_f32(f_b[i]);
+    }
+    h_alpha = infr_f16_from_f32(0.125F);
 }
 
 static int pair(const char *name, infr_dtype dtype, infr_quant_kind quant,
@@ -149,6 +159,124 @@ static int scalar_arg_f32(const char *name, float arg) {
         return 1;
     }
     return compare_f32(name, f_want, f_got, N, 1, 0.0F, 0.0F);
+}
+
+static int compare_f16(const char *label, const uint16_t *want, const uint16_t *got, uint32_t count, int exact) {
+    for (uint32_t i = 0U; i < count; ++i) {
+        if (exact) {
+            if (want[i] != got[i]) {
+                printf("VLEN_MATRIX_FAIL %s element=%u want=0x%04x got=0x%04x\n", label, i, want[i], got[i]);
+                return 1;
+            }
+        } else {
+            const double w = (double)infr_f16_to_f32(want[i]);
+            const double g = (double)infr_f16_to_f32(got[i]);
+            const double diff = fabs(g - w);
+            if (!(diff <= 0.02 + 0.02 * fabs(w))) {
+                printf("VLEN_MATRIX_FAIL %s element=%u want=%.9g got=%.9g\n", label, i, w, g);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int f16_unary(const char *name, int exact) {
+    const infr_kernel_desc *s;
+    const infr_kernel_desc *r;
+    if (pair(name, INFR_DTYPE_F16, INFR_QUANT_NONE, &s, &r) != 0) {
+        return 1;
+    }
+    const void *inputs[1] = {h_a};
+    void *want_out[1] = {h_want};
+    void *got_out[1] = {h_got};
+    if (s->fn(inputs, want_out, N, NULL) != INFR_OK || r->fn(inputs, got_out, N, NULL) != INFR_OK) {
+        printf("VLEN_MATRIX_FAIL call %s/f16\n", name);
+        return 1;
+    }
+    return compare_f16(name, h_want, h_got, N, exact);
+}
+
+static int f16_binary(const char *name, int exact) {
+    const infr_kernel_desc *s;
+    const infr_kernel_desc *r;
+    if (pair(name, INFR_DTYPE_F16, INFR_QUANT_NONE, &s, &r) != 0) {
+        return 1;
+    }
+    const void *inputs[2] = {h_a, h_b};
+    void *want_out[1] = {h_want};
+    void *got_out[1] = {h_got};
+    if (s->fn(inputs, want_out, N, NULL) != INFR_OK || r->fn(inputs, got_out, N, NULL) != INFR_OK) {
+        printf("VLEN_MATRIX_FAIL call %s/f16\n", name);
+        return 1;
+    }
+    return compare_f16(name, h_want, h_got, N, exact);
+}
+
+static int f16_param(const char *name, int exact) {
+    const infr_kernel_desc *s;
+    const infr_kernel_desc *r;
+    if (pair(name, INFR_DTYPE_F16, INFR_QUANT_NONE, &s, &r) != 0) {
+        return 1;
+    }
+    const void *inputs[2] = {h_a, &h_alpha};
+    void *want_out[1] = {h_want};
+    void *got_out[1] = {h_got};
+    if (s->fn(inputs, want_out, N, NULL) != INFR_OK || r->fn(inputs, got_out, N, NULL) != INFR_OK) {
+        printf("VLEN_MATRIX_FAIL call %s/f16\n", name);
+        return 1;
+    }
+    return compare_f16(name, h_want, h_got, N, exact);
+}
+
+static int f16_reduce(const char *name, int exact) {
+    const infr_kernel_desc *s;
+    const infr_kernel_desc *r;
+    if (pair(name, INFR_DTYPE_F16, INFR_QUANT_NONE, &s, &r) != 0) {
+        return 1;
+    }
+    const void *inputs[1] = {h_a};
+    void *want_out[1] = {h_want};
+    void *got_out[1] = {h_got};
+    if (s->fn(inputs, want_out, N, NULL) != INFR_OK || r->fn(inputs, got_out, N, NULL) != INFR_OK) {
+        printf("VLEN_MATRIX_FAIL call %s/f16\n", name);
+        return 1;
+    }
+    return compare_f16(name, h_want, h_got, 1U, exact);
+}
+
+static int f16_fc(void) {
+    const infr_kernel_desc *s;
+    const infr_kernel_desc *r;
+    if (pair("fc", INFR_DTYPE_F16, INFR_QUANT_NONE, &s, &r) != 0) {
+        return 1;
+    }
+    const void *inputs[2] = {h_a, h_b};
+    void *want_out[1] = {h_want};
+    void *got_out[1] = {h_got};
+    if (s->fn(inputs, want_out, N, NULL) != INFR_OK || r->fn(inputs, got_out, N, NULL) != INFR_OK) {
+        printf("VLEN_MATRIX_FAIL call fc/f16\n");
+        return 1;
+    }
+    return compare_f16("fc/f16", h_want, h_got, 1U, 0);
+}
+
+static int int8_binary_quant(const char *name) {
+    const infr_kernel_desc *s;
+    const infr_kernel_desc *r;
+    if (pair(name, INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, &s, &r) != 0) {
+        return 1;
+    }
+    infr_quant quant = per_tensor(1.0F, 5);
+    const void *inputs[2] = {i_a, i_b};
+    void *want_out[1] = {i_want};
+    void *got_out[1] = {i_got};
+    if (s->fn(inputs, want_out, N, &quant) != INFR_OK || r->fn(inputs, got_out, N, &quant) != INFR_OK ||
+        memcmp(i_want, i_got, N) != 0) {
+        printf("VLEN_MATRIX_FAIL %s/i8\n", name);
+        return 1;
+    }
+    return 0;
 }
 
 static int reduction(const char *name, infr_dtype dtype, infr_quant_kind quant, int is_f32, int exact, float rel,
@@ -335,6 +463,11 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
-    printf("VLEN_MATRIX_OK vlen=%u platform_vlen=%u cells=23\n", expected_vlen, info.vlen_bits);
+    if (f16_unary("relu", 1) || f16_binary("add", 1) || f16_binary("mul", 1) ||
+        f16_param("scale", 1) || f16_reduce("max", 1) || f16_reduce("sum", 0) || f16_fc() ||
+        int8_binary_quant("add") || int8_binary_quant("sub")) {
+        return 1;
+    }
+    printf("VLEN_MATRIX_OK vlen=%u platform_vlen=%u cells=32\n", expected_vlen, info.vlen_bits);
     return 0;
 }

@@ -153,3 +153,42 @@ infr_status infr_x86_fc_i16(const void *const *inputs, void *const *outputs, uin
  */
 infr_status infr_x86_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
                             const infr_quant *quant);
+
+infr_status infr_x86_relu_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                              const infr_quant *quant);
+infr_status infr_x86_add_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant);
+infr_status infr_x86_mul_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant);
+infr_status infr_x86_scale_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                               const infr_quant *quant);
+infr_status infr_x86_max_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant);
+infr_status infr_x86_sum_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant);
+infr_status infr_x86_fc_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                            const infr_quant *quant);
+infr_status infr_x86_sub_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant);
+infr_status infr_x86_sub_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                            const infr_quant *quant);
+infr_status infr_x86_maximum_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);
+infr_status infr_x86_maximum_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);
+infr_status infr_x86_minimum_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);
+infr_status infr_x86_minimum_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                const infr_quant *quant);
+infr_status infr_x86_minimum_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);
+infr_status infr_x86_div_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant);
+infr_status infr_x86_div_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                             const infr_quant *quant);
+infr_status infr_x86_leaky_relu_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                    const infr_quant *quant);
+infr_status infr_x86_leaky_relu_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                    const infr_quant *quant);
+infr_status infr_x86_max_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                            const infr_quant *quant);

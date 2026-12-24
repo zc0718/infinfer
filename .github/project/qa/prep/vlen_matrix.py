@@ -165,28 +165,28 @@ def measure(write=False):
     qemu_version = (subprocess.run(["qemu-riscv64", "--version"], capture_output=True, text=True,
                                    check=False).stdout.splitlines() or [""])[0]
     exe = build_probe()
+    review = matrix_review()
     rows = []
     for vlen in VLENS:
         done = run_vlen(exe, vlen)
         line = done.stdout.strip().splitlines()[-1] if done.stdout.strip() else ""
-        expected = f"VLEN_MATRIX_OK vlen={vlen} platform_vlen={vlen} cells=23"
+        expected = f"VLEN_MATRIX_OK vlen={vlen} platform_vlen={vlen} cells={review['done_cells']}"
         if done.returncode != 0 or expected not in line:
             print(f"[vlen] FAIL vlen={vlen} rc={done.returncode} out={line!r} err={done.stderr.strip()[-400:]!r}")
             return 1
         print(f"[vlen] PASS {line}")
         rows.append({"vlen_bits": vlen, "result": line})
-    review = matrix_review()
     record = {
         "schema": 1,
         "claim_level": "instruction/correctness evidence only; no qemu timing as chip performance",
         "toolchain": {"compiler": cc_version, "triplet": "riscv64-buildroot-linux-gnu", "package": "rv-toolchain/14.3.rel1"},
         "qemu": qemu_version,
         "vlen_rows": rows,
-        "cells_checked": 23,
+        "cells_checked": review["done_cells"],
         "matrix_review": review,
-        "note": ("D-07(a): in-tree RVV stays the bare-metal fallback/oracle; int8 elementwise todo cells and "
-                 "fp16 vector todo cells remain open by trigger, while the 19 na cells are recorded as "
-                 "not-applicable for this tier."),
+        "note": ("D-07(a): in-tree RVV stays the bare-metal fallback/oracle; the 32 done cells now "
+                 "include the FP16 hottest-path vector cells and int8 add/sub, while the remaining "
+                 "todo cells stay open by trigger and the na cells are recorded as not-applicable."),
     }
     if write:
         RECORD.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")

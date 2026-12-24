@@ -73,14 +73,15 @@ kernels:
     tiers:
       scalar: done
       autovec: na
-      # Per-pair: two declared pairs, one built -- a flat `done` would claim int8/none.
-      x86: { fp32/none: done, int8/none: done, fp16/none: todo }
-      arm_neon: { fp32/none: done, int8/none: done, fp16/none: todo }
+      # Per-pair: all three declared pairs are built; the vector fp16 rows widen to
+      # fp32 and round once, matching the scalar binary16 contract.
+      x86: { fp32/none: done, int8/none: done, fp16/none: done }
+      arm_neon: { fp32/none: done, int8/none: done, fp16/none: done }
       # Per-pair: the DSP extension does have 8-bit SIMD ops, so int8 has a real
       # lever (`SADD8` sets the GE flags per byte, `SEL` picks by them); fp32 has
       # none on a nofp profile (gaps G-79).
       arm_m: { fp32/none: na, int8/none: done, fp16/none: na }
-      rvv: { fp32/none: done, int8/none: done, fp16/none: todo }
+      rvv: { fp32/none: done, int8/none: done, fp16/none: done }
     grad: done
     grad_tests: [GradRelu/MatchesCentralDifference]
     landing:
@@ -140,13 +141,13 @@ kernels:
       autovec: na
       # Per-pair for the same reason as the tiers below: this kernel declares three
       # pairs, so a flat `done` would claim the two quantized ones as well.
-      x86: { fp32/none: done, int8/tensor: done, int16/tensor: done, fp16/none: todo }
+      x86: { fp32/none: done, int8/tensor: done, int16/tensor: done, fp16/none: done }
       # Per-pair (gaps G-51): the NEON row is the fp32 dot product. The quantized
       # pairs stay open -- int8 has a DSP path on Cortex-M and no NEON row yet, and a
       # flat `done` here would claim them.
-      arm_neon: { fp32/none: done, int8/tensor: done, int16/tensor: done, fp16/none: todo }
+      arm_neon: { fp32/none: done, int8/tensor: done, int16/tensor: done, fp16/none: done }
       arm_m: { fp32/none: na, int8/tensor: done, int16/tensor: done, fp16/none: na }
-      rvv: { fp32/none: done, int8/tensor: done, int16/tensor: done, fp16/none: todo }
+      rvv: { fp32/none: done, int8/tensor: done, int16/tensor: done, fp16/none: done }
       # `na`, and the decision has to be read precisely: it says **no kernel row can exist here**,
       # not that the vendor library cannot do a fully-connected. CMSIS-NN's
       # `arm_fully_connected_s8` computes every output channel in one call, so it has to be told
@@ -446,10 +447,10 @@ kernels:
       # `arm_elementwise_add_s8`，一个 16 参数的**再量化**调用，要拿它服务这一行得先把
       # `clamp(a + b - z)` 映射到三组 (offset, mult, shift) 并**实测**那个映射。那是另一个算子的
       # 工作量，不是一行登记。
-      x86: { fp32/none: done, int8/tensor: done, fp16/none: todo }
-      arm_neon: { fp32/none: done, int8/tensor: done, fp16/none: todo }
+      x86: { fp32/none: done, int8/tensor: done, fp16/none: done }
+      arm_neon: { fp32/none: done, int8/tensor: done, fp16/none: done }
       arm_m: na
-      rvv: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
+      rvv: { fp32/none: done, int8/tensor: done, fp16/none: done }
       vendor: { fp32/none: done, int8/tensor: na, fp16/none: todo }
     grad: done
     grad_tests: [GradAdd/MatchesCentralDifference]
@@ -469,10 +470,10 @@ kernels:
     tiers:
       scalar: done
       autovec: na
-      x86: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
-      arm_neon: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
+      x86: { fp32/none: done, int8/tensor: todo, fp16/none: done }
+      arm_neon: { fp32/none: done, int8/tensor: todo, fp16/none: done }
       arm_m: na
-      rvv: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
+      rvv: { fp32/none: done, int8/tensor: todo, fp16/none: done }
       vendor: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
     grad: done
     grad_tests: [GradMul/MatchesCentralDifference]
@@ -520,10 +521,10 @@ kernels:
     tiers:
       scalar: done
       autovec: na
-      x86: { fp32/none: todo, int8/tensor: todo, fp16/none: todo }
-      arm_neon: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
+      x86: { fp32/none: done, int8/tensor: done, fp16/none: todo }
+      arm_neon: { fp32/none: done, int8/tensor: done, fp16/none: todo }
       arm_m: na
-      rvv: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
+      rvv: { fp32/none: done, int8/tensor: done, fp16/none: todo }
       vendor: na
     # Reversed by the training unit, not by a registered body: `d/da = +1`, `d/db = -1`, which is a
     # sign and not an arithmetic definition. Same arrangement as `add`, whose reverse is also not a
@@ -554,7 +555,15 @@ kernels:
     tflite: []
     onnx: []
     dtype_quant: [[int8, tensor]]
-    tiers: { scalar: done, autovec: na, x86: todo, arm_neon: todo, arm_m: na, rvv: todo, vendor: na }
+    # M2 closed the vector question by decision: on the x86 SSE2 baseline, AArch32 NEON and
+    # the RVV profile this row is served by a byte table lookup. SSE2 has no gather, AArch32
+    # NEON has no table lookup, and the scalar loop is already one load per byte; a tier body
+    # would add dispatch with no arithmetic to replace. The LUT row stays scalar-only.
+    #
+    # M2 以决定收口向量问题：本行的基线是 x86 SSE2、AArch32 NEON 与 RVV profile，服务方式是
+    # 一张字节表查表。SSE2 没有 gather，AArch32 NEON 没有查表指令，而标量循环本来就是每字节
+    # 一次装载；写向量体只会多出分派、没有算术可替换。因此本行保持 scalar-only。
+    tiers: { scalar: done, autovec: na, x86: na, arm_neon: na, arm_m: na, rvv: na, vendor: na }
     # A table is a step function, so its derivative is zero almost everywhere and undefined at the
     # steps; there is nothing to register and nothing a caller could train through.
     #
@@ -577,7 +586,7 @@ kernels:
     tiers:
       scalar: done
       autovec: na
-      x86: todo
+      x86: { fp32/none: done, fp16/none: done }
       arm_neon: { fp32/none: done, fp16/none: todo }
       arm_m: na
       rvv: { fp32/none: done, fp16/none: todo }
@@ -602,7 +611,7 @@ kernels:
     tiers:
       scalar: done
       autovec: na
-      x86: { fp32/none: todo, int8/none: todo, fp16/none: todo }
+      x86: { fp32/none: done, int8/none: done, fp16/none: done }
       arm_neon: { fp32/none: done, int8/none: todo, fp16/none: todo }
       arm_m: na
       rvv: { fp32/none: done, int8/none: todo, fp16/none: todo }
@@ -622,7 +631,7 @@ kernels:
     tiers:
       scalar: done
       autovec: na
-      x86: todo
+      x86: { fp32/none: done, fp16/none: done }
       arm_neon: { fp32/none: done, fp16/none: todo }
       arm_m: na
       rvv: { fp32/none: done, fp16/none: todo }
@@ -667,7 +676,7 @@ kernels:
     tiers:
       scalar: done
       autovec: na
-      x86: todo
+      x86: { fp32/none: done, fp16/none: done }
       arm_neon: { fp32/none: done, fp16/none: todo }
       arm_m: na
       rvv: { fp32/none: done, fp16/none: todo }
@@ -934,6 +943,12 @@ kernels:
     tiers:
       scalar: done
       autovec: na
+      # M2 decided the `na` rows explicitly: only the NEON row owns a measured polynomial
+      # approximation (ADR-007); x86 and RVV stay on the scalar libm reference rather than
+      # growing a second accuracy contract. This is the same rule exp/tanh/rsqrt follow.
+      #
+      # M2 显式收口了 `na` 行：只有 NEON 行拥有量过的多项式近似（ADR-007）；x86 与 RVV
+      # 停留在标量 libm 参考上，不再长出第二份精度契约。exp/tanh/rsqrt 用的是同一条规则。
       x86: na
       arm_neon: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
       arm_m: na
@@ -1011,10 +1026,10 @@ kernels:
     tiers:
       scalar: done
       autovec: na
-      x86: { fp32/none: done, fp16/none: todo }
-      arm_neon: { fp32/none: done, fp16/none: todo }
+      x86: { fp32/none: done, fp16/none: done }
+      arm_neon: { fp32/none: done, fp16/none: done }
       arm_m: na
-      rvv: { fp32/none: done, fp16/none: todo }
+      rvv: { fp32/none: done, fp16/none: done }
     # Broadcasting the seed costs no arithmetic, so there is nothing for a body to
     # do; what the claim stands on is the MLP's loss, whose scalar seed has to
     # reach every term before any of its weights can move.
@@ -1032,10 +1047,10 @@ kernels:
     tiers:
       scalar: done
       autovec: na
-      x86: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
-      arm_neon: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
+      x86: { fp32/none: done, int8/tensor: todo, fp16/none: done }
+      arm_neon: { fp32/none: done, int8/tensor: todo, fp16/none: done }
       arm_m: na
-      rvv: { fp32/none: done, int8/tensor: todo, fp16/none: todo }
+      rvv: { fp32/none: done, int8/tensor: todo, fp16/none: done }
     grad: done
     grad_tests: [GradScale/MatchesCentralDifference]
     landing:
@@ -1060,10 +1075,10 @@ kernels:
     tiers:
       scalar: done
       autovec: na
-      x86: { fp32/none: done, int8/none: todo, fp16/none: todo }
-      arm_neon: { fp32/none: done, int8/none: done, fp16/none: todo }
+      x86: { fp32/none: done, int8/none: done, fp16/none: done }
+      arm_neon: { fp32/none: done, int8/none: done, fp16/none: done }
       arm_m: na
-      rvv: { fp32/none: done, int8/none: done, fp16/none: todo }
+      rvv: { fp32/none: done, int8/none: done, fp16/none: done }
     grad: no-grad
     grad_why: >-
       this reduce-max returns the value, not the index, so a subgradient has no target to

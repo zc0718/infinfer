@@ -346,3 +346,20 @@ infr_status infr_arm_neon_fc_i8(const void *const *inputs, void *const *outputs,
  */
 infr_status infr_arm_neon_dot_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                  const infr_quant *quant);
+
+infr_status infr_arm_neon_relu_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                   const infr_quant *quant);
+infr_status infr_arm_neon_add_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                  const infr_quant *quant);
+infr_status infr_arm_neon_mul_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                  const infr_quant *quant);
+infr_status infr_arm_neon_scale_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                    const infr_quant *quant);
+infr_status infr_arm_neon_max_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                  const infr_quant *quant);
+infr_status infr_arm_neon_sum_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                  const infr_quant *quant);
+infr_status infr_arm_neon_fc_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);
+infr_status infr_arm_neon_sub_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant);

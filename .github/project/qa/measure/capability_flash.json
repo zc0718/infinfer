@@ -3,7 +3,7 @@
   "metric": "kernel_capability_table_flash",
   "claim_level": "engineering-note below L4/L5: object section size only, no runtime or throughput claim",
   "source": "src/kernel/kernel_capability_generated.inc",
-  "source_sha256": "e7ed3afedd272d7cd85e8fba8f516fcf9b20196119186d42caf5fd5a73f231e4",
+  "source_sha256": "eaeb24ed2608f707c0ab688368ca27382aba30a3c7550dad26ef630ec4637d87",
   "table_rows": 34,
   "method": "compile isolated table + string literals with house arm-none-eabi-gcc -O2 -ffunction-sections -fdata-sections; sum .rodata*/.data* and subtract the probe pointer symbol section",
   "targets": {

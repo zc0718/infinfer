@@ -2,11 +2,11 @@
 /* Do not edit by hand; run `.github/project/registry_gate.py --write` after changing the matrix. */
 
 #define INFR_KERNEL_ROWS_ARM_M 4U
-#define INFR_KERNEL_ROWS_ARM_NEON 25U
-#define INFR_KERNEL_ROWS_RVV 23U
+#define INFR_KERNEL_ROWS_ARM_NEON 33U
+#define INFR_KERNEL_ROWS_RVV 32U
 #define INFR_KERNEL_ROWS_SCALAR 64U
 #define INFR_KERNEL_ROWS_VENDOR 2U
-#define INFR_KERNEL_ROWS_X86 12U
+#define INFR_KERNEL_ROWS_X86 31U
 
 #ifndef INFR_KERNEL_REGISTRY_EXTRA_ROWS
 #define INFR_KERNEL_REGISTRY_EXTRA_ROWS 0U

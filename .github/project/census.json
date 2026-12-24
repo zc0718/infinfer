@@ -653,6 +653,114 @@
     ],
     "dwconv3x3/fp16/none/scalar": [
       "KernelFp16Reference/FcAndDwconvCellsMatchF32Oracle"
+    ],
+    "relu/fp16/none/x86": [
+      "KernelParityFp16X86/ReluF16MatchesScalarBitwise"
+    ],
+    "relu/fp16/none/arm_neon": [
+      "KernelParityFp16Neon/ReluF16MatchesScalarBitwise"
+    ],
+    "relu/fp16/none/rvv": [
+      "KernelParityFp16Rvv/ReluF16MatchesScalarBitwise"
+    ],
+    "add/fp16/none/x86": [
+      "KernelParityFp16X86/AddF16MatchesScalarBitwise"
+    ],
+    "add/fp16/none/arm_neon": [
+      "KernelParityFp16Neon/AddF16MatchesScalarBitwise"
+    ],
+    "add/fp16/none/rvv": [
+      "KernelParityFp16Rvv/AddF16MatchesScalarBitwise"
+    ],
+    "mul/fp16/none/x86": [
+      "KernelParityFp16X86/MulF16MatchesScalarBitwise"
+    ],
+    "mul/fp16/none/arm_neon": [
+      "KernelParityFp16Neon/MulF16MatchesScalarBitwise"
+    ],
+    "mul/fp16/none/rvv": [
+      "KernelParityFp16Rvv/MulF16MatchesScalarBitwise"
+    ],
+    "scale/fp16/none/x86": [
+      "KernelParityFp16X86/ScaleF16MatchesScalarBitwise"
+    ],
+    "scale/fp16/none/arm_neon": [
+      "KernelParityFp16Neon/ScaleF16MatchesScalarBitwise"
+    ],
+    "scale/fp16/none/rvv": [
+      "KernelParityFp16Rvv/ScaleF16MatchesScalarBitwise"
+    ],
+    "max/fp16/none/x86": [
+      "KernelParityFp16X86/MaxF16MatchesScalarBitwise"
+    ],
+    "max/fp16/none/arm_neon": [
+      "KernelParityFp16Neon/MaxF16MatchesScalarBitwise"
+    ],
+    "max/fp16/none/rvv": [
+      "KernelParityFp16Rvv/MaxF16MatchesScalarBitwise"
+    ],
+    "sum/fp16/none/x86": [
+      "KernelParityFp16X86/SumF16MatchesScalarOnExactIntegers"
+    ],
+    "sum/fp16/none/arm_neon": [
+      "KernelParityFp16Neon/SumF16MatchesScalarOnExactIntegers"
+    ],
+    "sum/fp16/none/rvv": [
+      "KernelParityFp16Rvv/SumF16MatchesScalarOnExactIntegers"
+    ],
+    "fc/fp16/none/x86": [
+      "KernelParityFp16X86/FcF16MatchesScalarBitwise"
+    ],
+    "fc/fp16/none/arm_neon": [
+      "KernelParityFp16Neon/FcF16MatchesScalarBitwise"
+    ],
+    "fc/fp16/none/rvv": [
+      "KernelParityFp16Rvv/FcF16MatchesScalarWithinWindow"
+    ],
+    "sub/fp32/none/x86": [
+      "KernelParityM2X86/SubMatchesScalarBitwise"
+    ],
+    "sub/int8/tensor/x86": [
+      "KernelParityM2X86/SubMatchesScalarBitwise"
+    ],
+    "sub/int8/tensor/arm_neon": [
+      "KernelParityM2Neon/SubInt8MatchesScalarBitwise"
+    ],
+    "sub/int8/tensor/rvv": [
+      "KernelParityM2Rvv/SubInt8MatchesScalarBitwise"
+    ],
+    "add/int8/tensor/rvv": [
+      "KernelParityM2Rvv/AddInt8MatchesScalarBitwise"
+    ],
+    "maximum/fp32/none/x86": [
+      "KernelParityM2X86/MaximumAndMinimumF32MatchScalarBitwise"
+    ],
+    "maximum/fp16/none/x86": [
+      "KernelParityM2X86/MaximumAndMinimumF16MatchScalarBitwise"
+    ],
+    "minimum/fp32/none/x86": [
+      "KernelParityM2X86/MaximumAndMinimumF32MatchScalarBitwise"
+    ],
+    "minimum/int8/none/x86": [
+      "KernelParityM2X86/MinimumInt8MatchesScalarBitwise"
+    ],
+    "minimum/fp16/none/x86": [
+      "KernelParityM2X86/MaximumAndMinimumF16MatchScalarBitwise"
+    ],
+    "div/fp32/none/x86": [
+      "KernelParityM2X86/DivMatchesScalarBitwise"
+    ],
+    "div/fp16/none/x86": [
+      "KernelParityM2X86/DivMatchesScalarBitwise"
+    ],
+    "leaky_relu/fp32/none/x86": [
+      "KernelParityM2X86/LeakyReluMatchesScalarBitwise"
+    ],
+    "leaky_relu/fp16/none/x86": [
+      "KernelParityM2X86/LeakyReluMatchesScalarBitwise"
+    ],
+    "max/int8/none/x86": [
+      "KernelParityM2X86/MaxInt8MatchesScalarBitwise"
     ]
   },
   "schema": 1

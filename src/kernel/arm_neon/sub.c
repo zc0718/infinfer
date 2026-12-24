@@ -48,4 +48,47 @@ infr_status infr_arm_neon_sub_f32(const void *const *inputs, void *const *output
     return INFR_OK;
 }
 
+/**
+ * @brief [en] int8 subtract with shared zero point, saturating at both ends.
+ * @brief [zh] int8 减法，带共用零点，两端饱和。
+ * @since 0.1.0
+ */
+infr_status infr_arm_neon_sub_i8(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                 const infr_quant *quant) {
+    const int8_t *a;
+    const int8_t *b;
+    int8_t *y;
+    int16x8_t zero_point;
+    uint32_t i = 0U;
+
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (quant == NULL || quant->kind != INFR_QUANT_PER_TENSOR) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    a = (const int8_t *)inputs[0];
+    b = (const int8_t *)inputs[1];
+    y = (int8_t *)outputs[0];
+    zero_point = vdupq_n_s16((int16_t)quant->zero_point);
+    {
+        const int8_t *ap = a;
+        const int8_t *bp = b;
+        int8_t *yp = y;
+        for (; i + 8U <= element_count; i += 8U, ap += 8, bp += 8, yp += 8) {
+            vst1_s8(yp, vqmovn_s16(vaddq_s16(vsubl_s8(vld1_s8(ap), vld1_s8(bp)), zero_point)));
+        }
+        for (; i < element_count; ++i, ++ap, ++bp, ++yp) {
+            int32_t difference = (int32_t)*ap - (int32_t)*bp + quant->zero_point;
+            if (difference > 127) {
+                difference = 127;
+            } else if (difference < -128) {
+                difference = -128;
+            }
+            *yp = (int8_t)difference;
+        }
+    }
+    return INFR_OK;
+}
+
 #endif /* __ARM_NEON */

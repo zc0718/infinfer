@@ -53,8 +53,13 @@ static int32_t g_ib[K3_MAX];
  * `requant` 读的是 int32 累加器，所以本格要有自己的输入：`g_ia` 是 `dot` 的答案，两者共用会互相覆盖
  * 语料。 */
 static int32_t g_ra[K3_MAX];
+static uint16_t g_xh[K3_MAX];
+static uint16_t g_wh[K3_MAX];
+static uint16_t g_fah[K3_MAX];
+static uint16_t g_fbh[K3_MAX];
 /* `scale` takes one broadcast factor as its second input, so it has to live somewhere. */
 static float g_factor;
+static uint16_t g_factor_h;
 
 /* How many output elements were actually compared, across the whole run. A cell count alone is not
  * evidence: the first version of this chain reported every cell as compared while comparing nothing
@@ -170,6 +175,11 @@ static void build_corpus(void) {
         g_ra[i] = (int32_t)((i * 7919u) % 400000u) - 200000;
     }
     g_factor = 1.75f;
+    for (i = 0; i < K3_MAX; ++i) {
+        g_xh[i] = infr_f16_from_f32(g_x[i]);
+        g_wh[i] = infr_f16_from_f32(g_w[i]);
+    }
+    g_factor_h = infr_f16_from_f32(g_factor);
 }
 
 /* Two parameter sets per dtype: one that keeps the result inside the dtype (so the verdict is about
@@ -263,23 +273,31 @@ static int compare_at(const kat_k3_cell *cell, const infr_kernel_desc *ref, cons
     int out_i8 = in_i8;
     int in_i16 = (cell->dtype == INFR_DTYPE_I16);
     int out_i16 = in_i16;
+    int in_f16 = (cell->dtype == INFR_DTYPE_F16);
+    int out_f16 = in_f16;
 
     /* A conversion cell reads one dtype and writes the other. */
     if (cell->call == KAT_K3_CALL_QUANTIZE) {
         in_i8 = 0;
         in_i16 = 0;
+        in_f16 = 0;
         out_i8 = 1;
+        out_f16 = 0;
     } else if (cell->call == KAT_K3_CALL_DEQUANTIZE) {
         in_i8 = 1;
         in_i16 = 0;
+        in_f16 = 0;
         out_i8 = 0;
         out_i16 = 0;
+        out_f16 = 0;
     } else if (cell->call == KAT_K3_CALL_REQUANT) {
         /* int32 in, int8 out: the widest input and the narrowest output of any cell here. */
         in_i8 = 0;
         in_i16 = 0;
+        in_f16 = 0;
         out_i8 = 1;
         out_i16 = 0;
+        out_f16 = 0;
     }
 
     /* Dot products accumulate, so every distinct parameter set is its own comparison. */
@@ -300,22 +318,43 @@ static int compare_at(const kat_k3_cell *cell, const infr_kernel_desc *ref, cons
             /* Two real operands. Handing `add` a NULL second input made both rows refuse, and two
              * refusals compare equal -- the first version of this chain passed every cell without
              * comparing an element. */
-            in_ref[0] = g_x;
-            in_ref[1] = g_w;
-            in_row[0] = g_x;
-            in_row[1] = g_w;
+            if (in_f16) {
+                in_ref[0] = g_xh;
+                in_ref[1] = g_wh;
+                in_row[0] = g_xh;
+                in_row[1] = g_wh;
+            } else {
+                in_ref[0] = g_x;
+                in_ref[1] = g_w;
+                in_row[0] = g_x;
+                in_row[1] = g_w;
+            }
             break;
         case KAT_K3_CALL_SCALE:
-            in_ref[0] = g_x;
-            in_ref[1] = &g_factor;
-            in_row[0] = g_x;
-            in_row[1] = &g_factor;
+            if (in_f16) {
+                in_ref[0] = g_xh;
+                in_ref[1] = &g_factor_h;
+                in_row[0] = g_xh;
+                in_row[1] = &g_factor_h;
+            } else {
+                in_ref[0] = g_x;
+                in_ref[1] = &g_factor;
+                in_row[0] = g_x;
+                in_row[1] = &g_factor;
+            }
             break;
         case KAT_K3_CALL_DOT:
-            in_ref[0] = g_x;
-            in_ref[1] = g_w;
-            in_row[0] = g_x;
-            in_row[1] = g_w;
+            if (in_f16) {
+                in_ref[0] = g_xh;
+                in_ref[1] = g_wh;
+                in_row[0] = g_xh;
+                in_row[1] = g_wh;
+            } else {
+                in_ref[0] = g_x;
+                in_ref[1] = g_w;
+                in_row[0] = g_x;
+                in_row[1] = g_w;
+            }
             break;
         case KAT_K3_CALL_DOT_Q:
             if (in_i8) {
@@ -367,6 +406,9 @@ static int compare_at(const kat_k3_cell *cell, const infr_kernel_desc *ref, cons
             } else if (in_i16) {
                 in_ref[0] = g_xs;
                 in_row[0] = g_xs;
+            } else if (in_f16) {
+                in_ref[0] = g_xh;
+                in_row[0] = g_xh;
             } else {
                 in_ref[0] = g_x;
                 in_row[0] = g_x;
@@ -383,6 +425,9 @@ static int compare_at(const kat_k3_cell *cell, const infr_kernel_desc *ref, cons
         } else if (out_i16) {
             out_ref[0] = g_sa;
             out_row[0] = g_sb;
+        } else if (out_f16) {
+            out_ref[0] = g_fah;
+            out_row[0] = g_fbh;
         } else {
             out_ref[0] = g_fa;
             out_row[0] = g_fb;
@@ -451,6 +496,14 @@ static int compare_at(const kat_k3_cell *cell, const infr_kernel_desc *ref, cons
                 }
             } else if (out_i16) {
                 if (g_sa[i] != g_sb[i]) {
+                    return 0;
+                }
+            } else if (out_f16) {
+                if (cell->cmp_mode == KAT_K3_CMP_BITWISE) {
+                    if (g_fah[i] != g_fbh[i]) {
+                        return 0;
+                    }
+                } else if (!within_window(infr_f16_to_f32(g_fah[i]), infr_f16_to_f32(g_fbh[i]))) {
                     return 0;
                 }
             } else if (cell->cmp_mode == KAT_K3_CMP_BITWISE) {

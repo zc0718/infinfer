@@ -103,6 +103,8 @@ SUPPORTED = {
     # graph but the kernel itself takes no requantisation.
     ("int8", "none"): "INFR_DTYPE_I8, INFR_QUANT_NONE",
     ("int8", "tensor"): "INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR",
+    # IEEE binary16 storage: the reference and vector rows compute in f32 and round once.
+    ("fp16", "none"): "INFR_DTYPE_F16, INFR_QUANT_NONE",
     ("int16", "tensor"): "INFR_DTYPE_I16, INFR_QUANT_PER_TENSOR",
     # The requantisation cell's input is the raw int32 accumulator, so the matrix's `i32` token has to
     # be expressible here as well (gaps G-617).

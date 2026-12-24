@@ -390,11 +390,31 @@
         "measured": 90,
         "what": "RVV fp32 hyperbolic tangent, polynomial per lane"
       },
+      "src/kernel/arm_neon/fp16.c": {
+        "tier": "arm_neon",
+        "min_packed": 1,
+        "what": "binary16 vector cells: NEON arithmetic on fp32-widened lanes"
+      },
+      "src/kernel/rvv/fp16.c": {
+        "tier": "rvv",
+        "min_packed": 1,
+        "what": "binary16 vector cells: RVV arithmetic on fp32-widened lanes"
+      },
       "src/kernel/x86/add.c": {
         "tier": "x86",
         "min_packed": 1,
         "measured": 10,
         "what": "fp32 add, 4 lanes"
+      },
+      "src/kernel/x86/fp16.c": {
+        "tier": "x86",
+        "min_packed": 1,
+        "what": "binary16 vector cells: SSE2 arithmetic on fp32-widened lanes"
+      },
+      "src/kernel/x86/m2_ops.c": {
+        "tier": "x86",
+        "min_packed": 1,
+        "what": "x86 M2 remainder cells: SSE2 sub/max/min/div/leaky/max_i8"
       },
       "src/kernel/x86/dot.c": {
         "tier": "x86",
