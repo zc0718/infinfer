@@ -71,6 +71,31 @@ TEST(BackendDescriptor, StaticTableIsVersionedAndNamed) {
   EXPECT_NE(nullptr, infr_backend_descriptor_find("xnnpack"));
 }
 
+TEST(BackendDescriptor, LifecycleFieldsMatchHandleContract) {
+  const std::uint32_t count = infr_backend_descriptor_count();
+  for (std::uint32_t index = 0U; index < count; ++index) {
+    const infr_backend_descriptor *descriptor =
+        infr_backend_descriptor_at(index);
+    ASSERT_NE(nullptr, descriptor);
+    const bool has_any = descriptor->prepare != nullptr ||
+                         descriptor->run != nullptr ||
+                         descriptor->release != nullptr;
+    const bool has_all = descriptor->prepare != nullptr &&
+                         descriptor->run != nullptr &&
+                         descriptor->release != nullptr;
+    EXPECT_EQ(has_any, has_all) << descriptor->name;
+    EXPECT_EQ(descriptor->handle_bytes > 0U, has_all) << descriptor->name;
+    EXPECT_NE(0U, descriptor->handle_alignment) << descriptor->name;
+    EXPECT_EQ(0U, descriptor->handle_alignment &
+                      (descriptor->handle_alignment - 1U))
+        << descriptor->name;
+    EXPECT_NE(0U, descriptor->scratch_alignment) << descriptor->name;
+    EXPECT_EQ(0U, descriptor->scratch_alignment &
+                      (descriptor->scratch_alignment - 1U))
+        << descriptor->name;
+  }
+}
+
 TEST(BackendDescriptor, ScalarQueryReflectsTheKernelRegistry) {
   const infr_backend_descriptor *scalar =
       infr_backend_descriptor_find("scalar");

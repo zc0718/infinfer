@@ -61,14 +61,18 @@ Lifecycle and preparation
 The descriptor shape is frozen now so later preparation work is additive:
 ``prepare`` receives the query and caller-owned handle storage, ``run``
 operates on that handle, and ``release`` returns it. Today the internal and
-vendor descriptors leave the general lifecycle callbacks NULL; the contract is
-retained as an optional capability rather than a mandatory allocation model.
-The concrete XNNPACK adapter already reuses its operators in steady state:
-``vendor_capability_gate.py`` instruments create/delete counts and proves the
-steady-state path performs zero creates/deletes while keeping the cache
-disabled case correct. Wiring every backend's prepare/run/release callbacks and
-per-node preparation belongs to the later performance milestone and does not
-change this public contract.
+vendor descriptors leave the general lifecycle callbacks NULL with
+``handle_bytes == 0``; ``backend_descriptor.cpp`` pins the invariant that the
+three callbacks are all-present or all-absent, that nonzero handle storage
+requires the lifecycle trio, and that both handle and scratch alignments are
+nonzero powers of two. The contract is retained as an optional capability
+rather than a mandatory allocation model. The concrete XNNPACK adapter already
+reuses its operators in steady state: ``vendor_capability_gate.py`` instruments
+create/delete counts and proves the steady-state path performs zero
+creates/deletes while keeping the cache disabled case correct. Wiring every
+backend's prepare/run/release callbacks and per-node preparation belongs to the
+later performance milestone (D-01/V-03) and does not change this public
+contract.
 
 Vendor evolution boundaries
 ---------------------------

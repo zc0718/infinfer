@@ -23,6 +23,8 @@ Rules:
      `workspace/`, so this one prints SKIP instead of passing silently)
   C4 the kernel function-pointer signature is recorded verbatim, so reordering or adding a
      parameter is a red, not a review comment
+  C6 the legacy `infr_quant` field set is frozen: new kernel-cell options must use an explicit
+     parameter record or a versioned contract instead of widening the quantization record
 
 Usage:
 
@@ -78,6 +80,26 @@ DEFAULT_STRUCTS = {
     "infr_backend_platform_info": ROOT / "include" / "infinfer" / "runtime" / "backend.h",
     "infr_runtime_profile": ROOT / "include" / "infinfer" / "runtime" / "profile.h",
     "infr_conv2d_trace": ROOT / "include" / "infinfer" / "runtime" / "graph.h",
+}
+
+# A2 acceptance froze this list: legacy readers stay compatible, but new
+# per-cell options go through `infr_kernel_params` / versioned contracts.
+FROZEN_STRUCT_FIELDS = {
+    "infr_quant": (
+        "kind",
+        "scale",
+        "zero_point",
+        "requant_multiplier",
+        "requant_multiplier_q31",
+        "requant_shift",
+        "requant_pairs",
+        "channel_scales",
+        "channel_zero_points",
+        "channel_count",
+        "axis",
+        "pixel_count",
+        "weight_layout",
+    ),
 }
 
 
@@ -157,6 +179,21 @@ def check(contract, tree_texts, ledger_ids):
             f"    actual  : {actual_sig}"
         )
 
+    for struct, expected in FROZEN_STRUCT_FIELDS.items():
+        text = tree_texts.get(struct)
+        if text is None:
+            continue
+        fields = struct_fields(text, struct)
+        if fields is None:
+            continue
+        extra = [field for field in fields if field not in expected]
+        missing = [field for field in expected if field not in fields]
+        if extra or missing:
+            problems.append(
+                f"{struct}: field set is frozen (extra={extra}, missing={missing}); "
+                "use an explicit kernel parameter record or a versioned contract instead"
+            )
+
     if ledger_ids is not None:
         for struct, entry in contract.get("structs", {}).items():
             for item in entry.get("fields", []):
@@ -235,6 +272,17 @@ def selftest():
     problems = check(sig_changed, {"demo": good_header}, {"G-1"})
     if not any("signature changed" in p for p in problems):
         failures.append("selftest: C4 did not fire for a changed signature")
+
+    quant_path = DEFAULT_STRUCTS["infr_quant"]
+    if quant_path.is_file():
+        quant_header = quant_path.read_text(encoding="utf-8")
+        widened = quant_header.replace(
+            "} infr_quant;", "    int32_t new_overloaded_option;\n} infr_quant;")
+        problems = check({"structs": {}}, {"infr_quant": widened}, {"G-1"})
+        if not any("field set is frozen" in p for p in problems):
+            failures.append("selftest: C6 did not fire for a widened infr_quant")
+    else:
+        failures.append("selftest: infr_quant header is missing")
 
     return failures
 
@@ -316,7 +364,7 @@ def main():
             print(f"[contract-surface] FAIL {line}")
         if failures:
             return 1
-        print("[contract-surface] selftest OK (5 rules, 6 fixtures)")
+        print("[contract-surface] selftest OK (6 rules, 7 fixtures)")
         return 0
 
     contract = load_contract()

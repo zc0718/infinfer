@@ -130,6 +130,24 @@ The packed layout is data, not a hidden caller convention:
   workspace and prepack accounting live in the C-02 plan report, while template
   flash/compile costs live in the A6.8 profile budget.
 
+Legacy ``infr_quant`` freeze and migration boundary
+---------------------------------------------------
+
+The legacy ``infr_quant`` field set is frozen at the 13 fields recorded in
+``contract-surfaces.json``. ``contract_surface_gate.py`` rule C6 fails if a
+field is added or removed: new per-cell options must use an explicit
+``infr_kernel_params`` record through a v2 hook (or a versioned contract)
+instead of widening the overloaded quantization record.
+
+The existing overloaded readers (``channel_count``, ``pixel_count`` and
+``weight_layout``) remain readable and tested for compatibility; they are not
+silently repurposed. The 4-bit ``group_size`` migration is the first completed
+example. A future row migration must add a named parameter struct, its v2
+hook, a legacy-equality test and a contract-surface decision before any old
+reader is removed; until that migration exists, no deprecation date is
+claimed. This keeps the remaining compatibility fields explicit rather than
+letting an unstated future migration block the current contract.
+
 Compatibility and migration
 ---------------------------
 
