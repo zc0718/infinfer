@@ -11,6 +11,8 @@ Rules:
      the plan report with actual workspace/state/constants leg usage.
   M5 the per-op cost record covers the default f32 ops and selected i8 ops for
      scalar and arm_neon tiers, and its claim stays instruction counts only.
+  M6 the capability-table flash record matches the generated include digest and
+     contains positive Cortex-M23/M4 object-section measurements below L4/L5.
 
 C-05：让预算、栈与编译期特化证据台账存在且诚实。M1 预算至少覆盖三个落地
 模型且各有 train/eval；M2 栈记录宿主量法与正上限；M3 A2.5 记录覆盖全矩阵、校验和
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import pathlib
 import sys
@@ -32,6 +35,8 @@ BUDGET = ROOT / ".github/project/budget.json"
 STACK = ROOT / ".github/project/stack_usage.json"
 A25 = ROOT / ".github/project/qa/measure/a2_5_dtype_specialization.json"
 PEROP = ROOT / ".github/project/qa/measure/per_op_cost.json"
+CAPFLASH = ROOT / ".github/project/qa/measure/capability_flash.json"
+CAPFLASH_SOURCE = ROOT / "src" / "kernel" / "kernel_capability_generated.inc"
 MEASURE_README = ROOT / ".github/project/qa/measure/README.md"
 BRIDGE_TEST = ROOT / "test_package/test/unit/graph_blob_bridge.cpp"
 EXTERNAL_TEST = ROOT / "test_package/test/unit/external_weights.cpp"
@@ -169,6 +174,47 @@ def check_per_op(record):
     return problems
 
 
+def check_capability_flash(record):
+    problems = []
+    if not isinstance(record, dict) or record.get("schema") != 1:
+        return ["M6 capability_flash: missing schema 1 record"]
+    if record.get("metric") != "kernel_capability_table_flash":
+        problems.append("M6 capability_flash: metric must be kernel_capability_table_flash")
+    claim = str(record.get("claim_level", ""))
+    if "below L4/L5" not in claim or "no runtime" not in claim:
+        problems.append("M6 capability_flash: claim_level must stay below L4/L5 with no runtime claim")
+    if record.get("source") != "src/kernel/kernel_capability_generated.inc":
+        problems.append("M6 capability_flash: source must name the generated include")
+    if CAPFLASH_SOURCE.is_file():
+        actual = hashlib.sha256(CAPFLASH_SOURCE.read_bytes()).hexdigest()
+        if record.get("source_sha256") != actual:
+            problems.append("M6 capability_flash: source_sha256 does not match the generated include")
+    if record.get("table_rows") != 34:
+        problems.append("M6 capability_flash: table_rows must be 34")
+    targets = record.get("targets")
+    if not isinstance(targets, dict):
+        return problems + ["M6 capability_flash: targets must be an object"]
+    for name in ("cortex-m23", "cortex-m4"):
+        target = targets.get(name)
+        if not isinstance(target, dict):
+            problems.append(f"M6 capability_flash: missing target {name}")
+            continue
+        bytes_value = target.get("table_and_strings_bytes")
+        if not isinstance(bytes_value, int) or bytes_value <= 0:
+            problems.append(f"M6 capability_flash: {name} table_and_strings_bytes must be positive")
+        sections = target.get("sections")
+        if not isinstance(sections, dict) or not isinstance(
+                sections.get(".rodata.kKernelCapabilityRows"), int) or sections[".rodata.kKernelCapabilityRows"] <= 0:
+            problems.append(f"M6 capability_flash: {name} lacks generated table section")
+        if isinstance(sections, dict):
+            total = sum(value for section, value in sections.items()
+                        if isinstance(value, int) and (section.startswith(".rodata") or section.startswith(".data")))
+            probe = sections.get(".rodata.infr_capability_flash_probe", 0)
+            if isinstance(bytes_value, int) and total - probe != bytes_value:
+                problems.append(f"M6 capability_flash: {name} section arithmetic disagrees with table_and_strings_bytes")
+    return problems
+
+
 def check_refs(readme, bridge_text, external_text):
     problems = []
     if "measure_dtype_specialization.py" not in readme:
@@ -190,6 +236,7 @@ def audit():
     problems += check_stack(_load(STACK))
     problems += check_a25(_load(A25))
     problems += check_per_op(_load(PEROP))
+    problems += check_capability_flash(_load(CAPFLASH))
     problems += check_refs(
         MEASURE_README.read_text(encoding="utf-8"),
         BRIDGE_TEST.read_text(encoding="utf-8"),
@@ -207,6 +254,7 @@ def selftest():
     stack = _load(STACK)
     a25 = _load(A25)
     perop = _load(PEROP)
+    capflash = _load(CAPFLASH)
     readme = MEASURE_README.read_text(encoding="utf-8")
     bridge = BRIDGE_TEST.read_text(encoding="utf-8")
     external = EXTERNAL_TEST.read_text(encoding="utf-8")
@@ -271,6 +319,25 @@ def selftest():
     bad = copy.deepcopy(perop)
     bad.pop("qemu", None)
     expect("a per-op record without provenance is red", check_per_op(bad), "provenance field qemu")
+
+    expect("a complete capability-flash record is green",
+           check_capability_flash(copy.deepcopy(capflash)), None)
+    bad = copy.deepcopy(capflash)
+    bad["targets"].pop("cortex-m4", None)
+    expect("a capability-flash record without cortex-m4 is red",
+           check_capability_flash(bad), "missing target cortex-m4")
+    bad = copy.deepcopy(capflash)
+    bad["source_sha256"] = "0" * 64
+    expect("a stale capability-flash digest is red",
+           check_capability_flash(bad), "source_sha256 does not match")
+    bad = copy.deepcopy(capflash)
+    bad["claim_level"] = "L4 silicon throughput claim"
+    expect("a capability-flash L4 claim is red",
+           check_capability_flash(bad), "below L4/L5")
+    bad = copy.deepcopy(capflash)
+    bad["targets"]["cortex-m23"]["table_and_strings_bytes"] += 1
+    expect("a capability-flash arithmetic mismatch is red",
+           check_capability_flash(bad), "section arithmetic disagrees")
 
     expect("a clean reference set is green", check_refs(readme, bridge, external), None)
     expect("a README without the harness is red",

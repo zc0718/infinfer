@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "metric": "kernel_capability_table_flash",
+  "claim_level": "engineering-note below L4/L5: object section size only, no runtime or throughput claim",
+  "source": "src/kernel/kernel_capability_generated.inc",
+  "source_sha256": "e7ed3afedd272d7cd85e8fba8f516fcf9b20196119186d42caf5fd5a73f231e4",
+  "table_rows": 34,
+  "method": "compile isolated table + string literals with house arm-none-eabi-gcc -O2 -ffunction-sections -fdata-sections; sum .rodata*/.data* and subtract the probe pointer symbol section",
+  "targets": {
+    "cortex-m23": {
+      "cpu": "cortex-m23",
+      "board": "renode-m23-gd32l233",
+      "compiler": "arm-none-eabi-gcc (Arm GNU Toolchain 11.3.Rel1) 11.3.1 20220712",
+      "probe_pointer_bytes": 4,
+      "table_and_strings_bytes": 1382,
+      "all_flash_sections_bytes": 1386,
+      "sections": {
+        ".data": 0,
+        ".rodata.str1.4": 294,
+        ".rodata.infr_capability_flash_probe": 4,
+        ".rodata.kKernelCapabilityRows": 1088
+      }
+    },
+    "cortex-m4": {
+      "cpu": "cortex-m4",
+      "board": "m4-an386",
+      "compiler": "arm-none-eabi-gcc (Arm GNU Toolchain 11.3.Rel1) 11.3.1 20220712",
+      "probe_pointer_bytes": 4,
+      "table_and_strings_bytes": 1382,
+      "all_flash_sections_bytes": 1386,
+      "sections": {
+        ".data": 0,
+        ".rodata.str1.4": 294,
+        ".rodata.infr_capability_flash_probe": 4,
+        ".rodata.kKernelCapabilityRows": 1088
+      }
+    }
+  }
+}

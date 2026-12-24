@@ -251,6 +251,24 @@ same instruction count and slightly more code, so there is no blanket rewrite
 mandate. Host ns/rep is recorded for direction only and is noisy; the
 instruction counts, code size and compile time are the reproducible ledger.
 
+MCU kernel-capability table footprint (G-872)
+----------------------------------------------
+
+``.github/project/qa/measure/capability_flash.json`` records the isolated
+Cortex-M footprint of the generated ``kernel_capability_generated.inc`` table
+and its name/string literals (house ``arm-none-eabi-gcc`` 11.3.1, ``-O2``,
+``-ffunction-sections -fdata-sections``). Both Cortex-M23 and Cortex-M4 report
+**1382 bytes**: 1088 bytes for the 34-row table plus 294 bytes of string
+literals (the probe pointer section is excluded). This is an object-section
+engineering note below L4/L5, not a whole-image flash budget or runtime claim;
+``measurement_gate.py`` rule M6 pins the source digest, both targets, the
+claim level and the section arithmetic. Reproduce with:
+
+.. code-block:: sh
+
+   python3 .github/project/qa/prep/measure_capability_flash.py --available
+   python3 .github/project/qa/prep/measure_capability_flash.py --write
+
 A6.8 profile-budget integration
 -------------------------------
 
