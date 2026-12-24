@@ -597,6 +597,18 @@
       "not_claimed": "derived F16 storage/IO promotion of the public model, not a separately trained F16 model; no target KAT, decode-loop claim or silicon timing",
       "reproduce": "conan create . -s build_type=Debug --build=missing && ctest -R GraphBlobLstmRealF16",
       "level": 1
+    },
+    {
+      "id": "micro-speech-f32-real-model",
+      "claim": "the public micro_speech_quantized.tflite weights, dequantized once to float32, run through the product convolution and 1x1-convolution path with F32 RELU and match the float reference computed from the decoded weights within 0.001 absolute on all four logits",
+      "gate": "ctest",
+      "commit": "47c3650",
+      "host": "zc Linux, CPU",
+      "date": "2026-12-24",
+      "unit": "test_package/test/unit/micro_speech_f32_case.cpp::MicroSpeechF32.DerivedRealWeightsMatchFloatReferenceWithinTolerance",
+      "not_claimed": "derived F32 baseline from the public int8 model, not a separately trained float model; no target KAT or silicon timing",
+      "reproduce": "conan create . -s build_type=Debug --build=missing && ctest -R MicroSpeechF32",
+      "level": 1
     }
   ],
   "levels": {

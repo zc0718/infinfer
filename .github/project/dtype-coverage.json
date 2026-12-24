@@ -19,7 +19,7 @@
   },
   "cells": {
     "micro-speech": {
-      "f32": {"status": "planned", "gap": "the committed model is int8; no fp32 baseline claim"},
+      "f32": {"status": "proven", "claim": "micro-speech-f32-real-model", "proof": "ctest:MicroSpeechF32.DerivedRealWeightsMatchFloatReferenceWithinTolerance"},
       "f16": {"status": "proven", "claim": "micro-speech-f16-real-model", "proof": "ctest:MicroSpeechFp16.RealWeightsMatchFloatReferenceWithinTolerance"},
       "int8": {"status": "proven", "claim": "micro-speech-real-model", "proof": "local-package-track"}
     },
@@ -75,6 +75,18 @@
         "parameters": 16640,
         "workspace_bytes": 65536,
         "tensors": "public micro_speech_quantized.tflite weights dequantized to F16: conv 10x8x8 + fc 4x4000"
+      }
+    },
+    "micro-speech/f32": {
+      "claim": "micro-speech-f32-real-model",
+      "kat": "ctest MicroSpeechF32.DerivedRealWeightsMatchFloatReferenceWithinTolerance",
+      "host": "zc Linux, CPU",
+      "date": "2026-12-24",
+      "structure": {
+        "kind": "real-model-f32-baseline",
+        "parameters": 16640,
+        "workspace_bytes": 65536,
+        "tensors": "derived F32 from public micro_speech_quantized.tflite: conv 10x8x8 + fc 4x4000"
       }
     },
     "micro-speech/int8": {
