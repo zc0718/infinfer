@@ -187,3 +187,22 @@ clean clone without the local model or a host C/C++ compiler. The SoC profile
 declares a 512 KiB arena budget for the measured 433,664 B bound workspace with
 headroom. See :doc:`adr-e6-profile-capacity` for the capacity profile contract
 and :doc:`../getting-started/scope` for the general out-of-scope list.
+
+Real-model F16 forward evidence
+-------------------------------
+
+The companion local-only probe
+``.github/project/qa/prep/minimind_forward_probe.py`` runs the real
+``minimind-3`` prompt graph through ``infr_graph_forward`` under the
+``soc-aarch64-linux`` profile with real token IDs and RoPE tables. The graph
+binds the same 90 external F16 weights and writes its logits for comparison
+with the HuggingFace float32 reference. On the local checkpoint, four prompt
+tokens produce 25,600 logits with maximum absolute difference **0.0424** against
+a **0.1** tolerance and identical argmax at all four positions; the bound
+workspace is **1,734,656 B** and state is **21,008 B**. The record is committed
+as ``.github/project/qa/measure/minimind_forward.json`` and checked by
+``measurement_gate.py`` M8.
+
+This is a host-side accuracy claim for the real F16 prompt forward only. It
+does not claim the decode-with-cache loop, a full accuracy benchmark, or
+silicon throughput.

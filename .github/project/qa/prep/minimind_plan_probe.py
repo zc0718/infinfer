@@ -64,6 +64,10 @@ def _f16_payload(value: float, count: int) -> bytes:
     return one * int(count)
 
 
+def _f16_values(values: list[float]) -> bytes:
+    return b"".join(struct.pack("<e", float(value)) for value in values)
+
+
 def read_config(model_dir: pathlib.Path) -> dict:
     path = model_dir / "config.json"
     if not path.is_file():
@@ -166,7 +170,8 @@ class GraphBuilder:
     """Minimal Qwen3 prompt graph builder with F16 external weight slots."""
 
     def __init__(self, config: dict, tensors: dict, safetensors: pathlib.Path,
-                 payload_start: int, positions: int):
+                 payload_start: int, positions: int, tokens: list[int] | None = None,
+                 cos: list[float] | None = None, sin: list[float] | None = None):
         import blobfmt  # local import after sys.path setup
 
         self.blobfmt = blobfmt
@@ -175,6 +180,9 @@ class GraphBuilder:
         self.safetensors = safetensors
         self.payload_start = payload_start
         self.positions = positions
+        self.tokens = tokens
+        self.cos = cos
+        self.sin = sin
         self.specs = []
         self.nodes = []
         self.external = {}
@@ -218,6 +226,13 @@ class GraphBuilder:
         positions = self.positions
         if positions < 1:
             raise ValueError("positions must be >= 1")
+        tokens = list(range(positions)) if self.tokens is None else list(self.tokens)
+        if len(tokens) != positions:
+            raise ValueError(f"tokens has length {len(tokens)}, expected {positions}")
+        if self.cos is not None and len(self.cos) != positions * head_dim:
+            raise ValueError(f"cos has length {len(self.cos)}, expected {positions * head_dim}")
+        if self.sin is not None and len(self.sin) != positions * head_dim:
+            raise ValueError(f"sin has length {len(self.sin)}, expected {positions * head_dim}")
 
         # Global constants. The tied embedding is one external slot read by both
         # `embedding` and the final `fc`; an untied model gets a separate lm_head.
@@ -226,12 +241,16 @@ class GraphBuilder:
         if not b["tie_word_embeddings"]:
             lm_head = self.external_weight("lm_head", "lm_head.weight", [vocab, hidden])
         self.external_weight("norm_w", "model.norm.weight", [hidden])
-        self.constant("cos", [positions, head_dim], _f16_payload(0.0, positions * head_dim))
-        self.constant("sin", [positions, head_dim], _f16_payload(0.0, positions * head_dim))
+        cos_payload = (_f16_payload(0.0, positions * head_dim) if self.cos is None
+                       else _f16_values(self.cos))
+        sin_payload = (_f16_payload(0.0, positions * head_dim) if self.sin is None
+                       else _f16_values(self.sin))
+        self.constant("cos", [positions, head_dim], cos_payload)
+        self.constant("sin", [positions, head_dim], sin_payload)
         self.constant("ones", [positions, intermediate],
                       _f16_payload(1.0, positions * intermediate))
         self.constant("tok", [positions],
-                      struct.pack(f"<{positions}i", *([0] * positions)),
+                      struct.pack(f"<{positions}i", *tokens),
                       blobfmt.DTYPE_I32)
 
         eps_bits = _f32_bits(b["rms_norm_eps"])

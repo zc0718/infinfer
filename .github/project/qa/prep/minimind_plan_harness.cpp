@@ -73,8 +73,8 @@ void print_report(const char* prefix, const infr_plan_report& report) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 3) {
-        std::printf("ERROR usage=blob,weights\n");
+    if ((argc != 3) && (argc != 4)) {
+        std::printf("ERROR usage=blob,weights[,logits_out]\n");
         return 2;
     }
     Bytes image{};
@@ -173,6 +173,52 @@ int main(int argc, char** argv) {
                         std::printf("bound_node_count=%u\n", graph.node_count);
                         std::printf("bound_workspace_used=%u\n", infr_workspace_used(&workspace));
                         std::printf("bound_state_used=%u\n", infr_state_used(&state));
+                        if (argc == 4) {
+                            const int32_t copied = infr_blob_graph_constants(&blob, &graph);
+                            const infr_status seal_status = infr_state_seal(&state);
+                            int32_t forward_status = INFR_ERR_INVALID_ARGUMENT;
+                            std::printf("forward_constants=%d\n", static_cast<int>(copied));
+                            if ((copied >= 0) && (seal_status == INFR_OK)) {
+                                forward_status = infr_graph_forward(&graph);
+                            }
+                            std::printf("forward_rc=%d\n", static_cast<int>(forward_status));
+                            if (forward_status == INFR_OK) {
+                                infr_blob_node last{};
+                                infr_blob_slot leaf{};
+                                const infr_status last_status =
+                                    infr_blob_graph_node(&blob, blob.node_count - 1U, &last);
+                                const infr_status leaf_status =
+                                    (last_status == INFR_OK) && (last.output_count == 1U)
+                                        ? infr_blob_graph_slot(&blob, last.outputs[0], &leaf)
+                                        : last_status;
+                                std::uint32_t count = 1U;
+                                for (std::uint32_t axis = 0U; axis < leaf.rank; ++axis) {
+                                    count *= leaf.dims[axis];
+                                }
+                                const std::uint32_t element_bytes =
+                                    leaf.dtype == INFR_DTYPE_F16 ? 2U
+                                    : leaf.dtype == INFR_DTYPE_F32 ? 4U
+                                    : 0U;
+                                const void* leaf_data =
+                                    (leaf_status == INFR_OK) ? infr_graph_slot_data(&graph, last.outputs[0])
+                                                             : nullptr;
+                                std::printf("forward_leaf_dtype=%u\n", static_cast<unsigned>(leaf.dtype));
+                                std::printf("forward_leaf_count=%u\n", count);
+                                if ((leaf_status == INFR_OK) && (leaf_data != nullptr) &&
+                                    (element_bytes != 0U)) {
+                                    FILE* out = std::fopen(argv[3], "wb");
+                                    if (out != nullptr) {
+                                        const std::size_t bytes =
+                                            static_cast<std::size_t>(count) * element_bytes;
+                                        const std::size_t written = std::fwrite(leaf_data, 1U, bytes, out);
+                                        std::fclose(out);
+                                        std::printf("forward_write_ok=%d\n", written == bytes ? 1 : 0);
+                                    } else {
+                                        std::printf("forward_write_ok=0\n");
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

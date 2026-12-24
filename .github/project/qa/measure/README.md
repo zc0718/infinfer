@@ -47,6 +47,7 @@ toolchain from the Conan cache + `qemu-arm -cpu cortex-a7` |
 | `measure_dtype_specialization.py` + `measure_dtype_specialization.cxx` | **A2.5 / C-05**: three hotspots (add/fc/conv) in three code shapes — `generic` runtime dtype branch inside the loop, `if constexpr` template with an outer switch, and `split` shipped per-dtype bodies. Checks checksums match across variants, compiles with house ARMv7 and counts net instructions under `qemu-arm -d exec -singlestep`, plus ARM `.text` bytes, host compile median and host ns/rep. Record: `a2_5_dtype_specialization.json` (engineering note below L4/L5) | house ARMv7 toolchain + `qemu-arm` + host `c++` |
 | `../prep/measure_capability_flash.py` | **G-872/A2 MCU flash**: compiles the generated `kernel_capability_generated.inc` table plus its string literals in isolation with the house Cortex-M toolchain and records the `.rodata`/`.data` footprint for M23 and M4 (1382 B: 1088 B table + 294 B strings). Record: `capability_flash.json`, checked by `measurement_gate.py` M6; object-section evidence only, no runtime/throughput claim | house `arm-none-eabi-gcc`/`arm-none-eabi-size` from the Conan cache |
 | `../prep/minimind_plan_probe.py` | **D-08/real MiniMind plan**: reads the local `minimind-3` config and safetensors header, builds a v8 container with 90 payload-less F16 external weight slots, and runs the product preflight/plan/bind/graph-init path under the default and `soc-aarch64-linux` profiles. Record: `minimind_plan.json`, checked by `measurement_gate.py` M7; structural plan only, no forward pass/runtime/throughput claim | local `workspace/models/minimind-3` checkpoint + host C/C++ compiler |
+| `../prep/minimind_forward_probe.py` | **D-08/real MiniMind F16 forward**: builds the real Qwen3 prompt graph with real token IDs and RoPE tables, binds the 90 external F16 weights, runs `infr_graph_forward` under `soc-aarch64-linux`, and compares logits with the HuggingFace float32 reference. Record: `minimind_forward.json`, checked by `measurement_gate.py` M8; host accuracy only, no decode-with-cache or chip performance claim | local `workspace/models/minimind-3` checkpoint + `torch`/`transformers` + host C/C++ compiler |
 | `op_census.py` | which ONNX operators real exported models need, checked against `matrix.yml` | `torch`, `torchvision`, `onnx`, `pyyaml` |
 
 ## Running them
@@ -140,6 +141,17 @@ compiler; it writes the full structural record to
 python3 .github/project/qa/prep/minimind_plan_probe.py --available
 python3 .github/project/qa/prep/minimind_plan_probe.py --write
 python3 .github/project/qa/prep/minimind_plan_probe.py --selftest
+```
+
+The real MiniMind F16 forward probe needs the same checkpoint plus `torch` and
+`transformers` (the local `~/.venvs/foc-tools` environment); it writes the full
+record to `workspace/audit/minimind-forward-report.json` and the committed
+summary input is `minimind_forward.json`:
+
+```sh
+$HOME/.venvs/foc-tools/bin/python3 .github/project/qa/prep/minimind_forward_probe.py --available
+$HOME/.venvs/foc-tools/bin/python3 .github/project/qa/prep/minimind_forward_probe.py --write
+python3 .github/project/qa/prep/minimind_forward_probe.py --selftest
 ```
 
 **A denominator for an architecture the cache does not cover** (e.g. the
