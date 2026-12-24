@@ -28,8 +28,14 @@ infr_status builtin_validate_lstm_fused(const infr_graph_slot* slots, uint32_t s
         node->outputs == nullptr || node->input_count != 15U || node->output_count != 1U) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (slot_dtype(slots[node->outputs[0]]) != INFR_DTYPE_F32) {
+    const infr_dtype out_dtype = slot_dtype(slots[node->outputs[0]]);
+    if (out_dtype != INFR_DTYPE_F32 && out_dtype != INFR_DTYPE_F16) {
         return INFR_ERR_UNSUPPORTED;
+    }
+    for (uint32_t index = 0U; index < node->input_count; ++index) {
+        if (slot_dtype(slots[node->inputs[index]]) != out_dtype) {
+            return INFR_ERR_UNSUPPORTED;
+        }
     }
     const auto* fused = static_cast<const infr_lstm_fused_params*>(node->params);
     const infr_shape y_shape = slot_shape(slots[node->outputs[0]]);
@@ -85,6 +91,10 @@ infr_status builtin_execute_lstm_fused(infr_graph* graph, const infr_graph_node*
     infr_tensor output_view = slot_view(graph->slots[out], graph->data[out]);
     infr_workspace empty_workspace{};
     infr_workspace* scratch_ws = borrow_workspace(graph, &empty_workspace);
+    if (slot_dtype(graph->slots[out]) == INFR_DTYPE_F16) {
+        return infr_lstm_fused_f16(&input_view, &hidden_view, &cell_view, &bundle,
+                                   static_cast<const infr_lstm_fused_params*>(node->params), &output_view, scratch_ws);
+    }
     return infr_lstm_fused_f32(&input_view, &hidden_view, &cell_view, &bundle,
                                static_cast<const infr_lstm_fused_params*>(node->params), &output_view, scratch_ws);
 }

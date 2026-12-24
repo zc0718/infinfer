@@ -1926,7 +1926,7 @@ composed:
     #
     # `grad` 仍是 `no-grad`，而**那条**理由成立：反向要沿一整条图并不保留的序列把递推倒着跑。
     node: true
-    dtype_quant: [[fp32, none]]
+    dtype_quant: [[fp32, none], [fp16, none]]
     grad: no-grad
     grad_why: >-
       a reverse would have to run the recurrence backwards over a sequence the graph does not keep --

@@ -565,12 +565,60 @@ infr_status builtin_execute_fc(infr_graph* graph, const infr_graph_node* node, v
         return INFR_OK;
     }
     if (dtype == INFR_DTYPE_F16) {
-        if (node->input_count == 3U) {
-            return INFR_ERR_UNSUPPORTED;
-        }
         const auto* xh = static_cast<const uint16_t*>(graph->data[node->inputs[0]]);
         const auto* wh = static_cast<const uint16_t*>(graph->data[node->inputs[1]]);
         auto* yh = static_cast<uint16_t*>(graph->data[out]);
+        if (node->input_count == 3U) {
+            /* Bias-bearing F16 fc is still storage/IO only: widen the row and weight to
+             * f32 workspace, call the registered f32 `fc`, add the bias offset in f32,
+             * and round the answer once.  Calling the scalar F16 kernel and then adding
+             * the bias would round twice; widening keeps the single-rounding contract.
+             *
+             * 带偏置的 F16 fc 仍只做存储/IO：把行与权重扩到 f32 工作区，调用已注册的
+             * f32 `fc`，在 f32 加偏置，最后只舍入一次。先调标量 F16 内核再加偏置会
+             * 舍入两次；扩宽保持单次舍入契约。 */
+            const infr_kernel_desc* wide = find_kernel_body("fc", INFR_DTYPE_F32, INFR_QUANT_NONE);
+            if (wide == nullptr) {
+                return INFR_ERR_NOT_IMPLEMENTED;
+            }
+            const auto* bh = static_cast<const uint16_t*>(graph->data[node->inputs[2]]);
+            infr_workspace empty_workspace{};
+            infr_workspace* scratch_ws = borrow_workspace(graph, &empty_workspace);
+            const size_t mark = infr_workspace_mark(scratch_ws);
+            const size_t row_bytes = static_cast<size_t>(xs.cols) * sizeof(float);
+            void* x_raw = nullptr;
+            void* w_raw = nullptr;
+            infr_status status = infr_workspace_alloc(scratch_ws, row_bytes, alignof(float), &x_raw);
+            if (status == INFR_OK) {
+                status = infr_workspace_alloc(scratch_ws, row_bytes, alignof(float), &w_raw);
+            }
+            if (status != INFR_OK) {
+                (void)infr_workspace_release(scratch_ws, mark);
+                return status;
+            }
+            auto* xf = static_cast<float*>(x_raw);
+            auto* wf = static_cast<float*>(w_raw);
+            for (uint32_t i = 0U; i < xs.cols; ++i) {
+                xf[i] = infr_f16_to_f32(xh[i]);
+            }
+            for (uint32_t r = 0U; r < ys.rows && status == INFR_OK; ++r) {
+                for (uint32_t c = 0U; c < ys.cols && status == INFR_OK; ++c) {
+                    for (uint32_t i = 0U; i < xs.cols; ++i) {
+                        wf[i] = infr_f16_to_f32(wh[(static_cast<size_t>(c) * xs.cols) + i]);
+                    }
+                    float accumulator = 0.0F;
+                    const void* wide_inputs[2] = {xf, wf};
+                    void* wide_outputs[1] = {&accumulator};
+                    status = wide->fn(wide_inputs, wide_outputs, xs.cols, nullptr);
+                    if (status == INFR_OK) {
+                        yh[(static_cast<size_t>(r) * ys.cols) + c] =
+                            infr_f16_from_f32(accumulator + infr_f16_to_f32(bh[c]));
+                    }
+                }
+            }
+            const infr_status released = infr_workspace_release(scratch_ws, mark);
+            return status != INFR_OK ? status : released;
+        }
         for (uint32_t r = 0U; r < ys.rows; ++r) {
             for (uint32_t c = 0U; c < ys.cols; ++c) {
                 const void* inputs[2] = {xh + (r * xs.cols), wh + (c * xs.cols)};

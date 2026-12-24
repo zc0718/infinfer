@@ -88,6 +88,9 @@
     "composed/lstm/fp32/none": [
       "GraphLstmF32/OneStepMatchesTheReference"
     ],
+    "composed/lstm_fused/fp16/none": [
+      "GraphBlobLstmRealF16.RunsTheF16TranslatedModel"
+    ],
     "composed/lstm_fused/fp32/none": [
       "LstmFused/ThreeStepsMatchAnIndependentImplementation",
       "LstmFused/RefusesTheOptionalFamiliesThisSubsetDoesNotImplement",

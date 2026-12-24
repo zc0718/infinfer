@@ -30,6 +30,12 @@
 #ifndef INFR_RUNTIME_GRAPH_INTERNAL_HPP
 #define INFR_RUNTIME_GRAPH_INTERNAL_HPP
 
+/* Internal F16-storage entry for the fused LSTM; the public entry remains
+ * `infr_lstm_fused_f32` in graph.h. */
+infr_status infr_lstm_fused_f16(const infr_tensor* input, const infr_tensor* initial_output_state,
+                                const infr_tensor* initial_cell_state, const infr_lstm_fused_weights* weights,
+                                const infr_lstm_fused_params* params, infr_tensor* output, infr_workspace* workspace);
+
 /*!
  * @ingroup group_runtime
  * @file

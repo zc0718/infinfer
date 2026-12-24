@@ -1,0 +1,1 @@
+{"graph":"lstm_real_f16","source":"public trained_lstm.tflite via lstm_real","tolerance_abs":0.01,"dtype":"f16"}

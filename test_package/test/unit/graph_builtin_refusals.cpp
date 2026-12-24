@@ -710,13 +710,12 @@ TEST(BuiltinHandlerRefusals, ExecuteAndQuantisationMismatchesReturnStatuses) {
     }
     {
         infr_graph_slot slots[4] = {make_slot(INFR_DTYPE_F16, {1U, 2U}), make_slot(INFR_DTYPE_F16, {2U, 2U}),
-                                    make_slot(INFR_DTYPE_F16, {2U}), make_slot(INFR_DTYPE_F16, {1U, 2U})};
+                                    make_slot(INFR_DTYPE_F32, {2U}), make_slot(INFR_DTYPE_F16, {1U, 2U})};
         const std::uint32_t inputs[3] = {0U, 1U, 2U};
         const std::uint32_t outputs[1] = {3U};
         const infr_graph_node node = make_node("fc", inputs, 3U, outputs, 1U);
         GraphRig rig;
-        ASSERT_EQ(INFR_OK, rig.init(slots, 4U, &node, 1U));
-        EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_graph_forward(&rig.graph));
+        EXPECT_EQ(INFR_ERR_UNSUPPORTED, rig.init(slots, 4U, &node, 1U));
     }
 }
 

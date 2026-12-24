@@ -338,3 +338,123 @@ infr_status infr_lstm_fused_f32(const infr_tensor* input, const infr_tensor* ini
     const infr_status released = infr_workspace_release(workspace, mark);
     return status != INFR_OK ? status : released;
 }
+
+/**
+ * @brief [en] F16-storage entry for the fused LSTM: the same unrolled composition with F32 arithmetic.
+ * @brief [zh] 融合 LSTM 的 F16 存储入口：同一份展开组合，使用 F32 算术。
+ * @note [en] The scalar F16 contract is storage/IO, not a second arithmetic contract.  This adapter
+ *            converts the F16 input, state, weights and output views to F32 workspace copies, calls
+ *            the exact F32 body, and rounds the final output back through the shared conversion.
+ * @note [zh] 标量 F16 契约是存储/IO，不是第二套算术契约。本适配器把 F16 输入、状态、权重与输出视图
+ *            转成 F32 工作区副本，调用现有 F32 本体，最后通过共享转换把输出舍回 F16。
+ * @since 0.1.0
+ */
+infr_status infr_lstm_fused_f16(const infr_tensor* input, const infr_tensor* initial_output_state,
+                                const infr_tensor* initial_cell_state, const infr_lstm_fused_weights* weights,
+                                const infr_lstm_fused_params* params, infr_tensor* output, infr_workspace* workspace) {
+    if (input == nullptr || initial_output_state == nullptr || initial_cell_state == nullptr || weights == nullptr ||
+        params == nullptr || output == nullptr || workspace == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (input->data == nullptr || initial_output_state->data == nullptr || initial_cell_state->data == nullptr ||
+        output->data == nullptr) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const infr_tensor* required[12];
+    required[0] = weights->input_to_input;
+    required[1] = weights->input_to_forget;
+    required[2] = weights->input_to_cell;
+    required[3] = weights->input_to_output;
+    required[4] = weights->recurrent_to_input;
+    required[5] = weights->recurrent_to_forget;
+    required[6] = weights->recurrent_to_cell;
+    required[7] = weights->recurrent_to_output;
+    required[8] = weights->input_gate_bias;
+    required[9] = weights->forget_gate_bias;
+    required[10] = weights->cell_gate_bias;
+    required[11] = weights->output_gate_bias;
+    for (const infr_tensor* tensor : required) {
+        if (tensor == nullptr || tensor->data == nullptr) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        if (tensor->dtype != INFR_DTYPE_F16) {
+            return INFR_ERR_UNSUPPORTED;
+        }
+    }
+    if (input->dtype != INFR_DTYPE_F16 || initial_output_state->dtype != INFR_DTYPE_F16 ||
+        initial_cell_state->dtype != INFR_DTYPE_F16 || output->dtype != INFR_DTYPE_F16) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    if (first_unsupported_optional(*weights) != nullptr) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+
+    const size_t mark = infr_workspace_mark(workspace);
+    const auto convert = [workspace](const infr_tensor* source, infr_tensor* destination) {
+        const size_t count = (size_t)source->shape.elem_count;
+        if (count != 0U && count > (SIZE_MAX / sizeof(float))) {
+            return INFR_ERR_BUFFER_TOO_SMALL;
+        }
+        void* raw = nullptr;
+        const infr_status allocated = infr_workspace_alloc(workspace, count * sizeof(float), alignof(float), &raw);
+        if (allocated != INFR_OK) {
+            return allocated;
+        }
+        const auto* bits = static_cast<const uint16_t*>(source->data);
+        auto* values = static_cast<float*>(raw);
+        for (size_t index = 0U; index < count; ++index) {
+            values[index] = infr_f16_to_f32(bits[index]);
+        }
+        *destination = *source;
+        destination->data = raw;
+        destination->dtype = INFR_DTYPE_F32;
+        destination->quant = infr_quant{};
+        return INFR_OK;
+    };
+
+    infr_tensor input_f32{};
+    infr_tensor hidden_f32{};
+    infr_tensor cell_f32{};
+    infr_tensor output_f32{};
+    infr_tensor weight_f32[12];
+    infr_status status = convert(input, &input_f32);
+    if (status == INFR_OK)
+        status = convert(initial_output_state, &hidden_f32);
+    if (status == INFR_OK)
+        status = convert(initial_cell_state, &cell_f32);
+    if (status == INFR_OK)
+        status = convert(output, &output_f32);
+    for (uint32_t index = 0U; index < 12U && status == INFR_OK; ++index) {
+        status = convert(required[index], &weight_f32[index]);
+    }
+    if (status != INFR_OK) {
+        (void)infr_workspace_release(workspace, mark);
+        return status;
+    }
+
+    infr_lstm_fused_weights converted{};
+    converted.input_to_input = &weight_f32[0];
+    converted.input_to_forget = &weight_f32[1];
+    converted.input_to_cell = &weight_f32[2];
+    converted.input_to_output = &weight_f32[3];
+    converted.recurrent_to_input = &weight_f32[4];
+    converted.recurrent_to_forget = &weight_f32[5];
+    converted.recurrent_to_cell = &weight_f32[6];
+    converted.recurrent_to_output = &weight_f32[7];
+    converted.input_gate_bias = &weight_f32[8];
+    converted.forget_gate_bias = &weight_f32[9];
+    converted.cell_gate_bias = &weight_f32[10];
+    converted.output_gate_bias = &weight_f32[11];
+
+    status = infr_lstm_fused_f32(&input_f32, &hidden_f32, &cell_f32, &converted, params, &output_f32, workspace);
+    if (status == INFR_OK) {
+        const auto* values = static_cast<const float*>(output_f32.data);
+        auto* out16 = static_cast<uint16_t*>(output->data);
+        const size_t count = (size_t)output->shape.elem_count;
+        for (size_t index = 0U; index < count; ++index) {
+            out16[index] = infr_f16_from_f32(values[index]);
+        }
+    }
+    const infr_status released = infr_workspace_release(workspace, mark);
+    return status != INFR_OK ? status : released;
+}
