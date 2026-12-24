@@ -6,9 +6,9 @@ Backend descriptors, capability queries and lifecycle (ADR-E4)
    **Answers:** how compiled-in tiers and vendor backends are described, queried
    and extended; how CMSIS-NN, XNNPACK and the in-tree RVV tier are kept on
    separate evolution lines; and which multi-vendor configuration is legal.
-   **Not here:** vendor kernel performance claims, the general
-   prepare/run/release implementation, or per-backend policy tuning numbers;
-   those remain Sprint V work.
+   **Not here:** vendor kernel performance claims, per-node runtime
+   preparation, or per-backend policy tuning numbers; those remain later
+   performance work.
 
 .. note::
 
@@ -60,19 +60,27 @@ Lifecycle and preparation
 
 The descriptor shape is frozen now so later preparation work is additive:
 ``prepare`` receives the query and caller-owned handle storage, ``run``
-operates on that handle, and ``release`` returns it. Today the internal and
-vendor descriptors leave the general lifecycle callbacks NULL with
-``handle_bytes == 0``; ``backend_descriptor.cpp`` pins the invariant that the
-three callbacks are all-present or all-absent, that nonzero handle storage
-requires the lifecycle trio, and that both handle and scratch alignments are
-nonzero powers of two. The contract is retained as an optional capability
-rather than a mandatory allocation model. The concrete XNNPACK adapter already
-reuses its operators in steady state: ``vendor_capability_gate.py`` instruments
-create/delete counts and proves the steady-state path performs zero
-creates/deletes while keeping the cache disabled case correct. Wiring every
-backend's prepare/run/release callbacks and per-node preparation belongs to the
-later performance milestone (D-01/V-03) and does not change this public
-contract.
+operates on that handle, and ``release`` returns it. The internal tier
+descriptors leave the optional lifecycle callbacks NULL with
+``handle_bytes == 0``; both vendor descriptors implement the trio with a
+32-byte, 8-byte-aligned caller-owned handle. ``backend_descriptor.cpp`` pins
+the invariant that the three callbacks are all-present or all-absent, that
+nonzero handle storage requires the lifecycle trio, and that both handle and
+scratch alignments are nonzero powers of two.
+
+The vendor lifecycle covers ``fc`` int8 on both CMSIS-NN and XNNPACK: the
+rank-2 query shape is ``[out_c][terms]`` and ``quant_params`` carries the
+resolved per-tensor Q0.31 multiplier, shift and output zero point. ``prepare``
+validates the capability query and snapshots those parameters; ``run`` reads
+the input, filter and optional int32 bias from ``infr_backend_call::inputs``,
+the output from ``outputs[0]``, and caller scratch from the call record, then
+dispatches the existing ``infr_backend_fc_i8`` seam. ``release`` clears the
+handle. Queries for other declared vendor cells remain supported, but their
+``prepare`` returns ``INFR_ERR_NOT_IMPLEMENTED``: per-node preparation and
+delegation of those cells belong to the later performance milestone (D-01/V-03)
+and do not change this public contract. ``vendor_capability_gate.py`` still
+instruments create/delete counts and proves the XNNPACK steady-state path
+performs zero creates/deletes while keeping the cache disabled case correct.
 
 Vendor evolution boundaries
 ---------------------------
@@ -128,8 +136,10 @@ Compatibility and evidence
   ``GraphI8Exec.AnInt8FcFoldsInputZeroPointIntoTheAccumulatorBias`` and
   ``BackendFcDot.Int8MatchesTheScalarReferenceWhenPresent`` pin the graph and
   vendor parity behavior; ``vendor_capability_gate.py`` C3 fails if either
-  test disappears. The general descriptor ``prepare``/``run``/``release``
-  callbacks remain optional placeholders tracked by the lifecycle milestone.
+  test disappears. ``BackendDescriptor.VendorLifecyclePreparesRunsReleasesFcInt8``
+  exercises the descriptor ``prepare``/``run``/``release`` chain on whichever
+  vendor is compiled in and checks it against the direct seam; with vendors
+  off it asserts the ``INFR_ERR_NOT_IMPLEMENTED`` refusal.
 - The regression radius is the backend header, the static registry and
   capability table, client backends and vendor adapters plus their gates.
   Kernel signatures, blob formats and the default scalar/autovec paths are

@@ -175,6 +175,123 @@ static infr_status xnnpack_query(const infr_backend_descriptor *backend, const i
     return vendor_query(INFR_BACKEND_CAP_XNNPACK, query);
 }
 
+enum { INFR_BACKEND_LIFECYCLE_MAGIC = 0x494E464CU, INFR_BACKEND_LIFECYCLE_FC_I8 = 1 };
+
+typedef struct infr_backend_lifecycle_handle {
+    uint32_t magic;
+    uint32_t backend_id;
+    uint32_t op;
+    uint32_t out_c;
+    uint32_t terms;
+    int32_t multiplier_q31;
+    int32_t shift;
+    int32_t output_zero_point;
+} infr_backend_lifecycle_handle;
+
+static int lifecycle_backend_id(const infr_backend_descriptor *backend) {
+    if (backend == NULL || backend->name == NULL) {
+        return -1;
+    }
+    if (strcmp(backend->name, "cmsis_nn") == 0) {
+        return INFR_BACKEND_CAP_CMSIS_NN;
+    }
+    if (strcmp(backend->name, "xnnpack") == 0) {
+        return INFR_BACKEND_CAP_XNNPACK;
+    }
+    return -1;
+}
+
+static infr_status vendor_prepare(const infr_backend_descriptor *backend, const infr_backend_query *query, void *handle,
+                                  uint32_t handle_bytes) {
+    const int backend_id = lifecycle_backend_id(backend);
+    if (backend_id < 0 || query == NULL || handle == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (handle_bytes < (uint32_t)sizeof(infr_backend_lifecycle_handle) || backend->handle_alignment == 0U ||
+        (((uintptr_t)handle) & (uintptr_t)(backend->handle_alignment - 1U)) != 0U) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const infr_status queried = backend->query(backend, query);
+    if (queried != INFR_OK) {
+        return queried;
+    }
+    if (query->op == NULL || strcmp(query->op, "fc") != 0 || query->dtype != INFR_DTYPE_I8 ||
+        query->quant != INFR_QUANT_PER_TENSOR) {
+        return INFR_ERR_NOT_IMPLEMENTED;
+    }
+    if (query->shape == NULL || query->shape->rank != 2U || query->quant_params == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* The rank-2 fc query is `[out_c][terms]`, matching the row-major weight layout. */
+    const uint32_t out_c = query->shape->dims[0];
+    const uint32_t terms = query->shape->dims[1];
+    if (out_c == 0U || terms == 0U) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const infr_quant *quant = query->quant_params;
+    if (quant->kind != INFR_QUANT_PER_TENSOR || quant->requant_multiplier_q31 == 0 || quant->zero_point < -128 ||
+        quant->zero_point > 127) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    infr_backend_lifecycle_handle *prepared = (infr_backend_lifecycle_handle *)handle;
+    *prepared = (infr_backend_lifecycle_handle){0U, 0U, 0U, 0U, 0U, 0, 0, 0};
+    prepared->magic = (uint32_t)INFR_BACKEND_LIFECYCLE_MAGIC;
+    prepared->backend_id = (uint32_t)backend_id;
+    prepared->op = (uint32_t)INFR_BACKEND_LIFECYCLE_FC_I8;
+    prepared->out_c = out_c;
+    prepared->terms = terms;
+    prepared->multiplier_q31 = quant->requant_multiplier_q31;
+    prepared->shift = quant->requant_shift;
+    prepared->output_zero_point = quant->zero_point;
+    return INFR_OK;
+}
+
+static infr_status vendor_run(const infr_backend_descriptor *backend, void *handle, const infr_backend_call *call) {
+    const int backend_id = lifecycle_backend_id(backend);
+    if (backend_id < 0 || handle == NULL || call == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const infr_backend_lifecycle_handle *prepared = (const infr_backend_lifecycle_handle *)handle;
+    if (prepared->magic != (uint32_t)INFR_BACKEND_LIFECYCLE_MAGIC || prepared->backend_id != (uint32_t)backend_id ||
+        prepared->op != (uint32_t)INFR_BACKEND_LIFECYCLE_FC_I8) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (call->input_count < 2U || call->inputs == NULL || call->inputs[0] == NULL || call->inputs[1] == NULL ||
+        call->output_count < 1U || call->outputs == NULL || call->outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    infr_backend_fc_i8_args args;
+    memset(&args, 0, sizeof(args));
+    args.input = (const int8_t *)call->inputs[0];
+    args.filter = (const int8_t *)call->inputs[1];
+    args.bias = (call->input_count > 2U && call->inputs[2] != NULL) ? (const int32_t *)call->inputs[2] : NULL;
+    args.output = (int8_t *)call->outputs[0];
+    args.terms = prepared->terms;
+    args.out_c = prepared->out_c;
+    args.multiplier_q31 = prepared->multiplier_q31;
+    args.shift = prepared->shift;
+    args.output_zero_point = prepared->output_zero_point;
+    args.scratch = call->scratch;
+    args.scratch_bytes = call->scratch_bytes;
+#if defined(INFR_WITH_CMSIS_NN) || defined(INFR_WITH_XNNPACK)
+    return infr_backend_fc_i8(&args);
+#else
+    (void)args;
+    return INFR_ERR_NOT_IMPLEMENTED;
+#endif
+}
+
+static void vendor_release(const infr_backend_descriptor *backend, void *handle) {
+    const int backend_id = lifecycle_backend_id(backend);
+    if (handle == NULL || backend_id < 0) {
+        return;
+    }
+    infr_backend_lifecycle_handle *prepared = (infr_backend_lifecycle_handle *)handle;
+    if (prepared->magic == (uint32_t)INFR_BACKEND_LIFECYCLE_MAGIC && prepared->backend_id == (uint32_t)backend_id) {
+        *prepared = (infr_backend_lifecycle_handle){0U, 0U, 0U, 0U, 0U, 0, 0, 0};
+    }
+}
+
 #if defined(INFR_WITH_CMSIS_NN) && defined(ARM_NN_ENABLE_F32) && ARM_NN_ENABLE_F32
 #define INFR_BACKEND_CMSIS_F32_FEATURE INFR_BACKEND_FEATURE_F32
 #else
@@ -300,34 +417,34 @@ static const infr_backend_descriptor kDescriptors[] = {
      .tier = INFR_TIER_VENDOR,
      .platform_mask = INFR_BACKEND_CMSIS_PLATFORM,
      .feature_flags = INFR_BACKEND_CMSIS_FEATURES,
-     .handle_bytes = 0U,
-     .handle_alignment = 1U,
+     .handle_bytes = (uint32_t)sizeof(infr_backend_lifecycle_handle),
+     .handle_alignment = 8U,
      .scratch_alignment = 8U,
      .deterministic = 1U,
      .uses_threads = 0U,
      .baremetal_ok = 1U,
      .reserved = 0U,
      .query = cmsis_query,
-     .prepare = NULL,
-     .run = NULL,
-     .release = NULL},
+     .prepare = vendor_prepare,
+     .run = vendor_run,
+     .release = vendor_release},
     {.struct_size = (uint32_t)sizeof(infr_backend_descriptor),
      .version = INFR_BACKEND_DESCRIPTOR_VERSION,
      .name = "xnnpack",
      .tier = INFR_TIER_VENDOR,
      .platform_mask = INFR_BACKEND_XNNPACK_PLATFORM,
      .feature_flags = INFR_BACKEND_XNNPACK_FEATURES,
-     .handle_bytes = 0U,
-     .handle_alignment = 1U,
+     .handle_bytes = (uint32_t)sizeof(infr_backend_lifecycle_handle),
+     .handle_alignment = 8U,
      .scratch_alignment = 8U,
      .deterministic = 0U,
      .uses_threads = 1U,
      .baremetal_ok = 0U,
      .reserved = 0U,
      .query = xnnpack_query,
-     .prepare = NULL,
-     .run = NULL,
-     .release = NULL},
+     .prepare = vendor_prepare,
+     .run = vendor_run,
+     .release = vendor_release},
 };
 
 #define INFR_BACKEND_DESCRIPTOR_COUNT (sizeof(kDescriptors) / sizeof(kDescriptors[0]))

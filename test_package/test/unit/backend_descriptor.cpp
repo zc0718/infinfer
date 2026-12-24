@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <vector>
 
 #include <infinfer/infinfer.h>
 #include <infinfer/runtime/backend.h>
@@ -190,6 +191,88 @@ TEST(BackendDescriptor, VendorQueriesHonorTheBuildConfiguration) {
         INFR_BACKEND_LAYOUT_NHWC);
     EXPECT_EQ(INFR_ERR_UNSUPPORTED,
               infr_backend_descriptor_query(xnnpack, &mismatch));
+  }
+}
+
+TEST(BackendDescriptor, VendorLifecyclePreparesRunsReleasesFcInt8) {
+  for (const char *name : {"cmsis_nn", "xnnpack"}) {
+    const infr_backend_descriptor *descriptor =
+        infr_backend_descriptor_find(name);
+    ASSERT_NE(nullptr, descriptor);
+    ASSERT_NE(nullptr, descriptor->prepare) << name;
+    ASSERT_NE(nullptr, descriptor->run) << name;
+    ASSERT_NE(nullptr, descriptor->release) << name;
+    EXPECT_GT(descriptor->handle_bytes, 0U) << name;
+
+    infr_shape shape{};
+    shape.rank = 2U;
+    shape.dims[0] = 2U; /* out_c */
+    shape.dims[1] = 3U; /* terms */
+    infr_quant quant{};
+    quant.kind = INFR_QUANT_PER_TENSOR;
+    quant.scale = 0.5F;
+    quant.requant_multiplier_q31 = 1073741824; /* 0.5 in Q0.31 */
+    quant.requant_shift = -1;
+    quant.zero_point = 0;
+    infr_backend_query query = query_of(
+        "fc", INFR_DTYPE_I8, INFR_QUANT_PER_TENSOR, &shape,
+        INFR_BACKEND_LAYOUT_ROW_MAJOR);
+    query.quant_params = &quant;
+
+    std::vector<std::uint64_t> storage(
+        (descriptor->handle_bytes + 7U) / 8U, 0U);
+    const infr_status queried =
+        infr_backend_descriptor_query(descriptor, &query);
+    if (queried == INFR_ERR_NOT_IMPLEMENTED) {
+      EXPECT_EQ(INFR_ERR_NOT_IMPLEMENTED,
+                descriptor->prepare(descriptor, &query, storage.data(),
+                                    descriptor->handle_bytes));
+      continue;
+    }
+    ASSERT_EQ(INFR_OK, queried) << name;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              descriptor->prepare(descriptor, &query, storage.data(),
+                                  descriptor->handle_bytes - 1U));
+
+    std::vector<std::int8_t> x = {1, 2, 3};
+    std::vector<std::int8_t> filter = {1, 0, 0, 0, 1, 0};
+    std::vector<std::int32_t> bias = {0, 1};
+    std::vector<std::int8_t> output(2U, 0);
+    std::vector<std::uint8_t> scratch(32U, 0U);
+    const void *inputs[3] = {x.data(), filter.data(), bias.data()};
+    void *outputs[1] = {output.data()};
+    infr_backend_call call{};
+    call.inputs = inputs;
+    call.input_count = 3U;
+    call.outputs = outputs;
+    call.output_count = 1U;
+    call.scratch = scratch.data();
+    call.scratch_bytes = static_cast<std::uint32_t>(scratch.size());
+
+    ASSERT_EQ(INFR_OK, descriptor->prepare(descriptor, &query, storage.data(),
+                                           descriptor->handle_bytes));
+    ASSERT_EQ(INFR_OK, descriptor->run(descriptor, storage.data(), &call));
+
+    std::vector<std::int8_t> expected(2U, 0);
+    std::vector<std::uint8_t> direct_scratch(32U, 0U);
+    infr_backend_fc_i8_args direct{};
+    direct.input = x.data();
+    direct.filter = filter.data();
+    direct.bias = bias.data();
+    direct.output = expected.data();
+    direct.terms = 3U;
+    direct.out_c = 2U;
+    direct.multiplier_q31 = quant.requant_multiplier_q31;
+    direct.shift = quant.requant_shift;
+    direct.output_zero_point = quant.zero_point;
+    direct.scratch = direct_scratch.data();
+    direct.scratch_bytes = static_cast<std::uint32_t>(direct_scratch.size());
+    ASSERT_EQ(INFR_OK, infr_backend_fc_i8(&direct));
+    EXPECT_EQ(expected, output) << name;
+
+    descriptor->release(descriptor, storage.data());
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              descriptor->run(descriptor, storage.data(), &call));
   }
 }
 
