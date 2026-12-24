@@ -55,7 +55,7 @@
     },
     "minimind-decode": {
       "f32": {"status": "proven", "claim": "decoder-executor-parity", "proof": "minimind_blob, kvdecode"},
-      "f16": {"status": "proven", "claim": "minimind-real-f16-forward", "proof": "measurement:M8 minimind_forward.json; real minimind-3 F16 prompt forward 4 tokens max_abs=0.0424 argmax match; plus ctest:ModelFamilyLowp.DecoderBlockFp16MatchesF32WithinTolerance; kat-chains:fp16blocks@aarch64-linux(base+os+no-autovec+no-simd)"},
+      "f16": {"status": "proven", "claim": "minimind-real-f16-forward", "proof": "measurement:M8 minimind_forward.json host + M10 minimind_soc_run.json qemu-aarch64; real minimind-3 F16 prompt forward 4 tokens max_abs=0.0424 argmax match; ctest:ModelFamilyLowp.DecoderBlockFp16MatchesF32WithinTolerance; kat-chains:fp16blocks@aarch64-linux(base+os+no-autovec+no-simd)"},
       "bf16": {"status": "planned", "gap": "BF16 is second phase (dtype vocabulary and conversion first)"},
       "int8": {"status": "proven", "claim": "llm-int8-shared-chain", "proof": "ctest:GraphI8Llm.*,GraphI8Matmul.*,GraphI8Embedding.*,GraphI8Scale.*,GraphI8Arith.*,SoftmaxI8Oracle.*; weight-only q8 model: int8-weights-fp32-activations"},
       "int4": {"status": "proven", "claim": "minimind-int4-real-model", "proof": "measurement:M9 minimind_int4.json; ctest:GraphBlobMinimindI4.DecodeLoopMatchesQuantizedPromptReference; kat-chains:fci4@host+aarch64-linux"}
@@ -362,8 +362,8 @@
     },
     "minimind-decode/f16": {
       "claim": "minimind-real-f16-forward",
-      "kat": "measurement:M8 minimind_forward.json + fp16blocks (k9_fp16_blocks) + ctest ModelFamilyLowp.DecoderBlockFp16MatchesF32WithinTolerance",
-      "host": "zc Linux, CPU",
+      "kat": "measurement:M8 minimind_forward.json host + M10 minimind_soc_run.json qemu-aarch64 + fp16blocks (k9_fp16_blocks) + ctest ModelFamilyLowp.DecoderBlockFp16MatchesF32WithinTolerance",
+      "host": "zc Linux, CPU + qemu-aarch64 user mode",
       "date": "2026-12-24",
       "structure": {
         "kind": "real-model-f16-forward",

@@ -81,7 +81,7 @@ Do this project's own models fit a graph?
 
 Each row is a blob this repository ships a fixture for, decoded with the writer's own node
 reader -- so the operator set is what the artifact contains, not what a chain is described as
-containing. Of **40** blobs, **39** can be built as a graph at all, and
+containing. Of **41** blobs, **40** can be built as a graph at all, and
 **8** can be trained. That is the boundary the table above measures on a corpus of
 someone else's models, stated on our own.
 
@@ -254,6 +254,11 @@ someone else's models, stated on our own.
      - no
      - no
      - ``add``, ``attention_cache``, ``concat``, ``embedding``, ``fc``, ``mul``, ``rms_norm``, ``rope``, ``transpose``
+   * - ``decoderi4_decode``
+     - yes
+     - no
+     - no
+     - ``add``, ``attention_cache``, ``concat``, ``dequantize_i4``, ``embedding``, ``fc``, ``mul``, ``rms_norm``, ``rope``, ``transpose``
    * - ``int8_decoder_graph``
      - yes
      - no

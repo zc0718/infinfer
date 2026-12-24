@@ -49,6 +49,7 @@ toolchain from the Conan cache + `qemu-arm -cpu cortex-a7` |
 | `../prep/minimind_plan_probe.py` | **D-08/real MiniMind plan**: reads the local `minimind-3` config and safetensors header, builds a v8 container with 90 payload-less F16 external weight slots, and runs the product preflight/plan/bind/graph-init path under the default and `soc-aarch64-linux` profiles. Record: `minimind_plan.json`, checked by `measurement_gate.py` M7; structural plan only, no forward pass/runtime/throughput claim | local `workspace/models/minimind-3` checkpoint + host C/C++ compiler |
 | `../prep/minimind_forward_probe.py` | **D-08/real MiniMind F16 forward**: builds the real Qwen3 prompt graph with real token IDs and RoPE tables, binds the 90 external F16 weights, runs `infr_graph_forward` under `soc-aarch64-linux`, and compares logits with the HuggingFace float32 reference. Record: `minimind_forward.json`, checked by `measurement_gate.py` M8; host accuracy only, no decode-with-cache or chip performance claim | local `workspace/models/minimind-3` checkpoint + `torch`/`transformers` + host C/C++ compiler |
 | `../prep/minimind_int4_probe.py` | **D-05/real MiniMind INT4 forward**: quantises the real MiniMind-3 checkpoint to packed group-32 offset-8 INT4 weights (low nibble first), inserts `dequantize_i4` boundary nodes before the F32 `fc` nodes, runs `infr_graph_forward` under `soc-aarch64-linux`, and compares logits with the HuggingFace float32 reference computed on the same decoded weights. Record: `minimind_int4.json`, checked by `measurement_gate.py` M9; weight-only INT4 storage with F32 activations, host accuracy/memory only, no chip timing claim; the file also records host harness wall time as local-only evidence, and the committed three-step decode-loop shape is `minimind_i4_decode` | local `workspace/models/minimind-3` checkpoint + `torch`/`transformers` + host C/C++ compiler |
+| `../prep/minimind_soc_run_probe.py` | **D-08/real MiniMind SoC target forward**: cross-compiles `minimind_plan_harness.cpp` with the house `arm-toolchain/11.3.rel1` AArch64 compiler as a static binary and runs the same real F16 v8 prompt graph under `qemu-aarch64 -cpu cortex-a55`, comparing logits with the torch float32 reference. Record: `minimind_soc_run.json`, checked by `measurement_gate.py` M10; emulator correctness only, no silicon timing or L4/L5 claim | local `workspace/models/minimind-3` checkpoint + house arm-toolchain + `qemu-aarch64` + `torch`/`transformers` |
 | `op_census.py` | which ONNX operators real exported models need, checked against `matrix.yml` | `torch`, `torchvision`, `onnx`, `pyyaml` |
 
 ## Running them
@@ -165,6 +166,16 @@ $HOME/.venvs/foc-tools/bin/python3 .github/project/qa/prep/minimind_int4_probe.p
 $HOME/.venvs/foc-tools/bin/python3 .github/project/qa/prep/minimind_int4_probe.py --write
 $HOME/.venvs/foc-tools/bin/python3 .github/project/qa/prep/minimind_int4_probe.py --selftest
 python3 .github/project/qa/prep/emit_minimind_blob.py --decode-steps 3 --int4 --out test_package/resources/kat/minimind_i4_decode
+
+Real MiniMind SoC target forward (qemu-aarch64, house arm-toolchain) writes
+`workspace/audit/minimind-soc-run-report.json` and the committed summary input is
+`minimind_soc_run.json`:
+
+```bash
+$HOME/.venvs/foc-tools/bin/python3 .github/project/qa/prep/minimind_soc_run_probe.py --available
+$HOME/.venvs/foc-tools/bin/python3 .github/project/qa/prep/minimind_soc_run_probe.py --write
+python3 .github/project/qa/prep/minimind_soc_run_probe.py --selftest
+```
 ```
 
 **A denominator for an architecture the cache does not cover** (e.g. the

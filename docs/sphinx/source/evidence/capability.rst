@@ -57,23 +57,23 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - ✅
      - ✅
      - —
-     - …
+     - ✅
      - —
      - ADD
      - Add
-     - scalar: ``KernelParityAdd/ScalarInt8MatchesWiderIntegerReference``; x86: ``KernelParityX86/AddInt8MatchesScalarBitwise``; arm_neon: ``KernelParityAddNeon/Int8MatchesScalarBitwise``
+     - scalar: ``KernelParityAdd/ScalarInt8MatchesWiderIntegerReference``; x86: ``KernelParityX86/AddInt8MatchesScalarBitwise``; arm_neon: ``KernelParityAddNeon/Int8MatchesScalarBitwise``; rvv: ``KernelParityM2Rvv/AddInt8MatchesScalarBitwise``
    * - ``add``
      - fp16 / none
      - ✅
      - —
-     - …
-     - …
+     - ✅
+     - ✅
      - —
-     - …
+     - ✅
      - …
      - ADD
      - Add
-     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``
+     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``; x86: ``KernelParityFp16X86/AddF16MatchesScalarBitwise``; arm_neon: ``KernelParityFp16Neon/AddF16MatchesScalarBitwise``; rvv: ``KernelParityFp16Rvv/AddF16MatchesScalarBitwise``
    * - ``copy``
      - fp32 / none
      - ✅
@@ -138,26 +138,26 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - fp32 / none
      - ✅
      - —
-     - …
+     - ✅
      - ✅
      - —
      - ✅
      - —
      - DIV
      - Div
-     - scalar: ``KernelParityElemental/DivMatchesDoubleReference``; scalar: ``KernelParityElemental/DivHasIeeeEdges``; arm_neon: ``KernelParityG7a/DivFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/DivFp32MatchesScalarBitwise``
+     - scalar: ``KernelParityElemental/DivMatchesDoubleReference``; scalar: ``KernelParityElemental/DivHasIeeeEdges``; x86: ``KernelParityM2X86/DivMatchesScalarBitwise``; arm_neon: ``KernelParityG7a/DivFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/DivFp32MatchesScalarBitwise``
    * - ``div``
      - fp16 / none
      - ✅
      - —
-     - …
+     - ✅
      - …
      - —
      - …
      - —
      - DIV
      - Div
-     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``
+     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``; x86: ``KernelParityM2X86/DivMatchesScalarBitwise``
    * - ``dot``
      - int8 / tensor
      - ✅
@@ -270,14 +270,14 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - fp16 / none
      - ✅
      - —
-     - …
-     - …
+     - ✅
+     - ✅
      - —
-     - …
+     - ✅
      - —
      - FULLY_CONNECTED
      - Gemm, MatMul
-     - scalar: ``KernelFp16Reference/FcAndDwconvCellsMatchF32Oracle``
+     - scalar: ``KernelFp16Reference/FcAndDwconvCellsMatchF32Oracle``; x86: ``KernelParityFp16X86/FcF16MatchesScalarBitwise``; arm_neon: ``KernelParityFp16Neon/FcF16MatchesScalarBitwise``; rvv: ``KernelParityFp16Rvv/FcF16MatchesScalarWithinWindow``
    * - ``fc_i4``
      - int8 / group
      - ✅
@@ -294,26 +294,26 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - fp32 / none
      - ✅
      - —
-     - …
+     - ✅
      - ✅
      - —
      - ✅
      - —
      - LEAKY_RELU
      - LeakyRelu
-     - scalar: ``LeakyReluKernel/MatchesTheTwoNodeLoweringBitForBit``; scalar: ``LeakyReluKernel/ANegativeSlopeActuallyLeaks``; scalar: ``LeakyReluKernel/InPlaceIsSafe``; scalar: ``LeakyReluKernel/ANaNInputStaysNaN``; scalar: ``LeakyReluKernel/AMissingAlphaIsRefused``; arm_neon: ``KernelParityG7a/LeakyReluFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/LeakyReluFp32MatchesScalarBitwise``
+     - scalar: ``LeakyReluKernel/MatchesTheTwoNodeLoweringBitForBit``; scalar: ``LeakyReluKernel/ANegativeSlopeActuallyLeaks``; scalar: ``LeakyReluKernel/InPlaceIsSafe``; scalar: ``LeakyReluKernel/ANaNInputStaysNaN``; scalar: ``LeakyReluKernel/AMissingAlphaIsRefused``; x86: ``KernelParityM2X86/LeakyReluMatchesScalarBitwise``; arm_neon: ``KernelParityG7a/LeakyReluFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/LeakyReluFp32MatchesScalarBitwise``
    * - ``leaky_relu``
      - fp16 / none
      - ✅
      - —
-     - …
+     - ✅
      - …
      - —
      - …
      - —
      - LEAKY_RELU
      - LeakyRelu
-     - scalar: ``KernelFp16Reference/ParameterizedAndCopyCellsMatchF32Oracle``
+     - scalar: ``KernelFp16Reference/ParameterizedAndCopyCellsMatchF32Oracle``; x86: ``KernelParityM2X86/LeakyReluMatchesScalarBitwise``
    * - ``leaky_relu_grad``
      - fp32 / none
      - ✅
@@ -330,10 +330,10 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - int8 / tensor
      - ✅
      - —
-     - …
-     - …
      - —
-     - …
+     - —
+     - —
+     - —
      - —
      - —
      - —
@@ -354,86 +354,86 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - int8 / none
      - ✅
      - —
-     - …
+     - ✅
      - ✅
      - —
      - ✅
      - —
      - REDUCE_MAX
      - ReduceMax
-     - scalar: ``KernelParityMax/ScalarInt8KeepsTheOrdering``; arm_neon: ``KernelParityG7a/MaxInt8MatchesScalarBitwise``; rvv: ``KernelParityRvv/MaxInt8MatchesScalarBitwise``
+     - scalar: ``KernelParityMax/ScalarInt8KeepsTheOrdering``; x86: ``KernelParityM2X86/MaxInt8MatchesScalarBitwise``; arm_neon: ``KernelParityG7a/MaxInt8MatchesScalarBitwise``; rvv: ``KernelParityRvv/MaxInt8MatchesScalarBitwise``
    * - ``max``
      - fp16 / none
      - ✅
      - —
-     - …
-     - …
+     - ✅
+     - ✅
      - —
-     - …
+     - ✅
      - —
      - REDUCE_MAX
      - ReduceMax
-     - scalar: ``KernelFp16Reference/ReductionCellsMatchF32Oracle``
+     - scalar: ``KernelFp16Reference/ReductionCellsMatchF32Oracle``; x86: ``KernelParityFp16X86/MaxF16MatchesScalarBitwise``; arm_neon: ``KernelParityFp16Neon/MaxF16MatchesScalarBitwise``; rvv: ``KernelParityFp16Rvv/MaxF16MatchesScalarBitwise``
    * - ``maximum``
      - fp32 / none
      - ✅
      - —
-     - …
+     - ✅
      - ✅
      - —
      - ✅
      - —
      - MAXIMUM
      - Max
-     - scalar: ``KernelParityElemental/MaximumMatchesDoubleReference``; scalar: ``KernelParityElemental/MaximumPropagatesNaN``; arm_neon: ``KernelParityG7a/MaximumFp32MatchesScalarBitwise``; arm_neon: ``KernelParityG7a/MaximumAndMinimumPropagateNaN``; rvv: ``KernelParityRvv/MaximumFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/MaximumAndMinimumPropagateNaN``
+     - scalar: ``KernelParityElemental/MaximumMatchesDoubleReference``; scalar: ``KernelParityElemental/MaximumPropagatesNaN``; x86: ``KernelParityM2X86/MaximumAndMinimumF32MatchScalarBitwise``; arm_neon: ``KernelParityG7a/MaximumFp32MatchesScalarBitwise``; arm_neon: ``KernelParityG7a/MaximumAndMinimumPropagateNaN``; rvv: ``KernelParityRvv/MaximumFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/MaximumAndMinimumPropagateNaN``
    * - ``maximum``
      - fp16 / none
      - ✅
      - —
-     - …
+     - ✅
      - …
      - —
      - …
      - —
      - MAXIMUM
      - Max
-     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``
+     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``; x86: ``KernelParityM2X86/MaximumAndMinimumF16MatchScalarBitwise``
    * - ``minimum``
      - fp32 / none
      - ✅
      - —
-     - …
+     - ✅
      - ✅
      - —
      - ✅
      - —
      - MINIMUM
      - Min
-     - scalar: ``KernelParityElemental/MinimumMatchesDoubleReference``; scalar: ``KernelParityElemental/MinimumPropagatesNaN``; arm_neon: ``KernelParityG7a/MinimumFp32MatchesScalarBitwise``; arm_neon: ``KernelParityG7a/MaximumAndMinimumPropagateNaN``; rvv: ``KernelParityRvv/MinimumFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/MaximumAndMinimumPropagateNaN``
+     - scalar: ``KernelParityElemental/MinimumMatchesDoubleReference``; scalar: ``KernelParityElemental/MinimumPropagatesNaN``; x86: ``KernelParityM2X86/MaximumAndMinimumF32MatchScalarBitwise``; arm_neon: ``KernelParityG7a/MinimumFp32MatchesScalarBitwise``; arm_neon: ``KernelParityG7a/MaximumAndMinimumPropagateNaN``; rvv: ``KernelParityRvv/MinimumFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/MaximumAndMinimumPropagateNaN``
    * - ``minimum``
      - int8 / none
      - ✅
      - —
-     - …
+     - ✅
      - …
      - —
      - …
      - —
      - MINIMUM
      - Min
-     - scalar: ``KernelParityElemental/MinimumInt8KeepsOrdering``
+     - scalar: ``KernelParityElemental/MinimumInt8KeepsOrdering``; x86: ``KernelParityM2X86/MinimumInt8MatchesScalarBitwise``
    * - ``minimum``
      - fp16 / none
      - ✅
      - —
-     - …
+     - ✅
      - …
      - —
      - …
      - —
      - MINIMUM
      - Min
-     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``
+     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``; x86: ``KernelParityM2X86/MaximumAndMinimumF16MatchScalarBitwise``
    * - ``mul``
      - fp32 / none
      - ✅
@@ -462,14 +462,14 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - fp16 / none
      - ✅
      - —
-     - …
-     - …
+     - ✅
+     - ✅
      - —
-     - …
+     - ✅
      - …
      - MUL
      - Mul
-     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``
+     - scalar: ``KernelFp16Reference/ElementwiseBinaryCellsMatchF32Oracle``; x86: ``KernelParityFp16X86/MulF16MatchesScalarBitwise``; arm_neon: ``KernelParityFp16Neon/MulF16MatchesScalarBitwise``; rvv: ``KernelParityFp16Rvv/MulF16MatchesScalarBitwise``
    * - ``mul_grad``
      - fp32 / none
      - ✅
@@ -522,14 +522,14 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - fp16 / none
      - ✅
      - —
-     - …
-     - …
+     - ✅
+     - ✅
      - —
-     - …
+     - ✅
      - —
      - RELU
      - Relu
-     - scalar: ``KernelFp16Reference/UnaryCellsMatchF32Oracle``
+     - scalar: ``KernelFp16Reference/UnaryCellsMatchF32Oracle``; x86: ``KernelParityFp16X86/ReluF16MatchesScalarBitwise``; arm_neon: ``KernelParityFp16Neon/ReluF16MatchesScalarBitwise``; rvv: ``KernelParityFp16Rvv/ReluF16MatchesScalarBitwise``
    * - ``relu_grad``
      - fp32 / none
      - ✅
@@ -618,14 +618,14 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - fp16 / none
      - ✅
      - —
-     - …
-     - …
+     - ✅
+     - ✅
      - —
-     - …
+     - ✅
      - —
      - MUL
      - Mul
-     - scalar: ``KernelFp16Reference/ParameterizedAndCopyCellsMatchF32Oracle``
+     - scalar: ``KernelFp16Reference/ParameterizedAndCopyCellsMatchF32Oracle``; x86: ``KernelParityFp16X86/ScaleF16MatchesScalarBitwise``; arm_neon: ``KernelParityFp16Neon/ScaleF16MatchesScalarBitwise``; rvv: ``KernelParityFp16Rvv/ScaleF16MatchesScalarBitwise``
    * - ``shift``
      - fp32 / none
      - ✅
@@ -714,26 +714,26 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - fp32 / none
      - ✅
      - —
-     - …
+     - ✅
      - ✅
      - —
      - ✅
      - —
      - SUB
      - Sub
-     - scalar: ``KernelParityElemental/SubMatchesDoubleReference``; scalar: ``KernelParityElemental/SubIsNotCommutative``; arm_neon: ``KernelParityG7a/SubFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/SubFp32MatchesScalarBitwise``
+     - scalar: ``KernelParityElemental/SubMatchesDoubleReference``; scalar: ``KernelParityElemental/SubIsNotCommutative``; x86: ``KernelParityM2X86/SubMatchesScalarBitwise``; arm_neon: ``KernelParityG7a/SubFp32MatchesScalarBitwise``; rvv: ``KernelParityRvv/SubFp32MatchesScalarBitwise``
    * - ``sub``
      - int8 / tensor
      - ✅
      - —
-     - …
-     - …
+     - ✅
+     - ✅
      - —
-     - …
+     - ✅
      - —
      - SUB
      - Sub
-     - scalar: ``KernelParitySub/ScalarInt8AddsTheZeroPointBack``
+     - scalar: ``KernelParitySub/ScalarInt8AddsTheZeroPointBack``; x86: ``KernelParityM2X86/SubMatchesScalarBitwise``; arm_neon: ``KernelParityM2Neon/SubInt8MatchesScalarBitwise``; rvv: ``KernelParityM2Rvv/SubInt8MatchesScalarBitwise``
    * - ``sub``
      - fp16 / none
      - ✅
@@ -762,14 +762,14 @@ Legend: ✅ implemented and judged by the named test, … declared but not imple
      - fp16 / none
      - ✅
      - —
-     - …
-     - …
+     - ✅
+     - ✅
      - —
-     - …
+     - ✅
      - —
      - SUM
      - ReduceSum
-     - scalar: ``KernelFp16Reference/ReductionCellsMatchF32Oracle``
+     - scalar: ``KernelFp16Reference/ReductionCellsMatchF32Oracle``; x86: ``KernelParityFp16X86/SumF16MatchesScalarOnExactIntegers``; arm_neon: ``KernelParityFp16Neon/SumF16MatchesScalarOnExactIntegers``; rvv: ``KernelParityFp16Rvv/SumF16MatchesScalarOnExactIntegers``
    * - ``tanh``
      - fp32 / none
      - ✅
@@ -877,7 +877,7 @@ Composed operators
      - k6_lstm
    * - ``lstm_fused``
      - ``fc``, ``mul``, ``add``, ``sigmoid``, ``tanh``
-     - fp32/none
+     - fp32/none, fp16/none
      - UNIDIRECTIONAL_SEQUENCE_LSTM
      - —
      - pending

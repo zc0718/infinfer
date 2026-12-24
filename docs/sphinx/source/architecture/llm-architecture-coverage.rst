@@ -203,9 +203,20 @@ workspace is **1,734,656 B** and state is **21,008 B**. The record is committed
 as ``.github/project/qa/measure/minimind_forward.json`` and checked by
 ``measurement_gate.py`` M8.
 
-This is a host-side accuracy claim for the real F16 prompt forward only. It
-does not claim the decode-with-cache loop, a full accuracy benchmark, or
-silicon throughput.
+The same prompt graph is also executed on the AArch64 SoC target leg by
+``.github/project/qa/prep/minimind_soc_run_probe.py``: it cross-compiles
+``minimind_plan_harness.cpp`` with the house Arm GNU toolchain
+(``aarch64-none-linux-gnu-g++ 11.3.1``) into a static binary, runs it under
+``qemu-aarch64 -cpu cortex-a55``, and compares the resulting F16 logits with
+the same float32 reference. The target run reproduces max absolute difference
+**0.0424** and identical argmax at all four positions, with the same 25,600-logit
+leaf. Its committed record is
+``.github/project/qa/measure/minimind_soc_run.json`` and is checked by
+``measurement_gate.py`` M10.
+
+These are accuracy/emulator-correctness claims for the real F16 prompt forward
+only. They do not claim the decode-with-cache loop, a full accuracy benchmark,
+or silicon throughput; M10 records no silicon timing or L4/L5 performance.
 
 Real-model INT4 weight-forward evidence
 ---------------------------------------

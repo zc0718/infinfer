@@ -69,7 +69,7 @@ _kat-tier-parity
    * - scope
      - local only: the reproduce line needs toolchains a clean clone does not have
    * - recorded verdicts
-     - 7 builds PASS, 62 cell comparisons (arm_neon 11 cells x 4 builds = 44, arm_m 3 x 2 = 6, rvv 12 x 1 = 12; every cell is itself compared over 12 corpus lengths); 5 builds SKIP with their reason printed The arm_neon cell count moved 12 -> 13 on 2026-12-08 when `add/int8/tensor` was implemented (gaps G-490); that run predates the cell, so its proof this round is the host parity test `KernelParityAddNeon/Int8MatchesScalarBitwise` plus a cross-built, qemu-aarch64-run harness that compares the body with an inline integer reference over 27 cases (3 zero points x 9 lengths, both saturation edges pinned). The 7-build KAT for the new count is the next run of this heavy check, not something this commit measured. The arm_neon cell count moved 13 -> 14 on 2026-12-09 when `sigmoid/fp32/none` was implemented (gaps G-588). That run predates the cell, so its proof this round is three things rather than a KAT re-run: (a) the host parity test `KernelParitySigmoidTanh/NeonFp32MatchesScalarWithin1e7`, which sweeps ten lengths and pins NaN/inf/+-0 edges -- it SKIPs on x86 because the row is absent there by design; (b) a cross-built, qemu-aarch64-run harness comparing the two rows directly: 688 elements, worst absolute difference 5.96e-08 (one ULP of 1.0), zero NaN disagreements; and (c) accuracy against a double reference, where this body is 8.36e-08 and the scalar row itself is 8.23e-08 on the same sweep -- the approximation is within 1.5% of the floor the formula imposes. The 7-build KAT for the new count is the next run of this heavy check, not something this commit measured. The counts moved again on 2026-12-11: arm_neon 15 -> 25 and rvv 13 -> 23, i.e. twenty cells the matrix calls `done` for a vector tier that no run of this chain has measured. They are in the chain's scope by construction (it derives the list from `matrix.yml` at build time, so it cannot skip a cell the matrix calls done), and what exists for them today is host-side parity -- `KernelParityG7a/*` and `KernelParityRvv/*` compare each body against the scalar row bitwise, but they run on the host, which is exactly the gap this claim exists to close. So this record now states the count as a fact about the matrix and says plainly that the on-target measurement is pending: the next run of this heavy check turns those twenty comparisons into the claim's own evidence, and until it does, no number here was produced by it.
+     - 2026-12-24 refreshed base rows PASS: aarch64-linux:base compares 33 arm_neon cells and rv64-virt:base compares 32 rvv cells (including the FP16 vector and int8 M2 cells added today; 12 corpus lengths each). Earlier 7-build run counted 62 comparisons on the older cell set; remaining arm_neon variants are the next heavy run. 5 unselected builds SKIP with their reason printed The arm_neon cell count moved 12 -> 13 on 2026-12-08 when `add/int8/tensor` was implemented (gaps G-490); that run predates the cell, so its proof this round is the host parity test `KernelParityAddNeon/Int8MatchesScalarBitwise` plus a cross-built, qemu-aarch64-run harness that compares the body with an inline integer reference over 27 cases (3 zero points x 9 lengths, both saturation edges pinned). The 7-build KAT for the new count is the next run of this heavy check, not something this commit measured. The arm_neon cell count moved 13 -> 14 on 2026-12-09 when `sigmoid/fp32/none` was implemented (gaps G-588). That run predates the cell, so its proof this round is three things rather than a KAT re-run: (a) the host parity test `KernelParitySigmoidTanh/NeonFp32MatchesScalarWithin1e7`, which sweeps ten lengths and pins NaN/inf/+-0 edges -- it SKIPs on x86 because the row is absent there by design; (b) a cross-built, qemu-aarch64-run harness comparing the two rows directly: 688 elements, worst absolute difference 5.96e-08 (one ULP of 1.0), zero NaN disagreements; and (c) accuracy against a double reference, where this body is 8.36e-08 and the scalar row itself is 8.23e-08 on the same sweep -- the approximation is within 1.5% of the floor the formula imposes. The 7-build KAT for the new count is the next run of this heavy check, not something this commit measured. The counts moved again on 2026-12-11: arm_neon 15 -> 25 and rvv 13 -> 23, i.e. twenty cells the matrix calls `done` for a vector tier that no run of this chain has measured. They are in the chain's scope by construction (it derives the list from `matrix.yml` at build time, so it cannot skip a cell the matrix calls done), and what exists for them today is host-side parity -- `KernelParityG7a/*` and `KernelParityRvv/*` compare each body against the scalar row bitwise, but they run on the host, which is exactly the gap this claim exists to close. So this record now states the count as a fact about the matrix and says plainly that the on-target measurement is pending: the next run of this heavy check turns those twenty comparisons into the claim's own evidence, and until it does, no number here was produced by it.
    * - reproduce
      - ``python3 .github/project/qa/kat/run_kat.py --chain k3  (needs the house cross toolchains and qemu, which the project-gates job does not have)``
 
@@ -447,6 +447,68 @@ _fp16-model-family-blocks
    * - reproduce
      - ``python3 .github/project/qa/kat/run_kat.py --chain fp16blocks --boards aarch64-linux && conan create . -s build_type=Debug --build=missing && ctest -R ModelFamilyLowp``
 
+_decoderreal-f16-forward
+--------------------------
+
+**Claim.** the real decoder decoder3 decoder with 63,912,192 F16 parameters runs a four-token prompt forward through the product v8 graph executor under the soc-aarch64-linux profile and matches the HuggingFace float32 reference: max abs logit difference 0.0424 <= 0.1 and identical argmax at all four positions; the same result is reproduced by a static house-arm-toolchain AArch64 binary under qemu-aarch64; this is an accuracy/emulator correctness claim only, not a decode-with-cache or chip performance claim
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``measurement``
+   * - recorded
+     - 2026-12-24 on zc Linux, CPU + qemu-aarch64 user mode
+   * - scope
+     - local only: the reproduce line needs toolchains a clean clone does not have
+   * - not claimed
+     - no decode-with-cache step, no full accuracy benchmark, no silicon timing or L4/L5 performance claim
+   * - reproduce
+     - ``recorded local chain for the int8 decoder graph (not a clean-clone requirement)``
+
+_micro-speech-f16-real-model
+----------------------------
+
+**Claim.** the public micro_speech classifier weights, dequantized once from micro_speech_quantized.tflite and rounded to F16, run through the product convolution/1x1-convolution path with an F16 RELU and match the float reference computed from the F16-decoded weights within 0.01 absolute on all four logits
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``ctest``
+   * - recorded
+     - 2026-12-24 on zc Linux, CPU
+   * - not claimed
+     - derived F16 weight promotion, not a separately trained F16 speech model; no target KAT or silicon timing
+   * - reproduce
+     - ``conan create . -s build_type=Debug --build=missing && ctest -R MicroSpeechFp16``
+
+_fp16-speech-block-target
+-------------------------
+
+**Claim.** the self-comparing k9_fp16_blocks chain runs the speech block in F16 on the host and on four aarch64-linux QEMU cells and matches its F32 reference chain using the tolerance emitted from lowp_blocks.json
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``kat-chains``
+   * - recorded
+     - 2026-12-24 on zc Linux, QEMU 8.2.2
+   * - fp16blocks
+     - PASS on host + aarch64-linux (base, -Os, no-autovec, no-simd); speech block block-index 3
+   * - targets
+     - aarch64-linux, aarch64-linux:os, aarch64-linux:no-autovec, aarch64-linux:no-simd
+   * - scope
+     - local only: the reproduce line needs toolchains a clean clone does not have
+   * - not claimed
+     - block-level speech evidence with deterministic inputs, not a board accuracy or timing claim
+   * - reproduce
+     - ``python3 .github/project/qa/kat/run_kat.py --chain fp16blocks --boards aarch64-linux``
+
 _speech-int8-shared-chain
 -------------------------
 
@@ -534,5 +596,79 @@ _llm-int8-shared-chain
      - 2026-12-17 on zc Linux, CPU
    * - not claimed
      - no full quantised-activation whole-model asset and no target KAT for that chain; the weight-only q8 fixture leaves activations in f32, and the int8 shared chain uses dequantise-f32-requantise semantics rather than a fixed-point approximation; no accuracy or performance claim
+   * - reproduce
+     - ``recorded local chain for the int8 decoder graph (not a clean-clone requirement)``
+
+_sequence-models-f16-real
+-------------------------
+
+**Claim.** the public trained_lstm.tflite translation, stored end to end in F16 (v7 blob input, states, weights and FC bias), runs through the product blob reader and executor (lstm_fused, fc, softmax) and matches the float reference computed from the F16-decoded weights within 0.01 absolute on all ten class probabilities
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``ctest``
+   * - recorded
+     - 2026-12-24 on zc Linux, CPU
+   * - not claimed
+     - derived F16 storage/IO promotion of the public model, not a separately trained F16 model; no target KAT, decode-loop claim or silicon timing
+   * - reproduce
+     - ``conan create . -s build_type=Debug --build=missing && ctest -R GraphBlobLstmRealF16``
+
+_micro-speech-f32-real-model
+----------------------------
+
+**Claim.** the public micro_speech_quantized.tflite weights, dequantized once to float32, run through the product convolution and 1x1-convolution path with F32 RELU and match the float reference computed from the decoded weights within 0.001 absolute on all four logits
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``ctest``
+   * - recorded
+     - 2026-12-24 on zc Linux, CPU
+   * - not claimed
+     - derived F32 baseline from the public int8 model, not a separately trained float model; no target KAT or silicon timing
+   * - reproduce
+     - ``conan create . -s build_type=Debug --build=missing && ctest -R MicroSpeechF32``
+
+_sequence-models-int8-weight-only
+---------------------------------
+
+**Claim.** the public trained_lstm_int8.tflite int8 checkpoint weights (four input matrices, four recurrent matrices and the FC matrix) are kept as real int8 bytes, dequantized by graph boundary nodes, and run end to end through the product v5 blob reader and F32 fused-LSTM/FC/softmax executor, matching the reference computed from the dequantized weights within 0.001 absolute on all ten class probabilities
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``ctest``
+   * - recorded
+     - 2026-12-24 on zc Linux, CPU
+   * - not claimed
+     - weight-only INT8 storage with F32 activations, not an int8 activation/requantisation claim; the original TFLite int8 kernel output is not used as the oracle; no target KAT, decode-loop claim or silicon timing
+   * - reproduce
+     - ``conan create . -s build_type=Debug --build=missing && ctest -R GraphBlobLstmRealInt8``
+
+_decoderint4-real-model
+-------------------------
+
+**Claim.** the real decoder checkpoint (63,912,192 F16 parameters) is quantised on the fly to 56 packed group-32 INT4 matrices (offset-8 nibbles, 29,491,200 B packed + 7,372,800 B scales), dequantised by 56 dequantize_i4 boundary nodes, and runs a four-token prompt through the product v5 graph executor under soc-aarch64-linux with max absolute logit difference 4.43e-5 <= 0.1 and identical argmax at all four positions; a committed three-step INT4 decode-loop fixture matches its quantized prompt reference within 0.01 and the fci4 KAT chain passes on host and aarch64-linux; the real graph is 235 nodes/385 slots with 56,668,032 B container, 239,398,912 B workspace and 56,625,168 B state
+
+.. list-table::
+   :widths: 18 82
+   :class: gallery-card
+
+   * - gate
+     - ``measurement``
+   * - recorded
+     - 2026-12-24 on zc Linux, CPU
+   * - scope
+     - local only: the reproduce line needs toolchains a clean clone does not have
+   * - not claimed
+     - weight-only INT4 storage with F32 activations, not int8/int4 activation requantisation or a real-model decode-with-cache run (the decode-loop fixture uses the tiny decoderweights); the fci4 KAT uses the test-side decoder, not the product dequantize_i4 kernel; no silicon timing or L4/L5 performance claim
    * - reproduce
      - ``recorded local chain for the int8 decoder graph (not a clean-clone requirement)``

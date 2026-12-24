@@ -23,6 +23,10 @@ Rules:
      ran through dequantize_i4 boundary nodes, kept packed/scales/dequantized
      byte accounting honest, matched the torch float32 reference on the same
      decoded weights, and stayed below L4/L5.
+  M10 the MiniMind SoC run record proves the same real F16 prompt forward ran
+     in a static AArch64 house-toolchain binary under qemu-aarch64, matched the
+     torch reference within tolerance, and stayed below L4/L5 with no chip
+     performance claim.
 
 C-05：让预算、栈与编译期特化证据台账存在且诚实。M1 预算至少覆盖三个落地
 模型且各有 train/eval；M2 栈记录宿主量法与正上限；M3 A2.5 记录覆盖全矩阵、校验和
@@ -30,7 +34,8 @@ C-05：让预算、栈与编译期特化证据台账存在且诚实。M1 预算�
 plan report 与实际 workspace/state/constants 腿用量；M5 per-op 成本记录覆盖
 default f32 行与选定的 i8 行、scalar/arm_neon 两档，并保持只作指令计数的分级；
 M6 能力表 flash 记录；M7 MiniMind 真实结构 plan 记录；M8 真实 F16 前向；
-M9 真实 INT4 权重前向（dequantize_i4 边界、打包字节账与精度）。
+M9 真实 INT4 权重前向（dequantize_i4 边界、打包字节账与精度）；M10 真实 F16 前向在
+house AArch64 静态工具链 + qemu-aarch64 上的目标侧运行证据。
 """
 
 from __future__ import annotations
@@ -55,6 +60,8 @@ MINIMIND_FORWARD = ROOT / ".github/project/qa/measure/minimind_forward.json"
 MINIMIND_FORWARD_PROBE = ROOT / ".github/project/qa/prep/minimind_forward_probe.py"
 MINIMIND_INT4 = ROOT / ".github/project/qa/measure/minimind_int4.json"
 MINIMIND_INT4_PROBE = ROOT / ".github/project/qa/prep/minimind_int4_probe.py"
+MINIMIND_SOC = ROOT / ".github/project/qa/measure/minimind_soc_run.json"
+MINIMIND_SOC_PROBE = ROOT / ".github/project/qa/prep/minimind_soc_run_probe.py"
 MINIMIND_MODEL_SHA = "3adf69402b5d22e693151cabadc12528f923c4ba6bf343738aaf13f0892162e8"
 MEASURE_README = ROOT / ".github/project/qa/measure/README.md"
 BRIDGE_TEST = ROOT / "test_package/test/unit/graph_blob_bridge.cpp"
@@ -451,6 +458,75 @@ def check_minimind_int4(record):
     return problems
 
 
+def check_minimind_soc(record):
+    problems = []
+    if not isinstance(record, dict) or record.get("schema_version") != 1:
+        return ["M10 minimind_soc: missing schema 1 record"]
+    if record.get("metric") != "minimind_soc_run_f16":
+        problems.append("M10 minimind_soc: metric must be minimind_soc_run_f16")
+    claim = str(record.get("claim_level", ""))
+    if "below L4/L5" not in claim or "no silicon timing" not in claim:
+        problems.append("M10 minimind_soc: claim_level must stay below L4/L5 with no chip timing claim")
+    if record.get("source_script") != ".github/project/qa/prep/minimind_soc_run_probe.py":
+        problems.append("M10 minimind_soc: source_script must name the SoC run probe")
+    if MINIMIND_SOC_PROBE.is_file():
+        actual = hashlib.sha256(MINIMIND_SOC_PROBE.read_bytes()).hexdigest()
+        if record.get("source_script_sha256") != actual:
+            problems.append("M10 minimind_soc: source_script_sha256 does not match the probe")
+    target = record.get("target")
+    if not isinstance(target, dict):
+        return problems + ["M10 minimind_soc: target must be an object"]
+    for key, expected in (("board", "aarch64-linux"), ("runner", "qemu-aarch64"),
+                          ("cpu", "cortex-a55"), ("static", True)):
+        if target.get(key) != expected:
+            problems.append(f"M10 minimind_soc: target.{key} must be {expected!r}")
+    toolchain = str(target.get("toolchain", ""))
+    if "Arm GNU Toolchain" not in toolchain:
+        problems.append("M10 minimind_soc: target.toolchain must name the house Arm GNU Toolchain")
+    model = record.get("model")
+    if not isinstance(model, dict):
+        return problems + ["M10 minimind_soc: model must be an object"]
+    for key, expected in (
+            ("id", "minimind-3"), ("source", "jingyaogong/minimind-3"),
+            ("architecture", "Qwen3ForCausalLM"), ("dtype", "f16"),
+            ("model_sha256", MINIMIND_MODEL_SHA), ("parameter_count", 63912192),
+            ("weight_bytes", 127824384), ("tokens", [1, 5, 9, 3]), ("positions", 4)):
+        if model.get(key) != expected:
+            problems.append(f"M10 minimind_soc: model.{key} must be {expected!r}")
+    graph = record.get("graph")
+    accuracy = record.get("accuracy")
+    if not isinstance(graph, dict) or not isinstance(accuracy, dict):
+        return problems + ["M10 minimind_soc: graph/accuracy must be objects"]
+    for key, expected in (
+            ("node_count", 179), ("slot_count", 273), ("external_count", 90),
+            ("external_bytes", 127824384), ("profile", "soc-aarch64-linux"),
+            ("leaf_elements", 25600), ("forward_rc", 0), ("forward_leaf_dtype", 6)):
+        if graph.get(key) != expected:
+            problems.append(f"M10 minimind_soc: graph.{key} must be {expected!r}")
+    if not isinstance(graph.get("forward_constants"), int) or graph.get("forward_constants") <= 0:
+        problems.append("M10 minimind_soc: forward_constants must be positive")
+    for key in ("bound_workspace_used", "bound_state_used", "container_bytes"):
+        if not isinstance(graph.get(key), int) or graph.get(key) <= 0:
+            problems.append(f"M10 minimind_soc: graph.{key} must be positive")
+    tolerance = accuracy.get("tolerance_max_abs")
+    max_abs = accuracy.get("max_abs")
+    if not isinstance(tolerance, (int, float)) or tolerance <= 0:
+        problems.append("M10 minimind_soc: tolerance_max_abs must be positive")
+    if not isinstance(max_abs, (int, float)) or max_abs < 0:
+        problems.append("M10 minimind_soc: max_abs must be non-negative")
+    elif isinstance(tolerance, (int, float)) and max_abs > tolerance:
+        problems.append("M10 minimind_soc: max_abs exceeds tolerance")
+    if accuracy.get("argmax_match") is not True or accuracy.get("accepted") is not True:
+        problems.append("M10 minimind_soc: argmax_match and accepted must be true")
+    if accuracy.get("argmax_actual") != accuracy.get("argmax_reference"):
+        problems.append("M10 minimind_soc: argmax lists must match")
+    if not isinstance(accuracy.get("argmax_actual"), list) or len(accuracy.get("argmax_actual")) != 4:
+        problems.append("M10 minimind_soc: argmax must cover 4 positions")
+    if not str(record.get("not_claimed", "")).strip():
+        problems.append("M10 minimind_soc: not_claimed must name the boundary")
+    return problems
+
+
 def check_refs(readme, bridge_text, external_text):
     problems = []
     if "measure_dtype_specialization.py" not in readme:
@@ -476,6 +552,7 @@ def audit():
     problems += check_minimind_plan(_load(MINIMIND_PLAN))
     problems += check_minimind_forward(_load(MINIMIND_FORWARD))
     problems += check_minimind_int4(_load(MINIMIND_INT4))
+    problems += check_minimind_soc(_load(MINIMIND_SOC))
     problems += check_refs(
         MEASURE_README.read_text(encoding="utf-8"),
         BRIDGE_TEST.read_text(encoding="utf-8"),
@@ -496,6 +573,7 @@ def selftest():
     minimind_plan = _load(MINIMIND_PLAN)
     minimind_forward = _load(MINIMIND_FORWARD)
     minimind_int4 = _load(MINIMIND_INT4)
+    minimind_soc = _load(MINIMIND_SOC)
     capflash = _load(CAPFLASH)
     readme = MEASURE_README.read_text(encoding="utf-8")
     bridge = BRIDGE_TEST.read_text(encoding="utf-8")
@@ -652,6 +730,33 @@ def selftest():
     bad["graph"]["bound_workspace_used"] += 1
     expect("a MiniMind INT4 workspace reconciliation mismatch is red",
            check_minimind_int4(bad), "bound_workspace_used must equal workspace_bytes")
+
+    expect("a complete MiniMind SoC record is green",
+           check_minimind_soc(copy.deepcopy(minimind_soc)), None)
+    bad = copy.deepcopy(minimind_soc)
+    bad["source_script_sha256"] = "0" * 64
+    expect("a stale MiniMind SoC probe digest is red",
+           check_minimind_soc(bad), "source_script_sha256 does not match")
+    bad = copy.deepcopy(minimind_soc)
+    bad["target"]["board"] = "host"
+    expect("a MiniMind SoC record without the aarch64 target is red",
+           check_minimind_soc(bad), "target.board")
+    bad = copy.deepcopy(minimind_soc)
+    bad["target"]["toolchain"] = "host gcc"
+    expect("a MiniMind SoC record without the house toolchain is red",
+           check_minimind_soc(bad), "house Arm GNU Toolchain")
+    bad = copy.deepcopy(minimind_soc)
+    bad["accuracy"]["max_abs"] = bad["accuracy"]["tolerance_max_abs"] + 1.0
+    expect("a MiniMind SoC over-tolerance result is red",
+           check_minimind_soc(bad), "max_abs exceeds tolerance")
+    bad = copy.deepcopy(minimind_soc)
+    bad["accuracy"]["argmax_match"] = False
+    expect("a MiniMind SoC argmax mismatch is red",
+           check_minimind_soc(bad), "argmax_match and accepted")
+    bad = copy.deepcopy(minimind_soc)
+    bad["claim_level"] = "L4 silicon throughput claim"
+    expect("a MiniMind SoC L4 claim is red",
+           check_minimind_soc(bad), "below L4/L5")
 
     expect("a clean reference set is green", check_refs(readme, bridge, external), None)
     expect("a README without the harness is red",
