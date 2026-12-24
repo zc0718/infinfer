@@ -25,7 +25,7 @@
     },
     "keyword-spotting": {
       "f32": {"status": "proven", "claim": "speech-block-numerics", "proof": "model_block_gate.py:speech"},
-      "f16": {"status": "planned", "gap": "ModelFamilyLowp.SpeechBlockFp16MatchesF32WithinTolerance covers the host speech block, but there is no target FP16 KAT cell and tiny FP16 is a should cell"},
+      "f16": {"status": "proven", "claim": "fp16-speech-block-target", "proof": "ctest:ModelFamilyLowp.SpeechBlockFp16MatchesF32WithinTolerance; kat-chains:fp16blocks@aarch64-linux(base+os+no-autovec+no-simd)"},
       "int8": {"status": "proven", "claim": "speech-int8-shared-chain", "proof": "ctest:GraphConv2dI8.*,GraphI8D5.*,GraphI8Mean.*,GraphI8Matmul.*,GraphI8Scale.*,GraphI8Embedding.*,I8BoundarySemantics.*"}
     },
     "mobilenetv3-small": {
@@ -88,6 +88,17 @@
         "workspace_bytes": 16384,
         "nodes": "4-op TFLite model; k8 issues two int8 conv calls",
         "tensors": "input 49x40x1; hidden 25x20x8; fc 4000->4"
+      }
+    },
+    "keyword-spotting/f16": {
+      "claim": "fp16-speech-block-target",
+      "kat": "fp16blocks (k9_fp16_blocks) + ctest ModelFamilyLowp.SpeechBlockFp16MatchesF32WithinTolerance",
+      "host": "zc Linux, QEMU 8.2.2",
+      "date": "2026-12-24",
+      "structure": {
+        "kind": "fp16-block",
+        "workspace_bytes": 512,
+        "tensors": "speech block: input 1x4x4x1; dense 2x3x3x1; pool 1x1x1x2; matmul 1x2 x 2x3; softmax 1x3"
       }
     },
     "keyword-spotting/f32": {

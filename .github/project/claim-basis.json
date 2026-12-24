@@ -511,6 +511,22 @@
       "level": 1
     },
     {
+      "id": "fp16-speech-block-target",
+      "claim": "the self-comparing k9_fp16_blocks chain runs the speech block in F16 on the host and on four aarch64-linux QEMU cells and matches its F32 reference chain using the tolerance emitted from lowp_blocks.json",
+      "gate": "kat-chains",
+      "local_only": true,
+      "commit": "0bd08f5",
+      "host": "zc Linux, QEMU 8.2.2",
+      "date": "2026-12-24",
+      "chains": {
+        "fp16blocks": "PASS on host + aarch64-linux (base, -Os, no-autovec, no-simd); speech block block-index 3"
+      },
+      "targets": ["aarch64-linux", "aarch64-linux:os", "aarch64-linux:no-autovec", "aarch64-linux:no-simd"],
+      "not_claimed": "block-level speech evidence with deterministic inputs, not a board accuracy or timing claim",
+      "reproduce": "python3 .github/project/qa/kat/run_kat.py --chain fp16blocks --boards aarch64-linux",
+      "level": 2
+    },
+    {
       "id": "speech-int8-shared-chain",
       "claim": "the DS-CNN keyword-spotting INT8 block path is exercised through the shared cells: asymmetric per-tensor activations and per-channel weights on dense/depthwise conv2d, quantised relu6/hard_swish, mean, matmul, scale and embedding, with the three-record add/sub/mul requantisation helper boundary suite; together with the micro-speech real-model claim this closes the tiny family INT8 target cells at block level",
       "gate": "ctest",
