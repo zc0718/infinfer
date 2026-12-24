@@ -46,6 +46,7 @@ toolchain from the Conan cache + `qemu-arm -cpu cortex-a7` |
 | `measure_int4_decode.c` | **C2（int4 权重）的解码增量**：int8 / int4 / fp32 三个体同一骨架、同一校验和，用来给 PLAN-G7-BATCH §7 的 R-b 判据供数（实测 +24.5%）。**mode 3** 量的是**出货形状**——先把打包矩阵解进 f32 缓冲、再跑 f32 点积（= `dequantize_i4` 节点 + `fc` 节点）：a55 实测 **15.52 条/MAC，是 int8 的 20.3×、f32 的 10.2×**，其中解码那一趟 **14.0 条/权重**（batch 1 时权重只被用一次）；mode 0/2 复现出 §3.5 的 0.7658 / 1.5192，仪器自证 | 同上 |
 | `measure_dtype_specialization.py` + `measure_dtype_specialization.cxx` | **A2.5 / C-05**: three hotspots (add/fc/conv) in three code shapes — `generic` runtime dtype branch inside the loop, `if constexpr` template with an outer switch, and `split` shipped per-dtype bodies. Checks checksums match across variants, compiles with house ARMv7 and counts net instructions under `qemu-arm -d exec -singlestep`, plus ARM `.text` bytes, host compile median and host ns/rep. Record: `a2_5_dtype_specialization.json` (engineering note below L4/L5) | house ARMv7 toolchain + `qemu-arm` + host `c++` |
 | `../prep/measure_capability_flash.py` | **G-872/A2 MCU flash**: compiles the generated `kernel_capability_generated.inc` table plus its string literals in isolation with the house Cortex-M toolchain and records the `.rodata`/`.data` footprint for M23 and M4 (1382 B: 1088 B table + 294 B strings). Record: `capability_flash.json`, checked by `measurement_gate.py` M6; object-section evidence only, no runtime/throughput claim | house `arm-none-eabi-gcc`/`arm-none-eabi-size` from the Conan cache |
+| `../prep/minimind_plan_probe.py` | **D-08/real MiniMind plan**: reads the local `minimind-3` config and safetensors header, builds a v8 container with 90 payload-less F16 external weight slots, and runs the product preflight/plan/bind/graph-init path under the default and `soc-aarch64-linux` profiles. Record: `minimind_plan.json`, checked by `measurement_gate.py` M7; structural plan only, no forward pass/runtime/throughput claim | local `workspace/models/minimind-3` checkpoint + host C/C++ compiler |
 | `op_census.py` | which ONNX operators real exported models need, checked against `matrix.yml` | `torch`, `torchvision`, `onnx`, `pyyaml` |
 
 ## Running them
@@ -128,6 +129,17 @@ size tool; it refreshes `capability_flash.json` without building a full image:
 ```sh
 python3 .github/project/qa/prep/measure_capability_flash.py --available
 python3 .github/project/qa/prep/measure_capability_flash.py --write
+```
+
+The MiniMind plan probe needs the local HuggingFace checkpoint and a host C/C++
+compiler; it writes the full structural record to
+`workspace/audit/minimind-plan-report.json` and the committed summary input is
+`minimind_plan.json`:
+
+```sh
+python3 .github/project/qa/prep/minimind_plan_probe.py --available
+python3 .github/project/qa/prep/minimind_plan_probe.py --write
+python3 .github/project/qa/prep/minimind_plan_probe.py --selftest
 ```
 
 **A denominator for an architecture the cache does not cover** (e.g. the

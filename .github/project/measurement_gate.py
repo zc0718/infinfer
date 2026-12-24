@@ -13,12 +13,16 @@ Rules:
      scalar and arm_neon tiers, and its claim stays instruction counts only.
   M6 the capability-table flash record matches the generated include digest and
      contains positive Cortex-M23/M4 object-section measurements below L4/L5.
+  M7 the MiniMind plan record names the real model digest and probe digest,
+     proves the default profile deficit vs the SoC profile fit, and keeps the
+     bound-workspace arithmetic honest below L4/L5.
 
 C-05：让预算、栈与编译期特化证据台账存在且诚实。M1 预算至少覆盖三个落地
 模型且各有 train/eval；M2 栈记录宿主量法与正上限；M3 A2.5 记录覆盖全矩阵、校验和
 一致、指标为正且分级明确低于 L4/L5；M4 README 点名特化夹具，产品测试仍对账
 plan report 与实际 workspace/state/constants 腿用量；M5 per-op 成本记录覆盖
-default f32 行与选定的 i8 行、scalar/arm_neon 两档，并保持只作指令计数的分级。
+default f32 行与选定的 i8 行、scalar/arm_neon 两档，并保持只作指令计数的分级；
+M6 能力表 flash 记录；M7 MiniMind 真实结构 plan 记录。
 """
 
 from __future__ import annotations
@@ -37,6 +41,9 @@ A25 = ROOT / ".github/project/qa/measure/a2_5_dtype_specialization.json"
 PEROP = ROOT / ".github/project/qa/measure/per_op_cost.json"
 CAPFLASH = ROOT / ".github/project/qa/measure/capability_flash.json"
 CAPFLASH_SOURCE = ROOT / "src" / "kernel" / "kernel_capability_generated.inc"
+MINIMIND_PLAN = ROOT / ".github/project/qa/measure/minimind_plan.json"
+MINIMIND_PROBE = ROOT / ".github/project/qa/prep/minimind_plan_probe.py"
+MINIMIND_MODEL_SHA = "3adf69402b5d22e693151cabadc12528f923c4ba6bf343738aaf13f0892162e8"
 MEASURE_README = ROOT / ".github/project/qa/measure/README.md"
 BRIDGE_TEST = ROOT / "test_package/test/unit/graph_blob_bridge.cpp"
 EXTERNAL_TEST = ROOT / "test_package/test/unit/external_weights.cpp"
@@ -215,6 +222,77 @@ def check_capability_flash(record):
     return problems
 
 
+def check_minimind_plan(record):
+    problems = []
+    if not isinstance(record, dict) or record.get("schema") != 1:
+        return ["M7 minimind_plan: missing schema 1 record"]
+    if record.get("metric") != "minimind_plan_structure":
+        problems.append("M7 minimind_plan: metric must be minimind_plan_structure")
+    claim = str(record.get("claim_level", ""))
+    if "below L4/L5" not in claim or "no execution" not in claim:
+        problems.append("M7 minimind_plan: claim_level must stay below L4/L5 with no execution claim")
+    if record.get("source_script") != ".github/project/qa/prep/minimind_plan_probe.py":
+        problems.append("M7 minimind_plan: source_script must name the probe")
+    if MINIMIND_PROBE.is_file():
+        actual = hashlib.sha256(MINIMIND_PROBE.read_bytes()).hexdigest()
+        if record.get("source_sha256") != actual:
+            problems.append("M7 minimind_plan: source_sha256 does not match the probe")
+    model = record.get("model")
+    if not isinstance(model, dict):
+        return problems + ["M7 minimind_plan: model must be an object"]
+    for key, expected in (
+            ("id", "minimind-3"), ("source", "jingyaogong/minimind-3"),
+            ("architecture", "Qwen3ForCausalLM"), ("dtype", "f16"),
+            ("model_sha256", MINIMIND_MODEL_SHA), ("tensor_count", 90),
+            ("parameter_count", 63912192), ("weight_bytes", 127824384)):
+        if model.get(key) != expected:
+            problems.append(f"M7 minimind_plan: model.{key} must be {expected!r}")
+    if model.get("tensor_dtypes") != {"F16": 90}:
+        problems.append("M7 minimind_plan: tensor_dtypes must be exactly {F16: 90}")
+    graph = record.get("graph")
+    profiles = record.get("profiles")
+    if not isinstance(graph, dict) or not isinstance(profiles, dict):
+        return problems + ["M7 minimind_plan: graph/profiles must be objects"]
+    if graph.get("slot_count") != 273 or graph.get("node_count") != 179:
+        problems.append("M7 minimind_plan: source graph must be 273 slots / 179 nodes")
+    if graph.get("external_count") != 90 or graph.get("external_bytes") != 127824384:
+        problems.append("M7 minimind_plan: external table must be 90 records / 127824384 B")
+    default = profiles.get("default")
+    soc = profiles.get("soc-aarch64-linux")
+    if not isinstance(default, dict) or not isinstance(soc, dict):
+        return problems + ["M7 minimind_plan: default and SoC profiles must be present"]
+    if default.get("fits") is not False or default.get("preflight_rc") != 3 or \
+            not isinstance(default.get("deficit_slots"), int) or default.get("deficit_slots", 0) <= 0:
+        problems.append("M7 minimind_plan: default profile must report a capacity deficit")
+    if soc.get("fits") is not True or soc.get("preflight_rc") != 0:
+        problems.append("M7 minimind_plan: SoC profile must fit")
+    if soc.get("translated_slots") != 289 or soc.get("translated_nodes") != 195 or soc.get("edge_count") != 569:
+        problems.append("M7 minimind_plan: translated SoC plan must be 289 slots / 195 nodes / 569 edges")
+    if soc.get("p0_rc") != 0 or soc.get("p1_rc") != 0:
+        problems.append("M7 minimind_plan: SoC P0/P1 plan reports must succeed")
+    if soc.get("external_count") != 90 or soc.get("external_bytes") != 127824384:
+        problems.append("M7 minimind_plan: SoC plan external declaration drifted")
+    if soc.get("prepack_bytes") != 0:
+        problems.append("M7 minimind_plan: prepack_bytes must stay zero for F16 linear weights")
+    floor = soc.get("workspace_floor")
+    external = soc.get("external_bytes")
+    bound = soc.get("bound_workspace_used")
+    if not all(isinstance(value, int) for value in (floor, external, bound)):
+        problems.append("M7 minimind_plan: workspace arithmetic fields must be integers")
+    elif bound <= 0 or bound != floor - external:
+        problems.append("M7 minimind_plan: bound_workspace_used must equal workspace_floor - external_bytes")
+    if soc.get("bound_state_used") != soc.get("state_floor"):
+        problems.append("M7 minimind_plan: bound_state_used must equal state_floor")
+    if record.get("target_class") != "soc" or record.get("mcu_fit") is not False:
+        problems.append("M7 minimind_plan: MiniMind must be soc with mcu_fit false")
+    if record.get("soc_profile") != "soc-aarch64-linux":
+        problems.append("M7 minimind_plan: soc_profile must be soc-aarch64-linux")
+    caveat = str(record.get("plan_report_caveat", ""))
+    if "external" not in caveat:
+        problems.append("M7 minimind_plan: plan_report_caveat must name the external-slot workspace caveat")
+    return problems
+
+
 def check_refs(readme, bridge_text, external_text):
     problems = []
     if "measure_dtype_specialization.py" not in readme:
@@ -237,6 +315,7 @@ def audit():
     problems += check_a25(_load(A25))
     problems += check_per_op(_load(PEROP))
     problems += check_capability_flash(_load(CAPFLASH))
+    problems += check_minimind_plan(_load(MINIMIND_PLAN))
     problems += check_refs(
         MEASURE_README.read_text(encoding="utf-8"),
         BRIDGE_TEST.read_text(encoding="utf-8"),
@@ -254,6 +333,7 @@ def selftest():
     stack = _load(STACK)
     a25 = _load(A25)
     perop = _load(PEROP)
+    minimind_plan = _load(MINIMIND_PLAN)
     capflash = _load(CAPFLASH)
     readme = MEASURE_README.read_text(encoding="utf-8")
     bridge = BRIDGE_TEST.read_text(encoding="utf-8")
@@ -338,6 +418,28 @@ def selftest():
     bad["targets"]["cortex-m23"]["table_and_strings_bytes"] += 1
     expect("a capability-flash arithmetic mismatch is red",
            check_capability_flash(bad), "section arithmetic disagrees")
+    expect("a complete MiniMind plan record is green",
+           check_minimind_plan(copy.deepcopy(minimind_plan)), None)
+    bad = copy.deepcopy(minimind_plan)
+    bad["model"]["weight_bytes"] -= 2
+    expect("a MiniMind weight-byte drift is red",
+           check_minimind_plan(bad), "model.weight_bytes")
+    bad = copy.deepcopy(minimind_plan)
+    bad["profiles"]["default"]["deficit_slots"] = 0
+    expect("a MiniMind default profile that claims fit is red",
+           check_minimind_plan(bad), "default profile must report a capacity deficit")
+    bad = copy.deepcopy(minimind_plan)
+    bad["profiles"]["soc-aarch64-linux"]["bound_workspace_used"] += 1
+    expect("MiniMind bound workspace arithmetic mismatch is red",
+           check_minimind_plan(bad), "bound_workspace_used must equal")
+    bad = copy.deepcopy(minimind_plan)
+    bad["claim_level"] = "L4 silicon throughput claim"
+    expect("a MiniMind plan L4 claim is red",
+           check_minimind_plan(bad), "below L4/L5")
+    bad = copy.deepcopy(minimind_plan)
+    bad["plan_report_caveat"] = "no caveat"
+    expect("a MiniMind caveat without external-slot wording is red",
+           check_minimind_plan(bad), "plan_report_caveat")
 
     expect("a clean reference set is green", check_refs(readme, bridge, external), None)
     expect("a README without the harness is red",

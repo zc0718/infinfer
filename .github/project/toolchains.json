@@ -328,6 +328,15 @@
       ],
       "runs_from": "a host with numpy, the `onnx` package and a restored workspace/referential_repos (the TFLite schema it needs is gitignored)",
       "why_not_in_ci": "the gates job installs pyyaml only: this check imports numpy and onnx and reads the gitignored tflite-micro schema, so there it is red for a reason that has nothing to do with the tree -- and the answer to that redness is a skip, which is how a check stops meaning anything (measured 2026-12-08: run 48011521064 failed on `ModuleNotFoundError: numpy` and took five downstream jobs with it)"
+    },
+    {
+      "id": "minimind-soc-plan",
+      "command": "python3 .github/project/qa/prep/minimind_plan_probe.py --write && python3 .github/project/qa/prep/minimind_plan_probe.py --selftest",
+      "profiles": [
+        "host"
+      ],
+      "runs_from": "a host with the local workspace/models/minimind-3 HuggingFace checkpoint and a C/C++ compiler; builds the real Qwen3 graph as a v8 external-weight container and records the product plan/bind/graph-init structure under the default and SoC profiles",
+      "why_not_in_ci": "the checkpoint is gitignored local data and the probe compiles the product source tree; CI checks the committed measurement record through measurement_gate.py M7 instead, while the probe and its synthetic selftest remain local-heavy structural evidence below L4/L5"
     }
   ],
   "debt": [

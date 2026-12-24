@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "metric": "minimind_plan_structure",
+  "claim_level": "structural plan only; below L4/L5; no execution, accuracy or throughput claim",
+  "source_script": ".github/project/qa/prep/minimind_plan_probe.py",
+  "source_sha256": "54caf9e443ae9ac1695173df394d3e9a021152770ff7a0ac7f9681e94c9a4790",
+  "source_harness": ".github/project/qa/prep/minimind_plan_harness.cpp",
+  "model": {
+    "id": "minimind-3",
+    "source": "jingyaogong/minimind-3",
+    "architecture": "Qwen3ForCausalLM",
+    "dtype": "f16",
+    "model_sha256": "3adf69402b5d22e693151cabadc12528f923c4ba6bf343738aaf13f0892162e8",
+    "tensor_count": 90,
+    "tensor_dtypes": {
+      "F16": 90
+    },
+    "parameter_count": 63912192,
+    "weight_bytes": 127824384,
+    "layers": 8,
+    "hidden_size": 768,
+    "intermediate_size": 2432,
+    "vocab_size": 6400,
+    "attention_heads": 8,
+    "key_value_heads": 4,
+    "head_dim": 96,
+    "tied_word_embeddings": true
+  },
+  "graph": {
+    "positions": 1,
+    "slot_count": 273,
+    "node_count": 179,
+    "external_count": 90,
+    "external_bytes": 127824384,
+    "container_bytes": 41504,
+    "op_histogram": {
+      "add": 16,
+      "attention": 8,
+      "embedding": 1,
+      "fc": 57,
+      "mul": 16,
+      "rms_norm": 33,
+      "rope": 16,
+      "transpose": 32
+    }
+  },
+  "profiles": {
+    "default": {
+      "limits": {
+        "graph_max_slots": 256,
+        "graph_max_nodes": 256
+      },
+      "fits": false,
+      "preflight_rc": 3,
+      "deficit_slots": 33,
+      "deficit_nodes": 0
+    },
+    "soc-aarch64-linux": {
+      "limits": {
+        "graph_max_slots": 512,
+        "graph_max_nodes": 512
+      },
+      "profile_hash": "e3bc03f40008aa66baff0b732b771960de5732402adab909d4b806ddd437ebb6",
+      "fits": true,
+      "preflight_rc": 0,
+      "translated_slots": 289,
+      "translated_nodes": 195,
+      "edge_count": 569,
+      "param_bytes": 1292,
+      "p0_rc": 0,
+      "p1_rc": 0,
+      "external_count": 90,
+      "external_bytes": 127824384,
+      "prepack_bytes": 0,
+      "state_floor": 5252,
+      "state_peak": 5252,
+      "workspace_floor": 128258048,
+      "workspace_peak": 128258048,
+      "scratch_peak": 0,
+      "reused_slot_count": 0,
+      "bound_plan_rc": 0,
+      "bound_build_rc": 0,
+      "bound_bind_rc": 0,
+      "bound_graph_init_rc": 0,
+      "bound_workspace_used": 433664,
+      "bound_state_used": 5252
+    }
+  },
+  "target_class": "soc",
+  "mcu_fit": false,
+  "soc_board": "qemu-aarch64-linux",
+  "soc_profile": "soc-aarch64-linux",
+  "plan_report_caveat": "the pre-bind workspace_floor includes payload-less external slots until binding; after infr_blob_graph_bind_external and graph init the measured bound workspace is 433,664 B, equal to workspace_floor - external_bytes",
+  "method": "read config.json and safetensors header; build v8 container with F16 payload-less external weight slots; compile the product source tree and harness with the profile limits; call preflight, plan_report P0/P1, bind_external and graph_init; no forward pass"
+}

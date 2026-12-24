@@ -63,10 +63,11 @@ with the graph planner and the tensor descriptions.
 
 Element types and quantization are first-class slot fields. The schema covers fp32,
 fp16, bf16, int8, u8, int16 and int32, with no quantization, per-tensor, per-channel and
-grouped quantization records. fp16 and bf16 are storage/IO dtypes (the v7 blob format
-can carry them, and the scalar conversion helpers are public); no kernel cell for them is
-declared yet, so the kernel matrix still refuses them for arithmetic. A model is allowed to
-store int8 weights and widen them to fp32 operands at a boundary node; that is a byte-size
+grouped quantization records. The v7 blob format can carry fp16 and bf16 slots and the
+scalar conversion helpers are public. F16 has scalar kernel and composed rows in the
+capability matrix; BF16 is still storage/IO only, with no arithmetic cell declared, so the
+kernel matrix refuses BF16 arithmetic. A model is allowed to store int8 or narrow weights
+and widen them to fp32 operands at a boundary node; that is a byte-size
 decision, not a promise of a faster dot product. The runtime refuses a dtype/quantization
 pair that is not declared in the kernel matrix.
 

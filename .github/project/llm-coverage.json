@@ -1,0 +1,139 @@
+{
+  "schema": 1,
+  "decision": {
+    "id": "D-08",
+    "status": "accepted",
+    "date": "2026-12-24",
+    "scope_in": [
+      "decoder-only inference graph",
+      "embedding, rms_norm, rope, attention/attention_cache, matmul/fc, activation and residual nodes",
+      "weight storage/dtype coverage and external-weight binding"
+    ],
+    "scope_out": [
+      "tokenizer",
+      "chat template",
+      "sampler",
+      "dynamic shapes",
+      "control flow",
+      "training framework"
+    ],
+    "public_abi": "Tokenizer, chat template and sampler remain non-ABI examples in test_package/workspace (M1); LLM decoder inference graphs are in scope.",
+    "doc": "docs/sphinx/source/architecture/llm-architecture-coverage.rst"
+  },
+  "canonical_landing": "minimind-decode",
+  "canonical_model": "minimind-3",
+  "secondary_probe_rule": "Pythia-14m is an optional compatibility probe, not the D-08 canonical model; add an operator or lowering for it only when a real consumer and owner decision require it.",
+  "required_canonical_features": [
+    "embedding",
+    "rms_norm",
+    "rope_full",
+    "qk_norm",
+    "gqa",
+    "kv_cache",
+    "swiglu",
+    "tied_embedding"
+  ],
+  "bf16_boundary": {
+    "triggered": false,
+    "reason": "MiniMind-3 is F16; BF16 arithmetic cells and a genuine BF16 consumer are separate D-05/C-06 triggers. A derived F16-to-BF16 cast is not a BF16 capability trigger.",
+    "candidate": "smollm2-135m"
+  },
+  "size_policy": {
+    "mcu_max_weight_bytes": 1048576,
+    "soc_board": "qemu-aarch64-linux",
+    "soc_profile": "soc-aarch64-linux",
+    "rule": "Target class follows the measured weight and activation footprint. A multi-megabyte published decoder is an application-class SoC target, never an MCU target; do not infer chip fit from a reduced fixture."
+  },
+  "models": [
+    {
+      "id": "minimind-3",
+      "role": "canonical",
+      "landing": "minimind-decode",
+      "source": "jingyaogong/minimind-3",
+      "architecture": "Qwen3ForCausalLM",
+      "dtype": "f16",
+      "parameters": 63912192,
+      "weight_bytes": 127824384,
+      "target_class": "soc",
+      "mcu_fit": false,
+      "features": {
+        "embedding": "supported",
+        "rms_norm": "supported",
+        "rope_full": "supported",
+        "qk_norm": "supported",
+        "gqa": "supported",
+        "kv_cache": "supported",
+        "swiglu": "supported",
+        "tied_embedding": "supported",
+        "layer_norm": "not_used",
+        "gelu": "not_used",
+        "partial_rope": "not_used",
+        "attention_bias": "not_used",
+        "parallel_residual": "not_used"
+      }
+    },
+    {
+      "id": "minimind2-small",
+      "role": "size-reference",
+      "source": "jingyaogong/MiniMind2-Small",
+      "architecture": "LlamaForCausalLM",
+      "dtype": "f16",
+      "parameters": 25829888,
+      "weight_bytes": 51659776,
+      "target_class": "soc",
+      "mcu_fit": false,
+      "features": {
+        "embedding": "supported",
+        "rms_norm": "supported",
+        "rope_full": "supported",
+        "qk_norm": "not_assessed",
+        "gqa": "supported",
+        "kv_cache": "supported",
+        "swiglu": "supported",
+        "tied_embedding": "not_assessed",
+        "layer_norm": "not_used",
+        "gelu": "not_used",
+        "partial_rope": "not_used",
+        "attention_bias": "not_used",
+        "parallel_residual": "not_used"
+      }
+    },
+    {
+      "id": "pythia-14m",
+      "role": "secondary-probe",
+      "source": "EleutherAI/pythia-14m",
+      "architecture": "GPTNeoXForCausalLM",
+      "dtype": "f16",
+      "parameters": 14067712,
+      "weight_bytes": 28135424,
+      "target_class": "soc",
+      "mcu_fit": false,
+      "features": {
+        "embedding": "supported",
+        "rms_norm": "not_used",
+        "rope_full": "not_used",
+        "qk_norm": "not_used",
+        "gqa": "not_used",
+        "kv_cache": "supported",
+        "swiglu": "not_used",
+        "tied_embedding": "not_used",
+        "layer_norm": "supported",
+        "gelu": "needs_op",
+        "partial_rope": "needs_lowering",
+        "attention_bias": "supported",
+        "parallel_residual": "supported"
+      }
+    },
+    {
+      "id": "smollm2-135m",
+      "role": "bf16-candidate",
+      "source": "HuggingFaceTB/SmolLM2-135M",
+      "dtype": "bf16",
+      "parameters": 134515008,
+      "weight_bytes": 269030016,
+      "target_class": "soc",
+      "mcu_fit": false,
+      "features": {}
+    }
+  ]
+}

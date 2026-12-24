@@ -75,6 +75,7 @@ Contents
    architecture/graph-and-memory
    architecture/kernels-and-adaptation
    architecture/model-structure-extensions
+   architecture/llm-architecture-coverage
    architecture/adr-e1-plan-stage
    architecture/adr-e2-kernel-contract
    architecture/adr-e2-handler-modes

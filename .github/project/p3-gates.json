@@ -473,6 +473,13 @@
       "status": "covered",
       "by": "docpath_gate.py",
       "what": "neither Sphinx nor Doxygen pages point at workspace paths or doxygen/build artefacts, every :doc: reference resolves, and every literalinclude exists"
+    },
+    {
+      "id": "llm-coverage",
+      "from": "project",
+      "status": "covered",
+      "by": "llm_coverage_gate.py",
+      "what": "D-08 keeps the accepted LLM decoder scope, MiniMind-3 canonical landing, architecture feature matrix, SoC size policy, Pythia secondary-probe boundary and untriggered BF16 boundary recorded and checked against landing/dtype ledgers and the tracked architecture page; --selftest proves each rule can fail"
     }
   ]
 }

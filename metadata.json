@@ -131,6 +131,31 @@
           "stack_bytes": 8192
         }
       }
+    },
+    "soc-aarch64-linux": {
+      "extends": "default",
+      "defines": {
+        "INFR_GRAPH_MAX_SLOTS": 512,
+        "INFR_GRAPH_MAX_NODES": 512
+      },
+      "metadata": {
+        "schema_version": 1,
+        "description": "Application-class AArch64 Linux SoC profile for published decoder graphs whose weights live in external storage; references the existing qemu-aarch64-linux board record and is not an MCU profile. The 512 KiB arena budget covers the measured 433,664 B bound workspace of the one-token MiniMind-3 plan with headroom.",
+        "refs": {
+          "board": "qemu-aarch64-linux"
+        },
+        "features": {
+          "tier": "arm_neon",
+          "backends": [
+            "scalar",
+            "arm_neon"
+          ]
+        },
+        "budgets": {
+          "arena_bytes": 524288,
+          "stack_bytes": 0
+        }
+      }
     }
   },
   "generate_modules_inplace": false,

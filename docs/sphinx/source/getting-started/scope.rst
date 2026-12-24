@@ -17,6 +17,20 @@ one registry, a graph executor that builds its own slot/node tables from a porta
 artifact, caller-owned workspace, activation and state regions, and a selectable kernel tier
 table with a scalar correctness definition.
 
+LLM boundary
+------------
+
+D-08 keeps the **LLM decoder inference graph** in scope: embedding, normalisation,
+RoPE, attention and KV cache, projections, activation and residual nodes, plus
+the dtype and external-weight storage rules they use. Tokenizer, chat template,
+sampler, dynamic shapes, control flow and a training framework remain out of
+scope and outside the public ABI; they stay in examples such as the non-ABI M1
+path in ``test_package``. The canonical LLM landing is ``minimind-decode`` with
+``minimind-3`` as the sufficient-statistic model. A published multi-megabyte
+decoder targets the SoC profile, never an MCU-class part; see
+:doc:`../architecture/llm-architecture-coverage` and
+:doc:`../architecture/adr-e6-profile-capacity`.
+
 What it is not
 ---------------
 

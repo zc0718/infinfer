@@ -176,7 +176,9 @@ What it is not
   path.
 - **Not a deployable model-size claim.** The host reference is much larger than the
   one-layer graph that fits the emulated target; the small emulated graph is not a
-  deployable product.
+  deployable product. A published multi-megabyte decoder (such as the MiniMind-3
+  canonical model) is an application-class SoC target, not an MCU target; see
+  :doc:`../architecture/llm-architecture-coverage`.
 - **Not an accuracy claim.** No task accuracy is claimed; the token animation is an
   illustration of real greedy decoding, not a benchmark score.
 - **Not a physical target memory claim.** The chip flash/RAM budget for a whole model

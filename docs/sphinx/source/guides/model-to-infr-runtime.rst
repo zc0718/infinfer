@@ -142,10 +142,10 @@ dtype and one quantization record:
 - ``INFR_QUANT_PER_GROUP`` — grouped scales over a packed payload (typically for 4-bit
   weights).
 
-fp16 and bf16 are accepted as storage/IO dtypes — the v7 blob format can carry them and
-the scalar conversion helpers are public — but no kernel cell for them is declared yet,
-so the kernel matrix still refuses them for arithmetic. Storage width is not arithmetic
-width.
+The v7 blob format can carry fp16 and bf16 slots and the scalar conversion helpers are
+public. F16 has declared scalar kernel and composed rows in the capability matrix; BF16
+is accepted as a storage/IO dtype only, and the kernel matrix still refuses BF16
+arithmetic. Storage width is not arithmetic width.
 
 The kernel matrix declares which dtype × quantization combinations a kernel supports.
 If a cell is not declared, the runtime refuses it. This is important during import:

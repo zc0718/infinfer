@@ -37,6 +37,17 @@ static const infr_runtime_profile_entry kRuntimeProfileTable[] = {
         "",
         0U,
     },
+    {
+        "soc-aarch64-linux",
+        "e3bc03f40008aa66baff0b732b771960de5732402adab909d4b806ddd437ebb6",
+        524288U,
+        0U,
+        0U,
+        "arm_neon",
+        "scalar,arm_neon",
+        "",
+        0U,
+    },
 };
 
 #endif
