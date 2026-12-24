@@ -55,7 +55,7 @@
     },
     "minimind-decode": {
       "f32": {"status": "proven", "claim": "decoder-executor-parity", "proof": "minimind_blob, kvdecode"},
-      "f16": {"status": "proven", "claim": "fp16-model-family-blocks", "proof": "ctest:ModelFamilyLowp.DecoderBlockFp16MatchesF32WithinTolerance; kat-chains:fp16blocks@aarch64-linux(base+os+no-autovec+no-simd)"},
+      "f16": {"status": "proven", "claim": "minimind-real-f16-forward", "proof": "measurement:M8 minimind_forward.json; real minimind-3 F16 prompt forward 4 tokens max_abs=0.0424 argmax match; plus ctest:ModelFamilyLowp.DecoderBlockFp16MatchesF32WithinTolerance; kat-chains:fp16blocks@aarch64-linux(base+os+no-autovec+no-simd)"},
       "bf16": {"status": "planned", "gap": "BF16 is second phase (dtype vocabulary and conversion first)"},
       "int8": {"status": "proven", "claim": "llm-int8-shared-chain", "proof": "ctest:GraphI8Llm.*,GraphI8Matmul.*,GraphI8Embedding.*,GraphI8Scale.*,GraphI8Arith.*,SoftmaxI8Oracle.*; weight-only q8 model: int8-weights-fp32-activations"},
       "int4": {"status": "partial", "gap": "fc_i4/dequantize_i4 fixture exists; no complete decode-loop claim; batch-1 decode cost measured"}
@@ -282,15 +282,19 @@
       }
     },
     "minimind-decode/f16": {
-      "claim": "fp16-model-family-blocks",
-      "kat": "fp16blocks (k9_fp16_blocks) + ctest ModelFamilyLowp.DecoderBlockFp16MatchesF32WithinTolerance",
-      "host": "zc Linux, QEMU 8.2.2",
-      "date": "2026-12-17",
+      "claim": "minimind-real-f16-forward",
+      "kat": "measurement:M8 minimind_forward.json + fp16blocks (k9_fp16_blocks) + ctest ModelFamilyLowp.DecoderBlockFp16MatchesF32WithinTolerance",
+      "host": "zc Linux, CPU",
+      "date": "2026-12-24",
       "structure": {
-        "kind": "fp16-block",
-        "workspace_bytes": 512,
-        "tensors": "decoder block: table 4x4; tokens 2x4; rope [2,1,4]; qkv [1,2,4]; proj 4x2; logits 2x2",
-        "blob_bytes": "no .infr blob; k9 aarch64 image text/data/bss 565634/21720/35152 B"
+        "kind": "real-model-f16-forward",
+        "blob_bytes": 57256,
+        "nodes": 179,
+        "slots": 273,
+        "tensors": 90,
+        "parameters": 63912192,
+        "workspace_bytes": 1734656,
+        "state_bytes": 21008
       }
     },
     "minimind-decode/int8": {

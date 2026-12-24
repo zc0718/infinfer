@@ -486,6 +486,19 @@
       "level": 2
     },
     {
+      "id": "minimind-real-f16-forward",
+      "claim": "the real minimind-3 Qwen3 decoder with 63,912,192 F16 parameters runs a four-token prompt forward through the product v8 graph executor under the soc-aarch64-linux profile and matches the HuggingFace float32 reference: max abs logit difference 0.0424 <= 0.1 and identical argmax at all four positions; this is a host accuracy claim only, not a decode-with-cache or chip performance claim",
+      "gate": "measurement",
+      "local_only": true,
+      "commit": "c13ed7b",
+      "host": "zc Linux, CPU",
+      "date": "2026-12-24",
+      "unit": ".github/project/qa/prep/minimind_forward_probe.py + .github/project/qa/measure/minimind_forward.json",
+      "not_claimed": "no decode-with-cache step, no full accuracy benchmark, no silicon timing or L4/L5 performance claim",
+      "reproduce": "$HOME/.venvs/foc-tools/bin/python3 .github/project/qa/prep/minimind_forward_probe.py --write && python3 .github/project/measurement_gate.py",
+      "level": 2
+    },
+    {
       "id": "speech-int8-shared-chain",
       "claim": "the DS-CNN keyword-spotting INT8 block path is exercised through the shared cells: asymmetric per-tensor activations and per-channel weights on dense/depthwise conv2d, quantised relu6/hard_swish, mean, matmul, scale and embedding, with the three-record add/sub/mul requantisation helper boundary suite; together with the micro-speech real-model claim this closes the tiny family INT8 target cells at block level",
       "gate": "ctest",
