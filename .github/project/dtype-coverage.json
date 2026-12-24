@@ -50,7 +50,7 @@
     },
     "sequence-models": {
       "f32": {"status": "proven", "claim": "sequence-lstm-real", "proof": "lstm_real"},
-      "f16": {"status": "planned", "gap": "FP16 scalar reference cells landed (G-769); LSTM/SVDF FP16 runtime and model claim still open"},
+      "f16": {"status": "proven", "claim": "sequence-models-f16-real", "proof": "ctest:GraphBlobLstmRealF16.RunsTheF16TranslatedModel; v7 F16 lstm_real_f16 fixture"},
       "int8": {"status": "planned", "gap": "no int8 sequence-model claim; waiting for model/hardware demand"}
     },
     "minimind-decode": {
@@ -289,6 +289,20 @@
         "slots": 21,
         "workspace_bytes": 3200,
         "tensors": "input 1x28x20; fc [10,560]; softmax 10 classes"
+      }
+    },
+    "sequence-models/f16": {
+      "claim": "sequence-models-f16-real",
+      "kat": "ctest GraphBlobLstmRealF16.RunsTheF16TranslatedModel (v7 F16 lstm_real_f16 fixture)",
+      "host": "zc Linux, CPU",
+      "date": "2026-12-24",
+      "structure": {
+        "kind": "real-model-f16-blob",
+        "blob_bytes": 20796,
+        "nodes": 4,
+        "slots": 21,
+        "parameters": 9530,
+        "tensors": "F16 storage: input 1x28x28; lstm_fused 28x28->20; fc [10,560]; softmax 10 classes"
       }
     },
     "minimind-decode/f32": {
