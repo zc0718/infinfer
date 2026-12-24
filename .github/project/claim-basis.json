@@ -609,6 +609,18 @@
       "not_claimed": "derived F32 baseline from the public int8 model, not a separately trained float model; no target KAT or silicon timing",
       "reproduce": "conan create . -s build_type=Debug --build=missing && ctest -R MicroSpeechF32",
       "level": 1
+    },
+    {
+      "id": "sequence-models-int8-weight-only",
+      "claim": "the public trained_lstm_int8.tflite int8 checkpoint weights (four input matrices, four recurrent matrices and the FC matrix) are kept as real int8 bytes, dequantized by graph boundary nodes, and run end to end through the product v5 blob reader and F32 fused-LSTM/FC/softmax executor, matching the reference computed from the dequantized weights within 0.001 absolute on all ten class probabilities",
+      "gate": "ctest",
+      "commit": "ddf1bda",
+      "host": "zc Linux, CPU",
+      "date": "2026-12-24",
+      "unit": "test_package/test/unit/graph_blob_lstm_real_int8.cpp::GraphBlobLstmRealInt8.RunsTheWeightOnlyInt8TranslatedModel",
+      "not_claimed": "weight-only INT8 storage with F32 activations, not an int8 activation/requantisation claim; the original TFLite int8 kernel output is not used as the oracle; no target KAT, decode-loop claim or silicon timing",
+      "reproduce": "conan create . -s build_type=Debug --build=missing && ctest -R GraphBlobLstmRealInt8",
+      "level": 1
     }
   ],
   "levels": {

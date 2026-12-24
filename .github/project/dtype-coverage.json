@@ -51,7 +51,7 @@
     "sequence-models": {
       "f32": {"status": "proven", "claim": "sequence-lstm-real", "proof": "lstm_real"},
       "f16": {"status": "proven", "claim": "sequence-models-f16-real", "proof": "ctest:GraphBlobLstmRealF16.RunsTheF16TranslatedModel; v7 F16 lstm_real_f16 fixture"},
-      "int8": {"status": "planned", "gap": "no int8 sequence-model claim; waiting for model/hardware demand"}
+      "int8": {"status": "proven", "claim": "sequence-models-int8-weight-only", "proof": "ctest:GraphBlobLstmRealInt8.RunsTheWeightOnlyInt8TranslatedModel; real trained_lstm_int8.tflite weights dequantized at graph boundaries"}
     },
     "minimind-decode": {
       "f32": {"status": "proven", "claim": "decoder-executor-parity", "proof": "minimind_blob, kvdecode"},
@@ -315,6 +315,20 @@
         "slots": 21,
         "parameters": 9530,
         "tensors": "F16 storage: input 1x28x28; lstm_fused 28x28->20; fc [10,560]; softmax 10 classes"
+      }
+    },
+    "sequence-models/int8": {
+      "claim": "sequence-models-int8-weight-only",
+      "kat": "ctest GraphBlobLstmRealInt8.RunsTheWeightOnlyInt8TranslatedModel (real trained_lstm_int8.tflite weights; boundary dequantize)",
+      "host": "zc Linux, CPU",
+      "date": "2026-12-24",
+      "structure": {
+        "kind": "real-model-int8-weight-only",
+        "blob_bytes": 12816,
+        "nodes": 13,
+        "slots": 29,
+        "parameters": 9530,
+        "tensors": "real int8 matrices stored as int8 and dequantized by 9 boundary nodes; F32 activations; LSTM 28x28->20; fc [10,560]; softmax 10 classes"
       }
     },
     "minimind-decode/f32": {
