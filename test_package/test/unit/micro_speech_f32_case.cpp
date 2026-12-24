@@ -1,0 +1,118 @@
+/*!
+ * @ingroup group_test
+ * @file
+ * @brief [en] Derived F32 baseline of the public micro_speech classifier, run through the product runtime.
+ * @brief [zh] 公开 micro_speech 分类器的派生 F32 基线，经产品运行时运行。
+ * @note [en] The public ``micro_speech_quantized.tflite`` weights are dequantized once to float by
+ *            ``emit_micro_speech_f32_case.py``.  This is a derived float baseline, not a separately
+ *            trained float model; the reference is computed from those decoded weights.
+ * @note [zh] 公开的 ``micro_speech_quantized.tflite`` 权重由 ``emit_micro_speech_f32_case.py``
+ *            一次性反量化到 float。这是派生的浮点基线，不是单独训练的浮点模型；参考值由解码后的
+ *            权重算出。
+ * @since 0.1.0
+ */
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+#include <infinfer/infinfer.h>
+
+#include "micro_speech_f32_case.h"
+
+namespace {
+
+constexpr std::size_t kWorkspaceBytes = 65536U;
+
+infr_status bind_f32(float* memory, infr_tensor* tensor, const std::uint32_t* dims) {
+    infr_shape shape{};
+    infr_status status = infr_shape_init(&shape, 4U, dims);
+    if (status != INFR_OK) {
+        return status;
+    }
+    status = infr_tensor_init(tensor, memory, INFR_DTYPE_F32, &shape);
+    tensor->quant.kind = INFR_QUANT_NONE;
+    return status;
+}
+
+} // namespace
+
+TEST(MicroSpeechF32, DerivedRealWeightsMatchFloatReferenceWithinTolerance) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+
+    std::vector<float> input(ms_f32_input, ms_f32_input + (MS_F32_IN_H * MS_F32_IN_W * MS_F32_IN_C));
+    std::vector<float> conv_weights(ms_f32_conv_weights_ohwi,
+                                    ms_f32_conv_weights_ohwi + (MS_F32_OUT_C * MS_F32_KH * MS_F32_KW));
+    std::vector<float> hidden(MS_F32_OUT_H * MS_F32_OUT_W * MS_F32_OUT_C, 0.0F);
+
+    const std::uint32_t in_dims[4] = {1U, MS_F32_IN_H, MS_F32_IN_W, MS_F32_IN_C};
+    const std::uint32_t conv_dims[4] = {MS_F32_OUT_C, MS_F32_KH, MS_F32_KW, MS_F32_IN_C};
+    const std::uint32_t hidden_dims[4] = {1U, MS_F32_OUT_H, MS_F32_OUT_W, MS_F32_OUT_C};
+
+    infr_tensor in_tensor{};
+    infr_tensor conv_w_tensor{};
+    infr_tensor hidden_tensor{};
+    ASSERT_EQ(INFR_OK, bind_f32(input.data(), &in_tensor, in_dims));
+    ASSERT_EQ(INFR_OK, bind_f32(conv_weights.data(), &conv_w_tensor, conv_dims));
+    ASSERT_EQ(INFR_OK, bind_f32(hidden.data(), &hidden_tensor, hidden_dims));
+
+    infr_conv2d_params conv_params{};
+    conv_params.kernel_h = MS_F32_KH;
+    conv_params.kernel_w = MS_F32_KW;
+    conv_params.stride_h = MS_F32_STRIDE;
+    conv_params.stride_w = MS_F32_STRIDE;
+    conv_params.pad_h = MS_F32_PAD_TOP;
+    conv_params.pad_bottom = MS_F32_PAD_BOTTOM;
+    conv_params.pad_w = MS_F32_PAD_LEFT;
+    conv_params.pad_right = MS_F32_PAD_RIGHT;
+    conv_params.in_channels = MS_F32_IN_C;
+    conv_params.out_channels = MS_F32_OUT_C;
+    conv_params.groups = 1U;
+
+    alignas(8) std::uint8_t scratch_bytes[kWorkspaceBytes] = {};
+    infr_workspace scratch{};
+    ASSERT_EQ(INFR_OK, infr_workspace_init(&scratch, scratch_bytes, sizeof(scratch_bytes)));
+    ASSERT_EQ(INFR_OK,
+              infr_conv2d_f32(&in_tensor, &conv_w_tensor, ms_f32_conv_bias, &conv_params, &hidden_tensor, &scratch));
+    EXPECT_EQ(0U, infr_workspace_used(&scratch));
+
+    const infr_kernel_desc* relu = infr_kernel_find_best("relu", INFR_DTYPE_F32, INFR_QUANT_NONE);
+    ASSERT_NE(nullptr, relu);
+    const void* relu_in[1] = {hidden.data()};
+    void* relu_out[1] = {hidden.data()};
+    ASSERT_EQ(INFR_OK, relu->fn(relu_in, relu_out, static_cast<std::uint32_t>(hidden.size()), nullptr));
+
+    const std::uint32_t flat_dims[4] = {1U, 1U, 1U, MS_F32_FC_IN};
+    const std::uint32_t fc_dims[4] = {MS_F32_FC_OUT, 1U, 1U, MS_F32_FC_IN};
+    const std::uint32_t logits_dims[4] = {1U, 1U, 1U, MS_F32_FC_OUT};
+    std::vector<float> fc_weights(ms_f32_fc_weights, ms_f32_fc_weights + (MS_F32_FC_OUT * MS_F32_FC_IN));
+    std::vector<float> logits(MS_F32_FC_OUT, 0.0F);
+    infr_tensor flat_tensor{};
+    infr_tensor fc_w_tensor{};
+    infr_tensor logits_tensor{};
+    ASSERT_EQ(INFR_OK, bind_f32(hidden.data(), &flat_tensor, flat_dims));
+    ASSERT_EQ(INFR_OK, bind_f32(fc_weights.data(), &fc_w_tensor, fc_dims));
+    ASSERT_EQ(INFR_OK, bind_f32(logits.data(), &logits_tensor, logits_dims));
+
+    infr_conv2d_params fc_params{};
+    fc_params.kernel_h = 1U;
+    fc_params.kernel_w = 1U;
+    fc_params.stride_h = 1U;
+    fc_params.stride_w = 1U;
+    fc_params.in_channels = MS_F32_FC_IN;
+    fc_params.out_channels = MS_F32_FC_OUT;
+    fc_params.groups = 1U;
+    ASSERT_EQ(INFR_OK,
+              infr_conv2d_f32(&flat_tensor, &fc_w_tensor, ms_f32_fc_bias, &fc_params, &logits_tensor, &scratch));
+    EXPECT_EQ(0U, infr_workspace_used(&scratch));
+
+    for (std::uint32_t i = 0U; i < MS_F32_FC_OUT; ++i) {
+        const double got = static_cast<double>(logits[i]);
+        const double want = static_cast<double>(ms_f32_expected_logits[i]);
+        EXPECT_LE(std::fabs(got - want), static_cast<double>(MS_F32_TOLERANCE_ABS))
+            << "logit " << i << " got " << got << " want " << want;
+    }
+}
