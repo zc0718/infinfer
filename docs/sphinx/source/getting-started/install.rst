@@ -28,6 +28,13 @@ installable CMake/Conan package. A minimal recipe flow is:
 
    conan create . -s build_type=Release --build=missing
 
+On a host build with ``enable_python_bindings`` enabled, the package also installs
+``lib/infinfer_python*`` and ``lib/infinfer_import/``. Add the package's ``lib/``
+directory to ``PYTHONPATH`` to use ``import infinfer_python`` (including
+``onnx_check`` / ``onnx_to_infr`` / ``tflite_check`` / ``tflite_to_infr`` /
+``infr_to_onnx``) or ``python3 -m infinfer_import --help``. Python conversion is a
+host-side operation; cross builds skip the Python bindings.
+
 For cross builds, pass the target profile and toolchain file from your board project.
 Keep the generated toolchain file in the firmware project so the build is
 reproducible.

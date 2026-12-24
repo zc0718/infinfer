@@ -64,6 +64,43 @@ The container and graph reader accept the declared format versions and refuse un
 records with ``INFR_ERR_UNSUPPORTED``. Old images keep decoding to the same graph when a
 new version only changes the record shape it introduces.
 
+Python conversion entry points
+------------------------------
+
+A host build with ``enable_python_bindings`` enabled installs the
+``infinfer_python`` extension and its companion ``infinfer_import`` package
+under the package ``lib/`` directory. Add that directory to ``PYTHONPATH`` and
+call the conversion functions from Python (``onnx`` and ``flatbuffers`` are
+optional, lazy dependencies; importing the module never requires them):
+
+.. code-block:: python
+
+   import infinfer_python as infr
+
+   problems = infr.onnx_check("model.onnx")
+   if problems:
+       for name, reason in problems:
+           print(name, reason)
+   else:
+       infr.onnx_to_infr("model.onnx", "model.infr")
+
+``onnx_to_infr`` and ``tflite_to_infr`` write a complete ``.infr`` container
+(``onnx_check`` and ``tflite_check`` only inspect); ``infr_to_onnx`` exports a
+supported image back to ONNX. The same functions are exposed by a thin CLI that
+ships with the companion package::
+
+   python3 -m infinfer_import onnx-check model.onnx
+   python3 -m infinfer_import onnx-to-infr model.onnx model.infr
+   python3 -m infinfer_import tflite-check model.tflite
+   python3 -m infinfer_import tflite-to-infr model.tflite model.infr
+   python3 -m infinfer_import infr-to-onnx model.infr model.onnx
+
+The scripts under ``.github/project/qa/prep/`` are repository-internal QA and
+fixture tools: they are not installed with the package. Use the Python API or
+the ``infinfer_import`` CLI for consumer conversions; conversion runs on the
+host, not on the target board. Cross-compiled packages do not build the Python
+bindings.
+
 3. Plan, build and initialise a graph
 -------------------------------------
 

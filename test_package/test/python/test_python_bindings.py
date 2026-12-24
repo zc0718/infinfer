@@ -25,7 +25,9 @@ pointed at the built module.
 """
 
 import math
+import os
 import pathlib
+import subprocess
 import sys
 
 try:
@@ -64,6 +66,25 @@ def check(condition, message):
 
 def status_ok(value, what):
     check(value == 0, f"{what} returned {infr.status_name(value)}")
+
+
+def _cli_env():
+    env = os.environ.copy()
+    paths = [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
+    api_dir = str(pathlib.Path(__file__).resolve().parents[3] / "api")
+    if api_dir not in paths:
+        paths.append(api_dir)
+    env["PYTHONPATH"] = os.pathsep.join(paths)
+    return env
+
+
+def check_cli_help():
+    result = subprocess.run(
+        [sys.executable, "-m", "infinfer_import", "--help"],
+        env=_cli_env(), capture_output=True, text=True)
+    check(result.returncode == 0 and "onnx-check" in result.stdout and
+          "onnx-to-infr" in result.stdout,
+          "python -m infinfer_import --help lists the conversion commands")
 
 
 def test_forward_matches_a_third_implementation():
@@ -280,6 +301,27 @@ def check_onnx_import():
     written = infr.onnx_to_infr(src, dst)
     check(written > 0 and written == len(open(dst, "rb").read()),
           f"onnx_to_infr wrote {written} B")
+    cli_dst = f"{work}/probe_cli.infr"
+    cli_check = subprocess.run(
+        [sys.executable, "-m", "infinfer_import", "onnx-check", src],
+        env=_cli_env(), capture_output=True, text=True)
+    check(cli_check.returncode == 0 and "inside the subset" in cli_check.stdout,
+          "CLI onnx-check accepts a Conv the library implements")
+    cli_convert = subprocess.run(
+        [sys.executable, "-m", "infinfer_import", "onnx-to-infr", src, cli_dst],
+        env=_cli_env(), capture_output=True, text=True)
+    check(cli_convert.returncode == 0 and
+          pathlib.Path(cli_dst).read_bytes() == pathlib.Path(dst).read_bytes(),
+          "CLI onnx-to-infr writes the same .infr as the public API")
+    bad_src = f"{work}/bad.onnx"
+    bad_y = helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 3, 8, 8])
+    bad_graph = helper.make_graph([helper.make_node("Sinh", ["x"], ["y"])], "bad", [x], [bad_y])
+    onnx.save(helper.make_model(bad_graph, opset_imports=[helper.make_opsetid("", 13)]), bad_src)
+    cli_refuse = subprocess.run(
+        [sys.executable, "-m", "infinfer_import", "onnx-check", bad_src],
+        env=_cli_env(), capture_output=True, text=True)
+    check(cli_refuse.returncode == 1 and "Sinh" in cli_refuse.stderr,
+          "CLI onnx-check reports an unsupported operator by name")
     # `inspect` decodes the image with the C reader the library ships, so this asserts something
     # about the file rather than about the writer agreeing with itself. `load` is deliberately not
     # used here: putting a whole graph's constants into the executable's legs is a separate open
@@ -657,6 +699,7 @@ def check_loader_kinds():
 
 
 def main():
+    check_cli_help()
     check_onnx_import()
     status_ok(infr.kernel_init(), "kernel_init")
     status_ok(infr.kernel_register_grad(), "kernel_register_grad")
