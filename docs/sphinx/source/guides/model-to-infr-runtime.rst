@@ -24,7 +24,9 @@ compile.
 Before exporting, inspect four things in the source model:
 
 1. **Operator set** — compare the model's nodes against the capability matrix.
-2. **Static shapes** — the portable graph describes fixed tensor extents; dynamic
+2. **Static shapes** — the portable graph normally describes fixed tensor extents.
+   A finite set of allowed runtime shapes can be declared through a bounded shape
+   table (class E, up to 16 shapes) and selected at plan time; unbounded dynamic
    batch/token dimensions must be specialised or looped outside the graph.
 3. **Weight layout** — convolution filter layout, transposes and reshapes must be
    represented by the graph, not hidden in a custom post-processing step.
@@ -63,6 +65,14 @@ The graph image is a fixed header followed by a node array and a slot array:
 The container and graph reader accept the declared format versions and refuse unknown
 records with ``INFR_ERR_UNSUPPORTED``. Old images keep decoding to the same graph when a
 new version only changes the record shape it introduces.
+
+A graph image may also carry a bounded shape-table META record (kind 8, feature
+``shape_table@1``, schema 1). The record holds at most 16 allowed shapes; each entry
+lists overrides for runtime slots only, with a slot index, rank 1..4 and four
+dimensions. The container queries ``infr_container_shape_table_count``,
+``infr_container_shape_slot_count`` and ``infr_container_shape_slot_at`` inspect the
+table without allocating. Constant slots keep the shape of their payload bytes. See
+:doc:`../architecture/graph-and-memory` for the full payload and validation contract.
 
 Python conversion entry points
 ------------------------------
@@ -141,6 +151,26 @@ What each step owns:
 - `infr_blob_graph_constants` copies constant payloads (including synthetic constants
   created by lowering) into slots the graph owns. It must run **before**
   `infr_state_seal`; sealing freezes the persistent leg.
+
+If the image carries a shape table, the unbound plan and build calls above return
+``INFR_ERR_INVALID_ARGUMENT``. Name one allowed shape instead:
+
+.. code-block:: c
+
+   uint32_t shape_count = 0;
+   infr_blob_graph_shape_count(&blob, &shape_count);
+
+   infr_blob_graph_plan_shape(&blob, shape_index, &plan);
+   infr_blob_graph_build_shape(&blob, shape_index, slots, plan.slot_count,
+                               nodes, plan.node_count,
+                               edges, plan.edge_count,
+                               params, plan.param_bytes);
+
+The plan reflects the overridden slot dimensions, including layout, state and
+workspace floors. Build with the same ``shape_index`` to obtain the same geometry.
+Compare the bound plan with ``infr_runtime_limits`` before allocation; a shape index
+outside the table is refused before any table is written. ``infr_blob_graph_constants``
+remains usable because overrides never rename payload slots.
 
 Inspect the planned counts before running on a board. For example, a small blob may
 translate from 6 blob nodes/12 slots to 8 graph nodes/14 slots because of lowering; a
@@ -294,7 +324,8 @@ Work from the outside inward:
 2. **Blob graph open** fails → check graph header, slot/node counts and operand
    vocabulary; an unknown opcode is refused, not skipped.
 3. **Plan** fails → the image is valid as a record but not translatable (an alias or
-   lowering the runtime cannot express).
+   lowering the runtime cannot express), or it carries a shape table and an unbound
+   entry point was called. Use the shape-bound plan/build path.
 4. **Build** fails → check capacities, parameter alignment and `param_bytes`.
 5. **Graph init** fails → check missing legs, a slot read before written, a node input/
    output element-count mismatch, or an execution mode that needs an activation leg.
@@ -315,10 +346,13 @@ tested graph assembly.
 
 The runtime does not perform training, dataset management, camera/ADC preprocessing,
 display drawing, model calibration or backend vendor scheduling. Those are
-application or tooling responsibilities. Keeping them outside is what makes the graph
-portable and the evidence small enough to inspect. If a model needs a custom
-preprocessing step, document it next to the artifact; if it needs an unsupported
-operator, treat that as a real porting task rather than an implicit extension.
+application or tooling responsibilities, and host-side orchestration such as
+tokenizer, sampler and loop state remains outside the public ABI. Keeping them
+outside is what makes the graph portable and the evidence small enough to inspect.
+If a model needs a custom preprocessing step, document it next to the artifact; if
+it needs an unsupported operator, treat that as a real porting task rather than an
+implicit extension. See :doc:`../architecture/model-boundaries` for the bounded
+structure classes and the limits of extension capsules.
 
 Next steps
 ----------
@@ -326,3 +360,4 @@ Next steps
 - See the whole abstraction chain in :doc:`../architecture/principles`.
 - Build and accept on a board with :doc:`build-port-board`.
 - Check determinism and measure costs with :doc:`verify-measure-claim`.
+- Add a bounded structure extension: :doc:`../development/add-a-structure-extension`.

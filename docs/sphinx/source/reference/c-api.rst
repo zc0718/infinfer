@@ -19,9 +19,10 @@ guards:
 - ``kernel/kernel.h`` -- status codes, dtype and quantisation enums, generated dtype/quant
   facts, generated operator/attribute descriptor queries and extension descriptor queries,
   kernel descriptor and registry calls.
-- ``runtime/graph.h`` -- shapes, graph slots, nodes, typed operator parameter records,
-  the ``infr_graph_*`` entry points and L2 convolution entry points; the optional
-  ``infr_conv2d_f32_trace`` / ``infr_conv2d_i8_trace`` calls fill a caller-owned
+- ``runtime/graph.h`` -- shapes, graph slots, nodes, typed operator parameter records
+  (including ``infr_scan_params`` and ``infr_route_params`` for the bounded structure
+  operators), the ``infr_graph_*`` entry points and L2 convolution entry points; the
+  optional ``infr_conv2d_f32_trace`` / ``infr_conv2d_i8_trace`` calls fill a caller-owned
   ``infr_conv2d_trace`` with the selected path and any opportunistic-path fallback bits
   while the legacy entry points keep their signatures.
 - ``runtime/graph_exec.h`` -- graph execution modes, initialisation (including opt-in EVAL
@@ -37,7 +38,10 @@ guards:
   ``infr_runtime_limits``) and profile-checked graph initialisation
   (``infr_graph_init_profile``).
 - ``format/container.h`` -- ``.infr`` container reading, self-description records,
-  extension descriptor decoding, optional external-weight table declarations
+  extension descriptor decoding, bounded shape-table queries (``shape_table@1``,
+  ``INFR_SHAPE_TABLE_MAX_ENTRIES``, ``infr_shape_override``,
+  ``infr_container_shape_table_count``, ``infr_container_shape_slot_count`` and
+  ``infr_container_shape_slot_at``), optional external-weight table declarations
   (``infr_container_external_*``) and advisory plan hints
   (``infr_container_plan_hint``; see :doc:`../architecture/graph-and-memory`).
 - ``format/blob_graph.h`` -- graph image decoding, planning, needs-vs-caps preflight
@@ -53,7 +57,10 @@ guards:
   caller-owned zero-copy bytes for inline or payload-less constant slots, reports
   ``infr_blob_plan.external_count`` and ``external_bytes``, and refuses an unbound
   declaration rather than copying inline weights; see
-  :doc:`../architecture/graph-and-memory`) and translation into graph tables.
+  :doc:`../architecture/graph-and-memory`), translation into graph tables, and the
+  shape-bound path (``infr_blob_graph_shape_count``, ``infr_blob_graph_plan_shape``
+  and ``infr_blob_graph_build_shape``). Images carrying a shape table refuse the
+  unbound plan/build entry points with ``INFR_ERR_INVALID_ARGUMENT``.
 
 Operator vocabulary
 -------------------
@@ -65,7 +72,11 @@ The stable wire op codes, activation codes, dtype facts and operator descriptors
 so an op added to the manifest but declined or missing a reader fails by name instead of
 reaching a hand-written branch.  The op descriptor schema is versioned by
 ``op_schema_version``; matrix typing, ONNX/TFLite mappings, gradient status and test/claim
-keys are linked from the matrix row named by each descriptor's ``matrix`` field.
+keys are linked from the matrix row named by each descriptor's ``matrix`` field.  The same
+vocabulary declares the seven structure classes A-G (``structure_classes_version: 1``) and
+the initial structure operators ``stateful_scan`` (code 37), ``sparse_conditional`` (code
+38) and ``gather`` (code 39). The capability matrix has 34 kernel rows and 31 composed
+operator rows; the op vocabulary currently has 40 codes.
 ``infr_op_get_info`` / ``infr_op_get_info_by_name`` expose those facts through the public C
 ABI, while ``infr_attr_get_info`` / ``infr_attr_count`` expose the ``attr_schema`` types and
 defaults; both tables are generated into ``src/kernel/op_generated.inc`` rather than

@@ -4,8 +4,9 @@ Budget, stack and dtype-specialization evidence
 .. admonition:: Scope of this page
 
    **Answers:** how RAM budget rows, host stack baselines, plan-report leg
-   reconciliation and the A2.5 ``if constexpr`` experiment are recorded and
-   reproduced, and what the experiment showed.
+   reconciliation, the A2.5 ``if constexpr`` experiment and the structure-extension
+   profile/budget matrix are recorded and reproduced, and what the experiments
+   showed.
    **Not here:** silicon latency or throughput claims, vendor parity, or the
    generated kernel capability matrix.
 
@@ -294,3 +295,28 @@ Reproduce the gate and sweep verdict locally with:
    python3 .github/project/profile_gate.py --selftest
    python3 .github/project/qa/kat/profile_sweep.py --selftest
    python3 .github/project/qa/kat/profile_sweep.py --profiles default --output -
+
+Structure-extension profile and budget evidence
+-----------------------------------------------
+
+``.github/project/structure-extensions.json`` records the initial bounded structure
+extensions and their profile decisions. The two capacity-sensitive cases are:
+
+- ``deploy_min`` has 65 slots / 65 nodes and one external-weight record. The default
+  and SoC profiles accept it; ``cortex-m23-32k`` is 33 slots and 33 nodes short, and
+  ``cortex-m4-qemu`` is one slot and one node short.
+- ``shape_min`` declares allowed shapes ``[4]`` and ``[2048]``. Their workspace floors
+  are 48 and 24,576 B; the 16 KiB ``cortex-m23-32k`` arena refuses the larger shape,
+  while the default, M4 and SoC profiles accept it.
+
+The remaining four initial extensions (``scan_min``, ``route_min``, ``sample_min`` and
+``host_loop_min``) are accepted structurally by all four profiles; ``host_loop_min`` is
+a host-only contract with no graph artifact. The five committed measurement notes are
+``structure_class_census.json``, ``structure_deploy_matrix.json``,
+``structure_scan_route.json``, ``structure_sample_shape.json`` and
+``structure_host_loop.json`` under ``.github/project/qa/measure/``. These are structural
+measurements only: they do not claim model accuracy, throughput, latency, silicon
+performance or a general dynamic-shape/control-flow engine.
+
+Reproduce the profile decisions and structural fixtures with the package and project
+check suites described in :doc:`../development/reproducing-the-checks`.

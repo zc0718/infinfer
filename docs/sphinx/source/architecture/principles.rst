@@ -115,9 +115,9 @@ map of the other three:
        defines correctness; the kernel contract, handler modes and backend
        descriptors; how forward/backward/step form the adaptation loop.
    * - :doc:`model-boundaries`
-     - Which LLM and model-structure features are in scope, what is measured for
-       the canonical models, and how future model structures extend or get refused
-       by the flat graph core.
+     - Which LLM and model-structure features are in scope, the A–G structure
+       classes and carriers, what is measured for the canonical models, and how
+       future model structures extend or get refused by the flat graph core.
 
 Reading paths
 -------------
@@ -127,5 +127,6 @@ Reading paths
 - **Check determinism, measure emulated costs and read a claim:** :doc:`../guides/verify-measure-claim`
 - **See the abstractions running in applications:** :doc:`../showcase/application-stories`
 - **Check model coverage and extension boundaries:** :doc:`model-boundaries`
+- **Add a bounded structure extension:** :doc:`../development/add-a-structure-extension`
 - **Look up a symbol or refusal code:** the Doxygen reference built from the public
   headers.

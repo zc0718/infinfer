@@ -16,9 +16,11 @@ Decoder scope
 The decoder inference graph is in scope: embedding, normalisation, RoPE,
 attention and KV cache, projections, activation and residual nodes, and the dtype
 and external-weight storage rules they use. A tokenizer, chat template, sampler,
-dynamic shapes, control flow and a training framework remain out of scope and
-outside the public ABI. Examples in ``test_package`` keep those layers on the
-example side while driving the decoder artifact through the public graph path.
+unbounded dynamic shapes, general control flow and a training framework remain out
+of scope and outside the public ABI. A finite plan-time shape table (class E) is
+supported as a bounded structural exception; F host orchestration stays outside
+the ABI. Examples in ``test_package`` keep those layers on the example side while
+driving the decoder artifact through the public graph path.
 
 The canonical decoder model is ``minimind-3``: a Qwen3 decoder with embedding,
 RMSNorm, head-dimension QK norm, full RoPE, grouped-query attention, KV cache,
@@ -139,12 +141,50 @@ Model structure extension boundary
 ----------------------------------
 
 The flat, topologically ordered DAG in ``infr_graph`` is the stable execution
-core. Future model structures are not packed into existing ``params[4]`` slots or
-added as silent fields to an existing GRAPH record; they use a versioned GRAPH or
-extension section, declared requirements in ``INFRMETA`` and, when new planning
-semantics are needed, an additive ``infr_plan`` / region / subgraph contract.
+core. New model structures are not packed into existing ``params[4]`` slots or
+added as silent fields to an existing GRAPH record. They are classified into the
+seven labels declared in ``src/spec/vocab.yml`` (``structure_classes_version: 1``):
 
-The current runtime already provides the rejection half of that boundary:
+- **A ``static_dense``:** fixed shapes, fixed topology, one execution per node;
+  the baseline flat DAG.
+- **B ``stateful_scan``:** a bounded state recurrence or an explicitly declared
+  persistent cache state.
+- **C ``sparse_conditional``:** a bounded data-dependent choice among a small,
+  fixed branch set.
+- **D ``irregular_dataop``:** input-dependent indexing, gathering or sampling with
+  explicit bounds.
+- **E ``bounded_shape``:** one artifact with a finite declared set of allowed
+  runtime shapes selected at plan time.
+- **F ``host_orchestration``:** host-side tokenizer, sampler, scheduling, loop
+  state or pre/post-processing, outside the graph ABI.
+- **G ``deploy_envelope``:** external weights, profile capacity, backend
+  conditions and dtype/quant storage rules that bound deployment.
+
+A is the baseline for graph-internal classes B-E. A structure is carried by one
+of four interfaces:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 82
+
+   * - Carrier
+     - Contract
+   * - E1 controlled capsule
+     - A trusted compiled-in handler with an explicit operator declaration,
+       parameter record, scalar reference and tests; no arbitrary code is loaded
+       or interpreted. B, C and D use this carrier.
+   * - E2 extension region
+     - Reserved as a boundary only: a required but unknown extension fails closed
+       before planning or execution. A general region or plan subgraph is not
+       implemented.
+   * - E3 host contract
+     - Host-only examples and contracts for orchestration (F); no public ABI,
+       graph operator or library symbol is added.
+   * - E4 profile envelope
+     - Required capabilities, build-profile capacities and budgets, external
+       weight storage and dtype/quant cells (G and deployment conditions).
+
+The runtime provides the rejection half and the initial bounded paths:
 
 - ``INFRMETA`` records can require an operator, dtype, feature, backend or
   extension with a minimum version (``INFR_META_REQUIRE_*``).
@@ -159,6 +199,67 @@ The current runtime already provides the rejection half of that boundary:
   capability set. An extension-free target reports ``supported_version == 0``
   against ``required_version``; a packed format declared as a scalar dtype is
   refused by name rather than reusing a built-in dtype code.
+- A finite shape table uses META kind 8 and feature ``shape_table@1`` (schema 1,
+  at most 16 entries). The payload is a 16-byte header plus entries with a u32
+  override count and 24-byte overrides naming runtime slots only; constant slots
+  keep their payload shape. ``infr_container_shape_table_count``,
+  ``infr_container_shape_slot_count`` and ``infr_container_shape_slot_at`` query
+  the table without allocating; ``infr_blob_graph_shape_count``,
+  ``infr_blob_graph_plan_shape`` and ``infr_blob_graph_build_shape`` bind one
+  allowed shape at plan time. Unbound plan/build entry points refuse a
+  shape-table image with ``INFR_ERR_INVALID_ARGUMENT``; fixed-shape artifacts keep
+  their old path unchanged.
+- Three built-in composed operators carry the initial graph-internal extension
+  vocabulary: ``stateful_scan`` (code 37, B), ``sparse_conditional`` (code 38, C)
+  and ``gather`` (code 39, D). They declare ``fp32/none``, EVAL-only execution
+  and an explicit no-gradient reason; ``infr_scan_params`` and ``infr_route_params``
+  are additive public parameter records.
+
+The initial structural support is summarized by six extensions:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 12 14 56
+
+   * - Extension
+     - Classes
+     - Carrier
+     - Structural fixture and deployment envelope
+   * - ``deploy_min``
+     - A, G
+     - envelope
+     - 65 slots / 65 nodes with one external-weight record; accepted by default and
+       SoC profiles, refused by the two MCU profiles.
+   * - ``scan_min``
+     - A, B
+     - capsule
+     - Bounded recurrence over input rows, per-lane factors, initial state and
+       output rows; accepted by all four profiles.
+   * - ``route_min``
+     - A, C
+     - capsule
+     - Top-1 selection over two same-shaped branches, ties to the lower index;
+       accepted by all four profiles.
+   * - ``sample_min``
+     - A, D
+     - capsule
+     - Rank-2 f32 data with rank-2 int32 coordinates and fixed zero fill outside
+       bounds; accepted by all four profiles.
+   * - ``shape_min``
+     - A, E
+     - capsule
+     - Allowed shapes ``[4]`` and ``[2048]`` with workspace 48 / 24,576 B;
+       accepted by default, M4 and SoC profiles, refused by the small MCU profile.
+   * - ``host_loop_min``
+     - F
+     - host
+     - Host-only tokenizer, greedy sampler and three-step decode loop over a fixed
+       static graph; no public ABI symbol.
+
+All seven structure classes have structural fixtures and tests. This is structural
+coverage: it is not a claim of model accuracy, throughput, latency or silicon
+performance, and it does not turn the runtime into a general control-flow or
+dynamic-shape engine.
 
 Compatibility rules
 -------------------
@@ -171,7 +272,7 @@ Compatibility rules
      - Representation
      - Compatibility rule
      - What must version
-   * - Existing flat graph and v2-v7 artifacts
+   * - Existing flat graph and v2-v8 artifacts
      - Current ``INFRKAT`` GRAPH and container readers
      - Stay readable; no layout change
      - Nothing; old fixtures keep passing
@@ -194,19 +295,29 @@ Compatibility rules
      - Bounded parse; unknown required attribute refused, optional attribute
        follows its flag
      - Operator attribute schema version
-   * - Control flow, subgraph, dynamic shape or variable arity
-     - New GRAPH version or extension section plus additive plan/region contract
+   * - Bounded shape table (class E)
+     - META kind 8 plus feature ``shape_table@1`` and additive bound plan API
+     - Old runtime refuses the required feature by name; a capable runtime plans
+       one of the finite allowed shapes
+     - Shape-table schema version and additive plan ABI
+   * - Initial structure capsules (B, C, D)
+     - Manifest operator row, handler mode and additive parameter record
+     - Additive; unknown operator or required capability fails closed
+     - Operator version and public contract version
+   * - General control flow, subgraph, unbounded dynamic shape or variable arity
+     - New GRAPH version or extension region plus additive plan/region contract
      - Old runtime refuses the required feature by name; a capable runtime plans
        it explicitly
      - GRAPH wire version and additive plan ABI
 
-The extension boundary reserves a path; it does not implement a future model
-family. A new structure is implemented only when a real model requires it. The
-implementation uses a new GRAPH version or extension section, a capability
-requirement in ``INFRMETA``, a handler/plan path and an additive ABI only where
-the public C interface cannot express the new contract. It must not change the
-old flat graph layout, put structural data in ``params[4]``, allocate on an MCU
-core, or fall back silently when a required capability is absent.
+The boundary is intentionally narrow. A-G classification and the initial bounded
+carriers are implemented; a general region or plan subgraph, unbounded dynamic
+shapes, general IF/WHILE control flow, arbitrary extension code and full model
+families such as Mamba, MoE, SAM or diffusion remain future work. A new structure
+is added only when a real model and a classification audit require it. It uses
+only additive declarations and versioned records, must not change the old flat
+graph layout, put structural data in ``params[4]``, allocate on an MCU core, or
+fall back silently when a required capability is absent.
 
 Where to go next
 ----------------
@@ -214,5 +325,6 @@ Where to go next
 - **Artifact, plan, graph and memory:** :doc:`graph-and-memory`.
 - **Kernel contracts, backends and adaptation:** :doc:`kernels-and-adaptation`.
 - **Scope and deliberate refusals:** :doc:`../getting-started/scope`.
+- **How to add a bounded structure extension:** :doc:`../development/add-a-structure-extension`.
 - **The smaller MCU decoder fixture:** :doc:`../showcase/mcu-decoder`.
 - **Evidence and measurements behind the claims:** :doc:`../evidence/gallery`.

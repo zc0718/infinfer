@@ -8,7 +8,8 @@ Adding a kernel
    format and profile facts.
    **Not here:** the reasoning behind the kernel signature (see
    :doc:`../reference/kernel-contract`), model extension boundaries (see
-   :doc:`../architecture/model-boundaries`) or the check commands (see
+   :doc:`../architecture/model-boundaries`), the structure-extension workflow
+   (see :doc:`add-a-structure-extension`) or the check commands (see
    :doc:`reproducing-the-checks`).
 
 Steps
@@ -36,13 +37,14 @@ state.
 Source-of-truth manifests
 -------------------------
 
-- ``src/spec/vocab.yml`` owns operator, attribute, dtype, quantization and
-  handler-mode vocabulary; generators produce the C++/Python reader tables,
-  descriptors and KAT/test headers. ``src/spec/format.yml`` owns container,
-  section and record layout and the generated readers/writers.
-  ``src/kernel/matrix.yml`` owns kernel cells, capability records and backend
+- ``src/spec/vocab.yml`` owns operator, attribute, dtype, quantization,
+  handler-mode and structure-class vocabulary; generators produce the
+  C++/Python reader tables, descriptors and KAT/test headers.
+  ``src/spec/format.yml`` owns container, section and record layout and the
+  generated readers/writers.
+- ``src/kernel/matrix.yml`` owns kernel cells, capability records and backend
   capabilities; generated registry and capability tables read from it.
-  ``metadata.json`` owns ``default_build_profile`` / ``build_profiles``, budgets
+- ``metadata.json`` owns ``default_build_profile`` / ``build_profiles``, budgets
   and the effective profile output.
 - Generated files carry digests or are rechecked, and a hand edit should make a
   check fail. Adding an operator means adding its manifest row, generated
@@ -52,8 +54,10 @@ Source-of-truth manifests
   dtypes, packed formats and backend capabilities use extension descriptors and
   ``INFRMETA`` requirements: unknown required capabilities are refused
   fail-closed by the container check before planning, and a packed format cannot
-  masquerade as a scalar dtype. Control flow, subgraphs and dynamic shapes follow
-  the extension boundary in :doc:`../architecture/model-boundaries`.
+  masquerade as a scalar dtype. Unbounded dynamic shapes, general control flow
+  and subgraphs remain refused; finite plan-time shape tables and other bounded
+  structure classes follow :doc:`../architecture/model-boundaries` and the
+  workflow in :doc:`add-a-structure-extension`.
 - Hard repository boundaries remain: no vendor or architecture headers under
   ``include/``, no shape or stride in kernel signatures, no operator-trimming
   ``#define``, and no new top-level directory.

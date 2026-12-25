@@ -24,6 +24,23 @@ Configuration files
    Build graph over the public headers and ``src/`` sources: the C library, the C++ library and
    their installation rules. ``docs/build.py`` invokes the documentation toolchain.
 
+``src/spec/vocab.yml``
+   Operator names/codes, operator and attribute descriptors, handler modes and the seven
+   structure classes A-G (``structure_classes_version: 1``).
+
+``src/spec/format.yml``
+   Container, section and META record layout, including the bounded shape-table record
+   (META kind 8, schema 1, feature ``shape_table@1``).
+
+``src/kernel/matrix.yml``
+   Kernel cells, composed operator rows, dtype/quant cells, gradient status and capability
+   declarations. The generated registry and capability tables read from this file.
+
+``.github/project/structure-extensions.json``
+   Complete declaration of the structure-extension surface: class coverage, the six initial
+   extension records, profile decisions, refusal cases and the committed artifact corpus
+   digest.
+
 ``.github/project/``
    Project-owned checks and their self-tests, invoked by ``.github/project/ci.sh``.
 

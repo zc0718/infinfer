@@ -7,7 +7,8 @@
  * |-------|---------------|--------|
  * | \ref group_api "The C surface" | the single aggregate header a C consumer includes | `include/infinfer` |
  * | \ref group_kernel "The kernel contract" | what a kernel is, the dtype/quant/tier vocabulary, the registry | `include/infinfer/kernel` |
- * | \ref group_runtime "The graph runtime" | tensor regions, later the graph, dispatch and backend assembly | `include/infinfer/runtime` |
+ * | \ref group_runtime "The graph runtime" | tensor regions, the graph, bounded structure handlers, dispatch and backend assembly | `include/infinfer/runtime` |
+ * | \ref group_format "The container format" | sections, META records, bounded shape tables and extension descriptors | `include/infinfer/format` |
  * | \ref group_contract "Contract glue" | status naming, activation-code validation, the registry itself | `src/kernel` |
  * | \ref group_scalar "The reference bodies" | the scalar implementations that define correctness | `src/kernel/scalar` |
  * @par [zh] 模块分组：按架构分层分组，于是站点能按领域读，而不是按文件读。
@@ -15,7 +16,8 @@
  * |------|-----------|------|
  * | \ref group_api "C 表面" | C 消费方包含的那一个聚合头 | `include/infinfer` |
  * | \ref group_kernel "内核契约" | 内核是什么、dtype/quant/tier 词表、注册表 | `include/infinfer/kernel` |
- * | \ref group_runtime "图运行时" | 张量区，后续是图、派发与后端装配 | `include/infinfer/runtime` |
+ * | \ref group_runtime "图运行时" | 张量区、图、有界结构处理器、派发与后端装配 | `include/infinfer/runtime` |
+ * | \ref group_format "容器格式" | 段表、META 记录、有界形状表与扩展描述符 | `include/infinfer/format` |
  * | \ref group_contract "契约粘合" | 状态名、激活码校验、注册表本体 | `src/kernel` |
  * | \ref group_scalar "参考体" | 定义正确性的标量实现 | `src/kernel/scalar` |
  * @note [en] Why a file block is opened with the bang form instead of the star-star form: the docs
@@ -57,9 +59,10 @@
  * @defgroup group_runtime The graph runtime
  *
  * @par [en] The tensor regions and the layer above the kernels. `workspace` is the reusable leg;
- *      `activation` and `state` join it when the execution modes do.
+ *      `activation` and `state` join it when the execution modes do. The layer also hosts
+ *      the trusted built-in handlers for bounded structure operators and shape-bound planning.
  * @par [zh] 张量区以及内核之上的一层。`workspace` 是可复用的那条腿；`activation` 与 `state`
- *      随执行模式一起加入。
+ *      随执行模式一起加入。该层还承载有界结构算子的受信任内建处理器与绑定形状的计划路径。
  *
  * @since 0.1.0
  */
@@ -67,11 +70,13 @@
 /*!
  * @defgroup group_format The container format
  *
- * @par [en] The `.infr` container: a section table in front of the payloads, and the checks a reader
- *      performs before handing anything out. It adds no graph semantics -- its `GRAPH` section is an
- *      `INFRKAT` payload read by the graph reader.
- * @par [zh] `.infr` 容器：载荷前面一张段表，以及读取器在交出任何东西之前做的检查。它不新增图
- *      语义——`GRAPH` 段就是由图读取器去读的 `INFRKAT` 载荷。
+ * @par [en] The `.infr` container: a section table in front of the payloads, META records,
+ *      extension descriptors and the bounded shape table (`shape_table@1`), plus the checks a
+ *      reader performs before handing anything out. It adds no graph semantics -- its `GRAPH`
+ *      section is an `INFRKAT` payload read by the graph reader.
+ * @par [zh] `.infr` 容器：载荷前面一张段表、META 记录、扩展描述符与有界形状表
+ *      （`shape_table@1`），以及读取器在交出任何东西之前做的检查。它不新增图语义——
+ *      `GRAPH` 段就是由图读取器去读的 `INFRKAT` 载荷。
  *
  * @since 0.1.0
  */

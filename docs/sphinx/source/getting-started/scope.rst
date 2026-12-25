@@ -23,12 +23,14 @@ LLM boundary
 The **LLM decoder inference graph** is in scope: embedding, normalisation, RoPE,
 attention and KV cache, projections, activation and residual nodes, plus the
 dtype and external-weight storage rules they use. Tokenizer, chat template,
-sampler, dynamic shapes, control flow and a training framework remain out of
-scope and outside the public ABI; they stay in examples while the decoder artifact
-goes through the public graph path. The canonical decoder model is
-``minimind-3``; a published multi-megabyte decoder targets the SoC profile,
-never an MCU-class part. See :doc:`../architecture/model-boundaries` and the
-profile contract in :doc:`../architecture/graph-and-memory`.
+sampler, unbounded dynamic shapes, general control flow and a training framework
+remain out of scope and outside the public ABI. A finite plan-time shape table
+(class E, feature ``shape_table@1``) is supported; it is not an arbitrary dynamic
+shape engine. Host orchestration (class F) stays in examples and contracts. The
+canonical decoder model is ``minimind-3``; a published multi-megabyte decoder
+targets the SoC profile, never an MCU-class part. See
+:doc:`../architecture/model-boundaries` and the profile contract in
+:doc:`../architecture/graph-and-memory`.
 
 What it is not
 ---------------
@@ -50,9 +52,15 @@ What it is not
      - The portable subset is declared in the capability matrix. An importer refuses an
        unsupported operator or dtype/quantization pair by name instead of approximating
        it silently.
-   * - Arbitrary graphs and dynamic shapes
-     - Graph images describe fixed slots and fixed operand references; a graph that
-       does not fit or does not validate is refused during open/plan.
+   * - Arbitrary graphs and unbounded dynamic shapes
+     - Graph images describe fixed slots and fixed operand references unless they
+       carry a finite plan-time shape table (class E). A graph that does not fit or
+       does not validate is refused during open/plan; a general region, subgraph or
+       dynamic shape engine is not offered.
+   * - Arbitrary extension code or host orchestration in the ABI
+     - Extension capsules run compiled-in trusted handlers only. Host-side
+       tokenizer, sampler and loop orchestration stay in examples, outside the
+       public ABI, and unknown required capabilities fail closed.
    * - A training framework
      - ``EVAL``, ``GRAD`` and ``STEP`` provide bounded forward/backward/update
        primitives; there is no optimizer library, dataset loop or quantization-aware

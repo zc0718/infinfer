@@ -26,8 +26,12 @@ Project checks
    bash .github/project/ci.sh
 
 The script runs every project check, then runs each check's own ``--selftest`` so
-that a check that cannot fail is caught. The repository-wide source checks can
-also be run directly:
+that a check that cannot fail is caught. The project checks also verify the
+structure-extension declaration against its fixture, test, profile matrix,
+gradient contract, compatibility digest and public-surface isolation; the
+committed structural measurement notes live under
+``.github/project/qa/measure/structure_*.json``. The repository-wide source checks
+can also be run directly:
 
 .. code-block:: bash
 
@@ -50,10 +54,11 @@ What the checks guarantee
 The project treats every published or generated surface as a claim with a
 source, a reproducible check and a red proof:
 
-- **Generated surfaces self-check their data contract.** Capability, claim,
-  gallery and performance pages have a ``--check`` mode and a ``--selftest`` mode
-  with negative fixtures (missing key, dropped row, stale verdict, bad
-  provenance). They publish both verdicts and ``not_claimed`` fields.
+- **Generated surfaces self-check their data contract.** Capability, evidence,
+  claim, gallery and performance pages have a ``--check`` mode and a
+  ``--selftest`` mode with negative fixtures (missing key, dropped row, stale
+  verdict, bad provenance). They publish both verdicts and ``not_claimed``
+  fields.
 - **Claims carry provenance and explicit status.** ``claim-basis.json`` records
   what each claim was measured from; claims with missing, stale or unsupported
   evidence are rejected. A heavy check that cannot run prints an explicit

@@ -72,7 +72,8 @@ Three details matter more than they look:
 
 - **Use the same artifact format version** as the library you link. The public
   decoder validates the graph image and refuses unsupported records instead of
-  silently skipping them.
+  silently skipping them. An image that requires the bounded shape-table feature
+  (``shape_table@1``) needs a runtime that supports the shape-bound plan/build path.
 - **Do not assume a heap.** The graph, workspace, activation, state and parameter
   buffers are caller-owned. Place them in static RAM or designated linker sections,
   and leave margin above the plan floors.
@@ -117,7 +118,10 @@ generated table drifts from the committed profiles.  Profiles own only non-wire
 capacities, budgets and feature choices: ABI/wire constants (`INFR_TENSOR_MAX_RANK`,
 `INFR_BLOB_MAX_DIMS`, `INFR_BLOB_MAX_REFS`, container stride/header/section limits
 and contract version constants) stay fixed and `profile_gate.py` rejects profile
-defines that try to override them.
+defines that try to override them. Format capabilities such as `shape_table@1` are
+checked through container requirements rather than the profile feature snapshot; a
+shape-table image should be planned with `infr_blob_graph_plan_shape` and its floors
+compared with the profile limits before allocation.
 `infr_graph_init_profile` verifies the caller's compile-time
 `HET_PROFILE_ID`/`HET_PROFILE_HASH` against the library before touching the graph
 or its memory legs, so a header/library profile mismatch is refused at init and a
@@ -179,8 +183,10 @@ Step 5 — runtime loop
 What a port must be able to refuse
    The runtime should return ``INFR_ERR_UNSUPPORTED`` for an undeclared operator,
    dtype/quantization pair or graph record, and ``INFR_ERR_BUFFER_TOO_SMALL`` for an
-   undersized leg. A port that silently skips a node or truncates a buffer is not a
-   port; it is an undocumented model change.
+   undersized leg or a bound shape whose workspace exceeds the profile. A shape-table
+   image refuses unbound plan/build entry points and an out-of-table shape index with
+   ``INFR_ERR_INVALID_ARGUMENT``. A port that silently skips a node or truncates a
+   buffer is not a port; it is an undocumented model change.
 
 5. Bring up a platform or vendor tier
 --------------------------------------
@@ -237,7 +243,8 @@ contains:
    * - Library
      - Source revision and tier policy; backend build options
    * - Artifact
-     - Model identity/version, byte length, hash and format version
+     - Model identity/version, byte length, hash, format version and required format
+       features (for example ``shape_table@1``)
    * - Memory
      - Planned floors vs allocated workspace, activation, state and parameter regions
    * - Correctness
@@ -272,6 +279,13 @@ Also check whether a `GRAD`/`STEP` build requires the activation leg: `EVAL` put
 non-parameter slots on `workspace`, while `GRAD`/`STEP` put retained values on
 `activation`, and the current bump allocator does not reuse either leg.
 
+**A shape-table image is refused by plan or build.**
+An image that declares `shape_table@1` must use `infr_blob_graph_shape_count`,
+`infr_blob_graph_plan_shape` and `infr_blob_graph_build_shape` with one allowed shape
+index. The unbound entry points refuse the image rather than guessing the base
+geometry. Check the bound workspace floor against the board budget; for example a
+shape whose workspace exceeds a small MCU profile is refused by capacity.
+
 **A vendor header or library is needed to compile.**
 Keep vendor headers out of the public include tree. Vendor backends are optional build
 dependencies; a scalar-only consumer must still compile and link without them.
@@ -286,4 +300,5 @@ Next steps
 
 - Turn a model into a portable artifact: :doc:`model-to-infr-runtime`.
 - Validate determinism and target cost: :doc:`verify-measure-claim`.
+- Add a bounded structure extension: :doc:`../development/add-a-structure-extension`.
 - See the abstraction behind the build layers: :doc:`../architecture/principles`.

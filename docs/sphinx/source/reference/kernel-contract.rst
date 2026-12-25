@@ -23,6 +23,17 @@ that implement it, front-end operator names, gradient status). Tests, the regist
 rendered :doc:`../evidence/capability` page derive from that file; a cell that is not declared is not
 dispatchable.
 
+Composed rows and structure extensions
+--------------------------------------
+
+The matrix also declares composed operator rows built from kernel cells. The initial structure
+extension operators ``stateful_scan``, ``sparse_conditional`` and ``gather`` are such composed
+rows: they are executed by trusted built-in handlers in the graph layer, compose ordinary
+shape-free kernels (``mul``, ``add``, ``copy``), and declare ``fp32/none`` with an explicit
+no-gradient reason. They do not change the kernel signature rule or load arbitrary extension
+code. See :doc:`../architecture/model-boundaries` and
+:doc:`../development/add-a-structure-extension` for the class vocabulary and extension workflow.
+
 Tiers
 -----
 

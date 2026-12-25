@@ -30,18 +30,34 @@
  *     \li **后端**：编进来的厂商库通过一次能力询问与一次操作调用到达；何时
  *     询问由组合层决定。
  *
+ * @section extensions_sec [en] Bounded structure extensions
+ *     Seven structure classes A-G describe bounded model structures beyond the
+ *     static-dense baseline: stateful scan, sparse conditional routing, irregular
+ *     data operations, bounded plan-time shapes, host orchestration and deployment
+ *     envelopes. Initial support uses controlled capsules, a finite
+ *     `shape_table@1` META record, a profile envelope and a host-only contract;
+ *     host orchestration stays outside the public ABI. Unknown required
+ *     capabilities fail closed by name. Structural support is not a claim of model
+ *     accuracy, throughput or silicon performance.
+ * @section extensions_sec [zh] 有界结构扩展
+ *     七个结构类别 A-G 描述静态稠密基线之外的有界模型结构：有界状态扫描、稀疏
+ *     条件路由、不规则数据操作、有界计划期形状、宿主编排与部署包络。初始支持
+ *     使用受控胶囊、有限的 `shape_table@1` META 记录、profile 包络与仅宿主的
+ *     契约；宿主编排不进入公开 ABI。未知的必需能力按名 fail-closed 拒绝。
+ *     结构性支持不构成模型精度、吞吐或硅片性能主张。
+ *
  * @section headers_sec [en] Header-to-entry map
  *     | Header | Reach for it when |
  *     |--------|-------------------|
  *     | `infinfer.h` | the one include a consumer needs; it pulls in every public contract header |
  *     | `kernel/kernel.h` | registering or finding a kernel, reading the dtype/quant/tier vocabulary |
- *     | `format/container.h` | opening a `.infr` container and reading its sections |
- *     | `format/blob_graph.h` | decoding the graph out of a `.infr` image |
+ *     | `format/container.h` | opening a `.infr` container, reading its sections and querying the bounded shape table |
+ *     | `format/blob_graph.h` | decoding, planning and building the graph, including the shape-bound path |
  *     | `runtime/tensor.h` | shapes, dtypes and tensor views |
  *     | `runtime/workspace.h` | the reusable scratch leg |
  *     | `runtime/state.h` | the persistent (parameter) leg |
  *     | `runtime/activation.h` | the leg retained across modes |
- *     | `runtime/graph.h` | the composed operators and their parameter records |
+ *     | `runtime/graph.h` | the composed operators, their parameter records and bounded structure operators |
  *     | `runtime/graph_exec.h` | initialising and running a graph in each mode |
  *     | `runtime/backend.h` | asking what the compiled-in vendor backend can do |
  *     | `runtime/kv_cache.h` | the key/value cache for decoder attention |
@@ -51,13 +67,13 @@
  *     |--------|--------------|
  *     | `infinfer.h` | 消费方唯一需要包含的头；它引入全部公开契约头 |
  *     | `kernel/kernel.h` | 注册或查找内核，读 dtype/quant/tier 词表 |
- *     | `format/container.h` | 打开 `.infr` 容器并读取它的段 |
- *     | `format/blob_graph.h` | 从 `.infr` 映像里解码出图 |
+ *     | `format/container.h` | 打开 `.infr` 容器、读取段并查询有界形状表 |
+ *     | `format/blob_graph.h` | 从 `.infr` 映像解码、计划并构建图（含绑定形状路径） |
  *     | `runtime/tensor.h` | 形状、dtype 与张量视图 |
  *     | `runtime/workspace.h` | 可复用暂存腿 |
  *     | `runtime/state.h` | 持久（参数）腿 |
  *     | `runtime/activation.h` | 跨模式保留腿 |
- *     | `runtime/graph.h` | 组合算子及其参数记录 |
+ *     | `runtime/graph.h` | 组合算子、参数记录与有界结构算子 |
  *     | `runtime/graph_exec.h` | 在各模式下初始化与运行图 |
  *     | `runtime/backend.h` | 询问编进来的厂商后端能做什么 |
  *     | `runtime/kv_cache.h` | 解码器注意力的键/值缓存 |

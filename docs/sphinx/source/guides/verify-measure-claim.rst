@@ -188,7 +188,18 @@ This separation keeps the demos honest without turning the CI into a machine tha
 downloads models and renders GIFs on every push. If you later automate a demo, put
 its artifacts in a dedicated local validation area and do not make its success a
 precondition for unrelated library changes.
+Structural extension evidence
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+The seven structure classes A-G and the six initial bounded extensions are supported
+by a manifest, focused fixtures, unit tests, profile decisions and committed
+measurement notes under ``.github/project/qa/measure/``. That evidence is structural:
+it shows that a class can be declared, negotiated, planned, built and refused by name.
+It does not prove model accuracy, full-model decode loops, throughput, latency or
+silicon performance, and it does not make the runtime a general dynamic-shape or
+control-flow engine. Future model families remain unimplemented until a real model
+and a separate design justify them. State this scope whenever a structure extension
+result is quoted.
 7. Writing a bounded claim
 ---------------------------
 
@@ -219,8 +230,8 @@ Before you publish a case page or a claim:
 - [ ] The comparison rule and the number of compared values are stated.
 - [ ] The target/evidence level is stated; missing scopes say ``not yet``.
 - [ ] A visual has a caption saying what it does **not** show.
-- [ ] No internal ratio or local path is presented as a public product claim.
-- [ ] The local validation can be repeated from the documented method.
+- [ ] No internal ratio or local path is presented as a public product claim.  - [ ] A structure-extension result is labelled structural and does not borrow a
+        model, throughput or silicon claim.- [ ] The local validation can be repeated from the documented method.
 
 Next steps
 ----------
@@ -230,3 +241,4 @@ Next steps
 - See the public evidence pages: :doc:`../evidence/evidence` and
   :doc:`../evidence/gallery`.
 - Apply the checklist to the stories in :doc:`../showcase/application-stories`.
+  - Add a bounded structure extension with :doc:`../development/add-a-structure-extension`.

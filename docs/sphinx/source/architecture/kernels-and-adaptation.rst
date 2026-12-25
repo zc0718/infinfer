@@ -113,6 +113,34 @@ descriptors and a v3 descriptor with zero ``modes`` normalize to ``EVAL`` plus
 handler-mode matrix; the generated table is consulted at init and there is no
 second hand-written capability list.
 
+Structure extension capsules
+----------------------------
+
+The initial graph-internal structure operators are composed rows in the same
+matrix, executed by trusted built-in handlers in the graph layer:
+
+- ``stateful_scan`` (class B) evaluates the bounded recurrence
+  ``s_t = a * s_{t-1} + b * x_t`` over ``[steps, state_size]`` rows from per-lane
+  factors and an explicit initial state. ``infr_scan_params.max_steps`` is a
+  refusal bound, not a clamp; the operator keeps no hidden state and writes each
+  step's state to its output rows.
+- ``sparse_conditional`` (class C) selects one of a bounded set of branches from
+  a gate vector. This version implements top-1 only; a tie goes to the lower
+  branch index. ``infr_route_params`` carries ``k`` and ``branches`` and
+  ``k != 1`` is refused as unsupported.
+- ``gather`` (class D) reads rank-2 f32 data through rank-2 int32 coordinates and
+  writes a fixed zero for an out-of-range coordinate rather than clamping or
+  wrapping.
+
+These rows declare ``fp32/none`` and an explicit no-gradient reason, so their
+handlers support ``EVAL`` only. They compose the existing shape-free kernels
+(``mul``, ``add``, ``copy``); the new ``infr_scan_params`` and
+``infr_route_params`` records are additive public parameter records, not shape or
+stride arguments to a kernel. No arbitrary extension code is loaded at run time,
+and host-only orchestration (class F) remains outside the public ABI. See
+:doc:`model-boundaries` for the class vocabulary and carrier rules, and
+:doc:`../development/add-a-structure-extension` for the extension workflow.
+
 Backend descriptors and lifecycle
 ---------------------------------
 
@@ -196,6 +224,8 @@ Where to go next
   :doc:`graph-and-memory`.
 - **How model coverage and future structures are bounded:**
   :doc:`model-boundaries`.
+- **How to add a bounded structure extension:**
+  :doc:`../development/add-a-structure-extension`.
 - **Back to the whole-library view:** :doc:`principles`.
 - **Build and bring up a tier on a board:** :doc:`../guides/build-port-board`.
 - **Read the public tier-selection story:** :doc:`../showcase/vendor-backend`.

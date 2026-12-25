@@ -115,17 +115,6 @@ def render(result):
             cells.append(f"{speedup:.2f}×" if speedup else "—")
         out.append("   " + ", ".join(cells))
     out.append("")
-    for kernel in kernels:
-        cells = [f"``{kernel}``"]
-        for tier in tiers:
-            row = model[kernel].get(tier)
-            cells.append(f"{row['ns']:.0f}" if row else "—")
-        for tier in tiers[1:]:
-            row = model[kernel].get(tier)
-            speedup = row.get("speedup_vs_scalar") if row else None
-            cells.append(f"{speedup:.2f}×" if speedup else "—")
-        out.append(f"   {', '.join(cells)}")
-    out.append("")
     out.append("What the table does not say")
     out.append("---------------------------")
     out.append("")
@@ -156,6 +145,9 @@ def main() -> int:
         rendered = render(result)
         if "fc" not in rendered or "2.00×" not in rendered:
             print("[perf] FAIL selftest: the renderer lost the ratio")
+            return 1
+        if rendered.count("``fc``") != 1:
+            print("[perf] FAIL selftest: the table emits a kernel row more than once")
             return 1
         # And the drift check itself: the rendered text must not equal a page with one number moved.
         tampered = rendered.replace("10", "11", 1)

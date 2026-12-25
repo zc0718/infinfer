@@ -42,7 +42,9 @@ Three properties fall out of this separation:
   change.
 - **Planning is explicit.** Shape checks, alias handling and fused-activation lowering
   happen before the first execution, so a malformed graph fails at the boundary instead
-  of partway through a control loop.
+  of partway through a control loop. When an image carries a finite shape table, the
+  caller selects one allowed shape at plan time; the selected geometry is then fixed
+  for that plan and build, with no per-call allocation or cache.
 - **The graph is inspectable.** Slots and nodes are tables. A debugger or an inspection
   tool can read them without executing an operator.
 
@@ -58,8 +60,14 @@ not change the ``.infr`` wire format or the ``infr_graph_slot`` /
 ``infr_graph_node`` layouts. The legacy ``infr_blob_graph_plan``,
 ``infr_blob_graph_plan_preflight``, ``infr_blob_graph_build``,
 ``infr_blob_graph_to_runtime`` and ``infr_blob_graph_constants`` entry points
-remain valid; their default path is the P0 canonicalize pass, which reproduces
-the existing slot table, node table, operand order and parameter bytes.
+remain valid for fixed-shape images; their default path is the P0 canonicalize
+pass, which reproduces the existing slot table, node table, operand order and
+parameter bytes. An image carrying a bounded shape table refuses the unbound
+plan, preflight, report, build, build-plan and to-runtime entry points with
+``INFR_ERR_INVALID_ARGUMENT``: the caller must name one allowed shape through
+``infr_blob_graph_plan_shape`` and ``infr_blob_graph_build_shape``.
+``infr_blob_graph_constants`` remains usable because overrides name runtime slots
+only and never payload slots.
 
 The public records are append-only and carry ``struct_size`` / ``version``:
 
@@ -192,6 +200,40 @@ skip bound slots and refuse an unbound external declaration rather than copying
 an inline payload over it. The same v8 blob runs with identical output bits and
 zero-copy structure on the host and on the house ARMv7 Linux/QEMU target.
 
+.. _arch-shape-tables:
+
+Bounded shape tables (class E)
+-------------------------------
+
+A bounded shape table lets one artifact declare a finite set of allowed runtime
+shapes. It is carried as a ``shape_table`` META record (kind 8) with feature
+``shape_table@1``. Schema version 1 uses a 16-byte header (``INFRCHPS`` magic,
+schema, header size and entry count) followed by at most
+``INFR_SHAPE_TABLE_MAX_ENTRIES`` (16) entries; each entry has a u32 override
+count followed by 24-byte override records with ``slot_index``, ``rank`` and
+four dimensions. The container reader validates counts against the remaining
+payload without allocating.
+
+Overrides apply to runtime (payload-less) slots only; a constant slot keeps the
+shape defined by its payload bytes. Slot indices are strictly ascending, rank is
+1..4, dimensions past ``rank`` are zero and element counts must not overflow. An
+unknown schema or record version returns ``INFR_ERR_UNSUPPORTED``; a duplicate
+record, malformed payload, out-of-range count or constant-slot override returns
+``INFR_ERR_INVALID_ARGUMENT``.
+
+The public queries are ``infr_container_shape_table_count``,
+``infr_container_shape_slot_count`` and ``infr_container_shape_slot_at``, with
+``infr_shape_override`` describing one override. The graph-binding path adds
+``infr_blob_graph_shape_count``, ``infr_blob_graph_plan_shape`` and
+``infr_blob_graph_build_shape``. A bound plan reflects the overridden slot
+dimensions in layout, state and workspace floors; the bound build using the same
+index produces the same table geometry. The committed ``shape_min`` fixture
+illustrates the contract: allowed shapes ``[4]`` and ``[2048]`` require workspace
+floors of 48 and 24,576 B, so a 16 KiB profile refuses the larger shape while the
+default, M4 and SoC profiles accept it. A shape index outside the table is
+refused with ``INFR_ERR_INVALID_ARGUMENT`` before any table is written. Fixed-shape
+images keep the old plan and build path byte-for-byte.
+
 .. _arch-profile-capacity:
 
 Profiles and capacity boundaries
@@ -214,7 +256,12 @@ architecture macros:
 - ``include/infinfer/runtime/profile.h`` exposes ``infr_runtime_profile`` and
   ``infr_runtime_limits`` (profile id, hash, graph limits, registry capacity,
   rank and feature snapshot, budgets). ``infr_graph_init_profile`` verifies the
-  caller's header profile id/hash against the library before initializing.
+  caller's header profile id/hash against the library before initializing. The
+  feature snapshot covers build profile features such as tier, backends, ISA and
+  vector length; format capabilities such as ``shape_table@1`` are checked through
+  container requirements. For a shape-table image, compare the bound
+  ``infr_blob_graph_plan_shape`` result and memory floors with the profile limits
+  before allocating.
 - ``infr_plan_preflight`` and ``infr_blob_graph_plan_preflight`` compare a
   graph's required slot/node counts with the compiled profile before allocation;
   a shortfall returns ``INFR_ERR_BUFFER_TOO_SMALL`` with required and available

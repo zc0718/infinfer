@@ -42,6 +42,9 @@ Where to start
        :doc:`evidence/capability` (the generated matrix)
    * - Auditing a claim
      - :doc:`evidence/gallery` and :doc:`evidence/evidence`
+   * - Extending the runtime with a new model structure
+     - :doc:`development/add-a-structure-extension` — classes, carriers,
+       declarations, fixtures and compatibility limits
 
 Contents
 --------
@@ -112,6 +115,7 @@ Contents
    :caption: Development & provenance
 
    development/add-a-kernel
+   development/add-a-structure-extension
    development/reproducing-the-checks
    development/doc-conventions
 
