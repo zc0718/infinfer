@@ -374,7 +374,15 @@ struct op_row {
 
 inline constexpr op_row kOps[] = {
 #if defined(KAT_K_OPS_TABLE)
-#include KAT_K_OPS_TABLE
+/* `KAT_K_OPS_TABLE` is an unquoted path passed by the KAT build; the two-step
+ * stringify produces the `"..."` spelling `#include` needs and keeps cppcheck
+ * from reading the directive as an empty include.
+ *
+ * `KAT_K_OPS_TABLE` 是 KAT 构建传入的不带引号路径；两级字符串化给出 `#include`
+ * 需要的 `"..."` 拼法，也让 cppcheck 不会把这条指令读成空的 include。 */
+#define INFR_KAT_OPS_STR_(text) #text                  /* NOLINT(cppcoreguidelines-macro-usage) */
+#define INFR_KAT_OPS_STR(text) INFR_KAT_OPS_STR_(text) /* NOLINT(cppcoreguidelines-macro-usage) */
+#include INFR_KAT_OPS_STR(KAT_K_OPS_TABLE)
 #else
     {"relu", "relu_grad", false, 1U},
     {"exp", "exp_grad", true, 1U},

@@ -1538,8 +1538,14 @@ typedef struct infr_kernel_desc_v2 {
 /**
  * @brief [en] Declared tolerance class for one kernel cell.
  * @brief [zh] 单个内核格的声明容差类。
+ * @note [en] The NOLINT below is an ABI decision, not a style waiver: this is a C99/C11 header and C
+ *            has no fixed-underlying-type enum syntax, so narrowing the base type to `uint8_t`
+ *            would change the public ABI while this enum stays callable from C99 and C11.
+ * @note [zh] 下面的 NOLINT 是 ABI 决定而非风格豁免：本头文件必须能被 C99/C11 包含，而 C 没有
+ *            固定底层类型的枚举语法，把底层类型收窄到 `uint8_t` 会改变公开 ABI。
  * @since 0.1.0
  */
+/* NOLINTNEXTLINE(performance-enum-size) */
 typedef enum infr_kernel_tolerance {
     /** @brief [en] No tolerance declared. @brief [zh] 未声明容差。 */
     INFR_KERNEL_TOLERANCE_UNSPECIFIED = 0,

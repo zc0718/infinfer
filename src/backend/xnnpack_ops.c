@@ -169,7 +169,7 @@ static uint64_t xnn_hash_pointer(uint64_t hash, const void *pointer) {
 
 static uint64_t xnn_hash_f32(uint64_t hash, float value) {
     uint32_t bits = 0U;
-    memcpy(&bits, &value, sizeof(bits));
+    memcpy(&bits, &value, sizeof(bits)); /* DevSkim: ignore DS121708 */
     return xnn_hash_u64(hash, bits);
 }
 

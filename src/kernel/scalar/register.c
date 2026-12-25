@@ -69,7 +69,15 @@ infr_status infr_kernel_register_scalar(void) {
    * `dot` + `requant` 是量化卷积的两半，累加器是它们之间真实的接口，不是实现细节。 */
     static const infr_kernel_desc builtins[] = {
 #if defined(KAT_SCALAR_REGISTER_TABLE)
-#include KAT_SCALAR_REGISTER_TABLE
+/* Same two-step stringify as `contract.c`: the KAT build passes the trimmed
+ * register file as an unquoted path, and a macro that is the whole header name
+ * is what cppcheck cannot expand ("No header in #include").
+ *
+ * 与 `contract.c` 相同的两级字符串化：KAT 构建传入不带引号的裁剪注册表路径，
+ * 而 cppcheck 展开不了直接充当整个头文件名的宏（"No header in #include"）。 */
+#define INFR_KAT_STR_(text) #text              /* NOLINT(cppcoreguidelines-macro-usage) */
+#define INFR_KAT_STR(text) INFR_KAT_STR_(text) /* NOLINT(cppcoreguidelines-macro-usage) */
+#include INFR_KAT_STR(KAT_SCALAR_REGISTER_TABLE)
 #else
         /* INFR-REGISTRY:GENERATED-BEGIN (from src/kernel/matrix.yml; generated, do not edit) */
         {.name = "add",

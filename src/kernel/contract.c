@@ -8,7 +8,18 @@
  * 从 `src/spec/vocab.yml` 生成的算子与属性事实；下面的 C ABI 查询直接暴露
  * 它们，不再维护第二张手写表。 */
 #if defined(KAT_OP_FACTS_INCLUDE)
-#include KAT_OP_FACTS_INCLUDE
+/* The KAT build passes the trimmed facts file as an unquoted path; the two-step
+ * stringify produces the `"...inc"` spelling `#include` wants. Spelling it
+ * through a macro also keeps cppcheck from reading the directive as an empty
+ * `#include` ("No header in #include"): a checker cannot expand a macro that is
+ * itself the whole header name.
+ *
+ * KAT 构建传入的是不带引号的路径，两级字符串化给出 `#include` 需要的 `"...inc"`
+ * 拼法。经由宏拼写还让 cppcheck 不会把这条指令读成空的 `#include`
+ * （"No header in #include"）：检查器展开不了直接充当整个头文件名的宏。 */
+#define INFR_KAT_STR_(text) #text              /* NOLINT(cppcoreguidelines-macro-usage) */
+#define INFR_KAT_STR(text) INFR_KAT_STR_(text) /* NOLINT(cppcoreguidelines-macro-usage) */
+#include INFR_KAT_STR(KAT_OP_FACTS_INCLUDE)
 #else
 #include "op_generated.inc"
 #endif

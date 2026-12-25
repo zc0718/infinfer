@@ -435,11 +435,16 @@ def _trimmed_graph_flags(chain):
     facts_path = GENERATED / f"kat_{chain}_op_facts.inc"
     _write_if_changed(facts_path, "\n".join(facts) + "\n")
 
+    # Paths are passed **unquoted**: each consumer stringifies its macro in two
+    # steps before `#include`, which is the spelling cppcheck can expand and the
+    # compiler accepts.
+    # 路径**不带引号**传入：各消费方先做两级字符串化再 `#include`，这是 cppcheck
+    # 能展开、编译器也接受的拼法。
     flags = [
-        f'-DKAT_BUILTIN_HANDLERS_TABLE="{handler_path}"',
-        f'-DKAT_K_OPS_TABLE="{kops_path}"',
-        f'-DKAT_SCALAR_REGISTER_TABLE="{register_path}"',
-        f'-DKAT_OP_FACTS_INCLUDE="{facts_path}"',
+        f'-DKAT_BUILTIN_HANDLERS_TABLE={handler_path.as_posix()}',
+        f'-DKAT_K_OPS_TABLE={kops_path.as_posix()}',
+        f'-DKAT_SCALAR_REGISTER_TABLE={register_path.as_posix()}',
+        f'-DKAT_OP_FACTS_INCLUDE={facts_path.as_posix()}',
     ]
     _GRAPH_TRIM_FLAGS[chain] = flags
     return flags
@@ -460,7 +465,7 @@ def _trimmed_scalar_flags(chain):
             rows.append(entry.strip().rstrip(','))
     register_path = GENERATED / f"kat_{chain}_scalar_register.inc"
     _write_if_changed(register_path, ",\n".join(rows) + ",\n")
-    flags = [f'-DKAT_SCALAR_REGISTER_TABLE="{register_path}"']
+    flags = [f'-DKAT_SCALAR_REGISTER_TABLE={register_path.as_posix()}']
     _SCALAR_TRIM_FLAGS[chain] = flags
     return flags
 

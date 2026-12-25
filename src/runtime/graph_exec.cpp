@@ -48,7 +48,15 @@ struct builtin_handler_entry {
 
 const builtin_handler_entry kBuiltinHandlers[] = {
 #if defined(KAT_BUILTIN_HANDLERS_TABLE)
-#include KAT_BUILTIN_HANDLERS_TABLE
+/* The KAT build passes its trimmed handler table as an unquoted path; the
+ * two-step stringify turns it into the `"..."` spelling `#include` needs and
+ * keeps cppcheck from reading the directive as an empty include.
+ *
+ * KAT 构建传入不带引号的裁剪处理器表路径；两级字符串化把它变成 `#include`
+ * 需要的 `"..."` 拼法，也让 cppcheck 不会把这条指令读成空的 include。 */
+#define INFR_KAT_HANDLERS_STR_(text) #text                       /* NOLINT(cppcoreguidelines-macro-usage) */
+#define INFR_KAT_HANDLERS_STR(text) INFR_KAT_HANDLERS_STR_(text) /* NOLINT(cppcoreguidelines-macro-usage) */
+#include INFR_KAT_HANDLERS_STR(KAT_BUILTIN_HANDLERS_TABLE)
 #else
     {"relu", builtin_validate_generic, builtin_execute_generic, 0U},
     {"exp", builtin_validate_generic, builtin_execute_generic, 0U},
