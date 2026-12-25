@@ -43,7 +43,7 @@ bool contains_token(const char* list, const char* token) {
 } // namespace
 
 TEST(OpDescriptor, GeneratedDescriptorCoversOperatorsAndMatrixLinks) {
-    EXPECT_EQ(37U, infr_op_count());
+    EXPECT_EQ(39U, infr_op_count());
 
     const infr_op_descriptor* conv = infr_op_get_info(1U);
     ASSERT_NE(nullptr, conv);

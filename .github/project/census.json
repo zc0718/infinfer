@@ -591,6 +591,12 @@
     "composed/split/int8/none": [
       "GraphSplit/HalvingTheChannelAxisGivesTheEvenAndOddChannels"
     ],
+    "composed/stateful_scan/fp32/none": [
+      "StructureScan/MinimumFixtureMatchesTheRecurrence"
+    ],
+    "composed/sparse_conditional/fp32/none": [
+      "StructureRoute/GatePicksTheHigherScoreAndTiesGoToTheLowerBranch"
+    ],
     "leaky_relu_grad/fp32/none/scalar": [
       "GradLeakyRelu/MatchesCentralDifference"
     ],
