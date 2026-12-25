@@ -704,7 +704,8 @@ def sources(chain, tier=None, extra_sources=()):
         # links it next to the C++ graph initializer. The blob preflight path adds the reader and
         # container parser so the target proves the same cap rejection on a real v4 image.
         extra.append(ROOT / "src/runtime/profile.c")
-        extra.extend([ROOT / "src/format/blob_graph.cpp", ROOT / "src/format/container.c"])
+        extra.extend([ROOT / "src/format/blob_graph.cpp", ROOT / "src/format/shape_binding.cpp",
+                      ROOT / "src/format/container.c"])
     if chain in TIER_CHAINS:
         # Every `.c` of the tier, `register.c` included: the chain looks the rows up by name, so a
         # tier built without its registry cannot be compared at all.

@@ -1,0 +1,262 @@
+{
+  "schema": 1,
+  "id": "AX-3-structure-sample-shape-2026-12-25",
+  "metric": "structure_sample_shape_mvp_matrix",
+  "claim_level": "L0 structural / reference-arithmetic measurement (no accuracy, throughput or silicon claim)",
+  "question": "Do the AX-3 minimum fixtures (sample_min: one gather node over a non-square [2,5] f32 data slot read through a [4,2] i32 coordinate slot; shape_min: one add graph with a bounded shape table of [4] and [2048]) parse, plan, execute to independent references, refuse malformed inputs by name, and fit or reject the committed build profiles as declared?",
+  "hypothesis": "gather selects the referenced element and writes exactly 0.0 outside the data rectangle (no clamp, no wrap); a non-int32 coordinate operand, wrong ranks or wrong output extent are INVALID_ARGUMENT and f16 is UNSUPPORTED. shape_min binds one allowed shape at plan time: [4] plans 48 B workspace, [2048] plans 24576 B; unbound plan/build refuse a shape-table image, out-of-table indices and malformed tables are refused, and 24576 B rejects cortex-m23-32k (16384 B arena) while accepting cortex-m4-qemu (65536 B) and default/soc.",
+  "baseline": {
+    "commit": "5ad9a89",
+    "date": "2026-12-25",
+    "note": "last AX-2 + CI-fix commit: 39 operators (codes 0..38), no gather operator, no shape_table meta kind/feature, classes D and E planned in the extension ledger",
+    "vocab_ops": 39,
+    "tests": 866,
+    "coverage": {
+      "lines_hit": 10257,
+      "lines_found": 11267,
+      "percent": 91.04
+    },
+    "census": {
+      "graph_artifacts": 52,
+      "class_histogram": {
+        "A": 41,
+        "A+B": 7,
+        "A+B+G": 1,
+        "A+C": 1,
+        "A+G": 2
+      },
+      "unknown": 0,
+      "irregular_ops_seen": [],
+      "shape_table_artifacts": 0
+    }
+  },
+  "change": "AX-3: gather (op code 39, class D) in src/spec/vocab.yml + src/kernel/matrix.yml + src/runtime/structure_ops.cpp + src/format/blob_graph.cpp; bounded shape_table META record (kind 8) and feature shape_table@1 in src/spec/format.yml + src/format/container.c + include/infinfer/format/container.h; shape-bound plan/build APIs in include/infinfer/format/blob_graph.h + src/format/blob_graph.cpp; fixtures sample_min.infr / shape_min.infr with emitters; unit tests structure_sample_shape.cpp; extension ledger entries and census cell/rule",
+  "command": "python3 .github/project/structure_extension_gate.py --dump-matrix; python3 .github/project/qa/measure/structure_class_census.py; PATH=$HOME/venv/build/bin:$PATH conan create . -s build_type=Debug --build=missing --build='infinfer/*' -nr; python3 .github/project/qa/prep/emit_structure_sample.py --selftest --check; python3 .github/project/qa/prep/emit_structure_shape.py --selftest --check",
+  "date": "2026-12-25",
+  "host": {
+    "hostname": "HETAI",
+    "platform": "Linux-6.14.0-37-generic-x86_64-with-glibc2.39",
+    "python": "python 3.12.3"
+  },
+  "probe_script": ".github/project/structure_extension_gate.py",
+  "probe_sha256": "1032f2142ef6c546ba367688146a58ec47b4405ef7fe336b277c2f2dcd6015c8",
+  "toolchain": "python 3.12.3; gcc 13 (conan Debug build); clang-format 23.1.0; clang-tidy 23.1.0; profile facts via .github/project/profile_gate.py --dump-effective",
+  "profile": "default, cortex-m23-32k, cortex-m4-qemu, soc-aarch64-linux (metadata.json build_profiles)",
+  "target_level": "host (structural profile resolution + compiled unit tests on the host Debug build; per-profile target runs are the heavy profile-sweep check)",
+  "environment": {
+    "hostname": "HETAI",
+    "platform": "Linux-6.14.0-37-generic-x86_64-with-glibc2.39",
+    "python": "python 3.12.3"
+  },
+  "seeds": null,
+  "repeats": 2,
+  "inputs": {
+    "fixture_sample": "test_package/resources/format/sample_min.infr",
+    "fixture_sample_sha256": "36e1549e3ea0dae4cc175279f625e0009e1a24b0027594d0629d64834cca9d46",
+    "fixture_shape": "test_package/resources/format/shape_min.infr",
+    "fixture_shape_sha256": "ebb0ee6f9aa40b705fbe0da8edf03d77e7ffa5b0ba124ca16a479d3070a16068",
+    "emitter_sample": ".github/project/qa/prep/emit_structure_sample.py",
+    "emitter_shape": ".github/project/qa/prep/emit_structure_shape.py",
+    "census_script": ".github/project/qa/measure/structure_class_census.py",
+    "tests": "test_package/test/unit/structure_sample_shape.cpp"
+  },
+  "samples": [
+    {
+      "fixture": "sample_min",
+      "graph_version": 8,
+      "slots": 3,
+      "nodes": 4,
+      "edges": 6,
+      "plan_state_bytes": 0,
+      "plan_workspace_bytes": 88,
+      "reference_in_bounds": [
+        1.0,
+        50.0,
+        3.0,
+        20.0
+      ],
+      "reference_out_of_bounds": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "reference_mixed": [
+        50.0,
+        0.0,
+        0.0,
+        5.0
+      ]
+    },
+    {
+      "fixture": "shape_min",
+      "graph_version": 8,
+      "slots": 3,
+      "nodes": 4,
+      "edges": 6,
+      "shape_count": 2,
+      "shapes": [
+        {
+          "index": 0,
+          "extent": 4,
+          "workspace_bytes": 48,
+          "state_bytes": 0,
+          "executed": true
+        },
+        {
+          "index": 1,
+          "extent": 2048,
+          "workspace_bytes": 24576,
+          "state_bytes": 0,
+          "executed": true
+        }
+      ]
+    }
+  ],
+  "values": {
+    "vocab_ops": 40,
+    "tests": 870,
+    "tests_failed": 0,
+    "coverage": {
+      "lines_hit": 10581,
+      "lines_found": 11617,
+      "percent": 91.08
+    },
+    "census": {
+      "graph_artifacts": 54,
+      "class_histogram": {
+        "A": 41,
+        "A+B": 7,
+        "A+B+G": 1,
+        "A+C": 1,
+        "A+D": 1,
+        "A+E": 1,
+        "A+G": 2
+      },
+      "unknown": 0,
+      "irregular_ops_seen": [
+        "gather"
+      ],
+      "routing_ops_seen": [
+        "sparse_conditional"
+      ],
+      "shape_table_artifacts": 1,
+      "shape_table_entries": [
+        2
+      ]
+    },
+    "profile_matrix": {
+      "sample_min": {
+        "default": "accept",
+        "cortex-m23-32k": "accept",
+        "cortex-m4-qemu": "accept",
+        "soc-aarch64-linux": "accept"
+      },
+      "shape_min": {
+        "default": {
+          "verdict": "accept",
+          "arena_bytes": 0,
+          "reasons": []
+        },
+        "cortex-m23-32k": {
+          "verdict": "reject",
+          "arena_bytes": 16384,
+          "reasons": [
+            "arena_bytes 24576 > 16384"
+          ]
+        },
+        "cortex-m4-qemu": {
+          "verdict": "accept",
+          "arena_bytes": 65536,
+          "reasons": []
+        },
+        "soc-aarch64-linux": {
+          "verdict": "accept",
+          "arena_bytes": 524288,
+          "reasons": []
+        }
+      }
+    },
+    "refusals": [
+      {
+        "case": "non-int32 coordinate operand",
+        "status": "INVALID_ARGUMENT"
+      },
+      {
+        "case": "f16 data/output",
+        "status": "UNSUPPORTED"
+      },
+      {
+        "case": "data rank != 2 / index rank != 2 / index row width != 2",
+        "status": "INVALID_ARGUMENT"
+      },
+      {
+        "case": "static output extent != coordinate count",
+        "status": "INVALID_ARGUMENT"
+      },
+      {
+        "case": "slot table mutated after init",
+        "status": "INVALID_ARGUMENT"
+      },
+      {
+        "case": "out-of-table shape index",
+        "status": "INVALID_ARGUMENT"
+      },
+      {
+        "case": "unbound plan/build/plan_preflight/plan_report/build_plan/to_runtime on a shape-table image",
+        "status": "INVALID_ARGUMENT"
+      },
+      {
+        "case": "shape entry point on a fixed-shape artifact",
+        "status": "UNSUPPORTED"
+      },
+      {
+        "case": "unknown shape-table schema",
+        "status": "UNSUPPORTED"
+      },
+      {
+        "case": "zero/oversized entry_count, zero dim, non-ascending overrides, rank 0, padding dim != 0, trailing bytes, truncated header, magic mismatch, overflow dims",
+        "status": "INVALID_ARGUMENT"
+      },
+      {
+        "case": "shape override naming a slot outside the graph",
+        "status": "INVALID_ARGUMENT at blob_graph_open"
+      }
+    ]
+  },
+  "uncertainty": "deterministic parse and fixed-input execution; no sampling and no timing, so there is no statistical uncertainty. Workspace values come from plan floors (slot allocation rounded to 8 bytes); forward scratch is not included (neither fixture needs any).",
+  "reference": "gather answers written from the declared rule (in-bounds read, zero fill outside); shape_min reference is elementwise addition of exact small integers in f32. Census facts come from src/spec/vocab.yml op_descriptors/handler_modes, src/kernel/matrix.yml and metadata.json build_profiles.default.",
+  "tolerance": "exact structural equality and exact f32 equality on binary-exact small integers; no numeric tolerance is used or needed",
+  "result": "Both AX-3 minimum fixtures parse, plan, build, execute and refuse as declared; D and E move from planned to mvp in the extension ledger; 870/870 unit tests pass with 91.08% line coverage (floor 91.00%); census derives 54 graph artifacts with A 41 / A+B 7 / A+B+G 1 / A+C 1 / A+D 1 / A+E 1 / A+G 2, unknown 0.",
+  "failures": [
+    {
+      "attempt": "first build of StructureShape.TwoShapesPlanBuildAndExecuteLikeTheReference",
+      "failure": "expected edge_count 5 but the translation emits 6 (two input declarations, add's 2 inputs + 1 output, one output declaration)",
+      "fix": "kShapeEdges 5 -> 6; rerun green"
+    },
+    {
+      "attempt": "first malformed-table refusal run",
+      "failure": "why pointer asserted nullptr after a null-argument refusal; refuse() names the reason in *why",
+      "fix": "assert the named reason 'null argument' instead; rerun green"
+    },
+    {
+      "attempt": "coverage after adding E parser/APIs",
+      "failure": "line coverage fell to 90.82% (10558/11625) then 90.98% (10577/11625), below the 91.00% floor",
+      "fix": "added refusal/accessor/malformed-payload tests covering the new container and blob_graph branches, then moved the shape-binding helpers/wrappers into src/format/shape_binding.cpp to keep blob_graph.cpp under the per-TU stack limit; 10581/11617 = 91.08%"
+    }
+  ],
+  "limitations": [
+    "No Deformable attention, SAM prompt/memory, point-cloud kNN/GNN or 3DGS is implemented; gather is the D-class minimum.",
+    "Shape binding covers a bounded table of runtime-slot dim overrides only; constant/payload slots are refused, arbitrary dynamic shape and runtime re-planning are out of scope.",
+    "The profile verdict is derived from metadata.json build_profiles budgets (profile_gate --dump-effective) and the fixture's declared max workspace; no per-profile target binary was re-run for this record (heavy profile-sweep remains separate).",
+    "Census counts are structural facts only; nothing is timed and no model accuracy is claimed."
+  ],
+  "decision": "AX-3 is recorded as the D/E minimum MVP: classes D and E move from planned to mvp in the extension ledger, with fixtures, emitters, tests, refusal cases and the MCU/SoC profile difference recorded here. Wider dtype/quant cells, deformable/SAM-class D operators, general dynamic shape, and F (AX-4) stay future triggers.",
+  "not_claimed": [
+    "model accuracy",
+    "throughput",
+    "silicon results",
+    "support for general dynamic shapes",
+    "that a shape table can override payload-bearing constant slots"
+  ]
+}

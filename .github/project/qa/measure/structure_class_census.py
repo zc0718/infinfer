@@ -34,8 +34,10 @@ Classification rules (plan section 3.3 checklist mapped to observable facts):
                       lstm, lstm_fused, svdf, attention_cache, stateful_scan
   C sparse_conditional a routing/conditional op: sparse_conditional (the first,
                       added by AX-2)
-  D irregular_dataop  a data-dependent gather/sample op (none registered today)
-  E bounded_shape     a declared bounded shape table (no carrier exists yet)
+  D irregular_dataop  a data-dependent gather/sample op: handler in
+                      IRREGULAR_HANDLERS (gather, added by AX-3)
+  E bounded_shape     a declared bounded shape table: a META shape_table
+                      record (added by AX-3)
   F host_orchestration a host-side artifact, not a graph
   G deploy_envelope   external weights, a packed weight format, a required
                       backend/extension, or a graph exceeding the default
@@ -76,9 +78,9 @@ RECORD_PATH = ".github/project/qa/measure/structure_class_census.json"
 STATE_ROLES = {"state", "k_cache", "v_cache"}
 STATE_HANDLERS = {"lstm", "lstm_fused", "svdf", "attention_cache", "stateful_scan"}
 
-# D has no operator in the vocabulary today; C gained its first carrier in AX-2
-# (`sparse_conditional`).  The sets are checkable statements rather than comments,
-# and the record reports which handler matched.
+# C gained its first carrier in AX-2 (`sparse_conditional`) and D in AX-3
+# (`gather`).  The sets are checkable statements rather than comments, and the
+# record reports which handler matched.
 ROUTING_HANDLERS = {"moe", "topk", "route", "switch", "cond", "sparse_conditional"}
 IRREGULAR_HANDLERS = {"gather", "sample", "scatter", "deformable", "knn"}
 
@@ -121,6 +123,13 @@ def graph_and_container(blobfmt, data: bytes):
     meta_payload = next((payload for s_type, _flags, payload in sections
                          if s_type == blobfmt.SECTION_META), b"")
     records = blobfmt.decode_meta(meta_payload) if meta_payload else None
+    # Class E's carrier is the bounded shape table carried as a META record.
+    shape_table = None
+    if records:
+        shape_record = next((record for record in records
+                             if record["kind"] == blobfmt.META_KIND_SHAPE_TABLE), None)
+        if shape_record is not None:
+            shape_table = blobfmt.decode_shape_table(shape_record["payload"])
     # An empty STATE section is present in every container the writer emits, so
     # only a non-empty one is evidence of persistent state.
     state_payload = next((payload for s_type, _flags, payload in sections
@@ -131,6 +140,7 @@ def graph_and_container(blobfmt, data: bytes):
         "external_weights": len(blobfmt.container_external_table(data)),
         "plan_hint": blobfmt.container_plan_hint(data),
         "state_section": bool(state_payload),
+        "shape_table": shape_table,
     }
 
 
@@ -163,6 +173,7 @@ def inspect_artifact(blobfmt, sources: dict, path: pathlib.Path, root: pathlib.P
     quant_kinds = sorted({slot["quant"]["kind"] for slot in slots})
     external = container["external_weights"] if container else 0
     meta_records = container["meta_records"] if container else None
+    shape_table = container["shape_table"] if container else None
 
     g_reasons = []
     if external:
@@ -183,6 +194,8 @@ def inspect_artifact(blobfmt, sources: dict, path: pathlib.Path, root: pathlib.P
         classes.add("C")
     if irregular_ops:
         classes.add("D")
+    if shape_table:
+        classes.add("E")
     if g_reasons:
         classes.add("G")
 
@@ -217,6 +230,7 @@ def inspect_artifact(blobfmt, sources: dict, path: pathlib.Path, root: pathlib.P
                                      if "grad" not in sources["handler_modes"].get(h, set())),
         "external_weights": external,
         "plan_hint": bool(container and container["plan_hint"]),
+        "shape_table_entries": len(shape_table) if shape_table else 0,
         "classes": sorted(classes),
         "boundary_flags": boundary,
     }

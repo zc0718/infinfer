@@ -5,7 +5,7 @@
 version shape.  This gate proves three independent things agree on every field
 of every supported graph version:
 
-  * the product C++ decoder (`src/format/blob_graph.cpp` + `container.c`),
+  * the product C++ decoder (`src/format/blob_graph.cpp` + `container.c` + `shape_binding.cpp`),
     compiled together with only the two tiny helpers it needs;
   * the hand-written Python reader (`api/infinfer_import/blobfmt.py`);
   * the host test-header reader (`test_package/test/unit/blob_graph.hpp`);
@@ -705,6 +705,7 @@ def build_probe(scratch: pathlib.Path) -> pathlib.Path:
     for source, compiler, std in (
             ("src/format/container.c", cc, "-std=c11"),
             ("src/format/blob_graph.cpp", cxx, "-std=c++17"),
+            ("src/format/shape_binding.cpp", cxx, "-std=c++17"),
             (str(probe_src), cxx, "-std=c++17")):
         obj = scratch / (pathlib.Path(source).stem + ".o")
         subprocess.run([compiler, std, "-I" + str(ROOT / "include"), "-I" + str(ROOT),

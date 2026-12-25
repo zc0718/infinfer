@@ -598,6 +598,14 @@ def selftest() -> int:
     expect("a flipped profile matrix entry is red", bad, "profile_matrix[cortex-m23-32k]")
 
     bad = copy.deepcopy(base)
+    bad["extensions"][-1]["requires"]["features"].remove("shape_table@1")
+    expect("a shape-table feature omitted from the ledger is red", bad, "omits fixture feature")
+
+    bad = copy.deepcopy(base)
+    bad["extensions"][-1]["profile_matrix"]["cortex-m23-32k"] = "accept"
+    expect("claiming the small MCU accepts the large shape is red", bad, "profile_matrix[cortex-m23-32k]")
+
+    bad = copy.deepcopy(base)
     bad["refusals"] = [entry for entry in bad["refusals"] if entry.get("kind") != "capacity"]
     expect("dropping the capacity refusal is red", bad, "do not cover")
 

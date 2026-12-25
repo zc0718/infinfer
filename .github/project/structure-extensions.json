@@ -18,14 +18,14 @@
       "test": "test_package/test/unit/structure_scan_route.cpp::StructureRoute.GatePicksTheHigherScoreAndTiesGoToTheLowerBranch"
     },
     "D": {
-      "status": "planned",
-      "slice": "AX-3",
-      "why": "no data-dependent gather/sample operator exists in the vocabulary"
+      "status": "mvp",
+      "fixture": "test_package/resources/format/sample_min.infr",
+      "test": "test_package/test/unit/structure_sample_shape.cpp::StructureSample.MinimumFixtureGathersAndZeroFillsOutOfBounds"
     },
     "E": {
-      "status": "planned",
-      "slice": "AX-3",
-      "why": "no bounded shape-table carrier exists; the plan hint carries only slot/node/workspace integers"
+      "status": "mvp",
+      "fixture": "test_package/resources/format/shape_min.infr",
+      "test": "test_package/test/unit/structure_sample_shape.cpp::StructureShape.TwoShapesPlanBuildAndExecuteLikeTheReference"
     },
     "F": {
       "status": "planned",
@@ -41,12 +41,23 @@
   "extensions": [
     {
       "id": "deploy_min",
-      "structure_classes": ["A", "G"],
+      "structure_classes": [
+        "A",
+        "G"
+      ],
       "carrier": "envelope",
       "requires": {
-        "features": ["graph@8"],
-        "ops": ["input", "add", "output"],
-        "dtypes": ["f32"]
+        "features": [
+          "graph@8"
+        ],
+        "ops": [
+          "input",
+          "add",
+          "output"
+        ],
+        "dtypes": [
+          "f32"
+        ]
       },
       "shape": {
         "kind": "fixed",
@@ -64,8 +75,12 @@
         "stack_bytes": 0,
         "flash_bytes": 0
       },
-      "dtype_quant_cells": ["fp32/none"],
-      "handlers": ["add"],
+      "dtype_quant_cells": [
+        "fp32/none"
+      ],
+      "handlers": [
+        "add"
+      ],
       "backend": {
         "scalar_reference": "add"
       },
@@ -85,12 +100,23 @@
     },
     {
       "id": "scan_min",
-      "structure_classes": ["A", "B"],
+      "structure_classes": [
+        "A",
+        "B"
+      ],
       "carrier": "capsule",
       "requires": {
-        "features": ["graph@8"],
-        "ops": ["input", "stateful_scan", "output"],
-        "dtypes": ["f32"]
+        "features": [
+          "graph@8"
+        ],
+        "ops": [
+          "input",
+          "stateful_scan",
+          "output"
+        ],
+        "dtypes": [
+          "f32"
+        ]
       },
       "shape": {
         "kind": "bounded",
@@ -108,8 +134,12 @@
         "stack_bytes": 0,
         "flash_bytes": 0
       },
-      "dtype_quant_cells": ["fp32/none"],
-      "handlers": ["stateful_scan"],
+      "dtype_quant_cells": [
+        "fp32/none"
+      ],
+      "handlers": [
+        "stateful_scan"
+      ],
       "backend": {
         "scalar_reference": "stateful_scan"
       },
@@ -129,12 +159,23 @@
     },
     {
       "id": "route_min",
-      "structure_classes": ["A", "C"],
+      "structure_classes": [
+        "A",
+        "C"
+      ],
       "carrier": "capsule",
       "requires": {
-        "features": ["graph@8"],
-        "ops": ["input", "sparse_conditional", "output"],
-        "dtypes": ["f32"]
+        "features": [
+          "graph@8"
+        ],
+        "ops": [
+          "input",
+          "sparse_conditional",
+          "output"
+        ],
+        "dtypes": [
+          "f32"
+        ]
       },
       "shape": {
         "kind": "fixed",
@@ -152,8 +193,12 @@
         "stack_bytes": 0,
         "flash_bytes": 0
       },
-      "dtype_quant_cells": ["fp32/none"],
-      "handlers": ["sparse_conditional"],
+      "dtype_quant_cells": [
+        "fp32/none"
+      ],
+      "handlers": [
+        "sparse_conditional"
+      ],
       "backend": {
         "scalar_reference": "sparse_conditional"
       },
@@ -167,6 +212,126 @@
       "profile_matrix": {
         "default": "accept",
         "cortex-m23-32k": "accept",
+        "cortex-m4-qemu": "accept",
+        "soc-aarch64-linux": "accept"
+      }
+    },
+    {
+      "id": "sample_min",
+      "structure_classes": [
+        "A",
+        "D"
+      ],
+      "carrier": "capsule",
+      "requires": {
+        "features": [
+          "graph@8"
+        ],
+        "ops": [
+          "input",
+          "gather",
+          "output"
+        ],
+        "dtypes": [
+          "f32",
+          "i32"
+        ]
+      },
+      "shape": {
+        "kind": "fixed",
+        "slots": 3,
+        "nodes": 4
+      },
+      "state": {
+        "kind": "none",
+        "bytes": 0
+      },
+      "budget": {
+        "slots": 3,
+        "nodes": 4,
+        "arena_bytes": 0,
+        "stack_bytes": 0,
+        "flash_bytes": 0
+      },
+      "dtype_quant_cells": [
+        "fp32/none"
+      ],
+      "handlers": [
+        "gather"
+      ],
+      "backend": {
+        "scalar_reference": "gather"
+      },
+      "grad": "none",
+      "grad_reason": "the coordinate operand is runtime data and the matrix row declares no-grad: a reverse of a gather is a scatter-add no kernel can express yet",
+      "evidence": {
+        "fixture": "test_package/resources/format/sample_min.infr",
+        "emitter": ".github/project/qa/prep/emit_structure_sample.py",
+        "test": "test_package/test/unit/structure_sample_shape.cpp::StructureSample.MinimumFixtureGathersAndZeroFillsOutOfBounds"
+      },
+      "profile_matrix": {
+        "default": "accept",
+        "cortex-m23-32k": "accept",
+        "cortex-m4-qemu": "accept",
+        "soc-aarch64-linux": "accept"
+      }
+    },
+    {
+      "id": "shape_min",
+      "structure_classes": [
+        "A",
+        "E"
+      ],
+      "carrier": "capsule",
+      "requires": {
+        "features": [
+          "graph@8",
+          "shape_table@1"
+        ],
+        "ops": [
+          "input",
+          "add",
+          "output"
+        ],
+        "dtypes": [
+          "f32"
+        ]
+      },
+      "shape": {
+        "kind": "bounded",
+        "slots": 3,
+        "nodes": 4
+      },
+      "state": {
+        "kind": "none",
+        "bytes": 0
+      },
+      "budget": {
+        "slots": 3,
+        "nodes": 4,
+        "arena_bytes": 24576,
+        "stack_bytes": 0,
+        "flash_bytes": 0
+      },
+      "dtype_quant_cells": [
+        "fp32/none"
+      ],
+      "handlers": [
+        "add"
+      ],
+      "backend": {
+        "scalar_reference": "add"
+      },
+      "grad": "none",
+      "grad_reason": "shape binding is a plan-time layout choice, not an arithmetic operator: the add row keeps its own grad declaration and the E carrier adds none",
+      "evidence": {
+        "fixture": "test_package/resources/format/shape_min.infr",
+        "emitter": ".github/project/qa/prep/emit_structure_shape.py",
+        "test": "test_package/test/unit/structure_sample_shape.cpp::StructureShape.TwoShapesPlanBuildAndExecuteLikeTheReference"
+      },
+      "profile_matrix": {
+        "default": "accept",
+        "cortex-m23-32k": "reject",
         "cortex-m4-qemu": "accept",
         "soc-aarch64-linux": "accept"
       }
@@ -226,6 +391,6 @@
   ],
   "compat": {
     "corpus_root": "test_package/resources",
-    "corpus_sha256": "efa51117d9ba3b2c76de27ac34c46d00d86522bb4e2aeff1a11e071e75954201"
+    "corpus_sha256": "c293ec7ec07a487385370f44c179901063545b11864991702a0d794f2e9a0d02"
   }
 }
