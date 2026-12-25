@@ -38,39 +38,6 @@
  * 而不是全零。
  */
 
-/**
- * @brief [en] Layer normalisation over the trailing axes, with optional scale and bias.
- * @brief [zh] 在末尾那些轴上做 layer normalization，`scale` 与 `bias` 可选。
- * @param input [en] fp32/fp16 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
- * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32/fp16 张量。
- * @param scale [en] Optional tensor of `elem_count` equal to the product of the normalised
- *              extents (ONNX `Scale`), same dtype as `input`; NULL skips the multiply.
- * @param scale [zh] 可选的张量，`elem_count` 等于被归一化各维之积（ONNX 的 `Scale`），dtype 与
- *              `input` 相同；传 NULL 即跳过这一步乘法。
- * @param bias [en] Optional tensor of the same length and dtype as `input` (ONNX `B`); NULL
- *             skips the add.
- * @param bias [zh] 同长度、与 `input` 同 dtype 的可选张量（ONNX 的 `B`）；传 NULL 即跳过加法。
- * @param params [en] First normalised axis and epsilon.
- * @param params [zh] 被归一化的第一条轴与 epsilon。
- * @param output [en] Output with the input's shape and dtype; the data is overwritten.
- * @param output [zh] 形状与 dtype 均与输入相同的输出；数据会被覆盖。
- * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, an axis out of range, a shape
- *         mismatch, or a scale/bias length that is not the normalised extent;
- *         INFR_ERR_UNSUPPORTED for a dtype other than fp32/fp16 or mixed affine dtypes;
- *         INFR_ERR_NOT_IMPLEMENTED when a required f32 kernel is missing.
- * @note [en] FP16 is storage/IO only: the block is read as f32, mean/variance accumulate in f32
- *            in the same order as the f32 kernel chain, and the result rounds once with
- *            `infr_f16_from_f32`.
- * @note [zh] FP16 仅作存储/IO：块按 f32 读取，均值/方差按 f32 内核链的顺序在 f32 中累加，结果
- *            最后用 `infr_f16_from_f32` 舍入一次。
- * @note [en] Nine kernel calls per normalised block (plus one per optional tensor), independent of
- *            the block length: copy, sum, shift, mul, sum, shift, rsqrt, scale, and the optional
- *            mul/add. No workspace is needed because the normalised axes are the trailing ones.
- * @note [zh] 每个被归一化的块九次内核调用（每多一个可选张量再加一次），与块长无关：copy、sum、
- *            shift、mul、sum、shift、rsqrt、scale，以及可选的 mul/add。不需要工作区，因为被
- *            归一化的轴是末尾那几条。
- * @since 0.1.0
- */
 infr_status infr_layer_norm_f32(const infr_tensor* input, const infr_tensor* scale, const infr_tensor* bias,
                                 const infr_layer_norm_params* params, infr_tensor* output) {
     if (input == nullptr || params == nullptr || output == nullptr || input->data == nullptr ||

@@ -1,0 +1,35 @@
+/*!
+ * @example vendor-backend.cxx
+ *
+ * @par [en] Same `.infr` image, three backends: scalar, platform SIMD or an optional vendor library.
+ * @par [zh] 同一份 `.infr` 映像，三种后端：标量、平台 SIMD 或可选厂商库。
+ *
+ * @section vendor_backend_shows [en] What the example shows [zh] 这个例子展示了什么
+ * @par [en] The artifact does not change when the implementation tier changes. The program chooses
+ *      the tier once at init (`INFR_TIER_VENDOR` through `USE_VENDOR`) and opens and runs the same
+ *      image. The scalar reference remains the correctness definition; a cell the requested tier does
+ *      not implement falls back per cell to scalar.
+ * @par [zh] 实现档位变化时产物本身不变。程序在初始化时选择一次档位（通过 `USE_VENDOR` 选择
+ *      `INFR_TIER_VENDOR`），然后打开并运行同一份映像。标量参考仍是正确性定义；所请求档位未实现的格子
+ *      会逐格回退到标量。
+ *
+ * @section vendor_backend_run [en] Build and run [zh] 构建与运行
+ * @par [en] Build with `-DUSE_VENDOR=0` and `-DUSE_VENDOR=1`, link the matching library build and run
+ *      `vendor-backend <graph_model.infr>` on each. Compare the output; a missing vendor cell falls
+ *      back rather than failing the graph.
+ * @par [zh] 分别用 `-DUSE_VENDOR=0` 与 `-DUSE_VENDOR=1` 构建，链接对应的库构建，并各运行
+ *      `vendor-backend <graph_model.infr>`。比较输出；缺失的厂商格子会回退，而不是让整张图失败。
+ *
+ * @par [en] What it is not: not a vendor-silicon parity claim, not a speedup or wall-clock claim,
+ *      not every operator implemented by every backend, and not a runtime CPU probe. Build support
+ *      decides the tier policy.
+ * @par [zh] 不是什么：不是厂商硅片一致性主张，不是加速或墙钟时间主张，不是每个后端都实现每个算子，
+ *      也不是运行时 CPU 探测。构建支持决定档位策略。
+ *
+ * @include vendor-backend.cxx
+ *
+ * @note [en] Link the C++ and C archives produced by the documentation build or by Conan.
+ * @note [zh] 链接文档构建或 Conan 产出的 C++ 与 C 归档库。
+ *
+ * @since 0.1.0
+ */

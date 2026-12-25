@@ -95,36 +95,6 @@ infr_status infr_scalar_scale_i8(const void *const *inputs, void *const *outputs
     return INFR_OK;
 }
 
-/**
- * @brief [en] `y[i] = requant((a[i] - za) * (factor - zf))` with three per-tensor records.
- * @brief [zh] 三份逐张量记录下的 `y[i] = requant((a[i] - za) * (factor - zf))`。
- * @note [en] Like `infr_mul_i8_requant`, this is a graph helper rather than a kernel row:
- *            the kernel signature carries one `infr_quant`, while a quantised scalar multiply
- *            needs the input, factor and output steps. The factor is one byte, read once before
- *            the loop.
- * @note [zh] 与 `infr_mul_i8_requant` 相同，这是图辅助函数而不是内核行：内核签名只带一份
- *            `infr_quant`，而量化标量乘法需要输入、因子与输出三份步长。因子是一个字节，循环前
- *            读一次。
- * @param a [en] Input vector, `element_count` bytes; must not be NULL.
- * @param a [zh] 输入向量，`element_count` 字节；不得为 NULL。
- * @param factor [en] Quantised scalar factor byte.
- * @param factor [zh] 量化标量因子字节。
- * @param y [en] Output, `element_count` bytes; must not be NULL and may alias `a`.
- * @param y [zh] 输出，`element_count` 字节；不得为 NULL，可与 `a` 同区。
- * @param element_count [en] Number of elements.
- * @param element_count [zh] 元素个数。
- * @param a_quant [en] Input per-tensor record; must not be NULL.
- * @param a_quant [zh] 输入的逐张量记录；不得为 NULL。
- * @param factor_quant [en] Factor per-tensor record; must not be NULL.
- * @param factor_quant [zh] 因子的逐张量记录；不得为 NULL。
- * @param y_quant [en] Output per-tensor record; its zero point is added back.
- * @param y_quant [zh] 输出的逐张量记录；其零点被加回。
- * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for a null buffer; INFR_ERR_UNSUPPORTED for absent or
- *         per-channel records, or a ratio the fixed-point pair cannot hold.
- * @return INFR_OK；空缓冲时 INFR_ERR_INVALID_ARGUMENT；记录缺失或逐通道、或比率定点对
- *         装不下时 INFR_ERR_UNSUPPORTED。
- * @since 0.1.0
- */
 infr_status infr_scale_i8_requant(const int8_t *a, int8_t factor, int8_t *y, uint32_t element_count,
                                   const infr_quant *a_quant, const infr_quant *factor_quant,
                                   const infr_quant *y_quant) {

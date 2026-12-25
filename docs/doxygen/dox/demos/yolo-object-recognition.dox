@@ -1,0 +1,36 @@
+/*!
+ * @example yolo-object-recognition.cxx
+ *
+ * @par [en] YOLO in real photos and the device path: one portable detector graph followed by public NMS.
+ * @par [zh] 真实照片中的 YOLO 与设备路径：一张可移植检测图，随后调用公开 NMS。
+ *
+ * @section yolo_shows [en] What the example shows [zh] 这个例子展示了什么
+ * @par [en] The host reference runs a real YOLOX-Nano ONNX model (416x416, Apache-2.0) on COCO sample
+ *      images and keeps boxes at score threshold 0.25 and NMS IoU 0.45. The example's device path is the
+ *      same contract on a YOLO-style `.infr` graph: run one forward pass, read the `boxes` and `scores`
+ *      slots, and call `infr_nms_f32` with the same thresholds; no target-specific post-processing is needed.
+ * @par [zh] 宿主参考在三张 COCO 样本图上运行真实 YOLOX-Nano ONNX 模型（416x416，Apache-2.0），并保留分数阈值
+ *      0.25、NMS IoU 0.45 的框。示例的设备路径在同一契约上使用 YOLO 风格的 `.infr` 图：跑一次前向，读取
+ *      `boxes` 与 `scores` 槽，并以相同阈值调用 `infr_nms_f32`；不需要目标相关的后处理。
+ *
+ * @section yolo_run [en] Build and run [zh] 构建与运行
+ * @par [en] Convert the detector artifact to `.infr`, build the example against the installed package and
+ *      run `yolo-object-recognition <yolo_detector.infr>`. The program treats `boxes` as `[N, 4]` and
+ *      `scores` as `[N]`, selects boxes and prints the selected count.
+ * @par [zh] 将检测产物转换为 `.infr`，针对已安装的包构建本示例并运行
+ *      `yolo-object-recognition <yolo_detector.infr>`。程序把 `boxes` 视为 `[N, 4]`、`scores` 视为 `[N]`，
+ *      选择框并打印选中数量。
+ *
+ * @par [en] What it is not: not an mAP claim, not a physical-board result, not the exact YOLOX-Nano graph
+ *      exported to `.infr` yet, not a camera pipeline and not a fixed 30 fps promise. The host reference
+ *      and the emulated YOLO-style detector/NMS fixture are separate rungs.
+ * @par [zh] 不是什么：不是 mAP 主张，不是实体板结果，不是已经把精确的 YOLOX-Nano 图导出为 `.infr`，
+ *      不是相机流水线，也不是固定 30 fps 承诺。宿主参考与模拟的 YOLO 风格检测/NMS 夹具是两级的证据。
+ *
+ * @include yolo-object-recognition.cxx
+ *
+ * @note [en] Link the C++ and C archives produced by the documentation build or by Conan.
+ * @note [zh] 链接文档构建或 Conan 产出的 C++ 与 C 归档库。
+ *
+ * @since 0.1.0
+ */

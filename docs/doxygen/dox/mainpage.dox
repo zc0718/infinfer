@@ -45,6 +45,7 @@
  *     | `runtime/graph_exec.h` | initialising and running a graph in each mode |
  *     | `runtime/backend.h` | asking what the compiled-in vendor backend can do |
  *     | `runtime/kv_cache.h` | the key/value cache for decoder attention |
+ *     | `runtime/profile.h` | effective build profile, capacity limits and budgets |
  * @section headers_sec [zh] 头文件到入口的映射
  *     | 头文件 | 什么时候找它 |
  *     |--------|--------------|
@@ -60,6 +61,7 @@
  *     | `runtime/graph_exec.h` | 在各模式下初始化与运行图 |
  *     | `runtime/backend.h` | 询问编进来的厂商后端能做什么 |
  *     | `runtime/kv_cache.h` | 解码器注意力的键/值缓存 |
+ *     | `runtime/profile.h` | 有效构建 profile、容量上限与预算 |
  *
  * @section cases_sec [en] Application stories
  *     The reference side includes compiling standalone programs for the same
@@ -76,9 +78,15 @@
  *     \li `adaptive-thermal.cxx` — the same learner on a 100 ms thermal plant.
  *     \li `nn-mab.cxx` — a neural contextual bandit over public Treasury yields.
  *     \li `digit-recognizer.cxx` — a trained 37,160 B MNIST CNN on the public graph API.
- *     \li `vision-detector.cxx` — the advanced detector-plus-NMS branch.
  *     \li `real-time-audio.cxx` — two int8 operator calls for a keyword model.
  *     \li `mcu-llm.cxx` — one prompt pass of an int8-weight decoder graph blob.
+ *     \li `mobilenet-vision.cxx` — a real MobileNetV3-Small backbone whose arena follows input resolution while the blob stays fixed.
+ *     \li `motor-aging.cxx` — one self-supervised update of a 31-parameter inverse-dynamics head.
+ *     \li `profile-fit.cxx` — a decoder plan preflight against compiled profile capacities.
+ *     \li `vendor-backend.cxx` — the same `.infr` image under the default or vendor tier policy.
+ *     \li `yolo-object-recognition.cxx` — a detector graph followed by the public NMS call.
+ *     The Showcase site groups these programs with the same measured boundaries,
+ *     including real TFLite Micro WAV evidence on the keyword story.
  * @section cases_sec [zh] 应用故事
  *     参考侧包含与任务站相同应用故事的可编译独立程序；每个配套页都带有共享图与
  *     测量边界。设备侧的 C/C++ 示例见任务站的 Showcase。
@@ -90,9 +98,14 @@
  *     \li `adaptive-thermal.cxx` —— 同一学习器用于 100 ms 热对象。
  *     \li `nn-mab.cxx` —— 公开国债收益率上的神经上下文老虎机。
  *     \li `digit-recognizer.cxx` —— 经公开图 API 跑训练好的 37,160 B MNIST CNN。
- *     \li `vision-detector.cxx` —— 进阶的检测器加 NMS 分支。
  *     \li `real-time-audio.cxx` —— 关键词模型的两次 int8 算子调用。
  *     \li `mcu-llm.cxx` —— int8 权重解码器图 blob 的一次整段前向。
+ *     \li `mobilenet-vision.cxx` —— 真实 MobileNetV3-Small 骨干：arena 随输入分辨率变化而 blob 固定。
+ *     \li `motor-aging.cxx` —— 31 参数逆动力学头的一次自监督更新。
+ *     \li `profile-fit.cxx` —— 解码器计划对编译入 profile 容量的预检。
+ *     \li `vendor-backend.cxx` —— 同一份 `.infr` 映像在默认或厂商档位策略下运行。
+ *     \li `yolo-object-recognition.cxx` —— 检测图之后调用公开 NMS。
+ *     任务站 Showcase 按相同的测量边界组织这些程序，关键词故事还带有真实 TFLite Micro WAV 证据。
  *
  * @section status_sec [en] Status codes
  *     Every fallible call returns `infr_status`. `INFR_OK` is zero; the four

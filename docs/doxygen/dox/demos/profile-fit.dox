@@ -1,0 +1,37 @@
+/*!
+ * @example profile-fit.cxx
+ *
+ * @par [en] Plan first, flash second: compare a real decoder demand with the capacities compiled into a profile.
+ * @par [zh] 先计划、后烧录：把真实解码器需求与编译入 profile 的容量进行对照。
+ *
+ * @section profile_fit_shows [en] What the example shows [zh] 这个例子展示了什么
+ * @par [en] A real 8-layer F16 decoder plan asks for 289 slots, 195 nodes and 569 operand entries.
+ *      The committed 256-slot profile reports a 33-slot deficit; the 512-slot SoC profile fits with
+ *      90,624 B of workspace headroom against its 524,288 B arena budget. A demand-driven sweep finds
+ *      the minimum feasible envelope at 289x195 without editing repository profiles.
+ * @par [zh] 真实 8 层 F16 解码器计划需要 289 个槽、195 个节点与 569 个操作数条目。已提交的 256 槽 profile
+ *      报告缺少 33 个槽；512 槽 SoC profile 放得下，相对 524,288 B 的 arena 预算还剩 90,624 B 工作区余量。
+ *      需求驱动的扫描在不修改仓库 profile 的前提下找到最小可行包络 289x195。
+ *
+ * @section profile_fit_run [en] Build and run [zh] 构建与运行
+ * @par [en] Build the example with the same effective profile as the library and run
+ *      `profile-fit <decoder.infr>`. It prints the profile id, needed capacity, available capacity and
+ *      deficit. With the 256-slot profile it exits 2 after printing the refusal; with the 512-slot
+ *      profile it reports zero deficit and the headroom.
+ * @par [zh] 用与库相同的有效 profile 构建本示例并运行 `profile-fit <decoder.infr>`。它打印 profile id、
+ *      需求容量、可用容量与缺口。使用 256 槽 profile 时，打印拒绝原因后以 2 退出；使用 512 槽 profile 时，
+ *      报告零缺口与余量。
+ *
+ * @par [en] What it is not: not token generation, not decode-with-cache, not an accuracy or chip-timing
+ *      claim, and not automatic runtime profile selection. The plan is structural: external weight payloads
+ *      are declared but not loaded, and the sweep writes a recommendation only.
+ * @par [zh] 不是什么：不是 token 生成，不是带缓存的解码，不是精度或芯片计时主张，也不是运行时自动选择 profile。
+ *      计划是结构性的：外部权重载荷只被声明而不加载，扫描只写建议记录。
+ *
+ * @include profile-fit.cxx
+ *
+ * @note [en] Link the C++ and C archives produced by the documentation build or by Conan.
+ * @note [zh] 链接文档构建或 Conan 产出的 C++ 与 C 归档库。
+ *
+ * @since 0.1.0
+ */

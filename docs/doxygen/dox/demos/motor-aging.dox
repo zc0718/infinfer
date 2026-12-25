@@ -1,0 +1,36 @@
+/*!
+ * @example motor-aging.cxx
+ *
+ * @par [en] On-device fine-tuning without a teacher: a compact inverse-dynamics head follows a simulated motor as it ages.
+ * @par [zh] 没有教师信号的端侧微调：紧致逆动力学头跟踪一台逐渐老化的仿真电机。
+ *
+ * @section motor_aging_shows [en] What the example shows [zh] 这个例子展示了什么
+ * @par [en] The head is a 14-slot, 8-node graph in `INFR_GRAPH_STEP` mode with 31 trainable floats
+ *      in three parameter slots. Each control tick forms four features from measured speed and
+ *      acceleration, runs forward, uses the applied voltage as the target, back-propagates and applies
+ *      one SGD step. In the deterministic one-hour simulation the frozen head's 100 rad/s static error
+ *      grows to 17.5 rad/s while the fine-tuned head finishes at 0.0097 rad/s.
+ * @par [zh] 该头是 `INFR_GRAPH_STEP` 模式的 14 槽、8 节点图，在三个参数槽里共有 31 个可训练 float。
+ *      每个控制节拍从测得的速度与加速度形成四个特征，跑前向、用刚施加的电压作目标，反向传播并执行一步 SGD。
+ *      在确定性的一小时仿真中，冻结头的 100 rad/s 静差增长到 17.5 rad/s，而微调头最终为 0.0097 rad/s。
+ *
+ * @section motor_aging_run [en] Build and run [zh] 构建与运行
+ * @par [en] Build the example against the installed package and run it on the host, or move the same
+ *      public calls into an application firmware loop. The example performs one complete
+ *      forward/backward/step tick; the application owns the motor model and encoder read.
+ * @par [zh] 针对已安装的包构建本示例并在宿主运行，或把同样的公开调用搬进应用固件循环。示例执行一个完整的
+ *      前向/反向/步进节拍；电机模型与编码器读取归应用所有。
+ *
+ * @par [en] What it is not: not a physical motor wear test, not a noise or stability proof, not
+ *      parameter identification and not a target timing result. The one-hour run is a deterministic
+ *      simulated aging profile, not a bench endurance test.
+ * @par [zh] 不是什么：不是实体电机磨损试验，不是噪声或稳定性证明，不是参数辨识，也不是目标端时序结果。
+ *      一小时运行是确定性的仿真老化曲线，不是台架耐久试验。
+ *
+ * @include motor-aging.cxx
+ *
+ * @note [en] Link the C++ and C archives produced by the documentation build or by Conan.
+ * @note [zh] 链接文档构建或 Conan 产出的 C++ 与 C 归档库。
+ *
+ * @since 0.1.0
+ */

@@ -1018,10 +1018,10 @@ infr_status infr_graph_set_trainable(infr_graph *graph, const uint32_t *slots, u
 uint32_t infr_graph_velocity_floats(const infr_graph *graph);
 
 /**
- * @brief [en] One SGD step with momentum: `v = momentum * v + grad[p]; p -=
- * learning_rate * v`.
- * @brief [zh] 带动量的一步 SGD：`v = momentum * v + grad[p]; p -= learning_rate
- * * v`。
+ * @brief [en] One SGD step with momentum:
+ *            `v = momentum * v + grad[p]; p -= learning_rate * v`.
+ * @brief [zh] 带动量的一步 SGD：
+ *            `v = momentum * v + grad[p]; p -= learning_rate * v`。
  * @param graph [en] Initialised, non-`EVAL` graph; must not be null.
  * @param graph [zh] 已初始化且非 `EVAL` 的图；不得为空。
  * @param learning_rate [en] Step size; finite and positive.

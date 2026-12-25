@@ -50,11 +50,11 @@
  * \image html ALL_nn_mab.png "公开国债收益率样本上的累计财富与 60 日神经 UCB 选臂份额；宿主机代理，不是投资建议" width=760
  *
  * @section nn_mab_run [en] Build and run [zh] 构建与运行
- * @par [en] Run `python3 docs/sphinx/scripts/nn_mab_case/run_case.py --refresh --check`. It downloads the official
- *      Treasury CSV into the local cache, builds the library and demo with the documented plain-compiler flags,
- *      runs the demo, prints the summary and requires two reruns to produce byte-identical matrix and trace files.
- * @par [zh] 运行 `python3 docs/sphinx/scripts/nn_mab_case/run_case.py --refresh --check`。它把官方财政部 CSV 下载到本地
- *      缓存，用文档化的纯编译器参数构建库与示例，运行示例、打印摘要，并要求两次运行产生逐字节相同的矩阵与轨迹文件。
+ * @par [en] Normalise the official Treasury daily par-yield CSV to `Date,3 Mo,2 Yr,10 Yr`, build the library and
+ *      demo with the documented plain-compiler flags, then run the demo and print the summary. Requiring two
+ *      reruns to produce byte-identical matrix and trace files is the reproducibility check.
+ * @par [zh] 把官方财政部每日平价收益率 CSV 规范化为 `Date,3 Mo,2 Yr,10 Yr`，用文档化的纯编译器参数构建库与示例，
+ *      运行示例并打印摘要；要求两次运行产生逐字节相同的矩阵与轨迹文件，作为可复现性检查。
  *
  * @par [en] What it is not: not a trading system, not investment advice, not a claim of alpha, not a cost or slippage
  *      model, not a target timing measurement, and not general training. The arms are duration-approximated proxies;

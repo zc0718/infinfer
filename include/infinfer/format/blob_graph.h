@@ -29,7 +29,7 @@ extern "C" {
  *            what the library writes" was a question the QA tree answered about itself, where a
  *            writer and a reader are free to share the same misunderstanding.
  * @note [zh] 这个头文件回答的是"库能执行图、却读不了自己的文件"。在它之前唯一的解码器住在 QA
- *           树里（`.github/project/qa/kat/blob_graph.c`），于是拿着 `.onnx` 的消费者必须把测试
+ *           树里（ `.github/project/qa/kat/blob_graph.c` ），于是拿着 `.onnx` 的消费者必须把测试
  *           设施搬进自己项目才能开始；更糟的是，"库能不能读自己写的东西"由 QA 树自证——写器和读器
  *           可以共享同一个误解。
  *
@@ -531,7 +531,7 @@ typedef struct infr_plan_decision {
  *            comparison, not a guess. A container's advisory plan-hint section is validated when it
  *            is present: malformed/duplicate/bad-CRC hints are refused, while an absent, empty,
  *            legacy or unknown-schema hint remains advisory and does not block opening.
- * @note [zh] 两种形态都接受：容器（`.infr` 就是）与裸图映像（ONNX 导入器包容器之前写的东西）。
+ * @note [zh] 两种形态都接受：容器（ `.infr` 就是）与裸图映像（ONNX 导入器包容器之前写的东西）。
  *           区分靠魔数比较，不靠猜。
  *
  * @note [en] v7 keeps v6's slot and node record shapes and appends stored dtype codes `4=F16` and

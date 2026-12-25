@@ -70,33 +70,6 @@ void clip_in_place(float* data, uint32_t count, float limit) {
 
 } // namespace
 
-/**
- * @brief [en] One LSTM step, shaped exactly like `onnx.LSTM` with `seq_length == 1`.
- * @brief [zh] 一次 LSTM 步进，形状与 `seq_length == 1` 的 `onnx.LSTM` 完全一致。
- * @param x [en] fp32 `[batch, input_size]`; ONNX `X` at `seq_length == 1`.
- * @param x [zh] fp32 `[batch, input_size]`；即 `seq_length == 1` 时的 ONNX `X`。
- * @param w [en] ONNX `W`: `[dirs, 4*hidden, input_size]`.
- * @param w [zh] ONNX 的 `W`：`[dirs, 4*hidden, input_size]`。
- * @param r [en] ONNX `R`: `[dirs, 4*hidden, hidden]`.
- * @param r [zh] ONNX 的 `R`：`[dirs, 4*hidden, hidden]`。
- * @param b [en] Optional ONNX `B`: `[dirs, 8*hidden]`; the two halves are summed here.
- * @param b [zh] 可选的 ONNX `B`：`[dirs, 8*hidden]`；两半在这里相加。
- * @param h [en] ONNX `initial_h`: `[dirs, batch, hidden]`; may alias `h_out`.
- * @param h [zh] ONNX 的 `initial_h`：`[dirs, batch, hidden]`；可与 `h_out` 同一块内存。
- * @param c [en] ONNX `initial_c`: `[dirs, batch, hidden]`; may alias `c_out`.
- * @param c [zh] ONNX 的 `initial_c`：`[dirs, batch, hidden]`；可与 `c_out` 同一块内存。
- * @param p [en] Optional ONNX `P`: `[dirs, 3*hidden]`, order `i, o, f`.
- * @param p [zh] 可选的 ONNX `P`：`[dirs, 3*hidden]`，顺序 `i, o, f`。
- * @param params [en] Hidden width, direction count (only 1) and the clip threshold.
- * @param params [zh] 隐藏宽度、方向数（只允许 1）与钳位阈值。
- * @param h_out [en] `Y_h`: `[dirs, batch, hidden]`.
- * @param h_out [zh] `Y_h`：`[dirs, batch, hidden]`。
- * @param c_out [en] `Y_c`: `[dirs, batch, hidden]`.
- * @param c_out [zh] `Y_c`：`[dirs, batch, hidden]`。
- * @param workspace [en] Scratch source; must hold `8 * hidden` floats.
- * @param workspace [zh] 临时空间来源；需能放下 `8 * hidden` 个 float。
- * @since 0.1.0
- */
 infr_status infr_lstm_f32(const infr_tensor* x, const infr_tensor* w, const infr_tensor* r, const infr_tensor* b,
                           const infr_tensor* h, const infr_tensor* c, const infr_tensor* p,
                           const infr_lstm_params* params, infr_tensor* h_out, infr_tensor* c_out,

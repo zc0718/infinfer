@@ -56,23 +56,6 @@
  * **检查**输出张量的量化是否如此，并对要求其它约定的模型拒绝执行，而不是写出含义不同的字节。
  */
 
-/**
- * @brief [en] Softmax over one axis: `exp(x - max(x)) / sum(exp(x - max(x)))`.
- * @brief [zh] 对一条轴做 softmax：`exp(x - max(x)) / sum(exp(x - max(x)))`。
- * @param input [en] fp32 tensor of rank 1..`INFR_TENSOR_MAX_RANK`.
- * @param input [zh] 秩为 1..`INFR_TENSOR_MAX_RANK` 的 fp32 张量。
- * @param params [en] The axis to normalise over.
- * @param params [zh] 被归一化的那条轴。
- * @param output [en] fp32 output with the input's shape; the data is overwritten.
- * @param output [zh] 形状与输入相同的 fp32 输出；数据会被覆盖。
- * @param workspace [en] Scratch source; must hold `dim(axis) + 2` floats.
- * @param workspace [zh] 临时空间来源；需能放下 `dim(axis) + 2` 个 float。
- * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, an axis out of range or a shape
- *         mismatch; INFR_ERR_UNSUPPORTED for a non-fp32 tensor; INFR_ERR_BUFFER_TOO_SMALL when the
- *         workspace cannot hold one slice plus two scalars; INFR_ERR_NOT_IMPLEMENTED when a
- *         required kernel is missing.
- * @since 0.1.0
- */
 infr_status infr_softmax_f32(const infr_tensor* input, const infr_softmax_params* params, infr_tensor* output,
                              infr_workspace* workspace) {
     if (input == nullptr || params == nullptr || output == nullptr || workspace == nullptr || input->data == nullptr ||

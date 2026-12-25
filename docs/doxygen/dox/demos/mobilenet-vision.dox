@@ -1,0 +1,37 @@
+/*!
+ * @example mobilenet-vision.cxx
+ *
+ * @par [en] A real MobileNetV3-Small backbone in one `.infr` image: one forward pass and a resolution-driven memory decision.
+ * @par [zh] 一张 `.infr` 映像里的真实 MobileNetV3-Small 骨干：一次前向，以及由分辨率决定的显存决策。
+ *
+ * @section mobilenet_shows [en] What the example shows [zh] 这个例子展示了什么
+ * @par [en] The committed backbone has 568,224 parameters; the exported blob stays fixed while the
+ *      input resolution changes the peak activation arena. On the host sweep, 96x96 needs 105,984 arena
+ *      floats and 32x32 needs 11,776, while the blob is byte-identical (10,112,128 B) across the seven
+ *      resolutions. Emulated Cortex-M4 and Cortex-M7 runs of the backbone are bit-identical to the host.
+ * @par [zh] 已提交骨干有 568,224 个参数；导出的 blob 保持不变，而输入分辨率改变峰值激活 arena。宿主扫描中，
+ *      96x96 需要 105,984 个 arena float，32x32 需要 11,776；blob 在七个分辨率上逐字节相同（10,112,128 B）。
+ *      模拟 Cortex-M4 与 Cortex-M7 上的骨干运行与宿主逐位一致。
+ *
+ * @section mobilenet_run [en] Build and run [zh] 构建与运行
+ * @par [en] Convert the artifact with `xxd -i mobilenet.infr > mobilenet.h` on a board, or pass the
+ *      `.infr` path to the host example: `mobilenet-vision <mobilenet.infr>`. The example opens the
+ *      blob, plans and builds the graph, copies constants, seals the state leg and runs one forward pass.
+ *      The caller supplies the input slot; the committed fixture names it `input` and reads `logits`.
+ * @par [zh] 上板时用 `xxd -i mobilenet.infr > mobilenet.h` 转换产物；宿主示例直接接受 `.infr` 路径：
+ *      `mobilenet-vision <mobilenet.infr>`。示例打开 blob、规划并构建图、拷贝常量、封存状态腿并跑一次前向。
+ *      调用方提供输入槽；已提交夹具将其命名为 `input`，输出槽名为 `logits`。
+ *
+ * @par [en] What it is not: not an ImageNet accuracy benchmark, not a target run of all seven resolutions,
+ *      not a chip-memory datasheet and not a latency or throughput claim. The resolution sweep is host-only,
+ *      and the target run covers the backbone without the 1000-class head.
+ * @par [zh] 不是什么：不是 ImageNet 精度基准，不是七个分辨率的目标端运行，不是芯片内存手册，也不是时延或吞吐主张。
+ *      分辨率扫描只在宿主完成，目标端运行覆盖的是不含 1000 类分类头的骨干。
+ *
+ * @include mobilenet-vision.cxx
+ *
+ * @note [en] Link the C++ and C archives produced by the documentation build or by Conan.
+ * @note [zh] 链接文档构建或 Conan 产出的 C++ 与 C 归档库。
+ *
+ * @since 0.1.0
+ */

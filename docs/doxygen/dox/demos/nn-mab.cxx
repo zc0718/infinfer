@@ -9,7 +9,7 @@
 //
 // Usage: nn-mab <treasury_yields.csv> <output-dir>
 // The CSV is the public U.S. Treasury daily par yield curve, normalised to
-// `Date,3 Mo,2 Yr,10 Yr` by docs/sphinx/scripts/nn_mab_case/run_case.py.
+// `Date,3 Mo,2 Yr,10 Yr` for this example.
 #include <infinfer/infinfer.h>
 
 #include <cmath>

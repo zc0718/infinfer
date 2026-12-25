@@ -45,8 +45,8 @@ extern "C" {
  *            zero-change scaffold contract is worth more than a tidy configuration that reads
  *            slightly better.
  * @note [zh] 本头文件里每个枚举都带 `NOLINT(performance-enum-size)`，理由在语言限制而不在偏好。那条
- *            检查的建议是「用 `std::uint8_t` 作基类型」，这是 **C++ 专有**写法：`typedef enum :
- *            uint8_t` 在 C99 里不解析，而本头就是 C ABI——C99 头文件检查是**故意**要求它按
+ *            检查的建议是「用 `std::uint8_t` 作基类型」，这是 **C++ 专有**写法：
+ *            `typedef enum : uint8_t` 在 C99 里不解析，而本头就是 C ABI——C99 头文件检查是**故意**要求它按
  *            C99 过的。从 C 里把枚举变窄只剩 `-fshort-enums` 一条路，那是一次性改变所有枚举的 ABI
  *            决定，不是逐个枚举的决定。抑制写在这里而不是 `.github/misc/.clang-tidy` 是刻意的：那个
  *            文件属于模板，而「脚手架零变更」这份契约比一份读起来顺一点的 tidy 配置更值钱。
@@ -702,9 +702,9 @@ typedef struct infr_quant {
     int32_t zero_point;
     /**
    * @brief [en] Resolved requantization multiplier for dot-product kernels:
-   * `(scale_a * scale_b) / scale_out`, or 0 for kernels that do not requantize.
-   * @brief [zh] 点积内核的已解析再量化乘子：`(scale_a * scale_b) /
-   * scale_out`；不做再量化的内核为 0。
+   *            `(scale_a * scale_b) / scale_out`, or 0 for kernels that do not requantize.
+   * @brief [zh] 点积内核的已解析再量化乘子：
+   *            `(scale_a * scale_b) / scale_out`；不做再量化的内核为 0。
    * @note [en] Stored as the *resolved ratio* on purpose: a dot-product kernel
    * multiplies its accumulator once and never divides, and a non-positive value
    * is rejected rather than silently zeroing the output. Only dot-product
@@ -1646,10 +1646,14 @@ infr_status infr_kernel_execute(const infr_kernel_desc *kernel, const infr_kerne
 /**
  * @brief [en] Query the matrix-derived capability record for one kernel cell.
  * @brief [zh] 查询单个内核格由矩阵派生的能力记录。
- * @param name [en] Matrix kernel name. @param name [zh] 矩阵 kernel 名。
- * @param dtype [en] Element type. @param dtype [zh] 元素类型。
- * @param quant [en] Quantisation scheme. @param quant [zh] 量化方案。
- * @param tier [en] Requested implementation tier. @param tier [zh] 请求的实现档位。
+ * @param name [en] Matrix kernel name.
+ * @param name [zh] 矩阵 kernel 名。
+ * @param dtype [en] Element type.
+ * @param dtype [zh] 元素类型。
+ * @param quant [en] Quantisation scheme.
+ * @param quant [zh] 量化方案。
+ * @param tier [en] Requested implementation tier.
+ * @param tier [zh] 请求的实现档位。
  * @param out [en] Destination; `struct_size` may be zero or at least `sizeof(*out)`.
  * @param out [zh] 输出；`struct_size` 可为 0 或至少为 `sizeof(*out)`。
  * @return [en] INFR_OK for a declared cell (with or without a registered body in

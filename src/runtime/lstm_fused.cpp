@@ -60,25 +60,6 @@ const char* first_unsupported_optional(const infr_lstm_fused_weights& weights) {
 
 } // namespace
 
-/**
- * @brief [en] A whole unrolled sequence of one fused LSTM layer.
- * @brief [zh] 一层 fused LSTM 的整条展开序列。
- * @param input [en] fp32 `[1, T, I]`.
- * @param input [zh] fp32 `[1, T, I]`。
- * @param initial_output_state [en] fp32 `[1, H]`.
- * @param initial_output_state [zh] fp32 `[1, H]`。
- * @param initial_cell_state [en] fp32 `[1, H]`.
- * @param initial_cell_state [zh] fp32 `[1, H]`。
- * @param weights [en] The four gate matrices, four recurrent matrices, four biases.
- * @param weights [zh] 四个门矩阵、四个循环矩阵、四个偏置。
- * @param params [en] `T`, `I`, `H`.
- * @param params [zh] `T`、`I`、`H`。
- * @param output [en] fp32 `[1, T, H]`.
- * @param output [zh] fp32 `[1, T, H]`。
- * @param workspace [en] `10 * H` floats.
- * @param workspace [zh] `10 * H` 个 float。
- * @since 0.1.0
- */
 infr_status infr_lstm_fused_f32(const infr_tensor* input, const infr_tensor* initial_output_state,
                                 const infr_tensor* initial_cell_state, const infr_lstm_fused_weights* weights,
                                 const infr_lstm_fused_params* params, infr_tensor* output, infr_workspace* workspace) {
