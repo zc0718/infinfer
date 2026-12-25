@@ -18,7 +18,7 @@
       "training framework"
     ],
     "public_abi": "Tokenizer, chat template and sampler remain non-ABI examples in test_package/workspace (M1); LLM decoder inference graphs are in scope.",
-    "doc": "docs/sphinx/source/architecture/llm-architecture-coverage.rst"
+    "doc": "docs/sphinx/source/architecture/model-boundaries.rst"
   },
   "canonical_landing": "minimind-decode",
   "canonical_model": "minimind-3",

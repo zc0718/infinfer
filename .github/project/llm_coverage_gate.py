@@ -40,7 +40,7 @@ REQUIRED_SCOPE_OUT = {"tokenizer", "chat template", "sampler",
 ALLOWED_FEATURE_STATUS = {"supported", "needs_op", "needs_lowering",
                           "not_used", "not_assessed"}
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-DOC_TOKENS = ("D-08", "minimind-3", "Pythia-14m", "tokenizer",
+DOC_TOKENS = ("minimind-3", "Pythia-14m", "tokenizer",
               "training framework", "SoC")
 
 

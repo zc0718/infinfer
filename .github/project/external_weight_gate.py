@@ -21,8 +21,8 @@ Rules:
   G4 binding evidence: the test corpus keeps plan, zero-copy, payload-less,
      unbound refusal, bad-input, runtime-slot, inline-regression and pretiled
      refusal checks.
-  G5 documentation surface: ADR-E3 and the C API reference name the binding
-     entry point, fields and zero-copy/refusal semantics.
+  G5 documentation surface: the architecture guide and the C API reference name the
+     binding entry point, fields and zero-copy/refusal semantics.
 
 ``--selftest`` gives every rule a fixture that removes one required element and
 asserts that the corresponding rule turns red.
@@ -45,7 +45,7 @@ BLOB_HEADER = pathlib.Path("include/infinfer/format/blob_graph.h")
 BLOB_SOURCE = pathlib.Path("src/format/blob_graph.cpp")
 GRAPH_SOURCE = pathlib.Path("src/runtime/graph_exec.cpp")
 CONV_SOURCE = pathlib.Path("src/runtime/conv2d.cpp")
-ADR = pathlib.Path("docs/sphinx/source/architecture/adr-e3-v8-external-weights.rst")
+ARCH = pathlib.Path("docs/sphinx/source/architecture/graph-and-memory.rst")
 CAPI = pathlib.Path("docs/sphinx/source/reference/c-api.rst")
 UNIT_TESTS = pathlib.Path("test_package/test/unit")
 
@@ -118,14 +118,12 @@ EVIDENCE_TOKENS = (
     "preflight.plan.external_count",
 )
 
-ADR_TOKENS = (
+ARCH_TOKENS = (
     "infr_blob_graph_bind_external",
     "external_data",
     "external_count",
     "external_bytes",
     "infr_state_used",
-    "C-02.1",
-    "C-02.3",
     "unbound",
     "Payload-less external slots",
     "prepack",
@@ -133,7 +131,6 @@ ADR_TOKENS = (
     "INFR_WEIGHT_K_MAJOR_TILE4",
     "INFR_ERR_UNSUPPORTED",
     "EVAL",
-    "cross_target_external_blob.py",
 )
 
 CAPI_TOKENS = (
@@ -167,7 +164,7 @@ def check(root: pathlib.Path = ROOT) -> list[str]:
         blob_source = read_text(root / BLOB_SOURCE)
         graph_source = read_text(root / GRAPH_SOURCE)
         conv_source = read_text(root / CONV_SOURCE)
-        adr = read_text(root / ADR)
+        arch = read_text(root / ARCH)
         capi = read_text(root / CAPI)
         tests = test_text(root)
     except OSError as exc:
@@ -204,9 +201,9 @@ def check(root: pathlib.Path = ROOT) -> list[str]:
         if token not in tests:
             problems.append(f"G4 test evidence is missing '{token}'")
 
-    for token in ADR_TOKENS:
-        if token not in adr:
-            problems.append(f"G5 ADR-E3 is missing '{token}'")
+    for token in ARCH_TOKENS:
+        if token not in arch:
+            problems.append(f"G5 architecture guide is missing '{token}'")
     for token in CAPI_TOKENS:
         if token not in capi:
             problems.append(f"G5 C API reference is missing '{token}'")
@@ -215,7 +212,7 @@ def check(root: pathlib.Path = ROOT) -> list[str]:
 
 
 def write_fixture(root: pathlib.Path) -> None:
-    for path in (GRAPH_HEADER, BLOB_HEADER, BLOB_SOURCE, GRAPH_SOURCE, CONV_SOURCE, ADR, CAPI):
+    for path in (GRAPH_HEADER, BLOB_HEADER, BLOB_SOURCE, GRAPH_SOURCE, CONV_SOURCE, ARCH, CAPI):
         (root / path.parent).mkdir(parents=True, exist_ok=True)
     (root / UNIT_TESTS).mkdir(parents=True, exist_ok=True)
 
@@ -235,7 +232,7 @@ def write_fixture(root: pathlib.Path) -> None:
     tests.append("/* " + " ".join(EVIDENCE_TOKENS) + " */")
     (root / UNIT_TESTS / "external_weights_fixture.cpp").write_text("\n".join(tests) + "\n", encoding="utf-8")
 
-    (root / ADR).write_text("\n".join(f"/* {token} */" for token in ADR_TOKENS) + "\n", encoding="utf-8")
+    (root / ARCH).write_text("\n".join(f"/* {token} */" for token in ARCH_TOKENS) + "\n", encoding="utf-8")
     (root / CAPI).write_text("\n".join(f"/* {token} */" for token in CAPI_TOKENS) + "\n", encoding="utf-8")
 
 
@@ -277,7 +274,7 @@ def selftest() -> int:
              "BindingRefusesBadMemoryAndGeometry", "G3"),
             ("G4 missing zero-copy evidence", UNIT_TESTS / "external_weights_fixture.cpp",
              "external[0] = 4.0F", "G4"),
-            ("G5 missing ADR token", ADR, "Payload-less external slots", "G5"),
+            ("G5 missing architecture token", ARCH, "Payload-less external slots", "G5"),
             ("G5 missing C API token", CAPI, "infr_blob_graph_bind_external", "G5"),
         )
         for index, (label, relative, token, prefix) in enumerate(mutations):
@@ -308,7 +305,7 @@ def main() -> int:
         print(f"[external-weight-gate] FAIL ({len(problems)} problem(s))")
         return 1
     print(f"[external-weight-gate] OK ({len(GRAPH_HEADER_TOKENS) + len(BLOB_HEADER_TOKENS)} public tokens, "
-          f"{len(REQUIRED_TESTS)} evidence tests, {len(ADR_TOKENS)} ADR tokens)")
+          f"{len(REQUIRED_TESTS)} evidence tests, {len(ARCH_TOKENS)} architecture tokens)")
     return 0
 
 

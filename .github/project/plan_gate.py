@@ -2,7 +2,8 @@
 """A1.6 plan-stage gate: keep the Plan contract, its evidence and its docs together.
 
 The Plan stage has several public entry points, five pass bits and a report/decision
-vocabulary. Tests cover determinism and report/build reconciliation; ADR-E1 records the
+vocabulary. Tests cover determinism and report/build reconciliation; the architecture
+guide records the
 contract. Without one gate that checks the three surfaces together, a public field or a
 regression test can disappear while every remaining file still compiles.
 
@@ -17,8 +18,8 @@ Rules:
      ``test_package/test/unit``.
   G4 determinism/reconciliation evidence: the test corpus keeps the byte-wise repeat
      checks and the runtime/report reconciliation probes.
-  G5 documentation surface: ADR-E1 and the C API reference name the Plan entry points,
-     passes, choices and report counters.
+  G5 documentation surface: the architecture guide and the C API reference name the Plan
+     entry points, passes, choices and report counters.
   G6 structural metric baseline: the C-01 tests keep the measured workspace reuse
      (floor/peak/reused slots), DCE dropped-node count and P3/P4 decision-count
      assertions, so the baseline cannot silently lose its pinned numbers.
@@ -41,7 +42,7 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 HEADER = pathlib.Path("include/infinfer/format/blob_graph.h")
 SOURCE = pathlib.Path("src/format/blob_graph.cpp")
-ADR = pathlib.Path("docs/sphinx/source/architecture/adr-e1-plan-stage.rst")
+ARCH = pathlib.Path("docs/sphinx/source/architecture/graph-and-memory.rst")
 CAPI = pathlib.Path("docs/sphinx/source/reference/c-api.rst")
 UNIT_TESTS = pathlib.Path("test_package/test/unit")
 
@@ -118,6 +119,9 @@ METRIC_TOKENS = (
 )
 
 ADOC_TOKENS = (
+    "infr_plan_options",
+    "infr_plan_report",
+    "infr_plan_decision",
     "infr_blob_graph_plan_report",
     "infr_blob_graph_build_plan",
     "infr_blob_graph_constants_plan",
@@ -130,8 +134,6 @@ ADOC_TOKENS = (
     "VENDOR",
     "prepack_bytes",
     "scratch_peak",
-    "A1.4.4",
-    "A1.5",
 )
 
 
@@ -155,7 +157,7 @@ def check(root: pathlib.Path = ROOT) -> list[str]:
     try:
         header = read_text(root / HEADER)
         source = read_text(root / SOURCE)
-        adr = read_text(root / ADR)
+        arch = read_text(root / ARCH)
         capi = read_text(root / CAPI)
         tests = test_text(root)
     except OSError as exc:
@@ -192,8 +194,8 @@ def check(root: pathlib.Path = ROOT) -> list[str]:
             problems.append(f"G6 C-01 metric baseline is missing '{token}'")
 
     for token in ADOC_TOKENS:
-        if token not in adr:
-            problems.append(f"G5 ADR-E1 is missing '{token}'")
+        if token not in arch:
+            problems.append(f"G5 architecture guide is missing '{token}'")
     for token in ("infr_blob_graph_plan_report", "infr_blob_graph_build_plan", "infr_blob_graph_constants_plan"):
         if token not in capi:
             problems.append(f"G5 C API reference is missing '{token}'")
@@ -204,7 +206,7 @@ def check(root: pathlib.Path = ROOT) -> list[str]:
 def write_fixture(root: pathlib.Path) -> None:
     (root / HEADER.parent).mkdir(parents=True, exist_ok=True)
     (root / SOURCE.parent).mkdir(parents=True, exist_ok=True)
-    (root / ADR.parent).mkdir(parents=True, exist_ok=True)
+    (root / ARCH.parent).mkdir(parents=True, exist_ok=True)
     (root / CAPI.parent).mkdir(parents=True, exist_ok=True)
     (root / UNIT_TESTS).mkdir(parents=True, exist_ok=True)
 
@@ -224,7 +226,7 @@ def write_fixture(root: pathlib.Path) -> None:
     tests.append("/* " + " ".join(METRIC_TOKENS) + " */")
     (root / UNIT_TESTS / "plan_gate_fixture.cpp").write_text("\n".join(tests) + "\n", encoding="utf-8")
 
-    (root / ADR).write_text("\n".join(f"/* {token} */" for token in ADOC_TOKENS) + "\n", encoding="utf-8")
+    (root / ARCH).write_text("\n".join(f"/* {token} */" for token in ADOC_TOKENS) + "\n", encoding="utf-8")
     capi_tokens = (
         "infr_blob_graph_plan_report",
         "infr_blob_graph_build_plan",
@@ -268,7 +270,7 @@ def selftest() -> int:
             ("G6 missing C-01 metric baseline", UNIT_TESTS / "plan_gate_fixture.cpp",
              "EXPECT_EQ(12U, p1.workspace_peak);", "G6"),
             ("G4 missing determinism evidence", UNIT_TESTS / "plan_gate_fixture.cpp", "entries_again", "G4"),
-            ("G5 missing ADR token", ADR, "infr_blob_graph_constants_plan", "G5"),
+            ("G5 missing architecture token", ARCH, "infr_blob_graph_constants_plan", "G5"),
             ("G5 missing C API token", CAPI, "infr_blob_graph_build_plan", "G5"),
         )
         for index, (label, relative, token, prefix) in enumerate(mutations):
@@ -299,7 +301,7 @@ def main() -> int:
         print(f"[plan-gate] FAIL ({len(problems)} problem(s))")
         return 1
     print(f"[plan-gate] OK ({len(PUBLIC_TOKENS)} public tokens, {len(REQUIRED_TESTS)} evidence tests, "
-          f"{len(ADOC_TOKENS)} ADR tokens)")
+          f"{len(ADOC_TOKENS)} architecture tokens)")
     return 0
 
 
