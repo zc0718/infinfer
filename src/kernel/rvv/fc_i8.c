@@ -59,7 +59,7 @@ infr_status infr_rvv_fc_i8(const void *const *inputs, void *const *outputs, uint
             const size_t vl = __riscv_vsetvl_e8m1((size_t)(element_count - i));
             const vint16m2_t wx = __riscv_vsext_vf2_i16m2(__riscv_vle8_v_i8m1(&x[i], vl), vl);
             const vint16m2_t ww = __riscv_vsext_vf2_i16m2(__riscv_vle8_v_i8m1(&w[i], vl), vl);
-            acc = __riscv_vwmacc_vv_i32m4(acc, wx, ww, vl);
+            acc = __riscv_vwmacc_vv_i32m4_tu(acc, wx, ww, vl);
             i += (uint32_t)vl;
         }
         {

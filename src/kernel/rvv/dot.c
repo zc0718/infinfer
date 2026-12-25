@@ -45,7 +45,7 @@ static int32_t infr_rvv_dot_row(const int8_t *x, const int8_t *w, uint32_t eleme
             const size_t vl = __riscv_vsetvl_e8m1((size_t)(element_count - i));
             const vint16m2_t wx = __riscv_vsext_vf2_i16m2(__riscv_vle8_v_i8m1(&x[i], vl), vl);
             const vint16m2_t ww = __riscv_vsext_vf2_i16m2(__riscv_vle8_v_i8m1(&w[i], vl), vl);
-            acc = __riscv_vwmacc_vv_i32m4(acc, wx, ww, vl);
+            acc = __riscv_vwmacc_vv_i32m4_tu(acc, wx, ww, vl);
             i += (uint32_t)vl;
         }
         {
@@ -101,8 +101,8 @@ __attribute__((always_inline)) static inline void infr_rvv_dot_two(const int8_t 
     size_t vl = vlmax;
     while (remaining >= vl) {
         const vint16m4_t vx = __riscv_vsext_vf2_i16m4(__riscv_vle8_v_i8m2(px, vl), vl);
-        a0 = __riscv_vwmacc_vv_i32m8(a0, vx, __riscv_vsext_vf2_i16m4(__riscv_vle8_v_i8m2(p0, vl), vl), vl);
-        a1 = __riscv_vwmacc_vv_i32m8(a1, vx, __riscv_vsext_vf2_i16m4(__riscv_vle8_v_i8m2(p1, vl), vl), vl);
+        a0 = __riscv_vwmacc_vv_i32m8_tu(a0, vx, __riscv_vsext_vf2_i16m4(__riscv_vle8_v_i8m2(p0, vl), vl), vl);
+        a1 = __riscv_vwmacc_vv_i32m8_tu(a1, vx, __riscv_vsext_vf2_i16m4(__riscv_vle8_v_i8m2(p1, vl), vl), vl);
         px += vl;
         p0 += vl;
         p1 += vl;
@@ -111,8 +111,8 @@ __attribute__((always_inline)) static inline void infr_rvv_dot_two(const int8_t 
     while (remaining != 0U) {
         vl = __riscv_vsetvl_e8m2(remaining);
         const vint16m4_t vx = __riscv_vsext_vf2_i16m4(__riscv_vle8_v_i8m2(px, vl), vl);
-        a0 = __riscv_vwmacc_vv_i32m8(a0, vx, __riscv_vsext_vf2_i16m4(__riscv_vle8_v_i8m2(p0, vl), vl), vl);
-        a1 = __riscv_vwmacc_vv_i32m8(a1, vx, __riscv_vsext_vf2_i16m4(__riscv_vle8_v_i8m2(p1, vl), vl), vl);
+        a0 = __riscv_vwmacc_vv_i32m8_tu(a0, vx, __riscv_vsext_vf2_i16m4(__riscv_vle8_v_i8m2(p0, vl), vl), vl);
+        a1 = __riscv_vwmacc_vv_i32m8_tu(a1, vx, __riscv_vsext_vf2_i16m4(__riscv_vle8_v_i8m2(p1, vl), vl), vl);
         px += vl;
         p0 += vl;
         p1 += vl;
