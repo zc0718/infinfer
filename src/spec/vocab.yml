@@ -243,3 +243,19 @@ handler_modes:
   - {name: dequantize, modes: [eval]}
   - {name: dequantize_i4, modes: [eval]}
   - {name: fc_i4, modes: [eval]}
+
+# Structure extension classes (ADR-E9).  One entry per class label A-G: `label`
+# is the short letter used in artifact descriptors, `name` the stable class
+# name, `code` the append-only ordinal and `scope` either `graph` (classes
+# carried inside the flat graph: A-E) or `boundary` (cross-cutting classes F,
+# G).  This table is the single source for the generated Python reader and for
+# the structure extension gate; a class cannot be declared anywhere else.
+structure_classes_version: 1
+structure_classes:
+  - {label: A, name: static_dense, code: 0, scope: graph}
+  - {label: B, name: stateful_scan, code: 1, scope: graph}
+  - {label: C, name: sparse_conditional, code: 2, scope: graph}
+  - {label: D, name: irregular_dataop, code: 3, scope: graph}
+  - {label: E, name: bounded_shape, code: 4, scope: graph}
+  - {label: F, name: host_orchestration, code: 5, scope: boundary}
+  - {label: G, name: deploy_envelope, code: 6, scope: boundary}

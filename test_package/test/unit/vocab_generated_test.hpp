@@ -1,5 +1,5 @@
 // Generated from src/spec/vocab.yml by .github/project/vocab_gen.py.
-// manifest-sha256: dd7a65e30190afee2867228f0a00e4633a0669f28408bf2e5ac1ea8dfe7bfb67
+// manifest-sha256: 77b514398a1589c9b0e594544e63129317970571fad190f7230d255a0fc76e4b
 // Do not edit by hand; run `.github/project/vocab_gen.py --write` after changing the manifest.
 #ifndef INFR_TEST_VOCAB_GENERATED_HPP
 #define INFR_TEST_VOCAB_GENERATED_HPP

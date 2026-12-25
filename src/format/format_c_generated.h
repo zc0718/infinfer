@@ -1,7 +1,7 @@
 /* Generated from src/spec/format.yml + src/spec/vocab.yml by
  * .github/project/vocab_gen.py. Do not edit by hand; run --write. */
 /* manifest-sha256(format): 1003a89c55582ca4ee7dfb2656ecb6bc47c60e225ad4feaa55e8353a08853821 */
-/* manifest-sha256(vocab): dd7a65e30190afee2867228f0a00e4633a0669f28408bf2e5ac1ea8dfe7bfb67 */
+/* manifest-sha256(vocab): 77b514398a1589c9b0e594544e63129317970571fad190f7230d255a0fc76e4b */
 #ifndef INFR_FORMAT_C_GENERATED_H
 #define INFR_FORMAT_C_GENERATED_H
 

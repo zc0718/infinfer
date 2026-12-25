@@ -35,6 +35,7 @@ OP_DESCRIPTOR_KEYS = {
 }
 OP_LOWERINGS = {"declaration", "direct", "activated", "declined"}
 OP_LAYOUTS = {"any", "nhwc", "row_major"}
+STRUCTURE_CLASS_SCOPES = {"graph", "boundary"}
 HANDLER_MODE_TOKENS = {
     "eval": "INFR_OP_MODE_EVAL",
     "grad": "INFR_OP_MODE_GRAD",
@@ -499,6 +500,65 @@ def validate(data: dict) -> list:
         if tokens and tokens != canonical:
             problems.append(f"M65 handler_modes[{index}] modes must be in canonical order eval, grad, step")
 
+    if data.get("structure_classes_version") != 1:
+        problems.append("M66 structure_classes_version must be 1")
+    structure_classes = data.get("structure_classes")
+    if not isinstance(structure_classes, list) or not structure_classes:
+        problems.append("M66 structure_classes must be a non-empty list")
+        structure_classes = []
+    seen_labels = {}
+    seen_class_names = {}
+    seen_class_codes = {}
+    for index, row in enumerate(structure_classes):
+        if not isinstance(row, dict):
+            problems.append(f"M67 structure_classes[{index}] must be a mapping")
+            continue
+        unknown = sorted(set(row) - {"label", "name", "code", "scope"})
+        if unknown:
+            problems.append(f"M67 structure_classes[{index}] has unknown field(s) {unknown}")
+        label = row.get("label")
+        if not isinstance(label, str) or len(label) != 1 or not ("A" <= label <= "Z"):
+            problems.append(
+                f"M68 structure_classes[{index}] label {label!r} must be one uppercase ASCII letter")
+        elif label in seen_labels:
+            problems.append(
+                f"M68 structure_classes duplicate label {label!r} at {index} and {seen_labels[label]}")
+        else:
+            seen_labels[label] = index
+        name = row.get("name")
+        if not isinstance(name, str) or not name or any(not (ch.isalnum() or ch == "_") for ch in name):
+            problems.append(f"M69 structure_classes[{index}] has invalid name {name!r}")
+        elif name != name.lower():
+            problems.append(f"M69 structure_classes[{index}] name {name!r} must be lowercase")
+        elif name in seen_class_names:
+            problems.append(
+                f"M69 structure_classes duplicate name {name!r} at {index} and {seen_class_names[name]}")
+        else:
+            seen_class_names[name] = index
+        code = row.get("code")
+        if not isinstance(code, int) or isinstance(code, bool) or code < 0:
+            problems.append(f"M70 structure_classes[{index}] code {code!r} must be a non-negative integer")
+        elif code in seen_class_codes:
+            problems.append(
+                f"M70 structure_classes duplicate code {code} at {index} and {seen_class_codes[code]}")
+        else:
+            seen_class_codes[code] = index
+        scope = row.get("scope")
+        if scope not in STRUCTURE_CLASS_SCOPES:
+            problems.append(f"M71 structure_classes[{index}] scope {scope!r} must be graph or boundary")
+    ordered = sorted(
+        (row.get("code"), row.get("label")) for row in structure_classes
+        if isinstance(row, dict) and isinstance(row.get("code"), int) and not isinstance(row.get("code"), bool))
+    if [code for code, _ in ordered] != list(range(len(structure_classes))):
+        problems.append("M70 structure_classes codes must be contiguous from 0 (append-only ordinals)")
+    baseline_index = seen_labels.get("A")
+    if (baseline_index is None or not isinstance(structure_classes[baseline_index], dict)
+            or structure_classes[baseline_index].get("name") != "static_dense"
+            or structure_classes[baseline_index].get("scope") != "graph"):
+        problems.append("M72 structure_classes must contain label A = static_dense with scope graph")
+    if not any(isinstance(row, dict) and row.get("scope") == "graph" for row in structure_classes):
+        problems.append("M72 structure_classes must declare at least one graph-scope class")
+
     return problems
 
 
@@ -673,6 +733,14 @@ def render_python(data: dict, digest: str, matrix: dict = None) -> str:
     lines.append("}")
     lines.append("")
     lines.extend(mapping("ACT", acts, "name", "code"))
+    lines.append("")
+    lines.append(f"STRUCTURE_CLASSES_VERSION = {data.get('structure_classes_version', 0)}")
+    lines.append("STRUCTURE_CLASSES = {")
+    for item in sorted(data.get("structure_classes") or [], key=lambda row: row["code"]):
+        lines.append(
+            f'    "{item["label"]}": {{"name": "{item["name"]}", '
+            f'"code": {item["code"]}, "scope": "{item["scope"]}"}},')
+    lines.append("}")
     lines.append("")
     lines.extend(mapping("QUANT", quants, "name", "code"))
     lines.append("")
@@ -2022,6 +2090,27 @@ def selftest() -> int:
             failures.append("a handler claiming step without grad was accepted")
         else:
             print("[vocab-gen:selftest] ok step without grad is red")
+        manifest_path.write_text(good_manifest.replace(
+            "  - {label: G, name: deploy_envelope, code: 6, scope: boundary}",
+            "  - {label: G, name: deploy_envelope, code: 6, scope: magic}", 1), encoding="utf-8")
+        if not any("must be graph or boundary" in p for p in check(root)):
+            failures.append("a structure class with an unknown scope was accepted")
+        else:
+            print("[vocab-gen:selftest] ok an unknown structure class scope is red")
+        manifest_path.write_text(good_manifest.replace(
+            "  - {label: G, name: deploy_envelope, code: 6, scope: boundary}",
+            "  - {label: F, name: deploy_envelope, code: 6, scope: boundary}", 1), encoding="utf-8")
+        if not any("duplicate label" in p for p in check(root)):
+            failures.append("a duplicate structure class label was accepted")
+        else:
+            print("[vocab-gen:selftest] ok a duplicate structure class label is red")
+        manifest_path.write_text(good_manifest.replace(
+            "  - {label: A, name: static_dense, code: 0, scope: graph}",
+            "  - {label: A, name: dense_static, code: 0, scope: graph}", 1), encoding="utf-8")
+        if not any("label A = static_dense" in p for p in check(root)):
+            failures.append("a structure table without label A = static_dense was accepted")
+        else:
+            print("[vocab-gen:selftest] ok missing baseline label A is red")
         manifest_path.write_text(good_manifest, encoding="utf-8")
         write(root)
 

@@ -1,5 +1,5 @@
 # Generated from src/spec/vocab.yml by .github/project/vocab_gen.py.
-# manifest-sha256: dd7a65e30190afee2867228f0a00e4633a0669f28408bf2e5ac1ea8dfe7bfb67
+# manifest-sha256: 77b514398a1589c9b0e594544e63129317970571fad190f7230d255a0fc76e4b
 # Do not edit by hand; run `.github/project/vocab_gen.py --write` after changing the manifest.
 
 OP = {
@@ -137,6 +137,17 @@ ACT = {
     "hard_sigmoid": 7,
     "silu": 8,
     "sigmoid": 9,
+}
+
+STRUCTURE_CLASSES_VERSION = 1
+STRUCTURE_CLASSES = {
+    "A": {"name": "static_dense", "code": 0, "scope": "graph"},
+    "B": {"name": "stateful_scan", "code": 1, "scope": "graph"},
+    "C": {"name": "sparse_conditional", "code": 2, "scope": "graph"},
+    "D": {"name": "irregular_dataop", "code": 3, "scope": "graph"},
+    "E": {"name": "bounded_shape", "code": 4, "scope": "graph"},
+    "F": {"name": "host_orchestration", "code": 5, "scope": "boundary"},
+    "G": {"name": "deploy_envelope", "code": 6, "scope": "boundary"},
 }
 
 QUANT = {
