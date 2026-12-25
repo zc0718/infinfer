@@ -1,0 +1,15 @@
+# F structure class (host_orchestration) minimum example golden.
+# The toy tokenizer, greedy sampler and 3-step decode loop live in
+# test_package/test/unit/host_loop_min.cpp; the fixed static graph is the
+# committed matmul blob (input ma [2,3] -> out my [2,2], 4 logits).
+# This is an example contract artifact, not a library ABI promise.
+model=kat/matmul/model.blob
+prompt=hello world
+sampler=greedy-argmax
+eos=3
+max_steps=3
+prompt_tokens=2,1
+generated_tokens=2,1,0
+steps=3
+stop=step_limit
+output_text=hello world loop
