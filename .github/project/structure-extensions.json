@@ -28,9 +28,9 @@
       "test": "test_package/test/unit/structure_sample_shape.cpp::StructureShape.TwoShapesPlanBuildAndExecuteLikeTheReference"
     },
     "F": {
-      "status": "planned",
-      "slice": "AX-4",
-      "why": "the host example exists (test_package/resources/kat/llm_example.golden with test_package/test/unit/llm_end_to_end.cpp) but has not been recorded as the F MVP entry yet"
+      "status": "mvp",
+      "fixture": "test_package/resources/kat/host_loop_min.golden",
+      "test": "test_package/test/unit/host_loop_min.cpp::HostLoopMin.ThreeStepLoopIsDeterministicAndMatchesGolden"
     },
     "G": {
       "status": "mvp",
@@ -332,6 +332,61 @@
       "profile_matrix": {
         "default": "accept",
         "cortex-m23-32k": "reject",
+        "cortex-m4-qemu": "accept",
+        "soc-aarch64-linux": "accept"
+      }
+    },
+    {
+      "id": "host_loop_min",
+      "structure_classes": [
+        "F"
+      ],
+      "carrier": "host",
+      "requires": {
+        "features": [],
+        "ops": [
+          "input",
+          "matmul",
+          "output"
+        ],
+        "dtypes": [
+          "f32"
+        ]
+      },
+      "shape": {
+        "kind": "fixed",
+        "slots": 3,
+        "nodes": 3
+      },
+      "state": {
+        "kind": "none",
+        "bytes": 0
+      },
+      "budget": {
+        "slots": 3,
+        "nodes": 3,
+        "arena_bytes": 0,
+        "stack_bytes": 0,
+        "flash_bytes": 0
+      },
+      "dtype_quant_cells": [
+        "fp32/none"
+      ],
+      "handlers": [
+        "matmul"
+      ],
+      "backend": {
+        "scalar_reference": "matmul"
+      },
+      "grad": "none",
+      "grad_reason": "host orchestration (tokenizer, sampler, decode loop, pre/post-processing) is not a graph operator and has no derivative; the fixed graph's own matmul row keeps its grad declaration",
+      "evidence": {
+        "fixture": "test_package/resources/kat/host_loop_min.golden",
+        "test": "test_package/test/unit/host_loop_min.cpp::HostLoopMin.ThreeStepLoopIsDeterministicAndMatchesGolden"
+      },
+      "profile_matrix": {
+        "default": "accept",
+        "cortex-m23-32k": "accept",
         "cortex-m4-qemu": "accept",
         "soc-aarch64-linux": "accept"
       }

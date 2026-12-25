@@ -26,8 +26,10 @@ gate reads drifts into prose, so this gate pins the AX-1 rules:
   G8 compatibility: the committed artifact corpus digest is unchanged and the
      generated structure-class table equals `src/spec/vocab.yml` (one source).
 
-G5 (dtype/quant cells beyond f32) and G6 (backend/performance hooks) stay for
-AX-2/AX-3; this gate does not pretend to check them.
+G5 dtype/quant cells are checked against the handler's declared cells (G2); G6
+now also covers the F-class host contract (host carrier, example location, the
+contract tokens in the example source) and scans the public surface for F-layer
+structural symbols. Performance and vendor-hook claims stay outside this gate.
 
 Usage:
     python3 .github/project/structure_extension_gate.py
@@ -62,6 +64,11 @@ REQUIRED_REFUSALS = {"require_feature", "require_backend", "extension", "capacit
 HEAP_PATTERN = re.compile(
     r"(?<![\w-])(malloc|calloc|realloc|free)\s*\(|operator\s+new\b|std::make_(unique|shared)\b")
 SCAN_SUFFIXES = (".c", ".h", ".cpp", ".hpp", ".inc", ".ixx", ".cppm")
+# F-layer structural names must stay out of the public matrix/ABI surface; the
+# host example is the only place a tokenizer/sampler/loop name may appear.
+F_LEAK_PATTERN = re.compile(r"tokenizer|sampler|chat_template|host_loop|detokenize", re.IGNORECASE)
+F_LEAK_ROOTS = ("include", "src/spec", "src/kernel", "src/runtime", "src/format")
+F_CONTRACT_TOKENS = ("host contract", "preprocess", "sampler", "stop", "loop state", "post-process")
 
 
 def _load_vocab_classes(root: pathlib.Path) -> dict:
@@ -194,6 +201,21 @@ def _read_text(root: pathlib.Path, rel: str) -> str | None:
     return path.read_text(encoding="utf-8", errors="ignore")
 
 
+def _f_leak_hits(root: pathlib.Path) -> list[str]:
+    hits = []
+    for folder in F_LEAK_ROOTS:
+        base = root / folder
+        paths = [base] if base.is_file() else sorted(p for p in base.rglob("*") if p.is_file())
+        for path in paths:
+            if path.suffix in (".png", ".jpg", ".bin", ".blob", ".infr", ".golden"):
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                match = F_LEAK_PATTERN.search(line)
+                if match:
+                    hits.append(f"{path.relative_to(root)}:{number} ({match.group(0)})")
+    return hits
+
+
 def context(root: pathlib.Path = ROOT) -> dict:
     meta = json.loads((root / "metadata.json").read_text(encoding="utf-8"))
     profiles = {pid: _effective_profile(root, pid)
@@ -207,6 +229,7 @@ def context(root: pathlib.Path = ROOT) -> dict:
         "fixtures": {},
         "corpus_sha256": _corpus_digest(root, "test_package/resources"),
         "heap_hits": _heap_hits(root),
+        "f_leak_hits": _f_leak_hits(root),
         "read": (lambda rel: _read_text(root, rel)),
     }
 
@@ -295,6 +318,7 @@ def check(data: dict, ctx: dict) -> list[str]:
             problems.append(f"G1 {label}.structure_classes has duplicates")
         if any(c in ("B", "C", "D", "E") for c in declared) and "A" not in declared:
             problems.append(f"G1 {label}.structure_classes must include A when it declares B-E")
+        is_host = "F" in declared
 
         # ---- G2: descriptor completeness -------------------------------------
         for field in ("carrier", "requires", "shape", "state", "budget", "dtype_quant_cells",
@@ -369,15 +393,18 @@ def check(data: dict, ctx: dict) -> list[str]:
         if not isinstance(evidence, dict) or not evidence:
             problems.append(f"G2 {label}.evidence must be a mapping")
             evidence = {}
-        for field in ("fixture", "emitter", "test"):
+        for field in (("fixture", "test") if is_host else ("fixture", "emitter", "test")):
             if not isinstance(evidence.get(field), str) or not evidence[field]:
                 problems.append(f"G2 {label}.evidence.{field} is required")
         fixture_rel = evidence.get("fixture")
         parsed = None
         if isinstance(fixture_rel, str) and fixture_rel:
-            if not (ctx["root"] / fixture_rel).is_file():
+            if is_host and fixture_rel.endswith((".blob", ".infr")):
+                problems.append(
+                    f"G2 {label}.evidence.fixture {fixture_rel} must be a host artifact, not a graph blob")
+            elif not (ctx["root"] / fixture_rel).is_file():
                 problems.append(f"G2 {label}.evidence.fixture {fixture_rel} does not exist")
-            else:
+            elif not is_host:
                 parsed = _fixture(ctx, fixture_rel)
                 if parsed is None:
                     problems.append(f"G2 {label}.evidence.fixture {fixture_rel} cannot be parsed")
@@ -429,6 +456,30 @@ def check(data: dict, ctx: dict) -> list[str]:
                 detail = f" ({'; '.join(reasons)})" if reasons else ""
                 problems.append(
                     f"G4 {label}.profile_matrix[{pid}] says {declared!r} but the profile facts say {computed!r}{detail}")
+
+        # ---- G6: F-class host contract / ABI leak boundary -------------------
+        if is_host:
+            if entry.get("carrier") != "host":
+                problems.append(
+                    f"G6 {label} declares F but carrier {entry.get('carrier')!r} must be host")
+            test_rel = evidence.get("test")
+            if isinstance(test_rel, str) and test_rel and not test_rel.startswith("test_package/test/"):
+                problems.append(f"G6 {label} F example test {test_rel} must live under test_package/test/")
+            if (isinstance(fixture_rel, str) and fixture_rel
+                    and not fixture_rel.startswith("test_package/resources/")):
+                problems.append(
+                    f"G6 {label} F example fixture {fixture_rel} must live under test_package/resources/")
+            if isinstance(test_rel, str) and "::" in test_rel:
+                text = (ctx["read"](test_rel.split("::", 1)[0]) or "").lower()
+                missing_tokens = [token for token in F_CONTRACT_TOKENS if token not in text]
+                if missing_tokens:
+                    problems.append(
+                        f"G6 {label} F example source must document the host contract "
+                        f"(missing {missing_tokens})")
+
+    # ---- G6: F-layer structural symbols must not leak into the public surface --
+    for hit in ctx.get("f_leak_hits") or []:
+        problems.append(f"G6 F-layer structural symbol leaked into the public surface: {hit}")
 
     # ---- G3: fail-closed evidence -------------------------------------------
     refusals = data.get("refusals")
@@ -597,13 +648,29 @@ def selftest() -> int:
     bad["extensions"][0]["profile_matrix"]["cortex-m23-32k"] = "accept"
     expect("a flipped profile matrix entry is red", bad, "profile_matrix[cortex-m23-32k]")
 
+    shape_index = next(i for i, entry in enumerate(base["extensions"]) if entry.get("id") == "shape_min")
+    host_index = next(i for i, entry in enumerate(base["extensions"]) if entry.get("id") == "host_loop_min")
+
     bad = copy.deepcopy(base)
-    bad["extensions"][-1]["requires"]["features"].remove("shape_table@1")
+    bad["extensions"][shape_index]["requires"]["features"].remove("shape_table@1")
     expect("a shape-table feature omitted from the ledger is red", bad, "omits fixture feature")
 
     bad = copy.deepcopy(base)
-    bad["extensions"][-1]["profile_matrix"]["cortex-m23-32k"] = "accept"
+    bad["extensions"][shape_index]["profile_matrix"]["cortex-m23-32k"] = "accept"
     expect("claiming the small MCU accepts the large shape is red", bad, "profile_matrix[cortex-m23-32k]")
+
+    bad = copy.deepcopy(base)
+    bad["extensions"][host_index]["carrier"] = "capsule"
+    expect("an F extension without the host carrier is red", bad, "must be host")
+
+    bad = copy.deepcopy(base)
+    bad["extensions"][host_index]["evidence"]["fixture"] = "test_package/resources/format/sample_min.infr"
+    expect("an F fixture pointing at a graph blob is red", bad, "must be a host artifact")
+
+    bad = copy.deepcopy(base)
+    bad["extensions"][host_index]["evidence"]["test"] = (
+        "src/format/shape_binding.cpp::HostLoopMin.ThreeStepLoopIsDeterministicAndMatchesGolden")
+    expect("an F example outside test_package/test is red", bad, "must live under test_package/test/")
 
     bad = copy.deepcopy(base)
     bad["refusals"] = [entry for entry in bad["refusals"] if entry.get("kind") != "capacity"]
@@ -617,7 +684,8 @@ def selftest() -> int:
     bad["compat"]["corpus_sha256"] = "0" * 64
     expect("a stale artifact corpus digest is red", bad, "does not match the committed corpus")
 
-    # The no-heap rule and the one-source rule need a context mutation, not a ledger one.
+    # The no-heap rule, the host-contract rule and the one-source rule need a context mutation,
+    # not a ledger one.
     heap_ctx = dict(ctx)
     heap_ctx["heap_hits"] = ["src/fake.c:7"]
     problems = check(copy.deepcopy(base), heap_ctx)
@@ -627,6 +695,24 @@ def selftest() -> int:
         failures += 1
         print("[structure-ext:selftest] FAIL a heap allocation call in src/ is red")
 
+    leak_ctx = dict(ctx)
+    leak_ctx["f_leak_hits"] = ["include/infinfer/runtime/graph.h:42 (tokenizer)"]
+    problems = check(copy.deepcopy(base), leak_ctx)
+    if any("leaked into the public surface" in problem for problem in problems):
+        print("[structure-ext:selftest] PASS an F-layer structural symbol in include/ is red")
+    else:
+        failures += 1
+        print("[structure-ext:selftest] FAIL an F-layer structural symbol in include/ is red")
+
+    contract_ctx = dict(ctx)
+    base_read = ctx["read"]
+    contract_ctx["read"] = (lambda rel: "" if rel.endswith("host_loop_min.cpp") else base_read(rel))
+    problems = check(copy.deepcopy(base), contract_ctx)
+    if any("must document the host contract" in problem for problem in problems):
+        print("[structure-ext:selftest] PASS an F example without the host contract tokens is red")
+    else:
+        failures += 1
+        print("[structure-ext:selftest] FAIL an F example without the host contract tokens is red")
     gen_ctx = dict(ctx)
     gen_ctx["generated"] = dict(ctx["generated"])
     gen_ctx["generated"]["classes"] = {"A": {"name": "static_dense", "code": 0, "scope": "graph"}}

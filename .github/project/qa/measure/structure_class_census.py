@@ -351,7 +351,13 @@ def host_artifacts() -> list:
             "classes": ["F"],
             "evidence": "toy tokenizer/template/greedy sampler in "
                         "test_package/test/unit/llm_end_to_end.cpp",
-        }
+        },
+        {
+            "path": "test_package/resources/kat/host_loop_min.golden",
+            "classes": ["F"],
+            "evidence": "toy tokenizer + greedy sampler + 3-step host decode loop in "
+                        "test_package/test/unit/host_loop_min.cpp",
+        },
     ]
 
 
