@@ -1,0 +1,143 @@
+{
+  "schema": 1,
+  "adr": "ADR-E9",
+  "class_coverage": {
+    "A": {
+      "status": "mvp",
+      "fixture": "test_package/resources/kat/k2_conv_micro/model.blob",
+      "test": "test_package/test/unit/graph_blob_k2.cpp::GraphBlobK2.ReproducesTheNumpyExpectation"
+    },
+    "B": {
+      "status": "planned",
+      "slice": "AX-2",
+      "why": "no stateful scan extension operator yet; the recurrent operators that exist (lstm, lstm_fused, svdf, attention_cache) ship as static-graph operators"
+    },
+    "C": {
+      "status": "planned",
+      "slice": "AX-2",
+      "why": "no routing or conditional operator exists in the vocabulary, so no artifact can declare C"
+    },
+    "D": {
+      "status": "planned",
+      "slice": "AX-3",
+      "why": "no data-dependent gather/sample operator exists in the vocabulary"
+    },
+    "E": {
+      "status": "planned",
+      "slice": "AX-3",
+      "why": "no bounded shape-table carrier exists; the plan hint carries only slot/node/workspace integers"
+    },
+    "F": {
+      "status": "planned",
+      "slice": "AX-4",
+      "why": "the host example exists (test_package/resources/kat/llm_example.golden with test_package/test/unit/llm_end_to_end.cpp) but has not been recorded as the F MVP entry yet"
+    },
+    "G": {
+      "status": "mvp",
+      "fixture": "test_package/resources/format/structure_deploy_min.infr",
+      "test": "test_package/test/unit/structure_deploy_min.cpp::StructureDeployMin.ProfileDecisionAndDefaultExecutionMatchTheReference"
+    }
+  },
+  "extensions": [
+    {
+      "id": "deploy_min",
+      "structure_classes": ["A", "G"],
+      "carrier": "envelope",
+      "requires": {
+        "features": ["graph@8"],
+        "ops": ["input", "add", "output"],
+        "dtypes": ["f32"]
+      },
+      "shape": {
+        "kind": "fixed",
+        "slots": 65,
+        "nodes": 65
+      },
+      "state": {
+        "kind": "none",
+        "bytes": 0
+      },
+      "budget": {
+        "slots": 65,
+        "nodes": 65,
+        "arena_bytes": 0,
+        "stack_bytes": 0,
+        "flash_bytes": 0
+      },
+      "dtype_quant_cells": ["fp32/none"],
+      "handlers": ["add"],
+      "backend": {
+        "scalar_reference": "add"
+      },
+      "grad": "none",
+      "grad_reason": "deployment envelope: it adds no operator; the graph's own handlers keep their declared modes",
+      "evidence": {
+        "fixture": "test_package/resources/format/structure_deploy_min.infr",
+        "emitter": ".github/project/qa/prep/emit_structure_deploy_min.py",
+        "test": "test_package/test/unit/structure_deploy_min.cpp::StructureDeployMin.ProfileDecisionAndDefaultExecutionMatchTheReference"
+      },
+      "profile_matrix": {
+        "default": "accept",
+        "cortex-m23-32k": "reject",
+        "cortex-m4-qemu": "reject",
+        "soc-aarch64-linux": "accept"
+      }
+    }
+  ],
+  "refusals": [
+    {
+      "case": "unknown required operator",
+      "kind": "require_op",
+      "name": "future_op",
+      "test": "test_package/test/unit/container_description.cpp::ContainerDescription.UnknownRequiredCapabilitiesAreNamedAndFailClosed"
+    },
+    {
+      "case": "unknown required dtype",
+      "kind": "require_dtype",
+      "name": "fp8",
+      "test": "test_package/test/unit/container_description.cpp::ContainerDescription.UnknownRequiredCapabilitiesAreNamedAndFailClosed"
+    },
+    {
+      "case": "unknown required feature",
+      "kind": "require_feature",
+      "name": "future_ir",
+      "test": "test_package/test/unit/container_description.cpp::ContainerDescription.UnknownRequiredCapabilitiesAreNamedAndFailClosed"
+    },
+    {
+      "case": "unknown required backend",
+      "kind": "require_backend",
+      "name": "cuda",
+      "test": "test_package/test/unit/container_description.cpp::ContainerDescription.UnknownRequiredCapabilitiesAreNamedAndFailClosed"
+    },
+    {
+      "case": "unknown required extension",
+      "kind": "extension",
+      "name": "vendor:required",
+      "test": "test_package/test/unit/container_description.cpp::ContainerDescription.UnknownRequiredCapabilitiesAreNamedAndFailClosed"
+    },
+    {
+      "case": "feature version too high reports the supported version",
+      "kind": "require_feature",
+      "name": "graph",
+      "required_version": 9,
+      "supported_version": 8,
+      "test": "test_package/test/unit/container_description.cpp::ContainerDescription.FeatureVersionTooHighReportsSupportedVersion"
+    },
+    {
+      "case": "profile capacity deficit reports slots and nodes",
+      "kind": "capacity",
+      "name": "deficit_slots",
+      "test": "test_package/test/unit/graph_blob_bridge.cpp::GraphBlobBridge.PlanPreflightReportsNeedsAgainstProfileCaps"
+    }
+  ],
+  "accepts": [
+    {
+      "case": "known requirements pass and optional extensions are retained or skipped",
+      "test": "test_package/test/unit/container_description.cpp::ContainerDescription.ReadsRecordsAndChecksKnownRequirements"
+    }
+  ],
+  "compat": {
+    "corpus_root": "test_package/resources",
+    "corpus_sha256": "f785b323406fee01d8461bdb14e811f288a4c0d8fdbadf3178464d83447ea037"
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "id": "AX-1-structure-deploy-matrix-2026-12-25",
+  "metric": "structure_deploy_envelope_matrix",
+  "claim_level": "L0 structural / plan-gate measurement (no accuracy, throughput or silicon claim)",
+  "question": "Does the G-class deploy_min artifact (65 slots / 65 nodes, one 8-byte external weight, INFRMETA feature graph@8) produce the intended accept/reject matrix over the committed build profiles, and what deficit does each MCU profile report?",
+  "hypothesis": "65 slots and 65 nodes fit the default (256/256) and SoC (512/512) profiles and exceed both MCU caps (32/32 and 64/64); the refusal is a plan-time capacity gap with an exact deficit rather than a silent truncation.",
+  "baseline": {
+    "commit": "3b10f9e",
+    "date": "2026-12-25",
+    "note": "last AX-0 commit: no structure_classes vocabulary and no deploy fixture existed",
+    "census": {
+      "graph_artifacts": 49,
+      "class_histogram": {"A": 41, "A+B": 6, "A+B+G": 1, "A+G": 1},
+      "unknown": 0
+    }
+  },
+  "change": "AX-1: structure_classes vocabulary in src/spec/vocab.yml + deploy_min fixture (test_package/resources/format/structure_deploy_min.infr) + structure_extension_gate G1/G2/G3/G4/G7/G8",
+  "command": "python3 .github/project/structure_extension_gate.py --dump-matrix",
+  "date": "2026-12-25",
+  "host": {
+    "hostname": "HETAI",
+    "platform": "Linux-6.14.0-37-generic-x86_64",
+    "python": "python 3.12.3"
+  },
+  "probe_script": ".github/project/structure_extension_gate.py",
+  "probe_sha256": "b467d1df327276e5e1825ba71906ed256d8e7ee015bb3570772a0fb23add9897",
+  "toolchain": "python 3.12.3; profile facts via .github/project/profile_gate.py --dump-effective",
+  "profile": "default, cortex-m23-32k, cortex-m4-qemu, soc-aarch64-linux (metadata.json build_profiles)",
+  "target_level": "host (structural profile resolution + fixture parse; per-profile target runs are the heavy profile-sweep check)",
+  "seeds": null,
+  "inputs": {
+    "fixture": "test_package/resources/format/structure_deploy_min.infr",
+    "fixture_sha256": "d61c9e7a5db3e03d24af2a274dbe9ec054f0a2434e0a7b226de3fc71fac2dd9a",
+    "ledger": ".github/project/structure-extensions.json",
+    "ledger_sha256": "34ef54d3480ec2f6e00b48257c33df1720450f41a345a980c5ce795a183e6262"
+  },
+  "samples": {
+    "artifacts": 50,
+    "extensions": 1,
+    "profiles": 4
+  },
+  "values": {
+    "artifact": {
+      "slots": 65,
+      "nodes": 65,
+      "external_records": 1,
+      "external_bytes": 8,
+      "features": ["graph@8"],
+      "expected_output": [631.0, 1262.0]
+    },
+    "matrix": {
+      "default": {"verdict": "accept", "slots": 256, "nodes": 256, "arena_bytes": 0, "reasons": []},
+      "soc-aarch64-linux": {"verdict": "accept", "slots": 512, "nodes": 512, "arena_bytes": 524288, "reasons": []},
+      "cortex-m23-32k": {"verdict": "reject", "slots": 32, "nodes": 32, "arena_bytes": 16384,
+                         "deficit_slots": 33, "deficit_nodes": 33,
+                         "reasons": ["slots 65 > 32", "nodes 65 > 32"]},
+      "cortex-m4-qemu": {"verdict": "reject", "slots": 64, "nodes": 64, "arena_bytes": 65536,
+                         "deficit_slots": 1, "deficit_nodes": 1,
+                         "reasons": ["slots 65 > 64", "nodes 65 > 64"]}
+    },
+    "census_remeasure": {
+      "command": "python3 .github/project/qa/measure/structure_class_census.py",
+      "graph_artifacts": 50,
+      "class_histogram": {"A": 41, "A+B": 6, "A+B+G": 1, "A+G": 2},
+      "unknown": 0,
+      "boundary_flags": {"kv-cache-B": 4, "legacy-meta": 3, "packed-i4-G": 2, "plan-F-nms": 1},
+      "note": "the 4 boundary flags are the AX-0 inputs; ADR-E9 section 10 settled them, so they no longer count as ambiguity"
+    },
+    "runtime_evidence": {
+      "command": "conan create . -s build_type=Debug --build=missing --build='infinfer/*' -nr",
+      "tests": 861,
+      "failed": 0,
+      "new_evidence": [
+        "StructureDeployMin.SelfDescriptionDeclaresFeatureOperatorsAndDtype",
+        "StructureDeployMin.ProfileDecisionAndDefaultExecutionMatchTheReference"
+      ],
+      "refusal_evidence": "ContainerDescription.UnknownRequiredCapabilitiesAreNamedAndFailClosed; ContainerDescription.FeatureVersionTooHighReportsSupportedVersion; GraphBlobBridge.PlanPreflightReportsNeedsAgainstProfileCaps"
+    }
+  },
+  "uncertainty": "deterministic: exact integer comparisons against metadata.json profile limits; no sampling and no timing",
+  "reference": "metadata.json build_profiles resolved through profile_gate.py, plus test_package/resources/format/structure_deploy_min.infr",
+  "tolerance": "exact (integer capacity compare; no numeric tolerance)",
+  "result": "default accept; soc-aarch64-linux accept; cortex-m23-32k reject (deficit 33 slots / 33 nodes); cortex-m4-qemu reject (deficit 1 slot / 1 node). 50 committed graph artifacts classify as A core, 0 unknown.",
+  "limitations": [
+    "host-side structural measurement: the per-profile runtime refusal is exercised by the committed unit test on the compiled profile and by the target profile KAT chain (heavy profile-sweep check), not re-run per profile here",
+    "the deploy_min fixture declares one feature (graph@8) and no extension record; optional/required extension behaviour is covered by the existing container_description tests cited in the ledger",
+    "no accuracy or performance claim: the [631, 1262] output is an exact f32 arithmetic check of the add chain"
+  ],
+  "decision": "AX-1 gate G4 recomputes this matrix from the same profile facts and fails when a ledger entry disagrees (selftest proves the flip turns red).",
+  "not_claimed": [
+    "model accuracy",
+    "performance",
+    "silicon results"
+  ]
+}

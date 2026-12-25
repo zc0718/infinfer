@@ -480,6 +480,13 @@
       "status": "covered",
       "by": "llm_coverage_gate.py",
       "what": "D-08 keeps the accepted LLM decoder scope, MiniMind-3 canonical landing, architecture feature matrix, SoC size policy, Pythia secondary-probe boundary and untriggered BF16 boundary recorded and checked against landing/dtype ledgers and the tracked architecture page; --selftest proves each rule can fail"
+    },
+    {
+      "id": "structure-extension",
+      "from": "project",
+      "status": "covered",
+      "by": "structure_extension_gate.py:G1-G8",
+      "what": "ADR-E9 structure classes A-G: every class has a minimum fixture or a planned slice with a reason; each extension descriptor is complete (carrier/requires/shape/state/budget/dtype-quant/handlers/scalar reference/grad/evidence) and its shape agrees with the committed fixture bytes; refusal cases (unknown op/dtype/feature/backend, required extension, version too high, capacity deficit) resolve to tests naming the capability; the deploy_min profile matrix is recomputed from metadata.json effective profiles (default/SoC accept, both MCU profiles reject); the library core has no heap allocation call; the artifact corpus digest and the generated structure-class table stay in one source; --selftest proves each rule can fail"
     }
   ]
 }
