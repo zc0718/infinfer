@@ -93,6 +93,9 @@ ABSENT = {
         "SPARSE_CONDITIONAL": "same: the committed fixture runs the product decoder and graph "
                                "executor (`structure_scan_route.cpp`), not this test-side "
                                "interpreter",
+        "GATHER": "the committed fixture (`structure_sample_shape.cpp`) runs the product decoder "
+                  "and graph executor; this reader has no data-dependent index arm and refuses "
+                  "a blob carrying it by name instead of being mis-run",
     },
     "cpp": {
         "DIV": "no committed host fixture drives a `div` node through this reader; the C reader "
@@ -111,6 +114,8 @@ ABSENT = {
                          "decoder and graph executor, not this test-side interpreter",
         "SPARSE_CONDITIONAL": "same: the committed fixture runs the product decoder and graph "
                                "executor, not this test-side interpreter",
+        "GATHER": "the committed fixture (`structure_sample_shape.cpp`) runs the product decoder "
+                  "and graph executor, not this test-side interpreter",
     },
 }
 

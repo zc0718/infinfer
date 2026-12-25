@@ -20,7 +20,14 @@
 #include <infinfer/runtime/backend.h>
 #include <infinfer/runtime/graph.h>
 
+#include "shape_binding_internal.hpp"
+
 namespace {
+
+using infr_detail::apply_shape_override;
+using infr_detail::blob_has_shape_table;
+using infr_detail::open_shape_binding;
+using infr_detail::ShapeBinding;
 
 /* --------------------------------------------------------------------------------------------
  * Record shapes. Each of these is a constant from the writer, quoted with the version it came in.
@@ -206,11 +213,16 @@ void fill_scalar_slot(infr_graph_slot* row) {
     row->quant.kind = INFR_QUANT_NONE;
 }
 
-infr_status read_blob_slot(const infr_blob_graph* blob, uint32_t index, infr_blob_slot* out) {
+infr_status read_blob_slot(const infr_blob_graph* blob, const ShapeBinding* binding, uint32_t index,
+                           infr_blob_slot* out) {
     if (index >= blob->slot_count) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    return infr_blob_graph_slot(blob, index, out);
+    const infr_status status = infr_blob_graph_slot(blob, index, out);
+    if (status != INFR_OK) {
+        return status;
+    }
+    return apply_shape_override(binding, index, out);
 }
 
 bool per_channel_table_present(const infr_blob_slot& slot) {
@@ -810,7 +822,8 @@ bool is_plain_op(const char* op) {
 }
 
 template <typename Sink>
-infr_status translate_node(const infr_blob_graph* blob, const infr_blob_node& node, uint32_t* next_slot, Sink& sink) {
+infr_status translate_node(const infr_blob_graph* blob, const ShapeBinding* binding, const infr_blob_node& node,
+                           uint32_t* next_slot, Sink& sink) {
     if ((node.op == nullptr) || (node.act == nullptr)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
@@ -845,7 +858,7 @@ infr_status translate_node(const infr_blob_graph* blob, const infr_blob_node& no
             return INFR_ERR_UNSUPPORTED;
         }
         infr_blob_slot like{};
-        const infr_status status = read_blob_slot(blob, node.outputs[0], &like);
+        const infr_status status = read_blob_slot(blob, binding, node.outputs[0], &like);
         if (status != INFR_OK) {
             return status;
         }
@@ -866,7 +879,7 @@ infr_status translate_node(const infr_blob_graph* blob, const infr_blob_node& no
         if (node.output_count != 1U) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
-        infr_status status = read_blob_slot(blob, node.outputs[0], &like);
+        infr_status status = read_blob_slot(blob, binding, node.outputs[0], &like);
         if (status != INFR_OK) {
             return status;
         }
@@ -892,11 +905,11 @@ infr_status translate_node(const infr_blob_graph* blob, const infr_blob_node& no
         }
         infr_blob_slot source{};
         infr_blob_slot filter{};
-        infr_status status = read_blob_slot(blob, node.inputs[0], &source);
+        infr_status status = read_blob_slot(blob, binding, node.inputs[0], &source);
         if (status != INFR_OK) {
             return status;
         }
-        status = read_blob_slot(blob, node.inputs[1], &filter);
+        status = read_blob_slot(blob, binding, node.inputs[1], &filter);
         if (status != INFR_OK) {
             return status;
         }
@@ -926,7 +939,7 @@ infr_status translate_node(const infr_blob_graph* blob, const infr_blob_node& no
             return INFR_ERR_INVALID_ARGUMENT;
         }
         infr_blob_slot source{};
-        infr_status status = read_blob_slot(blob, node.inputs[0], &source);
+        infr_status status = read_blob_slot(blob, binding, node.inputs[0], &source);
         if (status != INFR_OK) {
             return status;
         }
@@ -989,7 +1002,7 @@ infr_status translate_node(const infr_blob_graph* blob, const infr_blob_node& no
             return INFR_ERR_INVALID_ARGUMENT;
         }
         infr_blob_slot source{};
-        infr_status status = read_blob_slot(blob, node.inputs[0], &source);
+        infr_status status = read_blob_slot(blob, binding, node.inputs[0], &source);
         if (status != INFR_OK) {
             return status;
         }
@@ -1016,7 +1029,7 @@ infr_status translate_node(const infr_blob_graph* blob, const infr_blob_node& no
             return INFR_ERR_INVALID_ARGUMENT;
         }
         infr_blob_slot source{};
-        infr_status status = read_blob_slot(blob, node.inputs[0], &source);
+        infr_status status = read_blob_slot(blob, binding, node.inputs[0], &source);
         if (status != INFR_OK) {
             return status;
         }
@@ -1039,11 +1052,11 @@ infr_status translate_node(const infr_blob_graph* blob, const infr_blob_node& no
         }
         infr_blob_slot source{};
         infr_blob_slot filter{};
-        infr_status status = read_blob_slot(blob, node.inputs[0], &source);
+        infr_status status = read_blob_slot(blob, binding, node.inputs[0], &source);
         if (status != INFR_OK) {
             return status;
         }
-        status = read_blob_slot(blob, node.inputs[1], &filter);
+        status = read_blob_slot(blob, binding, node.inputs[1], &filter);
         if (status != INFR_OK) {
             return status;
         }
@@ -1196,6 +1209,20 @@ infr_status translate_node(const infr_blob_graph* blob, const infr_blob_node& no
         if (status != INFR_OK) {
             return status;
         }
+    } else if (strcmp(op, "gather") == 0) {
+        /* Class D (ADR-E9): two operands (data, index) and one output; the
+         * shapes, the int32 index dtype and the out-of-bounds policy are the
+         * executor row's checks, and the row carries no parameter record.
+         *
+         * D 类（ADR-E9）：两个操作数（数据、索引）一个输出；形状、int32 索引
+         * 类型与越界策略由执行器行检查，本行不携带参数记录。 */
+        if ((node.input_count != 2U) || (node.output_count != 1U)) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        const infr_status status = emit_producer(nullptr, 0U);
+        if (status != INFR_OK) {
+            return status;
+        }
     } else if (is_binary_op(op)) {
         /* `p[0] == 1` is a per-channel factor form of the elementwise operators; the executor has
          * no node for it (its binary validation demands equal extents), so it is refused rather
@@ -1252,15 +1279,27 @@ inline bool fold_slot_is_output(const FoldSlots& fold, uint32_t slot) {
 }
 
 template <typename Sink>
-infr_status walk_translation(const infr_blob_graph* blob, Sink& sink, uint32_t* slot_count,
-                             const uint64_t* live_nodes = nullptr, const FoldSlots* fold = nullptr) {
+infr_status walk_translation(const infr_blob_graph* blob, const ShapeBinding* binding, Sink& sink, uint32_t* slot_count,
+                             const uint64_t* live_nodes = nullptr, const FoldSlots* fold = nullptr,
+                             bool allow_unbound_shape_table = false) {
     if ((blob == nullptr) || (blob->ready == 0U) || (slot_count == nullptr)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* An image that declares allowed shapes must name one at plan time; the
+     * unbound plan/build paths refuse it instead of silently planning the base
+     * slot geometry. The constants copy is geometry-independent (overrides never
+     * touch payload slots), so it passes `allow_unbound_shape_table`.
+     *
+     * 声明了允许形状的映像必须在计划期点名一个形状；未绑定的 plan/build 路径拒绝它，
+     * 而不是默默按基础槽几何规划。常量拷贝与几何无关（覆盖从不碰有载荷的槽），所以
+     * 它传 `allow_unbound_shape_table`。 */
+    if ((binding == nullptr) && !allow_unbound_shape_table && blob_has_shape_table(blob)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
     uint32_t next_slot = blob->slot_count;
     for (uint32_t i = 0U; i < blob->slot_count; ++i) {
         infr_blob_slot slot{};
-        const infr_status status = infr_blob_graph_slot(blob, i, &slot);
+        const infr_status status = read_blob_slot(blob, binding, i, &slot);
         if (status != INFR_OK) {
             return status;
         }
@@ -1284,7 +1323,7 @@ infr_status walk_translation(const infr_blob_graph* blob, Sink& sink, uint32_t* 
         if (status != INFR_OK) {
             return status;
         }
-        const infr_status emitted = translate_node(blob, node, &next_slot, sink);
+        const infr_status emitted = translate_node(blob, binding, node, &next_slot, sink);
         if (emitted != INFR_OK) {
             return emitted;
         }
@@ -1294,10 +1333,11 @@ infr_status walk_translation(const infr_blob_graph* blob, Sink& sink, uint32_t* 
 }
 
 template <typename Sink>
-infr_status translate_blob_plan_into(const infr_blob_graph* blob, Sink& sink, infr_blob_plan* out,
-                                     const uint64_t* live_nodes = nullptr, const FoldSlots* fold = nullptr) {
+infr_status translate_blob_plan_into(const infr_blob_graph* blob, const ShapeBinding* binding, Sink& sink,
+                                     infr_blob_plan* out, const uint64_t* live_nodes = nullptr,
+                                     const FoldSlots* fold = nullptr) {
     uint32_t slot_count = 0U;
-    const infr_status walked = walk_translation(blob, sink, &slot_count, live_nodes, fold);
+    const infr_status walked = walk_translation(blob, binding, sink, &slot_count, live_nodes, fold);
     if (walked != INFR_OK) {
         return walked;
     }
@@ -1310,9 +1350,9 @@ infr_status translate_blob_plan_into(const infr_blob_graph* blob, Sink& sink, in
     return INFR_OK;
 }
 
-infr_status translate_blob_plan(const infr_blob_graph* blob, infr_blob_plan* out) {
+infr_status translate_blob_plan(const infr_blob_graph* blob, const ShapeBinding* binding, infr_blob_plan* out) {
     PlanSink sink;
-    return translate_blob_plan_into(blob, sink, out);
+    return translate_blob_plan_into(blob, binding, sink, out);
 }
 
 constexpr uint32_t kDceBitsetWords = (INFR_GRAPH_MAX_SLOTS + 63U) / 64U;
@@ -1702,15 +1742,34 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
         return INFR_ERR_UNSUPPORTED;
     }
 
-    out->graph = graph;
-    out->graph_len = graph_len;
-    out->version = version;
-    out->node_count = node_count;
-    out->slot_count = slot_count;
-    out->ready = 1U;
-    out->image = image;
-    out->image_len = byte_len;
-    out->container = is_container ? 1U : 0U;
+    infr_blob_graph probe{};
+    probe.graph = graph;
+    probe.graph_len = graph_len;
+    probe.version = version;
+    probe.node_count = node_count;
+    probe.slot_count = slot_count;
+    probe.ready = 1U;
+    probe.image = image;
+    probe.image_len = byte_len;
+    probe.container = is_container ? 1U : 0U;
+
+    if (is_container) {
+        /* A bounded shape table (structure class E, ADR-E9) is part of the
+         * container contract: the payload is validated before open succeeds, and
+         * every override must name a runtime slot (one without a payload), since
+         * a constant keeps the geometry its payload bytes define. An image with
+         * no shape table is untouched by this check.
+         *
+         * 有界形状表（结构 E 类，ADR-E9）是容器契约的一部分：载荷在 open 成功前
+         * 校验，每条覆盖必须点名一个运行期槽（无载荷的槽），因为常量保持其载荷字节
+         * 定义的几何。没有形状表的映像不受这条检查影响。 */
+        const infr_status shape_table = infr_detail::validate_shape_table_slots(&container, &probe);
+        if (shape_table != INFR_OK) {
+            return shape_table;
+        }
+    }
+
+    *out = probe;
     return INFR_OK;
 }
 
@@ -2022,12 +2081,12 @@ infr_status inspect_external_records(const infr_blob_graph* blob, uint32_t* coun
 
 } // namespace
 
-infr_status infr_blob_graph_plan(const infr_blob_graph* blob, infr_blob_plan* out) {
-    if ((blob == nullptr) || (out == nullptr) || (blob->ready == 0U)) {
-        return INFR_ERR_INVALID_ARGUMENT;
-    }
+extern "C++" {
+namespace infr_detail {
+
+infr_status plan_with_binding(const infr_blob_graph* blob, const ShapeBinding* binding, infr_blob_plan* out) {
     infr_blob_plan plan{};
-    const infr_status translated = translate_blob_plan(blob, &plan);
+    const infr_status translated = translate_blob_plan(blob, binding, &plan);
     if (translated != INFR_OK) {
         return translated;
     }
@@ -2042,6 +2101,16 @@ infr_status infr_blob_graph_plan(const infr_blob_graph* blob, infr_blob_plan* ou
     return INFR_OK;
 }
 
+} // namespace infr_detail
+} // extern "C++"
+
+infr_status infr_blob_graph_plan(const infr_blob_graph* blob, infr_blob_plan* out) {
+    if ((blob == nullptr) || (out == nullptr) || (blob->ready == 0U)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    return infr_detail::plan_with_binding(blob, nullptr, out);
+}
+
 infr_status infr_blob_graph_plan_preflight(const infr_blob_graph* blob, infr_plan_preflight* out) {
     if ((blob == nullptr) || (out == nullptr) || (blob->ready == 0U)) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -2050,7 +2119,7 @@ infr_status infr_blob_graph_plan_preflight(const infr_blob_graph* blob, infr_pla
         return INFR_ERR_INVALID_ARGUMENT;
     }
     infr_blob_plan plan{};
-    const infr_status translated = translate_blob_plan(blob, &plan);
+    const infr_status translated = translate_blob_plan(blob, nullptr, &plan);
     if (translated != INFR_OK) {
         return translated;
     }
@@ -2124,7 +2193,7 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     }
     if (reuse) {
         LivenessSink sink;
-        const infr_status translated = translate_blob_plan_into(blob, sink, &plan, live_filter, fold_filter);
+        const infr_status translated = translate_blob_plan_into(blob, nullptr, sink, &plan, live_filter, fold_filter);
         if (translated != INFR_OK) {
             return translated;
         }
@@ -2138,7 +2207,7 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
         }
     } else {
         PlanSink sink;
-        const infr_status translated = translate_blob_plan_into(blob, sink, &plan, live_filter, fold_filter);
+        const infr_status translated = translate_blob_plan_into(blob, nullptr, sink, &plan, live_filter, fold_filter);
         if (translated != INFR_OK) {
             return translated;
         }
@@ -2295,17 +2364,12 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     return INFR_OK;
 }
 
-infr_status infr_blob_graph_build(const infr_blob_graph* blob, infr_graph_slot* slots, uint32_t slot_capacity,
-                                  infr_graph_node* nodes, uint32_t node_capacity, uint32_t* edges,
-                                  uint32_t edge_capacity, void* params, uint32_t param_capacity) {
-    if ((blob == nullptr) || (blob->ready == 0U)) {
-        return INFR_ERR_INVALID_ARGUMENT;
-    }
-    infr_blob_plan plan{};
-    const infr_status planned = infr_blob_graph_plan(blob, &plan);
-    if (planned != INFR_OK) {
-        return planned;
-    }
+extern "C++" {
+namespace infr_detail {
+
+infr_status build_tables(const infr_blob_graph* blob, const ShapeBinding* binding, const infr_blob_plan& plan,
+                         infr_graph_slot* slots, uint32_t slot_capacity, infr_graph_node* nodes, uint32_t node_capacity,
+                         uint32_t* edges, uint32_t edge_capacity, void* params, uint32_t param_capacity) {
     if (((plan.slot_count != 0U) && (slots == nullptr)) || ((plan.node_count != 0U) && (nodes == nullptr)) ||
         ((plan.edge_count != 0U) && (edges == nullptr)) || ((plan.param_bytes != 0U) && (params == nullptr))) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -2323,7 +2387,7 @@ infr_status infr_blob_graph_build(const infr_blob_graph* blob, infr_graph_slot* 
     sink.edges = edges;
     sink.arena = static_cast<uint8_t*>(params);
     uint32_t slot_count = 0U;
-    const infr_status built = walk_translation(blob, sink, &slot_count);
+    const infr_status built = walk_translation(blob, binding, sink, &slot_count);
     if (built != INFR_OK) {
         return built;
     }
@@ -2332,6 +2396,24 @@ infr_status infr_blob_graph_build(const infr_blob_graph* blob, infr_graph_slot* 
         return INFR_ERR_INVALID_ARGUMENT;
     }
     return INFR_OK;
+}
+
+} // namespace infr_detail
+} // extern "C++"
+
+infr_status infr_blob_graph_build(const infr_blob_graph* blob, infr_graph_slot* slots, uint32_t slot_capacity,
+                                  infr_graph_node* nodes, uint32_t node_capacity, uint32_t* edges,
+                                  uint32_t edge_capacity, void* params, uint32_t param_capacity) {
+    if ((blob == nullptr) || (blob->ready == 0U)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    infr_blob_plan plan{};
+    const infr_status planned = infr_blob_graph_plan(blob, &plan);
+    if (planned != INFR_OK) {
+        return planned;
+    }
+    return infr_detail::build_tables(blob, nullptr, plan, slots, slot_capacity, nodes, node_capacity, edges,
+                                     edge_capacity, params, param_capacity);
 }
 
 infr_status infr_blob_graph_build_plan(const infr_blob_graph* blob, const infr_plan_options* options,
@@ -2385,7 +2467,7 @@ infr_status infr_blob_graph_build_plan(const infr_blob_graph* blob, const infr_p
     sink.edges = edges;
     sink.arena = static_cast<uint8_t*>(params);
     uint32_t slot_count = 0U;
-    const infr_status built = walk_translation(blob, sink, &slot_count, live_filter, fold_filter);
+    const infr_status built = walk_translation(blob, nullptr, sink, &slot_count, live_filter, fold_filter);
     if (built != INFR_OK) {
         return built;
     }
@@ -2399,6 +2481,12 @@ infr_status infr_blob_graph_build_plan(const infr_blob_graph* blob, const infr_p
 infr_status infr_blob_graph_to_runtime(const infr_blob_graph* blob, infr_graph_slot* slots, infr_graph_node* nodes,
                                        uint32_t* refs, uint32_t refs_capacity) {
     if ((blob == nullptr) || (slots == nullptr) || (nodes == nullptr) || (refs == nullptr) || (blob->ready == 0U)) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    if (blob_has_shape_table(blob)) {
+        /* An image that declares allowed shapes must be planned with a shape
+         * bound; the raw-slot transcription path has no shape choice to make.
+         * 声明了允许形状的映像必须带着绑定形状规划；原始槽转录路径没有形状可选。 */
         return INFR_ERR_INVALID_ARGUMENT;
     }
     const uint32_t needed = infr_blob_graph_ref_capacity(blob);
@@ -2524,7 +2612,7 @@ int32_t infr_blob_graph_constants_plan(const infr_blob_graph* blob, const infr_p
     ConstantsSink sink;
     sink.graph = graph;
     uint32_t slot_count = 0U;
-    const infr_status status = walk_translation(blob, sink, &slot_count, live_filter, fold_filter);
+    const infr_status status = walk_translation(blob, nullptr, sink, &slot_count, live_filter, fold_filter, true);
     if (status == INFR_ERR_UNSUPPORTED) {
         /* A graph built by the raw transcription has no invented slots, and an image outside the
          * translation's vocabulary keeps the payload copy it always had.

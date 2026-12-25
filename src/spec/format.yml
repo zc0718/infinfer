@@ -206,12 +206,43 @@ meta:
       - {name: group_size, offset: 8, width: 2, type: u16}
       - {name: reserved, offset: 10, width: 2, type: u16}
       - {name: capability, offset: 12, width: 12, type: bytes}
+  # Fixed payload layout of the INFR_FMT_META_KIND_SHAPE_TABLE record
+  # (structure class E, ADR-E9): a bounded table of allowed shapes.  The
+  # payload is a 16-byte header followed by `entry_count` entries; each entry
+  # is a u32 override count followed by that many 24-byte override records
+  # (slot index, rank, four dims).  The reader checks every count against the
+  # remaining payload bytes and never allocates.
+  #
+  # INFR_FMT_META_KIND_SHAPE_TABLE 记录（结构 E 类，ADR-E9）的固定载荷布局：
+  # 有界允许形状表。载荷是 16 字节头加 `entry_count` 个表项；每个表项是一个
+  # u32 覆盖计数，后跟同样多的 24 字节覆盖记录（槽下标、秩、四个 dim）。
+  # 读取器把每个计数对着剩余载荷字节校验，且从不分配内存。
+  shape_table:
+    magic_hex: "494e465243485053"  # "INFRCHPS"
+    schema_version: 1
+    max_entries: 16
+    header:
+      size: 16
+      fields:
+        - {name: magic, offset: 0, width: 8, type: bytes}
+        - {name: schema_version, offset: 8, width: 2, type: u16}
+        - {name: header_size, offset: 10, width: 2, type: u16}
+        - {name: entry_count, offset: 12, width: 4, type: u32}
+    entry:
+      count_width: 4
+    override:
+      stride: 24
+      fields:
+        - {name: slot_index, offset: 0, width: 4, type: u32}
+        - {name: rank, offset: 4, width: 4, type: u32}
+        - {name: dims, offset: 8, width: 16, type: u32, count: 4}
   producer:
     name: infinfer-import
     version: 1
   features:
     # `graph` is added by the generator with the highest supported version.
     - {name: dilation, version: 1}
+    - {name: shape_table, version: 1}
   backends:
     # H-05 replaces this built-in row with the real backend descriptor table.
     - {name: scalar, version: 1}
@@ -223,4 +254,5 @@ meta:
     - {name: require_backend, code: 5}
     - {name: extension, code: 6}
     - {name: hint, code: 7}
+    - {name: shape_table, code: 8}
 

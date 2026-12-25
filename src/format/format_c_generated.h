@@ -1,7 +1,7 @@
 /* Generated from src/spec/format.yml + src/spec/vocab.yml by
  * .github/project/vocab_gen.py. Do not edit by hand; run --write. */
-/* manifest-sha256(format): 1003a89c55582ca4ee7dfb2656ecb6bc47c60e225ad4feaa55e8353a08853821 */
-/* manifest-sha256(vocab): f00bae52bd227fd94534ec8619f5b2989e99cbdef84807e811fdf0611a1fb6d7 */
+/* manifest-sha256(format): 1b7cfeb4819e8b402f3ba0259559aecbbe24a2e804f47a21880fa8628da26816 */
+/* manifest-sha256(vocab): d0512cd0ebb96936e29f88f34da71390c1ce7d7bdee9fe715e0d834839f8a7fa */
 #ifndef INFR_FORMAT_C_GENERATED_H
 #define INFR_FORMAT_C_GENERATED_H
 
@@ -12,6 +12,7 @@ static const unsigned char kInfrFmtGraphMagic[8] = {0x49U, 0x4EU, 0x46U, 0x52U, 
 static const unsigned char kInfrFmtMetaMagic[8] = {0x49U, 0x4EU, 0x46U, 0x52U, 0x4DU, 0x45U, 0x54U, 0x41U};
 static const unsigned char kInfrFmtTensorsMagic[8] = {0x49U, 0x4EU, 0x46U, 0x52U, 0x54U, 0x42U, 0x4CU, 0x00U};
 static const unsigned char kInfrFmtPlanMagic[8] = {0x49U, 0x4EU, 0x46U, 0x52U, 0x50U, 0x4CU, 0x41U, 0x4EU};
+static const unsigned char kInfrFmtShapeTableMagic[8] = {0x49U, 0x4EU, 0x46U, 0x52U, 0x43U, 0x48U, 0x50U, 0x53U};
 
 #define INFR_FMT_CONTAINER_ALIGN 8U
 #define INFR_FMT_CONTAINER_ENTRY_CRC32_OFFSET 24U
@@ -87,6 +88,7 @@ static const unsigned char kInfrFmtPlanMagic[8] = {0x49U, 0x4EU, 0x46U, 0x52U, 0
 #define INFR_FMT_META_KIND_REQUIRE_DTYPE 3U
 #define INFR_FMT_META_KIND_REQUIRE_FEATURE 4U
 #define INFR_FMT_META_KIND_REQUIRE_OP 2U
+#define INFR_FMT_META_KIND_SHAPE_TABLE 8U
 #define INFR_FMT_META_RECORD_FLAGS_OFFSET 1U
 #define INFR_FMT_META_RECORD_FLAGS_WIDTH 1U
 #define INFR_FMT_META_RECORD_HEADER_SIZE 12U
@@ -126,6 +128,25 @@ static const unsigned char kInfrFmtPlanMagic[8] = {0x49U, 0x4EU, 0x46U, 0x52U, 0
 #define INFR_FMT_SECTION_PLAN 4U
 #define INFR_FMT_SECTION_STATE 5U
 #define INFR_FMT_SECTION_TENSORS 3U
+#define INFR_FMT_SHAPE_TABLE_ENTRY_COUNT_WIDTH 4U
+#define INFR_FMT_SHAPE_TABLE_HEADER_ENTRY_COUNT_OFFSET 12U
+#define INFR_FMT_SHAPE_TABLE_HEADER_ENTRY_COUNT_WIDTH 4U
+#define INFR_FMT_SHAPE_TABLE_HEADER_HEADER_SIZE_OFFSET 10U
+#define INFR_FMT_SHAPE_TABLE_HEADER_HEADER_SIZE_WIDTH 2U
+#define INFR_FMT_SHAPE_TABLE_HEADER_MAGIC_OFFSET 0U
+#define INFR_FMT_SHAPE_TABLE_HEADER_MAGIC_WIDTH 8U
+#define INFR_FMT_SHAPE_TABLE_HEADER_SCHEMA_VERSION_OFFSET 8U
+#define INFR_FMT_SHAPE_TABLE_HEADER_SCHEMA_VERSION_WIDTH 2U
+#define INFR_FMT_SHAPE_TABLE_HEADER_SIZE 16U
+#define INFR_FMT_SHAPE_TABLE_MAX_ENTRIES 16U
+#define INFR_FMT_SHAPE_TABLE_OVERRIDE_DIMS_OFFSET 8U
+#define INFR_FMT_SHAPE_TABLE_OVERRIDE_DIMS_WIDTH 16U
+#define INFR_FMT_SHAPE_TABLE_OVERRIDE_RANK_OFFSET 4U
+#define INFR_FMT_SHAPE_TABLE_OVERRIDE_RANK_WIDTH 4U
+#define INFR_FMT_SHAPE_TABLE_OVERRIDE_SLOT_INDEX_OFFSET 0U
+#define INFR_FMT_SHAPE_TABLE_OVERRIDE_SLOT_INDEX_WIDTH 4U
+#define INFR_FMT_SHAPE_TABLE_OVERRIDE_STRIDE 24U
+#define INFR_FMT_SHAPE_TABLE_SCHEMA_VERSION 1U
 #define INFR_FMT_TENSORS_FLAG_EXTERNAL 1U
 #define INFR_FMT_TENSORS_HEADER_HEADER_SIZE_OFFSET 10U
 #define INFR_FMT_TENSORS_HEADER_HEADER_SIZE_WIDTH 2U
@@ -192,6 +213,7 @@ static const char *const kInfrFmtOpNames[] = {
     "split",
     "stateful_scan",
     "sparse_conditional",
+    "gather",
 };
 static const uint32_t kInfrFmtOpCount = sizeof(kInfrFmtOpNames) / sizeof(kInfrFmtOpNames[0]);
 
@@ -208,6 +230,7 @@ typedef struct infr_fmt_feature_row {
 static const infr_fmt_feature_row kInfrFmtFeatures[] = {
     {"graph", 8U},
     {"dilation", 1U},
+    {"shape_table", 1U},
 };
 static const uint32_t kInfrFmtFeatureCount = sizeof(kInfrFmtFeatures) / sizeof(kInfrFmtFeatures[0]);
 

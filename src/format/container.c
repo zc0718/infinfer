@@ -178,7 +178,7 @@ static infr_status meta_validate_payload(const unsigned char *data, uint32_t siz
         name_len = rd16(record + INFR_FMT_META_RECORD_NAME_LEN_OFFSET);
         reserved = rd16(record + INFR_FMT_META_RECORD_RESERVED_OFFSET);
         payload_len = rd32(record + INFR_FMT_META_RECORD_PAYLOAD_LEN_OFFSET);
-        if (kind < INFR_FMT_META_KIND_PRODUCER || kind > INFR_FMT_META_KIND_HINT) {
+        if (kind < INFR_FMT_META_KIND_PRODUCER || kind > INFR_FMT_META_KIND_SHAPE_TABLE) {
             return refuse(why, "metadata record kind is unknown", INFR_ERR_UNSUPPORTED);
         }
         if ((rflags & ~((uint32_t)INFR_FMT_META_FLAG_REQUIRED)) != 0U) {
@@ -1177,6 +1177,267 @@ infr_status infr_container_plan_hint(const infr_container *container, infr_plan_
     return INFR_OK;
 }
 
+/* -----------------------------------------------------------------------------
+-------------------
+ * Bounded shape table (`INFR_FMT_META_KIND_SHAPE_TABLE`, structure class E / ADR-E9 ).
+ *
+ * The record carries a finite, bounded list of allowed shapes: a 16-byte header (magic `INFRCHPS`,
+ * schema, header size, entry count), then per entry a u32 override count and that many 24-byte
+ * slot overrides (slot index, rank, four dims).  Nothing here allocates: every count is compared
+ * against the payload bytes that are actually there, and the entry count is capped by
+ * `INFR_SHAPE_TABLE_MAX_ENTRIES`.
+ *
+ * 有界形状表（`INFR_FMT_META_KIND_SHAPE_TABLE`，结构 E 类 / ADR-E9）。记录携带一份有限、有界的
+ * 允许形状表：16 字节头（魔数 `INFRCHPS`、schema、头长度、表项数），随后每个表项是一个 u32
+ * 覆盖计数与那么多条 24 字节槽覆盖（槽下标、秩、四个 dim）。这里不分配任何内存：每个计数都
+ * 对着实际存在的载荷字节比对，表项数受 `INFR_SHAPE_TABLE_MAX_ENTRIES` 限制。
+ * -----------------------------------------------------------------------------
+----------------- */
+typedef char
+    infr_container_shape_max_check[(INFR_FMT_SHAPE_TABLE_MAX_ENTRIES == INFR_SHAPE_TABLE_MAX_ENTRIES) ? 1 : -1];
+
+static infr_status shape_table_payload_view(const infr_container *container, const unsigned char **payload,
+                                            uint32_t *size, const char **why) {
+    const unsigned char *meta = NULL;
+    uint32_t meta_size = 0U;
+    uint32_t count = 0U;
+    uint64_t offset;
+    uint32_t i;
+    infr_meta_record record;
+    infr_status status;
+    int seen = 0;
+
+    *payload = NULL;
+    *size = 0U;
+    if (container == NULL || container->bytes == NULL) {
+        return refuse(why, "null argument", INFR_ERR_INVALID_ARGUMENT);
+    }
+    status = meta_section_view(container, &meta, &meta_size);
+    if (status != INFR_OK) {
+        return status;
+    }
+    if (meta == NULL || !meta_is_structured(meta, meta_size)) {
+        return refuse(why, "container has no bounded shape table", INFR_ERR_UNSUPPORTED);
+    }
+    status = meta_validate_payload(meta, meta_size, &count, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    offset = INFR_FMT_META_HEADER_SIZE;
+    for (i = 0U; i < count; ++i) {
+        if (!meta_next_record(meta, meta_size, &offset, &record)) {
+            return refuse(why, "metadata record cannot be walked", INFR_ERR_INVALID_ARGUMENT);
+        }
+        if (record.kind != INFR_FMT_META_KIND_SHAPE_TABLE) {
+            continue;
+        }
+        if (seen != 0) {
+            return refuse(why, "duplicate shape_table metadata record", INFR_ERR_INVALID_ARGUMENT);
+        }
+        seen = 1;
+        if (record.version != INFR_FMT_SHAPE_TABLE_SCHEMA_VERSION) {
+            return refuse(why, "shape_table record version is not supported", INFR_ERR_UNSUPPORTED);
+        }
+        *payload = record.payload;
+        *size = record.payload_len;
+    }
+    if (seen == 0) {
+        return refuse(why, "container has no bounded shape table", INFR_ERR_UNSUPPORTED);
+    }
+    return INFR_OK;
+}
+
+static infr_status shape_table_validate_payload(const unsigned char *payload, uint32_t size, uint32_t *entry_count_out,
+                                                const char **why) {
+    uint32_t header_size;
+    uint32_t entries;
+    uint64_t offset;
+    uint32_t i;
+
+    if (payload == NULL || size < INFR_FMT_SHAPE_TABLE_HEADER_SIZE) {
+        return refuse(why, "shape table header is truncated", INFR_ERR_INVALID_ARGUMENT);
+    }
+    if (memcmp(payload, kInfrFmtShapeTableMagic, sizeof kInfrFmtShapeTableMagic) != 0) {
+        return refuse(why, "shape table magic is not INFRCHPS", INFR_ERR_INVALID_ARGUMENT);
+    }
+    if (rd16(payload + INFR_FMT_SHAPE_TABLE_HEADER_SCHEMA_VERSION_OFFSET) != INFR_FMT_SHAPE_TABLE_SCHEMA_VERSION) {
+        return refuse(why, "shape table schema version is not supported", INFR_ERR_UNSUPPORTED);
+    }
+    header_size = rd16(payload + INFR_FMT_SHAPE_TABLE_HEADER_HEADER_SIZE_OFFSET);
+    if (header_size != INFR_FMT_SHAPE_TABLE_HEADER_SIZE) {
+        return refuse(why, "shape table header_size is invalid", INFR_ERR_INVALID_ARGUMENT);
+    }
+    entries = rd32(payload + INFR_FMT_SHAPE_TABLE_HEADER_ENTRY_COUNT_OFFSET);
+    if (entries == 0U || entries > INFR_SHAPE_TABLE_MAX_ENTRIES) {
+        return refuse(why, "shape table entry_count is outside the bounded range", INFR_ERR_INVALID_ARGUMENT);
+    }
+    offset = header_size;
+    for (i = 0U; i < entries; ++i) {
+        uint32_t overrides;
+        uint32_t j;
+        uint32_t previous = 0U;
+
+        if (offset + INFR_FMT_SHAPE_TABLE_ENTRY_COUNT_WIDTH > (uint64_t)size) {
+            return refuse(why, "shape table entry count runs past the payload", INFR_ERR_INVALID_ARGUMENT);
+        }
+        overrides = rd32(payload + (size_t)offset);
+        offset += INFR_FMT_SHAPE_TABLE_ENTRY_COUNT_WIDTH;
+        if (overrides == 0U || offset + ((uint64_t)overrides * INFR_FMT_SHAPE_TABLE_OVERRIDE_STRIDE) > (uint64_t)size) {
+            return refuse(why, "shape table overrides run past the payload", INFR_ERR_INVALID_ARGUMENT);
+        }
+        for (j = 0U; j < overrides; ++j) {
+            const unsigned char *at = payload + (size_t)offset;
+            const uint32_t slot_index = rd32(at + INFR_FMT_SHAPE_TABLE_OVERRIDE_SLOT_INDEX_OFFSET);
+            const uint32_t rank = rd32(at + INFR_FMT_SHAPE_TABLE_OVERRIDE_RANK_OFFSET);
+            uint64_t elements = 1U;
+            uint32_t axis;
+
+            if (rank == 0U || rank > 4U) {
+                return refuse(why, "shape table override rank is outside 1..4", INFR_ERR_INVALID_ARGUMENT);
+            }
+            if (j != 0U && slot_index <= previous) {
+                return refuse(why, "shape table overrides are not in strictly ascending slot order",
+                              INFR_ERR_INVALID_ARGUMENT);
+            }
+            previous = slot_index;
+            for (axis = 0U; axis < 4U; ++axis) {
+                const uint32_t dim = rd32(at + INFR_FMT_SHAPE_TABLE_OVERRIDE_DIMS_OFFSET + (4U * axis));
+                if (axis < rank) {
+                    if (dim == 0U) {
+                        return refuse(why, "shape table override dim is zero", INFR_ERR_INVALID_ARGUMENT);
+                    }
+                    elements *= dim;
+                    if (elements > (uint64_t)UINT32_MAX) {
+                        return refuse(why, "shape table override element count overflows uint32",
+                                      INFR_ERR_INVALID_ARGUMENT);
+                    }
+                } else if (dim != 0U) {
+                    return refuse(why, "shape table override padding dim is not zero", INFR_ERR_INVALID_ARGUMENT);
+                }
+            }
+            offset += INFR_FMT_SHAPE_TABLE_OVERRIDE_STRIDE;
+        }
+    }
+    if (offset != (uint64_t)size) {
+        return refuse(why, "trailing bytes after the shape table", INFR_ERR_INVALID_ARGUMENT);
+    }
+    *entry_count_out = entries;
+    return INFR_OK;
+}
+
+static infr_status shape_table_entry_view(const unsigned char *payload, uint32_t shape_index,
+                                          const unsigned char **overrides, uint32_t *override_count, const char **why) {
+    const uint32_t entries = rd32(payload + INFR_FMT_SHAPE_TABLE_HEADER_ENTRY_COUNT_OFFSET);
+    uint64_t offset = INFR_FMT_SHAPE_TABLE_HEADER_SIZE;
+    uint32_t i;
+
+    if (shape_index >= entries) {
+        return refuse(why, "shape table shape index is out of range", INFR_ERR_INVALID_ARGUMENT);
+    }
+    for (i = 0U; i <= shape_index; ++i) {
+        const uint32_t count = rd32(payload + (size_t)offset);
+        offset += INFR_FMT_SHAPE_TABLE_ENTRY_COUNT_WIDTH;
+        if (i == shape_index) {
+            *overrides = payload + (size_t)offset;
+            *override_count = count;
+            return INFR_OK;
+        }
+        offset += (uint64_t)count * INFR_FMT_SHAPE_TABLE_OVERRIDE_STRIDE;
+    }
+    return refuse(why, "shape table entry cannot be walked", INFR_ERR_INVALID_ARGUMENT);
+}
+
+infr_status infr_container_shape_table_count(const infr_container *container, uint32_t *count, const char **why) {
+    const unsigned char *payload = NULL;
+    uint32_t size = 0U;
+    infr_status status;
+
+    if (why != NULL) {
+        *why = NULL;
+    }
+    if (container == NULL || count == NULL) {
+        return refuse(why, "null argument", INFR_ERR_INVALID_ARGUMENT);
+    }
+    status = shape_table_payload_view(container, &payload, &size, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    return shape_table_validate_payload(payload, size, count, why);
+}
+
+infr_status infr_container_shape_slot_count(const infr_container *container, uint32_t shape_index, uint32_t *count,
+                                            const char **why) {
+    const unsigned char *payload = NULL;
+    const unsigned char *overrides = NULL;
+    uint32_t size = 0U;
+    uint32_t entries = 0U;
+    uint32_t overrides_count = 0U;
+    infr_status status;
+
+    if (why != NULL) {
+        *why = NULL;
+    }
+    if (container == NULL || count == NULL) {
+        return refuse(why, "null argument", INFR_ERR_INVALID_ARGUMENT);
+    }
+    status = shape_table_payload_view(container, &payload, &size, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    status = shape_table_validate_payload(payload, size, &entries, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    status = shape_table_entry_view(payload, shape_index, &overrides, &overrides_count, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    *count = overrides_count;
+    return INFR_OK;
+}
+
+infr_status infr_container_shape_slot_at(const infr_container *container, uint32_t shape_index, uint32_t override_index,
+                                         infr_shape_override *out, const char **why) {
+    const unsigned char *payload = NULL;
+    const unsigned char *overrides = NULL;
+    uint32_t size = 0U;
+    uint32_t entries = 0U;
+    uint32_t overrides_count = 0U;
+    uint32_t axis;
+    infr_status status;
+
+    if (why != NULL) {
+        *why = NULL;
+    }
+    if (container == NULL || out == NULL) {
+        return refuse(why, "null argument", INFR_ERR_INVALID_ARGUMENT);
+    }
+    status = shape_table_payload_view(container, &payload, &size, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    status = shape_table_validate_payload(payload, size, &entries, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    status = shape_table_entry_view(payload, shape_index, &overrides, &overrides_count, why);
+    if (status != INFR_OK) {
+        return status;
+    }
+    if (override_index >= overrides_count) {
+        return refuse(why, "shape table override index is out of range", INFR_ERR_INVALID_ARGUMENT);
+    }
+    {
+        const unsigned char *at = overrides + ((size_t)override_index * INFR_FMT_SHAPE_TABLE_OVERRIDE_STRIDE);
+        out->slot_index = rd32(at + INFR_FMT_SHAPE_TABLE_OVERRIDE_SLOT_INDEX_OFFSET);
+        out->rank = rd32(at + INFR_FMT_SHAPE_TABLE_OVERRIDE_RANK_OFFSET);
+        for (axis = 0U; axis < 4U; ++axis) {
+            out->dims[axis] = rd32(at + INFR_FMT_SHAPE_TABLE_OVERRIDE_DIMS_OFFSET + (4U * axis));
+        }
+    }
+    return INFR_OK;
+}
+
 infr_status infr_container_check_requirements(const infr_container *container, infr_capability_gap *gap,
                                               const char **why) {
     const unsigned char *meta = NULL;
@@ -1267,6 +1528,18 @@ infr_status infr_container_check_requirements(const infr_container *container, i
         case INFR_FMT_META_KIND_PRODUCER:
         case INFR_FMT_META_KIND_HINT:
             break;
+        case INFR_FMT_META_KIND_SHAPE_TABLE: {
+            uint32_t shape_entries = 0U;
+            infr_status shape_status;
+            if (record.version != INFR_FMT_SHAPE_TABLE_SCHEMA_VERSION) {
+                return refuse(why, "shape_table record version is not supported", INFR_ERR_UNSUPPORTED);
+            }
+            shape_status = shape_table_validate_payload(record.payload, record.payload_len, &shape_entries, why);
+            if (shape_status != INFR_OK) {
+                return shape_status;
+            }
+            break;
+        }
         default:
             return refuse(why, "metadata record kind is unknown", INFR_ERR_UNSUPPORTED);
         }

@@ -346,5 +346,9 @@ infr_status builtin_validate_sparse_conditional(const infr_graph_slot* slots, ui
                                                 const infr_graph_node* node, const char** why);
 infr_status builtin_execute_sparse_conditional(infr_graph* graph, const infr_graph_node* node, void* scratch,
                                                uint32_t scratch_bytes, const char** why);
+infr_status builtin_validate_gather(const infr_graph_slot* slots, uint32_t slot_count, const infr_graph_node* node,
+                                    const char** why);
+infr_status builtin_execute_gather(infr_graph* graph, const infr_graph_node* node, void* scratch,
+                                   uint32_t scratch_bytes, const char** why);
 
 } // namespace infr_detail

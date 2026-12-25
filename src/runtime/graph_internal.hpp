@@ -869,6 +869,18 @@ mute node to describe it;
      * 上界都随 `node->params` 到达（`infr_scan_params` / `infr_route_params`）。 */
     {"stateful_scan", nullptr, false, 4U, /*mixed_dtype=*/false, /*composed=*/true},
     {"sparse_conditional", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true},
+    /* Structure extension class D (ADR-E9). `gather` reads a rank-2 f32 data
+     * slot through a rank-2 int32 coordinate slot; the coordinate operand is an
+     * `index_operand`, which is what keeps the one-dtype-per-node rule from
+     * refusing the int32 slot. It is a composed row (`uses: [copy]`), has no
+     * reverse (`no-grad` in the matrix) and needs no parameter record.
+     *
+     * 结构扩展 D 类（ADR-E9）。`gather` 通过 rank-2 int32 坐标槽读取 rank-2 f32
+     * 数据槽；坐标操作数是 `index_operand`，正是它让"一节点一 dtype"规则不拒绝
+     * int32 槽。它是组合行（`uses: [copy]`）、没有反向（矩阵里 `no-grad`）、
+     * 也不需要参数记录。 */
+    {"gather", nullptr, false, 2U, /*mixed_dtype=*/false, /*composed=*/true,
+     /*arity_min=*/0U, /*index_operand=*/1U},
 #endif
 };
 

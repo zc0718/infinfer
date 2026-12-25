@@ -1070,6 +1070,45 @@ def validate_format(data: dict) -> list:
     capability = ext_fields.get("capability")
     if capability is not None and capability.get("width", 0) <= 0:
         problems.append("F48 meta.extension_descriptor.capability must have positive width")
+    shape_table = meta.get("shape_table")
+    if not isinstance(shape_table, dict):
+        problems.append("F64 meta.shape_table must be a mapping")
+        shape_table = {}
+    hex_magic(shape_table.get("magic_hex"), 8, "meta.shape_table")
+    shape_schema = shape_table.get("schema_version")
+    if not isinstance(shape_schema, int) or isinstance(shape_schema, bool) or shape_schema <= 0:
+        problems.append("F65 meta.shape_table.schema_version must be a positive integer")
+    shape_max = shape_table.get("max_entries")
+    if not isinstance(shape_max, int) or isinstance(shape_max, bool) or shape_max <= 0:
+        problems.append("F66 meta.shape_table.max_entries must be a positive integer")
+    shape_header = shape_table.get("header") if isinstance(shape_table.get("header"), dict) else {}
+    shape_header_size = shape_header.get("size")
+    if (not isinstance(shape_header_size, int) or isinstance(shape_header_size, bool)
+            or shape_header_size <= 0):
+        problems.append("F67 meta.shape_table.header.size must be a positive integer")
+        shape_header_size = 0
+    shape_header_fields = field_layout_problems(shape_header.get("fields"), shape_header_size,
+                                                "meta.shape_table.header", problems)
+    if shape_header_fields.get("magic") is not None and shape_header_fields["magic"].get("width") != 8:
+        problems.append("F68 meta.shape_table.header.magic must have width 8")
+    for required in ("schema_version", "header_size", "entry_count"):
+        if required not in shape_header_fields:
+            problems.append(f"F69 meta.shape_table.header is missing {required}")
+    shape_entry = shape_table.get("entry") if isinstance(shape_table.get("entry"), dict) else {}
+    shape_count_width = shape_entry.get("count_width")
+    if (not isinstance(shape_count_width, int) or isinstance(shape_count_width, bool)
+            or shape_count_width <= 0):
+        problems.append("F70 meta.shape_table.entry.count_width must be a positive integer")
+    shape_override = shape_table.get("override") if isinstance(shape_table.get("override"), dict) else {}
+    shape_stride = shape_override.get("stride")
+    if not isinstance(shape_stride, int) or isinstance(shape_stride, bool) or shape_stride <= 0:
+        problems.append("F71 meta.shape_table.override.stride must be a positive integer")
+        shape_stride = 0
+    shape_override_fields = field_layout_problems(shape_override.get("fields"), shape_stride,
+                                                  "meta.shape_table.override", problems)
+    for required in ("slot_index", "rank", "dims"):
+        if required not in shape_override_fields:
+            problems.append(f"F72 meta.shape_table.override is missing {required}")
     kinds = meta.get("kinds")
     if not isinstance(kinds, list) or not kinds:
         problems.append("F41 meta.kinds must be a non-empty list")
@@ -1294,12 +1333,14 @@ def render_format_c(data: dict, fmt_digest: str, vocab_data: dict, vocab_digest:
     meta = data["meta"]
     tensors = data["tensors"]
     plan = data["plan"]
+    shape_table = meta["shape_table"]
     versions = sorted(graph["versions"], key=lambda item: item["version"])
     cmagic = bytes.fromhex(container["magic_hex"])
     gmagic = bytes.fromhex(graph["magic_hex"])
     mmagic = bytes.fromhex(meta["magic_hex"])
     tmagic = bytes.fromhex(tensors["magic_hex"])
     pmagic = bytes.fromhex(plan["magic_hex"])
+    stmagic = bytes.fromhex(shape_table["magic_hex"])
 
     def defines(prefix: str, fields, table: dict):
         for name, field in _field_map(fields).items():
@@ -1328,6 +1369,11 @@ def render_format_c(data: dict, fmt_digest: str, vocab_data: dict, vocab_digest:
         "INFR_FMT_TENSORS_FLAG_EXTERNAL": tensors["record_flag_external"],
         "INFR_FMT_PLAN_SCHEMA_VERSION": plan["schema_version"],
         "INFR_FMT_PLAN_HEADER_SIZE": plan["header"]["size"],
+        "INFR_FMT_SHAPE_TABLE_SCHEMA_VERSION": shape_table["schema_version"],
+        "INFR_FMT_SHAPE_TABLE_MAX_ENTRIES": shape_table["max_entries"],
+        "INFR_FMT_SHAPE_TABLE_HEADER_SIZE": shape_table["header"]["size"],
+        "INFR_FMT_SHAPE_TABLE_ENTRY_COUNT_WIDTH": shape_table["entry"]["count_width"],
+        "INFR_FMT_SHAPE_TABLE_OVERRIDE_STRIDE": shape_table["override"]["stride"],
     }
     defines("INFR_FMT_CONTAINER_HEADER_", container["header"]["fields"], values)
     defines("INFR_FMT_CONTAINER_ENTRY_", container["entry"]["fields"], values)
@@ -1338,6 +1384,8 @@ def render_format_c(data: dict, fmt_digest: str, vocab_data: dict, vocab_digest:
     defines("INFR_FMT_TENSORS_HEADER_", tensors["header"]["fields"], values)
     defines("INFR_FMT_TENSORS_RECORD_", tensors["record"]["fields"], values)
     defines("INFR_FMT_PLAN_HEADER_", plan["header"]["fields"], values)
+    defines("INFR_FMT_SHAPE_TABLE_HEADER_", shape_table["header"]["fields"], values)
+    defines("INFR_FMT_SHAPE_TABLE_OVERRIDE_", shape_table["override"]["fields"], values)
     for item in container["section_types"]:
         values[f"INFR_FMT_SECTION_{item['name'].upper()}"] = item["code"]
     for item in meta["kinds"]:
@@ -1369,6 +1417,8 @@ def render_format_c(data: dict, fmt_digest: str, vocab_data: dict, vocab_digest:
         ", ".join("0x%02XU" % byte for byte in tmagic) + "};",
         "static const unsigned char kInfrFmtPlanMagic[8] = {" +
         ", ".join("0x%02XU" % byte for byte in pmagic) + "};",
+        "static const unsigned char kInfrFmtShapeTableMagic[8] = {" +
+        ", ".join("0x%02XU" % byte for byte in stmagic) + "};",
         "",
     ]
     for name in sorted(values):
@@ -1434,6 +1484,7 @@ def render_format_python(data: dict, digest: str) -> str:
     meta = data["meta"]
     tensors = data["tensors"]
     plan = data["plan"]
+    shape_table = meta["shape_table"]
     magic = bytes.fromhex(graph["magic_hex"])
     versions = sorted(graph["versions"], key=lambda item: item["version"])
     first = versions[0]
@@ -1535,6 +1586,23 @@ def render_format_python(data: dict, digest: str) -> str:
     lines.append(f"PLAN_SCHEMA_VERSION = {plan['schema_version']}")
     lines.append(f"PLAN_HEADER_SIZE = {plan['header']['size']}")
     lines.append("PLAN_HEADER_PACK = " + repr(_pack_format(plan["header"]["fields"], plan["header"]["size"])))
+    lines.append("SHAPE_TABLE_MAGIC = bytes([" + ", ".join(
+        "0x%02X" % byte for byte in bytes.fromhex(shape_table["magic_hex"])) + "])")
+    lines.append(f"SHAPE_TABLE_SCHEMA_VERSION = {shape_table['schema_version']}")
+    lines.append(f"SHAPE_TABLE_MAX_ENTRIES = {shape_table['max_entries']}")
+    lines.append(f"SHAPE_TABLE_HEADER_SIZE = {shape_table['header']['size']}")
+    lines.append(f"SHAPE_TABLE_ENTRY_COUNT_WIDTH = {shape_table['entry']['count_width']}")
+    lines.append(f"SHAPE_TABLE_OVERRIDE_STRIDE = {shape_table['override']['stride']}")
+    lines.append("SHAPE_TABLE_HEADER_PACK = " + repr(
+        _pack_format(shape_table["header"]["fields"], shape_table["header"]["size"])))
+    lines.append("SHAPE_TABLE_OVERRIDE_PACK = " + repr(
+        _pack_format(shape_table["override"]["fields"], shape_table["override"]["stride"])))
+    for field in _field_map(shape_table["header"]["fields"]).values():
+        lines.append(f"SHAPE_TABLE_HEADER_{field['name'].upper()}_OFFSET = {field['offset']}")
+        lines.append(f"SHAPE_TABLE_HEADER_{field['name'].upper()}_WIDTH = {field['width']}")
+    for field in _field_map(shape_table["override"]["fields"]).values():
+        lines.append(f"SHAPE_TABLE_OVERRIDE_{field['name'].upper()}_OFFSET = {field['offset']}")
+        lines.append(f"SHAPE_TABLE_OVERRIDE_{field['name'].upper()}_WIDTH = {field['width']}")
     for field in _field_map(plan["header"]["fields"]).values():
         lines.append(f"PLAN_HEADER_{field['name'].upper()}_OFFSET = {field['offset']}")
         lines.append(f"PLAN_HEADER_{field['name'].upper()}_WIDTH = {field['width']}")

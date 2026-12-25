@@ -193,6 +193,16 @@ typedef struct infr_container {
 #define INFR_CONTAINER_MAX_SECTIONS 32U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
 
 /**
+ * @brief [en] Entry ceiling of a bounded shape table (structure class E, ADR-E9). The table is
+ *            finite by the file's own payload, and this ceiling keeps a planner from walking an
+ *            attacker-chosen number of shapes on a microcontroller.
+ * @brief [zh] 有界形状表（结构 E 类，ADR-E9）的表项上限。表本身受文件载荷限制，而这个上限
+ *            防止规划器在微控制器上遍历攻击者选定的任意多个形状。
+ * @since 0.1.0
+ */
+#define INFR_SHAPE_TABLE_MAX_ENTRIES 16U /* NOLINT(cppcoreguidelines-macro-usage): C11 header, see the note above */
+
+/**
  * @brief [en] Open a v0 container and validate it end to end.
  * @brief [zh] 打开并端到端校验一个 v0 容器。
  * @param out [en] Receives the opened container; must not be null.
@@ -806,6 +816,88 @@ typedef struct infr_plan_hint {
  * @since 0.1.0
  */
 infr_status infr_container_plan_hint(const infr_container *container, infr_plan_hint *out, const char **why);
+
+/**
+ * @brief [en] One slot override inside a bounded shape-table entry (structure class E).
+ * @brief [zh] 一条有界形状表表项里的单个槽覆盖（结构 E 类）。
+ * @note [en] `dims` is filled out to four entries; axes at or past `rank` are zero. The record
+ *            only narrows or widens **runtime** slots (payload-less slots); a constant slot keeps
+ *            the shape its payload bytes define.
+ * @note [zh] `dims` 写满四项，`rank` 及之后的轴为零。覆盖只作用于**运行期**槽（无载荷的
+ *            槽）；常量槽保持其载荷字节定义的形状。
+ * @since 0.1.0
+ */
+typedef struct infr_shape_override {
+    /** @brief [en] Zero-based slot index in the image's slot table. @brief [zh] 映像槽表中的从 0 开始槽下标。 */
+    uint32_t slot_index;
+    /** @brief [en] Overridden rank, 1..4. @brief [zh] 覆盖后的秩，1..4。 */
+    uint32_t rank;
+    /** @brief [en] Overridden dims, padded with zero past `rank`. @brief [zh] 覆盖后的 dim，超出 `rank` 的补零。 */
+    uint32_t dims[4];
+} infr_shape_override;
+
+/**
+ * @brief [en] Number of allowed shapes in a bounded shape table carried as a META record.
+ * @brief [zh] 作为 META 记录携带的有界形状表中的允许形状个数。
+ * @param container [en] An opened container.
+ * @param container [zh] 打开后的容器。
+ * @param count [en] Receives the entry count (1..`INFR_SHAPE_TABLE_MAX_ENTRIES`).
+ * @param count [zh] 接收表项个数（1..`INFR_SHAPE_TABLE_MAX_ENTRIES`）。
+ * @param why [en] Optional static refusal reason.
+ * @param why [zh] 可选的静态拒绝理由。
+ * @return [en] `INFR_OK` when a well-formed shape table is present; `INFR_ERR_UNSUPPORTED` when
+ *         the container carries none or its schema/record version is unknown;
+ *         `INFR_ERR_INVALID_ARGUMENT` for a null argument, duplicate record, malformed payload or
+ *         a count outside the bounded range.
+ * @return [zh] 存在良构形状表时 `INFR_OK`；容器没有形状表或其 schema/记录版本未知时
+ *         `INFR_ERR_UNSUPPORTED`；空参数、重复记录、载荷畸形或计数超出有界范围时
+ *         `INFR_ERR_INVALID_ARGUMENT`。
+ * @since 0.1.0
+ */
+infr_status infr_container_shape_table_count(const infr_container *container, uint32_t *count, const char **why);
+
+/**
+ * @brief [en] Number of slot overrides in one allowed shape.
+ * @brief [zh] 一个允许形状里的槽覆盖条数。
+ * @param container [en] An opened container.
+ * @param container [zh] 打开后的容器。
+ * @param shape_index [en] Zero-based shape index; out of range is `INFR_ERR_INVALID_ARGUMENT`.
+ * @param shape_index [zh] 从 0 开始的形状下标；越界返回 `INFR_ERR_INVALID_ARGUMENT`。
+ * @param count [en] Receives the override count (at least one).
+ * @param count [zh] 接收覆盖条数（至少一条）。
+ * @param why [en] Optional static refusal reason.
+ * @param why [zh] 可选的静态拒绝理由。
+ * @return [en] `INFR_OK`; `INFR_ERR_UNSUPPORTED` when no table exists;
+ *         `INFR_ERR_INVALID_ARGUMENT` for a null argument, malformed table or out-of-range shape.
+ * @return [zh] `INFR_OK`；没有表时 `INFR_ERR_UNSUPPORTED`；空参数、表畸形或形状下标越界时
+ *         `INFR_ERR_INVALID_ARGUMENT`。
+ * @since 0.1.0
+ */
+infr_status infr_container_shape_slot_count(const infr_container *container, uint32_t shape_index, uint32_t *count,
+                                            const char **why);
+
+/**
+ * @brief [en] Read one slot override of one allowed shape by index.
+ * @brief [zh] 按编号读取一个允许形状中的一条槽覆盖。
+ * @param container [en] An opened container.
+ * @param container [zh] 打开后的容器。
+ * @param shape_index [en] Zero-based shape index.
+ * @param shape_index [zh] 从 0 开始的形状下标。
+ * @param override_index [en] Zero-based override index inside that shape.
+ * @param override_index [zh] 该形状内从 0 开始的覆盖下标。
+ * @param out [en] Receives the decoded override.
+ * @param out [zh] 接收解码后的覆盖。
+ * @param why [en] Optional static refusal reason.
+ * @param why [zh] 可选的静态拒绝理由。
+ * @return [en] `INFR_OK`; `INFR_ERR_UNSUPPORTED` when no table exists;
+ *         `INFR_ERR_INVALID_ARGUMENT` for a null argument, malformed table or an out-of-range
+ *         shape/override index.
+ * @return [zh] `INFR_OK`；没有表时 `INFR_ERR_UNSUPPORTED`；空参数、表畸形或形状/覆盖下标
+ *         越界时 `INFR_ERR_INVALID_ARGUMENT`。
+ * @since 0.1.0
+ */
+infr_status infr_container_shape_slot_at(const infr_container *container, uint32_t shape_index, uint32_t override_index,
+                                         infr_shape_override *out, const char **why);
 
 /**
  * @brief [en] Check all required capabilities in an opened container's self-description.

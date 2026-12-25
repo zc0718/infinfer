@@ -109,6 +109,7 @@ const builtin_handler_entry kBuiltinHandlers[] = {
     {"fc_i4", builtin_validate_fc_i4, builtin_execute_fc_i4, 0U},
     {"stateful_scan", builtin_validate_stateful_scan, builtin_execute_stateful_scan, 0U},
     {"sparse_conditional", builtin_validate_sparse_conditional, builtin_execute_sparse_conditional, 0U},
+    {"gather", builtin_validate_gather, builtin_execute_gather, 0U},
 #endif
 };
 

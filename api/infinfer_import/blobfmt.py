@@ -91,6 +91,7 @@ try:  # imported as a package
         META_KIND_REQUIRE_DTYPE,
         META_KIND_REQUIRE_FEATURE,
         META_KIND_REQUIRE_OP,
+        META_KIND_SHAPE_TABLE,
         META_MAGIC,
         META_PRODUCER_NAME,
         META_PRODUCER_VERSION,
@@ -118,6 +119,13 @@ try:  # imported as a package
         SECTION_PLAN,
         SECTION_STATE,
         SECTION_TENSORS,
+        SHAPE_TABLE_HEADER_PACK,
+        SHAPE_TABLE_HEADER_SIZE,
+        SHAPE_TABLE_MAGIC,
+        SHAPE_TABLE_MAX_ENTRIES,
+        SHAPE_TABLE_OVERRIDE_PACK,
+        SHAPE_TABLE_OVERRIDE_STRIDE,
+        SHAPE_TABLE_SCHEMA_VERSION,
         SLOT_HEADER_SIZE,
         SLOT_HEADER_SIZE_V3,
         SUPPORTED_VERSIONS,
@@ -172,6 +180,7 @@ except ImportError:  # QA scripts import `blobfmt` as a top-level module
         META_KIND_REQUIRE_DTYPE,
         META_KIND_REQUIRE_FEATURE,
         META_KIND_REQUIRE_OP,
+        META_KIND_SHAPE_TABLE,
         META_MAGIC,
         META_PRODUCER_NAME,
         META_PRODUCER_VERSION,
@@ -199,6 +208,13 @@ except ImportError:  # QA scripts import `blobfmt` as a top-level module
         SECTION_PLAN,
         SECTION_STATE,
         SECTION_TENSORS,
+        SHAPE_TABLE_HEADER_PACK,
+        SHAPE_TABLE_HEADER_SIZE,
+        SHAPE_TABLE_MAGIC,
+        SHAPE_TABLE_MAX_ENTRIES,
+        SHAPE_TABLE_OVERRIDE_PACK,
+        SHAPE_TABLE_OVERRIDE_STRIDE,
+        SHAPE_TABLE_SCHEMA_VERSION,
         SLOT_HEADER_SIZE,
         SLOT_HEADER_SIZE_V3,
         SUPPORTED_VERSIONS,
@@ -1521,6 +1537,104 @@ def container_plan_hint(data: bytes):
     return decode_plan_hint(found[0])
 
 
+def encode_shape_table(entries) -> bytes:
+    """Canonical bounded shape-table payload for a META `shape_table` record.
+
+    `entries` is an ordered list of mappings `{slot_index: dims}` (structure
+    class E, ADR-E9).  Each `dims` is a sequence of 1..4 positive integers; the
+    slots of one entry are written in ascending slot order so two encoders
+    holding the same table produce the same bytes.  The payload is a 16-byte
+    header followed by one u32 override count and that many 24-byte override
+    records per entry, with no padding and no trailing bytes.
+    """
+    rows = list(entries)
+    if not 1 <= len(rows) <= SHAPE_TABLE_MAX_ENTRIES:
+        raise SystemExit(f"blobfmt: shape table needs 1..{SHAPE_TABLE_MAX_ENTRIES} entries, "
+                         f"got {len(rows)}")
+    out = bytearray(struct.pack(SHAPE_TABLE_HEADER_PACK, SHAPE_TABLE_MAGIC,
+                                SHAPE_TABLE_SCHEMA_VERSION, SHAPE_TABLE_HEADER_SIZE, len(rows)))
+    for row in rows:
+        if not isinstance(row, dict) or not row:
+            raise SystemExit("blobfmt: every shape-table entry must be a non-empty slot -> dims mapping")
+        slots = sorted(row)
+        out.extend(struct.pack("<I", len(slots)))
+        for slot_index in slots:
+            if not isinstance(slot_index, int) or isinstance(slot_index, bool) or not 0 <= slot_index <= 0xFFFFFFFF:
+                raise SystemExit(f"blobfmt: shape-table slot index {slot_index!r} is outside uint32")
+            dims = list(row[slot_index])
+            if (not 1 <= len(dims) <= 4
+                    or any(not isinstance(dim, int) or isinstance(dim, bool) or not 1 <= dim <= 0xFFFFFFFF
+                           for dim in dims)):
+                raise SystemExit(f"blobfmt: shape-table slot {slot_index} dims {dims!r} must be 1..4 positive uint32")
+            padded = dims + [0] * (4 - len(dims))
+            out.extend(struct.pack(SHAPE_TABLE_OVERRIDE_PACK, slot_index, len(dims), *padded))
+    return bytes(out)
+
+
+def decode_shape_table(payload: bytes):
+    """Decode a bounded shape-table payload into `[{slot_index: [dims...]}, ...]`."""
+    if len(payload) < SHAPE_TABLE_HEADER_SIZE:
+        raise SystemExit("blobfmt: shape table header is truncated")
+    magic, schema, header_size, entry_count = struct.unpack_from(SHAPE_TABLE_HEADER_PACK, payload, 0)
+    if magic != SHAPE_TABLE_MAGIC:
+        raise SystemExit("blobfmt: shape table magic is not INFRCHPS")
+    if schema != SHAPE_TABLE_SCHEMA_VERSION:
+        raise SystemExit(f"blobfmt: shape table schema {schema} is not {SHAPE_TABLE_SCHEMA_VERSION}")
+    if header_size != SHAPE_TABLE_HEADER_SIZE:
+        raise SystemExit("blobfmt: shape table header_size is invalid")
+    if not 1 <= entry_count <= SHAPE_TABLE_MAX_ENTRIES:
+        raise SystemExit(f"blobfmt: shape table entry_count {entry_count} is outside "
+                         f"1..{SHAPE_TABLE_MAX_ENTRIES}")
+    offset = header_size
+    entries = []
+    for index in range(entry_count):
+        if offset + 4 > len(payload):
+            raise SystemExit(f"blobfmt: shape table entry {index} count runs past the payload")
+        (override_count,) = struct.unpack_from("<I", payload, offset)
+        offset += 4
+        if override_count == 0 or offset + override_count * SHAPE_TABLE_OVERRIDE_STRIDE > len(payload):
+            raise SystemExit(f"blobfmt: shape table entry {index} overrides run past the payload")
+        row = {}
+        previous = -1
+        for _ in range(override_count):
+            slot_index, rank, *dims = struct.unpack_from(SHAPE_TABLE_OVERRIDE_PACK, payload, offset)
+            offset += SHAPE_TABLE_OVERRIDE_STRIDE
+            if not 1 <= rank <= 4:
+                raise SystemExit(f"blobfmt: shape table override rank {rank} is outside 1..4")
+            if slot_index <= previous:
+                raise SystemExit("blobfmt: shape table overrides must be in strictly ascending slot order")
+            previous = slot_index
+            values = list(dims[:rank])
+            if any(value == 0 for value in values) or any(value != 0 for value in dims[rank:]):
+                raise SystemExit(f"blobfmt: shape table slot {slot_index} dims are malformed")
+            row[slot_index] = values
+        entries.append(row)
+    if offset != len(payload):
+        raise SystemExit("blobfmt: trailing bytes after the shape table")
+    return entries
+
+
+def container_shape_table(data: bytes):
+    """Decode the bounded shape table from an `.infr` container (None when absent)."""
+    sections = container_sections(data)
+    meta_payload = next((payload for s_type, _flags, payload in sections
+                         if s_type == SECTION_META), b"")
+    if not meta_payload:
+        return None
+    records = decode_meta(meta_payload)
+    if records is None:
+        return None
+    tables = [record for record in records if record["kind"] == META_KIND_SHAPE_TABLE]
+    if not tables:
+        return None
+    if len(tables) > 1:
+        raise SystemExit("blobfmt: duplicate shape_table metadata record")
+    if tables[0]["version"] != SHAPE_TABLE_SCHEMA_VERSION:
+        raise SystemExit(f"blobfmt: shape_table record version {tables[0]['version']} "
+                         f"is not {SHAPE_TABLE_SCHEMA_VERSION}")
+    return decode_shape_table(tables[0]["payload"])
+
+
 _META_KIND_NAMES = {
     META_KIND_PRODUCER: "producer",
     META_KIND_REQUIRE_OP: "require_op",
@@ -1529,6 +1643,7 @@ _META_KIND_NAMES = {
     META_KIND_REQUIRE_BACKEND: "require_backend",
     META_KIND_EXTENSION: "extension",
     META_KIND_HINT: "hint",
+    META_KIND_SHAPE_TABLE: "shape_table",
 }
 
 

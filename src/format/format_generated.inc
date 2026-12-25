@@ -1,5 +1,5 @@
 // Generated from src/spec/format.yml by .github/project/vocab_gen.py.
-// manifest-sha256: 1003a89c55582ca4ee7dfb2656ecb6bc47c60e225ad4feaa55e8353a08853821
+// manifest-sha256: 1b7cfeb4819e8b402f3ba0259559aecbbe24a2e804f47a21880fa8628da26816
 // Do not edit by hand; run `.github/project/vocab_gen.py --write` after changing the manifest.
 
 constexpr uint8_t kMagic[8] = {0x49U, 0x4EU, 0x46U, 0x52U, 0x4BU, 0x41U, 0x54U, 0x00U};

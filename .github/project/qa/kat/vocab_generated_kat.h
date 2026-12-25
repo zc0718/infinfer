@@ -1,5 +1,5 @@
 /* Generated from src/spec/vocab.yml by .github/project/vocab_gen.py.
- * manifest-sha256: f00bae52bd227fd94534ec8619f5b2989e99cbdef84807e811fdf0611a1fb6d7
+ * manifest-sha256: d0512cd0ebb96936e29f88f34da71390c1ce7d7bdee9fe715e0d834839f8a7fa
  * Do not edit by hand; run `.github/project/vocab_gen.py --write` after changing the manifest. */
 #ifndef KAT_BLOB_VOCAB_GENERATED_H
 #define KAT_BLOB_VOCAB_GENERATED_H
@@ -43,6 +43,7 @@
 #define KAT_BLOB_OP_SPLIT 36U
 #define KAT_BLOB_OP_STATEFUL_SCAN 37U
 #define KAT_BLOB_OP_SPARSE_CONDITIONAL 38U
+#define KAT_BLOB_OP_GATHER 39U
 
 #define KAT_BLOB_DTYPE_F32 1U
 #define KAT_BLOB_DTYPE_I8 2U

@@ -1,5 +1,5 @@
 /* Generated from src/spec/vocab.yml by .github/project/vocab_gen.py.
- * manifest-sha256: f00bae52bd227fd94534ec8619f5b2989e99cbdef84807e811fdf0611a1fb6d7
+ * manifest-sha256: d0512cd0ebb96936e29f88f34da71390c1ce7d7bdee9fe715e0d834839f8a7fa
  * Do not edit by hand; run `.github/project/vocab_gen.py --write` after changing the manifest. */
 
 static const infr_op_descriptor kOpFacts[] = {
@@ -42,6 +42,7 @@ static const infr_op_descriptor kOpFacts[] = {
     {sizeof(infr_op_descriptor), 1U, 36U, 1U, 1U, 2U, INFR_OP_DESCRIPTOR_FLAG_ACCEPTS_ACTIVATION, "split", "split", "direct", "input", "axis", "any", "split", "split", "fp32/none,int8/none,fp16/none", "Split", "", "no-grad", "detector-neck-numerics"},
     {sizeof(infr_op_descriptor), 1U, 37U, 4U, 4U, 1U, 0U, "stateful_scan", "stateful_scan", "direct", "x,a,b,s0", "", "any", "stateful_scan", "stateful_scan", "fp32/none", "", "", "no-grad", ""},
     {sizeof(infr_op_descriptor), 1U, 38U, 3U, 3U, 1U, 0U, "sparse_conditional", "sparse_conditional", "direct", "gate,branch0,branch1", "", "any", "sparse_conditional", "sparse_conditional", "fp32/none", "", "", "no-grad", ""},
+    {sizeof(infr_op_descriptor), 1U, 39U, 2U, 2U, 1U, 0U, "gather", "gather", "direct", "data,index", "", "any", "gather", "gather", "fp32/none", "", "", "no-grad", ""},
 };
 static const uint32_t kOpFactCount = sizeof(kOpFacts) / sizeof(kOpFacts[0]);
 

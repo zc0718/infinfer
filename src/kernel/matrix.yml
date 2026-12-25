@@ -2294,6 +2294,34 @@ composed:
     landing: []
     landing_why: >-
       a structure-extension minimum fixture (route_min) only; no landing model uses it yet
+  gather:
+    # The data-dependent gather of structure class D (ADR-E9): a pair of int32
+    # coordinates per output entry selects one element of a rank-2 data slot.
+    # The index range is data, not a parameter, so the bounds check happens at
+    # run time; anything outside the data's `[rows, cols)` rectangle writes a
+    # fixed zero (the declared out-of-bounds policy).  The output shape is
+    # static (`[coordinate_count]`) and comes from the graph's own slot record,
+    # never from the values read.
+    #
+    # 结构 D 类（ADR-E9）的数据相关 gather：每个输出项用一对 int32 坐标从 rank-2
+    # 数据槽里选一个元素。索引范围是数据、不是参数，因此边界检查在运行期做；落在数据
+    # 的 `[rows, cols)` 矩形之外时写固定的零（声明的越界策略）。输出形状是静态的
+    # （`[坐标个数]`），来自图自己的槽记录，绝不来自读到的数值。
+    tflite: []
+    onnx: []
+    uses: [copy]
+    node: true
+    kat: pending
+    dtype_quant: [[fp32, none]]
+    grad: no-grad
+    grad_why: >-
+      the coordinates are runtime data, not a differentiable numeric operand; a
+      reverse of a gather is a scatter-add, which no kernel in this tree can
+      express yet.
+    landing: []
+    landing_why: >-
+      a structure-extension minimum fixture (sample_min) only; no landing model
+      uses it yet
 capabilities:
   int8-weight-decoder:
     # P4.10 / M8. The shape is deliberately the narrowest one that still answers the customer's

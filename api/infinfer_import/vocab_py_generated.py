@@ -1,5 +1,5 @@
 # Generated from src/spec/vocab.yml by .github/project/vocab_gen.py.
-# manifest-sha256: f00bae52bd227fd94534ec8619f5b2989e99cbdef84807e811fdf0611a1fb6d7
+# manifest-sha256: d0512cd0ebb96936e29f88f34da71390c1ce7d7bdee9fe715e0d834839f8a7fa
 # Do not edit by hand; run `.github/project/vocab_gen.py --write` after changing the manifest.
 
 OP = {
@@ -42,6 +42,7 @@ OP = {
     "split": 36,
     "stateful_scan": 37,
     "sparse_conditional": 38,
+    "gather": 39,
 }
 
 OP_SCHEMA_VERSION = 1
@@ -85,6 +86,7 @@ OP_DESCRIPTORS = {
     "split": {"code": 36, "handler": "split", "lowering": "direct", "arity_min": 1, "arity": 1, "outputs": 2, "accepts_activation": True, "roles": ['input'], "attrs": ['axis'], "layout": "any", "backend": "split", "matrix": 'split', "dtype_quant": ['fp32/none', 'int8/none', 'fp16/none'], "onnx": ['Split'], "tflite": [], "grad": "no-grad", "tests": ['detector-neck-numerics']},
     "stateful_scan": {"code": 37, "handler": "stateful_scan", "lowering": "direct", "arity_min": 4, "arity": 4, "outputs": 1, "accepts_activation": False, "roles": ['x', 'a', 'b', 's0'], "attrs": [], "layout": "any", "backend": "stateful_scan", "matrix": 'stateful_scan', "dtype_quant": ['fp32/none'], "onnx": [], "tflite": [], "grad": "no-grad", "tests": []},
     "sparse_conditional": {"code": 38, "handler": "sparse_conditional", "lowering": "direct", "arity_min": 3, "arity": 3, "outputs": 1, "accepts_activation": False, "roles": ['gate', 'branch0', 'branch1'], "attrs": [], "layout": "any", "backend": "sparse_conditional", "matrix": 'sparse_conditional', "dtype_quant": ['fp32/none'], "onnx": [], "tflite": [], "grad": "no-grad", "tests": []},
+    "gather": {"code": 39, "handler": "gather", "lowering": "direct", "arity_min": 2, "arity": 2, "outputs": 1, "accepts_activation": False, "roles": ['data', 'index'], "attrs": [], "layout": "any", "backend": "gather", "matrix": 'gather', "dtype_quant": ['fp32/none'], "onnx": [], "tflite": [], "grad": "no-grad", "tests": []},
 }
 
 ATTR_SCHEMA_VERSION = 1

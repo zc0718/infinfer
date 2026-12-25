@@ -612,6 +612,57 @@ infr_status infr_blob_graph_slot_index(const infr_blob_graph *blob, const char *
 infr_status infr_blob_graph_plan(const infr_blob_graph *blob, infr_blob_plan *out);
 
 /**
+ * @brief [en] Number of allowed shapes in an image's bounded shape table (structure class E).
+ * @brief [zh] 映像有界形状表（结构 E 类）中的允许形状个数。
+ * @param blob [en] A graph opened by `infr_blob_graph_open`.
+ * @param blob [zh] 由 `infr_blob_graph_open` 打开的图。
+ * @param count [en] Receives the entry count (1..`INFR_SHAPE_TABLE_MAX_ENTRIES`).
+ * @param count [zh] 接收表项个数（1..`INFR_SHAPE_TABLE_MAX_ENTRIES`）。
+ * @return [en] `INFR_OK` when the image carries a bounded shape table; `INFR_ERR_UNSUPPORTED` for a
+ *         bare graph, a container without the `shape_table` record or an unknown schema;
+ *         `INFR_ERR_INVALID_ARGUMENT` for a null pointer or an unopened graph.
+ * @return [zh] 映像携带良构有界形状表时返回 `INFR_OK`；裸图、没有 `shape_table` 记录的容器或
+ *         未知 schema 返回 `INFR_ERR_UNSUPPORTED`；空指针或未打开的图返回
+ *         `INFR_ERR_INVALID_ARGUMENT`。
+ * @note [en] An image that carries a shape table is refused by the unbound entry points
+ *            (`infr_blob_graph_plan`, `infr_blob_graph_plan_preflight`, `infr_blob_graph_plan_report`,
+ *            `infr_blob_graph_build`, `infr_blob_graph_build_plan`, `infr_blob_graph_to_runtime`) with
+ *            `INFR_ERR_INVALID_ARGUMENT`: the caller must name one allowed shape through
+ *            `infr_blob_graph_plan_shape` and `infr_blob_graph_build_shape`. `infr_blob_graph_constants`
+ *            stays usable because overrides only rename runtime slots, never payload slots.
+ * @note [zh] 携带形状表的映像会被未绑定入口（`infr_blob_graph_plan`、`infr_blob_graph_plan_preflight`、
+ *            `infr_blob_graph_plan_report`、`infr_blob_graph_build`、`infr_blob_graph_build_plan`、
+ *            `infr_blob_graph_to_runtime`）以 `INFR_ERR_INVALID_ARGUMENT` 拒绝：调用方必须通过
+ *            `infr_blob_graph_plan_shape` 与 `infr_blob_graph_build_shape` 点名一个允许形状。
+ *            `infr_blob_graph_constants` 仍可用，因为覆盖只改运行期槽、从不改有载荷的槽。
+ * @since 0.1.0
+ */
+infr_status infr_blob_graph_shape_count(const infr_blob_graph *blob, uint32_t *count);
+
+/**
+ * @brief [en] Translate a decoded image with one allowed shape bound.
+ * @brief [zh] 绑定一个允许形状后翻译解码映像。
+ * @param blob [en] A graph opened by `infr_blob_graph_open`.
+ * @param blob [zh] 由 `infr_blob_graph_open` 打开的图。
+ * @param shape_index [en] Zero-based shape index from `infr_blob_graph_shape_count`.
+ * @param shape_index [zh] 来自 `infr_blob_graph_shape_count` 的从 0 开始的形状下标。
+ * @param out [en] Receives the plan for the bound shape: layout, state and workspace floors
+ *            reflect the overridden slot dims.
+ * @param out [zh] 接收绑定形状下的计划：布局、状态与工作区下界都反映被覆盖的槽 dim。
+ * @return [en] `INFR_OK`; `INFR_ERR_UNSUPPORTED` when the image carries no shape table or the
+ *         translation does not cover it; `INFR_ERR_INVALID_ARGUMENT` for a null pointer, an
+ *         unopened graph, an out-of-range `shape_index` or a malformed translation.
+ * @return [zh] `INFR_OK`；映像没有形状表或翻译覆盖不了时返回 `INFR_ERR_UNSUPPORTED`；空指针、
+ *         未打开的图、越界的 `shape_index` 或畸形翻译返回 `INFR_ERR_INVALID_ARGUMENT`。
+ * @note [en] The bound shape is a fixed layout choice: the same bound plan and build always produce
+ *            the same slot geometry, and nothing is allocated or cached per call.
+ * @note [zh] 绑定形状是固定布局选择：同一绑定下的 plan 与 build 总是产出同一槽几何，每次
+ *            调用都不分配、不缓存。
+ * @since 0.1.0
+ */
+infr_status infr_blob_graph_plan_shape(const infr_blob_graph *blob, uint32_t shape_index, infr_blob_plan *out);
+
+/**
  * @brief [en] Plan a decoded image and report its slot/node needs against the
  *            compiled profile capacities.
  * @brief [zh] 为解码映像做计划，并报告其槽/节点需求与编译入 profile 容量的差值。
@@ -732,6 +783,47 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph *blob, const infr_
 infr_status infr_blob_graph_build(const infr_blob_graph *blob, infr_graph_slot *slots, uint32_t slot_capacity,
                                   infr_graph_node *nodes, uint32_t node_capacity, uint32_t *edges,
                                   uint32_t edge_capacity, void *params, uint32_t param_capacity);
+
+/**
+ * @brief [en] Fill the graph tables from a decoded image with one allowed shape bound.
+ * @brief [zh] 绑定一个允许形状后从解码映像填出图表。
+ * @param blob [en] A graph opened by `infr_blob_graph_open`.
+ * @param blob [zh] 由 `infr_blob_graph_open` 打开的图。
+ * @param shape_index [en] Zero-based shape index; out of range is refused, not clamped.
+ * @param shape_index [zh] 从 0 开始的形状下标；越界被拒绝而不是钳位。
+ * @param slots [en] Caller's array; built slot shapes carry the bound shape's overrides.
+ * @param slots [zh] 调用方的数组；建出的槽形状带绑定形状的覆盖。
+ * @param slot_capacity [en] Entries available in `slots`.
+ * @param slot_capacity [zh] `slots` 里可用的项数。
+ * @param nodes [en] Caller's array for the translated nodes.
+ * @param nodes [zh] 调用方的数组，接收翻译后的节点。
+ * @param node_capacity [en] Entries available in `nodes`.
+ * @param node_capacity [zh] `nodes` 里可用的项数。
+ * @param edges [en] Operand-id storage.
+ * @param edges [zh] 操作数编号存储。
+ * @param edge_capacity [en] Entries available in `edges`.
+ * @param edge_capacity [zh] `edges` 里可用的项数。
+ * @param params [en] Typed parameter storage, aligned to 8; may be NULL when the plan needs none.
+ * @param params [zh] 定型参数存储，按 8 字节对齐；计划不需要时可为 NULL。
+ * @param param_capacity [en] Bytes available in `params`.
+ * @param param_capacity [zh] `params` 里可用的字节数。
+ * @return [en] `INFR_OK`; `INFR_ERR_UNSUPPORTED` when the image carries no shape table or the
+ *         translation does not cover it; `INFR_ERR_INVALID_ARGUMENT` for a null pointer, an
+ *         unopened graph, an out-of-range shape index, misaligned `params` or an inconsistency;
+ *         `INFR_ERR_BUFFER_TOO_SMALL` when a capacity is below the bound plan.
+ * @return [zh] `INFR_OK`；映像没有形状表或翻译覆盖不了时返回 `INFR_ERR_UNSUPPORTED`；空指针、
+ *         未打开的图、越界形状下标、`params` 未对齐或翻译不一致返回
+ *         `INFR_ERR_INVALID_ARGUMENT`；容量低于绑定计划时返回 `INFR_ERR_BUFFER_TOO_SMALL`。
+ * @note [en] The bound plan is computed first, so a caller that sizes the tables from
+ *            `infr_blob_graph_plan_shape` and then calls this entry point with `shape_index` sees the
+ *            same layout; a shape index outside the table is refused before any table is written.
+ * @note [zh] 先算绑定计划，所以先用 `infr_blob_graph_plan_shape` 定表尺寸、再用同一
+ *            `shape_index` 调本入口的调用方看到同一布局；表外形状下标在写任何表之前就被拒绝。
+ * @since 0.1.0
+ */
+infr_status infr_blob_graph_build_shape(const infr_blob_graph *blob, uint32_t shape_index, infr_graph_slot *slots,
+                                        uint32_t slot_capacity, infr_graph_node *nodes, uint32_t node_capacity,
+                                        uint32_t *edges, uint32_t edge_capacity, void *params, uint32_t param_capacity);
 
 /**
  * @brief [en] Fill the graph tables using the optional Plan passes.

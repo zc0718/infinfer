@@ -10,23 +10,28 @@
  * @ingroup group_runtime
  * @file structure_ops.cpp
  *
- * @brief [en] Structure extension operators: `stateful_scan` (class B) and
- *            `sparse_conditional` (class C).
- * @brief [zh] 结构扩展算子：`stateful_scan`（B 类）与 `sparse_conditional`（C
- * 类）。
+ * @brief [en] Structure extension operators: `stateful_scan` (class B),
+ *            `sparse_conditional` (class C) and `gather` (class D).
+ * @brief [zh] 结构扩展算子：`stateful_scan`（B 类）、`sparse_conditional`（C
+ * 类）与 `gather`（D 类）。
  *
- * @note [en] Both are composed rows: `stateful_scan` runs the recurrence
+ * @note [en] All three are composed rows: `stateful_scan` runs the recurrence
  *            `s_t = a * s_{t-1} + b * x_t` with the `mul` and `add` kernels
  * (two multiplies and one add per step) and keeps its scratch in the caller's
  * workspace; `sparse_conditional` picks the branch with the highest gate score
- * (ties go to the lower index) and copies it with the `copy` kernel. Neither
- * keeps hidden state, and neither writes anything for a branch or step that was
- * not selected.
- * @note [zh] 两行都是组合行：`stateful_scan` 用 `mul`、`add` 内核执行递推
+ * (ties go to the lower index) and copies it with the `copy` kernel; `gather`
+ * reads a rank-2 f32 data slot through a rank-2 int32 coordinate slot and
+ * copies each selected element with the `copy` kernel. None keeps hidden state,
+ * and none writes anything for a branch, step or coordinate it did not select.
+ * `gather`'s out-of-bounds policy is fixed: a coordinate pair outside the
+ * data's `[rows, cols)` rectangle writes `0.0f` -- it neither clamps nor wraps.
+ * @note [zh] 三行都是组合行：`stateful_scan` 用 `mul`、`add` 内核执行递推
  *            `s_t = a * s_{t-1} + b * x_t`（每步两次乘、一次加），临时缓冲放在
  *            调用方的工作区；`sparse_conditional` 取 gate
- * 分数最高的分支（相同则取 较小下标）并用 `copy`
- * 内核拷贝。两者都没有隐藏状态，也不为未选中的分支 或未走的步写任何东西。
+ * 分数最高的分支（相同则取较小下标）并用 `copy` 内核拷贝；`gather` 通过 rank-2
+ * int32 坐标槽读取 rank-2 f32 数据槽，用 `copy` 内核逐个拷贝被选中的元素。
+ * 三者都没有隐藏状态，也不为未选中的分支、未走的步或越界的坐标写任何东西（越界
+ * 坐标按固定策略写 `0.0f`——既不钳位也不回绕）。
  * @since 0.1.0
  */
 
@@ -235,6 +240,107 @@ infr_status builtin_execute_sparse_conditional(infr_graph* graph, const infr_gra
     const void* copy_inputs[1] = {graph->data[source]};
     void* copy_outputs[1] = {graph->data[target]};
     return copy->fn(copy_inputs, copy_outputs, count, nullptr);
+}
+
+infr_status builtin_validate_gather(const infr_graph_slot* slots, uint32_t slot_count, const infr_graph_node* node,
+                                    const char** why) {
+    (void)why;
+    if (slots == nullptr || node == nullptr || node->inputs == nullptr || node->outputs == nullptr ||
+        node->input_count != 2U || node->output_count != 1U) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        if (node->inputs[i] >= slot_count) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+    }
+    if (node->outputs[0] >= slot_count) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* Only fp32 is declared for this row; `infr_graph_init` already refuses a
+     * node whose data operand and output disagree, so the output dtype is the
+     * only fp32 question left. */
+    if (slot_dtype(slots[node->outputs[0]]) != INFR_DTYPE_F32) {
+        return INFR_ERR_UNSUPPORTED;
+    }
+    /* The coordinate operand is exempt from the one-dtype-per-node rule because
+     * the row marks it as `index_operand`; its dtype and geometry are this
+     * row's own check. */
+    if (slot_dtype(slots[node->inputs[1]]) != INFR_DTYPE_I32) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const infr_shape data = slot_shape(slots[node->inputs[0]]);
+    if (data.rank != 2U || data.dims[0] == 0U || data.dims[1] == 0U) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const infr_shape index = slot_shape(slots[node->inputs[1]]);
+    if (index.rank != 2U || index.dims[0] == 0U || index.dims[1] != 2U) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* The output shape is static and comes from the graph: one float per
+     * coordinate pair, never derived from the coordinate values. */
+    if (!shape_is_1d(slot_shape(slots[node->outputs[0]]), index.dims[0])) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    return INFR_OK;
+}
+
+infr_status builtin_execute_gather(infr_graph* graph, const infr_graph_node* node, void* scratch,
+                                   uint32_t scratch_bytes, const char** why) {
+    (void)scratch;
+    (void)scratch_bytes;
+    (void)why;
+    if (graph == nullptr || node == nullptr || node->inputs == nullptr || node->outputs == nullptr ||
+        node->input_count != 2U || node->output_count != 1U) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    /* The executor re-checks the declared geometry: a slot table mutated after
+     * `infr_graph_init` must not read past the data rectangle. */
+    const infr_shape data_shape = slot_shape(graph->slots[node->inputs[0]]);
+    const infr_shape index_shape = slot_shape(graph->slots[node->inputs[1]]);
+    if (data_shape.rank != 2U || data_shape.dims[0] == 0U || data_shape.dims[1] == 0U || index_shape.rank != 2U ||
+        index_shape.dims[0] == 0U || index_shape.dims[1] != 2U ||
+        !shape_is_1d(slot_shape(graph->slots[node->outputs[0]]), index_shape.dims[0]) ||
+        slot_dtype(graph->slots[node->inputs[1]]) != INFR_DTYPE_I32) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const uint32_t rows = data_shape.dims[0];
+    const uint32_t cols = data_shape.dims[1];
+    const uint32_t count = index_shape.dims[0];
+    const auto* data = static_cast<const float*>(graph->data[node->inputs[0]]);
+    const auto* coords = static_cast<const int32_t*>(graph->data[node->inputs[1]]);
+    auto* y = static_cast<float*>(graph->data[node->outputs[0]]);
+
+    infr_status status = infr_kernel_init();
+    if (status != INFR_OK) {
+        return status;
+    }
+    const infr_kernel_desc* copy = find_kernel_body("copy", INFR_DTYPE_F32, INFR_QUANT_NONE);
+    if (copy == nullptr) {
+        return INFR_ERR_NOT_IMPLEMENTED;
+    }
+
+    for (uint32_t i = 0U; i < count; ++i) {
+        const int32_t row = coords[2U * i];
+        const int32_t col = coords[(2U * i) + 1U];
+        const bool inside =
+            (row >= 0) && (col >= 0) && (static_cast<uint32_t>(row) < rows) && (static_cast<uint32_t>(col) < cols);
+        if (!inside) {
+            /* Declared out-of-bounds policy: zero fill. It is a fixed rule of
+             * this row, not a clamp and not a wrap: a pair outside the data
+             * rectangle never reads a neighbouring element. */
+            y[i] = 0.0F;
+            continue;
+        }
+        const float* source = data + (static_cast<size_t>(row) * cols) + static_cast<size_t>(col);
+        const void* copy_inputs[1] = {source};
+        void* copy_outputs[1] = {&y[i]};
+        status = copy->fn(copy_inputs, copy_outputs, 1U, nullptr);
+        if (status != INFR_OK) {
+            return status;
+        }
+    }
+    return INFR_OK;
 }
 
 } // namespace infr_detail

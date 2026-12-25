@@ -857,6 +857,12 @@ Composed operators
      - —
      - —
      - decoder
+   * - ``gather``
+     - ``copy``
+     - fp32/none
+     - —
+     - —
+     - pending
    * - ``hard_swish``
      - ``shift``, ``relu``, ``minimum``, ``scale``, ``mul``
      - fp32/none, int8/tensor
@@ -1010,8 +1016,8 @@ started, ``no-grad`` is a written decision that the derivative is not this opera
 INV-9 applies to both surfaces: a row that does not provide a gradient says so, and one
 that does names its evidence. ``todo`` is not a claim -- it is the size of the work left.
 
-**Now**: ``done`` 32 · ``todo`` 0 · ``no-grad`` 32
-(34 kernels + 30 composed operators).
+**Now**: ``done`` 32 · ``todo`` 0 · ``no-grad`` 33
+(34 kernels + 31 composed operators).
 
 .. list-table::
    :header-rows: 1
@@ -1182,6 +1188,10 @@ that does names its evidence. ``todo`` is not a claim -- it is the size of the w
      - composed
      - done
      - ``ComposedGrad/EmbeddingIsDifferentiableAsAnAccumulatingScatter``
+   * - ``gather``
+     - composed
+     - no-grad
+     - the coordinates are runtime data, not a differentiable numeric operand; a reverse of a gather is a scatter-add, which no kernel in this tree can express yet.
    * - ``hard_swish``
      - composed
      - done

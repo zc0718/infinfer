@@ -54,6 +54,7 @@ ops:
   - {name: split, code: 36}
   - {name: stateful_scan, code: 37}
   - {name: sparse_conditional, code: 38}
+  - {name: gather, code: 39}
 
 activations:
   - {name: none, code: 0, kind: kNone, needs_f32: false}
@@ -187,6 +188,7 @@ op_descriptors:
   split: {handler: split, lowering: direct, arity_min: 1, arity: 1, outputs: 2, accepts_activation: true, roles: [input], attrs: [axis], layout: any, backend: split, matrix: split}
   stateful_scan: {handler: stateful_scan, lowering: direct, arity_min: 4, arity: 4, outputs: 1, accepts_activation: false, roles: [x, a, b, s0], attrs: [], layout: any, backend: stateful_scan, matrix: stateful_scan}
   sparse_conditional: {handler: sparse_conditional, lowering: direct, arity_min: 3, arity: 3, outputs: 1, accepts_activation: false, roles: [gate, branch0, branch1], attrs: [], layout: any, backend: sparse_conditional, matrix: sparse_conditional}
+  gather: {handler: gather, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: false, roles: [data, index], attrs: [], layout: any, backend: gather, matrix: gather}
 
 # H-02.8 runtime handler capability matrix. One row per handler in the
 # executor's `kOps` table: this list is the single readable source for which
@@ -249,6 +251,7 @@ handler_modes:
   - {name: fc_i4, modes: [eval]}
   - {name: stateful_scan, modes: [eval]}
   - {name: sparse_conditional, modes: [eval]}
+  - {name: gather, modes: [eval]}
 
 # Structure extension classes (ADR-E9).  One entry per class label A-G: `label`
 # is the short letter used in artifact descriptors, `name` the stable class

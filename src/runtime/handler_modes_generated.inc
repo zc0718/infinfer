@@ -1,5 +1,5 @@
 // Generated from src/spec/vocab.yml by .github/project/vocab_gen.py.
-// manifest-sha256: f00bae52bd227fd94534ec8619f5b2989e99cbdef84807e811fdf0611a1fb6d7
+// manifest-sha256: d0512cd0ebb96936e29f88f34da71390c1ce7d7bdee9fe715e0d834839f8a7fa
 // Do not edit by hand; run `.github/project/vocab_gen.py --write` after changing the manifest.
 
 inline constexpr op_mode_row kOpModes[] = {
@@ -54,4 +54,5 @@ inline constexpr op_mode_row kOpModes[] = {
     {"fc_i4", INFR_OP_MODE_EVAL},
     {"stateful_scan", INFR_OP_MODE_EVAL},
     {"sparse_conditional", INFR_OP_MODE_EVAL},
+    {"gather", INFR_OP_MODE_EVAL},
 };
