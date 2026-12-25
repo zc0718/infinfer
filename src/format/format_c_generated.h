@@ -1,7 +1,7 @@
 /* Generated from src/spec/format.yml + src/spec/vocab.yml by
  * .github/project/vocab_gen.py. Do not edit by hand; run --write. */
 /* manifest-sha256(format): 1003a89c55582ca4ee7dfb2656ecb6bc47c60e225ad4feaa55e8353a08853821 */
-/* manifest-sha256(vocab): 77b514398a1589c9b0e594544e63129317970571fad190f7230d255a0fc76e4b */
+/* manifest-sha256(vocab): f00bae52bd227fd94534ec8619f5b2989e99cbdef84807e811fdf0611a1fb6d7 */
 #ifndef INFR_FORMAT_C_GENERATED_H
 #define INFR_FORMAT_C_GENERATED_H
 
@@ -190,6 +190,8 @@ static const char *const kInfrFmtOpNames[] = {
     "lut",
     "dequantize_i4",
     "split",
+    "stateful_scan",
+    "sparse_conditional",
 };
 static const uint32_t kInfrFmtOpCount = sizeof(kInfrFmtOpNames) / sizeof(kInfrFmtOpNames[0]);
 

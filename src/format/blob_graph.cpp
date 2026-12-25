@@ -1175,6 +1175,27 @@ infr_status translate_node(const infr_blob_graph* blob, const infr_blob_node& no
         if (status != INFR_OK) {
             return status;
         }
+    } else if (strcmp(op, "stateful_scan") == 0) {
+        if ((node.input_count != 4U) || (node.output_count != 1U)) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        infr_scan_params params{};
+        params.max_steps = node.params[0];
+        const infr_status status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
+    } else if (strcmp(op, "sparse_conditional") == 0) {
+        if ((node.input_count != 3U) || (node.output_count != 1U)) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        infr_route_params params{};
+        params.k = node.params[0];
+        params.branches = node.params[1];
+        const infr_status status = emit_producer(&params, sizeof(params));
+        if (status != INFR_OK) {
+            return status;
+        }
     } else if (is_binary_op(op)) {
         /* `p[0] == 1` is a per-channel factor form of the elementwise operators; the executor has
          * no node for it (its binary validation demands equal extents), so it is refused rather

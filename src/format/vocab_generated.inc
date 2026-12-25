@@ -1,5 +1,5 @@
 // Generated from src/spec/vocab.yml by .github/project/vocab_gen.py.
-// manifest-sha256: 77b514398a1589c9b0e594544e63129317970571fad190f7230d255a0fc76e4b
+// manifest-sha256: f00bae52bd227fd94534ec8619f5b2989e99cbdef84807e811fdf0611a1fb6d7
 // Do not edit by hand; run `.github/project/vocab_gen.py --write` after changing the manifest.
 
 struct DtypeRow {
@@ -92,6 +92,8 @@ constexpr OpRow kOps[] = {
     {34U, "lut", "lut", "direct", 2U, 2U, 1U, 1U, "input,table", "", "any", "lut", "lut", "int8/tensor", "", "", "no-grad", ""},
     {35U, "dequantize_i4", "dequantize_i4", "direct", 2U, 2U, 1U, 1U, "input,group_scales", "", "any", "dequantize_i4", "dequantize_i4", "int8/group", "", "", "no-grad", ""},
     {36U, "split", "split", "direct", 1U, 1U, 2U, 1U, "input", "axis", "any", "split", "split", "fp32/none,int8/none,fp16/none", "Split", "", "no-grad", "detector-neck-numerics"},
+    {37U, "stateful_scan", "stateful_scan", "direct", 4U, 4U, 1U, 0U, "x,a,b,s0", "", "any", "stateful_scan", "stateful_scan", "fp32/none", "", "", "no-grad", ""},
+    {38U, "sparse_conditional", "sparse_conditional", "direct", 3U, 3U, 1U, 0U, "gate,branch0,branch1", "", "any", "sparse_conditional", "sparse_conditional", "fp32/none", "", "", "no-grad", ""},
 };
 
 constexpr uint32_t kOpCount = sizeof(kOps) / sizeof(kOps[0]);

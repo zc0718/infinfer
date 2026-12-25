@@ -2252,6 +2252,48 @@ composed:
     landing:
       - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
       - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
+  stateful_scan:
+    # The bounded state recurrence of structure class B (ADR-E9): per step `s = a * s + b * x_t`,
+    # `y[t] = s`. The arithmetic is two `mul` calls and one `add` call per step -- the row assembles
+    # them from the existing kernels rather than adding a body of its own; the graph layer only
+    # walks the steps and enforces `max_steps`.
+    #
+    # 结构 B 类（ADR-E9）的有界状态递推：每一步 `s = a * s + b * x_t`、`y[t] = s`。算术是每步两次
+    # `mul` 加一次 `add`——这一行用现有内核组装，而不是新写一个体；图层只负责走步并强制 `max_steps`。
+    tflite: []
+    onnx: []
+    uses: [mul, add]
+    node: true
+    kat: pending
+    dtype_quant: [[fp32, none]]
+    grad: no-grad
+    grad_why: >-
+      the scan is a fixed-step recurrence over caller-owned state slots; a reverse would have to run
+      the recurrence backwards and the training unit has no node for it yet. Declaring `todo` here
+      would put a reverse on a work list nobody has scheduled.
+    landing: []
+    landing_why: >-
+      a structure-extension minimum fixture (scan_min) only; no landing model uses it yet
+  sparse_conditional:
+    # The bounded sparse-conditional operator of structure class C (ADR-E9): a top-1 gate picks one
+    # of two branch slots and the node copies it. Fixed worst-case work -- both branches are
+    # operands of the node -- and the unselected branch produces no output or state.
+    #
+    # 结构 C 类（ADR-E9）的有界稀疏条件算子：top-1 gate 在两个分支槽里选一个，节点把它拷贝出来。
+    # 最坏工作量固定——两个分支都是该节点的操作数——未选中的分支不产生任何输出或状态。
+    tflite: []
+    onnx: []
+    uses: [copy]
+    node: true
+    kat: pending
+    dtype_quant: [[fp32, none]]
+    grad: no-grad
+    grad_why: >-
+      routing is a data-dependent selection, not an arithmetic function of the inputs: there is no
+      derivative of "which branch the gate picked".
+    landing: []
+    landing_why: >-
+      a structure-extension minimum fixture (route_min) only; no landing model uses it yet
 capabilities:
   int8-weight-decoder:
     # P4.10 / M8. The shape is deliberately the narrowest one that still answers the customer's

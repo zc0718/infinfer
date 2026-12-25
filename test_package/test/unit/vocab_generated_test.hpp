@@ -1,5 +1,5 @@
 // Generated from src/spec/vocab.yml by .github/project/vocab_gen.py.
-// manifest-sha256: 77b514398a1589c9b0e594544e63129317970571fad190f7230d255a0fc76e4b
+// manifest-sha256: f00bae52bd227fd94534ec8619f5b2989e99cbdef84807e811fdf0611a1fb6d7
 // Do not edit by hand; run `.github/project/vocab_gen.py --write` after changing the manifest.
 #ifndef INFR_TEST_VOCAB_GENERATED_HPP
 #define INFR_TEST_VOCAB_GENERATED_HPP
@@ -45,6 +45,8 @@ constexpr std::uint8_t kOpLeakyRelu = 33;
 constexpr std::uint8_t kOpLut = 34;
 constexpr std::uint8_t kOpDequantizeI4 = 35;
 constexpr std::uint8_t kOpSplit = 36;
+constexpr std::uint8_t kOpStatefulScan = 37;
+constexpr std::uint8_t kOpSparseConditional = 38;
 
 constexpr std::uint32_t kDtypeF32 = 1;
 constexpr std::uint32_t kDtypeI8 = 2;

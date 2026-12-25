@@ -99,6 +99,8 @@ const builtin_handler_entry kBuiltinHandlers[] = {
     {"dequantize", builtin_validate_generic, builtin_execute_generic, 0U},
     {"dequantize_i4", builtin_validate_dequantize_i4, builtin_execute_dequantize_i4, 0U},
     {"fc_i4", builtin_validate_fc_i4, builtin_execute_fc_i4, 0U},
+    {"stateful_scan", builtin_validate_stateful_scan, builtin_execute_stateful_scan, 0U},
+    {"sparse_conditional", builtin_validate_sparse_conditional, builtin_execute_sparse_conditional, 0U},
 #endif
 };
 

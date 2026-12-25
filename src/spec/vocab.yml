@@ -52,6 +52,8 @@ ops:
   - {name: lut, code: 34}
   - {name: dequantize_i4, code: 35}
   - {name: split, code: 36}
+  - {name: stateful_scan, code: 37}
+  - {name: sparse_conditional, code: 38}
 
 activations:
   - {name: none, code: 0, kind: kNone, needs_f32: false}
@@ -183,6 +185,8 @@ op_descriptors:
   lut: {handler: lut, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [input, table], attrs: [], layout: any, backend: lut, matrix: lut}
   dequantize_i4: {handler: dequantize_i4, lowering: direct, arity_min: 2, arity: 2, outputs: 1, accepts_activation: true, roles: [input, group_scales], attrs: [], layout: any, backend: dequantize_i4, matrix: dequantize_i4}
   split: {handler: split, lowering: direct, arity_min: 1, arity: 1, outputs: 2, accepts_activation: true, roles: [input], attrs: [axis], layout: any, backend: split, matrix: split}
+  stateful_scan: {handler: stateful_scan, lowering: direct, arity_min: 4, arity: 4, outputs: 1, accepts_activation: false, roles: [x, a, b, s0], attrs: [], layout: any, backend: stateful_scan, matrix: stateful_scan}
+  sparse_conditional: {handler: sparse_conditional, lowering: direct, arity_min: 3, arity: 3, outputs: 1, accepts_activation: false, roles: [gate, branch0, branch1], attrs: [], layout: any, backend: sparse_conditional, matrix: sparse_conditional}
 
 # H-02.8 runtime handler capability matrix. One row per handler in the
 # executor's `kOps` table: this list is the single readable source for which
@@ -243,6 +247,8 @@ handler_modes:
   - {name: dequantize, modes: [eval]}
   - {name: dequantize_i4, modes: [eval]}
   - {name: fc_i4, modes: [eval]}
+  - {name: stateful_scan, modes: [eval]}
+  - {name: sparse_conditional, modes: [eval]}
 
 # Structure extension classes (ADR-E9).  One entry per class label A-G: `label`
 # is the short letter used in artifact descriptors, `name` the stable class

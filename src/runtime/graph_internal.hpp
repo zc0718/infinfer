@@ -851,6 +851,16 @@ mute node to describe it;
      /*composed=*/false, /*arity_min=*/0U, /*index_operand=*/UINT32_MAX, /*reverse_in_unit=*/false,
      /*outputs=*/1U, /*index_output=*/false, /*i32_operand=*/UINT32_MAX,
      /*float_operands=*/(1U << 1) | (1U << 2)},
+    /* Structure extension classes B and C (ADR-E9). Both are composed rows: the arithmetic of
+     * `stateful_scan` is `mul`/`add` per step and `sparse_conditional` copies the branch the gate
+     * picks; neither has a reverse (`no-grad` in the matrix, with the reason there), and both
+     * carry their bounds in `node->params` (`infr_scan_params` / `infr_route_params`).
+     *
+     * 结构扩展 B/C 类（ADR-E9）。两行都是组合行：`stateful_scan` 的算术是每步的 `mul`/`add`，
+     * `sparse_conditional` 拷贝 gate 选中的分支；两者都没有反向（矩阵里 `no-grad` 并写了理由），
+     * 上界都随 `node->params` 到达（`infr_scan_params` / `infr_route_params`）。 */
+    {"stateful_scan", nullptr, false, 4U, /*mixed_dtype=*/false, /*composed=*/true},
+    {"sparse_conditional", nullptr, false, 3U, /*mixed_dtype=*/false, /*composed=*/true},
 #endif
 };
 

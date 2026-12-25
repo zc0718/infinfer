@@ -338,5 +338,13 @@ infr_status builtin_execute_dequantize_i4(infr_graph* graph, const infr_graph_no
                                           uint32_t scratch_bytes, const char** why);
 infr_status builtin_execute_fc_i4(infr_graph* graph, const infr_graph_node* node, void* scratch, uint32_t scratch_bytes,
                                   const char** why);
+infr_status builtin_validate_stateful_scan(const infr_graph_slot* slots, uint32_t slot_count,
+                                           const infr_graph_node* node, const char** why);
+infr_status builtin_execute_stateful_scan(infr_graph* graph, const infr_graph_node* node, void* scratch,
+                                          uint32_t scratch_bytes, const char** why);
+infr_status builtin_validate_sparse_conditional(const infr_graph_slot* slots, uint32_t slot_count,
+                                                const infr_graph_node* node, const char** why);
+infr_status builtin_execute_sparse_conditional(infr_graph* graph, const infr_graph_node* node, void* scratch,
+                                               uint32_t scratch_bytes, const char** why);
 
 } // namespace infr_detail

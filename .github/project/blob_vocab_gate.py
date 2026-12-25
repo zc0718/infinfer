@@ -87,6 +87,12 @@ ABSENT = {
                "instead of being mis-run",
         "SPLIT": "a two-output node: none of this reader's chains splits, and its node loop carries "
                  "one output; a blob carrying one is refused by name instead of being mis-run",
+        "STATEFUL_SCAN": "the committed fixture runs the product decoder and graph executor "
+                         "(`structure_scan_route.cpp`); this reader has no recurrence arm and "
+                         "refuses a blob carrying it by name instead of being mis-run",
+        "SPARSE_CONDITIONAL": "same: the committed fixture runs the product decoder and graph "
+                               "executor (`structure_scan_route.cpp`), not this test-side "
+                               "interpreter",
     },
     "cpp": {
         "DIV": "no committed host fixture drives a `div` node through this reader; the C reader "
@@ -101,6 +107,10 @@ ABSENT = {
                          "slot form; the committed fixture runs the product executor",
         "SPLIT": "same: no committed host fixture splits, and this interpreter's node loop carries "
                  "one output; the unit test drives the product executor instead",
+        "STATEFUL_SCAN": "the committed fixture (`structure_scan_route.cpp`) runs the product "
+                         "decoder and graph executor, not this test-side interpreter",
+        "SPARSE_CONDITIONAL": "same: the committed fixture runs the product decoder and graph "
+                               "executor, not this test-side interpreter",
     },
 }
 

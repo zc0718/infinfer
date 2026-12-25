@@ -1,5 +1,5 @@
 # Generated from src/spec/vocab.yml by .github/project/vocab_gen.py.
-# manifest-sha256: 77b514398a1589c9b0e594544e63129317970571fad190f7230d255a0fc76e4b
+# manifest-sha256: f00bae52bd227fd94534ec8619f5b2989e99cbdef84807e811fdf0611a1fb6d7
 # Do not edit by hand; run `.github/project/vocab_gen.py --write` after changing the manifest.
 
 OP = {
@@ -40,6 +40,8 @@ OP = {
     "lut": 34,
     "dequantize_i4": 35,
     "split": 36,
+    "stateful_scan": 37,
+    "sparse_conditional": 38,
 }
 
 OP_SCHEMA_VERSION = 1
@@ -81,6 +83,8 @@ OP_DESCRIPTORS = {
     "lut": {"code": 34, "handler": "lut", "lowering": "direct", "arity_min": 2, "arity": 2, "outputs": 1, "accepts_activation": True, "roles": ['input', 'table'], "attrs": [], "layout": "any", "backend": "lut", "matrix": 'lut', "dtype_quant": ['int8/tensor'], "onnx": [], "tflite": [], "grad": "no-grad", "tests": []},
     "dequantize_i4": {"code": 35, "handler": "dequantize_i4", "lowering": "direct", "arity_min": 2, "arity": 2, "outputs": 1, "accepts_activation": True, "roles": ['input', 'group_scales'], "attrs": [], "layout": "any", "backend": "dequantize_i4", "matrix": 'dequantize_i4', "dtype_quant": ['int8/group'], "onnx": [], "tflite": [], "grad": "no-grad", "tests": []},
     "split": {"code": 36, "handler": "split", "lowering": "direct", "arity_min": 1, "arity": 1, "outputs": 2, "accepts_activation": True, "roles": ['input'], "attrs": ['axis'], "layout": "any", "backend": "split", "matrix": 'split', "dtype_quant": ['fp32/none', 'int8/none', 'fp16/none'], "onnx": ['Split'], "tflite": [], "grad": "no-grad", "tests": ['detector-neck-numerics']},
+    "stateful_scan": {"code": 37, "handler": "stateful_scan", "lowering": "direct", "arity_min": 4, "arity": 4, "outputs": 1, "accepts_activation": False, "roles": ['x', 'a', 'b', 's0'], "attrs": [], "layout": "any", "backend": "stateful_scan", "matrix": 'stateful_scan', "dtype_quant": ['fp32/none'], "onnx": [], "tflite": [], "grad": "no-grad", "tests": []},
+    "sparse_conditional": {"code": 38, "handler": "sparse_conditional", "lowering": "direct", "arity_min": 3, "arity": 3, "outputs": 1, "accepts_activation": False, "roles": ['gate', 'branch0', 'branch1'], "attrs": [], "layout": "any", "backend": "sparse_conditional", "matrix": 'sparse_conditional', "dtype_quant": ['fp32/none'], "onnx": [], "tflite": [], "grad": "no-grad", "tests": []},
 }
 
 ATTR_SCHEMA_VERSION = 1

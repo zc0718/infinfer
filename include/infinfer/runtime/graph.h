@@ -912,6 +912,64 @@ typedef struct infr_split_params {
 } infr_split_params;
 
 /**
+ * @brief [en] Bounds declared by a `stateful_scan` node: a bounded state recurrence.
+ * @brief [zh] `stateful_scan` 节点声明的上界：一个有界的状态递推。
+ * @note [en] The operands are `x` with shape `[steps, state_size]`, the per-lane
+ *            factors `a` and `b` with shape `[state_size]`, and the initial state
+ *            `s0` with shape `[state_size]`; the single output `y` has shape
+ *            `[steps, state_size]` and row `t` is `s_t = a * s_{t-1} + b * x_t`.
+ *            `max_steps` is the bound the artifact declares: a node whose `steps`
+ *            exceeds it is refused rather than clamped. The operator keeps no
+ *            hidden state -- `s0` is an input slot and every step's state is
+ *            written to `y` -- so a re-run with the same inputs produces the same
+ *            output.
+ * @note [zh] 操作数是形状 `[steps, state_size]` 的 `x`、形状 `[state_size]` 的
+ *            逐通道系数 `a` 与 `b`、形状 `[state_size]` 的初态 `s0`；唯一输出 `y`
+ *            形状 `[steps, state_size]`，第 `t` 行是 `s_t = a * s_{t-1} + b * x_t`。
+ *            `max_steps` 是产物声明的上界：`steps` 超过它的节点被拒绝而不是被截断。
+ *            该算子没有隐藏状态——`s0` 是输入槽、每一步的状态都写进 `y`——因此同一
+ *            输入重跑得到同一输出。
+ * @since 0.1.0
+ */
+typedef struct infr_scan_params {
+    /**
+     * @brief [en] Largest number of steps this artifact declares; 0 is refused.
+     * @brief [zh] 该产物声明的最大步数；0 被拒绝。
+     */
+    uint32_t max_steps;
+} infr_scan_params;
+
+/**
+ * @brief [en] Routing rule of a `sparse_conditional` node: top-k over a bounded branch set.
+ * @brief [zh] `sparse_conditional` 节点的路由规则：有界分支集上的 top-k。
+ * @note [en] The operands are the gate `[branches]` followed by the `branches`
+ *            branch slots, all with the output's shape; `y[j]` is the operand of
+ *            the branch with the highest gate score. This version implements top-1
+ *            only: `k` other than 1 is refused as unsupported. `branches` must
+ *            equal the gate's extent and `input_count - 1`. A tie between the top
+ *            two scores goes to the lower branch index. The node writes one output
+ *            and creates no state for the branches it did not take.
+ * @note [zh] 操作数是 gate `[branches]` 及其后的 `branches` 个分支槽，形状都与输出
+ *            相同；`y[j]` 取 gate 分数最高的那个分支的操作数。本版本只实现 top-1：
+ *            `k` 不是 1 的一律按不支持拒绝。`branches` 必须等于 gate 的长度且等于
+ *            `input_count - 1`。前两名分数相同时选较低的分支下标。节点只写一个输出，
+ *            也不为未选中的分支建立任何状态。
+ * @since 0.1.0
+ */
+typedef struct infr_route_params {
+    /**
+     * @brief [en] Top-k branches to route; only 1 is supported in this version.
+     * @brief [zh] 路由的 top-k；本版本只支持 1。
+     */
+    uint32_t k;
+    /**
+     * @brief [en] Branch count; must equal the gate's extent and `input_count - 1`.
+     * @brief [zh] 分支数；必须等于 gate 的长度且等于 `input_count - 1`。
+     */
+    uint32_t branches;
+} infr_route_params;
+
+/**
  * @brief [en] Which axes to cut, and where.
  * @brief [zh] 切哪几条轴，切在哪里。
  * @since 0.1.0
