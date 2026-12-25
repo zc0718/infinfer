@@ -185,8 +185,8 @@ The reported numbers are structural plan metrics only. They are not a runtime,
 accuracy or performance claim, and the probe exits 3 with a named reason in a
 clean clone without the local model or a host C/C++ compiler. The SoC profile
 declares a 512 KiB arena budget for the measured 433,664 B bound workspace with
-headroom. See :doc:`adr-e6-profile-capacity` for the capacity profile contract
-and :doc:`../getting-started/scope` for the general out-of-scope list.
+headroom. See :doc:`graph-and-memory` for the capacity profile contract and
+:doc:`../getting-started/scope` for the general out-of-scope list.
 
 Real-model F16 forward evidence
 -------------------------------
