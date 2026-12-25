@@ -1,0 +1,2344 @@
+{
+  "schema": 1,
+  "id": "AX-0-structure-class-census-2026-12-25",
+  "metric": "structure_class_census",
+  "claim_level": "L0 structural inventory (no accuracy or performance claim)",
+  "question": "Can the A-G structure classes be derived from observable artifact facts, and how much of the committed corpus is unambiguous, boundary or unknown to the vocabulary?",
+  "hypothesis": "Every committed graph is A at its core; B is carried by the recurrent/state operators already registered; C, D and E have no carrier so no artifact can declare them; G appears only for packed weights or profile-capacity, and a small set of artifacts sits on boundaries the plan leaves open.",
+  "baseline": {
+    "commit": "c269c49c4c73f34b396a6761c9e66dd63c0d86a7",
+    "tree_state": "dirty",
+    "gates_all": "green: format 172 files (clang-format 23.1.0), tidy 159 targets, guard 172 files",
+    "ci_sh": "green after fixing one dead :doc: reference in llm-architecture-coverage.rst (the adr-e6-profile-capacity page was removed by the architecture consolidation commit 7816531)",
+    "date": "2026-12-25"
+  },
+  "change": "none: AX-0 read-only census before any runtime change",
+  "command": "python3 .github/project/qa/measure/structure_class_census.py --json .github/project/qa/measure/structure_class_census.json",
+  "date": "2026-12-25",
+  "host": {
+    "hostname": "HETAI",
+    "platform": "Linux-6.14.0-37-generic-x86_64-with-glibc2.39",
+    "python": "python 3.12.3, pyyaml 6.0.1"
+  },
+  "probe_script": ".github/project/qa/measure/structure_class_census.py",
+  "probe_sha256": "b3b02a95a96a7aa1b310dff7beaa9c844f040bb7561b85054337d7ee47bc49be",
+  "toolchain": "python 3.12.3, pyyaml 6.0.1",
+  "profile": "default profile caps used only by the G capacity rule (256 slots / 256 nodes from metadata.json)",
+  "target_level": "host (artifact parsing only; nothing is executed)",
+  "environment": {
+    "hostname": "HETAI",
+    "platform": "Linux-6.14.0-37-generic-x86_64-with-glibc2.39",
+    "python": "python 3.12.3, pyyaml 6.0.1"
+  },
+  "seeds": null,
+  "inputs": {
+    "graph_artifacts": "test_package/resources/**/*.blob + **/*.infr",
+    "host_artifact": "test_package/resources/kat/llm_example.golden",
+    "local_only": "workspace/models/** (read when present; SKIP printed when absent)"
+  },
+  "samples": {
+    "graph_artifacts": 49,
+    "host_artifacts": 1,
+    "parse_failures": 0
+  },
+  "values": {
+    "class_histogram": {
+      "A": 41,
+      "A+B": 6,
+      "A+B+G": 1,
+      "A+G": 1
+    },
+    "boundary_flags": {
+      "kv-cache-B": 4,
+      "legacy-meta": 3,
+      "packed-i4-G": 2,
+      "plan-F-nms": 1
+    },
+    "ambiguous": 9,
+    "ambiguous_rate": 0.1837,
+    "unknown": 0,
+    "unknown_rate": 0.0,
+    "stateful_ops_seen": [
+      "attention_cache",
+      "lstm",
+      "lstm_fused",
+      "svdf"
+    ],
+    "routing_ops_seen": [],
+    "irregular_ops_seen": [],
+    "artifacts": [
+      {
+        "path": "test_package/resources/format/detector.infr",
+        "container": true,
+        "graph_version": 5,
+        "slots": 65,
+        "nodes": 50,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "add",
+          "concat",
+          "conv2d",
+          "input",
+          "max_pool2d",
+          "output",
+          "resize",
+          "slice",
+          "softmax",
+          "sub",
+          "transpose"
+        ],
+        "handlers": [
+          "add",
+          "concat",
+          "conv2d",
+          "input",
+          "max_pool2d",
+          "output",
+          "resize",
+          "slice",
+          "softmax",
+          "sub",
+          "transpose"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "add",
+          "conv2d",
+          "slice",
+          "sub",
+          "transpose"
+        ],
+        "eval_only_handlers": [
+          "concat",
+          "input",
+          "max_pool2d",
+          "output",
+          "resize",
+          "softmax"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": [
+          "legacy-meta"
+        ]
+      },
+      {
+        "path": "test_package/resources/format/hello_i8.infr",
+        "container": true,
+        "graph_version": 3,
+        "slots": 10,
+        "nodes": 4,
+        "dtypes": [
+          "i32",
+          "i8"
+        ],
+        "quant_kinds": [
+          "tensor"
+        ],
+        "ops": [
+          "fc",
+          "input"
+        ],
+        "handlers": [
+          "fc",
+          "input"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "fc"
+        ],
+        "eval_only_handlers": [
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": [
+          "legacy-meta"
+        ]
+      },
+      {
+        "path": "test_package/resources/kat/conv_dilation/conv_dilation_v6.blob",
+        "container": true,
+        "graph_version": 6,
+        "slots": 4,
+        "nodes": 3,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "conv2d",
+          "input",
+          "output"
+        ],
+        "handlers": [
+          "conv2d",
+          "input",
+          "output"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "conv2d"
+        ],
+        "eval_only_handlers": [
+          "input",
+          "output"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": [
+          "legacy-meta"
+        ]
+      },
+      {
+        "path": "test_package/resources/kat/detector/detector.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 65,
+        "nodes": 50,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "add",
+          "concat",
+          "conv2d",
+          "input",
+          "max_pool2d",
+          "output",
+          "resize",
+          "slice",
+          "softmax",
+          "sub",
+          "transpose"
+        ],
+        "handlers": [
+          "add",
+          "concat",
+          "conv2d",
+          "input",
+          "max_pool2d",
+          "output",
+          "resize",
+          "slice",
+          "softmax",
+          "sub",
+          "transpose"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "add",
+          "conv2d",
+          "slice",
+          "sub",
+          "transpose"
+        ],
+        "eval_only_handlers": [
+          "concat",
+          "input",
+          "max_pool2d",
+          "output",
+          "resize",
+          "softmax"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/detector/detector_i8.blob",
+        "container": false,
+        "graph_version": 3,
+        "slots": 70,
+        "nodes": 54,
+        "dtypes": [
+          "i32",
+          "i8"
+        ],
+        "quant_kinds": [
+          "channel",
+          "none",
+          "tensor"
+        ],
+        "ops": [
+          "activation",
+          "add",
+          "concat",
+          "conv2d",
+          "input",
+          "max_pool2d",
+          "resize",
+          "slice",
+          "softmax",
+          "sub",
+          "transpose"
+        ],
+        "handlers": [
+          "activation",
+          "add",
+          "concat",
+          "conv2d",
+          "input",
+          "max_pool2d",
+          "resize",
+          "slice",
+          "softmax",
+          "sub",
+          "transpose"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "add",
+          "conv2d",
+          "slice",
+          "sub",
+          "transpose"
+        ],
+        "eval_only_handlers": [
+          "activation",
+          "concat",
+          "input",
+          "max_pool2d",
+          "resize",
+          "softmax"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/detector/detector_tflite_i8.blob",
+        "container": false,
+        "graph_version": 3,
+        "slots": 112,
+        "nodes": 71,
+        "dtypes": [
+          "i32",
+          "i8"
+        ],
+        "quant_kinds": [
+          "channel",
+          "none",
+          "tensor"
+        ],
+        "ops": [
+          "activation",
+          "add",
+          "concat",
+          "conv2d",
+          "input",
+          "max_pool2d",
+          "mul",
+          "pad",
+          "resize",
+          "slice",
+          "softmax",
+          "sub"
+        ],
+        "handlers": [
+          "activation",
+          "add",
+          "concat",
+          "conv2d",
+          "input",
+          "max_pool2d",
+          "mul",
+          "pad",
+          "resize",
+          "slice",
+          "softmax",
+          "sub"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "add",
+          "conv2d",
+          "mul",
+          "pad",
+          "slice",
+          "sub"
+        ],
+        "eval_only_handlers": [
+          "activation",
+          "concat",
+          "input",
+          "max_pool2d",
+          "resize",
+          "softmax"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/dtype_v7/dtype_v7.blob",
+        "container": false,
+        "graph_version": 7,
+        "slots": 3,
+        "nodes": 2,
+        "dtypes": [
+          "bf16",
+          "f16"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "conv2d",
+          "input"
+        ],
+        "handlers": [
+          "conv2d",
+          "input"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "conv2d"
+        ],
+        "eval_only_handlers": [
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/fc_i4group/model.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 5,
+        "nodes": 4,
+        "dtypes": [
+          "f32",
+          "i8"
+        ],
+        "quant_kinds": [
+          "group",
+          "none"
+        ],
+        "ops": [
+          "dequantize_i4",
+          "fc",
+          "input",
+          "output"
+        ],
+        "handlers": [
+          "dequantize_i4",
+          "fc",
+          "input",
+          "output"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "fc"
+        ],
+        "eval_only_handlers": [
+          "dequantize_i4",
+          "input",
+          "output"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A",
+          "G"
+        ],
+        "boundary_flags": [
+          "packed-i4-G"
+        ]
+      },
+      {
+        "path": "test_package/resources/kat/hello_i8/model.blob",
+        "container": false,
+        "graph_version": 3,
+        "slots": 10,
+        "nodes": 4,
+        "dtypes": [
+          "i32",
+          "i8"
+        ],
+        "quant_kinds": [
+          "tensor"
+        ],
+        "ops": [
+          "fc",
+          "input"
+        ],
+        "handlers": [
+          "fc",
+          "input"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "fc"
+        ],
+        "eval_only_handlers": [
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/i8_concat/model.blob",
+        "container": false,
+        "graph_version": 3,
+        "slots": 3,
+        "nodes": 2,
+        "dtypes": [
+          "i8"
+        ],
+        "quant_kinds": [
+          "tensor"
+        ],
+        "ops": [
+          "concat",
+          "input"
+        ],
+        "handlers": [
+          "concat",
+          "input"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [],
+        "eval_only_handlers": [
+          "concat",
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/i8_math/model.blob",
+        "container": false,
+        "graph_version": 3,
+        "slots": 6,
+        "nodes": 4,
+        "dtypes": [
+          "i8"
+        ],
+        "quant_kinds": [
+          "tensor"
+        ],
+        "ops": [
+          "add",
+          "input",
+          "softmax",
+          "sub"
+        ],
+        "handlers": [
+          "add",
+          "input",
+          "softmax",
+          "sub"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "add",
+          "sub"
+        ],
+        "eval_only_handlers": [
+          "input",
+          "softmax"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/i8_struct/model.blob",
+        "container": false,
+        "graph_version": 3,
+        "slots": 7,
+        "nodes": 6,
+        "dtypes": [
+          "i8"
+        ],
+        "quant_kinds": [
+          "tensor"
+        ],
+        "ops": [
+          "concat",
+          "input",
+          "max_pool2d",
+          "resize",
+          "slice",
+          "transpose"
+        ],
+        "handlers": [
+          "concat",
+          "input",
+          "max_pool2d",
+          "resize",
+          "slice",
+          "transpose"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "slice",
+          "transpose"
+        ],
+        "eval_only_handlers": [
+          "concat",
+          "input",
+          "max_pool2d",
+          "resize"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/i8_wide/model.blob",
+        "container": false,
+        "graph_version": 3,
+        "slots": 31,
+        "nodes": 11,
+        "dtypes": [
+          "i32",
+          "i8"
+        ],
+        "quant_kinds": [
+          "none",
+          "tensor"
+        ],
+        "ops": [
+          "fc",
+          "input"
+        ],
+        "handlers": [
+          "fc",
+          "input"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "fc"
+        ],
+        "eval_only_handlers": [
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k1_mlp3/model.blob",
+        "container": false,
+        "graph_version": 2,
+        "slots": 5,
+        "nodes": 2,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "fc"
+        ],
+        "handlers": [
+          "fc"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "fc"
+        ],
+        "eval_only_handlers": [],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k2_conv_micro/model.blob",
+        "container": false,
+        "graph_version": 2,
+        "slots": 12,
+        "nodes": 6,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "conv2d",
+          "fc",
+          "input",
+          "max_pool2d",
+          "mean_hw"
+        ],
+        "handlers": [
+          "conv2d",
+          "fc",
+          "input",
+          "max_pool2d",
+          "mean"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "conv2d",
+          "fc",
+          "mean"
+        ],
+        "eval_only_handlers": [
+          "input",
+          "max_pool2d"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k2_i8_conv/model.blob",
+        "container": false,
+        "graph_version": 3,
+        "slots": 7,
+        "nodes": 3,
+        "dtypes": [
+          "i32",
+          "i8"
+        ],
+        "quant_kinds": [
+          "channel",
+          "none",
+          "tensor"
+        ],
+        "ops": [
+          "conv2d",
+          "input"
+        ],
+        "handlers": [
+          "conv2d",
+          "input"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "conv2d"
+        ],
+        "eval_only_handlers": [
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k4_slice/model.blob",
+        "container": false,
+        "graph_version": 2,
+        "slots": 2,
+        "nodes": 2,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "slice"
+        ],
+        "handlers": [
+          "input",
+          "slice"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "slice"
+        ],
+        "eval_only_handlers": [
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k5_composed/concat/model.blob",
+        "container": false,
+        "graph_version": 2,
+        "slots": 3,
+        "nodes": 2,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "concat",
+          "input"
+        ],
+        "handlers": [
+          "concat",
+          "input"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [],
+        "eval_only_handlers": [
+          "concat",
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k5_composed/div/model.blob",
+        "container": false,
+        "graph_version": 2,
+        "slots": 3,
+        "nodes": 2,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "div",
+          "input"
+        ],
+        "handlers": [
+          "div",
+          "input"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "div"
+        ],
+        "eval_only_handlers": [
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k5_composed/layer_norm/model.blob",
+        "container": false,
+        "graph_version": 2,
+        "slots": 4,
+        "nodes": 2,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "layer_norm"
+        ],
+        "handlers": [
+          "input",
+          "layer_norm"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [],
+        "eval_only_handlers": [
+          "input",
+          "layer_norm"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k5_composed/maximum/model.blob",
+        "container": false,
+        "graph_version": 2,
+        "slots": 3,
+        "nodes": 2,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "maximum"
+        ],
+        "handlers": [
+          "input",
+          "maximum"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "maximum"
+        ],
+        "eval_only_handlers": [
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k5_composed/minimum/model.blob",
+        "container": false,
+        "graph_version": 2,
+        "slots": 3,
+        "nodes": 2,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "minimum"
+        ],
+        "handlers": [
+          "input",
+          "minimum"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "minimum"
+        ],
+        "eval_only_handlers": [
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k5_composed/pad/model.blob",
+        "container": false,
+        "graph_version": 2,
+        "slots": 2,
+        "nodes": 2,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "pad"
+        ],
+        "handlers": [
+          "input",
+          "pad"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "pad"
+        ],
+        "eval_only_handlers": [
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k5_composed/resize/model.blob",
+        "container": false,
+        "graph_version": 2,
+        "slots": 2,
+        "nodes": 2,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "resize"
+        ],
+        "handlers": [
+          "input",
+          "resize"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [],
+        "eval_only_handlers": [
+          "input",
+          "resize"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k5_composed/softmax/model.blob",
+        "container": false,
+        "graph_version": 2,
+        "slots": 2,
+        "nodes": 2,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "softmax"
+        ],
+        "handlers": [
+          "input",
+          "softmax"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [],
+        "eval_only_handlers": [
+          "input",
+          "softmax"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k5_composed/sub/model.blob",
+        "container": false,
+        "graph_version": 2,
+        "slots": 3,
+        "nodes": 2,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "sub"
+        ],
+        "handlers": [
+          "input",
+          "sub"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "sub"
+        ],
+        "eval_only_handlers": [
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k5_composed/transpose/model.blob",
+        "container": false,
+        "graph_version": 2,
+        "slots": 2,
+        "nodes": 2,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "transpose"
+        ],
+        "handlers": [
+          "input",
+          "transpose"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "transpose"
+        ],
+        "eval_only_handlers": [
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k6_lstm/model.blob",
+        "container": false,
+        "graph_version": 4,
+        "slots": 9,
+        "nodes": 1,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "lstm"
+        ],
+        "handlers": [
+          "lstm"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [
+          "lstm"
+        ],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [],
+        "eval_only_handlers": [
+          "lstm"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A",
+          "B"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/k_i8_conv_fc/model.blob",
+        "container": false,
+        "graph_version": 3,
+        "slots": 7,
+        "nodes": 3,
+        "dtypes": [
+          "i32",
+          "i8"
+        ],
+        "quant_kinds": [
+          "channel",
+          "none",
+          "tensor"
+        ],
+        "ops": [
+          "conv2d",
+          "fc",
+          "input"
+        ],
+        "handlers": [
+          "conv2d",
+          "fc",
+          "input"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "conv2d",
+          "fc"
+        ],
+        "eval_only_handlers": [
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/kvdecode/model.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 21,
+        "nodes": 8,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "attention",
+          "attention_cache",
+          "concat",
+          "input"
+        ],
+        "handlers": [
+          "attention",
+          "attention_cache",
+          "concat",
+          "input"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [
+          "attention_cache"
+        ],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [],
+        "eval_only_handlers": [
+          "attention",
+          "attention_cache",
+          "concat",
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A",
+          "B"
+        ],
+        "boundary_flags": [
+          "kv-cache-B"
+        ]
+      },
+      {
+        "path": "test_package/resources/kat/leaky_relu/model.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 3,
+        "nodes": 3,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "leaky_relu",
+          "output"
+        ],
+        "handlers": [
+          "input",
+          "leaky_relu",
+          "output"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "leaky_relu"
+        ],
+        "eval_only_handlers": [
+          "input",
+          "output"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/lstm_fused/model.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 16,
+        "nodes": 2,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "lstm_fused"
+        ],
+        "handlers": [
+          "input",
+          "lstm_fused"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [
+          "lstm_fused"
+        ],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [],
+        "eval_only_handlers": [
+          "input",
+          "lstm_fused"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A",
+          "B"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/lut_blob/model.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 3,
+        "nodes": 3,
+        "dtypes": [
+          "i8"
+        ],
+        "quant_kinds": [
+          "tensor"
+        ],
+        "ops": [
+          "input",
+          "lut",
+          "output"
+        ],
+        "handlers": [
+          "input",
+          "lut",
+          "output"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [],
+        "eval_only_handlers": [
+          "input",
+          "lut",
+          "output"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/matmul/model.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 3,
+        "nodes": 3,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "matmul",
+          "output"
+        ],
+        "handlers": [
+          "input",
+          "matmul",
+          "output"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "matmul"
+        ],
+        "eval_only_handlers": [
+          "input",
+          "output"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/matmul_onnx/model.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 3,
+        "nodes": 3,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "matmul",
+          "output"
+        ],
+        "handlers": [
+          "input",
+          "matmul",
+          "output"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "matmul"
+        ],
+        "eval_only_handlers": [
+          "input",
+          "output"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/minimind_blob/model.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 76,
+        "nodes": 47,
+        "dtypes": [
+          "f32",
+          "i32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "add",
+          "attention",
+          "embedding",
+          "fc",
+          "mul",
+          "rms_norm",
+          "rope",
+          "transpose"
+        ],
+        "handlers": [
+          "add",
+          "attention",
+          "embedding",
+          "fc",
+          "mul",
+          "rms_norm",
+          "rope",
+          "transpose"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "add",
+          "embedding",
+          "fc",
+          "mul",
+          "rope",
+          "transpose"
+        ],
+        "eval_only_handlers": [
+          "attention",
+          "rms_norm"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/minimind_blob_nano/model.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 43,
+        "nodes": 25,
+        "dtypes": [
+          "f32",
+          "i32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "add",
+          "attention",
+          "embedding",
+          "fc",
+          "mul",
+          "rms_norm",
+          "rope",
+          "transpose"
+        ],
+        "handlers": [
+          "add",
+          "attention",
+          "embedding",
+          "fc",
+          "mul",
+          "rms_norm",
+          "rope",
+          "transpose"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "add",
+          "embedding",
+          "fc",
+          "mul",
+          "rope",
+          "transpose"
+        ],
+        "eval_only_handlers": [
+          "attention",
+          "rms_norm"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/minimind_decode/model.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 178,
+        "nodes": 143,
+        "dtypes": [
+          "f32",
+          "i32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "add",
+          "attention_cache",
+          "concat",
+          "embedding",
+          "fc",
+          "mul",
+          "rms_norm",
+          "rope",
+          "transpose"
+        ],
+        "handlers": [
+          "add",
+          "attention_cache",
+          "concat",
+          "embedding",
+          "fc",
+          "mul",
+          "rms_norm",
+          "rope",
+          "transpose"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [
+          "attention_cache"
+        ],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "add",
+          "embedding",
+          "fc",
+          "mul",
+          "rope",
+          "transpose"
+        ],
+        "eval_only_handlers": [
+          "attention_cache",
+          "concat",
+          "rms_norm"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A",
+          "B"
+        ],
+        "boundary_flags": [
+          "kv-cache-B"
+        ]
+      },
+      {
+        "path": "test_package/resources/kat/minimind_decode_nano/model.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 99,
+        "nodes": 77,
+        "dtypes": [
+          "f32",
+          "i32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "add",
+          "attention_cache",
+          "concat",
+          "embedding",
+          "fc",
+          "mul",
+          "rms_norm",
+          "rope",
+          "transpose"
+        ],
+        "handlers": [
+          "add",
+          "attention_cache",
+          "concat",
+          "embedding",
+          "fc",
+          "mul",
+          "rms_norm",
+          "rope",
+          "transpose"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [
+          "attention_cache"
+        ],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "add",
+          "embedding",
+          "fc",
+          "mul",
+          "rope",
+          "transpose"
+        ],
+        "eval_only_handlers": [
+          "attention_cache",
+          "concat",
+          "rms_norm"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A",
+          "B"
+        ],
+        "boundary_flags": [
+          "kv-cache-B"
+        ]
+      },
+      {
+        "path": "test_package/resources/kat/minimind_i4_decode/model.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 206,
+        "nodes": 157,
+        "dtypes": [
+          "f32",
+          "i32",
+          "i8"
+        ],
+        "quant_kinds": [
+          "group",
+          "none"
+        ],
+        "ops": [
+          "add",
+          "attention_cache",
+          "concat",
+          "dequantize_i4",
+          "embedding",
+          "fc",
+          "mul",
+          "rms_norm",
+          "rope",
+          "transpose"
+        ],
+        "handlers": [
+          "add",
+          "attention_cache",
+          "concat",
+          "dequantize_i4",
+          "embedding",
+          "fc",
+          "mul",
+          "rms_norm",
+          "rope",
+          "transpose"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [
+          "attention_cache"
+        ],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "add",
+          "embedding",
+          "fc",
+          "mul",
+          "rope",
+          "transpose"
+        ],
+        "eval_only_handlers": [
+          "attention_cache",
+          "concat",
+          "dequantize_i4",
+          "rms_norm"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A",
+          "B",
+          "G"
+        ],
+        "boundary_flags": [
+          "kv-cache-B",
+          "packed-i4-G"
+        ]
+      },
+      {
+        "path": "test_package/resources/kat/minimind_q8/model.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 50,
+        "nodes": 32,
+        "dtypes": [
+          "f32",
+          "i32",
+          "i8"
+        ],
+        "quant_kinds": [
+          "channel",
+          "none"
+        ],
+        "ops": [
+          "add",
+          "attention",
+          "dequantize",
+          "embedding",
+          "fc",
+          "mul",
+          "rms_norm",
+          "rope",
+          "transpose"
+        ],
+        "handlers": [
+          "add",
+          "attention",
+          "dequantize",
+          "embedding",
+          "fc",
+          "mul",
+          "rms_norm",
+          "rope",
+          "transpose"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "add",
+          "embedding",
+          "fc",
+          "mul",
+          "rope",
+          "transpose"
+        ],
+        "eval_only_handlers": [
+          "attention",
+          "dequantize",
+          "rms_norm"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/mixed_boundary/model.blob",
+        "container": false,
+        "graph_version": 3,
+        "slots": 3,
+        "nodes": 3,
+        "dtypes": [
+          "f32",
+          "i8"
+        ],
+        "quant_kinds": [
+          "none",
+          "tensor"
+        ],
+        "ops": [
+          "dequantize",
+          "input",
+          "quantize"
+        ],
+        "handlers": [
+          "dequantize",
+          "input",
+          "quantize"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [],
+        "eval_only_handlers": [
+          "dequantize",
+          "input",
+          "quantize"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/nms_kat/nms_imported.blob",
+        "container": false,
+        "graph_version": 4,
+        "slots": 4,
+        "nodes": 2,
+        "dtypes": [
+          "f32",
+          "i32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "nms"
+        ],
+        "handlers": [
+          "input",
+          "nms"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [],
+        "eval_only_handlers": [
+          "input",
+          "nms"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": [
+          "plan-F-nms"
+        ]
+      },
+      {
+        "path": "test_package/resources/kat/onnx_subset/model.blob",
+        "container": false,
+        "graph_version": 2,
+        "slots": 17,
+        "nodes": 11,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "conv2d",
+          "div",
+          "fc",
+          "input",
+          "maximum",
+          "mean_hw",
+          "minimum",
+          "mul",
+          "sub"
+        ],
+        "handlers": [
+          "conv2d",
+          "div",
+          "fc",
+          "input",
+          "maximum",
+          "mean",
+          "minimum",
+          "mul",
+          "sub"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "conv2d",
+          "div",
+          "fc",
+          "maximum",
+          "mean",
+          "minimum",
+          "mul",
+          "sub"
+        ],
+        "eval_only_handlers": [
+          "input"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/seg_head/model.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 7,
+        "nodes": 5,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "conv2d",
+          "input",
+          "output",
+          "transpose_conv"
+        ],
+        "handlers": [
+          "conv2d",
+          "input",
+          "output",
+          "transpose_conv"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "conv2d"
+        ],
+        "eval_only_handlers": [
+          "input",
+          "output",
+          "transpose_conv"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/seg_mask/model.blob",
+        "container": false,
+        "graph_version": 5,
+        "slots": 15,
+        "nodes": 8,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "conv2d",
+          "fc",
+          "input",
+          "matmul",
+          "mean_hw",
+          "output",
+          "transpose_conv"
+        ],
+        "handlers": [
+          "conv2d",
+          "fc",
+          "input",
+          "matmul",
+          "mean",
+          "output",
+          "transpose_conv"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [
+          "conv2d",
+          "fc",
+          "matmul",
+          "mean"
+        ],
+        "eval_only_handlers": [
+          "input",
+          "output",
+          "transpose_conv"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/svdf/model.blob",
+        "container": false,
+        "graph_version": 4,
+        "slots": 6,
+        "nodes": 2,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "svdf"
+        ],
+        "handlers": [
+          "input",
+          "svdf"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [
+          "svdf"
+        ],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [],
+        "eval_only_handlers": [
+          "input",
+          "svdf"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A",
+          "B"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/transconv/model.blob",
+        "container": false,
+        "graph_version": 2,
+        "slots": 4,
+        "nodes": 2,
+        "dtypes": [
+          "f32"
+        ],
+        "quant_kinds": [
+          "none"
+        ],
+        "ops": [
+          "input",
+          "transpose_conv"
+        ],
+        "handlers": [
+          "input",
+          "transpose_conv"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [],
+        "eval_only_handlers": [
+          "input",
+          "transpose_conv"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      },
+      {
+        "path": "test_package/resources/kat/transconv_i8/model.blob",
+        "container": false,
+        "graph_version": 3,
+        "slots": 4,
+        "nodes": 2,
+        "dtypes": [
+          "i32",
+          "i8"
+        ],
+        "quant_kinds": [
+          "channel",
+          "none",
+          "tensor"
+        ],
+        "ops": [
+          "input",
+          "transpose_conv"
+        ],
+        "handlers": [
+          "input",
+          "transpose_conv"
+        ],
+        "unknown_ops": [],
+        "matrix_unmapped_ops": [],
+        "state_ops": [],
+        "routing_ops": [],
+        "irregular_ops": [],
+        "grad_handlers": [],
+        "eval_only_handlers": [
+          "input",
+          "transpose_conv"
+        ],
+        "external_weights": 0,
+        "plan_hint": false,
+        "classes": [
+          "A"
+        ],
+        "boundary_flags": []
+      }
+    ]
+  },
+  "uncertainty": "deterministic parse over the committed corpus; no sampling and no timing, so there is no statistical uncertainty",
+  "reference": "src/spec/vocab.yml op_descriptors/handler_modes, src/kernel/matrix.yml, metadata.json build_profiles.default",
+  "tolerance": "exact structural equality (operator sets, counts); no numeric tolerance",
+  "result": "A-G classes derived deterministically; 9/49 artifacts are ambiguous under a documented plan boundary; 0/49 unknown to the vocabulary.",
+  "limitations": [
+    "No PUNet/Mamba, MoE, SAM, diffusion, VLM or GNN artifact is committed; their classification is not measured here.",
+    "The classes are derived from op/role/capacity facts, not from a declared structure_classes descriptor (no carrier exists yet).",
+    "B is inferred from state-carrying operators; whether a KV cache (attention_cache) counts as B rather than A+state is boundary kv-cache-B.",
+    "The legacy META payloads of the two .infr fixtures carry no INFRMETA requires, so their classification uses graph facts only (legacy-meta).",
+    "Nothing is executed; no accuracy, memory or performance fact is claimed."
+  ],
+  "decision": "Do not freeze classification rules here; the boundary flags (plan-F-nms, kv-cache-B, packed-i4-G, legacy-meta) are inputs to ADR-E9 for owner review before AX-1 writes any gate.",
+  "not_claimed": [
+    "model accuracy",
+    "performance",
+    "silicon results",
+    "that every future structure family is representable"
+  ]
+}
