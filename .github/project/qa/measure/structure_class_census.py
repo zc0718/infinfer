@@ -31,8 +31,9 @@ Classification rules (plan section 3.3 checklist mapped to observable facts):
   A static_dense      default for a fixed-shape flat DAG (every graph here)
   B stateful_scan     an op that carries recurrent state: a role in
                       `state`/`k_cache`/`v_cache`, or the recurrent handlers
-                      lstm, lstm_fused, svdf, attention_cache
-  C sparse_conditional a routing/conditional op (none is registered today)
+                      lstm, lstm_fused, svdf, attention_cache, stateful_scan
+  C sparse_conditional a routing/conditional op: sparse_conditional (the first,
+                      added by AX-2)
   D irregular_dataop  a data-dependent gather/sample op (none registered today)
   E bounded_shape     a declared bounded shape table (no carrier exists yet)
   F host_orchestration a host-side artifact, not a graph
@@ -70,14 +71,15 @@ PROBE_PATH = ".github/project/qa/measure/structure_class_census.py"
 RECORD_PATH = ".github/project/qa/measure/structure_class_census.json"
 
 # Recurrent state carriers.  `svdf` declares the state as a role; `lstm` and
-# `lstm_fused` name their state operands h/c; `attention_cache` names k/v cache.
+# `lstm_fused` name their state operands h/c; `attention_cache` names k/v cache;
+# `stateful_scan` (AX-2) carries its recurrence in the node.
 STATE_ROLES = {"state", "k_cache", "v_cache"}
-STATE_HANDLERS = {"lstm", "lstm_fused", "svdf", "attention_cache"}
+STATE_HANDLERS = {"lstm", "lstm_fused", "svdf", "attention_cache", "stateful_scan"}
 
-# C/D have no operator in the vocabulary today.  The names are kept here so the
-# rule is a checkable statement rather than a comment, and the record reports
-# that no handler matched.
-ROUTING_HANDLERS = {"moe", "topk", "route", "switch", "cond"}
+# D has no operator in the vocabulary today; C gained its first carrier in AX-2
+# (`sparse_conditional`).  The sets are checkable statements rather than comments,
+# and the record reports which handler matched.
+ROUTING_HANDLERS = {"moe", "topk", "route", "switch", "cond", "sparse_conditional"}
 IRREGULAR_HANDLERS = {"gather", "sample", "scatter", "deformable", "knn"}
 
 PACKED_WEIGHT_OPS = {"dequantize_i4"}

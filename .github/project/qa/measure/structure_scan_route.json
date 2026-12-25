@@ -1,0 +1,174 @@
+{
+  "schema": 1,
+  "id": "AX-2-structure-scan-route-2026-12-25",
+  "metric": "structure_scan_route_mvp_matrix",
+  "claim_level": "L0 structural / reference-arithmetic measurement (no accuracy, throughput or silicon claim)",
+  "question": "Do the B/C minimum fixtures (scan_min: one stateful_scan node over a 4-row f32 recurrence; route_min: one sparse_conditional node over a 2-branch top-1 gate) parse, plan, execute to independent references, refuse out-of-bound or malformed graphs by name, and fit the committed build profiles?",
+  "hypothesis": "Both fixtures fit all four profiles (5 slots / 3 nodes and 4 slots / 3 nodes). stateful_scan refuses rows above its declared max_steps as UNSUPPORTED and a zero bound as INVALID_ARGUMENT; sparse_conditional refuses k != 1 as UNSUPPORTED; malformed shapes, wrong branch counts and non-f32 dtypes are refused rather than clamped or guessed.",
+  "baseline": {
+    "commit": "a1cdc41",
+    "date": "2026-12-25",
+    "note": "last AX-1 commit: 37 operators (codes 0..36), no stateful_scan / sparse_conditional operator, classes B and C planned in the extension ledger",
+    "vocab_ops": 37,
+    "tests": 861,
+    "census": {
+      "graph_artifacts": 50,
+      "class_histogram": {"A": 41, "A+B": 6, "A+B+G": 1, "A+G": 2},
+      "unknown": 0,
+      "stateful_ops_seen": ["attention_cache", "lstm", "lstm_fused", "svdf"],
+      "routing_ops_seen": []
+    }
+  },
+  "change": "AX-2: stateful_scan (op code 37, class B) and sparse_conditional (op code 38, class C) in src/spec/vocab.yml + src/kernel/matrix.yml, builtin handlers in src/runtime/structure_ops.cpp, blob translation in src/format/blob_graph.cpp, fixtures scan_min.infr / route_min.infr with emitters, unit tests, extension ledger entries and census cells",
+  "command": "python3 .github/project/structure_extension_gate.py --dump-matrix; python3 .github/project/qa/measure/structure_class_census.py; conan create . -s build_type=Debug --build=missing --build='infinfer/*' -nr",
+  "date": "2026-12-25",
+  "host": {
+    "hostname": "HETAI",
+    "platform": "Linux-6.14.0-37-generic-x86_64",
+    "python": "python 3.12.3"
+  },
+  "probe_script": ".github/project/structure_extension_gate.py",
+  "probe_sha256": "1c304e8f44d198baeaf150bb121b535977e3a7b3e8493fde2f4d22b4b99af1cf",
+  "toolchain": "python 3.12.3; gcc 13 (conan Debug build); clang-format 23.1.0; clang-tidy 23.1.0; profile facts via .github/project/profile_gate.py --dump-effective",
+  "profile": "default, cortex-m23-32k, cortex-m4-qemu, soc-aarch64-linux (metadata.json build_profiles)",
+  "target_level": "host (structural profile resolution + compiled unit tests on the host Debug build; per-profile target runs are the heavy profile-sweep check)",
+  "environment": {
+    "hostname": "HETAI",
+    "platform": "Linux-6.14.0-37-generic-x86_64",
+    "python": "python 3.12.3"
+  },
+  "seeds": null,
+  "repeats": 2,
+  "inputs": {
+    "fixture_scan": "test_package/resources/format/scan_min.infr",
+    "fixture_scan_sha256": "3b14be7da30c075f3b776e474be8af7610f81cf398af02afde67fb54c48d741a",
+    "fixture_route": "test_package/resources/format/route_min.infr",
+    "fixture_route_sha256": "2ec926df0bf6e0c0e334aaa056daa3d3a8d5b85a81f84ce79678b5951f038d39",
+    "emitter_scan": ".github/project/qa/prep/emit_structure_scan.py",
+    "emitter_scan_sha256": "26f1b9728a8a5b7da88a70bf7e4f07656f3c6ea43ebfb04a6d230e204938384f",
+    "emitter_route": ".github/project/qa/prep/emit_structure_route.py",
+    "emitter_route_sha256": "53789d7a40f729bbcec89514ec78767ab3e07800f6e8174b21a2d4fee9cd4ced",
+    "ledger": ".github/project/structure-extensions.json",
+    "ledger_sha256": "86b946dc4f158d6c40c6edc6e255f94ec822a775972a001836124033bb7a4e4a",
+    "census_probe": ".github/project/qa/measure/structure_class_census.py",
+    "census_probe_sha256": "431400f6007a3a25e929ce03789166ab0cae357186ff973576e40e7b7ee55bcf"
+  },
+  "samples": {
+    "graph_artifacts": 52,
+    "extensions": 3,
+    "profiles": 4,
+    "operators": 39,
+    "tests": 866
+  },
+  "values": {
+    "artifact": {
+      "scan_min": {
+        "slots": 5,
+        "nodes": 3,
+        "steps": 4,
+        "state_size": 2,
+        "max_steps": 4,
+        "constant_slots": 3,
+        "a": [0.5, 0.25],
+        "b": [2.0, 0.5],
+        "s0": [1.0, -2.0],
+        "expected_rows": [[2.5, 0.5], [-0.75, 0.375], [-0.375, 2.09375], [5.8125, -0.4765625]],
+        "zero_input_rows": [[0.5, -0.5], [0.25, -0.125], [0.125, -0.03125], [0.0625, -0.0078125]]
+      },
+      "route_min": {
+        "slots": 4,
+        "nodes": 3,
+        "branches": 2,
+        "k": 1,
+        "extent": 3,
+        "constant_slots": 2,
+        "branch0": [1.0, -2.0, 3.5],
+        "branch1": [4.0, 5.0, -6.0],
+        "tie_expected": [1.0, -2.0, 3.5],
+        "higher_branch1_expected": [4.0, 5.0, -6.0],
+        "higher_branch0_expected": [1.0, -2.0, 3.5]
+      }
+    },
+    "profile_matrix": {
+      "scan_min": {
+        "default": "accept",
+        "cortex-m23-32k": "accept",
+        "cortex-m4-qemu": "accept",
+        "soc-aarch64-linux": "accept"
+      },
+      "route_min": {
+        "default": "accept",
+        "cortex-m23-32k": "accept",
+        "cortex-m4-qemu": "accept",
+        "soc-aarch64-linux": "accept"
+      }
+    },
+    "refusals": [
+      {"case": "scan rows > declared max_steps", "status": "INFR_ERR_UNSUPPORTED",
+       "test": "StructureScan.DeclaredBoundAndShapeViolationsAreRefused"},
+      {"case": "scan max_steps == 0", "status": "INFR_ERR_INVALID_ARGUMENT",
+       "test": "StructureScan.DeclaredBoundAndShapeViolationsAreRefused"},
+      {"case": "scan vector operand lane count != x columns", "status": "INFR_ERR_INVALID_ARGUMENT",
+       "test": "StructureScan.DeclaredBoundAndShapeViolationsAreRefused"},
+      {"case": "scan non-f32 dtype (f16)", "status": "INFR_ERR_UNSUPPORTED",
+       "test": "StructureScan.DeclaredBoundAndShapeViolationsAreRefused"},
+      {"case": "route k != 1 (top-2 requested)", "status": "INFR_ERR_UNSUPPORTED",
+       "test": "StructureRoute.UnsupportedOrMalformedRouteIsRefused"},
+      {"case": "route declared branches != input_count - 1", "status": "INFR_ERR_INVALID_ARGUMENT",
+       "test": "StructureRoute.UnsupportedOrMalformedRouteIsRefused"},
+      {"case": "route gate extent != branches", "status": "INFR_ERR_INVALID_ARGUMENT",
+       "test": "StructureRoute.UnsupportedOrMalformedRouteIsRefused"},
+      {"case": "route branch shape != output shape", "status": "INFR_ERR_INVALID_ARGUMENT",
+       "test": "StructureRoute.UnsupportedOrMalformedRouteIsRefused"},
+      {"case": "route non-f32 dtype (f16)", "status": "INFR_ERR_UNSUPPORTED",
+       "test": "StructureRoute.UnsupportedOrMalformedRouteIsRefused"}
+    ],
+    "census_remeasure": {
+      "command": "python3 .github/project/qa/measure/structure_class_census.py",
+      "graph_artifacts": 52,
+      "class_histogram": {"A": 41, "A+B": 7, "A+B+G": 1, "A+C": 1, "A+G": 2},
+      "unknown": 0,
+      "boundary_flags": {"kv-cache-B": 4, "legacy-meta": 3, "packed-i4-G": 2, "plan-F-nms": 1},
+      "stateful_ops_seen": ["attention_cache", "lstm", "lstm_fused", "stateful_scan", "svdf"],
+      "routing_ops_seen": ["sparse_conditional"],
+      "note": "scan_min.infr classifies A+B and route_min.infr A+C; the 4 boundary flags are the AX-0 inputs settled in ADR-E9 section 10"
+    },
+    "runtime_evidence": {
+      "command": "conan create . -s build_type=Debug --build=missing --build='infinfer/*' -nr",
+      "tests": 866,
+      "failed": 0,
+      "line_coverage": "all 91.04% (10257/11267) floor 91.00%; core 91.99% (7148/7770) floor 91.00%",
+      "new_evidence": [
+        "StructureScan.MinimumFixtureMatchesTheRecurrence",
+        "StructureScan.DeclaredBoundAndShapeViolationsAreRefused",
+        "StructureScan.WorkspaceWithoutScratchRoomRefusesTheRun",
+        "StructureRoute.GatePicksTheHigherScoreAndTiesGoToTheLowerBranch",
+        "StructureRoute.UnsupportedOrMalformedRouteIsRefused"
+      ],
+      "gate_red_probe": "mutating scan_min.shape.slots 5 -> 4 in structure-extensions.json made structure_extension_gate.py fail G2 ('scan_min.shape.slots 4 disagrees with fixture 5'); the file was restored to sha256 86b946dc..."
+    }
+  },
+  "uncertainty": "deterministic: exact integer comparisons against metadata.json profile limits and exact binary-fraction arithmetic; no sampling and no timing",
+  "reference": "the emitters' independent Python recurrence and top-1 rules; matrix.yml dtype/quant declarations; metadata.json build_profiles resolved through profile_gate.py",
+  "tolerance": "exact: every reference value is a dyadic rational (0.5, 0.25, 0.375, ...) so the f32 answer is exact; capacity checks are integer bounds",
+  "result": "scan_min (5 slots / 3 nodes) and route_min (4 slots / 3 nodes) fit all four profiles; both match their independent references exactly; a second scan forward with a zero input decays from s0 (no hidden state survives a call); a workspace sized to the plan's slots refuses the scan scratch with INFR_ERR_BUFFER_TOO_SMALL without disturbing the slot region; all declared refusal cases return the declared status, including post-init parameter mutation; census remeasure finds 52 graph artifacts with 0 unknown, scan_min A+B and route_min A+C.",
+  "failures": [
+    "first conan create: test_package build failed because the new unit test missed <infinfer/runtime/graph.h> (infr_scan_params / infr_route_params undeclared) -- fixed by adding the include",
+    "second conan create: OpDescriptor.GeneratedDescriptorCoversOperatorsAndMatrixLinks expected 37U operators and read 39 -- the count assertion was updated to 39U (no operator regression)",
+    "ci.sh selftests: vocab_gen --selftest appended its manifest-only probe op at hard-coded code 37 (now colliding with stateful_scan) and structure_extension_gate --selftest popped `why` from class B (now mvp) -- both selftests were updated to derive the probe code from the manifest and to use a synthetic planned class",
+    "coverage gate after the first green test run: all 90.90% (10256/11283) against the 91.00% floor -- the new file's defensive checks had 27 uncovered lines; dead checks already enforced by infr_graph_init were removed, the scan error path consolidated and four reachable refusal/mutation/workspace cases added -> 91.04% (10257/11267)"
+  ],
+  "limitations": [
+    "host-side structural measurement: the per-profile runtime behaviour is exercised by the compiled unit test on the default profile build and by the target profile KAT chain (heavy profile-sweep check), not re-run per profile here",
+    "both operators declare one dtype/quant cell (fp32/none); quantised or f16 cells are refused as UNSUPPORTED and no wider dtype matrix is claimed",
+    "stateful_scan's workspace scratch (state_size floats) is allocated from the caller's workspace leg at run time; the fixtures' 512-byte workspace reserve covers it and no per-op static stack or flash figure is claimed",
+    "no accuracy or performance claim: the reference rows are exact f32 arithmetic checks of the two declared recurrences/rules"
+  ],
+  "decision": "AX-2 is recorded as the B/C minimum MVP: classes B and C move from planned to mvp in the extension ledger, with fixture, emitter, tests, refusal cases and profile matrix recorded here. Wider dtype/quant cells, Mamba/MoE whole-network implementations and performance claims stay future triggers.",
+  "not_claimed": [
+    "model accuracy",
+    "performance",
+    "silicon results",
+    "that Mamba/MoE whole networks are implemented"
+  ]
+}

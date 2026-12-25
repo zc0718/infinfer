@@ -8,14 +8,14 @@
       "test": "test_package/test/unit/graph_blob_k2.cpp::GraphBlobK2.ReproducesTheNumpyExpectation"
     },
     "B": {
-      "status": "planned",
-      "slice": "AX-2",
-      "why": "no stateful scan extension operator yet; the recurrent operators that exist (lstm, lstm_fused, svdf, attention_cache) ship as static-graph operators"
+      "status": "mvp",
+      "fixture": "test_package/resources/format/scan_min.infr",
+      "test": "test_package/test/unit/structure_scan_route.cpp::StructureScan.MinimumFixtureMatchesTheRecurrence"
     },
     "C": {
-      "status": "planned",
-      "slice": "AX-2",
-      "why": "no routing or conditional operator exists in the vocabulary, so no artifact can declare C"
+      "status": "mvp",
+      "fixture": "test_package/resources/format/route_min.infr",
+      "test": "test_package/test/unit/structure_scan_route.cpp::StructureRoute.GatePicksTheHigherScoreAndTiesGoToTheLowerBranch"
     },
     "D": {
       "status": "planned",
@@ -82,6 +82,94 @@
         "cortex-m4-qemu": "reject",
         "soc-aarch64-linux": "accept"
       }
+    },
+    {
+      "id": "scan_min",
+      "structure_classes": ["A", "B"],
+      "carrier": "capsule",
+      "requires": {
+        "features": ["graph@8"],
+        "ops": ["input", "stateful_scan", "output"],
+        "dtypes": ["f32"]
+      },
+      "shape": {
+        "kind": "bounded",
+        "slots": 5,
+        "nodes": 3
+      },
+      "state": {
+        "kind": "none",
+        "bytes": 0
+      },
+      "budget": {
+        "slots": 5,
+        "nodes": 3,
+        "arena_bytes": 0,
+        "stack_bytes": 0,
+        "flash_bytes": 0
+      },
+      "dtype_quant_cells": ["fp32/none"],
+      "handlers": ["stateful_scan"],
+      "backend": {
+        "scalar_reference": "stateful_scan"
+      },
+      "grad": "none",
+      "grad_reason": "the reverse over the recurrence is not scheduled; the matrix row declares no-grad with its reason",
+      "evidence": {
+        "fixture": "test_package/resources/format/scan_min.infr",
+        "emitter": ".github/project/qa/prep/emit_structure_scan.py",
+        "test": "test_package/test/unit/structure_scan_route.cpp::StructureScan.MinimumFixtureMatchesTheRecurrence"
+      },
+      "profile_matrix": {
+        "default": "accept",
+        "cortex-m23-32k": "accept",
+        "cortex-m4-qemu": "accept",
+        "soc-aarch64-linux": "accept"
+      }
+    },
+    {
+      "id": "route_min",
+      "structure_classes": ["A", "C"],
+      "carrier": "capsule",
+      "requires": {
+        "features": ["graph@8"],
+        "ops": ["input", "sparse_conditional", "output"],
+        "dtypes": ["f32"]
+      },
+      "shape": {
+        "kind": "fixed",
+        "slots": 4,
+        "nodes": 3
+      },
+      "state": {
+        "kind": "none",
+        "bytes": 0
+      },
+      "budget": {
+        "slots": 4,
+        "nodes": 3,
+        "arena_bytes": 0,
+        "stack_bytes": 0,
+        "flash_bytes": 0
+      },
+      "dtype_quant_cells": ["fp32/none"],
+      "handlers": ["sparse_conditional"],
+      "backend": {
+        "scalar_reference": "sparse_conditional"
+      },
+      "grad": "none",
+      "grad_reason": "branch selection is not differentiable; the matrix row declares no-grad with its reason",
+      "evidence": {
+        "fixture": "test_package/resources/format/route_min.infr",
+        "emitter": ".github/project/qa/prep/emit_structure_route.py",
+        "test": "test_package/test/unit/structure_scan_route.cpp::StructureRoute.GatePicksTheHigherScoreAndTiesGoToTheLowerBranch"
+      },
+      "profile_matrix": {
+        "default": "accept",
+        "cortex-m23-32k": "accept",
+        "cortex-m4-qemu": "accept",
+        "soc-aarch64-linux": "accept"
+      }
     }
   ],
   "refusals": [
@@ -138,6 +226,6 @@
   ],
   "compat": {
     "corpus_root": "test_package/resources",
-    "corpus_sha256": "f785b323406fee01d8461bdb14e811f288a4c0d8fdbadf3178464d83447ea037"
+    "corpus_sha256": "efa51117d9ba3b2c76de27ac34c46d00d86522bb4e2aeff1a11e071e75954201"
   }
 }

@@ -561,7 +561,7 @@ def selftest() -> int:
     expect("a class missing from coverage is red", bad, "is missing class(es)")
 
     bad = copy.deepcopy(base)
-    bad["class_coverage"]["B"].pop("why")
+    bad["class_coverage"]["D"] = {"status": "planned", "slice": "AX-3"}
     expect("a planned class with no reason is red", bad, "planned entry has no why")
 
     bad = copy.deepcopy(base)

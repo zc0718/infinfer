@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -1986,9 +1987,15 @@ def selftest() -> int:
             failures.append("a builtin dtype missing its quant_kinds column was accepted")
         else:
             print("[vocab-gen:selftest] ok a missing dtype quant_kinds column is red")
+        # The probe op is appended at the next free code, so appending a new
+        # operator to the manifest cannot turn this selftest into a duplicate
+        # code that never reaches what it is testing.
+        op_codes = [int(code) for code in re.findall(r"\{name: \w+, code: (\d+)\}", good_manifest)]
+        probe_code = max(op_codes) + 1
+        probe_count = len(op_codes) + 1
         manifest_path.write_text(good_manifest.replace(
             "  - {name: split, code: 36}",
-            "  - {name: split, code: 36}\n  - {name: probe, code: 37}", 1).replace(
+            f"  - {{name: split, code: 36}}\n  - {{name: probe, code: {probe_code}}}", 1).replace(
             "op_descriptors:\n",
             "op_descriptors:\n  probe: {handler: probe, lowering: declined, arity_min: 1, arity: 1, "
             "outputs: 1, accepts_activation: false, roles: [input], attrs: [], layout: any, "
@@ -2022,8 +2029,8 @@ def selftest() -> int:
                 "#include <infinfer/kernel/kernel.h>\n"
                 "int main(void) {\n"
                 "    const infr_op_descriptor *d = infr_op_get_info_by_name(\"probe\");\n"
-                "    if (d == 0 || d->code != 37U || strcmp(d->handler, \"probe\") != 0 ||\n"
-                "        strcmp(d->lowering, \"declined\") != 0 || infr_op_count() != 38U) {\n"
+                f"    if (d == 0 || d->code != {probe_code}U || strcmp(d->handler, \"probe\") != 0 ||\n"
+                f"        strcmp(d->lowering, \"declined\") != 0 || infr_op_count() != {probe_count}U) {{\n"
                 "        return 1;\n"
                 "    }\n"
                 "    return 0;\n"
