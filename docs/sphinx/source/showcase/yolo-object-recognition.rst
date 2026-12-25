@@ -177,8 +177,8 @@ What to check
 - The device example proves the call pattern: one portable graph, one NMS call, no
   target-specific post-processing code.
 - The ARTIFACT export of this exact YOLOX-Nano graph is **not yet** in the portable
-  path; use :doc:`vision-detector` for the currently measured YOLO-style int8 graph on
-  an emulated Cortex-M4 (where the detector cost is above a 30 fps budget).
+  path; this page keeps the host reference and the portable graph call pattern as two
+  separate rungs.
 
 Honest edge
 -----------
@@ -192,15 +192,14 @@ Honest edge
   the second proves the portable graph/NMS contract.
 - **Not a camera pipeline.** Image capture, resize, letterbox padding and display are
   caller-side code outside the runtime.
-- **Not a fixed 30 fps promise.** The emulated detector cost in
-  :doc:`vision-detector` is above the 30 fps budget; a faster application-class SoC is
-  a separate design.
+- **Not a fixed 30 fps promise.** The host reference and device example are not a
+  chip-throughput claim; a faster application-class SoC is a separate design.
 
 Deep dive
 ---------
 
 - The abstract graph/kernel/NMS structure is in :doc:`../architecture/principles`.
-- The measured detector/NMS cost and its honest budget comparison are in
-  :doc:`vision-detector`.
+- The operator and evidence boundaries are summarized in :doc:`../evidence/capability`
+  and :doc:`../evidence/gallery`.
 - For the portable-artifact path from a model to a runtime graph, see
   :doc:`../guides/model-to-infr-runtime`.

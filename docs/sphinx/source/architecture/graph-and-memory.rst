@@ -1,14 +1,16 @@
-Graph, tensors and memory
-=========================
+Artifact, plan, graph and memory
+================================
 
 .. admonition:: Scope of this page
 
-   **Answers:** how a model artifact becomes a runnable graph, what slots, nodes,
-   tensors and quantization are, and how the three caller-owned memory legs and three
-   execution modes work.
-   **Not here:** the whole-library principles (see :doc:`principles`), kernel tiers and the
-   adaptation loop (see :doc:`kernels-and-adaptation`), or build/import recipes (see
-   :doc:`../guides/model-to-infr-runtime`).
+   **Answers:** how a model artifact becomes a runnable graph: container sections,
+   the explicit Plan stage and its report, external weights and plan hints, slots,
+   nodes, tensors and quantization, the caller-owned memory legs and execution modes,
+   and profile-driven capacity limits.
+   **Not here:** the whole-library principles (see :doc:`principles`), kernel tiers,
+   backends and the adaptation loop (see :doc:`kernels-and-adaptation`), model
+   coverage and extension boundaries (see :doc:`model-boundaries`), or build/import
+   recipes (see :doc:`../guides/model-to-infr-runtime`).
 
 This page covers the middle of the abstraction ladder: the portable artifact, the graph
 that is built from it, and the memory regions that make that graph runnable. The
@@ -44,6 +46,183 @@ Three properties fall out of this separation:
 - **The graph is inspectable.** Slots and nodes are tables. A debugger or an inspection
   tool can read them without executing an operator.
 
+.. _arch-plan-stage:
+
+The explicit Plan stage
+-----------------------
+
+Between an opened image and ``infr_graph_init`` sits an optional, deterministic
+Plan stage: it turns container records into slots, nodes and parameter bytes, and
+produces a caller-owned report that can be reconciled with the runtime. It does
+not change the ``.infr`` wire format or the ``infr_graph_slot`` /
+``infr_graph_node`` layouts. The legacy ``infr_blob_graph_plan``,
+``infr_blob_graph_plan_preflight``, ``infr_blob_graph_build``,
+``infr_blob_graph_to_runtime`` and ``infr_blob_graph_constants`` entry points
+remain valid; their default path is the P0 canonicalize pass, which reproduces
+the existing slot table, node table, operand order and parameter bytes.
+
+The public records are append-only and carry ``struct_size`` / ``version``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 76
+
+   * - Record
+     - Contract
+   * - ``infr_plan_options``
+     - ``struct_size``, ``version``, the requested ``pass_mask``, reserved
+       ``flags`` and ``decision_capacity`` for caller-provided
+       ``infr_plan_decision`` entries. Unknown flags and unknown pass bits are
+       refused.
+   * - ``infr_plan_report``
+     - Passes actually applied; emitted table extents (``slot_count``,
+       ``node_count``, ``edge_count``, ``param_bytes``); external declaration
+       totals (``external_count``, ``external_bytes``); ``prepack_bytes``;
+       memory-floor/peak and reuse counters (``state_floor``, ``state_peak``,
+       ``workspace_floor``, ``workspace_peak``, ``scratch_peak``,
+       ``reused_slot_count``, ``alias_count``); ``dropped_node_count``,
+       ``decision_count``; and ``hint_state`` / ``hint_mismatch_mask``.
+   * - ``infr_plan_decision``
+     - Fixed-size, pointer-free entries written in node order: ``pass``,
+       ``node_index``, ``choice`` and ``detail``.
+
+The pass bits are explicit and opt-in beyond the always-on canonical pass:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 38 62
+
+   * - Pass bit
+     - Meaning
+   * - ``INFR_PLAN_PASS_P0_CANONICALIZE``
+     - Always on: activation lowering, aliases, parameter/scale expansion and
+       deterministic table order. Output is byte-identical to the legacy path.
+   * - ``INFR_PLAN_PASS_P1_LIVENESS_REUSE``
+     - Report non-overlapping EVAL workspace intervals and reuse; with
+       ``INFR_GRAPH_INIT_REUSE_WORKSPACE``, ``infr_graph_init_ex`` applies the
+       same strict non-overlap rule at runtime. Graphs beyond the bounded
+       tracker or with ``reshape`` views fall back to sequential allocation.
+   * - ``INFR_PLAN_PASS_P2_DCE_FOLD``
+     - Remove unreachable translated nodes and optionally fold bounded
+       constant-input F32 ReLU records (at most 4 records, 64 elements each and
+       128 elements total; a budget overrun disables folding for the graph).
+       Report and emitter agree on post-DCE extents.
+   * - ``INFR_PLAN_PASS_P3_FUSE_DECISION``
+     - Record a ``KEEP_LOWERED`` decision for activation-bearing records when no
+       fused execution path is available; report-only today.
+   * - ``INFR_PLAN_PASS_P4_VENDOR``
+     - Query vendor descriptors and record ``VENDOR`` or ``SCALAR_FALLBACK``
+       decisions for the bounded F32 ``add``/``mul`` cell; report-only, with no
+       table, prepack or scratch change.
+
+``infr_blob_graph_plan_report`` runs the report with the opened blob, options, a
+caller-owned report pointer and an optional decision array; a capacity-limited
+array receives the first decisions while ``decision_count`` reports the total.
+``infr_blob_graph_build_plan`` emits tables for P0 or P2; for P2 it requires
+capacities from the matching report. ``infr_blob_graph_constants_plan`` fills
+folded and lowering constants with the same options, while
+``infr_blob_graph_constants`` remains the P0/legacy pair.
+
+The stage is caller-owned and deterministic: no hidden heap, no background
+thread and no pointer values in serialized plan data; record order fixes table
+order; every reported size can be reconciled with ``infr_*_used()`` and
+``infr_graph_slot_data()``; a v8 plan hint is advisory and is compared only after
+the graph walk. P1 and P2 can change runtime reuse or emitted tables; P3 and P4
+are report-only and never change table extents, prepack or scratch accounting.
+The legacy plan/build APIs and P0 output bytes stay unchanged.
+
+.. _arch-external-weights:
+
+External weights and the v8 artifact
+------------------------------------
+
+Format v8 adds an optional external-weight table in ``INFR_SECTION_TENSORS`` and
+an optional 32-byte ``INFRPLAN`` advisory hint in ``INFR_SECTION_PLAN``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Item
+     - Contract
+   * - External-weight record
+     - Fixed 32 bytes: ``slot_index``, ``flags`` (bit 0 marks external memory
+       required; unknown bits refused), 64-bit ``offset`` and ``length``,
+       ``crc32`` over the caller bytes and a zero ``reserved`` word. At most 256
+       records; duplicate sections, duplicate slot indices, zero lengths,
+       overflowing ranges and section CRC mismatches are refused.
+   * - Readers
+     - ``infr_container_external_count``, ``infr_container_external_at`` and
+       ``infr_container_external_verify`` expose and verify the declaration.
+       Verification checks ``memory_len`` (``INFR_ERR_BUFFER_TOO_SMALL`` when it
+       does not fit) and compares the declared CRC32 with caller bytes; it never
+       allocates or retains the memory.
+   * - Plan hint
+     - ``infr_container_plan_hint`` returns ``INFRPLAN`` fields (slot count,
+       node count, workspace estimate) only after the PLAN section CRC check;
+       unknown schema or non-zero flags return ``INFR_ERR_UNSUPPORTED``, and
+       malformed payloads return ``INFR_ERR_INVALID_ARGUMENT``. Empty, opaque or
+       legacy hints are valid as "no structured hint"; a mismatch is reported in
+       ``hint_state`` / ``hint_mismatch_mask`` and never changes the plan.
+   * - Prepacked filters
+     - ``infr_conv2d_f32`` consumes an ``INFR_WEIGHT_K_MAJOR_TILE4`` filter only
+       when the build has a packed consumer; otherwise it returns
+       ``INFR_ERR_UNSUPPORTED`` instead of reading tiles as rows. Row-major
+       filters keep the one-time workspace pack fallback. ``prepack_bytes``
+       counts eligible row-major F32 unquantized conv2d filter bytes and is zero
+       for already-tiled filters.
+
+The payload bytes belong to the caller. ``infr_blob_graph_bind_external`` takes
+the opened blob, a caller memory buffer and length, and a runtime slot table; it
+verifies records against the table, range, CRC32 and geometry before mutating any
+slot, and a refused call leaves the table unchanged. On success each named slot
+receives ``infr_graph_slot.external_data = memory + offset`` and is marked as a
+parameter, with no allocation or copy. Payload-less external slots (``byte_len
+== 0``) bind when the record length matches the slot geometry and no node writes
+the slot; inline parameter records must match the slot's inline length and
+geometry. ``infr_blob_plan.external_count`` and ``external_bytes`` (and the plan
+report) describe the declaration.
+
+``infr_graph_init`` in ``EVAL`` mode skips state-leg allocation for a slot with
+non-null ``external_data`` and points the graph directly at caller memory; it
+refuses bound non-parameter slots, misaligned pointers and ``GRAD``/``STEP``
+modes. When every parameter is bound, the caller may pass a null state region;
+the saving is observable through ``infr_state_used``. The constants entry points
+skip bound slots and refuse an unbound external declaration rather than copying
+an inline payload over it. The same v8 blob runs with identical output bits and
+zero-copy structure on the host and on the house ARMv7 Linux/QEMU target.
+
+.. _arch-profile-capacity:
+
+Profiles and capacity boundaries
+--------------------------------
+
+Build-time capacity is selected by explicit layered profiles rather than fixed
+architecture macros:
+
+- ``metadata.json`` is the single source for ``default_build_profile`` and
+  ``build_profiles``. A profile has a schema version, an optional parent,
+  non-wire ``defines`` (graph slot/node limits, extra kernel rows, feature
+  switches) and generic build fields; mappings merge recursively, flags append,
+  later scalars/lists replace earlier ones and an explicit null clears an
+  optional value. Cycles, unknown keys, wrong types, non-positive capacities and
+  unknown board/toolchain references are rejected.
+- The resolved profile carries a content-addressed hash. The same effective data
+  drives the compiler header, the runtime profile table and the kernel registry
+  capacity generated from the kernel matrix; there is no second hand-maintained
+  copy. The default profile keeps the historical 256-slot/256-node layout.
+- ``include/infinfer/runtime/profile.h`` exposes ``infr_runtime_profile`` and
+  ``infr_runtime_limits`` (profile id, hash, graph limits, registry capacity,
+  rank and feature snapshot, budgets). ``infr_graph_init_profile`` verifies the
+  caller's header profile id/hash against the library before initializing.
+- ``infr_plan_preflight`` and ``infr_blob_graph_plan_preflight`` compare a
+  graph's required slot/node counts with the compiled profile before allocation;
+  a shortfall returns ``INFR_ERR_BUFFER_TOO_SMALL`` with required and available
+  counts.
+- Profiles change only non-wire capacities and budgets. ``INFR_TENSOR_MAX_RANK``,
+  record versions and format/container layout constants remain versioned ABI or
+  wire facts; changing them requires a new version, not a profile override.
+
 A graph is data
 ---------------
 
@@ -64,9 +243,10 @@ with the graph planner and the tensor descriptions.
 Element types and quantization are first-class slot fields. The schema covers fp32,
 fp16, bf16, int8, u8, int16 and int32, with no quantization, per-tensor, per-channel and
 grouped quantization records. The v7 blob format can carry fp16 and bf16 slots and the
-scalar conversion helpers are public. F16 has scalar kernel and composed rows in the
-capability matrix; BF16 is still storage/IO only, with no arithmetic cell declared, so the
-kernel matrix refuses BF16 arithmetic. A model is allowed to store int8 or narrow weights
+scalar conversion helpers are public; the v8 container adds the external-weight and
+plan-hint sections while leaving slot typing unchanged. F16 has scalar kernel and
+composed rows in the capability matrix; BF16 is still storage/IO only, with no
+arithmetic cell declared, so the kernel matrix refuses BF16 arithmetic. A model is allowed to store int8 or narrow weights
 and widen them to fp32 operands at a boundary node; that is a byte-size
 decision, not a promise of a faster dot product. The runtime refuses a dtype/quantization
 pair that is not declared in the kernel matrix.
@@ -88,10 +268,14 @@ The executor recognises three caller-provided legs:
 
 ``workspace``
    The leg for every non-parameter slot in ``INFR_GRAPH_EVAL``, plus short-lived
-   scratch operators need inside one call. Slots are allocated once at ``infr_graph_init``
-   and the current executor never reuses them; per-call scratch is marked and released
-   around the operation. ``infr_blob_graph_plan``'s ``workspace_bytes`` is that
-   per-slot floor and does not include forward scratch.
+   scratch operators need inside one call. By default slots are allocated once at
+   ``infr_graph_init`` and are not reused; ``infr_graph_init_ex`` with
+   ``INFR_GRAPH_INIT_REUSE_WORKSPACE`` enables the P1 non-overlapping reuse plan
+   in ``EVAL`` mode, with bounded fallback to sequential allocation. Per-call
+   scratch is marked and released around the operation.
+   ``infr_blob_graph_plan``'s ``workspace_bytes`` is the per-slot floor and does
+   not include forward scratch; the report's ``workspace_floor`` /
+   ``workspace_peak`` show the reuse gap.
 
 ``activation``
    Non-parameter slots in ``INFR_GRAPH_GRAD`` and ``INFR_GRAPH_STEP``, including the
@@ -108,7 +292,8 @@ The execution mode is chosen when the graph is initialised:
 
 ``INFR_GRAPH_EVAL``
    Forward only. Non-parameter slots come from the workspace leg (allocated at init;
-   not reused) and ``backward`` is refused.
+   reused only when ``infr_graph_init_ex`` enables the P1 plan) and ``backward``
+   is refused.
 
 ``INFR_GRAPH_GRAD``
    Forward plus reverse. Non-parameter slots live in the retain leg and each gradient
@@ -128,5 +313,7 @@ Where to go next
 
 - **How implementation tiers are selected, and how adaptation uses these modes:**
   :doc:`kernels-and-adaptation`.
+- **How model coverage is bounded and future structures extend the graph:**
+  :doc:`model-boundaries`.
 - **Back to the whole-library view:** :doc:`principles`.
 - **Operational import and runtime guide:** :doc:`../guides/model-to-infr-runtime`.

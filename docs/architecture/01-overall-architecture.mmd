@@ -1,7 +1,0 @@
-%% title: 1 · Overall architecture: from application to memory
-flowchart TB
-  APP["Application / firmware<br/>control loop · sensor task · service"] --> API["Public C API<br/>container · blob graph · graph · tensor"]
-  API --> MODEL["Graph model<br/>slots describe tensors<br/>nodes name operators"]
-  MODEL --> EXEC["Executor<br/>EVAL · GRAD · STEP"]
-  EXEC --> MATRIX["Kernel matrix & tier dispatch<br/>scalar → SIMD → vendor"]
-  EXEC --> MEM["Caller-owned memory legs<br/>workspace · activation · state"]

@@ -178,7 +178,7 @@ What it is not
   one-layer graph that fits the emulated target; the small emulated graph is not a
   deployable product. A published multi-megabyte decoder (such as the MiniMind-3
   canonical model) is an application-class SoC target, not an MCU target; see
-  :doc:`../architecture/llm-architecture-coverage`.
+  :doc:`../architecture/model-boundaries`.
 - **Not an accuracy claim.** No task accuracy is claimed; the token animation is an
   illustration of real greedy decoding, not a benchmark score.
 - **Not a physical target memory claim.** The chip flash/RAM budget for a whole model

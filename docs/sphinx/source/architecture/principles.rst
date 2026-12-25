@@ -6,9 +6,10 @@ Architecture principles
    **Answers:** the whole abstract shape of infinfer in one place — the seven-level
    abstraction ladder, how the main pieces collaborate, and what the architecture
    deliberately excludes.
-   **Not here:** the graph/tensor/memory details (see
+   **Not here:** the artifact, plan, graph and memory details (see
    :doc:`graph-and-memory`), kernel backends and adaptation (see
-   :doc:`kernels-and-adaptation`), or the symbol-level API reference.
+   :doc:`kernels-and-adaptation`), model coverage and extension boundaries (see
+   :doc:`model-boundaries`), or the symbol-level API reference.
 
 infinfer is a small compute-graph runtime whose job is to make *one* description of a
 model portable across a microcontroller, an application processor and a host, and to let
@@ -93,10 +94,11 @@ The architecture also says no to several things on purpose:
 - No implicit shape or stride contract in kernels. Shapes stay in tensor descriptions
   and graph plans.
 
-The three architecture pages
------------------------------
+Core architecture pages
+-----------------------
 
-The chapter is intentionally split by question so each page can be read on its own:
+The chapter has four pages; each is readable on its own, and this page is the
+map of the other three:
 
 .. list-table::
    :header-rows: 1
@@ -105,11 +107,17 @@ The chapter is intentionally split by question so each page can be read on its o
    * - Page
      - What it answers
    * - :doc:`graph-and-memory`
-     - How `.infr` becomes a runnable graph; slots, nodes, tensors and quantization;
-       the workspace, activation and state legs; the ``EVAL``/``GRAD``/``STEP`` modes.
+     - How `.infr` becomes a runnable graph; the explicit Plan stage, external
+       weights and profiles; slots, nodes, tensors and quantization; the workspace,
+       activation and state legs; the ``EVAL``/``GRAD``/``STEP`` modes.
    * - :doc:`kernels-and-adaptation`
      - How a kernel cell selects a scalar, SIMD or vendor tier while the scalar row
-       defines correctness; how forward/backward/step form the adaptation loop.
+       defines correctness; the kernel contract, handler modes and backend
+       descriptors; how forward/backward/step form the adaptation loop.
+   * - :doc:`model-boundaries`
+     - Which LLM and model-structure features are in scope, what is measured for
+       the canonical models, and how future model structures extend or get refused
+       by the flat graph core.
 
 Reading paths
 -------------
@@ -118,5 +126,6 @@ Reading paths
 - **Turn a model into a `.infr` artifact and understand the runtime objects:** :doc:`../guides/model-to-infr-runtime`
 - **Check determinism, measure emulated costs and read a claim:** :doc:`../guides/verify-measure-claim`
 - **See the abstractions running in applications:** :doc:`../showcase/application-stories`
+- **Check model coverage and extension boundaries:** :doc:`model-boundaries`
 - **Look up a symbol or refusal code:** the Doxygen reference built from the public
   headers.

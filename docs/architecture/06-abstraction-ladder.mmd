@@ -1,8 +1,0 @@
-%% title: 6 · The abstraction ladder: whole system to local kernel
-flowchart TB
-  L1["1 · Model<br/>what the task computes"] --> L2["2 · Artifact<br/>portable .infr bytes"]
-  L2 --> L3["3 · Plan<br/>validated slots, aliases, fused nodes"]
-  L3 --> L4["4 · Graph<br/>fixed slot table + operator nodes"]
-  L4 --> L5["5 · Tensor view<br/>shape · dtype · quant · buffer"]
-  L5 --> L6["6 · Kernel cell<br/>operator × dtype × quant × tier"]
-  L6 --> L7["7 · Memory leg<br/>workspace · activation · state"]

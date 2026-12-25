@@ -228,6 +228,5 @@ Deep dive
 
 - The runtime abstractions are in :doc:`../architecture/principles`; the artifact and
   planning path are in :doc:`../guides/model-to-infr-runtime`.
-- For the detector-plus-NMS branch of the vision story, see :doc:`vision-detector`.
-- For a third-party detector model shown in a real image, see
-  :doc:`yolo-object-recognition`.
+- For a third-party detector model shown in a real image and its device call
+  pattern, see :doc:`yolo-object-recognition`.

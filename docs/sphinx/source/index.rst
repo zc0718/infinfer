@@ -26,11 +26,13 @@ Where to start
    * - New to the library
      - :doc:`getting-started/first-run` — load one artifact and run one forward pass
    * - Evaluating what it enables
-     - :doc:`showcase/application-stories` — nine application stories with visible
+     - :doc:`showcase/application-stories` — ten application stories with visible
        results and honest status badges
    * - Trying to understand the design
      - :doc:`architecture/principles` — the abstraction ladder and the map of the
        architecture pages
+   * - Checking a capacity budget before flashing
+     - :doc:`showcase/profile-fit` — a worked demand-driven profile sweep
    * - Building or porting to a board
      - :doc:`guides/build-port-board` and :doc:`guides/verify-measure-claim`
    * - Turning a model into ``.infr`` and using the runtime
@@ -57,15 +59,16 @@ Contents
    :caption: Showcase
 
    showcase/application-stories
+   showcase/digit-recognizer
+   showcase/mobilenet-vision
+   showcase/real-time-audio
+   showcase/vendor-backend
+   showcase/profile-fit
    showcase/adaptive-pid
    showcase/motor-aging
-   showcase/nn-mab
-   showcase/digit-recognizer
-   showcase/yolo-object-recognition
-   showcase/real-time-audio
    showcase/mcu-decoder
-   showcase/vendor-backend
-   showcase/vision-detector
+   showcase/yolo-object-recognition
+   showcase/nn-mab
 
 .. toctree::
    :maxdepth: 1
@@ -74,16 +77,7 @@ Contents
    architecture/principles
    architecture/graph-and-memory
    architecture/kernels-and-adaptation
-   architecture/model-structure-extensions
-   architecture/llm-architecture-coverage
-   architecture/adr-e1-plan-stage
-   architecture/adr-e2-kernel-contract
-   architecture/adr-e2-handler-modes
-   architecture/adr-e3-v8-external-weights
-   architecture/adr-e4-backend-contract
-   architecture/adr-e5-validation-gates
-   architecture/adr-e6-profile-capacity
-   architecture/adr-e7-manifest-schema
+   architecture/model-boundaries
 
 .. toctree::
    :maxdepth: 1

@@ -29,7 +29,8 @@ The Sphinx site is English-only. Hand-written pages open with a page-scope admon
 
 Generated pages (capability, evidence, gallery and performance) are produced by their scripts under
 ``.github/project/docs/`` and include the same scope block; edit the source data, not the page.
-Use ``:doc:`` cross-references and never point a page at a local development path.
+Use ``:doc:`` cross-references and never point a page at local development-workspace paths or built
+Doxygen artifacts; evidence and development pages may cite repository-local reproduction files.
 
 Page structure
 --------------

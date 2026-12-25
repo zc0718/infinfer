@@ -39,21 +39,21 @@ guards:
 - ``format/container.h`` -- ``.infr`` container reading, self-description records,
   extension descriptor decoding, optional external-weight table declarations
   (``infr_container_external_*``) and advisory plan hints
-  (``infr_container_plan_hint``; see :doc:`../architecture/adr-e3-v8-external-weights`).
+  (``infr_container_plan_hint``; see :doc:`../architecture/graph-and-memory`).
 - ``format/blob_graph.h`` -- graph image decoding, planning, needs-vs-caps preflight
   (``infr_blob_graph_plan_preflight``), the deterministic Plan report
   (``infr_blob_graph_plan_report``, including opt-in P1 reuse, P2 reachability DCE,
   bounded constant folding, P3 fusion and P4 vendor/fallback decisions -- P1/P2 change
   emitted tables or runtime reuse, while P3/P4 are report-only and P3 records
   ``KEEP_LOWERED`` -- plus row-major conv2d ``prepack_bytes`` accounting; see
-  :doc:`../architecture/adr-e1-plan-stage`), the matching P0/P2 table emitter
+  :doc:`../architecture/graph-and-memory`), the matching P0/P2 table emitter
   (``infr_blob_graph_build_plan``), the plan-aware constants fill
   (``infr_blob_graph_constants_plan``), v8 external-weight slot binding
   (``infr_blob_graph_bind_external``, which sets ``infr_graph_slot.external_data`` to
   caller-owned zero-copy bytes for inline or payload-less constant slots, reports
   ``infr_blob_plan.external_count`` and ``external_bytes``, and refuses an unbound
   declaration rather than copying inline weights; see
-  :doc:`../architecture/adr-e3-v8-external-weights`) and translation into graph tables.
+  :doc:`../architecture/graph-and-memory`) and translation into graph tables.
 
 Operator vocabulary
 -------------------

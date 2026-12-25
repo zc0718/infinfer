@@ -20,16 +20,15 @@ table with a scalar correctness definition.
 LLM boundary
 ------------
 
-D-08 keeps the **LLM decoder inference graph** in scope: embedding, normalisation,
-RoPE, attention and KV cache, projections, activation and residual nodes, plus
-the dtype and external-weight storage rules they use. Tokenizer, chat template,
+The **LLM decoder inference graph** is in scope: embedding, normalisation, RoPE,
+attention and KV cache, projections, activation and residual nodes, plus the
+dtype and external-weight storage rules they use. Tokenizer, chat template,
 sampler, dynamic shapes, control flow and a training framework remain out of
-scope and outside the public ABI; they stay in examples such as the non-ABI M1
-path in ``test_package``. The canonical LLM landing is ``minimind-decode`` with
-``minimind-3`` as the sufficient-statistic model. A published multi-megabyte
-decoder targets the SoC profile, never an MCU-class part; see
-:doc:`../architecture/llm-architecture-coverage` and
-:doc:`../architecture/adr-e6-profile-capacity`.
+scope and outside the public ABI; they stay in examples while the decoder artifact
+goes through the public graph path. The canonical decoder model is
+``minimind-3``; a published multi-megabyte decoder targets the SoC profile,
+never an MCU-class part. See :doc:`../architecture/model-boundaries` and the
+profile contract in :doc:`../architecture/graph-and-memory`.
 
 What it is not
 ---------------

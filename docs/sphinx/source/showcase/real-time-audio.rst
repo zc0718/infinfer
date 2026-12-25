@@ -3,19 +3,31 @@ Always-on keyword spotting: a 20 ms budget the M4 misses
 
 .. admonition:: Scope of this page
 
-   **Answers:** what the audio story runs, how its input timeline and instruction
-   budget are defined, how to run the int8 graph on a board, and what the recorded
-   target count says.
+   **Answers:** what the audio story runs, how real public wavs become 49×40
+   features and a four-class output offline, how the input timeline and instruction
+   budget are defined, and how to run the int8 graph on a board.
    **Not here:** recognition accuracy, microphone/ADC front-end claims, or chip timing
    (see :doc:`../getting-started/scope` and :doc:`../evidence/evidence`).
 
-**A real exported int8 keyword model — 49 by 40 feature frames and four logits — runs
-through the same composition layer as a 20 ms always-on window; on the recorded M4
-target its instruction count is above budget.**
+**Four real 1000 ms wavs from the TFLite Micro test set pass through an offline
+30 ms / 20 ms front-end to 49×40 int8 features and a four-class output; a separate
+target fixture measures 1.65 M instructions against a 20 ms budget on the M4.**
 
-**Where it ran:** ``host`` + ``emulated`` (QEMU ``m4-an386``). The target chain passes
-on both; its recorded count is 1.65 M instructions against a 20 ms budget of 1.28 M at
-64 MHz, IPC=1.
+**Where it ran:** the four wavs were processed on the host with the upstream TFLite
+Micro audio preprocessor and int8 classifier; the target instruction count is from
+the emulated QEMU ``m4-an386`` ``k8`` chain on its deterministic feature fixture.
+The two measurements are reported separately; no wav-level chip time is claimed.
+
+.. _fig-audio-wavs:
+
+.. figure:: ../../images/ALL_audio_wav_features.png
+   :alt: Four real wav feature maps and their four-class output probabilities
+   :width: 96%
+
+   The pinned ``yes``, ``no``, ``silence`` and ``noise`` 1000 ms wavs encoded as
+   49×40 int8 feature maps by the offline front-end, with the four-class output
+   probabilities from the int8 classifier. This is an offline host pipeline, not a
+   microphone/ADC front-end, an accuracy evaluation or a chip-time measurement.
 
 .. _fig-audio-timeline:
 
@@ -35,6 +47,13 @@ A keyword spotter looks at short slices of sound: a 30 ms analysis window with a
 49 by 40 feature map to four class logits in a single 20 ms slot. The graph starts at
 those features; the microphone, ADC and feature extraction are a separate front-end
 that is not part of this story.
+
+The four pinned 1000 ms wavs use the upstream TFLite Micro audio preprocessor and
+int8 classifier as the reference path. The preprocessor produces the expected
+``49×40`` feature tensors for the known 30 ms test vectors, and the classifier maps
+the four features to the class order ``["silence", "unknown", "yes", "no"]``. The
+recorded outputs are evidence that the real model can be driven end-to-end offline;
+they are not a held-out accuracy score.
 
 Minimal C/C++ example
 ---------------------
@@ -117,10 +136,44 @@ Build, flash, run
 What you see
 ------------
 
+On the target fixture the UART prints the four logits:
+
 .. code-block:: text
 
    k8_speech: 49x40x1 int8 -> 25x20x8 -> 4 logits
    logits: -128, 81, 99, 110
+
+For the four real wavs, the committed host pipeline produces the following
+feature maps and four-class outputs (class order ``silence, unknown, yes, no``):
+
+.. list-table:: Pinned 1000 ms wav pipeline
+   :header-rows: 1
+   :widths: 22 31 31 16
+
+   * - Wav
+     - int8 output
+     - Probabilities (rounded)
+     - Top label
+   * - ``yes_1000ms.wav``
+     - -128, -128, 127, -128
+     - 0.000000, 0.000000, 0.996094, 0.000000
+     - yes
+   * - ``no_1000ms.wav``
+     - -128, -114, -128, 114
+     - 0.000000, 0.054688, 0.000000, 0.945312
+     - no
+   * - ``silence_1000ms.wav``
+     - -42, -68, -68, -78
+     - 0.335938, 0.234375, 0.234375, 0.195312
+     - silence
+   * - ``noise_1000ms.wav``
+     - 120, -125, -126, -125
+     - 0.968750, 0.011719, 0.007812, 0.011719
+     - silence
+
+The noise clip's top class is reported as ``silence`` by this classifier; the
+table records the pipeline output rather than asserting that every clip is
+classified as its filename might suggest.
 
 Proof
 -----
@@ -135,10 +188,33 @@ Proof
      - 30 ms window, 20 ms hop, 16 kHz
    * - Input / output shape
      - 49×40×1 int8 → four class logits
-   * - Expected logits
+   * - Target fixture expected logits
      - -128, 81, 99, 110
-   * - Target verdict
+   * - Target fixture verdict
      - PASS on host + QEMU Cortex-M4
+
+.. list-table:: Real-wav provenance and pinned artifacts
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Field
+     - Value
+   * - Wav source
+     - TFLite Micro test wavs, commit ``8efacb0447638d7a29bae947526d27535a4bd1e2``
+   * - Wav licence
+     - Apache-2.0 (TFLite Micro LICENSE)
+   * - Wav files
+     - Four 16 kHz, 1000 ms, 32,044 B files (``yes``, ``no``, ``silence``, ``noise``)
+   * - Wav SHA-256 (prefix)
+     - ``b40e137a9d25``, ``21e2b640385e``, ``b2149db40d58``, ``7f9cbb350f20``
+   * - Front-end model
+     - ``audio_preprocessor_int8.tflite`` (SHA-256 prefix ``278949d19716``)
+   * - Classifier model
+     - ``micro_speech_quantized.tflite`` (SHA-256 prefix ``09e5e2a9dfb2``)
+   * - Output quantisation
+     - int8, scale 0.00390625, zero point -128
+   * - Class order
+     - ``["silence", "unknown", "yes", "no"]``
 
 .. list-table:: Instructions and the 20 ms budget
    :header-rows: 1
@@ -165,15 +241,35 @@ Proof
    an instruction-count comparison, **not** chip time or a throughput claim; the count
    is above the budget line.
 
+Capacity and profile fit
+------------------------
+
+- The 20 ms fixture budget is a capacity decision: a profile declares its arena and
+  stack/budget legs, and preflight reports whether a plan's workspace and state fit
+  before flashing. The target audio fixture's 1.29× ratio is a visible example of a
+  budget verdict that does not pass.
+- The demand-driven profile sweep can search a slot/node grid, report decidable
+  ``NOMINAL`` / ``REJECT_OR_NARROW`` verdicts and recommend an overlay without
+  editing repository profiles; see :doc:`profile-fit` for the complete worked
+  example and :doc:`../architecture/graph-and-memory` for the contract.
+- On this page the wav pipeline is host-only; the target count comes from the
+  separate ``k8_speech`` feature fixture. A combined wav-on-target timing run is
+  **not yet** done.
+
 Honest edge
 -----------
 
-- **Not a wake-word product.** There is no microphone, ADC or audio front-end in this
-  case; the input is a committed int8 feature fixture.
-- **Not an accuracy evaluation.** The expected logits check arithmetic against an
-  independent implementation; the fixture label is not a speech benchmark.
+- **Not a wake-word product.** There is no microphone, ADC or streaming audio
+  driver in this case; the wav pipeline starts from pinned files and the target
+  fixture starts from a committed int8 feature tensor.
+- **Not an accuracy evaluation.** The four wav outputs show the quantised
+  classifier is exercised on real inputs and that the feature extractor matches
+  its known test vectors; there is no held-out accuracy score or product false-
+  accept/false-reject claim.
 - **Not a chip-time claim.** The 1.29× budget ratio is an instruction count at IPC=1
   in QEMU, not a measured latency on silicon.
+- **Not a combined wav-to-target run.** The four wavs were processed on the host;
+  the target instruction count uses the separate feature fixture.
 - **Not a promise that every window fits.** The recorded reading is above the 20 ms
   budget, and the page reports that rather than rounding it away.
 
@@ -182,6 +278,8 @@ Deep dive
 
 - The memory and execution-mode background is in
   :doc:`../architecture/graph-and-memory`.
+- The capacity and profile contract is in
+  :doc:`../architecture/graph-and-memory` and :doc:`profile-fit`.
 - How to read an instruction count without turning it into a silicon latency number is
   in :doc:`../guides/verify-measure-claim`.
 - The operator mapping and artifact path are covered in

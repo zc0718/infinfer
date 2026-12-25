@@ -57,8 +57,7 @@ more so the squared-loss activations match that target, seeds the loss, runs
 
 The data source is the public **U.S. Department of the Treasury, Daily Treasury
 Par Yield Curve Rates** CSV for 2019–2024 (``home.treasury.gov``; public-domain
-U.S. government data), fetched and normalised to ``Date,3 Mo,2 Yr,10 Yr`` by
-``docs/sphinx/scripts/nn_mab_case/run_case.py``.
+U.S. government data), normalised to ``Date,3 Mo,2 Yr,10 Yr``.
 
 Minimal C/C++ example
 ---------------------
@@ -104,14 +103,17 @@ core update pattern:
 Build and run
 -------------
 
+Compile the complete Doxygen example ``nn-mab.cxx`` against the library and
+pass it a normalised Treasury CSV plus an output directory:
+
 .. code-block:: sh
 
-   python3 docs/sphinx/scripts/nn_mab_case/run_case.py --refresh --check
+   c++ -O2 -std=c++17 -I"$INFER_INCLUDE" nn-mab.cxx -L"$INFER_LIB" -linfinfer -lm -o nn-mab
+   ./nn-mab treasury_yields.csv out
 
-The script downloads the official Treasury CSVs into the local cache, compiles
-the library and ``nn-mab.cxx`` with the documented plain-compiler flags, runs the
-demo, prints the summary, and requires a second run to produce byte-identical
-``mab_matrix.csv`` and ``mab_trace.csv``.
+The program prints the summary and writes ``mab_matrix.csv`` and
+``mab_trace.csv`` under the output directory. Repeated runs with the same CSV
+produce byte-identical matrix and trace files.
 
 What you see
 ------------
@@ -189,6 +191,6 @@ Deep dive
 - For a teacher-rule application of the same primitives, see
   :doc:`adaptive-pid`; for self-supervised on-device fine-tuning, see
   :doc:`motor-aging`.
-- The reproducible runner is
-  ``docs/sphinx/scripts/nn_mab_case/run_case.py`` and the full example is the
-  Doxygen profile for ``nn-mab.cxx``.
+- The complete example is the Doxygen profile for ``nn-mab.cxx``; it reads a
+  normalised Treasury CSV and an output directory and writes ``mab_matrix.csv``
+  and ``mab_trace.csv``.
