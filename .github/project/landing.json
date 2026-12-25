@@ -65,10 +65,11 @@
       "id": "minimind-decode",
       "name": "minimind (LLM decode)",
       "status": "proven",
-      "why": "proven by parity: whole decoder blobs run twice -- once through the test-side interpreter and once through the library's decoder plus the graph executor -- and the answers are bit-identical (`GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit`, a ctest case). A decoder's operators are **not ONNX operators**, so ONNX Runtime cannot be the oracle; the second implementation is. What is **not** proven: a real export of a published LLM (none exists in this tree), throughput, and int4 inside a decode loop (measured at batch 1: 20x the int8 cost, G-713)",
+      "why": "proven at two levels: whole decoder blobs run twice -- once through the test-side interpreter and once through the library's decoder plus the graph executor -- and the answers are bit-identical (`GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit`, a ctest case); and the real minimind-3 Qwen3 F16 model runs a four-token prompt forward on `soc-aarch64-linux` and under house arm-toolchain + qemu-aarch64, matching the HuggingFace float32 reference (max_abs 0.0423517 <= 0.1, identical argmax; claim `minimind-real-f16-forward`). A decoder's operators are **not ONNX operators**, so ONNX Runtime cannot be the oracle; the second implementation is. What is **not** proven: a real decode-with-cache step on minimind-3 (`attention_cache` remains planned), full accuracy/benchmark, silicon timing or L4/L5 performance, and int4 inside a decode loop (measured at batch 1: 20x the int8 cost, G-713); `layer_norm`/`matmul` are not exercised by minimind-3 prompt forward and stay planned in `matrix.yml`",
       "sources": [
         "minimind / Qwen-style decoder architecture (rms_norm + rope + grouped-query attention)",
-        "fixtures minimind_blob, minimind_nano, minimind_tiny, minimind_decode, minimind_q8, kvdecode"
+        "fixtures minimind_blob, minimind_nano, minimind_tiny, minimind_decode, minimind_q8, kvdecode",
+        "claim minimind-real-f16-forward (M8/M10 measurement; G-888)"
       ],
       "pattern": [
         "attention",

@@ -202,7 +202,7 @@ kernels:
       - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
       - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
       - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
-      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: proven, claim: decoder-executor-parity, unit: 'test_package/test/unit/graph_blob_minimind_executor.cpp::GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit'}
       - {model: sequence-models, role: backbone, status: planned}
       - {model: resnet, role: head, status: planned, gap: bn-fold}
       - {model: keyword-spotting, role: head, status: planned}
@@ -832,7 +832,7 @@ kernels:
     grad_tests: [GradExp/MatchesCentralDifference]
     landing:
       - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: proven, claim: decoder-executor-parity, unit: 'test_package/test/unit/graph_blob_minimind_executor.cpp::GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit'}
   exp_grad:
     tflite: []
     onnx: []
@@ -881,7 +881,7 @@ kernels:
   # 报告出来，而不是吸收进表里。
     landing:
       - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: proven, claim: decoder-executor-parity, unit: 'test_package/test/unit/graph_blob_minimind_executor.cpp::GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit'}
   softmax_row:
     tflite: []
     onnx: []
@@ -904,7 +904,7 @@ kernels:
   # 一份近似契约（ADR-007）。
     landing:
       - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: proven, claim: decoder-executor-parity, unit: 'test_package/test/unit/graph_blob_minimind_executor.cpp::GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit'}
   rsqrt:
     tflite: []
     onnx: []
@@ -919,7 +919,7 @@ kernels:
     grad: done
     grad_tests: [GradRsqrt/MatchesCentralDifference]
     landing:
-      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: proven, claim: decoder-executor-parity, unit: 'test_package/test/unit/graph_blob_minimind_executor.cpp::GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit'}
   rsqrt_grad:
     tflite: []
     onnx: []
@@ -958,7 +958,7 @@ kernels:
     landing:
       - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
       - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
-      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: proven, claim: decoder-executor-parity, unit: 'test_package/test/unit/graph_blob_minimind_executor.cpp::GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit'}
       - {model: yolo-detector, role: backbone, status: planned}
       - {model: sequence-models, role: backbone, status: planned}
       - {model: keyword-spotting, role: backbone, status: planned}
@@ -1037,7 +1037,7 @@ kernels:
     grad_tests: [GradMlp/WeightsMatchDifference]
     landing:
       - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: proven, claim: decoder-executor-parity, unit: 'test_package/test/unit/graph_blob_minimind_executor.cpp::GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit'}
   scale:
     tflite: [MUL]
     onnx: [{op: Mul, where: "one operand is a scalar"}]
@@ -1056,7 +1056,7 @@ kernels:
     landing:
       - {model: mobilenetv3-small, role: backbone, status: proven, claim: mbv3-real-model-numerics, kat: k2m_mobilenet}
       - {model: mobilenetv3-tail-finetune, role: grad, status: proven, claim: on-device-adaptation, kat: k7_adapt}
-      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: proven, claim: decoder-executor-parity, unit: 'test_package/test/unit/graph_blob_minimind_executor.cpp::GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit'}
   max:
     tflite: [REDUCE_MAX]
     onnx: [{op: ReduceMax}]
@@ -1105,7 +1105,7 @@ kernels:
 # 清单里有、库里没有的名字会变成一个失败的测试，而不是一个错的数字。
     landing:
       - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: proven, claim: decoder-executor-parity, unit: 'test_package/test/unit/graph_blob_minimind_executor.cpp::GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit'}
 activation_i8: [none, relu, relu6, silu, sigmoid, hard_swish]
 
 # The three int8 entry points the registry cannot hold: a requantising `add`, `sub` or `mul` takes
@@ -1401,7 +1401,7 @@ composed:
     grad_tests: [ComposedGrad/SoftmaxIsDifferentiableAsExpSumRsqrtMulScale]
     landing:
       - {model: micro-speech, role: backbone, status: proven, claim: micro-speech-real-model, kat: hello_i8}
-      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: proven, claim: decoder-executor-parity, unit: 'test_package/test/unit/graph_blob_minimind_executor.cpp::GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit'}
       - {model: yolo-detector, role: backbone, status: planned}
       - {model: keyword-spotting, role: head, status: planned}
   svdf:
@@ -2029,7 +2029,7 @@ composed:
     grad: done
     grad_tests: [ComposedGrad/EmbeddingIsDifferentiableAsAnAccumulatingScatter]
     landing:
-      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: proven, claim: decoder-executor-parity, unit: 'test_package/test/unit/graph_blob_minimind_executor.cpp::GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit'}
   rms_norm:
     tflite: []
     onnx: []
@@ -2040,7 +2040,7 @@ composed:
     grad: done
     grad_tests: [ComposedGrad/RmsNormIsDifferentiableAsItsOwnArithmetic]
     landing:
-      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: proven, claim: decoder-executor-parity, unit: 'test_package/test/unit/graph_blob_minimind_executor.cpp::GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit'}
   rope:
     tflite: []
     onnx: []
@@ -2051,7 +2051,7 @@ composed:
     grad: done
     grad_tests: [ComposedGrad/RopeIsDifferentiableAsTheTransposedRotation]
     landing:
-      - {model: minimind-decode, role: backbone, status: planned}
+      - {model: minimind-decode, role: backbone, status: proven, claim: decoder-executor-parity, unit: 'test_package/test/unit/graph_blob_minimind_executor.cpp::GraphBlobMinimindExecutor.MatchesTheInterpreterBitForBit'}
   attention:
     tflite: []
     onnx: []
