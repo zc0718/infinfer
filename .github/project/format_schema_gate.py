@@ -705,6 +705,7 @@ def build_probe(scratch: pathlib.Path) -> pathlib.Path:
     for source, compiler, std in (
             ("src/format/container.c", cc, "-std=c11"),
             ("src/format/blob_graph.cpp", cxx, "-std=c++17"),
+            ("src/format/blob_graph_queries.cpp", cxx, "-std=c++17"),
             ("src/format/shape_binding.cpp", cxx, "-std=c++17"),
             (str(probe_src), cxx, "-std=c++17")):
         obj = scratch / (pathlib.Path(source).stem + ".o")

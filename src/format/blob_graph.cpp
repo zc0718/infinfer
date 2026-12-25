@@ -20,6 +20,7 @@
 #include <infinfer/runtime/backend.h>
 #include <infinfer/runtime/graph.h>
 
+#include "plan_metadata_internal.hpp"
 #include "shape_binding_internal.hpp"
 
 namespace {
@@ -1944,143 +1945,6 @@ infr_status infr_blob_graph_node(const infr_blob_graph* blob, uint32_t index, in
     return INFR_OK;
 }
 
-infr_status infr_blob_graph_slot_index(const infr_blob_graph* blob, const char* name, uint32_t* index) {
-    if ((blob == nullptr) || (name == nullptr) || (index == nullptr) || (blob->ready == 0U)) {
-        return INFR_ERR_INVALID_ARGUMENT;
-    }
-    for (uint32_t i = 0U; i < blob->slot_count; ++i) {
-        infr_blob_slot slot{};
-        if (infr_blob_graph_slot(blob, i, &slot) != INFR_OK) {
-            return INFR_ERR_UNSUPPORTED;
-        }
-        if (strncmp(slot.name, name, sizeof(slot.name)) == 0) {
-            *index = i;
-            return INFR_OK;
-        }
-    }
-    return INFR_ERR_UNSUPPORTED;
-}
-
-uint32_t infr_blob_graph_ref_capacity(const infr_blob_graph* blob) {
-    if ((blob == nullptr) || (blob->ready == 0U)) {
-        return 0U;
-    }
-    uint32_t total = 0U;
-    for (uint32_t i = 0U; i < blob->node_count; ++i) {
-        infr_blob_node node{};
-        if (infr_blob_graph_node(blob, i, &node) != INFR_OK) {
-            return 0U;
-        }
-        total += node.input_count + node.output_count;
-    }
-    return total;
-}
-
-namespace {
-
-infr_status read_plan_container_metadata(const infr_blob_graph* blob, const infr_blob_plan& plan,
-                                         infr_plan_report* out) {
-    if ((blob->container == 0U) || (blob->image == nullptr) || (blob->image_len == 0U)) {
-        return INFR_OK;
-    }
-    infr_container container{};
-    const infr_status opened = infr_container_open(&container, blob->image, blob->image_len, nullptr);
-    if (opened != INFR_OK) {
-        return opened;
-    }
-    uint32_t count = 0U;
-    const infr_status counted = infr_container_external_count(&container, &count, nullptr);
-    if (counted != INFR_OK) {
-        return counted;
-    }
-    uint64_t bytes = 0U;
-    for (uint32_t i = 0U; i < count; ++i) {
-        infr_external_weight record{};
-        const infr_status got = infr_container_external_at(&container, i, &record, nullptr);
-        if (got != INFR_OK) {
-            return got;
-        }
-        bytes += record.length;
-    }
-    out->external_count = count;
-    out->external_bytes = bytes;
-
-    infr_plan_hint hint{};
-    hint.struct_size = sizeof(hint);
-    const infr_status hinted = infr_container_plan_hint(&container, &hint, nullptr);
-    if (hinted == INFR_OK) {
-        uint32_t mask = 0U;
-        if (hint.slot_count != plan.slot_count) {
-            mask |= static_cast<uint32_t>(INFR_PLAN_HINT_MISMATCH_SLOT_COUNT);
-        }
-        if (hint.node_count != plan.node_count) {
-            mask |= static_cast<uint32_t>(INFR_PLAN_HINT_MISMATCH_NODE_COUNT);
-        }
-        if (hint.workspace_bytes != plan.workspace_bytes) {
-            mask |= static_cast<uint32_t>(INFR_PLAN_HINT_MISMATCH_WORKSPACE_BYTES);
-        }
-        out->hint_state = static_cast<uint32_t>(mask == 0U ? INFR_PLAN_HINT_MATCH : INFR_PLAN_HINT_MISMATCH);
-        out->hint_mismatch_mask = mask;
-    } else if (hinted == INFR_ERR_UNSUPPORTED) {
-        out->hint_state = static_cast<uint32_t>(INFR_PLAN_HINT_NONE);
-    } else {
-        return hinted;
-    }
-    return INFR_OK;
-}
-
-/* One container pass for the declared external-weight summary and, when `graph` is non-null,
- * the requirement that every declared slot is bound. Keeping both in one helper avoids a second
- * copy of the container/record locals on every caller's stack.
- *
- * 一次容器遍历同时给出声明摘要，并在 `graph` 非空时要求每个声明槽已绑定。放在同一个助手
- * 里，避免每个调用方的栈上再摆一套容器/记录局部量。 */
-infr_status inspect_external_records(const infr_blob_graph* blob, uint32_t* count, uint64_t* bytes,
-                                     const infr_graph* graph) {
-    if (count != nullptr) {
-        *count = 0U;
-    }
-    if (bytes != nullptr) {
-        *bytes = 0U;
-    }
-    if ((blob->container == 0U) || (blob->image == nullptr) || (blob->image_len == 0U)) {
-        return INFR_OK;
-    }
-    infr_container container{};
-    infr_status status = infr_container_open(&container, blob->image, blob->image_len, nullptr);
-    if (status != INFR_OK) {
-        return status;
-    }
-    uint32_t total = 0U;
-    status = infr_container_external_count(&container, &total, nullptr);
-    if (status != INFR_OK) {
-        return status;
-    }
-    uint64_t payload = 0U;
-    for (uint32_t i = 0U; i < total; ++i) {
-        infr_external_weight record{};
-        status = infr_container_external_at(&container, i, &record, nullptr);
-        if (status != INFR_OK) {
-            return status;
-        }
-        payload += record.length;
-        if ((graph != nullptr) &&
-            ((graph->slots == nullptr) || (graph->slot_count == 0U) || (record.slot_index >= graph->slot_count) ||
-             (graph->slots[record.slot_index].external_data == nullptr))) {
-            return INFR_ERR_INVALID_ARGUMENT;
-        }
-    }
-    if (count != nullptr) {
-        *count = total;
-    }
-    if (bytes != nullptr) {
-        *bytes = payload;
-    }
-    return INFR_OK;
-}
-
-} // namespace
-
 extern "C++" {
 namespace infr_detail {
 
@@ -2123,7 +1987,8 @@ infr_status infr_blob_graph_plan_preflight(const infr_blob_graph* blob, infr_pla
     if (translated != INFR_OK) {
         return translated;
     }
-    const infr_status external = inspect_external_records(blob, &plan.external_count, &plan.external_bytes, nullptr);
+    const infr_status external =
+        infr_detail::inspect_external_records(blob, &plan.external_count, &plan.external_bytes, nullptr);
     if (external != INFR_OK) {
         return external;
     }
@@ -2356,7 +2221,7 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
     result.dropped_node_count = dropped_node_count;
     result.decision_count = decision_count;
     result.hint_state = static_cast<uint32_t>(INFR_PLAN_HINT_NONE);
-    const infr_status metadata = read_plan_container_metadata(blob, plan, &result);
+    const infr_status metadata = infr_detail::read_plan_container_metadata(blob, plan, &result);
     if (metadata != INFR_OK) {
         return metadata;
     }
@@ -2531,7 +2396,7 @@ int32_t infr_blob_graph_constants_plan(const infr_blob_graph* blob, const infr_p
     if ((blob == nullptr) || (graph == nullptr) || (blob->ready == 0U)) {
         return static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT);
     }
-    const infr_status bound = inspect_external_records(blob, nullptr, nullptr, graph);
+    const infr_status bound = infr_detail::inspect_external_records(blob, nullptr, nullptr, graph);
     if (bound != INFR_OK) {
         return static_cast<int32_t>(bound);
     }
