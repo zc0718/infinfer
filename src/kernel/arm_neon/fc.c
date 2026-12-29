@@ -15,6 +15,26 @@
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
 
+static void neon_reduce8(float32x4_t v0, float32x4_t v1, float32x4_t v2, float32x4_t v3, float32x4_t v4, float32x4_t v5,
+                         float32x4_t v6, float32x4_t v7, float lanes[4], float out[8]) {
+    vst1q_f32(lanes, v0);
+    out[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, v1);
+    out[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, v2);
+    out[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, v3);
+    out[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, v4);
+    out[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, v5);
+    out[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, v6);
+    out[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    vst1q_f32(lanes, v7);
+    out[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+}
+
 /**
  * @brief [en] fp32 dot product over four lanes, then a horizontal sum of the lanes and a scalar tail.
  * @brief [zh] 四车道 fp32 点积，随后对车道做水平求和，末端的余数走标量。
@@ -410,38 +430,8 @@ static void infr_arm_neon_fc_two_x_block8_packed(const float *xa, const float *x
         a7 = vfmaq_f32(a7, xv, hi.val[3]);
         b7 = vfmaq_f32(b7, yv, hi.val[3]);
     }
-    vst1q_f32(lanes, a0);
-    ta[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a1);
-    ta[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a2);
-    ta[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a3);
-    ta[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a4);
-    ta[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a5);
-    ta[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a6);
-    ta[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a7);
-    ta[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b0);
-    tb[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b1);
-    tb[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b2);
-    tb[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b3);
-    tb[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b4);
-    tb[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b5);
-    tb[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b6);
-    tb[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b7);
-    tb[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    neon_reduce8(a0, a1, a2, a3, a4, a5, a6, a7, lanes, ta);
+    neon_reduce8(b0, b1, b2, b3, b4, b5, b6, b7, lanes, tb);
     for (k = 0U; k < 8U; ++k) {
         oa[k] = ta[k];
         ob[k] = tb[k];
@@ -620,38 +610,8 @@ static void infr_arm_neon_fc_two_x_block8(const float *xa, const float *xb, cons
             b7 = vfmaq_f32(b7, y3, c3);
         }
     }
-    vst1q_f32(lanes, a0);
-    ta[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a1);
-    ta[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a2);
-    ta[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a3);
-    ta[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a4);
-    ta[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a5);
-    ta[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a6);
-    ta[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, a7);
-    ta[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b0);
-    tb[0] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b1);
-    tb[1] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b2);
-    tb[2] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b3);
-    tb[3] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b4);
-    tb[4] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b5);
-    tb[5] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b6);
-    tb[6] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    vst1q_f32(lanes, b7);
-    tb[7] = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    neon_reduce8(a0, a1, a2, a3, a4, a5, a6, a7, lanes, ta);
+    neon_reduce8(b0, b1, b2, b3, b4, b5, b6, b7, lanes, tb);
     for (i = 0U; i < 8U; ++i) {
         oa[i] = ta[i];
         ob[i] = tb[i];
