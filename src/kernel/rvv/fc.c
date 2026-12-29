@@ -63,7 +63,7 @@ static infr_status infr_rvv_fc_f32_one(const void *const *inputs, void *const *o
             const size_t vl = __riscv_vsetvl_e32m1((size_t)(element_count - i));
             const vfloat32m1_t vx = __riscv_vle32_v_f32m1(&x[i], vl);
             const vfloat32m1_t vw = __riscv_vle32_v_f32m1(&w[i], vl);
-            acc = __riscv_vfmacc_vv_f32m1(acc, vx, vw, vl);
+            acc = __riscv_vfmacc_vv_f32m1_tu(acc, vx, vw, vl);
             i += (uint32_t)vl;
         }
         seed = __riscv_vfmv_v_f_f32m1(0.0F, 1U);
@@ -119,8 +119,8 @@ __attribute__((always_inline)) static inline void infr_rvv_fc_f32_two(const floa
     while (remaining != 0U) {
         const size_t vl = __riscv_vsetvl_e32m8(remaining);
         const vfloat32m8_t vx = __riscv_vle32_v_f32m8(px, vl);
-        a0 = __riscv_vfmacc_vv_f32m8(a0, vx, __riscv_vle32_v_f32m8(p0, vl), vl);
-        a1 = __riscv_vfmacc_vv_f32m8(a1, vx, __riscv_vle32_v_f32m8(p1, vl), vl);
+        a0 = __riscv_vfmacc_vv_f32m8_tu(a0, vx, __riscv_vle32_v_f32m8(p0, vl), vl);
+        a1 = __riscv_vfmacc_vv_f32m8_tu(a1, vx, __riscv_vle32_v_f32m8(p1, vl), vl);
         px += vl;
         p0 += vl;
         p1 += vl;
