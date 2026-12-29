@@ -37,6 +37,32 @@
 #ifndef INFR_SRC_KERNEL_RVV_INTERNAL_H
 #define INFR_SRC_KERNEL_RVV_INTERNAL_H
 
+#if defined(__riscv_vector)
+#include <riscv_vector.h>
+
+static inline vfloat32m8_t exp2_core(vfloat32m8_t x, float k_hi, float k_lo, size_t vl) {
+    const vfloat32m8_t one = __riscv_vfmv_v_f_f32m8(1.0F, vl);
+    const vfloat32m8_t y = __riscv_vfmul_vf_f32m8(x, k_hi, vl);
+    const vfloat32m8_t err =
+        __riscv_vfmacc_vf_f32m8(__riscv_vfneg_v_f32m8(__riscv_vfnmsac_vf_f32m8(y, k_hi, x, vl), vl), k_lo, x, vl);
+    const vfloat32m8_t n = __riscv_vfcvt_f_x_v_f32m8(__riscv_vfcvt_x_f_v_i32m8(y, vl), vl);
+    const vfloat32m8_t r = __riscv_vfadd_vv_f32m8(__riscv_vfsub_vv_f32m8(y, n, vl), err, vl);
+    vfloat32m8_t p = __riscv_vfmv_v_f_f32m8(9.106921646765584e-07F, vl);
+    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(1.3215486790144309e-06F, vl), r, p, vl);
+    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(1.5252733804059841e-05F, vl), r, p, vl);
+    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(0.00015403530393381606F, vl), r, p, vl);
+    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(0.0013333558146428443F, vl), r, p, vl);
+    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(0.009618129107628477F, vl), r, p, vl);
+    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(0.05550410866482158F, vl), r, p, vl);
+    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(0.2402265069591007F, vl), r, p, vl);
+    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(0.6931471805599453F, vl), r, p, vl);
+    p = __riscv_vfmacc_vv_f32m8(one, p, r, vl);
+    const vint32m8_t biased = __riscv_vadd_vx_i32m8(__riscv_vfcvt_x_f_v_i32m8(n, vl), 127, vl);
+    const vfloat32m8_t scale = __riscv_vreinterpret_v_i32m8_f32m8(__riscv_vsll_vx_i32m8(biased, 23, vl));
+    return __riscv_vfmul_vv_f32m8(p, scale, vl);
+}
+#endif
+
 /**
  * @brief [en] fp32 dot product: vector partial sums, one ordered fold, scalar tail.
  * @brief [zh] fp32 点积：向量部分和、一次有序折叠、标量尾。

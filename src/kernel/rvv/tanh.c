@@ -32,42 +32,6 @@
  *            第二种写法就是第二份误差预算。
  * @since 0.1.0
  */
-static vfloat32m8_t exp2_core(vfloat32m8_t x, float k_hi, float k_lo, size_t vl) {
-    const vfloat32m8_t one = __riscv_vfmv_v_f_f32m8(1.0F, vl);
-    const vfloat32m8_t y = __riscv_vfmul_vf_f32m8(x, k_hi, vl);
-    /* `vfnmsac(y, k_hi, x)` is `y - k_hi*x` with the product taken at full width, i.e. minus the
-     * product's own rounding error; `x * k_lo` then adds back the part of the constant the float
-     * dropped. Two corrections, exactly as on ARM.
-     * `vfnmsac(y, k_hi, x)` 就是"全宽乘积意义下的 `y - k_hi*x`"，即乘积误差的相反数；
-     * `x * k_lo` 再补回 float 常数丢掉的那截。两次修正，与 ARM 完全一致。 */
-    const vfloat32m8_t err =
-        __riscv_vfmacc_vf_f32m8(__riscv_vfneg_v_f32m8(__riscv_vfnmsac_vf_f32m8(y, k_hi, x, vl), vl), k_lo, x, vl);
-    const vfloat32m8_t n = __riscv_vfcvt_f_x_v_f32m8(__riscv_vfcvt_x_f_v_i32m8(y, vl), vl);
-    const vfloat32m8_t r = __riscv_vfadd_vv_f32m8(__riscv_vfsub_vv_f32m8(y, n, vl), err, vl);
-    vfloat32m8_t p = __riscv_vfmv_v_f_f32m8(9.106921646765584e-07F, vl);
-    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(1.3215486790144309e-06F, vl), r, p, vl);
-    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(1.5252733804059841e-05F, vl), r, p, vl);
-    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(0.00015403530393381606F, vl), r, p, vl);
-    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(0.0013333558146428443F, vl), r, p, vl);
-    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(0.009618129107628477F, vl), r, p, vl);
-    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(0.05550410866482158F, vl), r, p, vl);
-    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(0.2402265069591007F, vl), r, p, vl);
-    p = __riscv_vfmacc_vv_f32m8(__riscv_vfmv_v_f_f32m8(0.6931471805599453F, vl), r, p, vl);
-    /* Every Horner step is `p = c_k + p*r`, so each coefficient enters as the **accumulator** and
-     * the multiply is `r*p`: `vfmacc_vv(c_vec, r, p)`. Writing it as `vfmacc_vf(p, c, r)` -- acc =
-     * `p`, addend `c*r` -- is a different polynomial and answered 9.998 instead of 5.658 at
-     * x=1.733 (found by the k3 chain as cell 15, 2026-12-11).
-     * 每一步 Horner 都是 `p = c_k + p*r`，所以每个系数都要当**累加器**、乘法是 `r*p`：
-     * `vfmacc_vv(c_vec, r, p)`。写成 `vfmacc_vf(p, c, r)`（累加器是 `p`、加的是 `c*r`）是
-     * 另一个多项式，在 x=1.733 上答 9.998 而不是 5.658（2026-12-11 由 k3 第 15 格抓到）。 */
-    p = __riscv_vfmacc_vv_f32m8(one, p, r, vl);
-    {
-        const vint32m8_t biased = __riscv_vadd_vx_i32m8(__riscv_vfcvt_x_f_v_i32m8(n, vl), 127, vl);
-        const vfloat32m8_t scale = __riscv_vreinterpret_v_i32m8_f32m8(__riscv_vsll_vx_i32m8(biased, 23, vl));
-        return __riscv_vfmul_vv_f32m8(p, scale, vl);
-    }
-}
-
 /**
  * @brief [en] `tanh(x)` over vector blocks by `sign(x) * (1 - e) / (1 + e)`.
  * @brief [zh] 按向量块用 `sign(x) * (1 - e) / (1 + e)` 算 `tanh(x)`。

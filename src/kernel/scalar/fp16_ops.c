@@ -26,6 +26,17 @@ static float f16_load(uint16_t bits) { return infr_f16_to_f32(bits); }
 
 static uint16_t f16_store(float value) { return infr_f16_from_f32(value); }
 
+static int f16_binary_args(const void *const *inputs, void *const *outputs, const uint16_t **a, const uint16_t **b,
+                           uint16_t **y) {
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+        return 0;
+    }
+    *a = (const uint16_t *)inputs[0];
+    *b = (const uint16_t *)inputs[1];
+    *y = (uint16_t *)outputs[0];
+    return 1;
+}
+
 /**
  * @brief [en] Copy `element_count` binary16 elements bit-for-bit.
  * @brief [zh] 逐位拷贝 `element_count` 个 binary16 元素。
@@ -179,12 +190,9 @@ infr_status infr_scalar_add_f16(const void *const *inputs, void *const *outputs,
     uint32_t i;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (!f16_binary_args(inputs, outputs, &a, &b, &y)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const uint16_t *)inputs[0];
-    b = (const uint16_t *)inputs[1];
-    y = (uint16_t *)outputs[0];
     for (i = 0U; i < element_count; ++i) {
         y[i] = f16_store(f16_load(a[i]) + f16_load(b[i]));
     }
@@ -204,12 +212,9 @@ infr_status infr_scalar_sub_f16(const void *const *inputs, void *const *outputs,
     uint32_t i;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (!f16_binary_args(inputs, outputs, &a, &b, &y)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const uint16_t *)inputs[0];
-    b = (const uint16_t *)inputs[1];
-    y = (uint16_t *)outputs[0];
     for (i = 0U; i < element_count; ++i) {
         y[i] = f16_store(f16_load(a[i]) - f16_load(b[i]));
     }
@@ -229,12 +234,9 @@ infr_status infr_scalar_mul_f16(const void *const *inputs, void *const *outputs,
     uint32_t i;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (!f16_binary_args(inputs, outputs, &a, &b, &y)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const uint16_t *)inputs[0];
-    b = (const uint16_t *)inputs[1];
-    y = (uint16_t *)outputs[0];
     for (i = 0U; i < element_count; ++i) {
         y[i] = f16_store(f16_load(a[i]) * f16_load(b[i]));
     }
@@ -254,12 +256,9 @@ infr_status infr_scalar_div_f16(const void *const *inputs, void *const *outputs,
     uint32_t i;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (!f16_binary_args(inputs, outputs, &a, &b, &y)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const uint16_t *)inputs[0];
-    b = (const uint16_t *)inputs[1];
-    y = (uint16_t *)outputs[0];
     for (i = 0U; i < element_count; ++i) {
         y[i] = f16_store(f16_load(a[i]) / f16_load(b[i]));
     }
@@ -279,12 +278,9 @@ infr_status infr_scalar_maximum_f16(const void *const *inputs, void *const *outp
     uint32_t i;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (!f16_binary_args(inputs, outputs, &a, &b, &y)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const uint16_t *)inputs[0];
-    b = (const uint16_t *)inputs[1];
-    y = (uint16_t *)outputs[0];
     for (i = 0U; i < element_count; ++i) {
         const float x = f16_load(a[i]);
         const float z = f16_load(b[i]);
@@ -314,12 +310,9 @@ infr_status infr_scalar_minimum_f16(const void *const *inputs, void *const *outp
     uint32_t i;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (!f16_binary_args(inputs, outputs, &a, &b, &y)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const uint16_t *)inputs[0];
-    b = (const uint16_t *)inputs[1];
-    y = (uint16_t *)outputs[0];
     for (i = 0U; i < element_count; ++i) {
         const float x = f16_load(a[i]);
         const float z = f16_load(b[i]);

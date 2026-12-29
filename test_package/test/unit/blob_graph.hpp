@@ -2038,6 +2038,57 @@ inline void apply_quant(const I8Slot& slot, const std::vector<unsigned char>& by
     }
 }
 
+struct I8BinaryBinding {
+    const I8Slot* a_slot;
+    const I8Slot* b_slot;
+    const I8Slot* y_slot;
+    infr_shape a_shape{};
+    infr_shape b_shape{};
+    infr_shape y_shape{};
+    infr_tensor a_tensor{};
+    infr_tensor b_tensor{};
+    infr_tensor y_tensor{};
+    std::vector<float> a_scales;
+    std::vector<float> b_scales;
+};
+
+inline bool bind_i8_binary(const I8Blob& blob, const I8Node* node, std::uint32_t input_slot_index,
+                           const std::int8_t* input, std::vector<unsigned char>* arena,
+                           const std::vector<std::size_t>& at, I8BinaryBinding* out, std::string* err) {
+    out->a_slot = &blob.slots[node->in_slot];
+    out->b_slot = &blob.slots[node->w_slot];
+    out->y_slot = &blob.slots[node->out_slot];
+    if (infr_shape_init(&out->a_shape, static_cast<std::uint8_t>(out->a_slot->rank), out->a_slot->dims) != INFR_OK ||
+        infr_shape_init(&out->b_shape, static_cast<std::uint8_t>(out->b_slot->rank), out->b_slot->dims) != INFR_OK ||
+        infr_shape_init(&out->y_shape, static_cast<std::uint8_t>(out->y_slot->rank), out->y_slot->dims) != INFR_OK) {
+        *err = "a slot declares a shape the descriptor cannot hold";
+        return false;
+    }
+    const auto slot_bytes = [&](std::uint32_t slot) -> std::int8_t* {
+        if (slot == input_slot_index) {
+            return const_cast<std::int8_t*>(input);
+        }
+        if (blob.slots[slot].byte_len != 0) {
+            return reinterpret_cast<std::int8_t*>(
+                const_cast<unsigned char*>(blob.bytes.data() + blob.slots[slot].payload));
+        }
+        return reinterpret_cast<std::int8_t*>(arena->data() + at[slot]);
+    };
+    void* a_data = slot_bytes(node->in_slot);
+    void* b_data = slot_bytes(node->w_slot);
+    void* y_data = arena->data() + at[node->out_slot];
+    if (infr_tensor_init(&out->a_tensor, a_data, INFR_DTYPE_I8, &out->a_shape) != INFR_OK ||
+        infr_tensor_init(&out->b_tensor, b_data, INFR_DTYPE_I8, &out->b_shape) != INFR_OK ||
+        infr_tensor_init(&out->y_tensor, y_data, INFR_DTYPE_I8, &out->y_shape) != INFR_OK) {
+        *err = "infr_tensor_init rejected a slot";
+        return false;
+    }
+    apply_quant(*out->a_slot, blob.bytes, &out->a_scales, &out->a_tensor.quant);
+    apply_quant(*out->b_slot, blob.bytes, &out->b_scales, &out->b_tensor.quant);
+    apply_quant(*out->y_slot, blob.bytes, nullptr, &out->y_tensor.quant);
+    return true;
+}
+
 // The node's activation, in the int8 domain. `RELU` is `max(q, zero_point)` and not a clamp at
 // 0: zero is not the int8 zero, the zero point is -- `max(q, 0)` would turn every negative
 // dequantised value into `q = 0`, which is a large positive number. The other activations are
@@ -2281,58 +2332,19 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
         }
 
         if (node->op == kOpConcat) {
-            const I8Slot& a_slot = blob.slots[node->in_slot];
-            const I8Slot& b_slot = blob.slots[node->w_slot];
-            const I8Slot& y_slot = blob.slots[node->out_slot];
-            infr_shape a_shape{};
-            infr_shape b_shape{};
-            infr_shape y_shape{};
-            if (infr_shape_init(&a_shape, static_cast<std::uint8_t>(a_slot.rank), a_slot.dims) != INFR_OK ||
-                infr_shape_init(&b_shape, static_cast<std::uint8_t>(b_slot.rank), b_slot.dims) != INFR_OK ||
-                infr_shape_init(&y_shape, static_cast<std::uint8_t>(y_slot.rank), y_slot.dims) != INFR_OK) {
-                *err = "a slot declares a shape the descriptor cannot hold";
+            I8BinaryBinding bound{};
+            if (!bind_i8_binary(blob, node, input_slot_index, input, arena, at, &bound, err)) {
                 return false;
             }
-            /* Where a slot's bytes live is a **rule**, not a per-branch choice: the graph input is
-             * the caller's buffer, a constant lives in the blob's own image, everything else lives
-             * in the arena. The first version of this branch assumed the second operand was always
-             * a constant and read `blob.bytes + payload` -- for the detector's residual add, whose
-             * second operand is computed, that is somebody else's bytes, and every value came out
-             * saturated at 127. The fixtures that existed then all added two constants, so the
-             * branch looked right (G-362).
-             *
-             * 一个槽的字节住在哪里是一条**规则**，不是每个分支各选一次：图输入是调用方的缓冲区，常量住在
-             * blob 自己的映像里，其余住在 arena 里。这个分支的第一版假定第二个操作数永远是常量、直接读
-             * `blob.bytes + payload`——对检测器的残差 add 来说那是别人的字节，于是每个值都饱和在 127。
-             * 当时存在的 fixture 都是常量加常量，所以这个分支看起来是对的（G-362）。 */
-            const auto slot_bytes = [&](std::uint32_t slot) -> std::int8_t* {
-                if (slot == input_slot_index) {
-                    return const_cast<std::int8_t*>(input);
-                }
-                if (blob.slots[slot].byte_len != 0) {
-                    return reinterpret_cast<std::int8_t*>(
-                        const_cast<unsigned char*>(blob.bytes.data() + blob.slots[slot].payload));
-                }
-                return reinterpret_cast<std::int8_t*>(arena->data() + at[slot]);
-            };
-            void* a_data = slot_bytes(node->in_slot);
-            void* b_data = slot_bytes(node->w_slot);
-            void* y_data = arena->data() + at[node->out_slot];
-
-            infr_tensor a_tensor{};
-            infr_tensor b_tensor{};
-            infr_tensor y_tensor{};
-            if (infr_tensor_init(&a_tensor, a_data, INFR_DTYPE_I8, &a_shape) != INFR_OK ||
-                infr_tensor_init(&b_tensor, b_data, INFR_DTYPE_I8, &b_shape) != INFR_OK ||
-                infr_tensor_init(&y_tensor, y_data, INFR_DTYPE_I8, &y_shape) != INFR_OK) {
-                *err = "infr_tensor_init rejected a slot";
-                return false;
-            }
-            std::vector<float> a_scales;
-            std::vector<float> b_scales;
-            apply_quant(a_slot, blob.bytes, &a_scales, &a_tensor.quant);
-            apply_quant(b_slot, blob.bytes, &b_scales, &b_tensor.quant);
-            apply_quant(y_slot, blob.bytes, nullptr, &y_tensor.quant);
+            const I8Slot& y_slot = *bound.y_slot;
+            infr_tensor& a_tensor = bound.a_tensor;
+            infr_tensor& b_tensor = bound.b_tensor;
+            infr_tensor& y_tensor = bound.y_tensor;
+            std::vector<float>& a_scales = bound.a_scales;
+            std::vector<float>& b_scales = bound.b_scales;
+            (void)a_scales;
+            (void)b_scales;
+            (void)y_slot;
 
             const infr_tensor* inputs[2] = {&a_tensor, &b_tensor};
             infr_concat_params params{};
@@ -2357,58 +2369,19 @@ inline bool run_i8(const std::vector<unsigned char>& blob_bytes, const std::int8
              * `a + b - zero_point`、`sub` 算 `a - b + zero_point`，两者都只在三个张量共用同一映射
              * 时才正确。这一点在这里**写明白**而不是去算，理由与 G-339 相同：不做再量化的算子服务不了
              * 需要再量化的图。 */
-            const I8Slot& a_slot = blob.slots[node->in_slot];
-            const I8Slot& b_slot = blob.slots[node->w_slot];
-            const I8Slot& y_slot = blob.slots[node->out_slot];
-            infr_shape a_shape{};
-            infr_shape b_shape{};
-            infr_shape y_shape{};
-            if (infr_shape_init(&a_shape, static_cast<std::uint8_t>(a_slot.rank), a_slot.dims) != INFR_OK ||
-                infr_shape_init(&b_shape, static_cast<std::uint8_t>(b_slot.rank), b_slot.dims) != INFR_OK ||
-                infr_shape_init(&y_shape, static_cast<std::uint8_t>(y_slot.rank), y_slot.dims) != INFR_OK) {
-                *err = "a slot declares a shape the descriptor cannot hold";
+            I8BinaryBinding bound{};
+            if (!bind_i8_binary(blob, node, input_slot_index, input, arena, at, &bound, err)) {
                 return false;
             }
-            /* Where a slot's bytes live is a **rule**, not a per-branch choice: the graph input is
-             * the caller's buffer, a constant lives in the blob's own image, everything else lives
-             * in the arena. The first version of this branch assumed the second operand was always
-             * a constant and read `blob.bytes + payload` -- for the detector's residual add, whose
-             * second operand is computed, that is somebody else's bytes, and every value came out
-             * saturated at 127. The fixtures that existed then all added two constants, so the
-             * branch looked right (G-362).
-             *
-             * 一个槽的字节住在哪里是一条**规则**，不是每个分支各选一次：图输入是调用方的缓冲区，常量住在
-             * blob 自己的映像里，其余住在 arena 里。这个分支的第一版假定第二个操作数永远是常量、直接读
-             * `blob.bytes + payload`——对检测器的残差 add 来说那是别人的字节，于是每个值都饱和在 127。
-             * 当时存在的 fixture 都是常量加常量，所以这个分支看起来是对的（G-362）。 */
-            const auto slot_bytes = [&](std::uint32_t slot) -> std::int8_t* {
-                if (slot == input_slot_index) {
-                    return const_cast<std::int8_t*>(input);
-                }
-                if (blob.slots[slot].byte_len != 0) {
-                    return reinterpret_cast<std::int8_t*>(
-                        const_cast<unsigned char*>(blob.bytes.data() + blob.slots[slot].payload));
-                }
-                return reinterpret_cast<std::int8_t*>(arena->data() + at[slot]);
-            };
-            void* a_data = slot_bytes(node->in_slot);
-            void* b_data = slot_bytes(node->w_slot);
-            void* y_data = arena->data() + at[node->out_slot];
-
-            infr_tensor a_tensor{};
-            infr_tensor b_tensor{};
-            infr_tensor y_tensor{};
-            if (infr_tensor_init(&a_tensor, a_data, INFR_DTYPE_I8, &a_shape) != INFR_OK ||
-                infr_tensor_init(&b_tensor, b_data, INFR_DTYPE_I8, &b_shape) != INFR_OK ||
-                infr_tensor_init(&y_tensor, y_data, INFR_DTYPE_I8, &y_shape) != INFR_OK) {
-                *err = "infr_tensor_init rejected a slot";
-                return false;
-            }
-            std::vector<float> a_scales;
-            std::vector<float> b_scales;
-            apply_quant(a_slot, blob.bytes, &a_scales, &a_tensor.quant);
-            apply_quant(b_slot, blob.bytes, &b_scales, &b_tensor.quant);
-            apply_quant(y_slot, blob.bytes, nullptr, &y_tensor.quant);
+            const I8Slot& y_slot = *bound.y_slot;
+            infr_tensor& a_tensor = bound.a_tensor;
+            infr_tensor& b_tensor = bound.b_tensor;
+            infr_tensor& y_tensor = bound.y_tensor;
+            std::vector<float>& a_scales = bound.a_scales;
+            std::vector<float>& b_scales = bound.b_scales;
+            (void)a_scales;
+            (void)b_scales;
+            (void)y_slot;
             if (a_tensor.quant.kind != y_tensor.quant.kind || b_tensor.quant.kind != y_tensor.quant.kind ||
                 a_tensor.quant.scale != y_tensor.quant.scale || b_tensor.quant.scale != y_tensor.quant.scale ||
                 a_tensor.quant.zero_point != y_tensor.quant.zero_point ||
