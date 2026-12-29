@@ -5,6 +5,7 @@
 
 #include "shape_internal.hpp"
 #include "slice_internal.hpp"
+#include "strided_copy_internal.hpp"
 // Conan::ImportEnd
 
 /*!
@@ -225,57 +226,6 @@ infr_status infr_slice_f32(const infr_tensor* input, const infr_slice_params* pa
 
     const auto* src = static_cast<const unsigned char*>(input->data);
     auto* dst = static_cast<unsigned char*>(output->data);
-    const uint32_t rank = plan.rank;
-    const uint32_t last = (rank > 0U && rank <= INFR_TENSOR_MAX_RANK) ? rank - 1U : 0U;
-
-    /* Path A: the innermost axis has step 1, so every output run is contiguous. */
-    if (plan.in_delta[last] == 1) {
-        const uint32_t run = plan.out_dims[last];
-        if (rank == 1U) {
-            const void* in1[1] = {src + (static_cast<size_t>(plan.base) * element_bytes)};
-            void* out1[1] = {dst};
-            return copy->fn(in1, out1, run, nullptr);
-        }
-        uint32_t idx[INFR_TENSOR_MAX_RANK] = {0U, 0U, 0U, 0U};
-        ptrdiff_t offset = plan.base;
-        size_t written = 0U;
-        for (;;) {
-            const void* in1[1] = {src + (static_cast<size_t>(offset) * element_bytes)};
-            void* out1[1] = {dst + (written * element_bytes)};
-            status = copy->fn(in1, out1, run, nullptr);
-            if (status != INFR_OK) {
-                return status;
-            }
-            written += run;
-            if (!infr_detail::advance_odometer(idx, plan.out_dims, plan.in_delta, rank - 1U, &offset)) {
-                break;
-            }
-        }
-        return INFR_OK;
-    }
-
-    /* Path B: the innermost axis is strided, so gather in output order and copy once. */
-    const size_t mark = infr_workspace_mark(workspace);
-    void* scratch_raw = nullptr;
-    status = infr_workspace_alloc(workspace, plan.total * element_bytes, alignof(float), &scratch_raw);
-    if (status != INFR_OK) {
-        (void)infr_workspace_release(workspace, mark);
-        return status;
-    }
-    auto* scratch = static_cast<unsigned char*>(scratch_raw);
-    {
-        uint32_t idx[INFR_TENSOR_MAX_RANK] = {0U, 0U, 0U, 0U};
-        ptrdiff_t offset = plan.base;
-        for (size_t p = 0U; p < plan.total; ++p) {
-            for (size_t b = 0U; b < element_bytes; ++b) {
-                scratch[(p * element_bytes) + b] = src[(static_cast<size_t>(offset) * element_bytes) + b];
-            }
-            (void)infr_detail::advance_odometer(idx, plan.out_dims, plan.in_delta, rank, &offset);
-        }
-    }
-    const void* in1[1] = {scratch};
-    void* out1[1] = {dst};
-    status = copy->fn(in1, out1, static_cast<uint32_t>(plan.total), nullptr);
-    (void)infr_workspace_release(workspace, mark);
-    return status;
+    return infr_detail::copy_strided_window(copy, src, dst, element_bytes, plan.rank, plan.out_dims, plan.in_delta,
+                                            plan.base, plan.total, false, workspace);
 }
