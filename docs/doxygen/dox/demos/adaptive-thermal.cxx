@@ -253,7 +253,7 @@ static run_metrics simulate(int scenario, int adaptive, uint32_t seed, FILE *tra
         if (adaptive) {
             float features[6];
             float teacher[3];
-            float proposed[3];
+            float proposed[3] = {0.0F, 0.0F, 0.0F};
             features_from(e, de, integ, u_prev, t, features);
             ap_teacher(features, teacher);
             int status = ap_step(&mlp, features, teacher, proposed, 0.05F);
