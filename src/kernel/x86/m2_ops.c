@@ -37,6 +37,28 @@ static void m2_x86_f16_store4(const float *source, uint16_t *dest) {
     dest[3] = m2_x86_f16_store(source[3]);
 }
 
+static int m2_x86_binary_f32_args(const void *const *inputs, void *const *outputs, const float **a, const float **b,
+                                  float **y) {
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+        return 0;
+    }
+    *a = (const float *)inputs[0];
+    *b = (const float *)inputs[1];
+    *y = (float *)outputs[0];
+    return 1;
+}
+
+static int m2_x86_binary_f16_args(const void *const *inputs, void *const *outputs, const uint16_t **a,
+                                  const uint16_t **b, uint16_t **y) {
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+        return 0;
+    }
+    *a = (const uint16_t *)inputs[0];
+    *b = (const uint16_t *)inputs[1];
+    *y = (uint16_t *)outputs[0];
+    return 1;
+}
+
 static __m128 m2_max_ps(__m128 a, __m128 b) {
     const __m128 ge = _mm_cmpge_ps(a, b);
     __m128 r = _mm_or_ps(_mm_and_ps(ge, a), _mm_andnot_ps(ge, b));
@@ -84,12 +106,9 @@ infr_status infr_x86_sub_f32(const void *const *inputs, void *const *outputs, ui
     uint32_t i = 0U;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (!m2_x86_binary_f32_args(inputs, outputs, &a, &b, &y)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const float *)inputs[0];
-    b = (const float *)inputs[1];
-    y = (float *)outputs[0];
     for (; i + 4U <= element_count; i += 4U) {
         _mm_storeu_ps(&y[i], _mm_sub_ps(_mm_loadu_ps(&a[i]), _mm_loadu_ps(&b[i])));
     }
@@ -160,12 +179,9 @@ infr_status infr_x86_maximum_f32(const void *const *inputs, void *const *outputs
     uint32_t i = 0U;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (!m2_x86_binary_f32_args(inputs, outputs, &a, &b, &y)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const float *)inputs[0];
-    b = (const float *)inputs[1];
-    y = (float *)outputs[0];
     for (; i + 4U <= element_count; i += 4U) {
         _mm_storeu_ps(&y[i], m2_max_ps(_mm_loadu_ps(&a[i]), _mm_loadu_ps(&b[i])));
     }
@@ -188,12 +204,9 @@ infr_status infr_x86_maximum_f16(const void *const *inputs, void *const *outputs
     uint32_t i = 0U;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (!m2_x86_binary_f16_args(inputs, outputs, &a, &b, &y)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const uint16_t *)inputs[0];
-    b = (const uint16_t *)inputs[1];
-    y = (uint16_t *)outputs[0];
     for (; i + 4U <= element_count; i += 4U) {
         float av[4];
         float bv[4];
@@ -222,12 +235,9 @@ infr_status infr_x86_minimum_f32(const void *const *inputs, void *const *outputs
     uint32_t i = 0U;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (!m2_x86_binary_f32_args(inputs, outputs, &a, &b, &y)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const float *)inputs[0];
-    b = (const float *)inputs[1];
-    y = (float *)outputs[0];
     for (; i + 4U <= element_count; i += 4U) {
         _mm_storeu_ps(&y[i], m2_min_ps(_mm_loadu_ps(&a[i]), _mm_loadu_ps(&b[i])));
     }
@@ -286,12 +296,9 @@ infr_status infr_x86_minimum_f16(const void *const *inputs, void *const *outputs
     uint32_t i = 0U;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (!m2_x86_binary_f16_args(inputs, outputs, &a, &b, &y)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const uint16_t *)inputs[0];
-    b = (const uint16_t *)inputs[1];
-    y = (uint16_t *)outputs[0];
     for (; i + 4U <= element_count; i += 4U) {
         float av[4];
         float bv[4];
@@ -320,12 +327,9 @@ infr_status infr_x86_div_f32(const void *const *inputs, void *const *outputs, ui
     uint32_t i = 0U;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (!m2_x86_binary_f32_args(inputs, outputs, &a, &b, &y)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const float *)inputs[0];
-    b = (const float *)inputs[1];
-    y = (float *)outputs[0];
     for (; i + 4U <= element_count; i += 4U) {
         _mm_storeu_ps(&y[i], _mm_div_ps(_mm_loadu_ps(&a[i]), _mm_loadu_ps(&b[i])));
     }
@@ -348,12 +352,9 @@ infr_status infr_x86_div_f16(const void *const *inputs, void *const *outputs, ui
     uint32_t i = 0U;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (!m2_x86_binary_f16_args(inputs, outputs, &a, &b, &y)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const uint16_t *)inputs[0];
-    b = (const uint16_t *)inputs[1];
-    y = (uint16_t *)outputs[0];
     for (; i + 4U <= element_count; i += 4U) {
         float av[4];
         float bv[4];
