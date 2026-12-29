@@ -18,6 +18,8 @@
 #include <infinfer/runtime/workspace.h>
 // Conan::ImportEnd
 
+#include "structure_test_support.hpp"
+
 /*!
  * @ingroup group_runtime
  * @file structure_scan_route.cpp
@@ -43,8 +45,6 @@
  */
 
 namespace {
-
-using Bytes = std::vector<std::uint8_t>;
 
 constexpr std::uint32_t kScanSteps = 4U;
 constexpr std::uint32_t kScanState = 2U;
@@ -73,19 +73,6 @@ constexpr std::uint32_t kRouteBranches = 2U;
 constexpr std::uint32_t kRouteExtent = 3U;
 constexpr float kRouteBranch0[kRouteExtent] = {1.0F, -2.0F, 3.5F};
 constexpr float kRouteBranch1[kRouteExtent] = {4.0F, 5.0F, -6.0F};
-
-Bytes read_bytes(const std::string& path) {
-    std::ifstream stream(path, std::ios::binary);
-    return Bytes((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-}
-
-std::string fixture_path(const char* name) {
-#ifdef RESOURCES_PATH
-    return std::string(RESOURCES_PATH) + "/format/" + name;
-#else
-    return std::string("resources/format/") + name;
-#endif
-}
 
 struct SelfDescription {
     bool graph_feature = false;
@@ -126,55 +113,6 @@ bool read_description(const Bytes& image, SelfDescription* out) {
     }
     return true;
 }
-
-/* One fixture opened, planned, built and initialised. The tables the graph
- * points at stay owned here so the pointer fields in `infr_graph` do not
- * dangle. */
-struct Fixture {
-    infr_blob_graph blob{};
-    infr_blob_plan plan{};
-    std::vector<infr_graph_slot> slots;
-    std::vector<infr_graph_node> nodes;
-    std::vector<std::uint32_t> edges;
-    std::vector<std::uint64_t> params;
-    std::vector<std::uint8_t> state_bytes;
-    std::vector<std::uint8_t> workspace_bytes;
-    infr_state_region state{};
-    infr_workspace workspace{};
-    infr_graph graph{};
-    int constants = 0;
-
-    bool load(const Bytes& image, std::uint32_t extra_workspace = 512U) {
-        if (image.empty() ||
-            (infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob) != INFR_OK) ||
-            (infr_blob_graph_plan(&blob, &plan) != INFR_OK)) {
-            return false;
-        }
-        slots.assign(plan.slot_count, infr_graph_slot{});
-        nodes.assign(plan.node_count, infr_graph_node{});
-        edges.assign(plan.edge_count, 0U);
-        if (plan.param_bytes != 0U) {
-            params.assign((plan.param_bytes + 7U) / 8U, 0U);
-        }
-        if (infr_blob_graph_build(&blob, slots.data(), plan.slot_count, nodes.data(), plan.node_count, edges.data(),
-                                  plan.edge_count, plan.param_bytes != 0U ? params.data() : nullptr,
-                                  plan.param_bytes) != INFR_OK) {
-            return false;
-        }
-        state_bytes.assign(plan.state_bytes + 32U, 0U);
-        workspace_bytes.assign(plan.workspace_bytes + extra_workspace, 0U);
-        if ((infr_state_init(&state, state_bytes.data(), state_bytes.size()) != INFR_OK) ||
-            (infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()) != INFR_OK)) {
-            return false;
-        }
-        if (infr_graph_init(&graph, INFR_GRAPH_EVAL, slots.data(), plan.slot_count, nodes.data(), plan.node_count,
-                            &workspace, nullptr, &state) != INFR_OK) {
-            return false;
-        }
-        constants = infr_blob_graph_constants(&blob, &graph);
-        return constants >= 0;
-    }
-};
 
 /* A scan node built straight from a slot table, so each refusal is a single
  * change to one declared property. */

@@ -154,74 +154,18 @@ static run_metrics simulate(int scenario, int adaptive, uint32_t seed, FILE *tra
 
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
-        fprintf(stderr, "usage: %s <output-dir>\n", argv[0]);
-        return 2;
-    }
-    if (infr_kernel_init() != INFR_OK) {
-        fprintf(stderr, "adaptive-pid: infr_kernel_init failed\n");
-        return 1;
-    }
-    if (infr_kernel_set_tier(INFR_TIER_SCALAR) != INFR_OK) {
-        fprintf(stderr, "adaptive-pid: infr_kernel_set_tier failed\n");
-        return 1;
-    }
-
-    char path[1024];
-    if (snprintf(path, sizeof path, "%s/nnpid_matrix.csv", argv[1]) >= (int)sizeof path) {
-        return 1;
-    }
-    FILE *matrix = fopen(path, "wb");
-    if (matrix == NULL) {
-        fprintf(stderr, "adaptive-pid: cannot write %s\n", path);
-        return 1;
-    }
-    if (snprintf(path, sizeof path, "%s/nnpid_trace.csv", argv[1]) >= (int)sizeof path) {
-        fclose(matrix);
-        return 1;
-    }
-    FILE *trace = fopen(path, "wb");
-    if (trace == NULL) {
-        fprintf(stderr, "adaptive-pid: cannot write %s\n", path);
-        fclose(matrix);
-        return 1;
-    }
-    fputs("scenario,controller,itae,final_abs_error,settling_s,max_abs_u,kp,kd,ki,diverged\n",
-          matrix);
-    fputs("scenario,controller,step,time_s,setpoint,output,u,kp,ki,kd\n", trace);
-
-    double worst_ratio = 0.0;
-    int worse = 0;
-    int any_diverged = 0;
-    printf("nnpid: 4 scenarios x fixed/adaptive, 63 parameters, dt=%.2f s, %u steps\n",
-           (double)DT, STEPS);
-    printf("scenario          fixed_ITAE  adaptive_ITAE\n");
-    for (int scenario = 0; scenario < 4; ++scenario) {
-        run_metrics fixed = simulate(scenario, 0, 0U, trace);
-        run_metrics adaptive = simulate(scenario, 1, 1000U + (uint32_t)scenario, trace);
-        const run_metrics rows[2] = {fixed, adaptive};
-        for (int controller = 0; controller < 2; ++controller) {
-            const run_metrics *m = &rows[controller];
-            fprintf(matrix, "%s,%s,%.6f,%.6g,%.4f,%.6g,%.6g,%.6g,%.6g,%d\n",
-                    scenario_name(scenario), controller == 0 ? "fixed" : "adaptive", m->itae,
-                    m->final_abs_error, m->settling_s, m->max_abs_u, (double)m->kp,
-                    (double)m->kd, (double)m->ki, m->diverged);
-            any_diverged |= m->diverged;
-        }
-        const double ratio = fixed.itae > 0.0 ? adaptive.itae / fixed.itae : 1.0;
-        if (ratio > worst_ratio) {
-            worst_ratio = ratio;
-        }
-        if (ratio > 1.0001 || adaptive.diverged) {
-            worse = 1;
-        }
-        printf("%-16s  %10.2f  %12.2f\n", scenario_name(scenario), fixed.itae, adaptive.itae);
-    }
-    fclose(matrix);
-    fclose(trace);
-
-    printf("worst ITAE ratio adaptive/fixed = %.4f\n", worst_ratio);
-    printf("adaptive never worse than fixed: %s\n",
-           (!worse && !any_diverged) ? "yes" : "no");
-    return (!worse && !any_diverged) ? 0 : 1;
+    static const ap_demo_config cfg = {
+        "adaptive-pid",
+        "nnpid",
+        "nnpid_matrix.csv",
+        "nnpid_trace.csv",
+        "scenario,controller,step,time_s,setpoint,output,u,kp,ki,kd\n",
+        4,
+        DT,
+        STEPS,
+        1000U,
+        simulate,
+        scenario_name,
+    };
+    return ap_run_demo(argc, argv, &cfg);
 }

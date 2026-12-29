@@ -35,6 +35,7 @@
 
 #include <infinfer/infinfer.h>
 
+#include "detector_selection.hpp"
 #include "fixture_io.hpp"
 
 #include "blob_graph.hpp"
@@ -316,63 +317,16 @@ TEST(GraphBlobDetectorImportedI8, PicksTheSameBoxesAsTheFp32GraphOver32Inputs) {
         const float* fp32_score_map =
             infrb::detail::slot_data(prefix, prefix_arena.data(), fp32_scores_slot);
         std::vector<float> fp32_scores(kBoxes, 0.0F);
-        for (std::uint32_t box = 0; box < kBoxes; ++box) {
-            float best = fp32_score_map[box * 3U];
-            for (std::uint32_t c = 1U; c < 3U; ++c) {
-                best = std::max(best, fp32_score_map[(box * 3U) + c]);
-            }
-            fp32_scores[box] = best;
-        }
-
+        std::vector<float> i8_boxes;
+        std::vector<float> i8_scores;
+        std::vector<std::int32_t> fp32_selected;
+        std::vector<std::int32_t> i8_selected;
+        decode_and_select(fp32_score_map, fp32_boxes, int8, boxes_i8, scores_i8, i8_arena, offsets, &fp32_scores,
+                          &i8_boxes, &i8_scores, &fp32_selected, &i8_selected);
         const float boxes_scale = int8.slots[boxes_i8].scale;
         const float boxes_zp = static_cast<float>(int8.slots[boxes_i8].zero_point);
         const float scores_scale = int8.slots[scores_i8].scale;
         const float scores_zp = static_cast<float>(int8.slots[scores_i8].zero_point);
-        std::vector<float> i8_boxes(static_cast<std::size_t>(kBoxes) * kCorners, 0.0F);
-        for (std::size_t i = 0; i < i8_boxes.size(); ++i) {
-            const auto byte = static_cast<std::int8_t>(i8_arena[offsets[boxes_i8] + i]);
-            i8_boxes[i] = (static_cast<float>(byte) - boxes_zp) * boxes_scale;
-        }
-        std::vector<float> i8_scores(kBoxes, 0.0F);
-        for (std::uint32_t box = 0; box < kBoxes; ++box) {
-            float best = -1e30F;
-            for (std::uint32_t c = 0U; c < 3U; ++c) {
-                const auto byte = static_cast<std::int8_t>(i8_arena[offsets[scores_i8] + (box * 3U) + c]);
-                best = std::max(best, (static_cast<float>(byte) - scores_zp) * scores_scale);
-            }
-            i8_scores[box] = best;
-        }
-
-        const auto select = [&](const std::vector<float>& boxes, const std::vector<float>& scores) {
-            const std::uint32_t box_dims[2] = {kBoxes, kCorners};
-            const std::uint32_t score_dims[1] = {kBoxes};
-            infr_shape box_shape{};
-            infr_shape score_shape{};
-            infr_tensor box_tensor{};
-            infr_tensor score_tensor{};
-            EXPECT_EQ(INFR_OK, infr_shape_init(&box_shape, 2U, box_dims));
-            EXPECT_EQ(INFR_OK, infr_shape_init(&score_shape, 1U, score_dims));
-            EXPECT_EQ(INFR_OK, infr_tensor_init(&box_tensor, const_cast<float*>(boxes.data()), INFR_DTYPE_F32,
-                                                &box_shape));
-            EXPECT_EQ(INFR_OK, infr_tensor_init(&score_tensor, const_cast<float*>(scores.data()),
-                                                INFR_DTYPE_F32, &score_shape));
-            std::vector<std::int32_t> chosen(kMaxOut, -1);
-            std::uint32_t count = 0U;
-            infr_nms_params params{};
-            params.max_output_size = kMaxOut;
-            params.iou_threshold = kIou;
-            params.score_threshold = kScore;
-            std::vector<float> scratch(8192U, 0.0F);
-            infr_workspace nms_workspace{};
-            EXPECT_EQ(INFR_OK, infr_workspace_init(&nms_workspace, scratch.data(), scratch.size() * sizeof(float)));
-            EXPECT_EQ(INFR_OK, infr_nms_f32(&box_tensor, &score_tensor, &params, chosen.data(), &count,
-                                            &nms_workspace));
-            chosen.resize(count);
-            return chosen;
-        };
-
-        const std::vector<std::int32_t> fp32_selected = select(fp32_boxes, fp32_scores);
-        const std::vector<std::int32_t> i8_selected = select(i8_boxes, i8_scores);
 
         /* TFLite's own int8 bytes, dequantised with the same records and scored by the same NMS. */
         std::vector<std::int8_t> reference_box_bytes(
@@ -396,7 +350,8 @@ TEST(GraphBlobDetectorImportedI8, PicksTheSameBoxesAsTheFp32GraphOver32Inputs) {
             }
             reference_scores[box] = best;
         }
-        const std::vector<std::int32_t> reference_selection = select(reference_boxes, reference_scores);
+        const std::vector<std::int32_t> reference_selection =
+            select_boxes(reference_boxes, reference_scores, kBoxes, kCorners);
 
         std::size_t common = 0U;
         for (const std::int32_t index : i8_selected) {

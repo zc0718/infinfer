@@ -184,3 +184,90 @@ typedef struct run_metrics {
     float kd;
     int diverged;
 } run_metrics;
+
+typedef run_metrics (*ap_simulate_fn)(int scenario, int adaptive, uint32_t seed, FILE *trace);
+typedef const char *(*ap_scenario_name_fn)(int scenario);
+
+typedef struct ap_demo_config {
+    const char *name;
+    const char *banner;
+    const char *matrix_file;
+    const char *trace_file;
+    const char *trace_header;
+    int scenarios;
+    float dt;
+    uint32_t steps;
+    uint32_t seed_base;
+    ap_simulate_fn simulate;
+    ap_scenario_name_fn scenario_name;
+} ap_demo_config;
+
+static int ap_run_demo(int argc, char **argv, const ap_demo_config *cfg)
+{
+    if (argc != 2) {
+        fprintf(stderr, "usage: %s <output-dir>\n", argv[0]);
+        return 2;
+    }
+    if (infr_kernel_init() != INFR_OK) {
+        fprintf(stderr, "%s: infr_kernel_init failed\n", cfg->name);
+        return 1;
+    }
+    if (infr_kernel_set_tier(INFR_TIER_SCALAR) != INFR_OK) {
+        fprintf(stderr, "%s: infr_kernel_set_tier failed\n", cfg->name);
+        return 1;
+    }
+
+    char path[1024];
+    if (snprintf(path, sizeof path, "%s/%s", argv[1], cfg->matrix_file) >= (int)sizeof path) {
+        return 1;
+    }
+    FILE *matrix = fopen(path, "wb");
+    if (matrix == NULL) {
+        fprintf(stderr, "%s: cannot write %s\n", cfg->name, path);
+        return 1;
+    }
+    if (snprintf(path, sizeof path, "%s/%s", argv[1], cfg->trace_file) >= (int)sizeof path) {
+        fclose(matrix);
+        return 1;
+    }
+    FILE *trace = fopen(path, "wb");
+    if (trace == NULL) {
+        fprintf(stderr, "%s: cannot write %s\n", cfg->name, path);
+        fclose(matrix);
+        return 1;
+    }
+    fputs("scenario,controller,itae,final_abs_error,settling_s,max_abs_u,kp,kd,ki,diverged\n", matrix);
+    fputs(cfg->trace_header, trace);
+
+    double worst_ratio = 0.0;
+    int worse = 0;
+    int any_diverged = 0;
+    printf("%s: %d scenarios x fixed/adaptive, 63 parameters, dt=%g s, %u steps\n", cfg->banner, cfg->scenarios,
+           (double)cfg->dt, cfg->steps);
+    printf("scenario          fixed_ITAE  adaptive_ITAE\n");
+    for (int scenario = 0; scenario < cfg->scenarios; ++scenario) {
+        run_metrics fixed = cfg->simulate(scenario, 0, 0U, trace);
+        run_metrics adaptive = cfg->simulate(scenario, 1, cfg->seed_base + (uint32_t)scenario, trace);
+        const run_metrics rows[2] = {fixed, adaptive};
+        for (int controller = 0; controller < 2; ++controller) {
+            const run_metrics *m = &rows[controller];
+            fprintf(matrix, "%s,%s,%.6f,%.6g,%.4f,%.6g,%.6g,%.6g,%.6g,%d\n", cfg->scenario_name(scenario),
+                    controller == 0 ? "fixed" : "adaptive", m->itae, m->final_abs_error, m->settling_s,
+                    m->max_abs_u, (double)m->kp, (double)m->kd, (double)m->ki, m->diverged);
+            any_diverged |= m->diverged;
+        }
+        const double ratio = fixed.itae > 0.0 ? adaptive.itae / fixed.itae : 1.0;
+        if (ratio > worst_ratio) {
+            worst_ratio = ratio;
+        }
+        if (ratio > 1.0001 || adaptive.diverged) {
+            worse = 1;
+        }
+        printf("%-16s  %10.2f  %12.2f\n", cfg->scenario_name(scenario), fixed.itae, adaptive.itae);
+    }
+    fclose(matrix);
+    fclose(trace);
+    printf("worst ITAE ratio adaptive/fixed = %.4f\n", worst_ratio);
+    printf("adaptive never worse than fixed: %s\n", (!worse && !any_diverged) ? "yes" : "no");
+    return (!worse && !any_diverged) ? 0 : 1;
+}
