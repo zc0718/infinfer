@@ -6,6 +6,8 @@
 #include <vector>
 
 #include <infinfer/infinfer.h>
+
+#include "graph_f32_helpers.hpp"
 // Conan::ImportEnd
 
 /*!
@@ -24,20 +26,6 @@
  */
 
 namespace {
-
-infr_tensor make_tensor(float* data, uint32_t rank, const uint32_t* dims) {
-    infr_tensor t{};
-    t.data = data;
-    t.dtype = INFR_DTYPE_F32;
-    t.quant.kind = INFR_QUANT_NONE;
-    t.shape.rank = static_cast<uint8_t>(rank);
-    t.shape.elem_count = 1U;
-    for (uint32_t a = 0U; a < rank; ++a) {
-        t.shape.dims[a] = dims[a];
-        t.shape.elem_count *= dims[a];
-    }
-    return t;
-}
 
 } // namespace
 

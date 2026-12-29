@@ -218,6 +218,36 @@ SyntheticNode input_node(std::uint32_t slot_index) {
     return node;
 }
 
+std::vector<unsigned char> make_relu_reuse_blob(std::uint32_t extent) {
+    const std::vector<SyntheticSlot> slots = {
+        runtime_slot("x", extent),
+        runtime_slot("y", extent),
+        runtime_slot("z", extent),
+        runtime_slot("w", extent),
+    };
+    std::vector<SyntheticNode> nodes;
+    nodes.push_back(input_node(0U));
+    SyntheticNode first;
+    first.op = kOpActivation;
+    first.act = kActRelu;
+    first.inputs = {0U};
+    first.outputs = {1U};
+    nodes.push_back(first);
+    SyntheticNode second = first;
+    second.inputs = {1U};
+    second.outputs = {2U};
+    nodes.push_back(second);
+    SyntheticNode third = first;
+    third.inputs = {0U};
+    third.outputs = {3U};
+    nodes.push_back(third);
+    SyntheticNode out;
+    out.op = kOpOutput;
+    out.inputs = {3U};
+    nodes.push_back(out);
+    return make_v4_blob(slots, nodes);
+}
+
 } // namespace
 
 TEST(GraphBlobBridge, K2LowersActivationsAndReproducesTheCommittedExpectation) {
@@ -1317,34 +1347,7 @@ TEST(GraphBlobBridge, PlanPreflightReportsNeedsAgainstProfileCaps) {
 }
 
 TEST(GraphBlobBridge, PlanReportP1ReusesNonOverlappingWorkspaceSlots) {
-    std::vector<SyntheticSlot> slots = {
-        runtime_slot("x", 1U),
-        runtime_slot("y", 1U),
-        runtime_slot("z", 1U),
-        runtime_slot("w", 1U),
-    };
-    std::vector<SyntheticNode> nodes;
-    nodes.push_back(input_node(0U));
-    SyntheticNode first;
-    first.op = kOpActivation;
-    first.act = kActRelu;
-    first.inputs = {0U};
-    first.outputs = {1U};
-    nodes.push_back(first);
-    SyntheticNode second = first;
-    second.inputs = {1U};
-    second.outputs = {2U};
-    nodes.push_back(second);
-    SyntheticNode third = first;
-    third.inputs = {0U};
-    third.outputs = {3U};
-    nodes.push_back(third);
-    SyntheticNode out;
-    out.op = kOpOutput;
-    out.inputs = {3U};
-    nodes.push_back(out);
-
-    const auto bytes = make_v4_blob(slots, nodes);
+    const auto bytes = make_relu_reuse_blob(1U);
     infr_blob_graph blob{};
     ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
 
@@ -1945,34 +1948,7 @@ TEST(GraphBlobBridge, PlanReportP4RecordsVendorDecisionAndKeepsTables) {
 
 TEST(GraphBlobBridge, RuntimeReuseMatchesP1WorkspacePeak) {
     ASSERT_EQ(INFR_OK, infr_kernel_init());
-    std::vector<SyntheticSlot> slots = {
-        runtime_slot("x", 1U),
-        runtime_slot("y", 1U),
-        runtime_slot("z", 1U),
-        runtime_slot("w", 1U),
-    };
-    std::vector<SyntheticNode> nodes;
-    nodes.push_back(input_node(0U));
-    SyntheticNode first;
-    first.op = kOpActivation;
-    first.act = kActRelu;
-    first.inputs = {0U};
-    first.outputs = {1U};
-    nodes.push_back(first);
-    SyntheticNode second = first;
-    second.inputs = {1U};
-    second.outputs = {2U};
-    nodes.push_back(second);
-    SyntheticNode third = first;
-    third.inputs = {0U};
-    third.outputs = {3U};
-    nodes.push_back(third);
-    SyntheticNode out;
-    out.op = kOpOutput;
-    out.inputs = {3U};
-    nodes.push_back(out);
-
-    const auto bytes = make_v4_blob(slots, nodes);
+    const auto bytes = make_relu_reuse_blob(1U);
     infr_blob_graph blob{};
     ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
     infr_plan_options options{};
@@ -2139,34 +2115,7 @@ TEST(GraphBlobBridge, RuntimeReuseFallsBackBeyondBoundedTracker) {
 
 TEST(GraphBlobBridge, RuntimeReuseFallsBackBeyondCompactByteBound) {
     ASSERT_EQ(INFR_OK, infr_kernel_init());
-    std::vector<SyntheticSlot> slots = {
-        runtime_slot("x", 65536U),
-        runtime_slot("y", 65536U),
-        runtime_slot("z", 65536U),
-        runtime_slot("w", 65536U),
-    };
-    std::vector<SyntheticNode> nodes;
-    nodes.push_back(input_node(0U));
-    SyntheticNode first;
-    first.op = kOpActivation;
-    first.act = kActRelu;
-    first.inputs = {0U};
-    first.outputs = {1U};
-    nodes.push_back(first);
-    SyntheticNode second = first;
-    second.inputs = {1U};
-    second.outputs = {2U};
-    nodes.push_back(second);
-    SyntheticNode third = first;
-    third.inputs = {0U};
-    third.outputs = {3U};
-    nodes.push_back(third);
-    SyntheticNode out;
-    out.op = kOpOutput;
-    out.inputs = {3U};
-    nodes.push_back(out);
-
-    const auto bytes = make_v4_blob(slots, nodes);
+    const auto bytes = make_relu_reuse_blob(65536U);
     infr_blob_graph blob{};
     ASSERT_EQ(INFR_OK, infr_blob_graph_open(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &blob));
     infr_plan_options options{};
