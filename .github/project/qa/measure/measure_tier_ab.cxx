@@ -101,7 +101,8 @@ double time_conv(const Shape &s, infr_tier tier, std::vector<float> *out_snapsho
      * magnitude slower, and the emulator control only needs a ratio.
      *
      * 重复次数取自环境变量：模拟运行慢几个数量级，而模拟器的对照只需要一个比值。 */
-    const int reps = std::getenv("INFR_MB_REPS") != nullptr ? std::atoi(std::getenv("INFR_MB_REPS")) : 7;
+    const char* reps_env = std::getenv("INFR_MB_REPS");
+    const int reps = reps_env != nullptr ? std::atoi(reps_env) : 7;
     for (int rep = 0; rep < reps; ++rep) {
         const auto t0 = std::chrono::steady_clock::now();
         const infr_status st = infr_conv2d_f32(&input, &filter, nullptr, &params, &output, &ws);

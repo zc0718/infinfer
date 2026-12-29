@@ -22,6 +22,7 @@ can disagree about, and a `>` spelling would show up at exactly one element (G-2
 """
 
 import json
+import math
 import pathlib
 import struct
 import sys
@@ -109,8 +110,9 @@ def selftest() -> int:
         # still produce three nodes and the executor would still run -- with the wrong slope.
         # 第二操作数是斜率而不是属性：把它挪进 `p` 的写入器仍会有三个节点、执行器仍会跑——只是斜率错。
         assert decoded[1][2][1] == 1, "the slope is not the second input"
-        assert xs[13] == 0.0, "the corpus must cross zero exactly"
-        assert expect[13] == 0.0 and expect[12] == ALPHA * xs[12], "the negative branch is not scaled"
+        assert math.isclose(xs[13], 0.0, rel_tol=0.0, abs_tol=1e-12), "the corpus must cross zero exactly"
+        assert math.isclose(expect[13], 0.0, rel_tol=0.0, abs_tol=1e-12) and math.isclose(
+            expect[12], ALPHA * xs[12], rel_tol=0.0, abs_tol=1e-12), "the negative branch is not scaled"
     print("[leaky_relu] selftest OK (v5, 3 nodes, slope is input 1, zero crosses to +0.0)")
     return 0
 

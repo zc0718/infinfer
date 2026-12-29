@@ -134,6 +134,12 @@ static int measure_i8(unsigned n, unsigned k, unsigned dw, unsigned c, unsigned 
     float *w_scales = (float *)calloc(out_c, sizeof(float));
     uint8_t *arena = (uint8_t *)calloc(1U << 20, 1U);
     if (in == NULL || w == NULL || out == NULL || bias == NULL || w_scales == NULL || arena == NULL) {
+        free(in);
+        free(w);
+        free(out);
+        free(bias);
+        free(w_scales);
+        free(arena);
         return 4;
     }
     for (size_t i = 0; i < in_count; ++i) {
@@ -175,6 +181,12 @@ static int measure_i8(unsigned n, unsigned k, unsigned dw, unsigned c, unsigned 
     if (infr_tensor_init(&ti, in, INFR_DTYPE_I8, &is) != INFR_OK ||
         infr_tensor_init(&tf, w, INFR_DTYPE_I8, &fs) != INFR_OK ||
         infr_tensor_init(&to, out, INFR_DTYPE_I8, &os) != INFR_OK) {
+        free(in);
+        free(w);
+        free(out);
+        free(bias);
+        free(w_scales);
+        free(arena);
         return 5;
     }
     /* Scales chosen so the output does **not** saturate: a saturated checksum is a constant and
@@ -206,6 +218,12 @@ static int measure_i8(unsigned n, unsigned k, unsigned dw, unsigned c, unsigned 
 
     infr_workspace ws;
     if (infr_workspace_init(&ws, arena, 1U << 20) != INFR_OK) {
+        free(in);
+        free(w);
+        free(out);
+        free(bias);
+        free(w_scales);
+        free(arena);
         return 6;
     }
 
@@ -326,6 +344,10 @@ int main(int argc, char **argv) {
     float *out = (float *)calloc(out_count, sizeof(float));
     float *arena = (float *)calloc(1U << 20, 1U);
     if (in == NULL || w == NULL || out == NULL || arena == NULL) {
+        free(in);
+        free(w);
+        free(out);
+        free(arena);
         return 4;
     }
     for (size_t i = 0; i < in_count; ++i) {
@@ -363,10 +385,18 @@ int main(int argc, char **argv) {
     if (infr_tensor_init(&ti, in, INFR_DTYPE_F32, &is) != INFR_OK ||
         infr_tensor_init(&tf, w, INFR_DTYPE_F32, &fs) != INFR_OK ||
         infr_tensor_init(&to, out, INFR_DTYPE_F32, &os) != INFR_OK) {
+        free(in);
+        free(w);
+        free(out);
+        free(arena);
         return 5;
     }
     infr_workspace ws;
     if (infr_workspace_init(&ws, arena, 1U << 20) != INFR_OK) {
+        free(in);
+        free(w);
+        free(out);
+        free(arena);
         return 6;
     }
 
@@ -436,6 +466,10 @@ int main(int argc, char **argv) {
         ps.elem_count = (uint32_t)elems;
         infr_tensor po;
         if (infr_tensor_init(&po, out, INFR_DTYPE_F32, &ps) != INFR_OK) {
+            free(in);
+            free(w);
+            free(out);
+            free(arena);
             return 5;
         }
         infr_status prc;

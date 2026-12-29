@@ -186,8 +186,12 @@ def check(root, data):
         else:
             reported.append(f"{pattern}: not tracked")
 
-    # P2 -- the ignore file, so `git add -A` cannot pick it up either.
-    ignore_path = root / data.get("ignore_file", ".gitignore")
+    # P2 -- the ignore file, so `git add -A` cannot pick it up either. The path is fixed so
+    # repository JSON cannot redirect this gate's read outside the tree.
+    ignore_name = data.get("ignore_file", ".gitignore")
+    if ignore_name != ".gitignore":
+        problems.append("procdocs: ignore_file must be '.gitignore'")
+    ignore_path = root / ".gitignore"
     try:
         ignore_text = ignore_path.read_text(encoding="utf-8")
     except OSError as exc:

@@ -21,7 +21,7 @@ cd "$(dirname "$0")/../.." || exit 1
 
 # docannot and census read YAML; the hook has no step of its own to install it.
 if ! python3 -c "import yaml" >/dev/null 2>&1; then
-    python3 -m pip install --quiet pyyaml || {
+    python3 -m pip install --quiet --only-binary :all: pyyaml || {
         echo "::error::ci.sh could not install pyyaml, so the YAML-reading gates cannot run"
         exit 1
     }

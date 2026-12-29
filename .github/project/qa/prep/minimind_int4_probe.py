@@ -49,6 +49,7 @@ TOKENS = [1, 5, 9, 3]
 GROUP = 32
 OFFSET = 8
 MAX_ABS_TOLERANCE = 0.1
+MAX_LAYERS = 64
 BLOCK_MATRICES = (
     ("self_attn.q_proj.weight", "w_q{layer}"),
     ("self_attn.k_proj.weight", "w_k{layer}"),
@@ -133,6 +134,8 @@ def build_graph(config: dict, tensors: dict, weights_path: pathlib.Path, payload
     b = plan_probe._expected_config(config)
     hidden = b["hidden"]
     layers = b["layers"]
+    if not isinstance(layers, int) or not 1 <= layers <= MAX_LAYERS:
+        raise ValueError(f"config layer count {layers!r} is outside 1..{MAX_LAYERS}")
     heads = b["heads"]
     kv_heads = b["kv_heads"]
     head_dim = b["head_dim"]
@@ -177,7 +180,9 @@ def build_graph(config: dict, tensors: dict, weights_path: pathlib.Path, payload
              f32_bytes(np.ones((positions, intermediate), dtype=np.float32)), blobfmt.DTYPE_F32)
     constant("tok", [positions], struct.pack(f"<{positions}i", *tokens), blobfmt.DTYPE_I32)
 
-    for layer in range(layers):
+    for layer in range(MAX_LAYERS):
+        if layer >= layers:
+            break
         prefix = f"model.layers.{layer}."
         for name, slot in (
                 ("input_layernorm.weight", f"w_in{layer}"),
@@ -205,7 +210,9 @@ def build_graph(config: dict, tensors: dict, weights_path: pathlib.Path, payload
 
     hidden_state = runtime("h_in", [positions, hidden])
     node("embedding", ["emb_tok", "tok"], [hidden_state], (positions, 0, 0, 0))
-    for layer in range(layers):
+    for layer in range(MAX_LAYERS):
+        if layer >= layers:
+            break
         tag = str(layer)
         normed = runtime("nrm" + tag, [positions, hidden])
         node("rms_norm", [hidden_state, f"w_in{layer}"], [normed], (eps_bits, 0, 0, 0))
@@ -296,6 +303,9 @@ def probe(model_dir: pathlib.Path, tokens: list[int] | None = None,
     tensors, payload_start = plan_probe.read_safetensors(weights_path)
     positions = len(tokens)
     b = plan_probe._expected_config(config)
+    layers = b["layers"]
+    if not isinstance(layers, int) or not 1 <= layers <= MAX_LAYERS:
+        raise ValueError(f"config layer count {layers!r} is outside 1..{MAX_LAYERS}")
 
     model = AutoModelForCausalLM.from_pretrained(
         str(model_dir), local_files_only=True, dtype=torch.float32,
@@ -307,7 +317,9 @@ def probe(model_dir: pathlib.Path, tokens: list[int] | None = None,
     packed_bytes = 0
     scale_bytes = 0
     dequantised_bytes = 0
-    for layer in range(b["layers"]):
+    for layer in range(MAX_LAYERS):
+        if layer >= layers:
+            break
         prefix = f"model.layers.{layer}."
         for tail, _slot in BLOCK_MATRICES:
             full = prefix + tail

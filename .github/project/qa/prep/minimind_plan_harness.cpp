@@ -19,6 +19,10 @@ namespace {
 struct Bytes {
     unsigned char* data = nullptr;
     std::uint32_t size = 0U;
+    Bytes() = default;
+    ~Bytes() { std::free(data); }
+    Bytes(const Bytes&) = delete;
+    Bytes& operator=(const Bytes&) = delete;
 };
 
 bool read_file(const char* path, Bytes* out) {
@@ -91,7 +95,6 @@ int main(int argc, char** argv) {
     std::printf("capacity_nodes=%u\n", static_cast<unsigned>(INFR_GRAPH_MAX_NODES));
     std::printf("open_rc=%d\n", static_cast<int>(open_status));
     if (open_status != INFR_OK) {
-        std::free(image.data);
         return 0;
     }
 
@@ -240,7 +243,5 @@ int main(int argc, char** argv) {
         std::free(state_mem);
     }
 
-    std::free(image.data);
-    std::free(weights.data);
     return 0;
 }

@@ -433,7 +433,7 @@ def build(out_dir: pathlib.Path, sample_count: int):
             offset=slots[w_index]["payload"]).reshape(slots[w_index]["dims"][: slots[w_index]["rank"]])
         flat = filter_values.reshape(filter_values.shape[0], -1)
         per_channel = np.max(np.abs(flat), axis=1) / 127.0
-        per_channel[per_channel == 0.0] = 1.0
+        per_channel[np.isclose(per_channel, 0.0, rtol=0.0, atol=1e-12)] = 1.0
         bias_scale[b_index] = (in_scale * per_channel).astype(np.float64)
 
     # A convolution filter is the **second operand of a conv node**, not "any rank-4 constant": a
@@ -496,7 +496,7 @@ def build(out_dir: pathlib.Path, sample_count: int):
             block = raw.reshape(dims)
             flat = block.reshape(block.shape[0], -1)
             per_channel = np.max(np.abs(flat), axis=1) / 127.0
-            per_channel[per_channel == 0.0] = 1.0
+            per_channel[np.isclose(per_channel, 0.0, rtol=0.0, atol=1e-12)] = 1.0
             quantised = np.clip(np.round(flat / per_channel[:, None]), -127, 127).astype(np.int8)
             quant = {"kind": "channel", "scale": float(per_channel[0]), "zero_point": 0,
                      "channel_scales": [float(value) for value in per_channel]}

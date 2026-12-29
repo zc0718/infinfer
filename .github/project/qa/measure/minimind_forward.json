@@ -6,7 +6,7 @@
   "date": "2026-12-24",
   "claim_level": "real-model F16 forward accuracy on host; below L4/L5; no chip performance claim",
   "source_script": ".github/project/qa/prep/minimind_forward_probe.py",
-  "source_script_sha256": "f6c93417be85435bd89afc9b200ac2493dac6eebc885e99e7940df6797f9a97a",
+  "source_script_sha256": "ba6b6d6111896acd10a2a61f047560dbbf194cb793701982711ae7eddc716867",
   "source_harness": ".github/project/qa/prep/minimind_plan_harness.cpp",
   "model": {
     "id": "minimind-3",

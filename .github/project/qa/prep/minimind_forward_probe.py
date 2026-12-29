@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 
+MAX_VOCAB = 1_000_000
 HERE = pathlib.Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
@@ -137,6 +138,8 @@ def _reference_logits(model_dir: pathlib.Path, tokens: list[int]) -> tuple[list[
 
 def _compare(actual: list[float], reference: list[float],
              vocab: int) -> tuple[float, float, list[int], list[int]]:
+    if not isinstance(vocab, int) or not 1 <= vocab <= MAX_VOCAB:
+        raise ValueError(f"vocab size {vocab!r} is outside 1..{MAX_VOCAB}")
     if len(actual) != len(reference):
         raise ValueError(f"logits length {len(actual)} != reference {len(reference)}")
     max_abs = 0.0
@@ -147,8 +150,8 @@ def _compare(actual: list[float], reference: list[float],
         offset = position * vocab
         slice_actual = actual[offset:offset + vocab]
         slice_reference = reference[offset:offset + vocab]
-        actual_argmax.append(max(range(vocab), key=lambda index: slice_actual[index]))
-        reference_argmax.append(max(range(vocab), key=lambda index: slice_reference[index]))
+        actual_argmax.append(max(enumerate(slice_actual), key=lambda item: item[1])[0])
+        reference_argmax.append(max(enumerate(slice_reference), key=lambda item: item[1])[0])
     for got, expected in zip(actual, reference):
         diff = abs(got - expected)
         max_abs = max(max_abs, diff)

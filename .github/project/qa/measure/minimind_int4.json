@@ -6,7 +6,7 @@
   "date": "2026-12-24",
   "claim_level": "real-model INT4 weight-only forward accuracy on host; below L4/L5; no chip performance claim",
   "source_script": ".github/project/qa/prep/minimind_int4_probe.py",
-  "source_script_sha256": "8d1450b46314196d71f4c83b85dec5a578ce5d3fcc7c25c037e33c9e994d92b1",
+  "source_script_sha256": "2457724b7982c0dfd6b8e056d1b11f633fe37965336d6523ea72499fd93a9ba8",
   "source_harness": ".github/project/qa/prep/minimind_plan_harness.cpp",
   "model": {
     "id": "minimind-3",

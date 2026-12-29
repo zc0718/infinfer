@@ -84,6 +84,14 @@ static int bits_equal(float a, float b) {
     return x == y;
 }
 
+/* Without libm, inspect the exponent bits instead of `v - v`: all-ones exponent means
+ * infinity or NaN, and every other exponent is finite. */
+static int is_finite_bits(float v) {
+    uint32_t x;
+    memcpy(&x, &v, sizeof x);
+    return (x & 0x7F800000U) != 0x7F800000U;
+}
+
 /* Relative window for the accumulating cells. The measured worst cases on the targets this runs on
  * are fc 1.024e-06 and sum 1.756e-06 (gaps G-57, G-60), so 4e-06 sits above them rather than being
  * a number chosen to make the run pass. A `1.0` floor keeps it from becoming an absolute-zero test
@@ -102,12 +110,12 @@ static int within_window(float a, float b) {
      * 一个合法地回答 `inf` 的格（零点的 rsqrt）会被报成"与自己不一致"。非有限值上唯一
      * 诚实的判据是逐位相等——两行在这里也正是这么答的（`+inf`，负输入给规范静默 NaN）。 */
     /* `isfinite` is out: the chain links without libm on purpose (the images are already as
-     * small as the linker can make them). `v - v == 0` is true for every finite value and false
-     * for both infinity and NaN, which is exactly the predicate needed.
+     * small as the linker can make them). Test the exponent bits directly: a finite value has an
+     * exponent other than all ones, which covers both infinity and NaN without libm.
      *
-     * 不用 `isfinite`：本链刻意不链接 libm（镜像已经压到链接器能压的最小）。`v - v == 0`
-     * 对每个有限值为真、对无穷与 NaN 都为假，正是需要的判据。 */
-    if (!(a - a == 0.0f) || !(b - b == 0.0f)) {
+     * 不用 `isfinite`：本链刻意不链接 libm（镜像已经压到链接器能压的最小）。直接检查指数位：
+     * 有限值的指数位不是全 1，这样无需 libm 也同时覆盖无穷与 NaN。 */
+    if (!is_finite_bits(a) || !is_finite_bits(b)) {
         return bits_equal(a, b);
     }
     float d = a > b ? a - b : b - a;

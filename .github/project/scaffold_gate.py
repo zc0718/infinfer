@@ -108,12 +108,23 @@ def undo_patch(local, patch_rel):
     if not rels:
         return None, f"G6 {patch_rel}: the patch carries no file sections"
     work = Path(tempfile.mkdtemp(prefix="scaffold-undo-"))
+    local_root = Path(local).resolve()
     for rel in rels:
-        src = Path(local) / rel
+        rel_path = Path(rel)
+        if rel_path.is_absolute() or ".." in rel_path.parts:
+            shutil.rmtree(work, ignore_errors=True)
+            return None, f"G6 {rel}: named by {patch_rel} escapes the tree"
+        src = (local_root / rel_path).resolve()
+        try:
+            src.relative_to(local_root)
+        except ValueError:
+            shutil.rmtree(work, ignore_errors=True)
+            return None, f"G6 {rel}: named by {patch_rel} resolves outside the tree"
         if not src.is_file():
+            shutil.rmtree(work, ignore_errors=True)
             return None, f"G6 {rel}: named by {patch_rel} but missing locally"
-        (work / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, work / rel)
+        (work / rel_path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, work / rel_path)
     done = subprocess.run(
         ["patch", "-R", "-p1", "--no-backup-if-mismatch", "-i", str(patch_file)],
         cwd=work,

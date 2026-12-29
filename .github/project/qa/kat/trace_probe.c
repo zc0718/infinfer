@@ -20,6 +20,9 @@
  * 另一个问题，但它不能再被含糊带过。
  */
 
+#include <math.h>
+#include <stdint.h>
+
 #include "infinfer/infinfer.h"
 
 #ifndef TRACE_SET
@@ -61,7 +64,7 @@ static float trace_value(int index, int column)
     case 3: /* subnormal and signed zero: flush / slow paths */
         return (column == 0) ? 1e-40f : -0.0f;
     case 4: /* NaN and +-inf: the special-value branches */
-        return (column == 0) ? (0.0f / 0.0f) : ((index & 1) ? (1.0f / 0.0f) : (-1.0f / 0.0f));
+        return (column == 0) ? NAN : ((index & 1) ? INFINITY : -INFINITY);
     case 5: /* the +-88 boundary of the nonlinearities */
         return (column == 0) ? 88.0f : -88.0f;
     default: /* a dense sweep of one octave: the boring control */
@@ -131,7 +134,7 @@ static void trace_exit(int code)
     block[0] = 0x20026u;
     block[1] = (unsigned)code;
     register unsigned r0 __asm__("r0") = 0x20u;
-    register unsigned r1 __asm__("r1") = (unsigned)(void *)block;
+    register unsigned r1 __asm__("r1") = (unsigned)(uintptr_t)block;
     __asm__ volatile("bkpt 0xAB" : : "r"(r0), "r"(r1) : "memory");
     for (;;) {
     }

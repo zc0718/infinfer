@@ -200,6 +200,9 @@ def check(root, data, ci_path=None, toolchains_path=None, emitter_path=None):
 
         # C2 -- the basis commit has to be real and still reachable.
         commit = str(claim["commit"])
+        if not re.fullmatch(r"[0-9a-fA-F]{7,64}", commit):
+            problems.append(f"claim: {where} cites malformed commit '{commit}'")
+            continue
         if not history_ok:
             print(f"[claim]   {where}: '{commit}' cannot be verified in this shallow checkout")
             continue

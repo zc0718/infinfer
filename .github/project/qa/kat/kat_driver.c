@@ -13,6 +13,7 @@
 #include <infinfer/kernel/kernel.h>
 
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -1085,7 +1086,7 @@ static void kat_exit(int code) {
     block[1] = (unsigned)code;
     {
         register unsigned r0 __asm__("r0") = 0x20u;
-        register unsigned r1 __asm__("r1") = (unsigned)(void *)block;
+        register unsigned r1 __asm__("r1") = (unsigned)(uintptr_t)block;
         __asm__ volatile("bkpt 0xAB" : : "r"(r0), "r"(r1) : "memory");
     }
     for (;;) {

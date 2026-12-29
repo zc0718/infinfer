@@ -105,7 +105,8 @@ double time_ours(const Shape &s, const std::vector<float> &in, const std::vector
 
     (void)infr_conv2d_f32(&input, &filter, nullptr, &params, &output, &ws);
     double best = 0.0;
-    const int reps = std::getenv("INFR_MB_REPS") != nullptr ? std::atoi(std::getenv("INFR_MB_REPS")) : 7;
+    const char* reps_env = std::getenv("INFR_MB_REPS");
+    const int reps = reps_env != nullptr ? std::atoi(reps_env) : 7;
     for (int rep = 0; rep < reps; ++rep) {
         const auto t0 = std::chrono::steady_clock::now();
         const infr_status st = infr_conv2d_f32(&input, &filter, nullptr, &params, &output, &ws);
@@ -213,7 +214,8 @@ double time_xnnpack(const Shape &s, const std::vector<float> &in, const std::vec
 
     (void)xnn_invoke_runtime(runtime);
     double best = 0.0;
-    const int reps = std::getenv("INFR_MB_REPS") != nullptr ? std::atoi(std::getenv("INFR_MB_REPS")) : 7;
+    const char* reps_env = std::getenv("INFR_MB_REPS");
+    const int reps = reps_env != nullptr ? std::atoi(reps_env) : 7;
     for (int rep = 0; rep < reps; ++rep) {
         const auto t0 = std::chrono::steady_clock::now();
         status = xnn_invoke_runtime(runtime);

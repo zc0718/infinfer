@@ -240,7 +240,6 @@ def selftest() -> int:
     failures = 0
 
     def expect(label, mutated, phrase):
-        nonlocal failures
         problems = check(*mutated)
         if phrase is None:
             ok = not problems
@@ -248,41 +247,41 @@ def selftest() -> int:
             ok = any(phrase in problem for problem in problems)
         if ok:
             print(f"[llm-coverage:selftest] PASS {label}")
-        else:
-            failures += 1
-            print(f"[llm-coverage:selftest] FAIL {label}: {problems}")
+            return 0
+        print(f"[llm-coverage:selftest] FAIL {label}: {problems}")
+        return 1
 
     def base():
         return (copy.deepcopy(data), copy.deepcopy(landing), copy.deepcopy(dtype), doc_text)
 
-    expect("the accepted D-08 record is green", base(), None)
+    failures += expect("the accepted D-08 record is green", base(), None)
     bad = base()
     bad[0]["decision"]["scope_out"] = [x for x in bad[0]["decision"]["scope_out"] if x != "tokenizer"]
-    expect("removing tokenizer from scope_out is red", bad, "scope_out is missing")
+    failures += expect("removing tokenizer from scope_out is red", bad, "scope_out is missing")
     bad = base()
     bad[0]["canonical_model"] = "pythia-14m"
-    expect("promoting Pythia to canonical is red", bad, "pythia-14m cannot be the canonical")
+    failures += expect("promoting Pythia to canonical is red", bad, "pythia-14m cannot be the canonical")
     bad = base()
     bad[0]["models"][0]["features"]["gqa"] = "not_used"
-    expect("dropping a required canonical feature is red", bad, "must be supported")
+    failures += expect("dropping a required canonical feature is red", bad, "must be supported")
     bad = base()
     bad[0]["models"][0]["weight_bytes"] -= 1
-    expect("a wrong weight-byte count is red", bad, "must equal 2 * parameters")
+    failures += expect("a wrong weight-byte count is red", bad, "must equal 2 * parameters")
     bad = base()
     bad[0]["models"][0]["mcu_fit"] = True
-    expect("claiming an MCU fit for MiniMind is red", bad, "must be soc/mcu_fit=false")
+    failures += expect("claiming an MCU fit for MiniMind is red", bad, "must be soc/mcu_fit=false")
     bad = base()
     bad[0]["bf16_boundary"]["triggered"] = True
-    expect("triggering BF16 without a real consumer is red", bad, "triggered must stay false")
+    failures += expect("triggering BF16 without a real consumer is red", bad, "triggered must stay false")
     bad = base()
     bad[0]["models"][2]["features"]["gelu"] = "supported"
-    expect("hiding Pythia's GELU gap is red", bad, "gelu must be marked needs_op")
+    failures += expect("hiding Pythia's GELU gap is red", bad, "gelu must be marked needs_op")
     bad = base()
     bad = (bad[0], bad[1], bad[2], bad[3].replace("Pythia-14m", "removed"))
-    expect("a decision doc missing Pythia is red", bad, "decision doc lacks")
+    failures += expect("a decision doc missing Pythia is red", bad, "decision doc lacks")
 
     print(f"[llm-coverage:selftest] {'OK' if not failures else 'FAIL'} ({failures} failure(s))")
-    return 0 if not failures else 1
+    return int(failures != 0)
 
 
 def main() -> int:

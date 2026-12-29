@@ -113,7 +113,7 @@ static void finish(int code) {
     register unsigned r1 __asm__("r1");
     block[0] = 0x20026u;
     block[1] = (unsigned)code;
-    r1 = (unsigned)(void *)block;
+    r1 = (unsigned)(uintptr_t)block;
     __asm__ volatile("bkpt 0xab" : : "r"(r0), "r"(r1) : "memory");
     for (;;) {
     }

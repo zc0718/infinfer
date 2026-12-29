@@ -38,6 +38,7 @@ qemu-user 的时间永不采信（RVV 那次 `S=0.08`，ADR-008）；本脚本�
 import argparse
 import importlib.util
 import json
+import math
 import pathlib
 import re
 import shutil
@@ -212,7 +213,7 @@ def verdict_f32(f0, f1):
         print("[qemu-face] REFUSED: F1 did not report a deviation (built without the switch?)",
               file=sys.stderr)
         return False
-    if f1["worst_rel"] == 0.0:
+    if math.isclose(f1["worst_rel"], 0.0, rel_tol=0.0, abs_tol=1e-12):
         # The same trap the Renode harness refuses: a face that produced the reference's bytes
         # exactly has not demonstrated a vendor path -- it has demonstrated that the code path
         # did not change.

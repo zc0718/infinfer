@@ -50,6 +50,9 @@ static infr_status kat_profile_fill_graph(uint8_t *graph, uint32_t slot_count) {
  * @since 0.1.0
  */
 
+static const uint32_t k_profile_input_slots[1] = {0U};
+static const uint32_t k_profile_output_slots[1] = {1U};
+
 infr_status kat_profile_run(kat_profile_result *result) {
     if (result == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -104,15 +107,13 @@ infr_status kat_profile_run(kat_profile_result *result) {
     slots[0].shape.dims[0] = 1U;
     slots[0].shape.dims[1] = 4U;
     slots[1] = slots[0];
-    uint32_t input_slots[1] = {0U};
-    uint32_t output_slots[1] = {1U};
     nodes[0].op = "input";
-    nodes[0].outputs = input_slots;
+    nodes[0].outputs = k_profile_input_slots;
     nodes[0].output_count = 1U;
     nodes[1].op = "output";
-    nodes[1].inputs = output_slots;
+    nodes[1].inputs = k_profile_output_slots;
     nodes[1].input_count = 1U;
-    nodes[1].outputs = output_slots;
+    nodes[1].outputs = k_profile_output_slots;
     nodes[1].output_count = 1U;
 
     infr_workspace workspace = {0};

@@ -104,7 +104,7 @@ static void semihost_exit(unsigned code) {
     block[1] = code;
     {
         register unsigned r0 __asm__("r0") = 0x20u; /* SYS_EXIT_EXTENDED */
-        register unsigned r1 __asm__("r1") = (unsigned)(void *)block;
+        register unsigned r1 __asm__("r1") = (unsigned)(uintptr_t)block;
         __asm__ volatile("bkpt 0xAB" : : "r"(r0), "r"(r1) : "memory");
     }
     for (;;) {

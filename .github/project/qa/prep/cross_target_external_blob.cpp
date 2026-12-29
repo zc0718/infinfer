@@ -23,6 +23,10 @@ constexpr std::uint32_t kWeightSlot = 1U;
 struct Bytes {
     unsigned char* data = nullptr;
     std::uint32_t size = 0U;
+    Bytes() = default;
+    ~Bytes() { std::free(data); }
+    Bytes(const Bytes&) = delete;
+    Bytes& operator=(const Bytes&) = delete;
 };
 
 bool read_file(const char* path, Bytes* out) {
@@ -96,6 +100,19 @@ int main(int argc, char** argv) {
     unsigned char* params = plan.param_bytes == 0U
                                 ? nullptr
                                 : static_cast<unsigned char*>(std::calloc(plan.param_bytes, 1U));
+    struct ArrayCleanup {
+        void* slots;
+        void* nodes;
+        void* edges;
+        void* params;
+        ~ArrayCleanup() {
+            std::free(slots);
+            std::free(nodes);
+            std::free(edges);
+            std::free(params);
+        }
+    } arrays{slots, nodes, edges, params};
+    (void)arrays;
     if ((slots == nullptr) || (nodes == nullptr) || (edges == nullptr) ||
         ((plan.param_bytes != 0U) && (params == nullptr))) {
         std::printf("CROSS_TARGET_ERROR alloc\n");
@@ -163,11 +180,5 @@ int main(int argc, char** argv) {
                 image.size, plan.external_count, static_cast<unsigned long long>(plan.external_bytes), state_used,
                 constants_copied, bits_of(output[0]), bits_of(output[kElements - 1U]),
                 static_cast<unsigned long long>(hash));
-    std::free(slots);
-    std::free(nodes);
-    std::free(edges);
-    std::free(params);
-    std::free(image.data);
-    std::free(weights.data);
     return 0;
 }

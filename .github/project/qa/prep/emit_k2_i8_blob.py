@@ -100,7 +100,7 @@ def as_f32(value):
 
 def quantize_multiplier(ratio):
     """Split a ratio into `(Q0.31 multiplier, shift)`, the way the reference kernels do."""
-    if not (ratio > 0.0) or ratio != ratio:
+    if not (ratio > 0.0) or math.isnan(ratio):
         return 0, 0
     mantissa, exponent = math.frexp(ratio)
     # `mantissa` is in [0.5, 1), so this lands in [2^30, 2^31) and only reaches 2^31 by rounding

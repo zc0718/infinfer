@@ -41,6 +41,8 @@ int main(int argc, char **argv) {
     unsigned char *src = (unsigned char *)malloc(bytes);
     unsigned char *dst = (unsigned char *)malloc(bytes);
     if (src == NULL || dst == NULL) {
+        free(src);
+        free(dst);
         return 4;
     }
     for (size_t i = 0; i < bytes; ++i) {

@@ -23,6 +23,7 @@ import argparse
 import glob
 import hashlib
 import json
+import math
 import os
 import pathlib
 import re
@@ -1048,7 +1049,7 @@ def emit_k5_headers():
         values = list(struct.unpack(f"<{len(raw_input) // 4}f", raw_input))
         expects = list(struct.unpack(f"<{len(raw_expect) // 4}f", raw_expect))
         for value in (*values, *expects):
-            if value != value or value in (float("inf"), float("-inf")):
+            if math.isnan(value) or math.isinf(value):
                 raise SystemExit(f"run_kat: {name} carries a non-finite float")
         input_max = max(input_max, len(values))
         expect_max = max(expect_max, len(expects))
