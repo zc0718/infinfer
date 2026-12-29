@@ -276,53 +276,15 @@ TEST(GraphBlobDetectorImportedI8, PicksTheSameBoxesAsTheFp32GraphOver32Inputs) {
                                   i8_out.size(), &i8_arena, &ws_i8, &err, &offsets))
             << err;
 
-        /* fp32 boxes and the class map, both by name. The class map needs a **prefix run**: the
-         * fp32 planner reuses arena buffers by liveness, so after the whole graph has run, that
-         * buffer may belong to a later node -- reading it post hoc is how the emitter series
-         * reported a score gap that was really two different tensors (G-352).
-         * fp32 的框与类分数图，都按名字取。类分数图需要**前缀运行**：fp32 规划器按存活复用 arena，
-         * 整张图跑完之后那块缓冲可能已经属于后面的节点——事后去读它，正是发射器那条用例报出过一个
-         * 「其实是两个不同张量」的分数差的由来（G-352）。 */
-        const auto fp32_boxes_slot = find_slot(fp32.slots, [](const infrb::Slot& slot) {
-            return slot.name == "cat_4";
-        });
-        const auto fp32_scores_slot = find_slot(fp32.slots, [](const infrb::Slot& slot) {
-            return slot.name == "conv2d_15";
-        });
-        ASSERT_NE(0xFFFFFFFFU, fp32_boxes_slot);
-        ASSERT_NE(0xFFFFFFFFU, fp32_scores_slot);
-        std::vector<float> fp32_boxes(static_cast<std::size_t>(kBoxes) * kCorners, 0.0F);
-        std::memcpy(fp32_boxes.data(), infrb::detail::slot_data(fp32, fp32_arena.data(), fp32_boxes_slot),
-                    fp32_boxes.size() * sizeof(float));
-
-        std::size_t score_node = fp32.nodes.size();
-        for (std::size_t index = 0; index < fp32.nodes.size(); ++index) {
-            const infrb::Node& node = fp32.nodes[index];
-            for (std::uint32_t k = 0; k < node.out_count; ++k) {
-                if (node.refs[node.in_count + k] == fp32_scores_slot) {
-                    score_node = index;
-                }
-            }
-        }
-        ASSERT_LT(score_node, fp32.nodes.size());
-        infrb::Blob prefix = fp32;
-        prefix.nodes.resize(score_node + 1U);
-        std::vector<float> prefix_arena(static_cast<std::size_t>(prefix.arena_floats), 0.0F);
-        alignas(8) std::uint8_t ws_c[65536] = {};
-        infr_workspace ws_prefix{};
-        ASSERT_EQ(INFR_OK, infr_workspace_init(&ws_prefix, ws_c, sizeof(ws_c)));
-        std::memcpy(infrb::detail::slot_data(prefix, prefix_arena.data(), infrb::input_slot(prefix)),
-                    image.data(), image.size() * sizeof(float));
-        ASSERT_TRUE(infrb::run(prefix, prefix_arena.data(), prefix_arena.size(), &ws_prefix, &err)) << err;
-        const float* fp32_score_map =
-            infrb::detail::slot_data(prefix, prefix_arena.data(), fp32_scores_slot);
-        std::vector<float> fp32_scores(kBoxes, 0.0F);
+        std::vector<float> fp32_boxes;
+        std::vector<float> fp32_scores;
+        ASSERT_TRUE(prepare_fp32_detector_outputs(&fp32, &fp32_arena, image, &err, &fp32_boxes, &fp32_scores)) << err;
         std::vector<float> i8_boxes;
         std::vector<float> i8_scores;
         std::vector<std::int32_t> fp32_selected;
         std::vector<std::int32_t> i8_selected;
-        decode_and_select(fp32_score_map, fp32_boxes, int8, boxes_i8, scores_i8, i8_arena, offsets, &fp32_scores,
-                          &i8_boxes, &i8_scores, &fp32_selected, &i8_selected);
+        decode_and_select(fp32_boxes, int8, boxes_i8, scores_i8, i8_arena, offsets, &fp32_scores, &i8_boxes,
+                          &i8_scores, &fp32_selected, &i8_selected);
         const float boxes_scale = int8.slots[boxes_i8].scale;
         const float boxes_zp = static_cast<float>(int8.slots[boxes_i8].zero_point);
         const float scores_scale = int8.slots[scores_i8].scale;

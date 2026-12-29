@@ -9,6 +9,8 @@
 #include <gtest/gtest.h>
 
 #include <infinfer/format/container.h>
+
+#include "container_test_support.hpp"
 // Conan::ImportEnd
 
 /*!
@@ -52,109 +54,14 @@ std::vector<std::uint8_t> read_bytes(const std::string &path) {
                                    std::istreambuf_iterator<char>());
 }
 
-// `int` in, `uint8_t` out: a braced list of unsigned literals would be a
-// narrowing conversion, which is a hard error rather than a warning, so the
-// cast lives here once. 入口收 `int`、出口是
-// `uint8_t`：无符号字面量的花括号列表是窄化转换（硬错而非告警），所以转换
-// 放在这一处。
-std::vector<std::uint8_t> bytes_of(std::initializer_list<int> values) {
-  std::vector<std::uint8_t> out;
-  out.reserve(values.size());
-  for (int value : values) {
-    out.push_back(static_cast<std::uint8_t>(value));
-  }
-  return out;
-}
-
-void put16(std::vector<std::uint8_t> &out, std::size_t at,
-           std::uint16_t value) {
-  std::memcpy(out.data() + at, &value, sizeof value);
-}
-
-void put32(std::vector<std::uint8_t> &out, std::size_t at,
-           std::uint32_t value) {
-  std::memcpy(out.data() + at, &value, sizeof value);
-}
-
-void put64(std::vector<std::uint8_t> &out, std::size_t at,
-           std::uint64_t value) {
-  std::memcpy(out.data() + at, &value, sizeof value);
-}
-
 std::uint64_t get64(const std::vector<std::uint8_t> &in, std::size_t at) {
   std::uint64_t value = 0;
   std::memcpy(&value, in.data() + at, sizeof value);
   return value;
 }
 
-// A section as this test writes it: type, flags and payload. `build` lays out
-// the offsets.
-struct SectionSpec {
-  std::uint32_t type;
-  std::uint32_t flags;
-  std::vector<std::uint8_t> payload;
-};
-
-// Builds a container with a correct section table: payloads follow the header,
-// each padded to eight bytes, and every CRC32 is computed over the payload as
-// written.
-std::vector<std::uint8_t> build(const std::vector<SectionSpec> &sections) {
-  const std::size_t header_size =
-      INFR_CONTAINER_HEADER_FIXED +
-      INFR_CONTAINER_SECTION_STRIDE * sections.size();
-  std::vector<std::uint8_t> out(header_size, 0);
-  out[0] = 'I';
-  out[1] = 'N';
-  out[2] = 'F';
-  out[3] = 'R';
-  put16(out, 4, 0);
-  put16(out, 6, 0);
-  put32(out, 8, static_cast<std::uint32_t>(header_size));
-  put32(out, 12, static_cast<std::uint32_t>(sections.size()));
-  for (std::size_t i = 0; i < sections.size(); ++i) {
-    const std::size_t entry =
-        INFR_CONTAINER_HEADER_FIXED + INFR_CONTAINER_SECTION_STRIDE * i;
-    // Pad *before* a payload, never after the last one: a trailing pad would be
-    // a region no section describes, which the reader refuses by design -- and
-    // the first version of this helper padded after every payload, so its own
-    // valid container failed the trailing check.
-    // 在载荷**之前**补齐，绝不在最后一段之后补：后者是一块没有任何段描述的区域，读取器按设计
-    // 拒绝它——本辅助函数的第一版就在每段之后补齐，于是它自己造的"合法"容器过不了尾随检查。
-    while (out.size() % 8U != 0U) {
-      out.push_back(0U);
-    }
-    const std::size_t offset = out.size();
-    out.insert(out.end(), sections[i].payload.begin(),
-               sections[i].payload.end());
-    put32(out, entry + 0U, sections[i].type);
-    put32(out, entry + 4U, sections[i].flags);
-    put64(out, entry + 8U, static_cast<std::uint64_t>(offset));
-    put64(out, entry + 16U,
-          static_cast<std::uint64_t>(sections[i].payload.size()));
-    put32(out, entry + 24U,
-          infr_container_crc32(
-              sections[i].payload.data(),
-              static_cast<std::uint32_t>(sections[i].payload.size())));
-  }
-  return out;
-}
-
-std::vector<std::uint8_t> graph_payload(std::initializer_list<int> body) {
-  std::vector<std::uint8_t> payload = {'I', 'N', 'F', 'R', 'K', 'A', 'T', '\0'};
-  const std::vector<std::uint8_t> tail = bytes_of(body);
-  payload.insert(payload.end(), tail.begin(), tail.end());
-  return payload;
-}
-
 std::vector<std::uint8_t> one_section_container() {
   return build({{INFR_SECTION_GRAPH, 1U, graph_payload({1, 2, 3, 4})}});
-}
-
-infr_status open_with(const std::vector<std::uint8_t> &bytes,
-                      const char **why) {
-  infr_container container{};
-  return infr_container_open(&container, bytes.data(),
-                             static_cast<std::uint32_t>(bytes.size()), why);
 }
 
 } // namespace

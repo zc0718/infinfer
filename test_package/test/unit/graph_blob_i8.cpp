@@ -573,56 +573,15 @@ TEST(GraphBlobI8, TheInt8DetectorSelectsTheSameBoxesOverThirtyTwoInputs) {
                                   i8_out.size(), &i8_arena, &ws_i8, &err, &offsets))
             << err;
 
-        /* Dequantise both answers, then take the class maximum per box -- the same reduction the
-         * fp32 case applies before NMS. */
-        std::vector<float> fp32_boxes(static_cast<std::size_t>(kBoxes) * kCorners, 0.0F);
-        std::vector<float> fp32_scores(kBoxes, 0.0F);
-        /* By name, not by shape -- see the comment above the int8 selection: `output_slot(fp32)` is
-         * the `output` node's fallback, which is `permute`, i.e. the DFL stack rather than a box.
-         * 按名字取，不按形状取——理由见上面 int8 选择处：`output_slot(fp32)` 拿到的是 `output`
-         * 节点的回落值 `permute`，那是 DFL 堆叠而不是框。 */
-        const auto fp32_boxes_slot = find_slot(fp32.slots, [](const infrb::Slot& slot) {
-            return slot.name == "cat_4";
-        });
-        const auto fp32_scores_slot = find_slot(fp32.slots, [](const infrb::Slot& slot) {
-            return slot.name == "conv2d_15";
-        });
-        ASSERT_NE(0xFFFFFFFFU, fp32_boxes_slot);
-        ASSERT_NE(0xFFFFFFFFU, fp32_scores_slot);
-        std::memcpy(fp32_boxes.data(), infrb::detail::slot_data(fp32, fp32_arena.data(), fp32_boxes_slot),
-                    fp32_boxes.size() * sizeof(float));
-        /* The class map comes from a **prefix run** that stops at the node producing it. The fp32
-         * planner reuses arena buffers by liveness, so after the whole graph has run, those bytes
-         * may belong to a later node -- reading them post hoc is how this test reported a score
-         * gap that was really two different tensors (G-352's caveat, hit again). Ending the graph
-         * at the class map keeps the buffer live, so what is read is what was computed. */
-        std::size_t score_node = fp32.nodes.size();
-        for (std::size_t index = 0; index < fp32.nodes.size(); ++index) {
-            const infrb::Node& node = fp32.nodes[index];
-            for (std::uint32_t k = 0; k < node.out_count; ++k) {
-                if (node.refs[node.in_count + k] == fp32_scores_slot) {
-                    score_node = index;
-                }
-            }
-        }
-        ASSERT_LT(score_node, fp32.nodes.size());
-        infrb::Blob prefix = fp32;
-        prefix.nodes.resize(score_node + 1U);
-        std::vector<float> prefix_arena(static_cast<std::size_t>(prefix.arena_floats), 0.0F);
-        alignas(8) std::uint8_t ws_c[65536] = {};
-        infr_workspace ws_prefix{};
-        ASSERT_EQ(INFR_OK, infr_workspace_init(&ws_prefix, ws_c, sizeof(ws_c)));
-        std::memcpy(infrb::detail::slot_data(prefix, prefix_arena.data(), infrb::input_slot(prefix)),
-                    image.data(), image.size() * sizeof(float));
-        ASSERT_TRUE(infrb::run(prefix, prefix_arena.data(), prefix_arena.size(), &ws_prefix, &err)) << err;
-        const float* fp32_score_map =
-            infrb::detail::slot_data(prefix, prefix_arena.data(), fp32_scores_slot);
+        std::vector<float> fp32_boxes;
+        std::vector<float> fp32_scores;
+        ASSERT_TRUE(prepare_fp32_detector_outputs(&fp32, &fp32_arena, image, &err, &fp32_boxes, &fp32_scores)) << err;
         std::vector<float> i8_boxes;
         std::vector<float> i8_scores;
         std::vector<std::int32_t> fp32_selected;
         std::vector<std::int32_t> i8_selected;
-        decode_and_select(fp32_score_map, fp32_boxes, int8, boxes_i8, scores_i8, i8_arena, offsets, &fp32_scores,
-                          &i8_boxes, &i8_scores, &fp32_selected, &i8_selected);
+        decode_and_select(fp32_boxes, int8, boxes_i8, scores_i8, i8_arena, offsets, &fp32_scores, &i8_boxes,
+                          &i8_scores, &fp32_selected, &i8_selected);
 
         if (sample == 0U) {
             /* ONNX Runtime's answer for this exact image (`ORT_DISABLE_ALL`, no fusion). It is here

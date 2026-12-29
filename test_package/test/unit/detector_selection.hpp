@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <string>
 #include <vector>
 
 #include <infinfer/infinfer.h>
@@ -38,22 +40,72 @@ inline std::vector<std::int32_t> select_boxes(const std::vector<float>& boxes, c
     return chosen;
 }
 
-inline void decode_and_select(const float* fp32_score_map, const std::vector<float>& fp32_boxes,
-                              const infrb::I8Blob& int8, std::uint32_t boxes_i8, std::uint32_t scores_i8,
+inline bool prepare_fp32_detector_outputs(infrb::Blob* fp32, std::vector<float>* fp32_arena,
+                                          const std::vector<float>& image, std::string* err,
+                                          std::vector<float>* boxes, std::vector<float>* scores) {
+    constexpr std::uint32_t kBoxes = 256U;
+    constexpr std::uint32_t kCorners = 4U;
+    std::uint32_t boxes_slot = 0xFFFFFFFFU;
+    std::uint32_t scores_slot = 0xFFFFFFFFU;
+    for (std::uint32_t index = 0; index < fp32->slots.size(); ++index) {
+        if (fp32->slots[index].name == "cat_4") {
+            boxes_slot = index;
+        }
+        if (fp32->slots[index].name == "conv2d_15") {
+            scores_slot = index;
+        }
+    }
+    if (boxes_slot == 0xFFFFFFFFU || scores_slot == 0xFFFFFFFFU) {
+        return false;
+    }
+    boxes->assign(static_cast<std::size_t>(kBoxes) * kCorners, 0.0F);
+    std::memcpy(boxes->data(), infrb::detail::slot_data(*fp32, fp32_arena->data(), boxes_slot),
+                boxes->size() * sizeof(float));
+    std::size_t score_node = fp32->nodes.size();
+    for (std::size_t index = 0; index < fp32->nodes.size(); ++index) {
+        const infrb::Node& node = fp32->nodes[index];
+        for (std::uint32_t k = 0; k < node.out_count; ++k) {
+            if (node.refs[node.in_count + k] == scores_slot) {
+                score_node = index;
+            }
+        }
+    }
+    if (score_node >= fp32->nodes.size()) {
+        return false;
+    }
+    infrb::Blob prefix = *fp32;
+    prefix.nodes.resize(score_node + 1U);
+    std::vector<float> prefix_arena(static_cast<std::size_t>(prefix.arena_floats), 0.0F);
+    alignas(8) std::uint8_t scratch[65536] = {};
+    infr_workspace workspace{};
+    if (infr_workspace_init(&workspace, scratch, sizeof(scratch)) != INFR_OK) {
+        return false;
+    }
+    std::memcpy(infrb::detail::slot_data(prefix, prefix_arena.data(), infrb::input_slot(prefix)), image.data(),
+                image.size() * sizeof(float));
+    if (!infrb::run(prefix, prefix_arena.data(), prefix_arena.size(), &workspace, err)) {
+        return false;
+    }
+    const float* score_map = infrb::detail::slot_data(prefix, prefix_arena.data(), scores_slot);
+    scores->assign(kBoxes, 0.0F);
+    for (std::uint32_t box = 0; box < kBoxes; ++box) {
+        float best = score_map[box * 3U];
+        for (std::uint32_t c = 1U; c < 3U; ++c) {
+            best = std::max(best, score_map[(box * 3U) + c]);
+        }
+        (*scores)[box] = best;
+    }
+    return true;
+}
+
+inline void decode_and_select(const std::vector<float>& fp32_boxes, const infrb::I8Blob& int8,
+                              std::uint32_t boxes_i8, std::uint32_t scores_i8,
                               const std::vector<unsigned char>& i8_arena, const std::vector<std::size_t>& offsets,
                               std::vector<float>* fp32_scores, std::vector<float>* i8_boxes,
                               std::vector<float>* i8_scores, std::vector<std::int32_t>* fp32_selected,
                               std::vector<std::int32_t>* i8_selected) {
     constexpr std::uint32_t kBoxes = 256U;
     constexpr std::uint32_t kCorners = 4U;
-    for (std::uint32_t box = 0; box < kBoxes; ++box) {
-        float best = fp32_score_map[box * 3U];
-        for (std::uint32_t c = 1U; c < 3U; ++c) {
-            best = std::max(best, fp32_score_map[(box * 3U) + c]);
-        }
-        (*fp32_scores)[box] = best;
-    }
-
     const float boxes_scale = int8.slots[boxes_i8].scale;
     const float boxes_zp = static_cast<float>(int8.slots[boxes_i8].zero_point);
     const float scores_scale = int8.slots[scores_i8].scale;
