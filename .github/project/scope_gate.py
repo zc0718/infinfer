@@ -124,7 +124,7 @@ def selftest():
         "_comment": ["fixture"],
         "identity_sweep_exceptions": [{
             "path": "ops.yml",
-            "must_contain": "/tmp/fcpp_benchmark_",
+            "must_contain": "/opt/fcpp_benchmark_",
             "count": 2,
             "must_not_contain": "infinfer_benchmark",
             "why": "fixture",
@@ -140,11 +140,11 @@ def selftest():
     }
     cases = [
         ("a renamed external literal is red", "S1",
-         {"ops.yml": "/tmp/infinfer_benchmark_a\n/tmp/infinfer_benchmark_b\n"}, {}),
-        ("a half-renamed literal is red", "S1",
-         {"ops.yml": "/tmp/fcpp_benchmark_a\n/tmp/fcpp_benchmark_b\n/tmp/fcpp_benchmark_c\n"}, {}),
-        ("the project prefix creeping back is red", "S1",
-         {"ops.yml": "/tmp/fcpp_benchmark_a\n/tmp/fcpp_benchmark_b\n/tmp/infinfer_benchmark_x\n"}, {}),
+         {"ops.yml": "/opt/infinfer_benchmark_a\n/opt/infinfer_benchmark_b\n"}, {}),
+         ("a half-renamed literal is red", "S1",
+          {"ops.yml": "/opt/fcpp_benchmark_a\n/opt/fcpp_benchmark_b\n/opt/fcpp_benchmark_c\n"}, {}),
+         ("the project prefix creeping back is red", "S1",
+          {"ops.yml": "/opt/fcpp_benchmark_a\n/opt/fcpp_benchmark_b\n/opt/infinfer_benchmark_x\n"}, {}),
         ("an out-of-scope switch flipped on is red", "S2", {},
          {"meta.json": {"workflow_triggers": {"on_board": True}}}),
         ("an exception with no exit is red", "S3", {}, {}, "exit"),
@@ -160,7 +160,7 @@ def selftest():
                 else:
                     (root / name).write_text(json.dumps(body), encoding="utf-8")
         # green fixture first: a gate that cannot be green proves nothing
-        write(green, {"ops.yml": "/tmp/fcpp_benchmark_a\n/tmp/fcpp_benchmark_b\n",
+        write(green, {"ops.yml": "/opt/fcpp_benchmark_a\n/opt/fcpp_benchmark_b\n",
                       "meta.json": {"workflow_triggers": {"on_board": False}}})
         baseline = check(root)
         if baseline:
@@ -174,7 +174,7 @@ def selftest():
             manifest = json.loads(json.dumps(green))
             if drop:
                 manifest["identity_sweep_exceptions"][0][drop] = ""
-            payload = {"ops.yml": "/tmp/fcpp_benchmark_a\n/tmp/fcpp_benchmark_b\n",
+            payload = {"ops.yml": "/opt/fcpp_benchmark_a\n/opt/fcpp_benchmark_b\n",
                        "meta.json": {"workflow_triggers": {"on_board": False}}}
             payload.update(files)
             payload.update({k: v for k, v in extra.items() if not isinstance(v, dict)})

@@ -39,6 +39,7 @@ import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 CASE = ROOT / "test_package" / "resources" / "kat" / "detector"
+WORKDIR = ROOT / "workspace" / "qa-tmp"
 
 
 def variants(count: int) -> list:
@@ -100,8 +101,8 @@ def nms(boxes, scores, max_out, iou_threshold, score_threshold):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--fp32", default="/tmp/ox2tf_keras/detector_float32.tflite")
-    parser.add_argument("--int8", default="/tmp/detector_int8_full.tflite")
+    parser.add_argument("--fp32", default=str(WORKDIR / "ox2tf_keras" / "detector_float32.tflite"))
+    parser.add_argument("--int8", default=str(WORKDIR / "detector_int8_full.tflite"))
     parser.add_argument("--inputs", type=int, default=32)
     parser.add_argument("--max-out", type=int, default=32)
     parser.add_argument("--iou", type=float, default=0.15)

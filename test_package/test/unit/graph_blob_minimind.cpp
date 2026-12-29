@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "blob_graph.hpp"
+#include "fixture_io.hpp"
 // Conan::ImportEnd
 
 /*!
@@ -46,18 +47,6 @@
 namespace {
 
 std::string fixture_dir() { return std::string(RESOURCES_PATH) + "/kat/minimind_blob"; }
-
-std::vector<std::uint8_t> read_bytes(const std::string& path) {
-    std::ifstream stream(path, std::ios::binary);
-    return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
-}
-
-std::vector<float> read_floats(const std::string& path) {
-    const std::vector<std::uint8_t> raw = read_bytes(path);
-    std::vector<float> values(raw.size() / sizeof(float));
-    std::memcpy(values.data(), raw.data(), raw.size());
-    return values;
-}
 
 /* Three significant digits: six decimals prints `0.000000` for everything under half a
  * micro-unit, which reads like "exact" and hides whether the margin is 6e-8 or 4e-7.

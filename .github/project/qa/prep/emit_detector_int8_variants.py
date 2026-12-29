@@ -27,7 +27,7 @@ import numpy as np  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 OUT = ROOT / "test_package" / "resources" / "kat" / "detector"
-DEFAULT_MODEL = pathlib.Path("/tmp/infr-tflite-baseline/detector_int8.tflite")
+DEFAULT_MODEL = ROOT / "workspace" / "qa-tmp" / "infr-tflite-baseline" / "detector_int8.tflite"
 
 SIDE = 32
 CHANNELS = 3

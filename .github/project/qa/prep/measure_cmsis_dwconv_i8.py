@@ -196,7 +196,7 @@ def main() -> int:
         else:
             print(f"[measure-dwconv-i8] VERDICT: the image could not return a verdict (exit {code})")
         if args.keep:
-            keep_to = pathlib.Path("/tmp") / elf.name
+            keep_to = pathlib.Path(tempfile.mkdtemp(prefix="infinfer-measure-keep-")) / elf.name
             keep_to.write_bytes(elf.read_bytes())
             print(f"[measure-dwconv-i8] kept {keep_to}")
         return code

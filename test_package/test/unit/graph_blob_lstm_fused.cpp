@@ -10,6 +10,8 @@
 
 #include <infinfer/infinfer.h>
 
+#include "fixture_io.hpp"
+
 #include "blob_graph.hpp"
 // Conan::ImportEnd
 
@@ -30,12 +32,6 @@
  */
 
 namespace {
-
-std::vector<unsigned char> read_bytes(const std::string& path) {
-    std::ifstream stream(path, std::ios::binary);
-    EXPECT_TRUE(stream.good()) << "cannot open " << path;
-    return std::vector<unsigned char>(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
-}
 
 } // namespace
 

@@ -248,12 +248,13 @@ inline bool same_quant_mapping(const infr_quant& a, const infr_quant& b) {
  * @param dim [zh] 各位的进制。
  * @param delta [en] Offset contributed by one step of each digit.
  * @param delta [zh] 各位走一步贡献的偏移。
- * @param count [en] Number of digits, at least 1.
- * @param count [zh] 位数，至少为 1。
+ * @param count [en] Number of digits, 1..INFR_TENSOR_MAX_RANK.
+ * @param count [zh] 位数，1..INFR_TENSOR_MAX_RANK。
  * @param offset [en] Running offset; updated in place.
  * @param offset [zh] 运行中的偏移；就地更新。
- * @return [en] False once the odometer has run past its last position.
- * @return [zh] 里程计走完最后一个位置后返回 false。
+ * @return [en] False when `count` is outside 1..INFR_TENSOR_MAX_RANK or once the odometer has run
+ *         past its last position.
+ * @return [zh] `count` 超出 1..INFR_TENSOR_MAX_RANK 时，或里程计走完最后一个位置后返回 false。
  * @note [en] This sits here for the same reason `out_extent` does: `transpose` and `slice` both
  *            walk a strided view, and a second spelling of the carry correction would drift. The
  *            correction subtracts `dim * delta` after having just added `delta`, which leaves
@@ -267,6 +268,9 @@ inline bool same_quant_mapping(const infr_quant& a, const infr_quant& b) {
  */
 inline bool advance_odometer(uint32_t* idx, const uint32_t* dim, const ptrdiff_t* delta, uint32_t count,
                              ptrdiff_t* offset) {
+    if (count == 0U || count > INFR_TENSOR_MAX_RANK) {
+        return false;
+    }
     for (uint32_t a = count; a-- > 0U;) {
         ++idx[a];
         *offset += delta[a];

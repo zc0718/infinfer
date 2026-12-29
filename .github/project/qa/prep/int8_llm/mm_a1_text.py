@@ -23,81 +23,28 @@ import pathlib
 import statistics
 import sys
 
-import numpy as np
 import torch
 from tokenizers import Tokenizer
 
-sys.path.insert(0, "/tmp")
-WEIGHTS = pathlib.Path("/tmp/mm.safetensors")
-CONFIG = pathlib.Path("/tmp/mm_config.json")
-TOKENIZER = pathlib.Path("/tmp/mm_tokenizer.json")
-CORPUS = ["/home/zc/Projects/zc0718/infinfer/README.md",
-          "/home/zc/Projects/zc0718/infinfer/docs/sphinx/source/scope.rst",
-          "/home/zc/Projects/zc0718/infinfer/workspace/KICKOFF.md",
-          "/home/zc/Projects/zc0718/infinfer/docs/sphinx/source/index.rst"]
+from mm_a1_common import build_forward, load_safetensors
 
-
-def load_safetensors(path):
-    raw = path.read_bytes()
-    header_len = int.from_bytes(raw[:8], "little")
-    header = json.loads(raw[8:8 + header_len])
-    data = raw[8 + header_len:]
-    out = {}
-    for name, info in header.items():
-        if name == "__metadata__":
-            continue
-        start, end = info["data_offsets"]
-        dtype = {"F16": np.float16, "F32": np.float32}[info["dtype"]]
-        out[name] = np.frombuffer(data[start:end], dtype=dtype).reshape(info["shape"])
-    return out
+ROOT = pathlib.Path(__file__).resolve().parents[5]
+MODEL_DIR = ROOT / "workspace" / "qa-tmp" / "int8_llm"
+sys.path.insert(0, str(MODEL_DIR))
+WEIGHTS = MODEL_DIR / "mm.safetensors"
+CONFIG = MODEL_DIR / "mm_config.json"
+TOKENIZER = MODEL_DIR / "mm_tokenizer.json"
+CORPUS = [ROOT / "README.md",
+          ROOT / "docs" / "sphinx" / "source" / "scope.rst",
+          ROOT / "workspace" / "KICKOFF.md",
+          ROOT / "docs" / "sphinx" / "source" / "index.rst"]
 
 
 def main():
     cfg = json.loads(CONFIG.read_text())
     w = {k: torch.from_numpy(np.asarray(v, dtype=np.float32))
          for k, v in load_safetensors(WEIGHTS).items()}
-    HD, NH, NKV = cfg["head_dim"], cfg["num_attention_heads"], cfg["num_key_value_heads"]
-    EPS, layers, theta = cfg["rms_norm_eps"], cfg["num_hidden_layers"], cfg["rope_theta"]
-    tied = "lm_head.weight" not in w
-
-    def rmsnorm(x, weight):
-        return x / torch.sqrt(x.pow(2).mean(-1, keepdim=True) + EPS) * weight
-
-    def rope(x, positions):
-        half = x.shape[-1] // 2
-        inv = theta ** (-torch.arange(0, half, dtype=torch.float32) / half)
-        ang = positions[:, None].float() * inv[None, :]
-        cos = torch.cat([ang.cos(), ang.cos()], dim=-1)[:, None, :]
-        sin = torch.cat([ang.sin(), ang.sin()], dim=-1)[:, None, :]
-        return x * cos + torch.cat([-x[..., half:], x[..., :half]], dim=-1) * sin
-
-    def forward(weights, ids):
-        pos = torch.arange(ids.shape[0])
-        x = weights["model.embed_tokens.weight"][ids]
-        mask = torch.triu(torch.ones(len(ids), len(ids)), diagonal=1).bool()
-        for layer in range(layers):
-            p = f"model.layers.{layer}."
-            h = rmsnorm(x, weights[p + "input_layernorm.weight"])
-            q = (h @ weights[p + "self_attn.q_proj.weight"].T).view(-1, NH, HD)
-            k = (h @ weights[p + "self_attn.k_proj.weight"].T).view(-1, NKV, HD)
-            v = (h @ weights[p + "self_attn.v_proj.weight"].T).view(-1, NKV, HD)
-            q = rope(rmsnorm(q, weights[p + "self_attn.q_norm.weight"]), pos)
-            k = rope(rmsnorm(k, weights[p + "self_attn.k_norm.weight"]), pos)
-            k = k.repeat_interleave(NH // NKV, dim=1)
-            v = v.repeat_interleave(NH // NKV, dim=1)
-            out = torch.zeros_like(q)
-            for head in range(NH):
-                s = q[:, head] @ k[:, head].T / (HD ** 0.5)
-                probs = torch.softmax(s.masked_fill(mask, float("-inf")), dim=-1)
-                out[:, head] = probs @ v[:, head]
-            x = x + out.reshape(len(ids), -1) @ weights[p + "self_attn.o_proj.weight"].T
-            post = rmsnorm(x, weights[p + "post_attention_layernorm.weight"])
-            gate = post @ weights[p + "mlp.gate_proj.weight"].T
-            up = post @ weights[p + "mlp.up_proj.weight"].T
-            x = x + (torch.nn.functional.silu(gate) * up) @ weights[p + "mlp.down_proj.weight"].T
-        x = rmsnorm(x, weights["model.norm.weight"])
-        head_w = weights["model.embed_tokens.weight"] if tied else weights["lm_head.weight"]
-        return x @ head_w.T
+    forward = build_forward(cfg, w)
 
     tok = Tokenizer.from_file(str(TOKENIZER))
     ids_pool = []
@@ -122,7 +69,7 @@ def main():
         scale = t.abs().amax() / 127.0
         return torch.clamp(torch.round(t / scale), -127, 127) * scale
 
-    base = [forward(w, ids) for ids in windows]
+    base = [forward(ids) for ids in windows]
     print(f"positions: {len(windows) * 32}")
 
     def measure(label, quant):
@@ -131,7 +78,7 @@ def main():
         worst = 0.0
         rels, ratios = [], []
         for ids, b in zip(windows, base):
-            got = forward(q, ids)
+            got = forward(ids)
             d = (b - got).abs()
             worst = max(worst, float(d.max()))
             rels.append(float(d.norm() / (b - b.mean()).norm()))

@@ -49,66 +49,63 @@ std::vector<float> values(std::uint32_t count, float base, float step) {
  * hand back both partials.
  *
  * 一次运行：搭节点、跑前向、给输出种一个**不均匀**的 `dy`、跑反向，并把两个偏导交回。 */
-Grads run_case(std::uint32_t transpose_b, const std::vector<float>& a_in, const std::vector<float>& b_in) {
-    const std::uint32_t a_dims[2] = {kM, kK};
-    const std::uint32_t b_dims[2] = {transpose_b != 0U ? kN : kK, transpose_b != 0U ? kK : kN};
-    const std::uint32_t y_dims[2] = {kM, kN};
-
+struct MatmulFixture {
     infr_shape a_shape{};
     infr_shape b_shape{};
     infr_shape y_shape{};
-    EXPECT_EQ(INFR_OK, infr_shape_init(&a_shape, 2U, a_dims));
-    EXPECT_EQ(INFR_OK, infr_shape_init(&b_shape, 2U, b_dims));
-    EXPECT_EQ(INFR_OK, infr_shape_init(&y_shape, 2U, y_dims));
-
     infr_matmul_params params{};
-    params.transpose_b = transpose_b;
-    params.m = kM;
-    params.k = kK;
-    params.n = kN;
-
     infr_graph_slot slots[3]{};
-    slots[0].dtype = INFR_DTYPE_F32;
-    slots[0].shape = a_shape;
-    slots[0].elem_count = kM * kK;
-    slots[0].rows = kM;
-    slots[0].cols = kK;
-    slots[1].dtype = INFR_DTYPE_F32;
-    slots[1].shape = b_shape;
-    slots[1].elem_count = kK * kN;
-    slots[1].rows = b_dims[0];
-    slots[1].cols = b_dims[1];
-    slots[2].dtype = INFR_DTYPE_F32;
-    slots[2].shape = y_shape;
-    slots[2].elem_count = kM * kN;
-    slots[2].rows = kM;
-    slots[2].cols = kN;
-
     const std::uint32_t inputs[2] = {0U, 1U};
     const std::uint32_t outputs[1] = {2U};
     infr_graph_node node{};
-    node.op = "matmul";
-    node.params = &params;
-    node.inputs = inputs;
-    node.input_count = 2U;
-    node.outputs = outputs;
-    node.output_count = 1U;
-
-    std::vector<std::uint8_t> storage(4096U, 0U);
+    std::vector<std::uint8_t> activation_storage = std::vector<std::uint8_t>(4096U, 0U);
     infr_activation_region activation{};
-    EXPECT_EQ(INFR_OK, infr_activation_init(&activation, storage.data(), storage.size()));
-    /* `matmul` reads a row of `a` once per output column while it walks, so the routine asks for a
-     * workspace; a graph that hands it none gets `BUFFER_TOO_SMALL` from the forward rather than a
-     * silent recomputation strategy.
-     *
-     * `matmul` 在走过输出列时把 `a` 的一行读多次，所以例程要一块工作区；不给它的图会从前向拿到
-     * `BUFFER_TOO_SMALL`，而不是一个悄悄换掉的重算策略。 */
-    std::vector<std::uint8_t> workspace_bytes(8192U, 0U);
+    std::vector<std::uint8_t> workspace_bytes = std::vector<std::uint8_t>(8192U, 0U);
     infr_workspace workspace{};
-    EXPECT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
     infr_graph graph{};
-    EXPECT_EQ(INFR_OK,
-              infr_graph_init(&graph, INFR_GRAPH_GRAD, slots, 3U, &node, 1U, &workspace, &activation, nullptr));
+
+    MatmulFixture(std::uint32_t transpose_b, infr_graph_mode mode) {
+        const std::uint32_t a_dims[2] = {kM, kK};
+        const std::uint32_t b_dims[2] = {transpose_b != 0U ? kN : kK, transpose_b != 0U ? kK : kN};
+        const std::uint32_t y_dims[2] = {kM, kN};
+        EXPECT_EQ(INFR_OK, infr_shape_init(&a_shape, 2U, a_dims));
+        EXPECT_EQ(INFR_OK, infr_shape_init(&b_shape, 2U, b_dims));
+        EXPECT_EQ(INFR_OK, infr_shape_init(&y_shape, 2U, y_dims));
+        params.transpose_b = transpose_b;
+        params.m = kM;
+        params.k = kK;
+        params.n = kN;
+        slots[0].dtype = INFR_DTYPE_F32;
+        slots[0].shape = a_shape;
+        slots[0].elem_count = kM * kK;
+        slots[0].rows = kM;
+        slots[0].cols = kK;
+        slots[1].dtype = INFR_DTYPE_F32;
+        slots[1].shape = b_shape;
+        slots[1].elem_count = kK * kN;
+        slots[1].rows = b_dims[0];
+        slots[1].cols = b_dims[1];
+        slots[2].dtype = INFR_DTYPE_F32;
+        slots[2].shape = y_shape;
+        slots[2].elem_count = kM * kN;
+        slots[2].rows = kM;
+        slots[2].cols = kN;
+        node.op = "matmul";
+        node.params = &params;
+        node.inputs = inputs;
+        node.input_count = 2U;
+        node.outputs = outputs;
+        node.output_count = 1U;
+        EXPECT_EQ(INFR_OK, infr_activation_init(&activation, activation_storage.data(), activation_storage.size()));
+        EXPECT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
+        EXPECT_EQ(INFR_OK, infr_graph_init(&graph, mode, slots, 3U, &node, 1U, &workspace,
+                                           mode == INFR_GRAPH_GRAD ? &activation : nullptr, nullptr));
+    }
+};
+
+Grads run_case(std::uint32_t transpose_b, const std::vector<float>& a_in, const std::vector<float>& b_in) {
+    MatmulFixture fixture(transpose_b, INFR_GRAPH_GRAD);
+    infr_graph& graph = fixture.graph;
     std::memcpy(infr_graph_slot_data(&graph, 0U), a_in.data(), a_in.size() * sizeof(float));
     std::memcpy(infr_graph_slot_data(&graph, 1U), b_in.data(), b_in.size() * sizeof(float));
     EXPECT_EQ(INFR_OK, infr_graph_forward(&graph));
@@ -145,54 +142,8 @@ Grads run_case(std::uint32_t transpose_b, const std::vector<float>& a_in, const 
  * 重新求这个损失，就是同一根探针。
  */
 double loss_with(std::uint32_t transpose_b, const std::vector<float>& a_in, const std::vector<float>& b_in) {
-    const std::uint32_t a_dims[2] = {kM, kK};
-    const std::uint32_t b_dims[2] = {transpose_b != 0U ? kN : kK, transpose_b != 0U ? kK : kN};
-    const std::uint32_t y_dims[2] = {kM, kN};
-    infr_shape a_shape{};
-    infr_shape b_shape{};
-    infr_shape y_shape{};
-    EXPECT_EQ(INFR_OK, infr_shape_init(&a_shape, 2U, a_dims));
-    EXPECT_EQ(INFR_OK, infr_shape_init(&b_shape, 2U, b_dims));
-    EXPECT_EQ(INFR_OK, infr_shape_init(&y_shape, 2U, y_dims));
-
-    infr_matmul_params params{};
-    params.transpose_b = transpose_b;
-    params.m = kM;
-    params.k = kK;
-    params.n = kN;
-
-    infr_graph_slot slots[3]{};
-    slots[0].dtype = INFR_DTYPE_F32;
-    slots[0].shape = a_shape;
-    slots[0].elem_count = kM * kK;
-    slots[0].rows = kM;
-    slots[0].cols = kK;
-    slots[1].dtype = INFR_DTYPE_F32;
-    slots[1].shape = b_shape;
-    slots[1].elem_count = kK * kN;
-    slots[1].rows = b_dims[0];
-    slots[1].cols = b_dims[1];
-    slots[2].dtype = INFR_DTYPE_F32;
-    slots[2].shape = y_shape;
-    slots[2].elem_count = kM * kN;
-    slots[2].rows = kM;
-    slots[2].cols = kN;
-
-    const std::uint32_t inputs[2] = {0U, 1U};
-    const std::uint32_t outputs[1] = {2U};
-    infr_graph_node node{};
-    node.op = "matmul";
-    node.params = &params;
-    node.inputs = inputs;
-    node.input_count = 2U;
-    node.outputs = outputs;
-    node.output_count = 1U;
-
-    std::vector<std::uint8_t> workspace_bytes(8192U, 0U);
-    infr_workspace workspace{};
-    EXPECT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
-    infr_graph graph{};
-    EXPECT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 3U, &node, 1U, &workspace, nullptr, nullptr));
+    MatmulFixture fixture(transpose_b, INFR_GRAPH_EVAL);
+    infr_graph& graph = fixture.graph;
     std::memcpy(infr_graph_slot_data(&graph, 0U), a_in.data(), a_in.size() * sizeof(float));
     std::memcpy(infr_graph_slot_data(&graph, 1U), b_in.data(), b_in.size() * sizeof(float));
     EXPECT_EQ(INFR_OK, infr_graph_forward(&graph));

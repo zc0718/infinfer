@@ -85,34 +85,42 @@ void fill_slots(infr_graph_slot *slots, infr_dtype dtype) {
     }
 }
 
+struct ResizeFixture {
+    infr_resize_params params = upscale_params();
+    infr_graph_node node{};
+    const uint32_t inputs[1] = {0U};
+    const uint32_t outputs[1] = {1U};
+    std::vector<uint8_t> storage = std::vector<uint8_t>(4096U, 0U);
+    infr_workspace workspace{};
+    infr_graph graph{};
+
+    ResizeFixture() {
+        node.op = "resize";
+        node.inputs = inputs;
+        node.input_count = 1U;
+        node.outputs = outputs;
+        node.output_count = 1U;
+        node.params = &params;
+        EXPECT_EQ(INFR_OK, infr_workspace_init(&workspace, storage.data(), storage.size()));
+    }
+
+    infr_status init(infr_graph_slot *slots) {
+        return infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 2U, &node, 1U, &workspace, nullptr, nullptr);
+    }
+};
+
 } // namespace
 
 TEST(GraphResizeNode, Fp32UpscalesByTheNearestMapping) {
     ASSERT_EQ(INFR_OK, infr_kernel_init());
     infr_graph_slot slots[2] = {};
     fill_slots(slots, INFR_DTYPE_F32);
-
-    const infr_resize_params params = upscale_params();
-    infr_graph_node node{};
-    const uint32_t inputs[1] = {0U};
-    const uint32_t outputs[1] = {1U};
-    node.op = "resize";
-    node.inputs = inputs;
-    node.input_count = 1U;
-    node.outputs = outputs;
-    node.output_count = 1U;
-    node.params = &params;
-
-    std::vector<uint8_t> storage(4096U, 0U);
-    infr_workspace workspace{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, storage.data(), storage.size()));
-    infr_graph graph{};
-    ASSERT_EQ(INFR_OK,
-              infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 2U, &node, 1U, &workspace, nullptr, nullptr));
+    ResizeFixture fixture;
+    ASSERT_EQ(INFR_OK, fixture.init(slots));
 
     const float input[4] = {1.0F, 2.0F, 3.0F, 4.0F};
-    std::memcpy(infr_graph_slot_data(&graph, 0U), input, sizeof(input));
-    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+    std::memcpy(infr_graph_slot_data(&fixture.graph, 0U), input, sizeof(input));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&fixture.graph));
 
     /* `src = (dst * in) / out`, which for a 2x upscale repeats each pixel across a 2x2 block. The
      * rows are written out rather than generated, because a generator here would be a second
@@ -126,7 +134,7 @@ TEST(GraphResizeNode, Fp32UpscalesByTheNearestMapping) {
         3.0F, 3.0F, 4.0F, 4.0F, /* row 2 */
         3.0F, 3.0F, 4.0F, 4.0F, /* row 3 */
     };
-    const auto *from_graph = static_cast<const float *>(infr_graph_slot_data(&graph, 1U));
+    const auto *from_graph = static_cast<const float *>(infr_graph_slot_data(&fixture.graph, 1U));
     for (uint32_t i = 0U; i < kOutElems; ++i) {
         EXPECT_EQ(expected[i], from_graph[i]) << "element " << i;
     }
@@ -136,24 +144,8 @@ TEST(GraphResizeNode, Int8MovesBytesAndDoesNotTouchThem) {
     ASSERT_EQ(INFR_OK, infr_kernel_init());
     infr_graph_slot slots[2] = {};
     fill_slots(slots, INFR_DTYPE_I8);
-
-    const infr_resize_params params = upscale_params();
-    infr_graph_node node{};
-    const uint32_t inputs[1] = {0U};
-    const uint32_t outputs[1] = {1U};
-    node.op = "resize";
-    node.inputs = inputs;
-    node.input_count = 1U;
-    node.outputs = outputs;
-    node.output_count = 1U;
-    node.params = &params;
-
-    std::vector<uint8_t> storage(4096U, 0U);
-    infr_workspace workspace{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, storage.data(), storage.size()));
-    infr_graph graph{};
-    ASSERT_EQ(INFR_OK,
-              infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 2U, &node, 1U, &workspace, nullptr, nullptr));
+    ResizeFixture fixture;
+    ASSERT_EQ(INFR_OK, fixture.init(slots));
 
     /* Values that are asymmetric on purpose: a body that requantised, clamped at zero, or treated
      * the byte as an unsigned index would move at least one of them, and a symmetric set would hide
@@ -162,8 +154,8 @@ TEST(GraphResizeNode, Int8MovesBytesAndDoesNotTouchThem) {
      * 刻意取不对称的值：一个会重新量化、会在零处截断、或把字节当成无符号下标的实现，至少会移动
      * 其中一个；而对称的一组会把前两种藏起来。 */
     const int8_t input[4] = {static_cast<int8_t>(-128), static_cast<int8_t>(-5), 7, 100};
-    std::memcpy(infr_graph_slot_data(&graph, 0U), input, sizeof(input));
-    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
+    std::memcpy(infr_graph_slot_data(&fixture.graph, 0U), input, sizeof(input));
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&fixture.graph));
 
     const int8_t expected[kOutElems] = {
         static_cast<int8_t>(-128), static_cast<int8_t>(-128), static_cast<int8_t>(-5), static_cast<int8_t>(-5),
@@ -171,7 +163,7 @@ TEST(GraphResizeNode, Int8MovesBytesAndDoesNotTouchThem) {
         7,                         7,                         100,                        100,
         7,                         7,                         100,                        100,
     };
-    const auto *from_graph = static_cast<const int8_t *>(infr_graph_slot_data(&graph, 1U));
+    const auto *from_graph = static_cast<const int8_t *>(infr_graph_slot_data(&fixture.graph, 1U));
     EXPECT_EQ(0, std::memcmp(expected, from_graph, kOutElems)) << "int8 bytes must be copied verbatim";
 }
 
@@ -187,23 +179,8 @@ TEST(GraphResizeNode, AnOutputShapeTheParamsDoNotProduceIsRefused) {
     slots[1].shape = slots[0].shape;
     slots[1].elem_count = kInElems;
 
-    const infr_resize_params params = upscale_params();
-    infr_graph_node node{};
-    const uint32_t inputs[1] = {0U};
-    const uint32_t outputs[1] = {1U};
-    node.op = "resize";
-    node.inputs = inputs;
-    node.input_count = 1U;
-    node.outputs = outputs;
-    node.output_count = 1U;
-    node.params = &params;
-
-    std::vector<uint8_t> storage(4096U, 0U);
-    infr_workspace workspace{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, storage.data(), storage.size()));
-    infr_graph graph{};
-    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
-              infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 2U, &node, 1U, &workspace, nullptr, nullptr));
+    ResizeFixture fixture;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, fixture.init(slots));
 }
 
 TEST(GraphResizeNode, AMixedDtypePairIsRefused) {
@@ -221,23 +198,8 @@ TEST(GraphResizeNode, AMixedDtypePairIsRefused) {
     slots[1].quant.kind = INFR_QUANT_PER_TENSOR;
     slots[1].quant.scale = 1.0F;
 
-    const infr_resize_params params = upscale_params();
-    infr_graph_node node{};
-    const uint32_t inputs[1] = {0U};
-    const uint32_t outputs[1] = {1U};
-    node.op = "resize";
-    node.inputs = inputs;
-    node.input_count = 1U;
-    node.outputs = outputs;
-    node.output_count = 1U;
-    node.params = &params;
-
-    std::vector<uint8_t> storage(4096U, 0U);
-    infr_workspace workspace{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, storage.data(), storage.size()));
-    infr_graph graph{};
-    EXPECT_EQ(INFR_ERR_UNSUPPORTED,
-              infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 2U, &node, 1U, &workspace, nullptr, nullptr));
+    ResizeFixture fixture;
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, fixture.init(slots));
 }
 
 TEST(GraphResizeNode, ADtypeOutsideFp32AndInt8IsUnsupported) {
@@ -258,23 +220,8 @@ TEST(GraphResizeNode, ADtypeOutsideFp32AndInt8IsUnsupported) {
         slot.quant.scale = 1.0F;
     }
 
-    const infr_resize_params params = upscale_params();
-    infr_graph_node node{};
-    const uint32_t inputs[1] = {0U};
-    const uint32_t outputs[1] = {1U};
-    node.op = "resize";
-    node.inputs = inputs;
-    node.input_count = 1U;
-    node.outputs = outputs;
-    node.output_count = 1U;
-    node.params = &params;
-
-    std::vector<uint8_t> storage(4096U, 0U);
-    infr_workspace workspace{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, storage.data(), storage.size()));
-    infr_graph graph{};
-    EXPECT_EQ(INFR_ERR_UNSUPPORTED,
-              infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 2U, &node, 1U, &workspace, nullptr, nullptr));
+    ResizeFixture fixture;
+    EXPECT_EQ(INFR_ERR_UNSUPPORTED, fixture.init(slots));
 }
 
 TEST(GraphResizeNode, AnOutputWithTheRightElementCountButTheWrongExtentsIsRefused) {
@@ -290,24 +237,8 @@ TEST(GraphResizeNode, AnOutputWithTheRightElementCountButTheWrongExtentsIsRefuse
     const uint32_t wrong_dims[4] = {1U, 2U, 8U, 1U};
     slots[1].shape = shape_of(wrong_dims, 4U);
     slots[1].elem_count = kOutElems;
-
-    const infr_resize_params params = upscale_params();
-    infr_graph_node node{};
-    const uint32_t inputs[1] = {0U};
-    const uint32_t outputs[1] = {1U};
-    node.op = "resize";
-    node.inputs = inputs;
-    node.input_count = 1U;
-    node.outputs = outputs;
-    node.output_count = 1U;
-    node.params = &params;
-
-    std::vector<uint8_t> storage(4096U, 0U);
-    infr_workspace workspace{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, storage.data(), storage.size()));
-    infr_graph graph{};
-    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
-              infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 2U, &node, 1U, &workspace, nullptr, nullptr));
+    ResizeFixture fixture;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, fixture.init(slots));
 }
 
 TEST(GraphResizeNode, ParamsTheShapeHelperRefusesAreRefusedAtInit) {
@@ -322,23 +253,7 @@ TEST(GraphResizeNode, ParamsTheShapeHelperRefusesAreRefusedAtInit) {
      * 秩为零：`infr_resize_output_shape` 拒绝它，而 init 必须把它变成自己的一次拒绝，而不是分配一张
      * 从没校验过的图。这只是**一行** `return`；没有测试走到的一行 `return`，正是覆盖率门有理由抱怨
      * 的那一行。 */
-    infr_resize_params params = upscale_params();
-    params.rank = 0U;
-
-    infr_graph_node node{};
-    const uint32_t inputs[1] = {0U};
-    const uint32_t outputs[1] = {1U};
-    node.op = "resize";
-    node.inputs = inputs;
-    node.input_count = 1U;
-    node.outputs = outputs;
-    node.output_count = 1U;
-    node.params = &params;
-
-    std::vector<uint8_t> storage(4096U, 0U);
-    infr_workspace workspace{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, storage.data(), storage.size()));
-    infr_graph graph{};
-    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
-              infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 2U, &node, 1U, &workspace, nullptr, nullptr));
+    ResizeFixture fixture;
+    fixture.params.rank = 0U;
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, fixture.init(slots));
 }

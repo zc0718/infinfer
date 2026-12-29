@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "blob_graph.hpp"
+#include "fixture_io.hpp"
 // Conan::ImportEnd
 
 /*!
@@ -31,18 +32,6 @@
 namespace {
 
 std::string fixture_dir() { return std::string(RESOURCES_PATH) + "/kat/kvdecode"; }
-
-std::vector<std::uint8_t> read_bytes(const std::string& path) {
-    std::ifstream stream(path, std::ios::binary);
-    return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
-}
-
-std::vector<float> read_floats(const std::string& path) {
-    const std::vector<std::uint8_t> raw = read_bytes(path);
-    std::vector<float> values(raw.size() / sizeof(float));
-    std::memcpy(values.data(), raw.data(), raw.size());
-    return values;
-}
 
 const infrb::Slot* by_name(const infrb::Blob& blob, const std::string& name) {
     for (const auto& slot : blob.slots) {

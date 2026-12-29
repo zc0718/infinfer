@@ -91,7 +91,8 @@ def onnx_to_infr(source, target):
     except onnx_subset.Unsupported as refused:
         raise RuntimeError(f"infinfer: {refused}") from refused
     image = blobfmt.container_from_graph(graph)
-    pathlib.Path(target).write_bytes(image)  # NOSONAR: public API takes a caller-selected path
+    # Public API takes a caller-selected path; path traversal is the caller's contract.
+    pathlib.Path(target).write_bytes(image)  # NOSONAR
     return len(image)
 
 
@@ -119,8 +120,9 @@ def _load_tflite(source):
             "`workspace/referential_repos/tflite-micro` and is not shipped with this package; "
             "point INFINER_TFLITE_SCHEMA at a directory holding `schema_py_generated.py`"
         ) from error
+    # Public API takes a caller-selected path.
     return schema, schema.ModelT.InitFromObj(
-        schema.Model.GetRootAsModel(bytearray(pathlib.Path(source).read_bytes()), 0))  # NOSONAR: public API path
+        schema.Model.GetRootAsModel(bytearray(pathlib.Path(source).read_bytes()), 0))  # NOSONAR
 
 
 def tflite_check(source):
@@ -153,7 +155,8 @@ def tflite_to_infr(source, target):
         raise RuntimeError(f"infinfer: {name}: {reason}")
     graph = tflite_subset.translate(model)
     image = blobfmt.container_from_graph(graph)
-    pathlib.Path(target).write_bytes(image)  # NOSONAR: public API takes a caller-selected path
+    # Public API takes a caller-selected path; path traversal is the caller's contract.
+    pathlib.Path(target).write_bytes(image)  # NOSONAR
     return len(image)
 
 
@@ -217,7 +220,8 @@ def infr_to_onnx(source, target):
 
     import blobfmt
 
-    image = pathlib.Path(source).read_bytes()  # NOSONAR: public API takes a caller-selected path
+    # Public API takes a caller-selected path; path traversal is the caller's contract.
+    image = pathlib.Path(source).read_bytes()  # NOSONAR
     try:
         _version, _nodes, _slots, slots = blobfmt.walk_slots(image)
     except SystemExit:

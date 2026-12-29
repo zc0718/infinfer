@@ -67,6 +67,7 @@ import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 CASE = ROOT / "test_package" / "resources" / "kat" / "detector"
+WORKDIR = ROOT / "workspace" / "qa-tmp" / "infr-tflite-baseline"
 
 
 def convert(workdir: pathlib.Path) -> pathlib.Path:
@@ -137,7 +138,7 @@ def verify(model: pathlib.Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--workdir", default="/tmp/infr-tflite-baseline", help="where the bridge and "
+    parser.add_argument("--workdir", default=str(WORKDIR), help="where the bridge and "
                         "the .tflite land")
     args = parser.parse_args()
 

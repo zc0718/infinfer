@@ -25,16 +25,12 @@
 
 #include <infinfer/infinfer.h>
 
+#include "fixture_io.hpp"
+
 #include "blob_graph.hpp"
 #include "parity_harness.hpp"
 
 namespace {
-
-std::vector<unsigned char> read_bytes(const std::string& path) {
-    std::ifstream stream(path, std::ios::binary);
-    EXPECT_TRUE(stream.good()) << "cannot open " << path;
-    return std::vector<unsigned char>(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
-}
 
 std::string fixture_dir() { return std::string(RESOURCES_PATH) + "/kat/k2_i8_conv"; }
 

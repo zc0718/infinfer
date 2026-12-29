@@ -43,7 +43,7 @@ LLAMA_SRC = ROOT / "workspace" / "referential_repos" / "llama.cpp"
 # then says so by name instead of failing somewhere inside a compiler.
 # `workspace/` 不进版本库，所以干净 clone 里既没有源码也没有构建：脚本会**按名字**说明，而不是在
 # 编译器里某处失败。
-LLAMA_BUILD = pathlib.Path("/tmp/llamacpp-build")
+LLAMA_BUILD = ROOT / "workspace" / "llamacpp-build"
 CRITERION = 1e-5
 
 

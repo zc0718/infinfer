@@ -71,9 +71,7 @@ def main() -> int:
     converter.inference_input_type = tf.int8
     converter.inference_output_type = tf.int8
 
-    model = pathlib.Path("/tmp/infr-softmax-oracle.tflite")
-    model.write_bytes(converter.convert())
-    interpreter = tf.lite.Interpreter(model_path=str(model))
+    interpreter = tf.lite.Interpreter(model_content=converter.convert())
     interpreter.allocate_tensors()
     given_detail = interpreter.get_input_details()[0]
     want_detail = interpreter.get_output_details()[0]

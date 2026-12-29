@@ -238,7 +238,7 @@ def main() -> int:
         else:
             print(f"[measure-conv-i8] VERDICT: the image could not return a verdict (exit {code})")
         if args.keep:
-            keep_to = pathlib.Path("/tmp") / elf.name
+            keep_to = pathlib.Path(tempfile.mkdtemp(prefix="infinfer-measure-keep-")) / elf.name
             keep_to.write_bytes(elf.read_bytes())
             print(f"[measure-conv-i8] kept {keep_to}")
         return code
@@ -284,8 +284,7 @@ def measure_time(board_name, elf, repeat):
     ratios, raw = [], []
     for run in range(repeat):
         port = rr.free_port()
-        log = pathlib.Path(f"/tmp/measure_bridge_{run}.log")
-        with open(log, "w+") as handle:
+        with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as handle:
             process = subprocess.Popen([launcher, "--disable-xwt", "--plain", "-P", str(port)],
                                        stdout=handle, stderr=subprocess.STDOUT, text=True)
             try:

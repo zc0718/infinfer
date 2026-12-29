@@ -85,6 +85,60 @@ std::vector<double> reference(const std::vector<std::uint8_t>& packed, const std
     return y;
 }
 
+struct FcI4Fixture {
+    std::uint32_t packed_dims[1] = {kPackedBytes};
+    std::uint32_t scale_dims[1] = {kScales};
+    std::uint32_t x_dims[2] = {1U, kK};
+    std::uint32_t y_dims[2] = {1U, kN};
+    infr_shape packed_shape{};
+    infr_shape scale_shape{};
+    infr_shape x_shape{};
+    infr_shape y_shape{};
+    infr_graph_slot slots[4]{};
+    const std::uint32_t inputs[3] = {0U, 1U, 2U};
+    const std::uint32_t outputs[1] = {3U};
+    infr_graph_node node{};
+    alignas(8) std::uint8_t workspace_bytes[1024] = {};
+    infr_workspace workspace{};
+    infr_graph graph{};
+
+    explicit FcI4Fixture(std::uint32_t scale_count = kScales) {
+        scale_dims[0] = scale_count;
+        EXPECT_EQ(INFR_OK, infr_shape_init(&packed_shape, 1U, packed_dims));
+        EXPECT_EQ(INFR_OK, infr_shape_init(&scale_shape, 1U, scale_dims));
+        EXPECT_EQ(INFR_OK, infr_shape_init(&x_shape, 2U, x_dims));
+        EXPECT_EQ(INFR_OK, infr_shape_init(&y_shape, 2U, y_dims));
+        slots[0].dtype = INFR_DTYPE_I8;
+        slots[0].shape = packed_shape;
+        slots[0].elem_count = kPackedBytes;
+        slots[0].quant.kind = INFR_QUANT_PER_GROUP;
+        slots[0].quant.channel_count = kGroup;
+        slots[1].dtype = INFR_DTYPE_F32;
+        slots[1].shape = x_shape;
+        slots[1].elem_count = kK;
+        slots[1].rows = 1U;
+        slots[1].cols = kK;
+        slots[2].dtype = INFR_DTYPE_F32;
+        slots[2].shape = scale_shape;
+        slots[2].elem_count = scale_count;
+        slots[3].dtype = INFR_DTYPE_F32;
+        slots[3].shape = y_shape;
+        slots[3].elem_count = kN;
+        slots[3].rows = 1U;
+        slots[3].cols = kN;
+        node.op = "fc_i4";
+        node.inputs = inputs;
+        node.input_count = 3U;
+        node.outputs = outputs;
+        node.output_count = 1U;
+        EXPECT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
+    }
+
+    infr_status init() {
+        return infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 4U, &node, 1U, &workspace, nullptr, nullptr);
+    }
+};
+
 } // namespace
 
 TEST(GraphFcI4, TheNodeRunsTheFusedDotAndAgreesWithThePacking) {
@@ -94,67 +148,16 @@ TEST(GraphFcI4, TheNodeRunsTheFusedDotAndAgreesWithThePacking) {
     const std::vector<std::uint8_t> packed = packed_weights();
     const std::vector<float> scale = scales();
     const std::vector<float> x_in = activations();
+    FcI4Fixture fixture;
+    ASSERT_EQ(INFR_OK, fixture.init());
 
-    infr_shape packed_shape{};
-    infr_shape scale_shape{};
-    infr_shape x_shape{};
-    infr_shape y_shape{};
-    const std::uint32_t packed_dims[1] = {kPackedBytes};
-    const std::uint32_t scale_dims[1] = {kScales};
-    const std::uint32_t x_dims[2] = {1U, kK};
-    const std::uint32_t y_dims[2] = {1U, kN};
-    ASSERT_EQ(INFR_OK, infr_shape_init(&packed_shape, 1U, packed_dims));
-    ASSERT_EQ(INFR_OK, infr_shape_init(&scale_shape, 1U, scale_dims));
-    ASSERT_EQ(INFR_OK, infr_shape_init(&x_shape, 2U, x_dims));
-    ASSERT_EQ(INFR_OK, infr_shape_init(&y_shape, 2U, y_dims));
+    std::memcpy(infr_graph_slot_data(&fixture.graph, 0U), packed.data(), packed.size());
+    std::memcpy(infr_graph_slot_data(&fixture.graph, 1U), x_in.data(), x_in.size() * sizeof(float));
+    std::memcpy(infr_graph_slot_data(&fixture.graph, 2U), scale.data(), scale.size() * sizeof(float));
 
-    infr_graph_slot slots[4]{};
-    slots[0].dtype = INFR_DTYPE_I8;
-    slots[0].shape = packed_shape;
-    slots[0].elem_count = kPackedBytes;
-    /* The record the graph reads to tell "a packed payload" from "a plain int8 one": the mixed-dtype
-     * rule refuses an integer boundary operand with no record at all.
-     *
-     * 图用来区分"打包载荷"与"普通 int8 载荷"的记录：混合精度规则会拒绝一个没有任何记录的整数边界
-     * 操作数。 */
-    slots[0].quant.kind = INFR_QUANT_PER_GROUP;
-    slots[0].quant.channel_count = kGroup;
-    slots[1].dtype = INFR_DTYPE_F32;
-    slots[1].shape = x_shape;
-    slots[1].elem_count = kK;
-    slots[1].rows = 1U;
-    slots[1].cols = kK;
-    slots[2].dtype = INFR_DTYPE_F32;
-    slots[2].shape = scale_shape;
-    slots[2].elem_count = kScales;
-    slots[3].dtype = INFR_DTYPE_F32;
-    slots[3].shape = y_shape;
-    slots[3].elem_count = kN;
-    slots[3].rows = 1U;
-    slots[3].cols = kN;
+    ASSERT_EQ(INFR_OK, infr_graph_forward(&fixture.graph));
 
-    const std::uint32_t inputs[3] = {0U, 1U, 2U};
-    const std::uint32_t outputs[1] = {3U};
-    infr_graph_node node{};
-    node.op = "fc_i4";
-    node.inputs = inputs;
-    node.input_count = 3U;
-    node.outputs = outputs;
-    node.output_count = 1U;
-
-    alignas(8) std::uint8_t workspace_bytes[1024] = {};
-    infr_workspace workspace{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
-    infr_graph graph{};
-    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 4U, &node, 1U, &workspace, nullptr, nullptr));
-
-    std::memcpy(infr_graph_slot_data(&graph, 0U), packed.data(), packed.size());
-    std::memcpy(infr_graph_slot_data(&graph, 1U), x_in.data(), x_in.size() * sizeof(float));
-    std::memcpy(infr_graph_slot_data(&graph, 2U), scale.data(), scale.size() * sizeof(float));
-
-    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
-
-    const auto* y = static_cast<const float*>(infr_graph_slot_data(&graph, 3U));
+    const auto* y = static_cast<const float*>(infr_graph_slot_data(&fixture.graph, 3U));
     ASSERT_NE(nullptr, y);
     const std::vector<double> expect = reference(packed, scale, x_in);
     for (std::uint32_t o = 0U; o < kN; ++o) {
@@ -171,53 +174,6 @@ TEST(GraphFcI4, TheGraphRefusesAScaleTableThatDoesNotDivideTheWeights) {
      * 边界悄悄取整。 */
     ASSERT_EQ(INFR_OK, infr_kernel_init());
     ASSERT_EQ(INFR_OK, infr_kernel_register_scalar());
-
-    infr_shape packed_shape{};
-    infr_shape scale_shape{};
-    infr_shape x_shape{};
-    infr_shape y_shape{};
-    const std::uint32_t packed_dims[1] = {kPackedBytes};
-    const std::uint32_t scale_dims[1] = {7U};
-    const std::uint32_t x_dims[2] = {1U, kK};
-    const std::uint32_t y_dims[2] = {1U, kN};
-    ASSERT_EQ(INFR_OK, infr_shape_init(&packed_shape, 1U, packed_dims));
-    ASSERT_EQ(INFR_OK, infr_shape_init(&scale_shape, 1U, scale_dims));
-    ASSERT_EQ(INFR_OK, infr_shape_init(&x_shape, 2U, x_dims));
-    ASSERT_EQ(INFR_OK, infr_shape_init(&y_shape, 2U, y_dims));
-
-    infr_graph_slot slots[4]{};
-    slots[0].dtype = INFR_DTYPE_I8;
-    slots[0].shape = packed_shape;
-    slots[0].elem_count = kPackedBytes;
-    slots[0].quant.kind = INFR_QUANT_PER_GROUP;
-    slots[0].quant.channel_count = kGroup;
-    slots[1].dtype = INFR_DTYPE_F32;
-    slots[1].shape = x_shape;
-    slots[1].elem_count = kK;
-    slots[1].rows = 1U;
-    slots[1].cols = kK;
-    slots[2].dtype = INFR_DTYPE_F32;
-    slots[2].shape = scale_shape;
-    slots[2].elem_count = 7U;
-    slots[3].dtype = INFR_DTYPE_F32;
-    slots[3].shape = y_shape;
-    slots[3].elem_count = kN;
-    slots[3].rows = 1U;
-    slots[3].cols = kN;
-
-    const std::uint32_t inputs[3] = {0U, 1U, 2U};
-    const std::uint32_t outputs[1] = {3U};
-    infr_graph_node node{};
-    node.op = "fc_i4";
-    node.inputs = inputs;
-    node.input_count = 3U;
-    node.outputs = outputs;
-    node.output_count = 1U;
-
-    alignas(8) std::uint8_t workspace_bytes[1024] = {};
-    infr_workspace workspace{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes, sizeof(workspace_bytes)));
-    infr_graph graph{};
-    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
-              infr_graph_init(&graph, INFR_GRAPH_EVAL, slots, 4U, &node, 1U, &workspace, nullptr, nullptr));
+    FcI4Fixture fixture(7U);
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, fixture.init());
 }

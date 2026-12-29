@@ -27,8 +27,10 @@ import sys
 
 import numpy as np
 
-WEIGHTS = pathlib.Path("/tmp/mm.safetensors")
-CONFIG = pathlib.Path("/tmp/mm_config.json")
+ROOT = pathlib.Path(__file__).resolve().parents[5]
+MODEL_DIR = ROOT / "workspace" / "qa-tmp" / "int8_llm"
+WEIGHTS = MODEL_DIR / "mm.safetensors"
+CONFIG = MODEL_DIR / "mm_config.json"
 
 
 def load_safetensors(path):

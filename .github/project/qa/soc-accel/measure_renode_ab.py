@@ -34,6 +34,7 @@ import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = next(p for p in pathlib.Path(__file__).resolve().parents
@@ -114,9 +115,11 @@ def run_once(board, image, addresses, label):
     launcher = rr.find_renode()
     port = rr.free_port()
     machine = "ab"
-    log = pathlib.Path(f"/tmp/measure_renode_ab_{label}.log")
+    log_file = tempfile.NamedTemporaryFile(mode="w+", encoding="utf-8", prefix=f"measure_renode_ab_{label}_",
+                                           suffix=".log", delete=False)
+    log = pathlib.Path(log_file.name)
     started = time.time()
-    with open(log, "w+") as handle:
+    with log_file as handle:
         process = subprocess.Popen([launcher, "--disable-xwt", "--plain", "-P", str(port)],
                                    stdout=handle, stderr=subprocess.STDOUT, text=True)
         try:
@@ -146,6 +149,7 @@ def run_once(board, image, addresses, label):
                     process.kill()
     host_s = time.time() - started
     text = log.read_text(encoding="utf-8", errors="replace")
+    log.unlink(missing_ok=True)
     exit_code = rr.semihost_exit(text)
     if exit_code is None:
         raise SystemExit(f"measure_renode_ab: {label} never exited (log: {log})")

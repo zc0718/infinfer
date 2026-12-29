@@ -47,6 +47,7 @@ import math
 import json
 import pathlib
 import sys
+import tempfile
 
 import numpy as np
 
@@ -146,11 +147,6 @@ def calibrate(samples):
         if value.name not in declared and value.name not in initializers:
             model.graph.output.append(value)
 
-    scratch = pathlib.Path("/tmp/detector_int8_blob")
-    scratch.mkdir(parents=True, exist_ok=True)
-    probe = scratch / "detector_probe.onnx"
-    onnx.save(model, str(probe), save_as_external_data=False)
-
     # Optimisations off: fusion can absorb a `Concat` into the consumer, after which the tensor is
     # not materialised under its own name and its peak is lost. Calibration only needs a forward
     # pass, so speed is irrelevant here.
@@ -159,7 +155,10 @@ def calibrate(samples):
     # 标定只需要一次前向，速度无关。
     options = ort.SessionOptions()
     options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
-    session = ort.InferenceSession(str(probe), sess_options=options, providers=["CPUExecutionProvider"])
+    with tempfile.TemporaryDirectory(prefix="detector_int8_blob_") as scratch_name:
+        probe = pathlib.Path(scratch_name) / "detector_probe.onnx"
+        onnx.save(model, str(probe), save_as_external_data=False)
+        session = ort.InferenceSession(str(probe), sess_options=options, providers=["CPUExecutionProvider"])
     names = [output.name for output in session.get_outputs()]
     peak = dict.fromkeys(names, 0.0)
     for sample in samples:
