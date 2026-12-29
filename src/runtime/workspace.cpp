@@ -24,6 +24,7 @@
  * @brief [en] Bind a workspace to a caller-owned buffer; zero state is valid only after this call.
  * @brief [zh] 把工作区绑定到调用方提供的缓冲；只有调用过它之后状态才算有效。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_workspace_init(infr_workspace* ws, void* buffer, size_t size_bytes) {
     if (ws == nullptr) {
@@ -42,6 +43,7 @@ infr_status infr_workspace_init(infr_workspace* ws, void* buffer, size_t size_by
  * @brief [en] Reserve `size_bytes` with the requested alignment; never reuses a previous reservation.
  * @brief [zh] 按请求的对齐保留 `size_bytes`；永不复用之前的保留区。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_workspace_alloc(infr_workspace* ws, size_t size_bytes, size_t alignment, void** out) {
     if (ws == nullptr || out == nullptr) {
@@ -55,6 +57,7 @@ infr_status infr_workspace_alloc(infr_workspace* ws, size_t size_bytes, size_t a
  * @brief [en] Bytes handed out so far, padding included; zero for a null workspace.
  * @brief [zh] 至今已分配的字节数（含补齐）；空工作区返回 0。
  * @since 0.1.0
+ * @attacher
  */
 size_t infr_workspace_used(const infr_workspace* ws) { return ws == nullptr ? 0 : ws->used_bytes; }
 
@@ -62,6 +65,7 @@ size_t infr_workspace_used(const infr_workspace* ws) { return ws == nullptr ? 0 
  * @brief [en] Cursor snapshot for a later release; zero for a null workspace.
  * @brief [zh] 供之后 release 使用的游标快照；空工作区返回 0。
  * @since 0.1.0
+ * @attacher
  */
 size_t infr_workspace_mark(const infr_workspace* ws) { return ws == nullptr ? 0 : ws->used_bytes; }
 
@@ -69,6 +73,7 @@ size_t infr_workspace_mark(const infr_workspace* ws) { return ws == nullptr ? 0 
  * @brief [en] Rewind the cursor to `mark`, giving back scratch borrowed since then.
  * @brief [zh] 把游标退回到 `mark`，归还此后借出的临时空间。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_workspace_release(infr_workspace* ws, size_t mark) {
     if (ws == nullptr) {
@@ -87,6 +92,7 @@ infr_status infr_workspace_release(infr_workspace* ws, size_t mark) {
  * @brief [en] FNV-1a 32 over the layout's (size, alignment) pairs in decision order.
  * @brief [zh] 按决策顺序对布局的（大小，对齐）对做 FNV-1a 32。
  * @since 0.1.0
+ * @attacher
  */
 uint32_t infr_workspace_layout_hash(const uint32_t* sizes_bytes, const uint32_t* alignments, uint32_t count) {
     /* One algorithm, spelled once: FNV-1a with the FNV-32 constants. The bytes of each value are

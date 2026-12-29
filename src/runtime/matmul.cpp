@@ -60,6 +60,7 @@ bool overlaps(const void* p, size_t p_bytes, const void* q, size_t q_bytes) {
  * @brief [en] Output shape of a rank-2 matrix product.
  * @brief [zh] 秩 2 矩阵乘的输出形状。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_matmul_output_shape(const infr_shape* a_shape, const infr_shape* b_shape,
                                      const infr_matmul_params* params, infr_shape* out_shape) {
@@ -127,6 +128,7 @@ infr_status infr_matmul_output_shape(const infr_shape* a_shape, const infr_shape
  * `fc`.
  * @brief [zh] fp32 的秩 2 矩阵乘，由已注册的 `fc` 组合而成。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_matmul_f32(const infr_tensor* a, const infr_tensor* b, const infr_matmul_params* params,
                             infr_tensor* out, infr_workspace* workspace) {

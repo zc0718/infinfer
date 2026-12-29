@@ -54,6 +54,7 @@ extern "C" {
  *           跳过未知的可选段会让一个长出语义相关新段的文件被读成成功。所以新段必须抬容器版本，
  *           由版本检查拒绝。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_section_type { /* NOLINT(performance-enum-size): C ABI enum and the header must parse as
                                  * C99, where a fixed narrower base type cannot be written; see the note above
@@ -107,6 +108,7 @@ typedef enum infr_section_type { /* NOLINT(performance-enum-size): C ABI enum an
  * @brief [en] One section as the reader found it.
  * @brief [zh] 读取器找到的一段。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_container_section {
     /**
@@ -135,6 +137,7 @@ typedef struct infr_container_section {
  * @brief [en] An opened container: the caller's bytes plus the one section every reader needs.
  * @brief [zh] 打开后的容器：调用方的字节，加上每个读取器都要的那一段。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_container {
     /**
@@ -230,6 +233,7 @@ typedef struct infr_container {
  *           "它拒绝了"的用例，分不清"规则被修好了"与"规则根本没写"；这个字符串就是那份区别，
  *           而且它是静态串，运行期不花代价。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_container_open(infr_container *out, const void *bytes, uint32_t len, const char **why);
 
@@ -253,6 +257,7 @@ infr_status infr_container_open(infr_container *out, const void *bytes, uint32_t
  *           CRC32。需要"这段完好"的调用方自己校验；今天只有 `GRAPH` 由 `infr_container_open`
  *           校验。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_container_find_section(const infr_container *container, uint32_t type,
                                         infr_container_section *section);
@@ -274,6 +279,7 @@ infr_status infr_container_find_section(const infr_container *container, uint32_
  *           （超过 20% 的门），查表版是 **4.09%**。公共 spec 必须出于同一理由要求查表或硬件
  *            CRC32，否则 `infr_decode` 在那个目标上过不去。
  * @since 0.1.0
+ * @exporter
  */
 uint32_t infr_container_crc32(const void *data, uint32_t len);
 
@@ -290,6 +296,7 @@ uint32_t infr_container_crc32(const void *data, uint32_t len);
  *           一份文件声称两种执行模型，对读取器就没有意义，而猜哪一个胜出正是把解码器跑错一半的
  *           方式。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_model_kind { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
                                /**
@@ -337,6 +344,7 @@ typedef enum infr_model_kind { /* NOLINT(performance-enum-size): these are C ABI
  *           于是纯序列文件在调用方提问之前就被 "no GRAPH section" 拒掉。该分支存在的意义是让
  *           分类规则（包括“两者同在即非法”）只住在一处；P1-3b 只需改“哪段是必需的”。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_container_kind(const infr_container *container, infr_model_kind *kind, const char **why);
 
@@ -348,6 +356,7 @@ infr_status infr_container_kind(const infr_container *container, infr_model_kind
  * @note [zh] `data` 只在 `infr_container_build` 期间借用、绝不保留，所以调用方可以从栈上的
  *           载荷直接构建。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_container_input {
     /**
@@ -391,6 +400,7 @@ typedef struct infr_container_input {
  *           段，所以写入器只在**段与段之间**填充，绝不在最后一段之后补。对齐写明白是因为
  *           计划段与张量段的载荷在某些目标上按对齐宽度读。
  * @since 0.1.0
+ * @exporter
  */
 uint32_t infr_container_required(const infr_container_input *sections, uint32_t count);
 
@@ -428,6 +438,7 @@ uint32_t infr_container_required(const infr_container_input *sections, uint32_t 
  *           `infr_container_open` 拒绝"只可能是二者之一的缺陷，`container_v0.cpp` 断言的正是
  *           这条往返。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_container_build(void *out, uint32_t capacity, const infr_container_input *sections, uint32_t count,
                                  uint32_t *written, const char **why);
@@ -438,6 +449,7 @@ infr_status infr_container_build(void *out, uint32_t capacity, const infr_contai
  * @note [en] The numeric values are wire constants from `src/spec/format.yml`.
  * @note [zh] 数值来自 `src/spec/format.yml`，是线格式常量。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_meta_kind { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
                               /**
@@ -481,6 +493,7 @@ typedef enum infr_meta_kind { /* NOLINT(performance-enum-size): these are C ABI 
  * @brief [en] Flags on one self-description record.
  * @brief [zh] 单条自描述记录上的标志。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_meta_flags { /* NOLINT(performance-enum-size): C ABI enum, see the note above `infr_status`. */
                                /**
@@ -497,6 +510,7 @@ typedef enum infr_meta_flags { /* NOLINT(performance-enum-size): C ABI enum, see
  *            are valid while that image is alive and are not NUL-terminated.
  * @note [zh] `name` 与 `payload` 是打开映像内的借来切片；映像活着时有效，且不以 NUL 结尾。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_meta_record {
     /**
@@ -543,6 +557,7 @@ typedef struct infr_meta_record {
  *            metadata record that named it.
  * @note [zh] `name` 是调用方映像内的借来切片，指向点名它的那条元数据记录。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_capability_gap {
     /**
@@ -586,6 +601,7 @@ typedef struct infr_capability_gap {
  *         malformed metadata.
  * @return [zh] `INFR_OK`；参数为空或元数据损坏时 `INFR_ERR_INVALID_ARGUMENT`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_container_meta_count(const infr_container *container, uint32_t *count, const char **why);
 
@@ -604,6 +620,7 @@ infr_status infr_container_meta_count(const infr_container *container, uint32_t 
  *         out-of-range index or malformed metadata.
  * @return [zh] `INFR_OK`；参数为空、下标越界或元数据损坏时 `INFR_ERR_INVALID_ARGUMENT`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_container_meta_at(const infr_container *container, uint32_t index, infr_meta_record *record,
                                    const char **why);
@@ -638,6 +655,7 @@ infr_status infr_container_meta_at(const infr_container *container, uint32_t ind
  * @note [zh] 这里只解码声明。目标能否执行由 `infr_extension_query` 回答；未知的
  *            必需扩展在 `infr_container_check_requirements` 中保持 fail-closed。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_container_extension_find(const infr_container *container, const char *name, uint32_t name_len,
                                           infr_extension_descriptor *out, const char **why);
@@ -648,6 +666,7 @@ infr_status infr_container_extension_find(const infr_container *container, const
  * @note [en] Bit 0 mirrors `record_flag_external` in `src/spec/format.yml`; unknown bits are refused.
  * @note [zh] 第 0 位对应 `src/spec/format.yml` 的 `record_flag_external`；未知位一律拒绝。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_external_weight_flags { /* NOLINT(performance-enum-size) */
                                           /**
@@ -666,6 +685,7 @@ typedef enum infr_external_weight_flags { /* NOLINT(performance-enum-size) */
  * @note [zh] `offset` 与 `length` 相对于调用方拥有的内存缓冲区，而不是 `.infr` 文件。本读取器
  *            只校验并报告声明；把它绑定到运行期槽位留待 C-02（ADR-E3）。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_external_weight {
     /**
@@ -715,6 +735,7 @@ typedef struct infr_external_weight {
  * @note [zh] 返回任何记录前会先校验段 CRC32。v8 是首个保留该表的图版本；v2..v7 文件中的表仍会
  *            报告出来，让调用方显式拒绝，而不是悄悄忽略。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_container_external_count(const infr_container *container, uint32_t *count, const char **why);
 
@@ -735,6 +756,7 @@ infr_status infr_container_external_count(const infr_container *container, uint3
  * @return [zh] `INFR_OK`；参数为空、没有表、下标越界或表畸形时 `INFR_ERR_INVALID_ARGUMENT`；
  *         线格式字或标志未知时 `INFR_ERR_UNSUPPORTED`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_container_external_at(const infr_container *container, uint32_t index, infr_external_weight *out,
                                        const char **why);
@@ -764,6 +786,7 @@ infr_status infr_container_external_at(const infr_container *container, uint32_t
  * @note [zh] 读取器不保留 `memory`、不分配内存；CRC32 使用查表实现。载荷不匹配时按与损坏
  *            `GRAPH` 段相同的纪律拒绝。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_container_external_verify(const infr_container *container, uint32_t index, const void *memory,
                                            uint64_t memory_len, const char **why);
@@ -776,6 +799,7 @@ infr_status infr_container_external_verify(const infr_container *container, uint
  * @note [zh] 所有计数都是提示：运行期可以根据图重新计算。本读取器只校验载荷形状，绝不把这些值
  *            强加给规划或执行。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_plan_hint {
     /** @brief [en] Size of this structure in bytes. @brief [zh] 本结构的字节数。 */
@@ -814,6 +838,7 @@ typedef struct infr_plan_hint {
  * @note [zh] 返回任何字段前先校验段 CRC32。plan-hint 段为空、不透明或携带 `INFRSEQ` 标记的旧容器
  *            仍然合法：本查询只是报告没有结构化提示。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_container_plan_hint(const infr_container *container, infr_plan_hint *out, const char **why);
 
@@ -826,6 +851,7 @@ infr_status infr_container_plan_hint(const infr_container *container, infr_plan_
  * @note [zh] `dims` 写满四项，`rank` 及之后的轴为零。覆盖只作用于**运行期**槽（无载荷的
  *            槽）；常量槽保持其载荷字节定义的形状。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_shape_override {
     /** @brief [en] Zero-based slot index in the image's slot table. @brief [zh] 映像槽表中的从 0 开始槽下标。 */
@@ -853,6 +879,7 @@ typedef struct infr_shape_override {
  *         `INFR_ERR_UNSUPPORTED`；空参数、重复记录、载荷畸形或计数超出有界范围时
  *         `INFR_ERR_INVALID_ARGUMENT`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_container_shape_table_count(const infr_container *container, uint32_t *count, const char **why);
 
@@ -872,6 +899,7 @@ infr_status infr_container_shape_table_count(const infr_container *container, ui
  * @return [zh] `INFR_OK`；没有表时 `INFR_ERR_UNSUPPORTED`；空参数、表畸形或形状下标越界时
  *         `INFR_ERR_INVALID_ARGUMENT`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_container_shape_slot_count(const infr_container *container, uint32_t shape_index, uint32_t *count,
                                             const char **why);
@@ -895,6 +923,7 @@ infr_status infr_container_shape_slot_count(const infr_container *container, uin
  * @return [zh] `INFR_OK`；没有表时 `INFR_ERR_UNSUPPORTED`；空参数、表畸形或形状/覆盖下标
  *         越界时 `INFR_ERR_INVALID_ARGUMENT`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_container_shape_slot_at(const infr_container *container, uint32_t shape_index, uint32_t override_index,
                                          infr_shape_override *out, const char **why);
@@ -921,6 +950,7 @@ infr_status infr_container_shape_slot_at(const infr_container *container, uint32
  * @note [zh] 这是 fail-closed 检查：`infr_blob_graph_open` 在容器路径上会调用它，
  *           只打开容器的调用方也可显式调用，通过 `gap` 得到具名缺口。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_container_check_requirements(const infr_container *container, infr_capability_gap *gap,
                                               const char **why);

@@ -51,6 +51,7 @@ static infr_status register_rows(const infr_kernel_desc *rows, uint32_t count) {
  * @return [en] INFR_OK, including the empty case; a registration error otherwise.
  * @return [zh] INFR_OK（空集也算），或注册过程中的错误。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_kernel_register_arm_m(void) {
 #if defined(__ARM_FEATURE_DSP)

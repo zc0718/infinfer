@@ -29,6 +29,7 @@
  * @note [zh] 这里的 fp32 行在两个归约（点积与求和）上**不是**逐位相同，在四个逐元素内核上
  *            **是**逐位相同。判定用 parity 骨架——它本来就把这条界线画好了。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_kernel_register_rvv(void) {
 #if defined(__riscv_vector)

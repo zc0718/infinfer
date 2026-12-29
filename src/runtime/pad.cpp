@@ -121,7 +121,7 @@ infr_status pad_body(const infr_tensor* input, const infr_pad_params* params, in
      *
      * 末轴承载连续段，所以它的步长是 1，外层步长就是输入自己的行主序步长——在这里算出来，而不是
      * 相信调用方的张量（它可能是个视图）。 */
-    last = rank - 1U;
+    last = (want.rank > 0U && want.rank <= INFR_TENSOR_MAX_RANK) ? want.rank - 1U : 0U;
     stride[last] = 1U;
     for (row = last; row > 0U; --row) {
         stride[row - 1U] = stride[row] * in[row];
@@ -181,6 +181,12 @@ infr_status pad_body(const infr_tensor* input, const infr_pad_params* params, in
 
 } // namespace
 
+/**
+ * @brief [en] Implements the public `infr_pad_output_shape` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_pad_output_shape` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_pad_output_shape(const infr_tensor* input, const infr_pad_params* params, infr_shape* out_shape) {
     uint32_t dims[INFR_TENSOR_MAX_RANK] = {0U};
     uint32_t axis;
@@ -197,6 +203,12 @@ infr_status infr_pad_output_shape(const infr_tensor* input, const infr_pad_param
     return infr_shape_init(out_shape, params->rank, dims);
 }
 
+/**
+ * @brief [en] Implements the public `infr_pad_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_pad_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_pad_f32(const infr_tensor* input, const infr_pad_params* params, infr_tensor* output) {
     if (input == nullptr || params == nullptr || output == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -210,6 +222,12 @@ infr_status infr_pad_f32(const infr_tensor* input, const infr_pad_params* params
     return pad_body<float>(input, params, output, params->value, INFR_DTYPE_F32);
 }
 
+/**
+ * @brief [en] Implements the public `infr_pad_i8` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_pad_i8` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_pad_i8(const infr_tensor* input, const infr_pad_params* params, infr_tensor* output) {
     if (input == nullptr || params == nullptr || output == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;

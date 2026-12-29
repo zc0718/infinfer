@@ -24,6 +24,7 @@
  * @note [zh] AArch64 总是定义 `__ARM_NEON`；AArch32 只在所选 FPU 带 NEON 时定义（`armv7hf-linux`
  *            的 `neon-vfpv4` 变体正是覆盖这一点的用例）。守卫由编译器回答，因此跑不了的构建也登记不了。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_kernel_register_arm_neon(void) {
 #if defined(__ARM_NEON)

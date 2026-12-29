@@ -449,8 +449,20 @@ static const infr_backend_descriptor kDescriptors[] = {
 
 #define INFR_BACKEND_DESCRIPTOR_COUNT (sizeof(kDescriptors) / sizeof(kDescriptors[0]))
 
+/**
+ * @brief [en] Implements the public `infr_backend_descriptor_count` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_descriptor_count` API。
+ * @since 0.1.0
+ * @attacher
+ */
 uint32_t infr_backend_descriptor_count(void) { return (uint32_t)INFR_BACKEND_DESCRIPTOR_COUNT; }
 
+/**
+ * @brief [en] Implements the public `infr_backend_descriptor_at` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_descriptor_at` API。
+ * @since 0.1.0
+ * @attacher
+ */
 const infr_backend_descriptor *infr_backend_descriptor_at(uint32_t index) {
     if (index >= (uint32_t)INFR_BACKEND_DESCRIPTOR_COUNT) {
         return NULL;
@@ -458,6 +470,12 @@ const infr_backend_descriptor *infr_backend_descriptor_at(uint32_t index) {
     return &kDescriptors[index];
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_descriptor_find` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_descriptor_find` API。
+ * @since 0.1.0
+ * @attacher
+ */
 const infr_backend_descriptor *infr_backend_descriptor_find(const char *name) {
     if (name == NULL) {
         return NULL;
@@ -470,6 +488,12 @@ const infr_backend_descriptor *infr_backend_descriptor_find(const char *name) {
     return NULL;
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_descriptor_query` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_descriptor_query` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_backend_descriptor_query(const infr_backend_descriptor *backend, const infr_backend_query *query) {
     if (backend == NULL || query == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -494,6 +518,12 @@ infr_status infr_backend_descriptor_query(const infr_backend_descriptor *backend
     return backend->query(backend, query);
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_platform_query` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_platform_query` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_backend_platform_query(infr_backend_platform_info *out) {
     if (out == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;

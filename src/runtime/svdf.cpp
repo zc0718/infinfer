@@ -61,6 +61,12 @@ infr_status build_plan(const infr_tensor* input, const infr_tensor* weights_feat
 
 } // namespace
 
+/**
+ * @brief [en] Implements the public `infr_svdf_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_svdf_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_svdf_f32(const infr_tensor* input, const infr_tensor* weights_feature, const infr_tensor* weights_time,
                           const float* bias, infr_tensor* state, const infr_svdf_params* params, infr_tensor* output,
                           infr_workspace* workspace) {

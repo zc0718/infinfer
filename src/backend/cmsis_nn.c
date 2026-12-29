@@ -54,9 +54,21 @@
  */
 int infr_cmsis_nn_backend_present(void) { return 1; }
 
+/**
+ * @brief [en] Implements the public `infr_backend_present` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_present` API。
+ * @since 0.1.0
+ * @attacher
+ */
 int infr_backend_present(void) { return 1; }
 
 #if defined(ARM_NN_ENABLE_F32) && ARM_NN_ENABLE_F32
+/**
+ * @brief [en] Implements the public `infr_backend_fc_dot_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_fc_dot_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_backend_fc_dot_f32(const float *x, const float *w, uint32_t count, float *out) {
     if (x == NULL || w == NULL || out == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -111,6 +123,12 @@ infr_status infr_backend_fc_dot_f32(const float *x, const float *w, uint32_t cou
     return status == ARM_CMSIS_NN_SUCCESS ? INFR_OK : INFR_ERR_UNSUPPORTED;
 }
 #else
+/**
+ * @brief [en] Implements the public `infr_backend_fc_dot_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_fc_dot_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_backend_fc_dot_f32(const float *x, const float *w, uint32_t count, float *out) {
     (void)x;
     (void)w;
@@ -131,8 +149,20 @@ infr_status infr_backend_fc_dot_f32(const float *x, const float *w, uint32_t cou
  * 按设计不产生厂商符号：标记如实报告"没有后端"，浮点能力在状态里说清楚。int8 的能力住在
  * `cmsis_nn_ops.c` 这个**独立翻译单元**里，于是本单元只要一个桩头文件就能编译——这正是厂商门禁
  * 能在没有那个包的机器上证明"选项打开、标记存在"的原因。 */
+/**
+ * @brief [en] Implements the public `infr_backend_present` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_present` API。
+ * @since 0.1.0
+ * @attacher
+ */
 int infr_backend_present(void) { return 0; }
 
+/**
+ * @brief [en] Implements the public `infr_backend_fc_dot_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_fc_dot_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_backend_fc_dot_f32(const float *x, const float *w, uint32_t count, float *out) {
     (void)x;
     (void)w;

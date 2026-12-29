@@ -302,6 +302,12 @@ infr_tensor slot_view(const infr_graph_slot& slot, void* data) {
 
 } // namespace infr_detail
 
+/**
+ * @brief [en] Implements the public `infr_op_attrs_validate` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_op_attrs_validate` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_op_attrs_validate(const char* op, const infr_op_attrs* attrs, const char** why) {
     set_why(why, nullptr);
     if (op == nullptr) {
@@ -482,6 +488,12 @@ static infr_status validate_node_geometry(const infr_graph_node& node, const inf
     return builtin->validate(slots, slot_count, &node, &why);
 }
 
+/**
+ * @brief [en] Implements the public `infr_op_handler_register` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_op_handler_register` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_op_handler_register(const infr_op_handler* handler, const char** why) {
     if (why != nullptr) {
         *why = nullptr;
@@ -586,6 +598,12 @@ infr_status infr_op_handler_register(const infr_op_handler* handler, const char*
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_op_handler_unregister` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_op_handler_unregister` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_op_handler_unregister(const char* name) {
     if (name == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -1288,12 +1306,24 @@ static infr_status graph_init_impl(infr_graph* graph, infr_graph_mode mode, cons
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_graph_init` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_graph_init` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_graph_init(infr_graph* graph, infr_graph_mode mode, const infr_graph_slot* slots, uint32_t slot_count,
                             const infr_graph_node* nodes, uint32_t node_count, infr_workspace* workspace,
                             infr_activation_region* activation, infr_state_region* state) {
     return graph_init_impl(graph, mode, slots, slot_count, nodes, node_count, workspace, activation, state, 0U);
 }
 
+/**
+ * @brief [en] Implements the public `infr_graph_init_ex` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_graph_init_ex` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_graph_init_ex(infr_graph* graph, infr_graph_mode mode, const infr_graph_slot* slots,
                                uint32_t slot_count, const infr_graph_node* nodes, uint32_t node_count,
                                infr_workspace* workspace, infr_activation_region* activation, infr_state_region* state,
@@ -1301,6 +1331,12 @@ infr_status infr_graph_init_ex(infr_graph* graph, infr_graph_mode mode, const in
     return graph_init_impl(graph, mode, slots, slot_count, nodes, node_count, workspace, activation, state, flags);
 }
 
+/**
+ * @brief [en] Implements the public `infr_graph_init_profile` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_graph_init_profile` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_graph_init_profile(infr_graph* graph, infr_graph_mode mode, const infr_graph_slot* slots,
                                     uint32_t slot_count, const infr_graph_node* nodes, uint32_t node_count,
                                     infr_workspace* workspace, infr_activation_region* activation,
@@ -1324,6 +1360,7 @@ infr_status infr_graph_init_profile(infr_graph* graph, infr_graph_mode mode, con
  * slot.
  * @brief [zh] 某槽前向缓冲的地址；槽 id 越界时为空。
  * @since 0.1.0
+ * @attacher
  */
 void* infr_graph_slot_data(const infr_graph* graph, uint32_t slot) {
     if (graph == nullptr || slot >= graph->slot_count || slot >= INFR_GRAPH_MAX_SLOTS) {
@@ -1337,6 +1374,7 @@ void* infr_graph_slot_data(const infr_graph* graph, uint32_t slot) {
  * out-of-range slot.
  * @brief [zh] 某槽梯度缓冲的地址；`EVAL` 下或槽 id 越界时为空。
  * @since 0.1.0
+ * @attacher
  */
 void* infr_graph_grad_data(const infr_graph* graph, uint32_t slot) {
     if (graph == nullptr || slot >= graph->slot_count || slot >= INFR_GRAPH_MAX_SLOTS) {
@@ -1350,6 +1388,7 @@ void* infr_graph_grad_data(const infr_graph* graph, uint32_t slot) {
  * table and registered handlers shadow them by name.
  * @brief [zh] 按顺序执行节点；内置算子走处理器表，已注册处理器按名字遮蔽内置条目。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_graph_forward(infr_graph* graph) {
     if (graph == nullptr || graph->slots == nullptr || graph->nodes == nullptr || graph->data[0] == nullptr) {
@@ -1434,6 +1473,12 @@ infr_status infr_graph_forward(infr_graph* graph) {
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_graph_advance` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_graph_advance` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_graph_advance(infr_graph* graph, uint32_t n_tokens) {
     if (graph == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;

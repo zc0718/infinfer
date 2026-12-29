@@ -60,6 +60,12 @@ const char* first_unsupported_optional(const infr_lstm_fused_weights& weights) {
 
 } // namespace
 
+/**
+ * @brief [en] Implements the public `infr_lstm_fused_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_lstm_fused_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_lstm_fused_f32(const infr_tensor* input, const infr_tensor* initial_output_state,
                                 const infr_tensor* initial_cell_state, const infr_lstm_fused_weights* weights,
                                 const infr_lstm_fused_params* params, infr_tensor* output, infr_workspace* workspace) {

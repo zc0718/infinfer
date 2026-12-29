@@ -74,6 +74,7 @@ extern "C" {
  * @brief [en] Execution mode; selects which legs a graph may allocate from.
  * @brief [zh] 执行模式；决定图可以从哪几条腿分配。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_graph_mode { /* NOLINT(performance-enum-size): C ABI enum in a
                                   header that must parse as C99, where a fixed
@@ -176,6 +177,7 @@ typedef enum infr_graph_mode { /* NOLINT(performance-enum-size): C ABI enum in a
  * 存活；其余是图内的工作值。这个区分的全部理由是让预算 能说清"多少 RAM
  * 是参数、多少是激活"。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_graph_slot {
     /**
@@ -288,6 +290,7 @@ typedef struct infr_graph_slot {
  * @note [en] The arrays are owned by the caller and must outlive the graph.
  * @note [zh] 数组归调用方所有，且必须比图活得久。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_graph_node {
     /**
@@ -339,6 +342,7 @@ typedef struct infr_graph_node {
  * @note [zh]
  * 字段请视为只读：它们存在是因为该对象不碰堆，而不是因为它们是对外接口。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_graph {
     /**
@@ -453,6 +457,7 @@ typedef struct infr_graph {
  *       终止符必须落在 `data_bytes` 范围内。所有指针都是借用的，必须比读取它们的
  *       校验或处理器调用活得更久。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_attr_record {
     /** @brief [en] Size of this structure in bytes. @brief [zh] 本结构的字节数。 */
@@ -482,6 +487,7 @@ typedef struct infr_attr_record {
  *       并在自己的 `validate` 钩子里调用 `infr_op_attrs_validate`。把 `params`
  *       当作算子专用不透明块的既有处理器保持原行为不变。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_op_attrs {
     /** @brief [en] Size of this structure in bytes. @brief [zh] 本结构的字节数。 */
@@ -520,6 +526,7 @@ typedef struct infr_op_attrs {
  *       `infr_op_descriptor.attrs` 声明；可选属性可以省略，必需属性不可省略。
  *       校验过程不分配内存，也不修改借用的字节。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_op_attrs_validate(const char *op, const infr_op_attrs *attrs, const char **why);
 
@@ -572,6 +579,7 @@ infr_status infr_op_attrs_validate(const char *op, const infr_op_attrs *attrs, c
  * @brief [en] Optional validation callback for a registered operator handler.
  * @brief [zh] 已注册算子处理器的可选校验回调。
  * @since 0.1.0
+ * @exporter
  */
 typedef infr_status (*infr_op_handler_validate_fn)(const infr_graph_slot *slots, uint32_t slot_count,
                                                    const infr_graph_node *node, const char **why);
@@ -580,6 +588,7 @@ typedef infr_status (*infr_op_handler_validate_fn)(const infr_graph_slot *slots,
  * @brief [en] Optional deduction callback for a registered operator handler.
  * @brief [zh] 已注册算子处理器的可选推导回调。
  * @since 0.1.0
+ * @exporter
  */
 typedef infr_status (*infr_op_handler_deduce_fn)(const infr_graph_slot *slots, uint32_t slot_count,
                                                  const infr_graph_node *node, const char **why);
@@ -588,6 +597,7 @@ typedef infr_status (*infr_op_handler_deduce_fn)(const infr_graph_slot *slots, u
  * @brief [en] Optional scratch request callback for a registered operator handler.
  * @brief [zh] 已注册算子处理器的可选 scratch 请求回调。
  * @since 0.1.0
+ * @exporter
  */
 typedef infr_status (*infr_op_handler_scratch_fn)(const infr_graph_slot *slots, uint32_t slot_count,
                                                   const infr_graph_node *node, uint32_t *bytes, const char **why);
@@ -596,6 +606,7 @@ typedef infr_status (*infr_op_handler_scratch_fn)(const infr_graph_slot *slots, 
  * @brief [en] Optional plan callback for a registered operator handler.
  * @brief [zh] 已注册算子处理器的可选计划回调。
  * @since 0.1.0
+ * @exporter
  */
 typedef infr_status (*infr_op_handler_plan_fn)(const infr_graph_slot *slots, uint32_t slot_count,
                                                const infr_graph_node *node, const char **why);
@@ -604,6 +615,7 @@ typedef infr_status (*infr_op_handler_plan_fn)(const infr_graph_slot *slots, uin
  * @brief [en] Required execution callback for a registered operator handler.
  * @brief [zh] 已注册算子处理器的必需执行回调。
  * @since 0.1.0
+ * @exporter
  */
 typedef infr_status (*infr_op_handler_execute_fn)(infr_graph *graph, const infr_graph_node *node, void *scratch,
                                                   uint32_t scratch_bytes, const char **why);
@@ -633,6 +645,7 @@ typedef infr_status (*infr_op_handler_execute_fn)(infr_graph *graph, const infr_
  *       `infr_graph_grad_data` 缓冲（不得覆盖其它节点的贡献），从节点输出槽读取上游梯度，
  *       且不得使用堆。只有 init 接受了图模式、且处理器注册了对应模式位时才会调用它。
  * @since 0.1.0
+ * @exporter
  */
 typedef infr_status (*infr_op_handler_backward_fn)(infr_graph *graph, const infr_graph_node *node, void *scratch,
                                                    uint32_t scratch_bytes, const char **why);
@@ -668,6 +681,7 @@ typedef infr_status (*infr_op_handler_backward_fn)(infr_graph *graph, const infr
  *       `modes` 之前）会被接受并归一化为只支持 `INFR_OP_MODE_EVAL`、`backward` 为空；当前 v3
  *       描述符若把 `modes` 留为 0，也按同样方式归一化。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_op_handler {
     /** @brief [en] Size of this structure in bytes. @brief [zh] 本结构的字节数。 */
@@ -724,6 +738,7 @@ typedef struct infr_op_handler {
  *       已注册名字只会在调用方主动注册同名处理器时遮蔽内置名字（遮蔽处理器不会继承内置反向路径）。
  *       旧版 v1/v2 描述符会被接受并归一化为 `INFR_OP_HANDLER_PARAM_OPAQUE` 与 `INFR_OP_MODE_EVAL`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_op_handler_register(const infr_op_handler *handler, const char **why);
 
@@ -736,6 +751,7 @@ infr_status infr_op_handler_register(const infr_op_handler *handler, const char 
  *         `INFR_ERR_INVALID_ARGUMENT` for a null name.
  * @return [zh] 移除成功或不存在该处理器时返回 `INFR_OK`；名字为空时返回 `INFR_ERR_INVALID_ARGUMENT`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_op_handler_unregister(const char *name);
 
@@ -798,6 +814,7 @@ infr_status infr_op_handler_unregister(const char *name);
  *         `INFR_ERR_BUFFER_TOO_SMALL`；节点形状本版本不接受、或处理器的 `modes` 不覆盖
  *         当前图模式时 `INFR_ERR_UNSUPPORTED`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_graph_init(infr_graph *graph, infr_graph_mode mode, const infr_graph_slot *slots, uint32_t slot_count,
                             const infr_graph_node *nodes, uint32_t node_count, infr_workspace *workspace,
@@ -807,6 +824,7 @@ infr_status infr_graph_init(infr_graph *graph, infr_graph_mode mode, const infr_
  * @brief [en] Optional flags for `infr_graph_init_ex`.
  * @brief [zh] `infr_graph_init_ex` 的可选标志。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_graph_init_flags { /* NOLINT(performance-enum-size) */
                                      /**
@@ -851,6 +869,7 @@ typedef enum infr_graph_init_flags { /* NOLINT(performance-enum-size) */
  *         `reshape` 视图）时回退顺序分配并仍成功；可用 `infr_workspace_used` 与 P1 plan
  *         报告对账观察。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_graph_init_ex(infr_graph *graph, infr_graph_mode mode, const infr_graph_slot *slots,
                                uint32_t slot_count, const infr_graph_node *nodes, uint32_t node_count,
@@ -868,6 +887,7 @@ infr_status infr_graph_init_ex(infr_graph *graph, infr_graph_mode mode, const in
  * @return [en] The buffer, which stays valid for the graph's lifetime.
  * @return [zh] 该缓冲，在图的生命周期内有效。
  * @since 0.1.0
+ * @exporter
  */
 void *infr_graph_slot_data(const infr_graph *graph, uint32_t slot);
 
@@ -882,6 +902,7 @@ void *infr_graph_slot_data(const infr_graph *graph, uint32_t slot);
  * @return [en] The gradient buffer, or null.
  * @return [zh] 梯度缓冲，或空指针。
  * @since 0.1.0
+ * @exporter
  */
 void *infr_graph_grad_data(const infr_graph *graph, uint32_t slot);
 
@@ -897,6 +918,7 @@ void *infr_graph_grad_data(const infr_graph *graph, uint32_t slot);
  * @return [zh] `INFR_OK`；图为空或未初始化时
  * `INFR_ERR_INVALID_ARGUMENT`；节点的内核没注册时 `INFR_ERR_UNSUPPORTED`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_graph_forward(infr_graph *graph);
 
@@ -930,6 +952,7 @@ infr_status infr_graph_forward(infr_graph *graph);
  * @note [zh] `n_tokens == 0` 直接答 `INFR_OK` 且不碰图：零长度运行是空操作而不是错误，也不该
  *           为此空跑一遍节点。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_graph_advance(infr_graph *graph, uint32_t n_tokens);
 
@@ -967,6 +990,7 @@ infr_status infr_graph_advance(infr_graph *graph, uint32_t n_tokens);
  * 0、而不是上一步留下的值。两句话都要：**不算**是要点，
  *            **不留旧值**是它可被安全读取（比如调模型时）的原因。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_graph_step(infr_graph *graph, float learning_rate);
 
@@ -998,6 +1022,7 @@ infr_status infr_graph_step(infr_graph *graph, float learning_rate);
  * 拒绝非参数槽正是要点：点名它是把“我算出来的值”当成了“我要学的值”，忽略它会让这个
  *            混淆以“训练了个寂寞但报告成功”的形式活下来。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_graph_set_trainable(infr_graph *graph, const uint32_t *slots, uint32_t count);
 
@@ -1014,6 +1039,7 @@ infr_status infr_graph_set_trainable(infr_graph *graph, const uint32_t *slots, u
  * @return [zh] 可训参数槽的 `elem_count` 之和。掩码变了它就变，所以调用方要在
  *         `infr_graph_set_trainable` **之后**问，而不是之前。
  * @since 0.1.0
+ * @exporter
  */
 uint32_t infr_graph_velocity_floats(const infr_graph *graph);
 
@@ -1055,6 +1081,7 @@ uint32_t infr_graph_velocity_floats(const infr_graph *graph);
  * @note [zh] 冻结槽的跳过与 `infr_graph_step` 完全一致，它们的动量 float
  * 也原样不动——一个之后 重新启用的槽不能继承它从未挣到过的更新。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_graph_step_momentum(infr_graph *graph, float learning_rate, float momentum, float *velocity,
                                      uint32_t velocity_count);
@@ -1085,6 +1112,7 @@ infr_status infr_graph_step_momentum(infr_graph *graph, float learning_rate, flo
  * 所有梯度**先清零**再累加——**种子槽除外**：那是调用方写的、也是这一趟的起点。被两个
  *            节点读的槽收到的是偏导之和，这正是"一张图"与"一串互不相干的算子测试"的全部差别。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_graph_backward(infr_graph *graph);
 

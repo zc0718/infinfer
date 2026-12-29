@@ -40,6 +40,7 @@ extern "C" {
  * @brief [en] 1 when this build carries a vendor backend, 0 otherwise.
  * @brief [zh] 本次构建带有厂商后端时返回 1，否则 0。
  * @since 0.1.0
+ * @exporter
  */
 int infr_backend_present(void);
 
@@ -68,6 +69,7 @@ int infr_backend_present(void);
  *            临时缓冲。它的存在是为了证明链接与数值，而不是比标量体更快——组合层仍然逐行调用
  *            内核，厂商路径只有在整批一起过边界时才有收益。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_backend_fc_dot_f32(const float *x, const float *w, uint32_t count, float *out);
 
@@ -88,6 +90,7 @@ infr_status infr_backend_fc_dot_f32(const float *x, const float *w, uint32_t cou
  *            ——组合层每次调用填一次，底下的内核行仍然只看到 `(指针, 长度,
  * dtype, quant)`。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_backend_conv2d_i8_args {
     /**
@@ -199,6 +202,7 @@ typedef struct infr_backend_conv2d_i8_args {
  * 每通道的乘子与移位表也放在同一块缓冲里，于是调用方只分配一次，后端自己完全不分配——
  *            这就是"先问大小"而不是背着调用方 `malloc` 的理由。
  * @since 0.1.0
+ * @exporter
  */
 uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint32_t in_c, uint32_t out_c,
                                               uint32_t kernel_h, uint32_t kernel_w, uint32_t groups);
@@ -223,6 +227,7 @@ uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint
  * 布局的要求相反（`[out_c][kh][kw][1]` 对
  * `[1][kh][kw][C]`），这正是接缝该负责的事。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args);
 
@@ -245,6 +250,7 @@ infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args);
  * 对**传入，而不是尺度：图层已经把那比值算成这对数一次，这里再推
  * 一次就是对舍入的第二个意见。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_backend_fc_i8_args {
     /** @brief [en] One row of `terms` inputs. @brief [zh] 一行 `terms` 个输入。
@@ -303,6 +309,7 @@ typedef struct infr_backend_fc_i8_args {
  * backend is present.
  * @return [zh] 调用方必须交出的字节数；既不需要缓冲、也没有编入后端时返回 0。
  * @since 0.1.0
+ * @exporter
  */
 uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c);
 
@@ -324,6 +331,7 @@ uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c);
  * `input_offset`，所以本接缝传 0。实测：把零点交出去会让每个通道
  * 差满量程。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args);
 
@@ -344,6 +352,7 @@ infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args);
  * 会逼调用方知道是哪个厂商在回答。接缝是"先试再落回"：没有后端的构建里
  * `INFR_ERR_NOT_IMPLEMENTED` 就是正常答案，组合层保留自己的标量路径。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_backend_conv2d_f32_args {
     /**
@@ -417,6 +426,7 @@ typedef struct infr_backend_conv2d_f32_args {
  * 就是深卷积，原生支持分组的厂商不需要特例。 两种形式的参考权重布局都是
  * OHWI，也正是厂商要的布局——与 int8 的深卷积路径不同，这里不做重排。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args);
 
@@ -437,6 +447,7 @@ infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args);
  * 在那里仍然报"没有后端"。那些钉住"内部哪条路径在跑"的调用方（派发计数器就是）需要这个更窄的问题，
  * 否则它们的断言陈述的是构建配置，而不是代码。
  * @since 0.1.0
+ * @exporter
  */
 int infr_backend_conv2d_f32_present(void);
 
@@ -466,6 +477,7 @@ int infr_backend_conv2d_f32_present(void);
  * 移动它），所以调用方要读的是"**这次构建**决定了什么"；一旦决策将来变成可刷写的值，编译期宏就
  * 回答不了这个问题。
  * @since 0.1.0
+ * @exporter
  */
 uint64_t infr_backend_conv2d_f32_pool_min_macs(void);
 
@@ -490,6 +502,7 @@ uint64_t infr_backend_conv2d_f32_pool_min_macs(void);
  * 时慢 10.1
  * 倍），所以"能设线程数"的调用方也不该被允许把它设到"不再算优化"以下。
  * @since 0.1.0
+ * @exporter
  */
 int infr_backend_conv2d_f32_use_pool(uint64_t macs);
 
@@ -529,6 +542,7 @@ int infr_backend_conv2d_f32_use_pool(uint64_t macs);
  * 为什么这个值要读得出来：一个宽度的池与另一个宽度是**两种排法**（S3.7
  * ⑥），所以"这台 设备被配网成多宽"应当与"它用了哪个门限"一起进日志。
  * @since 0.1.0
+ * @exporter
  */
 size_t infr_backend_conv2d_f32_pool_threads(void);
 
@@ -556,6 +570,7 @@ size_t infr_backend_conv2d_f32_pool_threads(void);
  * wisdom 也是 这个形状，理由相同：会写文件的库在只读 rootfs
  * 上和容器里都会坏）。
  * @since 0.1.0
+ * @exporter
  */
 size_t infr_backend_policy_export(void *buffer, size_t capacity);
 
@@ -589,6 +604,7 @@ size_t infr_backend_policy_export(void *buffer, size_t capacity);
  * 拒绝顺序：魔数、版本、保留位、声明长度、CRC32、schema、指纹（架构与可用 CPU
  * 数）、池宽度超过 可用 CPU 数、门限为零。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_backend_policy_import(const void *buffer, size_t length);
 
@@ -603,6 +619,7 @@ infr_status infr_backend_policy_import(const void *buffer, size_t length);
  * 应用在准备重新配网时需要的那个操作：没有它，"再量一次"就等于"重启进程"，而需要
  * 重启的配网工序等于永远不会被跑。
  * @since 0.1.0
+ * @exporter
  */
 void infr_backend_policy_reset(void);
 
@@ -665,6 +682,7 @@ void infr_backend_policy_reset(void);
  * 倍"的原因——更窄的区间容不下
  * 这个余量，而挤在两个相近点之间的门限会声称一个测量本身没有的精度。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_backend_policy_mint(uint64_t max_loser_macs, uint64_t min_winner_macs, uint64_t workers, void *buffer,
                                      size_t capacity, size_t *written);
@@ -740,6 +758,7 @@ typedef enum infr_backend_feature_bit {
  * @note [zh] `shape` 与 `quant_params` 可选；无形状内核查询可都传 NULL。
  * `struct_size` 让后续字段可以追加，而不改变旧调用方记录的含义。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_backend_query {
     /** @brief [en] Size of this record in bytes. @brief [zh] 本记录的字节数。 */
@@ -762,6 +781,7 @@ typedef struct infr_backend_query {
  * @brief [en] One typed call handed to a prepared backend handle.
  * @brief [zh] 交给已准备后端句柄的一次类型化调用。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_backend_call {
     /** @brief [en] Input buffers. @brief [zh] 输入缓冲。 */
@@ -778,16 +798,24 @@ typedef struct infr_backend_call {
     uint32_t scratch_bytes;
 } infr_backend_call;
 struct infr_backend_descriptor;
-/** @brief [en] Capability query callback. @brief [zh] 能力查询回调。 @since 0.1.0 */
+/** @brief [en] Capability query callback. @brief [zh] 能力查询回调。 @since 0.1.0
+ * @exporter
+ */
 typedef infr_status (*infr_backend_query_fn)(const struct infr_backend_descriptor *backend,
                                              const infr_backend_query *query);
-/** @brief [en] Prepare callback; caller owns the handle. @brief [zh] 准备回调；句柄归调用方。 @since 0.1.0 */
+/** @brief [en] Prepare callback; caller owns the handle. @brief [zh] 准备回调；句柄归调用方。 @since 0.1.0
+ * @exporter
+ */
 typedef infr_status (*infr_backend_prepare_fn)(const struct infr_backend_descriptor *backend,
                                                const infr_backend_query *query, void *handle, uint32_t handle_bytes);
-/** @brief [en] Run callback over a prepared handle. @brief [zh] 在已准备句柄上运行的回调。 @since 0.1.0 */
+/** @brief [en] Run callback over a prepared handle. @brief [zh] 在已准备句柄上运行的回调。 @since 0.1.0
+ * @exporter
+ */
 typedef infr_status (*infr_backend_run_fn)(const struct infr_backend_descriptor *backend, void *handle,
                                            const infr_backend_call *call);
-/** @brief [en] Release callback for a prepared handle. @brief [zh] 释放已准备句柄的回调。 @since 0.1.0 */
+/** @brief [en] Release callback for a prepared handle. @brief [zh] 释放已准备句柄的回调。 @since 0.1.0
+ * @exporter
+ */
 typedef void (*infr_backend_release_fn)(const struct infr_backend_descriptor *backend, void *handle);
 
 /**
@@ -801,6 +829,7 @@ typedef void (*infr_backend_release_fn)(const struct infr_backend_descriptor *ba
  * 状态可准备时 `prepare`/`run`/`release` 可为 NULL；`query` 总是存在。结构体
  * 不含厂商类型，公开头因此与 CMSIS-NN/XNNPACK 独立。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_backend_descriptor {
     /** @brief [en] Size of this record in bytes. @brief [zh] 本记录的字节数。 */
@@ -843,6 +872,7 @@ typedef struct infr_backend_descriptor {
  * @brief [en] Platform/toolchain capability snapshot of this build.
  * @brief [zh] 本次构建的平台/工具链能力快照。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_backend_platform_info {
     /** @brief [en] Size of this record in bytes. @brief [zh] 本记录的字节数。 */
@@ -865,6 +895,7 @@ typedef struct infr_backend_platform_info {
  * @return [en] Descriptor count.
  * @return [zh] 描述符数量。
  * @since 0.1.0
+ * @exporter
  */
 uint32_t infr_backend_descriptor_count(void);
 
@@ -876,6 +907,7 @@ uint32_t infr_backend_descriptor_count(void);
  * @return [en] Static descriptor pointer or NULL.
  * @return [zh] 静态描述符指针或 NULL。
  * @since 0.1.0
+ * @exporter
  */
 const infr_backend_descriptor *infr_backend_descriptor_at(uint32_t index);
 
@@ -887,6 +919,7 @@ const infr_backend_descriptor *infr_backend_descriptor_at(uint32_t index);
  * @return [en] Matching descriptor or NULL.
  * @return [zh] 匹配的描述符或 NULL。
  * @since 0.1.0
+ * @exporter
  */
 const infr_backend_descriptor *infr_backend_descriptor_find(const char *name);
 
@@ -905,6 +938,7 @@ const infr_backend_descriptor *infr_backend_descriptor_find(const char *name);
  * `INFR_ERR_UNSUPPORTED`；后端未编入或所需构建路径缺席时返回
  * `INFR_ERR_NOT_IMPLEMENTED`；参数畸形时返回 `INFR_ERR_INVALID_ARGUMENT`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_backend_descriptor_query(const infr_backend_descriptor *backend, const infr_backend_query *query);
 
@@ -916,6 +950,7 @@ infr_status infr_backend_descriptor_query(const infr_backend_descriptor *backend
  * @return [en] `INFR_OK`, or `INFR_ERR_INVALID_ARGUMENT` for a NULL destination.
  * @return [zh] 成功返回 `INFR_OK`；输出为空返回 `INFR_ERR_INVALID_ARGUMENT`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_backend_platform_query(infr_backend_platform_info *out);
 

@@ -53,6 +53,7 @@ extern "C" {
  * @brief [en] Rank, dims and the element count that follows from them.
  * @brief [zh] 阶数、各维长度，以及由它们推出来的元素个数。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_shape {
     /**
@@ -76,6 +77,7 @@ typedef struct infr_shape {
  * @brief [en] A tensor as a data pointer plus its descriptor.
  * @brief [zh] 一个张量 = 数据指针 + 描述符。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_tensor {
     /**
@@ -107,6 +109,7 @@ typedef struct infr_tensor {
  * @param dtype [zh] 元素类型。
  * @return Bytes per element, or 0 when `dtype` is not one of the declared values.
  * @since 0.1.0
+ * @exporter
  */
 size_t infr_dtype_size(infr_dtype dtype);
 
@@ -130,6 +133,7 @@ size_t infr_dtype_size(infr_dtype dtype);
  *            静默的空操作。唯一允许"空"的地方是传给 kernel 的归约*长度*，那不是
  *            shape。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_shape_init(infr_shape *shape, uint8_t rank, const uint32_t *dims);
 
@@ -150,6 +154,7 @@ infr_status infr_shape_init(infr_shape *shape, uint8_t rank, const uint32_t *dim
  * @note [zh] 越界检查放在这里而不是调用点：这样"走出张量末尾"的 gather 会变成一次
  *            错误返回，而不是读到下一块分配。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_shape_offset(const infr_shape *shape, const uint32_t *index, uint32_t *out_offset);
 
@@ -172,6 +177,7 @@ infr_status infr_shape_offset(const infr_shape *shape, const uint32_t *index, ui
  * @note [zh] 视图只借用缓冲区：不复制也不拥有，这正是同一块内存能同时是不同节点的
  *            输入与输出的原因。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_tensor_init(infr_tensor *tensor, void *data, infr_dtype dtype, const infr_shape *shape);
 
@@ -182,6 +188,7 @@ infr_status infr_tensor_init(infr_tensor *tensor, void *data, infr_dtype dtype, 
  * @param tensor [zh] 视图；NULL 或未知 dtype 返回 0。
  * @return `elem_count * infr_dtype_size(dtype)`, or 0 for an invalid view.
  * @since 0.1.0
+ * @exporter
  */
 size_t infr_tensor_bytes(const infr_tensor *tensor);
 

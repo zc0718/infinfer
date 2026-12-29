@@ -38,6 +38,7 @@ extern "C" {
  * @brief [en] One reusable region bound to a caller-owned buffer.
  * @brief [zh] 绑定到调用方缓冲区的可复用区域。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_workspace {
     /**
@@ -69,6 +70,7 @@ typedef struct infr_workspace {
  * @return INFR_OK, or INFR_ERR_INVALID_ARGUMENT for a NULL workspace or a NULL
  *         buffer with a non-zero size.
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_workspace_init(infr_workspace *ws, void *buffer, size_t size_bytes);
 
@@ -96,6 +98,7 @@ infr_status infr_workspace_init(infr_workspace *ws, void *buffer, size_t size_by
  * @note [zh] 连续分配按字节紧排：16 字节缓冲区里第二次 8 字节预留从偏移 8 开始，
  *            而不是偏移 32。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_workspace_alloc(infr_workspace *ws, size_t size_bytes, size_t alignment, void **out);
 
@@ -106,6 +109,7 @@ infr_status infr_workspace_alloc(infr_workspace *ws, size_t size_bytes, size_t a
  * @param ws [zh] 工作区；NULL 返回 0。
  * @return Bytes used, or 0 for a NULL workspace.
  * @since 0.1.0
+ * @exporter
  */
 size_t infr_workspace_used(const infr_workspace *ws);
 
@@ -119,6 +123,7 @@ size_t infr_workspace_used(const infr_workspace *ws);
  *            byte offset, not a reservation handle.
  * @note [zh] mark 只对产生它的那个工作区有意义：它是一个字节偏移，不是保留区句柄。
  * @since 0.1.0
+ * @exporter
  */
 size_t infr_workspace_mark(const infr_workspace *ws);
 
@@ -138,6 +143,7 @@ size_t infr_workspace_mark(const infr_workspace *ws);
  * @note [zh] 有了它，L2 算子可以借一块临时缓冲做 gather，并在下一个节点前还回去：
  *            `EVAL` 不许随图的执行而长胖。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_workspace_release(infr_workspace *ws, size_t mark);
 
@@ -167,6 +173,7 @@ infr_status infr_workspace_release(infr_workspace *ws, size_t mark);
  *           只比总数的预算测试看不见。顺序是**刻意的**输入——即使每个大小都一样，交换两个槽也算
  *           布局改变。
  * @since 0.1.0
+ * @exporter
  */
 uint32_t infr_workspace_layout_hash(const uint32_t *sizes_bytes, const uint32_t *alignments, uint32_t count);
 

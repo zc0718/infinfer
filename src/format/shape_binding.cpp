@@ -139,6 +139,12 @@ infr_status validate_shape_table_slots(const infr_container* container, const in
 
 extern "C" {
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_shape_count` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_shape_count` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_blob_graph_shape_count(const infr_blob_graph* blob, uint32_t* count) {
     if ((blob == nullptr) || (count == nullptr) || (blob->ready == 0U)) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -153,6 +159,12 @@ infr_status infr_blob_graph_shape_count(const infr_blob_graph* blob, uint32_t* c
     return infr_container_shape_table_count(&container, count, nullptr);
 }
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_plan_shape` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_plan_shape` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_blob_graph_plan_shape(const infr_blob_graph* blob, uint32_t shape_index, infr_blob_plan* out) {
     if ((blob == nullptr) || (out == nullptr) || (blob->ready == 0U)) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -165,6 +177,12 @@ infr_status infr_blob_graph_plan_shape(const infr_blob_graph* blob, uint32_t sha
     return infr_detail::plan_with_binding(blob, &binding, out);
 }
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_build_shape` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_build_shape` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_blob_graph_build_shape(const infr_blob_graph* blob, uint32_t shape_index, infr_graph_slot* slots,
                                         uint32_t slot_capacity, infr_graph_node* nodes, uint32_t node_capacity,
                                         uint32_t* edges, uint32_t edge_capacity, void* params,

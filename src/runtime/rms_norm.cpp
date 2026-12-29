@@ -57,6 +57,12 @@ infr_status build_plan(const infr_tensor* input, const infr_tensor* weight, cons
 
 } // namespace
 
+/**
+ * @brief [en] Implements the public `infr_rms_norm_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_rms_norm_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_rms_norm_f32(const infr_tensor* input, const infr_tensor* weight, const infr_rms_norm_params* params,
                               infr_tensor* output, infr_workspace* workspace) {
     if (input == nullptr || weight == nullptr || params == nullptr || output == nullptr || workspace == nullptr ||

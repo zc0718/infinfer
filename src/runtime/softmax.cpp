@@ -56,6 +56,12 @@
  * **检查**输出张量的量化是否如此，并对要求其它约定的模型拒绝执行，而不是写出含义不同的字节。
  */
 
+/**
+ * @brief [en] Implements the public `infr_softmax_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_softmax_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_softmax_f32(const infr_tensor* input, const infr_softmax_params* params, infr_tensor* output,
                              infr_workspace* workspace) {
     if (input == nullptr || params == nullptr || output == nullptr || workspace == nullptr || input->data == nullptr ||

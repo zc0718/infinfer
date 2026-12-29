@@ -112,6 +112,7 @@ infr_status infr_scalar_add_i8(const void *const *inputs, void *const *outputs, 
  * @note [zh] 每一项用**自己的**记录缩放、只对和截断一次，这正是参考内核的做法；为什么先截断是错的，
  *            见 `infr_scalar_scale_i32`。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_add_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uint32_t element_count,
                                 const infr_quant *a_quant, const infr_quant *b_quant, const infr_quant *y_quant) {

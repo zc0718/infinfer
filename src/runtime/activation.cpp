@@ -29,6 +29,12 @@
  * 而保留超过"最长反向路径"所需，正是在设备上把 GRAD 变成 OOM 的方式。
  */
 
+/**
+ * @brief [en] Implements the public `infr_activation_init` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_activation_init` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_activation_init(infr_activation_region* region, void* buffer, size_t size_bytes) {
     if (region == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -42,6 +48,12 @@ infr_status infr_activation_init(infr_activation_region* region, void* buffer, s
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_activation_alloc` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_activation_alloc` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_activation_alloc(infr_activation_region* region, size_t size_bytes, size_t alignment, void** out) {
     if (region == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -50,8 +62,20 @@ infr_status infr_activation_alloc(infr_activation_region* region, size_t size_by
                                    out);
 }
 
+/**
+ * @brief [en] Implements the public `infr_activation_used` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_activation_used` API。
+ * @since 0.1.0
+ * @attacher
+ */
 size_t infr_activation_used(const infr_activation_region* region) { return region == nullptr ? 0 : region->used_bytes; }
 
+/**
+ * @brief [en] Implements the public `infr_activation_reset` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_activation_reset` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_activation_reset(infr_activation_region* region) {
     if (region == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;

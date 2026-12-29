@@ -61,6 +61,12 @@ infr_status scalar_dequantize_i4_group(const uint8_t *in, float *out, uint32_t n
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_dequantize_i4` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_dequantize_i4` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_dequantize_i4(const uint8_t *in, float *out, uint32_t n, const infr_quant *quant) {
     if (in == NULL || out == NULL || quant == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;

@@ -30,6 +30,12 @@
  * 的全部代价本就是一次 `memcpy`；它还会把越界下标变成一行静悄悄的零，而不是一次拒绝。所以收集在
  * 词汇表里自成一词，而且它是唯一以**下标**而不是张量作输入的算子。 */
 
+/**
+ * @brief [en] Implements the public `infr_embedding_output_shape` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_embedding_output_shape` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_embedding_output_shape(const infr_shape* table, const infr_embedding_params* params,
                                         infr_shape* out_shape) {
     uint32_t dims[2] = {0U, 0U};
@@ -54,6 +60,12 @@ infr_status infr_embedding_output_shape(const infr_shape* table, const infr_embe
     return infr_shape_init(out_shape, 2U, dims);
 }
 
+/**
+ * @brief [en] Implements the public `infr_embedding_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_embedding_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_embedding_f32(const infr_tensor* table, const int32_t* indices, const infr_embedding_params* params,
                                infr_tensor* output) {
     if (table == nullptr || indices == nullptr || params == nullptr || output == nullptr || table->data == nullptr ||

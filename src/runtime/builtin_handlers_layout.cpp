@@ -307,20 +307,22 @@ infr_status builtin_execute_split(infr_graph* graph, const infr_graph_node* node
     const auto& split = *static_cast<const infr_split_params*>(node->params);
     const infr_graph_slot& whole = graph->slots[node->inputs[0]];
     const auto* source = static_cast<const unsigned char*>(graph->data[node->inputs[0]]);
+    const uint32_t rank = whole.shape.rank <= INFR_TENSOR_MAX_RANK ? whole.shape.rank : 0U;
+    const uint32_t split_axis = (split.axis < rank && split.axis < INFR_TENSOR_MAX_RANK) ? split.axis : 0U;
     uint32_t before = 1U;
-    for (uint32_t axis = 0U; axis < split.axis; ++axis) {
+    for (uint32_t axis = 0U; axis < split_axis; ++axis) {
         before *= whole.shape.dims[axis];
     }
-    const uint32_t half = whole.shape.dims[split.axis] / 2U;
+    const uint32_t half = whole.shape.dims[split_axis] / 2U;
     uint32_t after = 1U;
-    for (uint32_t axis = split.axis + 1U; axis < whole.shape.rank; ++axis) {
+    for (uint32_t axis = split_axis + 1U; axis < rank; ++axis) {
         after *= whole.shape.dims[axis];
     }
     const size_t bytes = infr_detail_dtype_size(slot_dtype(graph->slots[node->inputs[0]]));
     for (uint32_t out_index = 0U; out_index < 2U; ++out_index) {
         auto* target = static_cast<unsigned char*>(graph->data[node->outputs[out_index]]);
         for (uint32_t outer = 0U; outer < before; ++outer) {
-            const size_t from = ((static_cast<size_t>(outer) * whole.shape.dims[split.axis]) +
+            const size_t from = ((static_cast<size_t>(outer) * whole.shape.dims[split_axis]) +
                                  (static_cast<size_t>(out_index) * half)) *
                                 after;
             const size_t to = (static_cast<size_t>(outer) * half * after);

@@ -70,6 +70,12 @@ void clip_in_place(float* data, uint32_t count, float limit) {
 
 } // namespace
 
+/**
+ * @brief [en] Implements the public `infr_lstm_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_lstm_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_lstm_f32(const infr_tensor* x, const infr_tensor* w, const infr_tensor* r, const infr_tensor* b,
                           const infr_tensor* h, const infr_tensor* c, const infr_tensor* p,
                           const infr_lstm_params* params, infr_tensor* h_out, infr_tensor* c_out,

@@ -311,6 +311,12 @@ infr_status plan_common(const infr_tensor* query, const infr_tensor* key, const 
 
 } // namespace
 
+/**
+ * @brief [en] Implements the public `infr_attention_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_attention_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_attention_f32(const infr_tensor* query, const infr_tensor* key, const infr_tensor* value,
                                const infr_attention_params* params, infr_tensor* output, infr_workspace* workspace) {
     if (query == nullptr || key == nullptr || value == nullptr || params == nullptr || output == nullptr ||
@@ -455,6 +461,12 @@ infr_status infr_attention_f32(const infr_tensor* query, const infr_tensor* key,
     return status;
 }
 
+/**
+ * @brief [en] Implements the public `infr_attention_cache_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_attention_cache_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_attention_cache_f32(const infr_tensor* query, const infr_tensor* key, const infr_tensor* value,
                                      infr_tensor* key_cache, infr_tensor* value_cache,
                                      const infr_attention_cache_params* params, infr_tensor* output,

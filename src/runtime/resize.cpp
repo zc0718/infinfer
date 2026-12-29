@@ -193,6 +193,7 @@ linear_taps half_pixel_taps(uint32_t out_index, uint32_t in_extent, uint32_t out
  * @brief [en] Shape `params` resizes `input_shape` to.
  * @brief [zh] `params` 把 `input_shape` 缩放成的形状。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_resize_output_shape(const infr_shape* input_shape, const infr_resize_params* params,
                                      infr_shape* out_shape) {
@@ -226,6 +227,7 @@ infr_status infr_resize_output_shape(const infr_shape* input_shape, const infr_r
  * @note [zh] int8 于 2026-12-03 加入（G-337），不需要任何新算术：段的记账本来就是按元素算的，
  *            最近邻复制也不看值，所以唯一与 dtype 有关的量是元素之间的指针步长。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_resize_f32(const infr_tensor* input, const infr_resize_params* params, infr_tensor* output) {
     if (input == nullptr || params == nullptr || output == nullptr || input->data == nullptr ||

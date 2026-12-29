@@ -52,6 +52,7 @@ extern "C" {
  * @brief [en] Most dims a slot may carry, and most operands a node may reference.
  * @brief [zh] 槽最多几维，节点最多引用几个操作数。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_blob_limits { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
                                 INFR_BLOB_MAX_DIMS = 4,
@@ -67,6 +68,7 @@ typedef enum infr_blob_limits { /* NOLINT(performance-enum-size): these are C AB
  *            image, valid exactly as long as that image is. Nothing here copies.
  * @note [zh] `payload` 与 `channel_scales` 都是**借来的**：它们指向调用方的映像，映像活着就有效。
  *           这里没有任何拷贝。
+ * @exporter
  */
 typedef struct infr_blob_slot {
     /**
@@ -134,6 +136,7 @@ typedef struct infr_blob_slot {
  * @brief [en] One node record, with operands already translated to slot ids.
  * @brief [zh] 一条节点记录，操作数已翻译成槽编号。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_blob_node {
     /**
@@ -186,6 +189,7 @@ typedef struct infr_blob_node {
  * @brief [en] What a decoded image holds. Counts only; records are read one at a time.
  * @brief [zh] 解出来的映像里有什么。只有计数；记录按条读。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_blob_graph {
     /**
@@ -257,6 +261,7 @@ typedef struct infr_blob_graph {
  *            at its channel table, so the parameter buffer must stay alive with the graph.
  * @note [zh] `param_bytes` 既含每个节点的定型参数结构体，也含映像携带的逐通道 scale 表的副本。图槽的
  *           量化记录指向它的通道表，所以参数缓冲必须与图活同样久。
+ * @exporter
  */
 typedef struct infr_blob_plan {
     /**
@@ -325,6 +330,7 @@ typedef struct infr_blob_plan {
  * @note [zh] 即使答案为 `INFR_ERR_BUFFER_TOO_SMALL`，`plan` 也会填好，调用方因此能报告
  *            确切的槽与节点缺口，而不是只得知映像过大。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_plan_preflight {
     /**
@@ -386,6 +392,7 @@ typedef struct infr_plan_preflight {
  *       常量折叠（作用于常量输入的 F32 ReLU，固定小预算）；P3 记录融合决策（运行时没有融合
  *       激活路径，因此 P3 保留降级链）；P4 通过后端能力查询为有界 F32 add/mul 格记录仅报告的
  *       vendor/fallback 决策（本切片 prepack/scratch 字节保持为零）。
+ * @exporter
  */
 typedef enum infr_plan_pass { /* NOLINT(performance-enum-size) */
                               INFR_PLAN_PASS_P0_CANONICALIZE = 1,
@@ -399,6 +406,7 @@ typedef enum infr_plan_pass { /* NOLINT(performance-enum-size) */
  * @brief [en] Stable choices recorded in `infr_plan_decision.choice`.
  * @brief [zh] 写入 `infr_plan_decision.choice` 的稳定选择码。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_plan_decision_choice { /* NOLINT(performance-enum-size) */
                                          INFR_PLAN_DECISION_CHOICE_NONE = 0,
@@ -411,6 +419,7 @@ typedef enum infr_plan_decision_choice { /* NOLINT(performance-enum-size) */
  * @brief [en] How an advisory v8 `INFRPLAN` hint related to the graph-derived report.
  * @brief [zh] v8 `INFRPLAN` 提示与图推导报告之间的关系。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_plan_hint_state { /* NOLINT(performance-enum-size) */
                                     INFR_PLAN_HINT_NONE = 0,
@@ -422,6 +431,7 @@ typedef enum infr_plan_hint_state { /* NOLINT(performance-enum-size) */
  * @brief [en] Bits in `infr_plan_report.hint_mismatch_mask`.
  * @brief [zh] `infr_plan_report.hint_mismatch_mask` 中的位。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_plan_hint_mismatch { /* NOLINT(performance-enum-size) */
                                        INFR_PLAN_HINT_MISMATCH_SLOT_COUNT = 1,
@@ -435,6 +445,7 @@ typedef enum infr_plan_hint_mismatch { /* NOLINT(performance-enum-size) */
  * @since 0.1.0
  * @note [en] A null options pointer or an all-zero record means P0 canonicalize only.
  * @note [zh] options 为空指针或全零记录时表示只执行 P0 canonicalize。
+ * @exporter
  */
 typedef struct infr_plan_options {
     /** @brief [en] Size of this record; zero means legacy default. @brief [zh] 本记录字节数；0 表示默认。 */
@@ -453,6 +464,7 @@ typedef struct infr_plan_options {
  * @brief [en] Caller-owned Plan report counters; deterministic and pointer-free.
  * @brief [zh] 调用方拥有的 Plan 报告计数；确定且不含指针。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_plan_report {
     /** @brief [en] Size of this record; set by the call. @brief [zh] 本记录字节数；由调用写入。 */
@@ -503,6 +515,7 @@ typedef struct infr_plan_report {
  * @brief [en] One pointer-free Plan decision record.
  * @brief [zh] 一条不含指针的 Plan 决策记录。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_plan_decision {
     /** @brief [en] Pass bit that produced the decision. @brief [zh] 产生该决策的阶段位。 */
@@ -541,6 +554,7 @@ typedef struct infr_plan_decision {
  * @note [zh] v7 保持 v6 的槽与节点记录形状，只追加存储 dtype 码 `4=F16` 与 `5=BF16`；v2 只接受
  *           `F32`，v3..v6 接受 1..3（`F32`、`I8`、`I32`），声称版本不支持的码的槽会按不支持拒绝
  *           而不是被重新解释。
+ * @exporter
  */
 infr_status infr_blob_graph_open(const void *bytes, uint32_t byte_len, infr_blob_graph *out);
 
@@ -554,6 +568,7 @@ infr_status infr_blob_graph_open(const void *bytes, uint32_t byte_len, infr_blob
  *         INFR_ERR_INVALID_ARGUMENT；秩或 dtype/quant 字不被读取器接受时返回
  *         INFR_ERR_UNSUPPORTED。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_blob_graph_slot(const infr_blob_graph *blob, uint32_t index, infr_blob_slot *out);
 
@@ -567,6 +582,7 @@ infr_status infr_blob_graph_slot(const infr_blob_graph *blob, uint32_t index, in
  *         INFR_ERR_INVALID_ARGUMENT；算子或激活码不在读取器表里、或操作数个数超过记录上限时
  *         返回 INFR_ERR_UNSUPPORTED。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_blob_graph_node(const infr_blob_graph *blob, uint32_t index, infr_blob_node *out);
 
@@ -579,6 +595,7 @@ infr_status infr_blob_graph_node(const infr_blob_graph *blob, uint32_t index, in
  *            second thing to keep correct for no measurable gain.
  * @note [zh] 线性查找：一张图几十个槽，在这里放哈希表只是多一样要维护正确的东西，换不到可测的
  *           收益。
+ * @exporter
  */
 infr_status infr_blob_graph_slot_index(const infr_blob_graph *blob, const char *name, uint32_t *index);
 
@@ -608,6 +625,7 @@ infr_status infr_blob_graph_slot_index(const infr_blob_graph *blob, const char *
  * @note [zh] `external_count` / `external_bytes` 只镜像容器声明的 v8 外部权重表（裸图或纯内联
  *       映像为零），不绑定调用方内存；因此 `state_bytes` 仍是内联计划下界，直到
  *       `infr_blob_graph_bind_external` 与 `infr_graph_init` 跳过已绑定的参数槽。
+ * @exporter
  */
 infr_status infr_blob_graph_plan(const infr_blob_graph *blob, infr_blob_plan *out);
 
@@ -636,6 +654,7 @@ infr_status infr_blob_graph_plan(const infr_blob_graph *blob, infr_blob_plan *ou
  *            `infr_blob_graph_plan_shape` 与 `infr_blob_graph_build_shape` 点名一个允许形状。
  *            `infr_blob_graph_constants` 仍可用，因为覆盖只改运行期槽、从不改有载荷的槽。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_blob_graph_shape_count(const infr_blob_graph *blob, uint32_t *count);
 
@@ -659,6 +678,7 @@ infr_status infr_blob_graph_shape_count(const infr_blob_graph *blob, uint32_t *c
  * @note [zh] 绑定形状是固定布局选择：同一绑定下的 plan 与 build 总是产出同一槽几何，每次
  *            调用都不分配、不缓存。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_blob_graph_plan_shape(const infr_blob_graph *blob, uint32_t shape_index, infr_blob_plan *out);
 
@@ -683,6 +703,7 @@ infr_status infr_blob_graph_plan_shape(const infr_blob_graph *blob, uint32_t sha
  *         非法 `struct_size` 返回 `INFR_ERR_INVALID_ARGUMENT`；其他翻译状态与
  *         `infr_blob_graph_plan` 相同。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_blob_graph_plan_preflight(const infr_blob_graph *blob, infr_plan_preflight *out);
 
@@ -729,6 +750,7 @@ infr_status infr_blob_graph_plan_preflight(const infr_blob_graph *blob, infr_pla
  *       vendor/fallback 决策；最多写入 `decision_capacity` 条，`decision_count` 报告总数，
  *       数组过短不是错误。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_blob_graph_plan_report(const infr_blob_graph *blob, const infr_plan_options *options,
                                         infr_plan_report *report, infr_plan_decision *decisions);
@@ -779,6 +801,7 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph *blob, const infr_
  *            必须比图活得更久。能跑通的顺序是 `plan`、`build`、`infr_graph_init`、
  *            `infr_blob_graph_constants`，然后运行；常量拷贝必须在 `infr_state_seal` **之前**，
  *            因为封存会冻住参数槽所住的腿。
+ * @exporter
  */
 infr_status infr_blob_graph_build(const infr_blob_graph *blob, infr_graph_slot *slots, uint32_t slot_capacity,
                                   infr_graph_node *nodes, uint32_t node_capacity, uint32_t *edges,
@@ -820,6 +843,7 @@ infr_status infr_blob_graph_build(const infr_blob_graph *blob, infr_graph_slot *
  * @note [zh] 先算绑定计划，所以先用 `infr_blob_graph_plan_shape` 定表尺寸、再用同一
  *            `shape_index` 调本入口的调用方看到同一布局；表外形状下标在写任何表之前就被拒绝。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_blob_graph_build_shape(const infr_blob_graph *blob, uint32_t shape_index, infr_graph_slot *slots,
                                         uint32_t slot_capacity, infr_graph_node *nodes, uint32_t node_capacity,
@@ -871,6 +895,7 @@ infr_status infr_blob_graph_build_shape(const infr_blob_graph *blob, uint32_t sh
  *       `infr_blob_graph_plan_report` 分配容量，并用同一选项的
  *       `infr_blob_graph_constants_plan` 填充常量。P1/P3/P4 不改变表规模；P4 仅报告
  *       vendor/fallback 决策而不改变表。
+ * @exporter
  */
 infr_status infr_blob_graph_build_plan(const infr_blob_graph *blob, const infr_plan_options *options,
                                        infr_graph_slot *slots, uint32_t slot_capacity, infr_graph_node *nodes,
@@ -906,6 +931,7 @@ infr_status infr_blob_graph_build_plan(const infr_blob_graph *blob, const infr_p
  *           `infr_blob_graph_plan` 与 `infr_blob_graph_build`；本调用是给只看记录的消费者和
  *           不需要参数、也不融激活的图用的。逐通道 scale 表同样不拷，因此那样量化的槽在这条路上
  *           没有通道表。
+ * @exporter
  */
 infr_status infr_blob_graph_to_runtime(const infr_blob_graph *blob, infr_graph_slot *slots, infr_graph_node *nodes,
                                        uint32_t *refs, uint32_t refs_capacity);
@@ -914,6 +940,7 @@ infr_status infr_blob_graph_to_runtime(const infr_blob_graph *blob, infr_graph_s
  * @brief [en] How many operand ids the whole graph needs, i.e. the scratch size.
  * @brief [zh] 整张图需要多少个操作数编号，也就是暂存区大小。
  * @since 0.1.0
+ * @exporter
  */
 uint32_t infr_blob_graph_ref_capacity(const infr_blob_graph *blob);
 
@@ -942,6 +969,7 @@ uint32_t infr_blob_graph_ref_capacity(const infr_blob_graph *blob);
  *       silently falling back to an inline copy.
  * @note [zh] 经 `infr_blob_graph_bind_external` 绑定的槽会被跳过且不计入填充数。若 blob 声明
  *       了外部权重记录但存在未绑定槽，本调用会拒绝而不是静默退回内联拷贝。
+ * @exporter
  */
 int32_t infr_blob_graph_constants(const infr_blob_graph *blob, infr_graph *graph);
 
@@ -976,6 +1004,7 @@ int32_t infr_blob_graph_constants(const infr_blob_graph *blob, infr_graph *graph
  * @note [zh] 经 `infr_blob_graph_bind_external` 绑定的槽带有非空的
  *       `infr_graph_slot.external_data`，本入口跳过它们（不计入填充数）。如果 blob 声明了
  *       外部权重记录而其槽未绑定，本入口会拒绝，而不是把内联载荷悄悄拷进去。
+ * @exporter
  */
 int32_t infr_blob_graph_constants_plan(const infr_blob_graph *blob, const infr_plan_options *options,
                                        infr_graph *graph);
@@ -1029,6 +1058,7 @@ int32_t infr_blob_graph_constants_plan(const infr_blob_graph *blob, const infr_p
  *       在没有节点写它时接受：记录 `length` 必须等于该槽 `dims`/dtype 推出的几何长度，其字节
  *       只存在于 `memory` 中。绑定槽只能用于 `INFR_GRAPH_EVAL`：`infr_graph_init` 会拒绝
  *       `GRAD`/`STEP` 的绑定槽，因为 `infr_graph_step` 会原地写参数缓冲。
+ * @exporter
  */
 infr_status infr_blob_graph_bind_external(const infr_blob_graph *blob, const void *memory, uint64_t memory_len,
                                           infr_graph_slot *slots, uint32_t slot_count);

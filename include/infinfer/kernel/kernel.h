@@ -51,6 +51,7 @@ extern "C" {
  *            决定，不是逐个枚举的决定。抑制写在这里而不是 `.github/misc/.clang-tidy` 是刻意的：那个
  *            文件属于模板，而「脚手架零变更」这份契约比一份读起来顺一点的 tidy 配置更值钱。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_status { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
                            /**
@@ -91,6 +92,7 @@ typedef enum infr_status { /* NOLINT(performance-enum-size): these are C ABI enu
  *            `src/kernel/matrix.yml`，声明了却没有用例就是缺陷。数值编号
  *            保持稳定，新标量 dtype 只追加。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_dtype { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
                           /**
@@ -139,6 +141,7 @@ typedef enum infr_dtype { /* NOLINT(performance-enum-size): these are C ABI enum
  * @note [zh] 字段由 `src/spec/vocab.yml` 生成；表是静态的，所以返回的记录与库同寿。
  *            打包权重格式不是标量 dtype，在这里没有记录。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_dtype_info {
     /**
@@ -225,6 +228,7 @@ typedef struct infr_dtype_info {
  * @return [en] Pointer to the static record, or NULL for an unknown value.
  * @return [zh] 指向静态记录的指针；未知值返回 NULL。
  * @since 0.1.0
+ * @exporter
  */
 const infr_dtype_info *infr_dtype_get_info(infr_dtype dtype);
 
@@ -232,6 +236,7 @@ const infr_dtype_info *infr_dtype_get_info(infr_dtype dtype);
  * @brief [en] Quantization scheme a kernel is instantiated for.
  * @brief [zh] 内核被实例化时的量化方案。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_quant_kind { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
                                /**
@@ -272,6 +277,7 @@ typedef enum infr_quant_kind { /* NOLINT(performance-enum-size): these are C ABI
  * @note [zh] 字段由 `src/spec/vocab.yml` 生成；返回记录与库同寿。打包权重格式通过扩展记录
  *            声明，而不是新增标量 dtype 或 quant kind。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_quant_kind_info {
     /**
@@ -314,6 +320,7 @@ typedef struct infr_quant_kind_info {
  * @return [en] Pointer to the static record, or NULL for an unknown value.
  * @return [zh] 指向静态记录的指针；未知值返回 NULL。
  * @since 0.1.0
+ * @exporter
  */
 const infr_quant_kind_info *infr_quant_kind_get_info(infr_quant_kind kind);
 
@@ -341,6 +348,7 @@ const infr_quant_kind_info *infr_quant_kind_get_info(infr_quant_kind kind);
  * @note [zh] 所有字符串字段都指向静态生成串；源码为列表时用逗号拼接（空/空项为空串）。`version`
  *            是 manifest 的 `op_schema_version`。本记录是校验与分发的元数据；执行钩子仍属另一份契约。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_op_descriptor {
     /** @brief [en] Size of this structure in bytes. @brief [zh] 本结构的字节数。 */
@@ -418,6 +426,7 @@ typedef enum infr_attr_type {
  * @brief [en] Read-only schema descriptor for one operator attribute from `src/spec/vocab.yml`.
  * @brief [zh] 从 `src/spec/vocab.yml` 生成的单个算子属性 schema 描述符。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_attr_descriptor {
     /** @brief [en] Size of this structure in bytes. @brief [zh] 本结构的字节数。 */
@@ -442,6 +451,7 @@ typedef struct infr_attr_descriptor {
  * @return [en] The number of wire operators in the manifest.
  * @return [zh] manifest 中线格式算子的个数。
  * @since 0.1.0
+ * @exporter
  */
 uint32_t infr_op_count(void);
 
@@ -456,6 +466,7 @@ uint32_t infr_op_count(void);
  *            free or modify them.
  * @note [zh] 返回记录及其字符串与库同寿；调用方不得释放或修改。
  * @since 0.1.0
+ * @exporter
  */
 const infr_op_descriptor *infr_op_get_info(uint32_t code);
 
@@ -467,6 +478,7 @@ const infr_op_descriptor *infr_op_get_info(uint32_t code);
  * @return [en] Pointer to the static descriptor, or NULL for a null/unknown name.
  * @return [zh] 指向静态描述符的指针；空名或未知名字返回 NULL。
  * @since 0.1.0
+ * @exporter
  */
 const infr_op_descriptor *infr_op_get_info_by_name(const char *name);
 
@@ -476,6 +488,7 @@ const infr_op_descriptor *infr_op_get_info_by_name(const char *name);
  * @return [en] The number of attributes in the manifest schema.
  * @return [zh] manifest schema 中的属性个数。
  * @since 0.1.0
+ * @exporter
  */
 uint32_t infr_attr_count(void);
 
@@ -487,6 +500,7 @@ uint32_t infr_attr_count(void);
  * @return [en] Pointer to the static descriptor, or NULL when out of range.
  * @return [zh] 指向静态描述符的指针；越界时返回 NULL。
  * @since 0.1.0
+ * @exporter
  */
 const infr_attr_descriptor *infr_attr_get_info_at(uint32_t index);
 
@@ -498,6 +512,7 @@ const infr_attr_descriptor *infr_attr_get_info_at(uint32_t index);
  * @return [en] Pointer to the static descriptor, or NULL for a null/unknown name.
  * @return [zh] 指向静态描述符的指针；空名或未知名字返回 NULL。
  * @since 0.1.0
+ * @exporter
  */
 const infr_attr_descriptor *infr_attr_get_info(const char *name);
 
@@ -560,6 +575,7 @@ typedef enum infr_extension_flags {
  *            唯一入口。`name` 与 `capability` 会被复制并以 NUL 结尾，因此记录不
  *            借用容器映像。`struct_size` 由 `infr_extension_query` 校验。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_extension_descriptor {
     /** @brief [en] Size of this record in bytes. @brief [zh] 本记录的字节数。 */
@@ -586,6 +602,7 @@ typedef struct infr_extension_descriptor {
  * @brief [en] Result of matching an extension descriptor against target capabilities.
  * @brief [zh] 扩展描述符与目标能力集合匹配的结果。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_extension_decision {
     /** @brief [en] Size of this record in bytes. @brief [zh] 本记录的字节数。 */
@@ -631,6 +648,7 @@ typedef struct infr_extension_decision {
  * @note [zh] 没有目标能力匹配时，`required_version` 对 `supported_version == 0`，
  *            与容器需求检查相同的 needs-vs-caps 形状。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_extension_query(const infr_extension_descriptor *needed,
                                  const infr_extension_descriptor *const *capabilities, uint32_t capability_count,
@@ -678,6 +696,7 @@ infr_status infr_extension_query(const infr_extension_descriptor *needed,
  * `packed[(row_block * (element_count / 4) + k_block) * 16 + (k * 4 + row_in_block)]`，
  * 正是 `vld4q_f32` 反交错的那一种。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_weight_layout { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
                                   INFR_WEIGHT_ROW_MAJOR = 0,    /**< `[row][element]`, the historical reading. */
@@ -843,6 +862,7 @@ typedef struct infr_quant {
  * @note [zh] 只有 `scalar` 是正确性的定义；其它档位一律由 parity
  *            骨架证明等价，不靠人工评审。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_tier { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
                          /**
@@ -894,6 +914,7 @@ typedef enum infr_tier { /* NOLINT(performance-enum-size): these are C ABI enums
  *            hard-swish 算子映射进融合域时的扩展。数值即契约：本头文件要防的
  *            正是"表格行与它声称的码值漂移"这一类缺陷。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_activation { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
                                /**
@@ -998,6 +1019,7 @@ _Static_assert(INFR_ACT_COUNT == 10, "activation codes are contract; extend the 
  * alias).
  * @brief [zh] 对 n 个元素做逐元素 float32 激活（输入输出可同一缓冲区）。
  * @since 0.1.0
+ * @exporter
  */
 typedef void (*infr_act_f32_fn)(const float *in, float *out, uint32_t n);
 
@@ -1015,6 +1037,7 @@ typedef void (*infr_act_f32_fn)(const float *in, float *out, uint32_t n);
  * @note [zh] 返回 NULL 是调用方必须处理的事实，不是可以掩盖的错误：把融合激活
  *            派发到错误的行，正是本查询要让其可被测试发现的缺陷。
  * @since 0.1.0
+ * @exporter
  */
 infr_act_f32_fn infr_activation_f32(infr_activation act);
 
@@ -1037,6 +1060,7 @@ infr_act_f32_fn infr_activation_f32(infr_activation act);
  * @note [zh] `quant` 为 NULL 或步长非正是 `INFR_ERR_UNSUPPORTED`——不是静默透传，因为忽略步长的
  *            激活算的是另一个函数。
  * @since 0.1.0
+ * @exporter
  */
 typedef infr_status (*infr_act_i8_fn)(const int8_t *in, int8_t *out, uint32_t n, const infr_quant *quant);
 
@@ -1049,6 +1073,7 @@ typedef infr_status (*infr_act_i8_fn)(const int8_t *in, int8_t *out, uint32_t n,
  * @note [zh] 加载器与 blob 发射器都必须**先**把这个问题问清楚：节点带了一个没有 int8 本体的激活，
  *            那个产物能跑，但算的是另一张网络。
  * @since 0.1.0
+ * @exporter
  */
 infr_act_i8_fn infr_activation_i8(infr_activation act);
 
@@ -1088,6 +1113,7 @@ infr_act_i8_fn infr_activation_i8(infr_activation act);
  * @return INFR_OK；缓冲为空时返回 INFR_ERR_INVALID_ARGUMENT；记录缺失或逐通道、或再量化比率
  *         定点对装不下时返回 INFR_ERR_UNSUPPORTED。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_mul_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uint32_t element_count,
                                 const infr_quant *a_quant, const infr_quant *b_quant, const infr_quant *y_quant);
@@ -1118,6 +1144,7 @@ infr_status infr_mul_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uin
  * @return INFR_OK；缓冲为空时 INFR_ERR_INVALID_ARGUMENT；记录缺失或逐通道、或再量化比率定点对
  *         装不下时返回 INFR_ERR_UNSUPPORTED。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_scale_i8_requant(const int8_t *a, int8_t factor, int8_t *y, uint32_t element_count,
                                   const infr_quant *a_quant, const infr_quant *factor_quant, const infr_quant *y_quant);
@@ -1149,6 +1176,7 @@ infr_status infr_scale_i8_requant(const int8_t *a, int8_t factor, int8_t *y, uin
  * @return INFR_OK；缓冲为空时返回 INFR_ERR_INVALID_ARGUMENT；记录缺失或逐通道、或比率定点对
  *         装不下时返回 INFR_ERR_UNSUPPORTED。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_add_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uint32_t element_count,
                                 const infr_quant *a_quant, const infr_quant *b_quant, const infr_quant *y_quant);
@@ -1177,6 +1205,7 @@ infr_status infr_add_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uin
  * @return INFR_OK；缓冲为空时返回 INFR_ERR_INVALID_ARGUMENT；记录缺失或逐通道、或比率定点对
  *         装不下时返回 INFR_ERR_UNSUPPORTED。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_sub_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uint32_t element_count,
                                 const infr_quant *a_quant, const infr_quant *b_quant, const infr_quant *y_quant);
@@ -1225,6 +1254,7 @@ infr_status infr_sub_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uin
  * @return INFR_OK；缓冲为空、行数为 0 或类别数为 0 时返回 INFR_ERR_INVALID_ARGUMENT；记录缺失或
  *         逐通道、步长非正、或输出约定这套算术表达不了时返回 INFR_ERR_UNSUPPORTED。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_softmax_i8(const int8_t *in, int8_t *out, uint32_t rows, uint32_t depth, const infr_quant *in_quant,
                             const infr_quant *out_quant);
@@ -1239,6 +1269,7 @@ infr_status infr_softmax_i8(const int8_t *in, int8_t *out, uint32_t rows, uint32
  * @return INFR_OK, INFR_ERR_INVALID_ARGUMENT for a NULL `out`, or
  *         INFR_ERR_UNSUPPORTED for a code outside `infr_activation`.
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_activation_from_code(uint32_t code, infr_activation *out);
 
@@ -1277,6 +1308,7 @@ infr_status infr_activation_from_code(uint32_t code, infr_activation *out);
  * 不引入运行期的情况下填满一个 `infr_quant`。解这对数是**参数**算术、不是数据算术
  *            ——这也正是没有任何内核体调用它的原因。
  * @since 0.1.0
+ * @exporter
  */
 void infr_quantize_multiplier(double ratio, int32_t *multiplier, int32_t *shift);
 
@@ -1299,6 +1331,7 @@ void infr_quantize_multiplier(double ratio, int32_t *multiplier, int32_t *shift)
  *            率。解成 `(0, 0)` 的比率（小于 `2^-31`，或非正）同时写 0 的 float，
  *            而每个 int8 体本来就把这种情况当作“不做再量化”拒绝掉。
  * @since 0.1.0
+ * @exporter
  */
 void infr_quant_set_requant(infr_quant *quant, double ratio);
 
@@ -1318,6 +1351,7 @@ void infr_quant_set_requant(infr_quant *quant, double ratio);
  * @return [zh] INFR_OK；空指针、`kind` 为 `INFR_QUANT_NONE` 或 scale 非正时返回
  *         INFR_ERR_INVALID_ARGUMENT。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_quantize_i8(const float *in, int8_t *out, uint32_t n, const infr_quant *quant);
 
@@ -1337,6 +1371,7 @@ infr_status infr_quantize_i8(const float *in, int8_t *out, uint32_t n, const inf
  * @return [zh] INFR_OK；空指针、`kind` 为 `INFR_QUANT_NONE` 或 scale 非正时返回
  *         INFR_ERR_INVALID_ARGUMENT。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_dequantize_i8(const int8_t *in, float *out, uint32_t n, const infr_quant *quant);
 
@@ -1349,6 +1384,7 @@ infr_status infr_dequantize_i8(const int8_t *in, float *out, uint32_t n, const i
  * @note [zh] 旧 `infr_quant::channel_count` 携带同一个数；kernel-v2 调用改从本
  *            记录传入，使这个计数不再与逐通道 scale 数混用。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_group_size_params {
     /** @brief [en] Values covered by one scale entry. @brief [zh] 一个 scale 项覆盖的值的个数。 */
@@ -1380,6 +1416,7 @@ typedef struct infr_group_size_params {
  * @note [zh] 旧调用从 `quant->channel_count` 读取组大小；kernel-v2 路径改由
  *            `infr_group_size_params` 携带。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_dequantize_i4(const uint8_t *in, float *out, uint32_t n, const infr_quant *quant);
 
@@ -1414,6 +1451,7 @@ infr_status infr_dequantize_i4(const uint8_t *in, float *out, uint32_t n, const 
  *        24.5%"的那个形状，也就是这个例程。选它的代价是每行激活都要重新解一遍权重——这也是物化那条
  *        路被保留而不是删掉的原因。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_fc_i4group_f32(const float *x, const uint8_t *packed, const float *scales, uint32_t k, uint32_t group,
                                 float *y);
@@ -1428,6 +1466,7 @@ infr_status infr_fc_i4group_f32(const float *x, const uint8_t *packed, const flo
  * @note [zh] 没有 shape、没有 stride、没有 batch：布局是图层的职责。
  *            需要通道下标的内核由图层按通道切片多次调用。
  * @since 0.1.0
+ * @exporter
  */
 typedef infr_status (*infr_kernel_fn)(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                       const infr_quant *quant);
@@ -1441,6 +1480,7 @@ typedef infr_status (*infr_kernel_fn)(const void *const *inputs, void *const *ou
  * @note [zh] `name` 必须与 `src/kernel/matrix.yml` 的 kernel 键一致；两份清单
  *            双向核对，任一侧出现孤儿行都是缺陷。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_kernel_desc {
     /**
@@ -1480,6 +1520,7 @@ typedef struct infr_kernel_desc {
  * @note [zh] `bytes` 指向算子特定、带 `abi_version` 的参数记录，绝不含 shape 或
  *            stride；几何仍由图层的 `shape` 拥有，不在内核参数里重复声明。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_kernel_params {
     /** @brief [en] Parameter record bytes. @brief [zh] 参数记录字节。 */
@@ -1500,6 +1541,7 @@ typedef struct infr_kernel_params {
  * @note [zh] 旧 `infr_kernel_fn` 仍可调用；调用方给出 `infr_kernel_params` 时
  *            适配层选择这个钩子。
  * @since 0.1.0
+ * @exporter
  */
 typedef infr_status (*infr_kernel_v2_fn)(const infr_kernel_params *params, const void *const *inputs,
                                          void *const *outputs, uint32_t element_count, const infr_quant *quant);
@@ -1513,6 +1555,7 @@ typedef infr_status (*infr_kernel_v2_fn)(const infr_kernel_params *params, const
  * @note [zh] `fn` 必须保持非空，旧调用方仍可调用该行；`fn_v2` 是显式参数同伴。
  *            `struct_size` 与 `version` 让记录在 ABI 版本间可追加。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_kernel_desc_v2 {
     /** @brief [en] Size of this record in bytes. @brief [zh] 本记录的字节数。 */
@@ -1572,6 +1615,7 @@ typedef enum infr_kernel_tolerance {
  * @note [zh] `flags` 组合 `INFR_KERNEL_CAP_*`；是否实现由实时注册表回答，声明的
  *            dtype/quant 对与参数元数据来自生成的矩阵表。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_kernel_capability_info {
     /** @brief [en] Size of this record in bytes. @brief [zh] 本记录的字节数。 */
@@ -1607,6 +1651,7 @@ typedef struct infr_kernel_capability_info {
  * @note [zh] 在初始化阶段单线程调用：表是定容量静态存储（不动态分配，适配
  * MCU）， 不做并发同步。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kernel_register(const infr_kernel_desc *kernel);
 
@@ -1620,6 +1665,7 @@ infr_status infr_kernel_register(const infr_kernel_desc *kernel);
  * @return [zh] INFR_OK；记录畸形或冲突返回 INFR_ERR_INVALID_ARGUMENT；固定注册表满
  *         返回 INFR_ERR_BUFFER_TOO_SMALL。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kernel_register_v2(const infr_kernel_desc_v2 *kernel);
 
@@ -1644,6 +1690,7 @@ infr_status infr_kernel_register_v2(const infr_kernel_desc_v2 *kernel);
  * @return [zh] 主体状态；空参数返回 INFR_ERR_INVALID_ARGUMENT；提供 `params` 但该行
  *         没有 v2 钩子时返回 INFR_ERR_UNSUPPORTED。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kernel_execute(const infr_kernel_desc *kernel, const infr_kernel_params *params,
                                 const void *const *inputs, void *const *outputs, uint32_t element_count,
@@ -1668,6 +1715,7 @@ infr_status infr_kernel_execute(const infr_kernel_desc *kernel, const infr_kerne
  * @return [zh] 已声明格返回 INFR_OK（无论本次构建是否登记主体）；未声明格返回
  *         INFR_ERR_UNSUPPORTED；参数畸形返回 INFR_ERR_INVALID_ARGUMENT。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kernel_capability(const char *name, infr_dtype dtype, infr_quant_kind quant, infr_tier tier,
                                    infr_kernel_capability_info *out);
@@ -1686,6 +1734,7 @@ infr_status infr_kernel_capability(const char *name, infr_dtype dtype, infr_quan
  * @return [en] The row, or NULL when absent; a NULL body is never registered.
  * @return [zh] 命中行；不存在时为 NULL（NULL 实现永不入库）。
  * @since 0.1.0
+ * @exporter
  */
 const infr_kernel_desc *infr_kernel_find(const char *name, infr_dtype dtype, infr_quant_kind quant, infr_tier tier);
 
@@ -1717,6 +1766,7 @@ const infr_kernel_desc *infr_kernel_find(const char *name, infr_dtype dtype, inf
  * 探测：本库的每一档都被构建它的基线覆盖，而关掉该 ISA
  * 的构建（`-march=armv8-a+nosimd`）根本登记不了那一行，于是按格退到 scalar。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kernel_init(void);
 
@@ -1740,6 +1790,7 @@ infr_status infr_kernel_init(void);
  * @note [en] Single-threaded, at init time, like the registry itself.
  * @note [zh] 与注册表一样，初始化阶段单线程调用。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kernel_set_tier(infr_tier tier);
 
@@ -1755,6 +1806,7 @@ infr_status infr_kernel_set_tier(infr_tier tier);
  *            `infr_kernel_set_tier`
  * 之后一直返回那个选择，因为显式决定优先于平台默认。
  * @since 0.1.0
+ * @exporter
  */
 infr_tier infr_kernel_tier(void);
 
@@ -1788,6 +1840,7 @@ infr_tier infr_kernel_tier(void);
  * 要指定某一档仍用 `infr_kernel_find`，parity 测试正是用它把两个体放在同一目标上
  * 对比。
  * @since 0.1.0
+ * @exporter
  */
 const infr_kernel_desc *infr_kernel_find_best(const char *name, infr_dtype dtype, infr_quant_kind quant);
 
@@ -1816,6 +1869,7 @@ const infr_kernel_desc *infr_kernel_find_best(const char *name, infr_dtype dtype
  * @note [en] Single-threaded, like the registry itself.
  * @note [zh] 与注册表一样，单线程调用。
  * @since 0.1.0
+ * @exporter
  */
 int infr_kernel_has(const char *name, infr_dtype dtype, infr_quant_kind quant, infr_tier tier);
 
@@ -1862,6 +1916,7 @@ int infr_kernel_has(const char *name, infr_dtype dtype, infr_quant_kind quant, i
  * @note [en] Single-threaded, like the registry itself.
  * @note [zh] 与注册表一样，单线程调用。
  * @since 0.1.0
+ * @exporter
  */
 int infr_kernel_pairs_windows(void);
 
@@ -1880,6 +1935,7 @@ int infr_kernel_pairs_windows(void);
  * @note [zh] 供消费者（与 parity 骨架）拿到参考实现，无需知道内部符号名；裁剪掉
  *            某个 scalar 内核时，这一行也一并消失。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kernel_register_scalar(void);
 
@@ -1905,6 +1961,7 @@ infr_status infr_kernel_register_scalar(void);
  * 在第一次反向趟调用它；按名字直接取反向体的消费者（parity 骨架、
  *            测试）也调它。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kernel_register_grad(void);
 
@@ -1926,6 +1983,7 @@ infr_status infr_kernel_register_grad(void);
  * 的能力，因此调用方不必先知道自己跑在哪个核上。缺席由 `infr_kernel_find`
  * 如实报出，那正是图层据以解析的事实。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kernel_register_arm_m(void);
 
@@ -1955,6 +2013,7 @@ infr_status infr_kernel_register_arm_m(void);
  * 行**不是**逐位相同：四车道改变了部分和的合并顺序。判定要用
  *            ULP/相对窗口——parity 骨架对浮点本来就是这么判的。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kernel_register_arm_neon(void);
 
@@ -1984,6 +2043,7 @@ infr_status infr_kernel_register_arm_neon(void);
  *            每个车道一条部分和。四个逐元素内核则是。这条界线由 parity
  * 骨架画出。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kernel_register_rvv(void);
 
@@ -2007,6 +2067,7 @@ infr_status infr_kernel_register_rvv(void);
  * @note [zh] 这是宿主测试唯一能真正执行的向量档位，因此它的 parity 断言跑在
  * `conan create` 里， 而不是跑在别处的探针上。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kernel_register_x86(void);
 
@@ -2026,6 +2087,7 @@ infr_status infr_kernel_register_x86(void);
  * 里都有这一档，所以这次调用与另外五次一样无条件
  *            写出：哪些行存在由注册表决定，而不是由调用方。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kernel_register_vendor(void);
 
@@ -2039,6 +2101,7 @@ infr_status infr_kernel_register_vendor(void);
  * preserved; NaN stays NaN.
  * @return [zh] binary16 位模式，就近偶数舍入并保留次正规数；NaN 仍为 NaN。
  * @since 0.1.0
+ * @exporter
  */
 uint16_t infr_f16_from_f32(float value);
 
@@ -2050,6 +2113,7 @@ uint16_t infr_f16_from_f32(float value);
  * @return [en] The exact binary32 value.
  * @return [zh] 精确的 binary32 值。
  * @since 0.1.0
+ * @exporter
  */
 float infr_f16_to_f32(uint16_t bits);
 
@@ -2063,6 +2127,7 @@ float infr_f16_to_f32(uint16_t bits);
  * NaN.
  * @return [zh] bfloat16 位模式，就近偶数舍入；NaN 仍为 NaN。
  * @since 0.1.0
+ * @exporter
  */
 uint16_t infr_bf16_from_f32(float value);
 
@@ -2074,6 +2139,7 @@ uint16_t infr_bf16_from_f32(float value);
  * @return [en] The exact binary32 value.
  * @return [zh] 精确的 binary32 值。
  * @since 0.1.0
+ * @exporter
  */
 float infr_bf16_to_f32(uint16_t bits);
 
@@ -2086,6 +2152,7 @@ float infr_bf16_to_f32(uint16_t bits);
  * @return [en] A static string; unknown values map to "INFR_STATUS_UNKNOWN".
  * @return [zh] 静态字符串；未知值映射为 "INFR_STATUS_UNKNOWN"。
  * @since 0.1.0
+ * @exporter
  */
 const char *infr_status_str(infr_status status);
 

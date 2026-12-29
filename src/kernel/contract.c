@@ -43,6 +43,7 @@
  * @brief [en] Validate a fused-activation code and convert it to the enum.
  * @brief [zh] 校验融合激活码并转换为枚举值。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_activation_from_code(uint32_t code, infr_activation *out) {
     if (out == NULL) {
@@ -133,6 +134,7 @@ static int name_equal(const char *left, const char *right) {
  * @brief [en] Number of generated operator descriptors.
  * @brief [zh] 生成的算子描述符条数。
  * @since 0.1.0
+ * @attacher
  */
 uint32_t infr_op_count(void) { return kOpFactCount; }
 
@@ -140,6 +142,7 @@ uint32_t infr_op_count(void) { return kOpFactCount; }
  * @brief [en] Look up an operator descriptor by wire code.
  * @brief [zh] 按线格式码查找算子描述符。
  * @since 0.1.0
+ * @attacher
  */
 const infr_op_descriptor *infr_op_get_info(uint32_t code) {
     uint32_t i;
@@ -155,6 +158,7 @@ const infr_op_descriptor *infr_op_get_info(uint32_t code) {
  * @brief [en] Look up an operator descriptor by exact name.
  * @brief [zh] 按精确名字查找算子描述符。
  * @since 0.1.0
+ * @attacher
  */
 const infr_op_descriptor *infr_op_get_info_by_name(const char *name) {
     uint32_t i;
@@ -173,6 +177,7 @@ const infr_op_descriptor *infr_op_get_info_by_name(const char *name) {
  * @brief [en] Number of generated attribute schema descriptors.
  * @brief [zh] 生成的属性 schema 描述符条数。
  * @since 0.1.0
+ * @attacher
  */
 uint32_t infr_attr_count(void) { return kAttrFactCount; }
 
@@ -180,6 +185,7 @@ uint32_t infr_attr_count(void) { return kAttrFactCount; }
  * @brief [en] Look up an attribute descriptor by sorted index.
  * @brief [zh] 按排序下标查找属性描述符。
  * @since 0.1.0
+ * @attacher
  */
 const infr_attr_descriptor *infr_attr_get_info_at(uint32_t index) {
     if (index >= kAttrFactCount) {
@@ -192,6 +198,7 @@ const infr_attr_descriptor *infr_attr_get_info_at(uint32_t index) {
  * @brief [en] Look up an attribute descriptor by exact name.
  * @brief [zh] 按精确名字查找属性描述符。
  * @since 0.1.0
+ * @attacher
  */
 const infr_attr_descriptor *infr_attr_get_info(const char *name) {
     uint32_t i;
@@ -245,12 +252,19 @@ static infr_status register_kernel_row(const infr_kernel_desc *kernel, infr_kern
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_kernel_register` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_kernel_register` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_kernel_register(const infr_kernel_desc *kernel) { return register_kernel_row(kernel, NULL); }
 
 /**
  * @brief [en] Register one row with the optional explicit-parameter v2 body.
  * @brief [zh] 登记一行并附带可选的显式参数 v2 主体。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_kernel_register_v2(const infr_kernel_desc_v2 *kernel) {
     infr_kernel_desc base = {0};
@@ -272,6 +286,7 @@ infr_status infr_kernel_register_v2(const infr_kernel_desc_v2 *kernel) {
  * @brief [en] Execute one registered row, using its v2 hook when params are supplied.
  * @brief [zh] 执行一行已登记内核；提供参数时使用其 v2 钩子。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_kernel_execute(const infr_kernel_desc *kernel, const infr_kernel_params *params,
                                 const void *const *inputs, void *const *outputs, uint32_t element_count,
@@ -308,6 +323,12 @@ infr_status infr_kernel_execute(const infr_kernel_desc *kernel, const infr_kerne
  * @since 0.1.0
  */
 #if defined(KAT_OP_FACTS_INCLUDE)
+/**
+ * @brief [en] Implements the public `infr_kernel_capability` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_kernel_capability` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_kernel_capability(const char *name, infr_dtype dtype, infr_quant_kind quant, infr_tier tier,
                                    infr_kernel_capability_info *out) {
     (void)name;
@@ -318,6 +339,12 @@ infr_status infr_kernel_capability(const char *name, infr_dtype dtype, infr_quan
     return INFR_ERR_NOT_IMPLEMENTED;
 }
 #else
+/**
+ * @brief [en] Implements the public `infr_kernel_capability` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_kernel_capability` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_kernel_capability(const char *name, infr_dtype dtype, infr_quant_kind quant, infr_tier tier,
                                    infr_kernel_capability_info *out) {
     uint32_t i;
@@ -372,6 +399,7 @@ infr_status infr_kernel_capability(const char *name, infr_dtype dtype, infr_quan
  * @brief [en] Find a registered row by (name, dtype, quant, tier); NULL means absent, not an error.
  * @brief [zh] 按（名字、dtype、quant、tier）查找已注册的行；NULL 表示没有，不是错误。
  * @since 0.1.0
+ * @attacher
  */
 const infr_kernel_desc *infr_kernel_find(const char *name, infr_dtype dtype, infr_quant_kind quant, infr_tier tier) {
     uint32_t i;
@@ -392,6 +420,7 @@ const infr_kernel_desc *infr_kernel_find(const char *name, infr_dtype dtype, inf
  * @brief [en] Stable textual name of a status code, for logs and test failure messages.
  * @brief [zh] 状态码的稳定文本名，供日志与测试失败信息使用。
  * @since 0.1.0
+ * @attacher
  */
 const char *infr_status_str(infr_status status) {
     switch (status) {

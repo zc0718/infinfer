@@ -66,6 +66,7 @@ extern "C" {
  *            `params{}`，恰恰只有 C 链没有。C 里写 `infr_conv2d_params params = {0};`，
  *            C++ 里写 `infr_conv2d_params params{};`。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_conv2d_params {
     /**
@@ -158,6 +159,7 @@ typedef struct infr_conv2d_params {
  * @brief [en] Which execution path a convolution selected.
  * @brief [zh] 卷积实际选择的执行路径。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_conv2d_path { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written. */
                                 /**
@@ -185,6 +187,7 @@ typedef enum infr_conv2d_path { /* NOLINT(performance-enum-size): these are C AB
  *            paths produce bit-identical output to the path they replace.
  * @note [zh] 位会累积；零表示没有发生回退。回退路径与被替代路径的输出逐位相同。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_conv2d_fallback_bit { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written. */
                                         /**
@@ -227,6 +230,7 @@ typedef enum infr_conv2d_fallback_bit { /* NOLINT(performance-enum-size): these 
  *           `struct_size` 为 0 或当前大小均可，`version` 可为 0 或
  *           `INFR_CONV2D_TRACE_VERSION`。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_conv2d_trace {
     /**
@@ -268,6 +272,7 @@ typedef struct infr_conv2d_trace {
  * @note [zh] 尺寸算术只写一处，因为算错是**无声的**：输出高度差一格，结果照样是一堆
  *            看起来合理的数字，只是整体错位。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_conv2d_output_shape(const infr_conv2d_params *params, const infr_shape *input_shape,
                                      infr_shape *out_shape);
@@ -334,6 +339,7 @@ infr_status infr_conv2d_output_shape(const infr_conv2d_params *params, const inf
  *            （实测）。那条路径为**每个输出通道** gather 一个窗口，所以上面的
  *            scratch 需求取两种形状里较大的那个。该格缺席时本算子退回 `fc`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_conv2d_f32(const infr_tensor *input, const infr_tensor *filter, const float *bias,
                             const infr_conv2d_params *params, infr_tensor *output, infr_workspace *workspace);
@@ -397,6 +403,7 @@ infr_status infr_conv2d_f32(const infr_tensor *input, const infr_tensor *filter,
  * @note [zh] 每个输出元素两次间接调用（先 `dot`，再 `requant`）。这与上面的 fp32 算子调用结构
  *            相同，而且是刻意的：那两个内核哪一档变快，本算子就随之变快，这里一行都不用改。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_conv2d_i8(const infr_tensor *input, const infr_tensor *filter, const int32_t *bias,
                            const infr_conv2d_params *params, infr_tensor *output, infr_workspace *workspace);
@@ -431,6 +438,7 @@ infr_status infr_conv2d_i8(const infr_tensor *input, const infr_tensor *filter, 
  *           `infr_conv2d_fallback_bit` 掩码，使机会性的边框暂存、打包权重或厂商路径
  *           回退对调用方可见。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_conv2d_f32_trace(const infr_tensor *input, const infr_tensor *filter, const float *bias,
                                   const infr_conv2d_params *params, infr_tensor *output, infr_workspace *workspace,
@@ -460,6 +468,7 @@ infr_status infr_conv2d_f32_trace(const infr_tensor *input, const infr_tensor *f
  * @note [zh] 轨迹记录厂商临时缓冲分配/拒绝与边框暂存工作区回退，同时保持基础入口的
  *           逐位相同输出。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_conv2d_i8_trace(const infr_tensor *input, const infr_tensor *filter, const int32_t *bias,
                                  const infr_conv2d_params *params, infr_tensor *output, infr_workspace *workspace,
@@ -479,6 +488,7 @@ infr_status infr_conv2d_i8_trace(const infr_tensor *input, const infr_tensor *fi
  *            两者是"同一个乘积"；这个标志让调用方说出它手里是哪种，而不是先转置一遍——
  *            转置是一次完整的内存往返，而算子本可以吸收掉它。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_matmul_params {
     /**
@@ -535,6 +545,7 @@ typedef struct infr_matmul_params {
  * @note [zh] 尺寸换算只放在一处，因为算错了是无声的：`K` 错会读越 `b` 的边界，而算出来的数
  *           仍然像一个乘积。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_matmul_output_shape(const infr_shape *a_shape, const infr_shape *b_shape,
                                      const infr_matmul_params *params, infr_shape *out_shape);
@@ -586,6 +597,7 @@ infr_status infr_matmul_output_shape(const infr_shape *a_shape, const infr_shape
  *           时算什么；催生本算子的分割头只是把一个 2 维系数块乘上一个 2 维原型矩阵，
  *           而一行主张超过自身需要的算子，就是一行没人测的算子。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_matmul_f32(const infr_tensor *a, const infr_tensor *b, const infr_matmul_params *params,
                             infr_tensor *out, infr_workspace *workspace);
@@ -594,6 +606,7 @@ infr_status infr_matmul_f32(const infr_tensor *a, const infr_tensor *b, const in
  * @brief [en] Window geometry of a pooling operator.
  * @brief [zh] 池化算子的窗口几何。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_pool_params {
     /**
@@ -645,6 +658,7 @@ typedef struct infr_pool_params {
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for a NULL argument, rank other than 4,
  *         a zero stride or window, or a window larger than the padded input.
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_max_pool2d_output_shape(const infr_pool_params *params, const infr_shape *input_shape,
                                          infr_shape *out_shape);
@@ -680,6 +694,7 @@ infr_status infr_max_pool2d_output_shape(const infr_pool_params *params, const i
  *            池化悄悄变成"特征图与 0 取最大"。对 int8 这个哨兵是 `INT8_MIN`，因为非对称区间
  *            上 0 是个真实取值。填充还必须小于窗口，这样任何输出位置都不会完全落在填充里。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_max_pool2d_f32(const infr_tensor *input, const infr_pool_params *params, infr_tensor *output,
                                 infr_workspace *workspace);
@@ -712,6 +727,7 @@ infr_status infr_max_pool2d_f32(const infr_tensor *input, const infr_pool_params
  * @note [zh] 除法按通道只做一次、不是逐元素做：`sum` 按升序累加是确定的，而只乘一次
  *            正是跨目标可复现的原因。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_mean_hw_f32(const infr_tensor *input, infr_tensor *output, infr_workspace *workspace);
 
@@ -719,6 +735,7 @@ infr_status infr_mean_hw_f32(const infr_tensor *input, infr_tensor *output, infr
  * @brief [en] Which axis is being concatenated, and how many inputs there are.
  * @brief [zh] 沿哪条轴拼接，以及有多少个输入。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_concat_params {
     /**
@@ -745,6 +762,7 @@ typedef struct infr_concat_params {
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for NULL arguments, a zero input count,
  *         an out-of-range axis, or inputs that disagree off the concatenated axis.
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_concat_output_shape(const infr_tensor *const *inputs, const infr_concat_params *params,
                                      infr_shape *out_shape);
@@ -778,6 +796,7 @@ infr_status infr_concat_output_shape(const infr_tensor *const *inputs, const inf
  * @note [zh] `input_count == 1` 合法且就是恒等，正是图导入器折掉单输入拼接后得到的东西
  *            ——它在代码里不是特例，而是同一个循环自然给出的结果。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_concat_f32(const infr_tensor *const *inputs, const infr_concat_params *params, infr_tensor *output,
                             infr_workspace *workspace);
@@ -796,6 +815,7 @@ infr_status infr_concat_f32(const infr_tensor *const *inputs, const infr_concat_
  *           纯数据搬运，于是它需要的数字经 `node.params` 到达图层、没有别的东西接手。它刻意与
  *           `infr_concat_params` 分开——那里的 `axis` 是操作数已有的轴，这里的是结果新得的轴，而
  *           一个字段两种读法的结构正是算子表要防的那种缺陷。
+ * @exporter
  */
 typedef struct infr_pack_params {
     /**
@@ -814,6 +834,7 @@ typedef struct infr_pack_params {
  * @brief [en] Which input axis becomes which output axis.
  * @brief [zh] 哪条输入轴变成哪条输出轴。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_transpose_params {
     /**
@@ -845,6 +866,7 @@ typedef struct infr_transpose_params {
  *            produce a legal-looking transpose of the wrong thing.
  * @note [zh] 重复或越界的项被拒绝而不是夹取：夹取会产出一个"看起来合法"的错转置。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_transpose_output_shape(const infr_shape *input_shape, const infr_transpose_params *params,
                                         infr_shape *out_shape);
@@ -886,6 +908,7 @@ infr_status infr_transpose_output_shape(const infr_shape *input_shape, const inf
  * @note [zh] `perm[0]` 是变成输出轴 0 的输入轴。`params->rank` 为 0 表示前端省略了
  *            `perm`，此时各轴反转，这是 ONNX 的默认行为。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_transpose_f32(const infr_tensor *input, const infr_transpose_params *params, infr_tensor *output,
                                infr_workspace *workspace);
@@ -901,6 +924,7 @@ infr_status infr_transpose_f32(const infr_tensor *input, const infr_transpose_pa
  *            两半拼回去。通用的 N 路切分需要一个可变的输出个数，而 `infr_graph_node` 除 `svdf` 固定
  *            的两个之外并不携带这种东西。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_split_params {
     /**
@@ -930,6 +954,7 @@ typedef struct infr_split_params {
  *            该算子没有隐藏状态——`s0` 是输入槽、每一步的状态都写进 `y`——因此同一
  *            输入重跑得到同一输出。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_scan_params {
     /**
@@ -955,6 +980,7 @@ typedef struct infr_scan_params {
  *            `input_count - 1`。前两名分数相同时选较低的分支下标。节点只写一个输出，
  *            也不为未选中的分支建立任何状态。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_route_params {
     /**
@@ -973,6 +999,7 @@ typedef struct infr_route_params {
  * @brief [en] Which axes to cut, and where.
  * @brief [zh] 切哪几条轴，切在哪里。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_slice_params {
     /**
@@ -1020,6 +1047,7 @@ typedef struct infr_slice_params {
  * @note [zh] 起止被夹到轴长之内，所以 `INT64_MAX` 和 `-dim - 5` 都合法且含义如常。起点等于或
  *            超过终点会得到长度 0 的轴，那是合法结果而不是错误。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_slice_output_shape(const infr_shape *input_shape, const infr_slice_params *params,
                                     infr_shape *out_shape);
@@ -1058,6 +1086,7 @@ infr_status infr_slice_output_shape(const infr_shape *input_shape, const infr_sl
  * @note [zh] 步长小于 1 是拒绝而不是支持：反向切片是另一个算子的职责（本库面向的模型也不生成
  *            它），而默默接受会让「段是否连续」的判断因为漏掉这一种而失准。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_slice_f32(const infr_tensor *input, const infr_slice_params *params, infr_tensor *output,
                            infr_workspace *workspace);
@@ -1073,6 +1102,7 @@ infr_status infr_slice_f32(const infr_tensor *input, const infr_slice_params *pa
  *            `REFLECT`/`EDGE` 是索引算术另外的算子；用一个运行期拒绝它们的 mode 字段，等于让
  *            census 数上一格永远填不上的东西。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_pad_params {
     /**
@@ -1109,6 +1139,7 @@ typedef struct infr_pad_params {
  * @return INFR_OK; INFR_ERR_INVALID_ARGUMENT for a null argument or a rank that does not match.
  * @return INFR_OK；空参数或秩不匹配时返回 INFR_ERR_INVALID_ARGUMENT。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_pad_output_shape(const infr_tensor *input, const infr_pad_params *params, infr_shape *out_shape);
 
@@ -1127,6 +1158,7 @@ infr_status infr_pad_output_shape(const infr_tensor *input, const infr_pad_param
  * @return INFR_OK；参数为空/非 fp32、秩不匹配、或输出形状不是填充后的形状时返回
  *         INFR_ERR_INVALID_ARGUMENT；缺 `copy` 内核时返回 INFR_ERR_NOT_IMPLEMENTED。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_pad_f32(const infr_tensor *input, const infr_pad_params *params, infr_tensor *output);
 
@@ -1156,6 +1188,7 @@ infr_status infr_pad_f32(const infr_tensor *input, const infr_pad_params *params
  *            会在任何零点不为 `0` 的张量边框上放一个差一步的实值，第一个卷积于是看见一圈
  *            并不存在的边框。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_pad_i8(const infr_tensor *input, const infr_pad_params *params, infr_tensor *output);
 
@@ -1163,6 +1196,7 @@ infr_status infr_pad_i8(const infr_tensor *input, const infr_pad_params *params,
  * @brief [en] How a resized axis chooses the input element it copies from.
  * @brief [zh] 缩放后的轴从哪个输入元素取值。
  * @since 0.1.0
+ * @exporter
  */
 typedef enum infr_resize_mode { /* NOLINT(performance-enum-size): these are C ABI enums and the header must parse as C99, where a fixed narrower base type cannot be written; see the note above `infr_status`. */
                                 /**
@@ -1199,6 +1233,7 @@ typedef enum infr_resize_mode { /* NOLINT(performance-enum-size): these are C AB
  * @brief [en] Target shape and interpolation rule of a resize.
  * @brief [zh] 缩放的目标形状与插值规则。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_resize_params {
     /**
@@ -1231,6 +1266,7 @@ typedef struct infr_resize_params {
  *         differs from the input's, or an extent below 1; INFR_ERR_UNSUPPORTED for a mode this
  *         build does not implement.
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_resize_output_shape(const infr_shape *input_shape, const infr_resize_params *params,
                                      infr_shape *out_shape);
@@ -1267,6 +1303,7 @@ infr_status infr_resize_output_shape(const infr_shape *input_shape, const infr_r
  * @note [zh] 双线性是 fp32/fp16 NHWC 四维张量的单独路径：每个输出读四个邻点，在 fp32 中
  *            累加，fp16 最后用 `infr_f16_from_f32` 舍入一次。int8 双线性一律拒绝而不是近似。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_resize_f32(const infr_tensor *input, const infr_resize_params *params, infr_tensor *output);
 
@@ -1274,6 +1311,7 @@ infr_status infr_resize_f32(const infr_tensor *input, const infr_resize_params *
  * @brief [en] Which axis a softmax normalises over.
  * @brief [zh] softmax 在哪条轴上归一化。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_softmax_params {
     /**
@@ -1318,6 +1356,7 @@ typedef struct infr_softmax_params {
  *            定点 `exp` 表。输出量化是被**检查**的而不是假设的——否则要求其它 scale 的模型会拿到
  *            含义不同的字节。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_softmax_f32(const infr_tensor *input, const infr_softmax_params *params, infr_tensor *output,
                              infr_workspace *workspace);
@@ -1326,6 +1365,7 @@ infr_status infr_softmax_f32(const infr_tensor *input, const infr_softmax_params
  * @brief [en] First normalised axis, and the epsilon that keeps a flat block finite.
  * @brief [zh] 被归一化的第一条轴，以及让平坦块保持有限的 epsilon。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_layer_norm_params {
     /**
@@ -1383,6 +1423,7 @@ typedef struct infr_layer_norm_params {
  *            内核调用（每多一个可选张量再加一次），与块长无关；块被生成两次，因为就地平方会
  *            覆盖偏差值，而两次拷贝比"只有这个算子需要临时空间"便宜。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_layer_norm_f32(const infr_tensor *input, const infr_tensor *scale, const infr_tensor *bias,
                                 const infr_layer_norm_params *params, infr_tensor *output);
@@ -1395,6 +1436,7 @@ infr_status infr_layer_norm_f32(const infr_tensor *input, const infr_tensor *sca
  * @note [zh] 每个字段都按它承载的 ONNX 属性命名，这是有意的：会 `onnx.LSTM` 的人不必再学一套
  *            词汇才能调用它。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_lstm_params {
     /**
@@ -1478,6 +1520,7 @@ typedef struct infr_lstm_params {
  * @note [zh] `h_out` 可以与 `h` 同一块内存、`c_out` 可以与 `c` 同一块内存，这正是序列循环想要的。
  *            `x` 不得与任一输出重叠。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_lstm_f32(const infr_tensor *x, const infr_tensor *w, const infr_tensor *r, const infr_tensor *b,
                           const infr_tensor *h, const infr_tensor *c, const infr_tensor *p,
@@ -1495,6 +1538,7 @@ infr_status infr_lstm_f32(const infr_tensor *x, const infr_tensor *w, const infr
  *            的那两项正是每个参考模型都在用的（实测：四个模型里五个 fused LSTM 节点，全部是默认
  *            激活、没有钳位）。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_lstm_fused_params {
     /**
@@ -1533,6 +1577,7 @@ typedef struct infr_lstm_fused_params {
  *            `INFR_ERR_UNSUPPORTED` 被拒绝，NULL 则无声。这个选择背后有一条实测事实——参考语料里
  *            五个 fused LSTM 节点全部把这七项留空。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_lstm_fused_weights {
     /**
@@ -1672,6 +1717,7 @@ typedef struct infr_lstm_fused_weights {
  * @note [zh] 门序是该算子的 `i, f, c, o`——**不是** ONNX 的 `i, o, f, c`。两套顺序在实现里直接写
  *            出来，而不是由下标推导，因为门序搞错恰好是那种"还能算出看起来合理的数"的错误。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_lstm_fused_f32(const infr_tensor *input, const infr_tensor *initial_output_state,
                                 const infr_tensor *initial_cell_state, const infr_lstm_fused_weights *weights,
@@ -1691,6 +1737,7 @@ infr_status infr_lstm_fused_f32(const infr_tensor *input, const infr_tensor *ini
  *           推出的填充两半在总数为奇数时并不相等；在这里从枚举去推等于猜，而错一个像素的猜测会把
  *           每个输出整体平移，并且不会让任何东西显式失败。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_conv_transpose_params {
     /**
@@ -1761,6 +1808,7 @@ typedef struct infr_conv_transpose_params {
  * @note [zh] `out = (in - 1) * stride + kernel - pad_top - pad_bottom`，只在这里算一次，于是调用方
  *           与算子不会对它有不同意见。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_conv_transpose_output_shape(const infr_conv_transpose_params *params, const infr_shape *input_shape,
                                              infr_shape *out_shape);
@@ -1810,6 +1858,7 @@ infr_status infr_conv_transpose_output_shape(const infr_conv_transpose_params *p
  *            的调用，偏置步是对已注册 `add` 的调用，与前向卷积完全一致——于是那两个格换到更快的
  *            档位时，本算子自动变快，不必改这个文件。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_conv_transpose_f32(const infr_tensor *input, const infr_tensor *filter, const float *bias,
                                     const infr_conv_transpose_params *params, infr_tensor *output,
@@ -1852,6 +1901,7 @@ infr_status infr_conv_transpose_f32(const infr_tensor *input, const infr_tensor 
  *           零点需要一个逐输出像素权重和都不同的校正，做错了会让每个输出平移一个常数，而结果里没有
  *           东西把它显出来。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_conv_transpose_i8(const infr_tensor *input, const infr_tensor *filter, const int32_t *bias,
                                    const infr_conv_transpose_params *params, infr_tensor *output,
@@ -1868,6 +1918,7 @@ infr_status infr_conv_transpose_i8(const infr_tensor *input, const infr_tensor *
  * @note [zh] `memory_size` 是这一层保留多少个过去的激活值；状态张量是 `[1, memory_size, num_filters]`，
  *           算子**就地推进**它——这正是本算子在这里独一无二的地方：它的输出依赖上一次调用。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_svdf_params {
     /**
@@ -1919,6 +1970,7 @@ typedef struct infr_svdf_params {
  *            **每项一次调用**的形状，而深度卷积那段经历已经说明这是贵的那种；把权重换一次转置再用
  *            `dot` 形状的格是显而易见的后续，但还没量过。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_svdf_f32(const infr_tensor *input, const infr_tensor *weights_feature, const infr_tensor *weights_time,
                           const float *bias, infr_tensor *state, const infr_svdf_params *params, infr_tensor *output,
@@ -1936,6 +1988,7 @@ infr_status infr_svdf_f32(const infr_tensor *input, const infr_tensor *weights_f
  *           用层归一化，产出的数字照样看起来合理——这正是它必须单独一个算子、而不是
  *           `infr_layer_norm_f32` 的一个模式的原因。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_rms_norm_params {
     /**
@@ -1980,6 +2033,7 @@ typedef struct infr_rms_norm_params {
  *           加 epsilon、`rsqrt` 取倒数根、再用一次 `mul` 上权重——于是每一步的算术只有一个定义，其中
  *           任何一格换到更快的档位，本算子就更快。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_rms_norm_f32(const infr_tensor *input, const infr_tensor *weight, const infr_rms_norm_params *params,
                               infr_tensor *output, infr_workspace *workspace);
@@ -1997,6 +2051,7 @@ infr_status infr_rms_norm_f32(const infr_tensor *input, const infr_tensor *weigh
  *            `cos`/`sin` 两个格，而这里别处并不需要它们；作为数据携带也让本算子与它执行的算术一样
  *            可测。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_rope_params {
     /**
@@ -2055,6 +2110,7 @@ typedef struct infr_rope_params {
  *            第 `i` 个元素混合，而不是与它的邻居。交错约定会产出与"门序搞错"同类的、看起来合理但错误的
  *            数字——这正是配对方式在实现里被写出来而不是推导出来的原因。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_rope_f32(const infr_tensor *input, const infr_tensor *cos_table, const infr_tensor *sin_table,
                           const infr_rope_params *params, infr_tensor *output, infr_workspace *workspace);
@@ -2064,6 +2120,7 @@ infr_status infr_rope_f32(const infr_tensor *input, const infr_tensor *cos_table
  * @brief [en] Geometry of a scaled dot-product attention.
  * @brief [zh] 缩放点积注意力的几何。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_attention_params {
     /**
@@ -2133,6 +2190,7 @@ typedef struct infr_attention_params {
  * @note [zh] 没有掩码张量：因果掩码是几何的性质，有任意掩码的调用方应当先把它折进分数里。本算子只读
  *            它被允许看到的前缀，所以未来的分数根本不会被计算，更不会被取指数。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_attention_f32(const infr_tensor *query, const infr_tensor *key, const infr_tensor *value,
                                const infr_attention_params *params, infr_tensor *output, infr_workspace *workspace);
@@ -2142,6 +2200,7 @@ infr_status infr_attention_f32(const infr_tensor *query, const infr_tensor *key,
  * @brief [en] Geometry of a decode step: which slot of the cache this token occupies.
  * @brief [zh] 解码一步的几何：这个词占缓存的哪一格。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_attention_cache_params {
     /**
@@ -2207,6 +2266,7 @@ typedef struct infr_attention_cache_params {
  * @note [zh] 读取范围是闭区间 `0..position`，于是本词也能看到自己——这正是 `tq = 1` 时因果掩码的含义。
  *            `position` 以上的槽位既不写也不读，所以"先跑长序列再跑短序列"这种事不可能被误表达。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_attention_cache_f32(const infr_tensor *query, const infr_tensor *key, const infr_tensor *value,
                                      infr_tensor *key_cache, infr_tensor *value_cache,
@@ -2218,6 +2278,7 @@ infr_status infr_attention_cache_f32(const infr_tensor *query, const infr_tensor
  * @brief [en] How many rows an embedding lookup gathers.
  * @brief [zh] 一次嵌入查表取多少行。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_embedding_params {
     /**
@@ -2255,6 +2316,7 @@ typedef struct infr_embedding_params {
  * @note [en] No workspace: nothing is accumulated, so there is nothing to accumulate into.
  * @note [zh] 没有临时空间：没有任何东西被累加，也就没有地方需要累加。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_embedding_f32(const infr_tensor *table, const int32_t *indices, const infr_embedding_params *params,
                                infr_tensor *output);
@@ -2278,6 +2340,7 @@ infr_status infr_embedding_f32(const infr_tensor *table, const int32_t *indices,
  * @note [zh] 参数是形状而不是张量，与 `infr_slice_output_shape` 相同：这条规则别的不读，要求一个缓冲
  *            只会让每个调用方为了回答几何问题而造一个指向虚无的视图。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_embedding_output_shape(const infr_shape *table, const infr_embedding_params *params,
                                         infr_shape *out_shape);
@@ -2304,6 +2367,7 @@ infr_status infr_embedding_output_shape(const infr_shape *table, const infr_embe
  *            把这个槽直接喂给 `Gather`——所以在这里填 `-1` 是一个更漂亮的哨兵值和一个错误的移植。
  *            "真下标到哪儿为止"由 `selected_count` 说，也只有它说。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_nms_params {
     /**
@@ -2365,6 +2429,7 @@ typedef struct infr_nms_params {
  *            是**严格大于** `iou_threshold`，所以恰好落在阈值上的两个框都会留下——阈值为 `1.0` 时只有
  *            完全重合才会被抑制。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_nms_f32(const infr_tensor *boxes, const infr_tensor *scores, const infr_nms_params *params,
                          int32_t *selected, uint32_t *selected_count, infr_workspace *workspace);

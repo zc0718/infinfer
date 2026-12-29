@@ -27,6 +27,7 @@
  * @brief [en] Global average pooling: mean over H and W, per channel.
  * @brief [zh] 全局平均池化：对 H、W 求均值，逐通道。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_mean_hw_f32(const infr_tensor* input, infr_tensor* output, infr_workspace* workspace) {
     if (input == nullptr || output == nullptr || workspace == nullptr || input->data == nullptr ||

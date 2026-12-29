@@ -94,10 +94,12 @@ TEST(KernelParityRequant, ScalarI32MatchesWrittenRule) {
     // reason this cell exists: with a 0.5 multiplier, (10 - 10) * 0.5 = 0,
     // whereas adding a bias of -10 after the requantization would answer -10.
     expect_requant({10, -10, 11, -11}, nullptr, 0.5F, 0);
-    expect_requant({10, -10, 11, -11}, new std::vector<std::int32_t>{-10, 10, -10, 10}, 0.5F, 0);
+    const std::vector<std::int32_t> mixed_bias{-10, 10, -10, 10};
+    expect_requant({10, -10, 11, -11}, &mixed_bias, 0.5F, 0);
 
     // A bias alone can saturate, without the accumulator contributing anything.
-    expect_requant({0, 0}, new std::vector<std::int32_t>{500, -500}, 1.0F, 0);
+    const std::vector<std::int32_t> large_bias{500, -500};
+    expect_requant({0, 0}, &large_bias, 1.0F, 0);
 
     // The zero point offsets the output, and is applied after the multiplication:
     // 60 * 0.5 + 40 is 70, not (60 + 40) * 0.5 = 50.

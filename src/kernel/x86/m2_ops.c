@@ -1,4 +1,5 @@
 // Conan::ImportStart
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -51,20 +52,20 @@ static __m128 m2_min_ps(__m128 a, __m128 b) {
 }
 
 static float m2_max_scalar(float a, float b) {
-    if (a != a) {
+    if (isnan(a)) {
         return a;
     }
-    if (b != b) {
+    if (isnan(b)) {
         return b;
     }
     return (a >= b) ? a : b;
 }
 
 static float m2_min_scalar(float a, float b) {
-    if (a != a) {
+    if (isnan(a)) {
         return a;
     }
-    if (b != b) {
+    if (isnan(b)) {
         return b;
     }
     return (a <= b) ? a : b;

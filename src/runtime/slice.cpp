@@ -130,6 +130,7 @@ infr_status resolve_slice_plan(const infr_shape& in_shape, const infr_slice_para
  * @brief [en] Shape of the slice `params` cuts out of `input_shape`.
  * @brief [zh] `params` 从 `input_shape` 里切出的形状。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_slice_output_shape(const infr_shape* input_shape, const infr_slice_params* params,
                                     infr_shape* out_shape) {
@@ -156,6 +157,7 @@ infr_status infr_slice_output_shape(const infr_shape* input_shape, const infr_sl
  * @brief [en] fp32 slice: cut a strided view out of a tensor, moving values with `copy`.
  * @brief [zh] fp32 切片：从张量里切出一个带步长的视图，用 `copy` 搬值。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_slice_f32(const infr_tensor* input, const infr_slice_params* params, infr_tensor* output,
                            infr_workspace* workspace) {
@@ -224,7 +226,7 @@ infr_status infr_slice_f32(const infr_tensor* input, const infr_slice_params* pa
     const auto* src = static_cast<const unsigned char*>(input->data);
     auto* dst = static_cast<unsigned char*>(output->data);
     const uint32_t rank = plan.rank;
-    const uint32_t last = rank - 1U;
+    const uint32_t last = (rank > 0U && rank <= INFR_TENSOR_MAX_RANK) ? rank - 1U : 0U;
 
     /* Path A: the innermost axis has step 1, so every output run is contiguous. */
     if (plan.in_delta[last] == 1) {

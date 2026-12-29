@@ -299,8 +299,20 @@ static uint64_t get_u64(const uint8_t *at) {
     return value;
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_conv2d_f32_pool_min_macs` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_conv2d_f32_pool_min_macs` API。
+ * @since 0.1.0
+ * @attacher
+ */
 uint64_t infr_backend_conv2d_f32_pool_min_macs(void) { return s_min_macs; }
 
+/**
+ * @brief [en] Implements the public `infr_backend_conv2d_f32_use_pool` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_conv2d_f32_use_pool` API。
+ * @since 0.1.0
+ * @attacher
+ */
 int infr_backend_conv2d_f32_use_pool(uint64_t macs) {
     /* Inclusive on purpose: a convolution that measures exactly at the gate is on
    * the winning side of the bracket, so excluding it would contradict the
@@ -311,6 +323,12 @@ int infr_backend_conv2d_f32_use_pool(uint64_t macs) {
     return macs >= s_min_macs ? 1 : 0;
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_conv2d_f32_pool_threads` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_conv2d_f32_pool_threads` API。
+ * @since 0.1.0
+ * @attacher
+ */
 size_t infr_backend_conv2d_f32_pool_threads(void) {
     if (s_workers != 0U) {
         return s_workers;
@@ -346,6 +364,12 @@ static void write_blob(uint8_t *blob, uint64_t min_macs, uint32_t workers) {
     put_u32(blob + INFR_POLICY_OFF_CRC, infr_container_crc32(blob, (uint32_t)INFR_POLICY_OFF_CRC));
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_policy_export` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_policy_export` API。
+ * @since 0.1.0
+ * @attacher
+ */
 size_t infr_backend_policy_export(void *buffer, size_t capacity) {
     if (buffer == NULL || capacity < (size_t)INFR_BACKEND_POLICY_BLOB_SIZE) {
         /* Asking is not an error: a caller with `NULL, 0` gets the size and can
@@ -357,6 +381,12 @@ size_t infr_backend_policy_export(void *buffer, size_t capacity) {
     return (size_t)INFR_BACKEND_POLICY_BLOB_SIZE;
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_policy_mint` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_policy_mint` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_backend_policy_mint(uint64_t max_loser_macs, uint64_t min_winner_macs, uint64_t workers, void *buffer,
                                      size_t capacity, size_t *written) {
     if (written != NULL) {
@@ -400,6 +430,12 @@ infr_status infr_backend_policy_mint(uint64_t max_loser_macs, uint64_t min_winne
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_policy_import` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_policy_import` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_backend_policy_import(const void *buffer, size_t length) {
     if (buffer == NULL || length != (size_t)INFR_BACKEND_POLICY_BLOB_SIZE) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -446,6 +482,12 @@ infr_status infr_backend_policy_import(const void *buffer, size_t length) {
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_policy_reset` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_policy_reset` API。
+ * @since 0.1.0
+ * @attacher
+ */
 void infr_backend_policy_reset(void) {
     s_min_macs = INFR_POLICY_MIN_MACS;
     s_workers = 0U;

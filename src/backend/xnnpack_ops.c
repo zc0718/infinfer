@@ -42,6 +42,12 @@
 
 #if defined(INFR_WITH_XNNPACK)
 
+/**
+ * @brief [en] Implements the public `infr_backend_conv2d_f32_present` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_conv2d_f32_present` API。
+ * @since 0.1.0
+ * @attacher
+ */
 int infr_backend_conv2d_f32_present(void) { return 1; }
 
 /* The threshold used to live here as a macro. It moved to `xnnpack_policy.c` because a decision has
@@ -269,6 +275,12 @@ static uint64_t fc_i8_cache_key(const infr_backend_fc_i8_args *args) {
     return key;
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_conv2d_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_conv2d_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
     if (args == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -391,6 +403,12 @@ infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_conv2d_i8_scratch_bytes` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_conv2d_i8_scratch_bytes` API。
+ * @since 0.1.0
+ * @attacher
+ */
 uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint32_t in_c, uint32_t out_c,
                                               uint32_t kernel_h, uint32_t kernel_w, uint32_t groups) {
     if (in_h == 0U || in_w == 0U || in_c == 0U || out_c == 0U || kernel_h == 0U || kernel_w == 0U) {
@@ -414,6 +432,12 @@ uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint
     return out_c * (uint32_t)sizeof(float);
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_conv2d_i8` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_conv2d_i8` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args) {
     if (args == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -524,6 +548,12 @@ infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args) {
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_fc_i8_scratch_bytes` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_fc_i8_scratch_bytes` API。
+ * @since 0.1.0
+ * @attacher
+ */
 uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c) {
     if (terms == 0U || out_c == 0U) {
         return 0U;
@@ -537,6 +567,12 @@ uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c) {
     return out_c * (uint32_t)sizeof(float);
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_fc_i8` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_fc_i8` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args) {
     if (args == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -645,8 +681,20 @@ infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args) {
  *
  * 没有包时能力报"未实现"而不是消失：组合层无条件调用它，缺符号是链接错误，不是回落。这个符号不带
  * `infr_xnnpack` 前缀，所以 V1 那句"选项关掉、前缀不见了"仍然有意义。 */
+/**
+ * @brief [en] Implements the public `infr_backend_conv2d_f32_present` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_conv2d_f32_present` API。
+ * @since 0.1.0
+ * @attacher
+ */
 int infr_backend_conv2d_f32_present(void) { return 0; }
 
+/**
+ * @brief [en] Implements the public `infr_backend_conv2d_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_conv2d_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_backend_conv2d_f32(const infr_backend_conv2d_f32_args *args) {
     (void)args;
     return INFR_ERR_NOT_IMPLEMENTED;

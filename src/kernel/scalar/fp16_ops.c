@@ -289,9 +289,9 @@ infr_status infr_scalar_maximum_f16(const void *const *inputs, void *const *outp
         const float x = f16_load(a[i]);
         const float z = f16_load(b[i]);
         float result;
-        if (x != x) {
+        if (isnan(x)) {
             result = x;
-        } else if (z != z) {
+        } else if (isnan(z)) {
             result = z;
         } else {
             result = (x >= z) ? x : z;
@@ -324,9 +324,9 @@ infr_status infr_scalar_minimum_f16(const void *const *inputs, void *const *outp
         const float x = f16_load(a[i]);
         const float z = f16_load(b[i]);
         float result;
-        if (x != x) {
+        if (isnan(x)) {
             result = x;
-        } else if (z != z) {
+        } else if (isnan(z)) {
             result = z;
         } else {
             result = (x <= z) ? x : z;

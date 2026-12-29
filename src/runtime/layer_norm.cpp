@@ -38,6 +38,12 @@
  * 而不是全零。
  */
 
+/**
+ * @brief [en] Implements the public `infr_layer_norm_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_layer_norm_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_layer_norm_f32(const infr_tensor* input, const infr_tensor* scale, const infr_tensor* bias,
                                 const infr_layer_norm_params* params, infr_tensor* output) {
     if (input == nullptr || params == nullptr || output == nullptr || input->data == nullptr ||

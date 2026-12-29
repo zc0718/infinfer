@@ -109,6 +109,7 @@ int16_t infr_scalar_requantize_i16(int64_t acc, const infr_quant *quant) {
  * @brief [en] Quantize `n` floats to int8 with the given per-tensor parameters.
  * @brief [zh] 用给定逐张量参数把 `n` 个 float 量化为 int8。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_quantize_i8(const float *in, int8_t *out, uint32_t n, const infr_quant *quant) {
     uint32_t i;
@@ -128,6 +129,7 @@ infr_status infr_quantize_i8(const float *in, int8_t *out, uint32_t n, const inf
  * per-tensor parameters.
  * @brief [zh] 用给定逐张量参数把 `n` 个 int8 反量化回 float。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_dequantize_i8(const int8_t *in, float *out, uint32_t n, const infr_quant *quant) {
     uint32_t i;
@@ -293,6 +295,7 @@ static int32_t multiply_by_q31(int32_t x, int32_t multiplier, int shift) {
  *             silently zeroes an output is worse than a loud refusal downstream.
  * @note [zh] 非正比率与 NaN 都解成 `(0, 0)`：这对数无法表示“什么都不再量化”，\n *            而一个静默把输出清零的乘子，比下游一次响亮的拒绝更糟。
  * @since 0.1.0
+ * @attacher
  */
 void infr_quantize_multiplier(double ratio, int32_t *multiplier, int32_t *shift) {
     int exponent = 0;
@@ -340,6 +343,7 @@ void infr_quantize_multiplier(double ratio, int32_t *multiplier, int32_t *shift)
  * 就变成两个数各算一遍，读代码的人无法判断内核用的是哪一个；从定点对投影出来，
  *            float 就只是唯一真值的投影。
  * @since 0.1.0
+ * @attacher
  */
 void infr_quant_set_requant(infr_quant *quant, double ratio) {
     if (quant == NULL) {

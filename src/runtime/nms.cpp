@@ -91,6 +91,12 @@ float iou_of(const corner_box& first, const corner_box& second) {
 
 } // namespace
 
+/**
+ * @brief [en] Implements the public `infr_nms_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_nms_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_nms_f32(const infr_tensor* boxes, const infr_tensor* scores, const infr_nms_params* params,
                          std::int32_t* selected, std::uint32_t* selected_count, infr_workspace* workspace) {
     if (boxes == nullptr || scores == nullptr || params == nullptr || selected == nullptr ||

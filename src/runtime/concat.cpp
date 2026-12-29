@@ -232,6 +232,7 @@ struct ShapePointers {
  * @brief [en] Shape of the concatenation of `inputs` along `params->axis`.
  * @brief [zh] 各输入沿 `params->axis` 拼接后的形状。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_concat_output_shape(const infr_tensor* const* inputs, const infr_concat_params* params,
                                      infr_shape* out_shape) {
@@ -255,6 +256,7 @@ infr_status concat_output_shape_from_shapes(const infr_shape* const* shapes, con
  * @brief [en] fp32 concatenation of `params->input_count` tensors along one axis.
  * @brief [zh] 把 `params->input_count` 个张量沿一条轴做 fp32 拼接。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_concat_f32(const infr_tensor* const* inputs, const infr_concat_params* params, infr_tensor* output,
                             infr_workspace* workspace) {

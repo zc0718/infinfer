@@ -189,6 +189,12 @@ static int32_t get_reciprocal(int32_t x, int x_integer_digits, int *num_bits_ove
 
 /* --- the operator ---------------------------------------------------------------------------- */
 
+/**
+ * @brief [en] Implements the public `infr_softmax_i8` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_softmax_i8` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_softmax_i8(const int8_t *in, int8_t *out, uint32_t rows, uint32_t depth, const infr_quant *in_quant,
                             const infr_quant *out_quant) {
     int32_t multiplier;

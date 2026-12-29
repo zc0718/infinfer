@@ -476,11 +476,13 @@ def check(model):
                     else:
                         bounds.append(default)
                 low, high = bounds
-            if low != 0.0 or high != 6.0:
+            if not math.isclose(low, 0.0, rel_tol=0.0, abs_tol=1e-6) or not math.isclose(
+                    high, 6.0, rel_tol=0.0, abs_tol=1e-6):
                 problems.append((label, f"Clip({low}, {high}) is not relu6; only (0, 6) is in the subset"))
         if node.op_type == "Gemm":
             attrs = _attrs(node)
-            if _scalar(attrs.get("alpha"), 1.0) != 1.0 or _scalar(attrs.get("beta"), 1.0) != 1.0:
+            if not math.isclose(_scalar(attrs.get("alpha"), 1.0), 1.0, rel_tol=0.0, abs_tol=1e-6) or not math.isclose(
+                    _scalar(attrs.get("beta"), 1.0), 1.0, rel_tol=0.0, abs_tol=1e-6):
                 problems.append((label, "alpha/beta scaling has no representation in a blob node"))
             if "transB" not in attrs or attrs["transB"].i != 1:
                 problems.append((label, "only transB=1 is accepted (a blob stores the weight as (out, in))"))
@@ -1087,7 +1089,7 @@ def translate(model):
                 value = float(np.asarray(weights[node.input[2]]).ravel()[0])
             elif "value" in _attrs(node):
                 value = float(_attrs(node)["value"].f)
-            if value != 0.0:
+            if not math.isclose(value, 0.0, rel_tol=0.0, abs_tol=1e-6):
                 raise Unsupported(f"{label}: only a zero fill is expressible -- the record has no "
                                   "value field, and folding a constant into the pad would change "
                                   "which side of the operator owns it")
@@ -2078,7 +2080,7 @@ def _selftest():
             "symbolic-batch",
             [helper.make_tensor_value_info(
                 "data", TensorProto.FLOAT,
-                [d if isinstance(d, int) else d for d in input_dims])],
+                list(input_dims))],
             [helper.make_tensor_value_info("y", TensorProto.FLOAT, None)],
             [helper.make_tensor("w", TensorProto.FLOAT, list(weight.shape), weight.flatten().tolist()),
              helper.make_tensor("b", TensorProto.FLOAT, list(bias.shape), bias.flatten().tolist())],

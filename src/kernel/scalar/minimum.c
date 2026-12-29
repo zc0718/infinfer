@@ -1,4 +1,6 @@
 // Conan::ImportStart
+#include <math.h>
+
 #include "scalar_internal.h"
 // Conan::ImportEnd
 
@@ -44,9 +46,9 @@ infr_status infr_scalar_minimum_f32(const void *const *inputs, void *const *outp
          * `x != x` 是 IEEE 754 保证只对 NaN 成立的那一个比较，所以传播是写出来的、而不是靠操作数
          * 顺序隐含：裸的 `x >= z ? x : z` 只在 NaN 是**第二个**操作数时才把它留下，而这种不对称
          * 恰好能挺过测试套件，然后在某处把夹取的两个操作数写反。 */
-        if (x != x) {
+        if (isnan(x)) {
             y[i] = x;
-        } else if (z != z) {
+        } else if (isnan(z)) {
             y[i] = z;
         } else {
             y[i] = (x <= z) ? x : z;

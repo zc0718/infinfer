@@ -258,6 +258,7 @@ infr_status validate_conv2d_trace(const infr_conv2d_trace* trace) {
  * @brief [en] Output shape of a convolution, so callers do not re-derive it.
  * @brief [zh] 卷积的输出形状，免得每个调用方自己再推一遍。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_conv2d_output_shape(const infr_conv2d_params* params, const infr_shape* input_shape,
                                      infr_shape* out_shape) {
@@ -962,11 +963,23 @@ static infr_status conv2d_f32_impl(const infr_tensor* input, const infr_tensor* 
     return infr_workspace_release(workspace, mark);
 }
 
+/**
+ * @brief [en] Implements the public `infr_conv2d_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_conv2d_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_conv2d_f32(const infr_tensor* input, const infr_tensor* filter, const float* bias,
                             const infr_conv2d_params* params, infr_tensor* output, infr_workspace* workspace) {
     return conv2d_f32_impl(input, filter, bias, params, output, workspace, nullptr);
 }
 
+/**
+ * @brief [en] Implements the public `infr_conv2d_f32_trace` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_conv2d_f32_trace` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_conv2d_f32_trace(const infr_tensor* input, const infr_tensor* filter, const float* bias,
                                   const infr_conv2d_params* params, infr_tensor* output, infr_workspace* workspace,
                                   infr_conv2d_trace* trace) {
@@ -1558,11 +1571,23 @@ static infr_status conv2d_i8_impl(const infr_tensor* input, const infr_tensor* f
     return status == INFR_OK ? released : status;
 }
 
+/**
+ * @brief [en] Implements the public `infr_conv2d_i8` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_conv2d_i8` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_conv2d_i8(const infr_tensor* input, const infr_tensor* filter, const int32_t* bias,
                            const infr_conv2d_params* params, infr_tensor* output, infr_workspace* workspace) {
     return conv2d_i8_impl(input, filter, bias, params, output, workspace, nullptr);
 }
 
+/**
+ * @brief [en] Implements the public `infr_conv2d_i8_trace` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_conv2d_i8_trace` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_conv2d_i8_trace(const infr_tensor* input, const infr_tensor* filter, const int32_t* bias,
                                  const infr_conv2d_params* params, infr_tensor* output, infr_workspace* workspace,
                                  infr_conv2d_trace* trace) {

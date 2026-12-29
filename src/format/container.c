@@ -282,6 +282,12 @@ static const infr_fmt_feature_row *table_find_row(const char *name, uint32_t nam
     return NULL;
 }
 
+/**
+ * @brief [en] Implements the public `infr_container_crc32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_crc32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 uint32_t infr_container_crc32(const void *data, uint32_t len) {
     /* Table driven, 4 bits at a time over a 16-entry table: the 2026-12-03 measurement put the
      * bit-at-a-time loop at 20.46% of decode on Renode RV64 and a table at 4.09%, so the shape of
@@ -307,6 +313,12 @@ uint32_t infr_container_crc32(const void *data, uint32_t len) {
     return ~crc;
 }
 
+/**
+ * @brief [en] Implements the public `infr_container_open` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_open` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_container_open(infr_container *out, const void *bytes, uint32_t len, const char **why) {
     const unsigned char *file = (const unsigned char *)bytes;
     uint32_t header_size;
@@ -494,6 +506,12 @@ infr_status infr_container_open(infr_container *out, const void *bytes, uint32_t
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_container_find_section` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_find_section` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_container_find_section(const infr_container *container, uint32_t type,
                                         infr_container_section *section) {
     uint32_t i;
@@ -533,6 +551,12 @@ infr_status infr_container_find_section(const infr_container *container, uint32_
  * ---------------------------------------------------------------------------------------------- */
 #define CONTAINER_ALIGN INFR_FMT_CONTAINER_ALIGN
 
+/**
+ * @brief [en] Implements the public `infr_container_kind` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_kind` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_container_kind(const infr_container *container, infr_model_kind *kind, const char **why) {
     infr_container_section plan;
     int is_sequence;
@@ -581,6 +605,12 @@ infr_status infr_container_kind(const infr_container *container, infr_model_kind
 
 static uint32_t align8(uint32_t v) { return (v + (CONTAINER_ALIGN - 1U)) & ~(CONTAINER_ALIGN - 1U); }
 
+/**
+ * @brief [en] Implements the public `infr_container_required` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_required` API。
+ * @since 0.1.0
+ * @attacher
+ */
 uint32_t infr_container_required(const infr_container_input *sections, uint32_t count) {
     uint64_t total;
     uint32_t i;
@@ -601,6 +631,12 @@ uint32_t infr_container_required(const infr_container_input *sections, uint32_t 
     return (uint32_t)total;
 }
 
+/**
+ * @brief [en] Implements the public `infr_container_build` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_build` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_container_build(void *out, uint32_t capacity, const infr_container_input *sections, uint32_t count,
                                  uint32_t *written, const char **why) {
     unsigned char *file = (unsigned char *)out;
@@ -677,6 +713,12 @@ infr_status infr_container_build(void *out, uint32_t capacity, const infr_contai
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_container_meta_count` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_meta_count` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_container_meta_count(const infr_container *container, uint32_t *count, const char **why) {
     const unsigned char *meta = NULL;
     uint32_t size = 0U;
@@ -705,6 +747,12 @@ infr_status infr_container_meta_count(const infr_container *container, uint32_t 
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_container_meta_at` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_meta_at` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_container_meta_at(const infr_container *container, uint32_t index, infr_meta_record *record,
                                    const char **why) {
     const unsigned char *meta = NULL;
@@ -763,6 +811,12 @@ static void copy_extension_text(char *dst, size_t capacity, const unsigned char 
     }
 }
 
+/**
+ * @brief [en] Implements the public `infr_container_extension_find` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_extension_find` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_container_extension_find(const infr_container *container, const char *name, uint32_t name_len,
                                           infr_extension_descriptor *out, const char **why) {
     const unsigned char *meta = NULL;
@@ -993,6 +1047,12 @@ static void tensors_read_record(const unsigned char *data, uint32_t index, infr_
     out->crc32 = rd32(record + INFR_FMT_TENSORS_RECORD_CRC32_OFFSET);
 }
 
+/**
+ * @brief [en] Implements the public `infr_container_external_count` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_external_count` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_container_external_count(const infr_container *container, uint32_t *count, const char **why) {
     const unsigned char *data = NULL;
     uint32_t size = 0U;
@@ -1017,6 +1077,12 @@ infr_status infr_container_external_count(const infr_container *container, uint3
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_container_external_at` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_external_at` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_container_external_at(const infr_container *container, uint32_t index, infr_external_weight *out,
                                        const char **why) {
     const unsigned char *data = NULL;
@@ -1048,6 +1114,12 @@ infr_status infr_container_external_at(const infr_container *container, uint32_t
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_container_external_verify` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_external_verify` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_container_external_verify(const infr_container *container, uint32_t index, const void *memory,
                                            uint64_t memory_len, const char **why) {
     infr_external_weight record;
@@ -1126,6 +1198,12 @@ static infr_status plan_section_view(const infr_container *container, const unsi
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_container_plan_hint` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_plan_hint` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_container_plan_hint(const infr_container *container, infr_plan_hint *out, const char **why) {
     const unsigned char *data = NULL;
     uint32_t size = 0U;
@@ -1347,6 +1425,12 @@ static infr_status shape_table_entry_view(const unsigned char *payload, uint32_t
     return refuse(why, "shape table entry cannot be walked", INFR_ERR_INVALID_ARGUMENT);
 }
 
+/**
+ * @brief [en] Implements the public `infr_container_shape_table_count` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_shape_table_count` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_container_shape_table_count(const infr_container *container, uint32_t *count, const char **why) {
     const unsigned char *payload = NULL;
     uint32_t size = 0U;
@@ -1365,6 +1449,12 @@ infr_status infr_container_shape_table_count(const infr_container *container, ui
     return shape_table_validate_payload(payload, size, count, why);
 }
 
+/**
+ * @brief [en] Implements the public `infr_container_shape_slot_count` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_shape_slot_count` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_container_shape_slot_count(const infr_container *container, uint32_t shape_index, uint32_t *count,
                                             const char **why) {
     const unsigned char *payload = NULL;
@@ -1396,6 +1486,12 @@ infr_status infr_container_shape_slot_count(const infr_container *container, uin
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_container_shape_slot_at` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_shape_slot_at` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_container_shape_slot_at(const infr_container *container, uint32_t shape_index, uint32_t override_index,
                                          infr_shape_override *out, const char **why) {
     const unsigned char *payload = NULL;
@@ -1438,6 +1534,12 @@ infr_status infr_container_shape_slot_at(const infr_container *container, uint32
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_container_check_requirements` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_container_check_requirements` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_container_check_requirements(const infr_container *container, infr_capability_gap *gap,
                                               const char **why) {
     const unsigned char *meta = NULL;

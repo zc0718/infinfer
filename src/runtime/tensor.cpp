@@ -26,6 +26,7 @@
  * @brief [en] Bytes per element for a dtype; 0 for an unknown dtype.
  * @brief [zh] 某 dtype 每个元素的字节数；未知 dtype 返回 0。
  * @since 0.1.0
+ * @attacher
  */
 size_t infr_dtype_size(infr_dtype dtype) { return infr_detail_dtype_size(dtype); }
 
@@ -33,6 +34,7 @@ size_t infr_dtype_size(infr_dtype dtype) { return infr_detail_dtype_size(dtype);
  * @brief [en] Fill a shape from a rank and its dims, deriving `elem_count`.
  * @brief [zh] 用阶数和各维长度填写 shape，并推导 `elem_count`。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_shape_init(infr_shape* shape, uint8_t rank, const uint32_t* dims) {
     if (shape == nullptr || dims == nullptr) {
@@ -68,6 +70,7 @@ infr_status infr_shape_init(infr_shape* shape, uint8_t rank, const uint32_t* dim
  * @brief [en] Row-major element offset of a multi-dimensional index.
  * @brief [zh] 多维索引对应的行主序元素偏移。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_shape_offset(const infr_shape* shape, const uint32_t* index, uint32_t* out_offset) {
     if (shape == nullptr || index == nullptr || out_offset == nullptr) {
@@ -97,6 +100,7 @@ infr_status infr_shape_offset(const infr_shape* shape, const uint32_t* index, ui
  * @brief [en] Bind a buffer, dtype and shape into a tensor view.
  * @brief [zh] 把缓冲区、dtype 与 shape 绑成一个张量视图。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_tensor_init(infr_tensor* tensor, void* data, infr_dtype dtype, const infr_shape* shape) {
     if (tensor == nullptr || data == nullptr || shape == nullptr) {
@@ -132,6 +136,7 @@ infr_status infr_tensor_init(infr_tensor* tensor, void* data, infr_dtype dtype, 
  * @brief [en] Byte size of the data a tensor view spans.
  * @brief [zh] 张量视图所跨数据的字节数。
  * @since 0.1.0
+ * @attacher
  */
 size_t infr_tensor_bytes(const infr_tensor* tensor) {
     if (tensor == nullptr) {

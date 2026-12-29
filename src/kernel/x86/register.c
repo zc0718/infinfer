@@ -23,6 +23,7 @@
  * @note [zh] 与其他档位同一姿态：档位是构建能力。SSE2 在 x86-64 上是基线、在 32 位 x86 上不是，
  *            所以守卫仍由编译器回答，而不是对宿主作假设。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_kernel_register_x86(void) {
 #if defined(__SSE2__)

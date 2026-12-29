@@ -584,13 +584,15 @@ struct BuildSink {
     infr_status base_slot(uint32_t index, const infr_blob_slot& slot) {
         const float* table = nullptr;
         if (slot.quant_kind == INFR_QUANT_PER_CHANNEL) {
-            param_cursor = align_up(param_cursor, kParamAlignment);
             const uint32_t bytes = slot.channel_count * kBytesPerFloat;
-            /* Validated per-channel table: bytes is channel_count * 4 from the slot header.
-             * 已校验的每通道表：bytes 是 slot 头里的 channel_count * 4。 */
-            memcpy(arena + param_cursor, slot.channel_scales, bytes); /* DevSkim: ignore DS121708 */
-            table = reinterpret_cast<const float*>(arena + param_cursor);
-            param_cursor += bytes;
+            if (bytes != 0U && arena != nullptr && slot.channel_scales != nullptr) {
+                param_cursor = align_up(param_cursor, kParamAlignment);
+                /* Validated per-channel table: bytes is channel_count * 4 from the slot header.
+                 * 已校验的每通道表：bytes 是 slot 头里的 channel_count * 4。 */
+                memcpy(arena + param_cursor, slot.channel_scales, bytes); /* DevSkim: ignore DS121708 */
+                table = reinterpret_cast<const float*>(arena + param_cursor);
+                param_cursor += bytes;
+            }
         }
         fill_graph_slot(slot, table, &slots[index]);
         return INFR_OK;
@@ -621,13 +623,17 @@ struct BuildSink {
     infr_status emit_node(const char* op, const uint32_t* inputs, uint32_t input_count, const uint32_t* outputs,
                           uint32_t output_count, const void* param, uint32_t param_size) {
         uint32_t* inputs_at = edges == nullptr ? nullptr : edges + edge_cursor;
-        for (uint32_t i = 0U; i < input_count; ++i) {
-            inputs_at[i] = inputs[i];
+        if (inputs_at != nullptr) {
+            for (uint32_t i = 0U; i < input_count; ++i) {
+                inputs_at[i] = inputs[i];
+            }
         }
         edge_cursor += input_count;
         uint32_t* outputs_at = edges == nullptr ? nullptr : edges + edge_cursor;
-        for (uint32_t i = 0U; i < output_count; ++i) {
-            outputs_at[i] = outputs[i];
+        if (outputs_at != nullptr) {
+            for (uint32_t i = 0U; i < output_count; ++i) {
+                outputs_at[i] = outputs[i];
+            }
         }
         edge_cursor += output_count;
         infr_graph_node& row = nodes[node_cursor];
@@ -1654,6 +1660,12 @@ bool plan_live_nodes(const infr_blob_graph* blob, uint64_t* live_nodes, uint32_t
 
 extern "C" {
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_open` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_open` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob_graph* out) {
     if ((bytes == nullptr) || (out == nullptr) || (byte_len < kHeaderSize)) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -1774,6 +1786,12 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_slot` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_slot` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, infr_blob_slot* out) {
     if ((blob == nullptr) || (out == nullptr) || (blob->ready == 0U) || (index >= blob->slot_count)) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -1866,6 +1884,12 @@ infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, in
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_node` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_node` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_blob_graph_node(const infr_blob_graph* blob, uint32_t index, infr_blob_node* out) {
     if ((blob == nullptr) || (out == nullptr) || (blob->ready == 0U) || (index >= blob->node_count)) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -1968,6 +1992,12 @@ infr_status plan_with_binding(const infr_blob_graph* blob, const ShapeBinding* b
 } // namespace infr_detail
 } // extern "C++"
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_plan` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_plan` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_blob_graph_plan(const infr_blob_graph* blob, infr_blob_plan* out) {
     if ((blob == nullptr) || (out == nullptr) || (blob->ready == 0U)) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -1975,6 +2005,12 @@ infr_status infr_blob_graph_plan(const infr_blob_graph* blob, infr_blob_plan* ou
     return infr_detail::plan_with_binding(blob, nullptr, out);
 }
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_plan_preflight` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_plan_preflight` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_blob_graph_plan_preflight(const infr_blob_graph* blob, infr_plan_preflight* out) {
     if ((blob == nullptr) || (out == nullptr) || (blob->ready == 0U)) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -2007,6 +2043,12 @@ infr_status infr_blob_graph_plan_preflight(const infr_blob_graph* blob, infr_pla
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_plan_report` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_plan_report` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_plan_options* options,
                                         infr_plan_report* report, infr_plan_decision* decisions) {
     if ((blob == nullptr) || (report == nullptr) || (blob->ready == 0U)) {
@@ -2266,6 +2308,12 @@ infr_status build_tables(const infr_blob_graph* blob, const ShapeBinding* bindin
 } // namespace infr_detail
 } // extern "C++"
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_build` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_build` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_blob_graph_build(const infr_blob_graph* blob, infr_graph_slot* slots, uint32_t slot_capacity,
                                   infr_graph_node* nodes, uint32_t node_capacity, uint32_t* edges,
                                   uint32_t edge_capacity, void* params, uint32_t param_capacity) {
@@ -2281,6 +2329,12 @@ infr_status infr_blob_graph_build(const infr_blob_graph* blob, infr_graph_slot* 
                                      edge_capacity, params, param_capacity);
 }
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_build_plan` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_build_plan` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_blob_graph_build_plan(const infr_blob_graph* blob, const infr_plan_options* options,
                                        infr_graph_slot* slots, uint32_t slot_capacity, infr_graph_node* nodes,
                                        uint32_t node_capacity, uint32_t* edges, uint32_t edge_capacity, void* params,
@@ -2343,6 +2397,12 @@ infr_status infr_blob_graph_build_plan(const infr_blob_graph* blob, const infr_p
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_to_runtime` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_to_runtime` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_blob_graph_to_runtime(const infr_blob_graph* blob, infr_graph_slot* slots, infr_graph_node* nodes,
                                        uint32_t* refs, uint32_t refs_capacity) {
     if ((blob == nullptr) || (slots == nullptr) || (nodes == nullptr) || (refs == nullptr) || (blob->ready == 0U)) {
@@ -2391,6 +2451,12 @@ infr_status infr_blob_graph_to_runtime(const infr_blob_graph* blob, infr_graph_s
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_constants_plan` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_constants_plan` API。
+ * @since 0.1.0
+ * @attacher
+ */
 int32_t infr_blob_graph_constants_plan(const infr_blob_graph* blob, const infr_plan_options* options,
                                        infr_graph* graph) {
     if ((blob == nullptr) || (graph == nullptr) || (blob->ready == 0U)) {
@@ -2491,6 +2557,12 @@ int32_t infr_blob_graph_constants_plan(const infr_blob_graph* blob, const infr_p
     return copied + sink.filled;
 }
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_bind_external` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_bind_external` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_blob_graph_bind_external(const infr_blob_graph* blob, const void* memory, uint64_t memory_len,
                                           infr_graph_slot* slots, uint32_t slot_count) {
     if ((blob == nullptr) || (blob->ready == 0U) || (slots == nullptr) || (slot_count == 0U)) {
@@ -2631,6 +2703,12 @@ infr_status infr_blob_graph_bind_external(const infr_blob_graph* blob, const voi
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_constants` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_constants` API。
+ * @since 0.1.0
+ * @attacher
+ */
 int32_t infr_blob_graph_constants(const infr_blob_graph* blob, infr_graph* graph) {
     return infr_blob_graph_constants_plan(blob, nullptr, graph);
 }

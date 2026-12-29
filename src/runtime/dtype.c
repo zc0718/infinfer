@@ -25,6 +25,12 @@
  * 读取的事实。四比特打包格式是载荷编码而不是标量 dtype，因此不在这张表里。 */
 #include "dtype_generated.inc"
 
+/**
+ * @brief [en] Implements the public `infr_dtype_get_info` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_dtype_get_info` API。
+ * @since 0.1.0
+ * @attacher
+ */
 const infr_dtype_info *infr_dtype_get_info(infr_dtype dtype) {
     size_t i;
     for (i = 0U; i < (sizeof(kDtypeFacts) / sizeof(kDtypeFacts[0])); ++i) {
@@ -35,6 +41,12 @@ const infr_dtype_info *infr_dtype_get_info(infr_dtype dtype) {
     return NULL;
 }
 
+/**
+ * @brief [en] Implements the public `infr_quant_kind_get_info` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_quant_kind_get_info` API。
+ * @since 0.1.0
+ * @attacher
+ */
 const infr_quant_kind_info *infr_quant_kind_get_info(infr_quant_kind kind) {
     size_t i;
     for (i = 0U; i < (sizeof(kQuantKindFacts) / sizeof(kQuantKindFacts[0])); ++i) {
@@ -111,6 +123,12 @@ static int extension_descriptor_ok(const infr_extension_descriptor *descriptor, 
     return 1;
 }
 
+/**
+ * @brief [en] Implements the public `infr_extension_query` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_extension_query` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_extension_query(const infr_extension_descriptor *needed,
                                  const infr_extension_descriptor *const *capabilities, uint32_t capability_count,
                                  infr_extension_decision *out) {
@@ -265,6 +283,7 @@ static uint16_t f16_from_f32(float value, int flush_subnormals) {
  * preserved.
  * @brief [zh] IEEE-754 binary32 到 binary16，就近偶数舍入，保留次正规数。
  * @since 0.1.0
+ * @attacher
  */
 uint16_t infr_f16_from_f32(float value) { return f16_from_f32(value, 0); }
 
@@ -272,6 +291,7 @@ uint16_t infr_f16_from_f32(float value) { return f16_from_f32(value, 0); }
  * @brief [en] Binary16 bit pattern to IEEE-754 binary32 (exact).
  * @brief [zh] binary16 位模式到 IEEE-754 binary32（精确）。
  * @since 0.1.0
+ * @attacher
  */
 float infr_f16_to_f32(uint16_t bits) {
     uint32_t sign = ((uint32_t)bits & 0x8000U) << 16;
@@ -308,6 +328,7 @@ float infr_f16_to_f32(uint16_t bits) {
  * @brief [en] IEEE-754 binary32 to bfloat16 (round-to-nearest-even).
  * @brief [zh] IEEE-754 binary32 到 bfloat16（就近偶数舍入）。
  * @since 0.1.0
+ * @attacher
  */
 uint16_t infr_bf16_from_f32(float value) {
     uint32_t bits;
@@ -329,6 +350,7 @@ uint16_t infr_bf16_from_f32(float value) {
  * @brief [en] bfloat16 bit pattern to IEEE-754 binary32 (exact).
  * @brief [zh] bfloat16 位模式到 IEEE-754 binary32（精确）。
  * @since 0.1.0
+ * @attacher
  */
 float infr_bf16_to_f32(uint16_t bits) {
     uint32_t result_bits = (uint32_t)bits << 16;

@@ -87,6 +87,7 @@ static int g_registry_ready = 0;
  * @brief [en] Register every tier this build has, then prefer the best of them.
  * @brief [zh] 注册本构建拥有的全部档位，然后优先使用其中最好的。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_kernel_init(void) {
     if (g_registry_ready != 0) {
@@ -119,6 +120,7 @@ infr_status infr_kernel_init(void) {
  * @brief [en] Set the tier policy.
  * @brief [zh] 设置档位策略。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_kernel_set_tier(infr_tier tier) {
     /* The enum is the range: `INFR_TIER_VENDOR` is the last member today, so a
@@ -138,6 +140,7 @@ infr_status infr_kernel_set_tier(infr_tier tier) {
  * @brief [en] Report the tier policy in force.
  * @brief [zh] 报告当前生效的档位策略。
  * @since 0.1.0
+ * @attacher
  */
 infr_tier infr_kernel_tier(void) { return g_tier_policy; }
 
@@ -145,6 +148,7 @@ infr_tier infr_kernel_tier(void) { return g_tier_policy; }
  * @brief [en] Ask the registry for the vendor row, else the policy's, else the scalar one.
  * @brief [zh] 先要厂商行，再要策略档的行，取不到再要 scalar 的。
  * @since 0.1.0
+ * @attacher
  */
 const infr_kernel_desc *infr_kernel_find_best(const char *name, infr_dtype dtype, infr_quant_kind quant) {
     if (name == NULL) {
@@ -191,6 +195,7 @@ const infr_kernel_desc *infr_kernel_find_best(const char *name, infr_dtype dtype
  * @brief [en] Ask whether this build carries one cell at one tier.
  * @brief [zh] 查询本构建在某一档上是否承载某一格。
  * @since 0.1.0
+ * @attacher
  */
 int infr_kernel_has(const char *name, infr_dtype dtype, infr_quant_kind quant, infr_tier tier) {
     /* Four answers -- present, absent, NULL name, unknown name -- and the caller's
@@ -206,6 +211,7 @@ int infr_kernel_has(const char *name, infr_dtype dtype, infr_quant_kind quant, i
  * @brief [en] Whether a dot call should cover a pair of windows on this build.
  * @brief [zh] 本构建里，一次点积调用是否应当覆盖一对窗口。
  * @since 0.1.0
+ * @attacher
  */
 int infr_kernel_pairs_windows(void) {
     /* The pair is one call covering two windows through a body that shares its weight loads, so it

@@ -365,6 +365,7 @@ _Static_assert(sizeof(ACT_TABLE) / sizeof(ACT_TABLE[0]) == (size_t)INFR_ACT_COUN
  * @brief [en] Resolve a fused-activation code to its fp32 scalar body, or NULL when the code is unknown.
  * @brief [zh] 把融合激活码解析为对应的 fp32 标量体；未知码返回 NULL。
  * @since 0.1.0
+ * @attacher
  */
 infr_act_i8_fn infr_activation_i8(infr_activation act) {
     unsigned index = (unsigned)act;
@@ -374,6 +375,12 @@ infr_act_i8_fn infr_activation_i8(infr_activation act) {
     return ACT_TABLE_I8[index];
 }
 
+/**
+ * @brief [en] Implements the public `infr_activation_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_activation_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_act_f32_fn infr_activation_f32(infr_activation act) {
     unsigned index = (unsigned)act;
     if (index >= (unsigned)INFR_ACT_COUNT) {

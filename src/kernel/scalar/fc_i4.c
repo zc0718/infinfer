@@ -77,6 +77,12 @@ infr_status scalar_fc_i4_v2(const infr_kernel_params *params, const void *const 
                               quant->channel_scales, group->group_size);
 }
 
+/**
+ * @brief [en] Implements the public `infr_fc_i4group_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_fc_i4group_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_fc_i4group_f32(const float *x, const uint8_t *packed, const float *scales, uint32_t k, uint32_t group,
                                 float *y) {
     infr_quant quant;

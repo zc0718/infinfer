@@ -106,6 +106,12 @@ infr_status build_plan(const infr_tensor* input, const infr_tensor* filter, cons
 
 } // namespace
 
+/**
+ * @brief [en] Implements the public `infr_conv_transpose_output_shape` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_conv_transpose_output_shape` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_conv_transpose_output_shape(const infr_conv_transpose_params* params, const infr_shape* input_shape,
                                              infr_shape* out_shape) {
     if (params == nullptr || input_shape == nullptr || out_shape == nullptr) {
@@ -135,6 +141,12 @@ infr_status infr_conv_transpose_output_shape(const infr_conv_transpose_params* p
     return infr_shape_init(out_shape, 4U, dims);
 }
 
+/**
+ * @brief [en] Implements the public `infr_conv_transpose_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_conv_transpose_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_conv_transpose_f32(const infr_tensor* input, const infr_tensor* filter, const float* bias,
                                     const infr_conv_transpose_params* params, infr_tensor* output,
                                     infr_workspace* workspace) {
@@ -350,6 +362,12 @@ cleanup:
     return status;
 }
 
+/**
+ * @brief [en] Implements the public `infr_conv_transpose_i8` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_conv_transpose_i8` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_conv_transpose_i8(const infr_tensor* input, const infr_tensor* filter, const int32_t* bias,
                                    const infr_conv_transpose_params* params, infr_tensor* output,
                                    infr_workspace* workspace) {

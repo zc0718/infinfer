@@ -66,6 +66,12 @@ infr_status build_plan(const infr_tensor* input, const infr_tensor* cos_table, c
 
 } // namespace
 
+/**
+ * @brief [en] Implements the public `infr_rope_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_rope_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_rope_f32(const infr_tensor* input, const infr_tensor* cos_table, const infr_tensor* sin_table,
                           const infr_rope_params* params, infr_tensor* output, infr_workspace* workspace) {
     if (input == nullptr || cos_table == nullptr || sin_table == nullptr || params == nullptr || output == nullptr ||

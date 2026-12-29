@@ -26,6 +26,7 @@
  * @brief [en] Register the vendor rows; a no-op returning INFR_OK when no vendor library is on.
  * @brief [zh] 注册厂商行；没有启用任何厂商库时是返回 INFR_OK 的空操作。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_kernel_register_vendor(void) {
 #if defined(INFR_WITH_CMSIS_NN) && defined(ARM_NN_ENABLE_F32) && ARM_NN_ENABLE_F32

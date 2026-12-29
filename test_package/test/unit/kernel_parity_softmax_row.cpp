@@ -53,6 +53,9 @@ softmax_tables build_tables() {
 }
 
 std::vector<int8_t> reference_softmax_row(const std::vector<int8_t>& row, float scale) {
+    if (row.empty()) {
+        return {};
+    }
     const softmax_tables tables = build_tables();
     const int8_t peak = *std::max_element(row.begin(), row.end());
     const int64_t scale_q16 = static_cast<int64_t>(static_cast<float>(scale * 65536.0F) + 0.5F);
@@ -70,6 +73,9 @@ std::vector<int8_t> reference_softmax_row(const std::vector<int8_t>& row, float 
     uint64_t sum = 0U;
     for (const int8_t value : row) {
         sum += term(value);
+    }
+    if (sum == 0U) {
+        return std::vector<int8_t>(row.size(), 0);
     }
 
     std::vector<int8_t> out(row.size());

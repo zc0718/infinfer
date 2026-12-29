@@ -93,6 +93,7 @@ infr_status infr_scalar_sub_i8(const void *const *inputs, void *const *outputs, 
  *            量出来的理由：检测器的框解码要把两个步长不同的张量相减、差存进第三步，而那一行的
  *            单记录本体服务不了这张图——除非它悄悄算出一个错的值。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_sub_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uint32_t element_count,
                                 const infr_quant *a_quant, const infr_quant *b_quant, const infr_quant *y_quant) {

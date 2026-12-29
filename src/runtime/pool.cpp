@@ -134,6 +134,7 @@ infr_status build_plan(const infr_tensor* input, const infr_pool_params* params,
  * @brief [en] Output shape of a pooling operator.
  * @brief [zh] 池化算子的输出形状。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_max_pool2d_output_shape(const infr_pool_params* params, const infr_shape* input_shape,
                                          infr_shape* out_shape) {
@@ -166,6 +167,7 @@ infr_status infr_max_pool2d_output_shape(const infr_pool_params* params, const i
  * @brief [en] fp32 max pooling over an NHWC tensor.
  * @brief [zh] 在 NHWC 张量上做 fp32 最大池化。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_max_pool2d_f32(const infr_tensor* input, const infr_pool_params* params, infr_tensor* output,
                                 infr_workspace* workspace) {

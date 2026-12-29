@@ -36,6 +36,12 @@
  * 的主路径，`arm_convolve_s8` 只要包在
  * 就有。它是**能力**而不是内核行，因为这次调用需要 kernel
  * 契约刻意不带的形状（见 backend.h）。 */
+/**
+ * @brief [en] Implements the public `infr_backend_conv2d_i8_scratch_bytes` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_conv2d_i8_scratch_bytes` API。
+ * @since 0.1.0
+ * @attacher
+ */
 uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint32_t in_c, uint32_t out_c,
                                               uint32_t kernel_h, uint32_t kernel_w, uint32_t groups) {
     if (in_h == 0U || in_w == 0U || in_c == 0U || out_c == 0U || kernel_h == 0U || kernel_w == 0U) {
@@ -72,6 +78,12 @@ uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint
     return tables + vendor_bytes;
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_conv2d_i8` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_conv2d_i8` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args) {
     if (args == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -212,6 +224,12 @@ infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args) {
  *
  * int8 全连接的一行，以及它为什么是**能力**而不是 `fc` 行：这次调用需要 `terms` 与 `out_c`，而
  * 内核契约两者都不带。 */
+/**
+ * @brief [en] Implements the public `infr_backend_fc_i8_scratch_bytes` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_fc_i8_scratch_bytes` API。
+ * @since 0.1.0
+ * @attacher
+ */
 uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c) {
     if (terms == 0U || out_c == 0U) {
         return 0U;
@@ -227,6 +245,12 @@ uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c) {
     return need > 0 ? (uint32_t)need : 0U;
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_fc_i8` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_fc_i8` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args) {
     if (args == NULL || args->input == NULL || args->filter == NULL || args->output == NULL || args->terms == 0U ||
         args->out_c == 0U) {
@@ -288,6 +312,12 @@ infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args) {
  * int8 接缝只有一个主人，而编进 XNNPACK 时主人是 XNNPACK：`xnnpack_ops.c` 为 SoC 一侧定义了卷积与
  * 全连接，这里再定义一遍就是链接期的重复。float 的一切都不在此列，因为 XNNPACK 从不定义它。 */
 #if !defined(INFR_WITH_XNNPACK)
+/**
+ * @brief [en] Implements the public `infr_backend_conv2d_i8_scratch_bytes` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_conv2d_i8_scratch_bytes` API。
+ * @since 0.1.0
+ * @attacher
+ */
 uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint32_t in_c, uint32_t out_c,
                                               uint32_t kernel_h, uint32_t kernel_w, uint32_t groups) {
     (void)in_h;
@@ -300,17 +330,35 @@ uint32_t infr_backend_conv2d_i8_scratch_bytes(uint32_t in_h, uint32_t in_w, uint
     return 0U;
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_conv2d_i8` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_conv2d_i8` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_backend_conv2d_i8(const infr_backend_conv2d_i8_args *args) {
     (void)args;
     return INFR_ERR_NOT_IMPLEMENTED;
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_fc_i8_scratch_bytes` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_fc_i8_scratch_bytes` API。
+ * @since 0.1.0
+ * @attacher
+ */
 uint32_t infr_backend_fc_i8_scratch_bytes(uint32_t terms, uint32_t out_c) {
     (void)terms;
     (void)out_c;
     return 0U;
 }
 
+/**
+ * @brief [en] Implements the public `infr_backend_fc_i8` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_backend_fc_i8` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_backend_fc_i8(const infr_backend_fc_i8_args *args) {
     (void)args;
     return INFR_ERR_NOT_IMPLEMENTED;

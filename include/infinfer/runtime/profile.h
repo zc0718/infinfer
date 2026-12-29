@@ -58,6 +58,7 @@ extern "C" {
  *            library.
  * @brief [zh] 编入本库的构建 profile 上限的只读快照。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_runtime_profile {
     /**
@@ -158,6 +159,7 @@ typedef struct infr_runtime_profile {
  * @return [zh] 成功返回 `INFR_OK`；输出为空或非零 `struct_size` 小于本记录时返回
  *         `INFR_ERR_INVALID_ARGUMENT`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_runtime_limits(infr_runtime_profile *out);
 
@@ -202,6 +204,7 @@ infr_status infr_runtime_limits(infr_runtime_profile *out);
  * @note [zh] 校验发生在任何图/腿修改之前，所以头文件与库的 profile 不一致不会留下
  *            半初始化的图。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_graph_init_profile(infr_graph *graph, infr_graph_mode mode, const infr_graph_slot *slots,
                                     uint32_t slot_count, const infr_graph_node *nodes, uint32_t node_count,

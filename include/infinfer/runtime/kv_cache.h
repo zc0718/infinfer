@@ -57,6 +57,7 @@ extern "C" {
  * @brief [en] One KV region bound to a caller-owned buffer.
  * @brief [zh] 绑定到调用方缓冲区的一块 KV 区。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_kv_cache {
     /**
@@ -124,6 +125,7 @@ typedef struct infr_kv_cache {
  * @note [zh] 故意用单一的 `0` 作答：调用方看到 `if (bytes == 0)` 就走不下去，而另一种做法——给
  *           每个原因一个错误码——是调用方反正会忽略的码。原因由 `infr_kv_cache_init` 点名。
  * @since 0.1.0
+ * @exporter
  */
 uint32_t infr_kv_cache_bytes(uint32_t layers, uint32_t kv_heads, uint32_t head_dim, uint32_t max_seq,
                              uint32_t elem_size);
@@ -153,6 +155,7 @@ uint32_t infr_kv_cache_bytes(uint32_t layers, uint32_t kv_heads, uint32_t head_d
  * @return [zh] `INFR_OK`；空指针、零轴、或 `elem_size` 不是 1/2/4 时返回 `INFR_ERR_INVALID_ARGUMENT`；
  *         `bytes` 小于该形状所需时返回 `INFR_ERR_BUFFER_TOO_SMALL`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kv_cache_init(infr_kv_cache *cache, void *base, size_t bytes, uint32_t layers, uint32_t kv_heads,
                                uint32_t head_dim, uint32_t max_seq, uint32_t elem_size);
@@ -169,6 +172,7 @@ infr_status infr_kv_cache_init(infr_kv_cache *cache, void *base, size_t bytes, u
  * @return [en] `base + ((layer * 2 * kv_heads + head) * max_seq * head_dim * elem_size)`.
  * @return [zh] `base + ((layer * 2 * kv_heads + head) * max_seq * head_dim * elem_size)`。
  * @since 0.1.0
+ * @exporter
  */
 void *infr_kv_cache_k(const infr_kv_cache *cache, uint32_t layer, uint32_t head);
 
@@ -187,6 +191,7 @@ void *infr_kv_cache_k(const infr_kv_cache *cache, uint32_t layer, uint32_t head)
  * @return [zh] 键起点加上 `kv_heads * max_seq * head_dim * elem_size`——一层的值面紧随该层
  *         整块键面之后，即 `[L][2][Hkv][S][D]`。
  * @since 0.1.0
+ * @exporter
  */
 void *infr_kv_cache_v(const infr_kv_cache *cache, uint32_t layer, uint32_t head);
 
@@ -202,6 +207,7 @@ void *infr_kv_cache_v(const infr_kv_cache *cache, uint32_t layer, uint32_t head)
  * @note [zh] 解码写入的一切都在 `bytes` 之内，所以恰好清零 `bytes` 既不会漏下陈旧的键，也不会
  *           碰到调用方的邻居。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kv_cache_reset(infr_kv_cache *cache);
 
@@ -227,6 +233,7 @@ infr_status infr_kv_cache_reset(infr_kv_cache *cache);
  * @note [zh] fp16 按就近偶数舍入存储，非规格化数刷成零：低于 `6.1e-5` 的 KV 激活低于模型训练时的
  *        噪声，而支持非规格化数要在解码内层循环里为一个没人读的指数区间加分支。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kv_cache_plane_store_f32(const infr_kv_cache *cache, void *plane, const float *values);
 
@@ -248,6 +255,7 @@ infr_status infr_kv_cache_plane_store_f32(const infr_kv_cache *cache, void *plan
  * @note [zh] 这就是 attention 保持在 fp32 的方式：例程拿到的是 float，于是它做的每次累加都是 fp32，
  *        无论缓存存的是什么。存储是尺寸决定，算术不是。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_kv_cache_plane_load_f32(const infr_kv_cache *cache, const void *plane, float *values);
 

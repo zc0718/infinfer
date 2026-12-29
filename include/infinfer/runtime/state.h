@@ -41,6 +41,7 @@ extern "C" {
  * @brief [en] One persist region bound to a caller-owned buffer.
  * @brief [zh] 绑定到调用方缓冲区的持久区域。
  * @since 0.1.0
+ * @exporter
  */
 typedef struct infr_state_region {
     /**
@@ -79,6 +80,7 @@ typedef struct infr_state_region {
  *         nonzero size.
  * @return [zh] `INFR_OK`；区域为空、或缓冲为空而大小非零时返回 `INFR_ERR_INVALID_ARGUMENT`。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_state_init(infr_state_region *region, void *buffer, size_t size_bytes);
 
@@ -103,6 +105,7 @@ infr_status infr_state_init(infr_state_region *region, void *buffer, size_t size
  * @note [zh] 已封存的区域按参数非法报告：状态集是封闭的，其中没有一个表示"阶段不对"；为调用方的
  *            错误新增一个值等于改契约。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_state_alloc(infr_state_region *region, size_t size_bytes, size_t alignment, void **out);
 
@@ -114,6 +117,7 @@ infr_status infr_state_alloc(infr_state_region *region, size_t size_bytes, size_
  * @return [en] Used bytes -- the persist budget for this region.
  * @return [zh] 已用字节数——本区域的持久预算。
  * @since 0.1.0
+ * @exporter
  */
 size_t infr_state_used(const infr_state_region *region);
 
@@ -128,6 +132,7 @@ size_t infr_state_used(const infr_state_region *region);
  *            would give two ways to say the same thing.
  * @note [zh] 重复封存不是错误：它声明的不变量已经成立，让它失败等于给同一件事两种说法。
  * @since 0.1.0
+ * @exporter
  */
 infr_status infr_state_seal(infr_state_region *region);
 

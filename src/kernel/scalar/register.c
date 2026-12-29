@@ -21,6 +21,7 @@
  * every init.
  * @brief [zh] 注册 scalar 参考行；幂等，可在每次初始化时调用。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_kernel_register_scalar(void) {
     /* Rows name their fields because `infr_kernel_desc` is public and may grow: a

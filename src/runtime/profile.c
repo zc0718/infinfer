@@ -51,6 +51,12 @@ static const infr_runtime_profile_entry *find_profile_entry(void) {
     return by_id;
 }
 
+/**
+ * @brief [en] Implements the public `infr_runtime_limits` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_runtime_limits` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_runtime_limits(infr_runtime_profile *out) {
     if (out == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;

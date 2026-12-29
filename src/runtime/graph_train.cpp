@@ -110,6 +110,7 @@ infr_status register_reverses_once(void) {
  * in `grad[first]`.
  * @brief [zh] 把 `grad[last]` 沿节点表反向传播，最终留在 `grad[first]` 上。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_graph_backward(infr_graph* graph) {
     if (graph == nullptr || graph->slots == nullptr || graph->nodes == nullptr) {
@@ -1055,6 +1056,7 @@ infr_status infr_graph_backward(infr_graph* graph) {
  * @brief [en] One SGD step over the parameter slots.
  * @brief [zh] 对参数槽走一步 SGD。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_graph_step(infr_graph* graph, float learning_rate) {
     if (graph == nullptr || !(learning_rate > 0.0F) || std::isinf(learning_rate)) {
@@ -1080,6 +1082,7 @@ infr_status infr_graph_step(infr_graph* graph, float learning_rate) {
  * @brief [en] Declare which slots this run may learn.
  * @brief [zh] 声明这一次允许学哪些槽。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_graph_set_trainable(infr_graph* graph, const uint32_t* slots, uint32_t count) {
     if (graph == nullptr || graph->slots == nullptr) {
@@ -1124,6 +1127,7 @@ infr_status infr_graph_set_trainable(infr_graph* graph, const uint32_t* slots, u
  * current mask.
  * @brief [zh] 在当前掩码下，动量缓冲需要多少个 float。
  * @since 0.1.0
+ * @attacher
  */
 uint32_t infr_graph_velocity_floats(const infr_graph* graph) {
     if (graph == nullptr || graph->slots == nullptr) {
@@ -1143,6 +1147,7 @@ uint32_t infr_graph_velocity_floats(const infr_graph* graph) {
  * @brief [en] One SGD step with momentum.
  * @brief [zh] 带动量的一步 SGD。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_graph_step_momentum(infr_graph* graph, float learning_rate, float momentum, float* velocity,
                                      uint32_t velocity_count) {

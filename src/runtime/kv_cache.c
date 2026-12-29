@@ -17,6 +17,12 @@ static uint32_t block_bytes_of(const infr_kv_cache *cache) {
 }
 
 
+/**
+ * @brief [en] Implements the public `infr_kv_cache_bytes` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_kv_cache_bytes` API。
+ * @since 0.1.0
+ * @attacher
+ */
 uint32_t infr_kv_cache_bytes(uint32_t layers, uint32_t kv_heads, uint32_t head_dim, uint32_t max_seq,
                              uint32_t elem_size) {
     uint64_t total;
@@ -41,6 +47,12 @@ uint32_t infr_kv_cache_bytes(uint32_t layers, uint32_t kv_heads, uint32_t head_d
     return (uint32_t)total;
 }
 
+/**
+ * @brief [en] Implements the public `infr_kv_cache_init` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_kv_cache_init` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_kv_cache_init(infr_kv_cache *cache, void *base, size_t bytes, uint32_t layers, uint32_t kv_heads,
                                uint32_t head_dim, uint32_t max_seq, uint32_t elem_size) {
     uint32_t needed;
@@ -76,6 +88,12 @@ infr_status infr_kv_cache_init(infr_kv_cache *cache, void *base, size_t bytes, u
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_kv_cache_k` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_kv_cache_k` API。
+ * @since 0.1.0
+ * @attacher
+ */
 void *infr_kv_cache_k(const infr_kv_cache *cache, uint32_t layer, uint32_t head) {
     if ((cache == NULL) || (cache->base == NULL)) {
         return NULL;
@@ -91,6 +109,12 @@ void *infr_kv_cache_k(const infr_kv_cache *cache, uint32_t layer, uint32_t head)
            (((size_t)layer * 2U * (size_t)cache->kv_heads) + (size_t)head) * (size_t)block_bytes_of(cache);
 }
 
+/**
+ * @brief [en] Implements the public `infr_kv_cache_v` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_kv_cache_v` API。
+ * @since 0.1.0
+ * @attacher
+ */
 void *infr_kv_cache_v(const infr_kv_cache *cache, uint32_t layer, uint32_t head) {
     uint8_t *keys = (uint8_t *)infr_kv_cache_k(cache, layer, head);
 
@@ -100,6 +124,12 @@ void *infr_kv_cache_v(const infr_kv_cache *cache, uint32_t layer, uint32_t head)
     return keys + ((size_t)cache->kv_heads * (size_t)block_bytes_of(cache));
 }
 
+/**
+ * @brief [en] Implements the public `infr_kv_cache_reset` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_kv_cache_reset` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_kv_cache_reset(infr_kv_cache *cache) {
     if (cache == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -136,6 +166,12 @@ static uint32_t plane_elements_of(const infr_kv_cache *cache) {
     return cache->max_seq * cache->head_dim;
 }
 
+/**
+ * @brief [en] Implements the public `infr_kv_cache_plane_store_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_kv_cache_plane_store_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_kv_cache_plane_store_f32(const infr_kv_cache *cache, void *plane, const float *values) {
     uint32_t count;
     uint32_t i;
@@ -167,6 +203,12 @@ infr_status infr_kv_cache_plane_store_f32(const infr_kv_cache *cache, void *plan
     return INFR_ERR_UNSUPPORTED;
 }
 
+/**
+ * @brief [en] Implements the public `infr_kv_cache_plane_load_f32` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_kv_cache_plane_load_f32` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_kv_cache_plane_load_f32(const infr_kv_cache *cache, const void *plane, float *values) {
     uint32_t count;
     uint32_t i;

@@ -103,6 +103,7 @@ infr_status resolve_transpose_plan(const infr_shape& in_shape, const infr_transp
  * @brief [en] Shape produced by transposing `input_shape` with `params`.
  * @brief [zh] 用 `params` 对 `input_shape` 转置后得到的形状。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_transpose_output_shape(const infr_shape* input_shape, const infr_transpose_params* params,
                                         infr_shape* out_shape) {
@@ -129,6 +130,7 @@ infr_status infr_transpose_output_shape(const infr_shape* input_shape, const inf
  * @brief [en] fp32 transpose: permute the axes, moving values with `copy`.
  * @brief [zh] fp32 转置：置换各轴，用 `copy` 搬值。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_transpose_f32(const infr_tensor* input, const infr_transpose_params* params, infr_tensor* output,
                                infr_workspace* workspace) {

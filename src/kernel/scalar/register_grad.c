@@ -33,6 +33,7 @@
  * `infr_kernel_register`).
  * @return [zh] `INFR_OK`，或首次登记的错误（见 `infr_kernel_register`）。
  * @since 0.1.0
+ * @attacher
  */
 infr_status infr_kernel_register_grad(void) {
     /* Designated fields for the same reason as the forward table:

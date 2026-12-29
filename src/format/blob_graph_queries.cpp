@@ -28,6 +28,12 @@
 
 extern "C" {
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_slot_index` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_slot_index` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_blob_graph_slot_index(const infr_blob_graph* blob, const char* name, uint32_t* index) {
     if ((blob == nullptr) || (name == nullptr) || (index == nullptr) || (blob->ready == 0U)) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -45,6 +51,12 @@ infr_status infr_blob_graph_slot_index(const infr_blob_graph* blob, const char* 
     return INFR_ERR_UNSUPPORTED;
 }
 
+/**
+ * @brief [en] Implements the public `infr_blob_graph_ref_capacity` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_blob_graph_ref_capacity` API。
+ * @since 0.1.0
+ * @attacher
+ */
 uint32_t infr_blob_graph_ref_capacity(const infr_blob_graph* blob) {
     if ((blob == nullptr) || (blob->ready == 0U)) {
         return 0U;

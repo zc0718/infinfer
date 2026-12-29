@@ -87,6 +87,12 @@ infr_status infr_scalar_mul_i8(const void *const *inputs, void *const *outputs, 
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_mul_i8_requant` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_mul_i8_requant` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_mul_i8_requant(const int8_t *a, const int8_t *b, int8_t *y, uint32_t element_count,
                                 const infr_quant *a_quant, const infr_quant *b_quant, const infr_quant *y_quant) {
     infr_quant out_quant;

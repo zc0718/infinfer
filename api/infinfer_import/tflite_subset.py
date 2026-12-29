@@ -851,7 +851,7 @@ def translate(model):
             import numpy as np
 
             if builtin == "PADV2" and op.builtinOptions is not None \
-                    and float(op.builtinOptions.value) != 0.0:
+                    and not math.isclose(float(op.builtinOptions.value), 0.0, rel_tol=0.0, abs_tol=1e-6):
                 raise Unsupported(f"op{index}: PADV2 fills {op.builtinOptions.value}; the blob's "
                                   "pad node has no value field, and folding the fill into the pad "
                                   "would change which side owns it")

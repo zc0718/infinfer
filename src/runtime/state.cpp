@@ -29,6 +29,12 @@
  * 第一次 pass 之后的静默重用，正是这条规则要防的失败，而它看起来会像"能跑"。
  */
 
+/**
+ * @brief [en] Implements the public `infr_state_init` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_state_init` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_state_init(infr_state_region* region, void* buffer, size_t size_bytes) {
     if (region == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -43,6 +49,12 @@ infr_status infr_state_init(infr_state_region* region, void* buffer, size_t size
     return INFR_OK;
 }
 
+/**
+ * @brief [en] Implements the public `infr_state_alloc` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_state_alloc` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_state_alloc(infr_state_region* region, size_t size_bytes, size_t alignment, void** out) {
     if (region == nullptr || region->sealed != 0U) {
         return INFR_ERR_INVALID_ARGUMENT;
@@ -51,8 +63,20 @@ infr_status infr_state_alloc(infr_state_region* region, size_t size_bytes, size_
                                    out);
 }
 
+/**
+ * @brief [en] Implements the public `infr_state_used` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_state_used` API。
+ * @since 0.1.0
+ * @attacher
+ */
 size_t infr_state_used(const infr_state_region* region) { return region == nullptr ? 0 : region->used_bytes; }
 
+/**
+ * @brief [en] Implements the public `infr_state_seal` API declared in the header.
+ * @brief [zh] 实现公共头中声明的 `infr_state_seal` API。
+ * @since 0.1.0
+ * @attacher
+ */
 infr_status infr_state_seal(infr_state_region* region) {
     if (region == nullptr) {
         return INFR_ERR_INVALID_ARGUMENT;
