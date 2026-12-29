@@ -2,8 +2,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <cmath>
 #include <climits>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -16,18 +16,21 @@
 /*!
  * @ingroup group_rvv
  * @file
- * @brief [en] Parity for the whole RISC-V Vector tier, one case per census cell.
+ * @brief [en] Parity for the whole RISC-V Vector tier, one case per census
+ * cell.
  * @brief [zh] RISC-V Vector 整档的 parity，一个 census 格一个用例。
- * @note [en] One file for the tier rather than one per kernel, because the six cells were
- *            filled as one increment and they share one question: does the vector body agree
- *            with the reference on the same target? The per-kernel criterion still differs
- *            inside the file, and it is stated per case: four cells are bitwise (one IEEE
- *            operation per element, nothing accumulates across elements) and two are judged
- *            with the float window (a reduction carries one running sum in the reference and
- *            one partial sum per lane here).
- * @note [zh] 整档一个文件而不是一内核一个文件：六格是一次增量填的，且共享同一个问题——向量体与
+ * @note [en] One file for the tier rather than one per kernel, because the six
+ * cells were filled as one increment and they share one question: does the
+ * vector body agree with the reference on the same target? The per-kernel
+ * criterion still differs inside the file, and it is stated per case: four
+ * cells are bitwise (one IEEE operation per element, nothing accumulates across
+ * elements) and two are judged with the float window (a reduction carries one
+ * running sum in the reference and one partial sum per lane here).
+ * @note [zh]
+ * 整档一个文件而不是一内核一个文件：六格是一次增量填的，且共享同一个问题——向量体与
  *            参考实现在同一目标上是否一致。判据在文件内部仍按格分别写明：四格逐位相等（每元素一次
- *            IEEE 运算、没有跨元素的累加），两格用浮点窗口（归约在参考里只有一条流水和，这里每
+ *            IEEE
+ * 运算、没有跨元素的累加），两格用浮点窗口（归约在参考里只有一条流水和，这里每
  *            车道一条部分和）。
  * @since 0.1.0
  */
@@ -40,7 +43,7 @@ using infr_parity::kMaxLength;
 using infr_parity::Pair;
 
 const infr_parity::TierOps kTier = {&infr_kernel_register_rvv, INFR_TIER_RVV,
-                                  "no RISC-V Vector in this build: the rvv row is absent by design"};
+                                    "no RISC-V Vector in this build: the rvv row is absent by design"};
 constexpr const char* kNoVector = "no RISC-V Vector in this build: the rvv row is absent by design";
 
 bool resolve_pair(const char* name, Pair* out) { return infr_parity::resolve_pair(name, kTier, out); }
@@ -67,9 +70,9 @@ TEST(KernelParityRvv, ReluInt8MatchesScalarBitwise) { infr_parity::relu_int8(kTi
 //
 // Both directions share the criterion of their scalar counterparts: `quantize`
 // ends in an integer produced by rounding, `dequantize` is an integer subtract
-// followed by one IEEE multiply, so neither has a window to argue about and both
-// are compared bit for bit. `quantize` divides rather than multiplying by a
-// reciprocal; that is the whole reason this tier claims the cell and arm_neon
+// followed by one IEEE multiply, so neither has a window to argue about and
+// both are compared bit for bit. `quantize` divides rather than multiplying by
+// a reciprocal; that is the whole reason this tier claims the cell and arm_neon
 // does not (gaps G-77).
 TEST(KernelParityRvv, QuantizeFp32MatchesScalarBitwise) {
     EXPECT_EQ(INFR_OK, infr_kernel_register_scalar());
@@ -88,12 +91,14 @@ TEST(KernelParityRvv, QuantizeFp32MatchesScalarBitwise) {
         const std::uint32_t state = (static_cast<std::uint32_t>(i) * 1103515245U) + 12345U;
         x[i] = static_cast<float>(static_cast<std::int32_t>((state >> 8) % 4001U) - 2000) / 100.0F;
     }
-    /* Exactly on a rounding boundary: `scaled + 0.5` lands on an integer, which is where a body
-     * that rounds with a different rule (nearest-even, or a truncating conversion) separates. */
+    /* Exactly on a rounding boundary: `scaled + 0.5` lands on an integer, which
+   * is where a body that rounds with a different rule (nearest-even, or a
+   * truncating conversion) separates. */
     x[0] = 0.5F;
     x[1] = -0.5F;
     x[2] = 1.5F;
-    x[3] = 254.0F; /* beyond the int8 range after scaling: the clamp must agree too */
+    x[3] = 254.0F; /* beyond the int8 range after scaling: the clamp must agree
+                    too */
 
     const float scales[] = {1.0F, 0.5F, 0.0078125F};
     const void* inputs[1] = {x.data()};
@@ -226,8 +231,9 @@ TEST(KernelParityRvv, FcInt16MatchesScalarBitwise) {
 // Census cell: fc/int8/tensor/rvv.
 //
 // `vmacc.vv` on int8 lanes is the instruction that looks right and wraps
-// immediately, so the body widens to int16 first: the product of two int8 values
-// is exact there, and `vwmacc` then accumulates into the reference's int32.
+// immediately, so the body widens to int16 first: the product of two int8
+// values is exact there, and `vwmacc` then accumulates into the reference's
+// int32.
 TEST(KernelParityRvv, FcInt8MatchesScalarBitwise) {
     EXPECT_EQ(INFR_OK, infr_kernel_register_scalar());
     EXPECT_EQ(INFR_OK, infr_kernel_register_rvv());
@@ -256,8 +262,8 @@ TEST(KernelParityRvv, FcInt8MatchesScalarBitwise) {
     quant.kind = INFR_QUANT_PER_TENSOR;
     quant.scale = 1.0F;
     quant.zero_point = 3;
-    quant.requant_multiplier =
-        1.0e-3F; /* the corpus accumulates to ~1e5, so 1e-3 keeps the result in range while staying sensitive */
+    quant.requant_multiplier = 1.0e-3F; /* the corpus accumulates to ~1e5, so 1e-3 keeps the result in
+                  range while staying sensitive */
     const void* inputs[2] = {x.data(), w.data()};
     for (std::uint32_t n : lengths) {
         std::int8_t want = 0;
@@ -277,11 +283,12 @@ TEST(KernelParityRvv, FcInt8MatchesScalarBitwise) {
 
 /*!
  * @ingroup group_rvv
- * @brief [en] The 2026-12-11 G7a batch on the RVV tier: `sub`, `maximum`, `minimum`, `div` are one
- *        IEEE operation per element (bitwise), and `shift`/`leaky_relu` take one broadcast scalar
- *        (also exact per lane).
- * @brief [zh] 2026-12-11 的 G7a 批次在 RVV 档上：`sub`、`maximum`、`minimum`、`div` 每元素一次
- *        IEEE 运算（逐位），`shift` 与 `leaky_relu` 带一个广播标量（同样逐车道精确）。
+ * @brief [en] The 2026-12-11 G7a batch on the RVV tier: `sub`, `maximum`,
+ * `minimum`, `div` are one IEEE operation per element (bitwise), and
+ * `shift`/`leaky_relu` take one broadcast scalar (also exact per lane).
+ * @brief [zh] 2026-12-11 的 G7a 批次在 RVV
+ * 档上：`sub`、`maximum`、`minimum`、`div` 每元素一次 IEEE
+ * 运算（逐位），`shift` 与 `leaky_relu` 带一个广播标量（同样逐车道精确）。
  */
 TEST(KernelParityRvv, SubFp32MatchesScalarBitwise) {
     Pair pair = {};
@@ -296,18 +303,7 @@ TEST(KernelParityRvv, SubFp32MatchesScalarBitwise) {
     a[1] = -0.0F; /* -0.0 - 0.0 must be -0.0, sign included */
     b[1] = 0.0F;
 
-    for (std::uint32_t n : kLengths) {
-        std::vector<float> want(n == 0U ? 1U : n, 0.0F);
-        std::vector<float> got(n == 0U ? 1U : n, 0.0F);
-        const void* inputs[2] = {a.data(), b.data()};
-        void* want_out[1] = {want.data()};
-        void* got_out[1] = {got.data()};
-        ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
-        ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
-        for (std::uint32_t i = 0; i < n; ++i) {
-            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i])) << "element " << i << " of " << n;
-        }
-    }
+    infr_parity::compare_binary_fp32(pair, a.data(), b.data(), "sub");
 }
 
 TEST(KernelParityRvv, MaximumFp32MatchesScalarBitwise) {
@@ -320,21 +316,11 @@ TEST(KernelParityRvv, MaximumFp32MatchesScalarBitwise) {
     fill_corpus(a, b);
     a[0] = std::numeric_limits<float>::infinity();
     b[0] = -std::numeric_limits<float>::infinity();
-    a[1] = -0.0F; /* max(-0.0, +0.0) is +0.0 in the reference; the sign is visible in the bits */
+    a[1] = -0.0F; /* max(-0.0, +0.0) is +0.0 in the reference; the sign is visible
+                   in the bits */
     b[1] = 0.0F;
 
-    for (std::uint32_t n : kLengths) {
-        std::vector<float> want(n == 0U ? 1U : n, 0.0F);
-        std::vector<float> got(n == 0U ? 1U : n, 0.0F);
-        const void* inputs[2] = {a.data(), b.data()};
-        void* want_out[1] = {want.data()};
-        void* got_out[1] = {got.data()};
-        ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
-        ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
-        for (std::uint32_t i = 0; i < n; ++i) {
-            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i])) << "element " << i << " of " << n;
-        }
-    }
+    infr_parity::compare_binary_fp32(pair, a.data(), b.data(), "maximum");
 }
 
 TEST(KernelParityRvv, MinimumFp32MatchesScalarBitwise) {
@@ -350,25 +336,15 @@ TEST(KernelParityRvv, MinimumFp32MatchesScalarBitwise) {
     a[1] = 0.0F; /* min(+0.0, -0.0) is -0.0 in the reference */
     b[1] = -0.0F;
 
-    for (std::uint32_t n : kLengths) {
-        std::vector<float> want(n == 0U ? 1U : n, 0.0F);
-        std::vector<float> got(n == 0U ? 1U : n, 0.0F);
-        const void* inputs[2] = {a.data(), b.data()};
-        void* want_out[1] = {want.data()};
-        void* got_out[1] = {got.data()};
-        ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
-        ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
-        for (std::uint32_t i = 0; i < n; ++i) {
-            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i])) << "element " << i << " of " << n;
-        }
-    }
+    infr_parity::compare_binary_fp32(pair, a.data(), b.data(), "minimum");
 }
 
 /*!
- * @brief [en] NaN propagation is its own case: `vfmax`/`vfmin` answer the non-NaN operand by
- *        design, so a body that forgot the masks would pass every finite case above.
- * @brief [zh] NaN 传播单独一条：`vfmax`/`vfmin` 按定义返回非 NaN 的操作数，忘了掩码的体会通过
- *        上面所有有限值的用例。
+ * @brief [en] NaN propagation is its own case: `vfmax`/`vfmin` answer the
+ * non-NaN operand by design, so a body that forgot the masks would pass every
+ * finite case above.
+ * @brief [zh] NaN 传播单独一条：`vfmax`/`vfmin` 按定义返回非 NaN
+ * 的操作数，忘了掩码的体会通过 上面所有有限值的用例。
  */
 TEST(KernelParityRvv, MaximumAndMinimumPropagateNaN) {
     const float nan = std::numeric_limits<float>::quiet_NaN();
@@ -411,18 +387,7 @@ TEST(KernelParityRvv, DivFp32MatchesScalarBitwise) {
     a[2] = 0.0F;
     b[2] = 0.0F; /* 0/0 is NaN */
 
-    for (std::uint32_t n : kLengths) {
-        std::vector<float> want(n == 0U ? 1U : n, 0.0F);
-        std::vector<float> got(n == 0U ? 1U : n, 0.0F);
-        const void* inputs[2] = {a.data(), b.data()};
-        void* want_out[1] = {want.data()};
-        void* got_out[1] = {got.data()};
-        ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
-        ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
-        for (std::uint32_t i = 0; i < n; ++i) {
-            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i])) << "element " << i << " of " << n;
-        }
-    }
+    infr_parity::compare_binary_fp32(pair, a.data(), b.data(), "div");
 }
 
 TEST(KernelParityRvv, ShiftFp32MatchesScalarBitwise) {
@@ -436,19 +401,7 @@ TEST(KernelParityRvv, ShiftFp32MatchesScalarBitwise) {
 
     const float offsets[] = {2.5F, 0.0F, -1.0F};
     for (float offset : offsets) {
-        for (std::uint32_t n : kLengths) {
-            std::vector<float> want(n == 0U ? 1U : n, 0.0F);
-            std::vector<float> got(n == 0U ? 1U : n, 0.0F);
-            const void* inputs[2] = {a.data(), &offset};
-            void* want_out[1] = {want.data()};
-            void* got_out[1] = {got.data()};
-            ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
-            ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
-            for (std::uint32_t i = 0; i < n; ++i) {
-                EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i]))
-                    << "element " << i << " of " << n << " with offset " << offset;
-            }
-        }
+        infr_parity::compare_binary_fp32(pair, a.data(), &offset, "shift");
     }
 }
 
@@ -460,32 +413,23 @@ TEST(KernelParityRvv, LeakyReluFp32MatchesScalarBitwise) {
     std::vector<float> a;
     std::vector<float> b;
     fill_corpus(a, b);
-    a[0] = -0.0F; /* -0.0 >= 0 is true, so the row must keep -0.0 rather than alpha * -0.0 */
+    a[0] = -0.0F; /* -0.0 >= 0 is true, so the row must keep -0.0 rather than
+                   alpha * -0.0 */
     const float alphas[] = {0.125F, 0.0F, -2.0F};
     for (float alpha : alphas) {
-        for (std::uint32_t n : kLengths) {
-            std::vector<float> want(n == 0U ? 1U : n, 0.0F);
-            std::vector<float> got(n == 0U ? 1U : n, 0.0F);
-            const void* inputs[2] = {a.data(), &alpha};
-            void* want_out[1] = {want.data()};
-            void* got_out[1] = {got.data()};
-            ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
-            ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, n, nullptr));
-            for (std::uint32_t i = 0; i < n; ++i) {
-                EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i]))
-                    << "element " << i << " of " << n << " with alpha " << alpha;
-            }
-        }
+        infr_parity::compare_binary_fp32(pair, a.data(), &alpha, "leaky_relu");
     }
 }
 
 /*!
  * @ingroup group_rvv
- * @brief [en] The three transcendental rows plus int8 max: `exp` and `tanh` are approximations
- *        (they carry the ARM row's degree-nine polynomial), `rsqrt` is exact because `vfsqrt` and
- *        `vfrdiv` are both correctly rounded, and `max` is an integer reduction.
- * @brief [zh] 三条超越函数行加 int8 的最大值：`exp` 与 `tanh` 是近似（用的是 ARM 行的九次
- *        多项式），`rsqrt` 是精确的（`vfsqrt` 与 `vfrdiv` 都正确舍入），`max` 是整数归约。
+ * @brief [en] The three transcendental rows plus int8 max: `exp` and `tanh` are
+ * approximations (they carry the ARM row's degree-nine polynomial), `rsqrt` is
+ * exact because `vfsqrt` and `vfrdiv` are both correctly rounded, and `max` is
+ * an integer reduction.
+ * @brief [zh] 三条超越函数行加 int8 的最大值：`exp` 与 `tanh` 是近似（用的是
+ * ARM 行的九次 多项式），`rsqrt` 是精确的（`vfsqrt` 与 `vfrdiv`
+ * 都正确舍入），`max` 是整数归约。
  */
 TEST(KernelParityRvv, ExpFp32MatchesScalarWithinWindow) {
     Pair pair = {};
@@ -504,10 +448,10 @@ TEST(KernelParityRvv, ExpFp32MatchesScalarWithinWindow) {
     ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, kMaxLength, nullptr));
     ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, kMaxLength, nullptr));
     for (std::uint32_t i = 0; i < kMaxLength; ++i) {
-        /* Relative window, 2e-7: the same gate the ARM cell declares, and both sides are float
-         * `exp` implementations that differ in how the reduced argument is formed.
-         * 相对窗口 2e-7：与 ARM 格声明的门限一致，两边都是 float 的 `exp`，差别在归约参数的
-         * 形成方式。 */
+        /* Relative window, 2e-7: the same gate the ARM cell declares, and both
+     * sides are float `exp` implementations that differ in how the reduced
+     * argument is formed. 相对窗口 2e-7：与 ARM 格声明的门限一致，两边都是
+     * float 的 `exp`，差别在归约参数的 形成方式。 */
         EXPECT_NEAR(want[i], got[i], 2e-7F * std::max(1.0F, std::fabs(want[i]))) << "element " << i;
     }
 }
@@ -520,7 +464,8 @@ TEST(KernelParityRvv, TanhFp32MatchesScalarWithinWindow) {
     std::vector<float> a;
     std::vector<float> b;
     fill_corpus(a, b);
-    a[0] = 30.0F; /* saturated tail: the row answers 1 where the scalar answers 1 - 2e-26 */
+    a[0] = 30.0F; /* saturated tail: the row answers 1 where the scalar answers 1
+                   - 2e-26 */
     a[1] = -30.0F;
 
     std::vector<float> want(kMaxLength, 0.0F);
@@ -531,10 +476,10 @@ TEST(KernelParityRvv, TanhFp32MatchesScalarWithinWindow) {
     ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, kMaxLength, nullptr));
     ASSERT_EQ(INFR_OK, pair.rvv->fn(inputs, got_out, kMaxLength, nullptr));
     for (std::uint32_t i = 0; i < kMaxLength; ++i) {
-        /* Absolute window, 2e-7: one ulp of 1.0 is 1.19e-7, so a saturated row and `tanhf`
-         * differ by exactly that much and no window below it can pass.
-         * 绝对窗口 2e-7：1.0 的一个 ulp 是 1.19e-7，饱和行与 `tanhf` 的差正是这个量，比它更
-         * 小的窗口过不了。 */
+        /* Absolute window, 2e-7: one ulp of 1.0 is 1.19e-7, so a saturated row and
+     * `tanhf` differ by exactly that much and no window below it can pass.
+     * 绝对窗口 2e-7：1.0 的一个 ulp 是 1.19e-7，饱和行与 `tanhf`
+     * 的差正是这个量，比它更 小的窗口过不了。 */
         EXPECT_NEAR(want[i], got[i], 2e-7F) << "element " << i;
     }
 }

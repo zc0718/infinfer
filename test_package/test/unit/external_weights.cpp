@@ -25,6 +25,7 @@
 #include <infinfer/runtime/state.h>
 #include <infinfer/runtime/workspace.h>
 
+#include "blob_tables.hpp"
 #include "vocab_generated_test.hpp"
 
 namespace {
@@ -268,32 +269,28 @@ Bytes weight_fixture_image(std::uint32_t extent, const std::vector<float>& paylo
     return image;
 }
 
-struct Prepared {
-    infr_blob_plan plan{};
-    std::vector<infr_graph_slot> slots;
-    std::vector<infr_graph_node> nodes;
-    std::vector<std::uint32_t> edges;
-    std::vector<std::uint64_t> params;
-};
-
-bool prepare_tables(infr_blob_graph* blob, Prepared* prepared) {
-    if (infr_blob_graph_plan(blob, &prepared->plan) != INFR_OK) {
-        return false;
-    }
-    prepared->slots.assign(prepared->plan.slot_count, infr_graph_slot{});
-    prepared->nodes.assign(prepared->plan.node_count, infr_graph_node{});
-    prepared->edges.assign(prepared->plan.edge_count, 0U);
-    if (prepared->plan.param_bytes != 0U) {
-        prepared->params.assign((prepared->plan.param_bytes + 7U) / 8U, 0U);
-    }
-    const infr_status status = infr_blob_graph_build(
-        blob, prepared->slots.data(), prepared->plan.slot_count, prepared->nodes.data(), prepared->plan.node_count,
-        prepared->edges.data(), prepared->plan.edge_count,
-        prepared->plan.param_bytes != 0U ? prepared->params.data() : nullptr, prepared->plan.param_bytes);
-    return status == INFR_OK;
-}
-
 const ExternalRecordSpec kDefaultRecord = {kWeightSlot, 1U, 0U, 8U, 0U};
+
+void run_external_add_and_expect(infr_graph* graph, std::vector<float>& external) {
+    ASSERT_EQ(INFR_OK, infr_kernel_init());
+    auto* input = static_cast<float*>(infr_graph_slot_data(graph, 0U));
+    ASSERT_NE(nullptr, input);
+    input[0] = 1.0F;
+    input[1] = 2.0F;
+    ASSERT_EQ(INFR_OK, infr_graph_forward(graph));
+    const auto* output = static_cast<const float*>(infr_graph_slot_data(graph, 2U));
+    ASSERT_NE(nullptr, output);
+    EXPECT_FLOAT_EQ(3.0F, output[0]);
+    EXPECT_FLOAT_EQ(5.0F, output[1]);
+
+    external[0] = 4.0F;
+    external[1] = 5.0F;
+    input[0] = 1.0F;
+    input[1] = 2.0F;
+    ASSERT_EQ(INFR_OK, infr_graph_forward(graph));
+    EXPECT_FLOAT_EQ(5.0F, output[0]);
+    EXPECT_FLOAT_EQ(7.0F, output[1]);
+}
 
 } // namespace
 
@@ -360,25 +357,7 @@ TEST(ExternalWeights, BindingRunsZeroCopyFromExternalMemory) {
     EXPECT_EQ(0U, infr_state_used(&state));
     EXPECT_EQ(static_cast<void*>(external.data()), infr_graph_slot_data(&graph, kWeightSlot));
     EXPECT_EQ(0, infr_blob_graph_constants_plan(&blob, nullptr, &graph));
-
-    ASSERT_EQ(INFR_OK, infr_kernel_init());
-    auto* input = static_cast<float*>(infr_graph_slot_data(&graph, 0U));
-    ASSERT_NE(nullptr, input);
-    input[0] = 1.0F;
-    input[1] = 2.0F;
-    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
-    const auto* output = static_cast<const float*>(infr_graph_slot_data(&graph, 2U));
-    ASSERT_NE(nullptr, output);
-    EXPECT_FLOAT_EQ(3.0F, output[0]);
-    EXPECT_FLOAT_EQ(5.0F, output[1]);
-
-    external[0] = 4.0F;
-    external[1] = 5.0F;
-    input[0] = 1.0F;
-    input[1] = 2.0F;
-    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
-    EXPECT_FLOAT_EQ(5.0F, output[0]);
-    EXPECT_FLOAT_EQ(7.0F, output[1]);
+    run_external_add_and_expect(&graph, external);
 
     std::vector<std::uint8_t> workspace2_bytes(256U, 0U);
     infr_workspace workspace2{};
@@ -421,24 +400,7 @@ TEST(ExternalWeights, PayloadlessExternalSlotBindsAndRunsZeroCopy) {
                                        prepared.nodes.data(), prepared.plan.node_count, &workspace, nullptr, nullptr));
     EXPECT_EQ(static_cast<void*>(external.data()), infr_graph_slot_data(&graph, kWeightSlot));
     EXPECT_EQ(0, infr_blob_graph_constants_plan(&blob, nullptr, &graph));
-    ASSERT_EQ(INFR_OK, infr_kernel_init());
-    auto* input = static_cast<float*>(infr_graph_slot_data(&graph, 0U));
-    ASSERT_NE(nullptr, input);
-    input[0] = 1.0F;
-    input[1] = 2.0F;
-    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
-    const auto* output = static_cast<const float*>(infr_graph_slot_data(&graph, 2U));
-    ASSERT_NE(nullptr, output);
-    EXPECT_FLOAT_EQ(3.0F, output[0]);
-    EXPECT_FLOAT_EQ(5.0F, output[1]);
-
-    external[0] = 4.0F;
-    external[1] = 5.0F;
-    input[0] = 1.0F;
-    input[1] = 2.0F;
-    ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
-    EXPECT_FLOAT_EQ(5.0F, output[0]);
-    EXPECT_FLOAT_EQ(7.0F, output[1]);
+    run_external_add_and_expect(&graph, external);
 }
 
 TEST(ExternalWeights, UnboundExternalRefusesInlineCopy) {
@@ -682,8 +644,7 @@ TEST(ExternalWeights, StructuralBoundWeightFootprintMeasurement) {
     std::vector<std::uint8_t> external_workspace_bytes(4096U, 0U);
     infr_state_region external_state{};
     infr_workspace external_workspace{};
-    ASSERT_EQ(INFR_OK,
-              infr_state_init(&external_state, external_state_bytes.data(), external_state_bytes.size()));
+    ASSERT_EQ(INFR_OK, infr_state_init(&external_state, external_state_bytes.data(), external_state_bytes.size()));
     ASSERT_EQ(INFR_OK, infr_workspace_init(&external_workspace, external_workspace_bytes.data(),
                                            external_workspace_bytes.size()));
     infr_graph external_graph{};

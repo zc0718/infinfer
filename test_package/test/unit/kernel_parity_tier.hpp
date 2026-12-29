@@ -54,6 +54,22 @@ inline bool resolve_pair(const char* name, const TierOps& ops, Pair* out) {
     return out->vector != nullptr;
 }
 
+inline void compare_binary_fp32(const Pair& pair, const void* a, const void* b, const char* label) {
+    for (std::uint32_t n : kLengths) {
+        std::vector<float> want(n == 0U ? 1U : n, 0.0F);
+        std::vector<float> got(n == 0U ? 1U : n, 0.0F);
+        const void* inputs[2] = {a, b};
+        void* want_out[1] = {want.data()};
+        void* got_out[1] = {got.data()};
+        ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
+        ASSERT_EQ(INFR_OK, pair.vector->fn(inputs, got_out, n, nullptr));
+        for (std::uint32_t i = 0; i < n; ++i) {
+            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i]))
+                << label << " element " << i << " of " << n;
+        }
+    }
+}
+
 inline void add_fp32(const TierOps& ops) {
     Pair pair = {};
     if (!resolve_pair("add", ops, &pair)) {
@@ -67,18 +83,7 @@ inline void add_fp32(const TierOps& ops) {
     a[1] = -0.0F;
     b[1] = 0.0F;
 
-    for (std::uint32_t n : kLengths) {
-        std::vector<float> want(n == 0U ? 1U : n, 0.0F);
-        std::vector<float> got(n == 0U ? 1U : n, 0.0F);
-        const void* inputs[2] = {a.data(), b.data()};
-        void* want_out[1] = {want.data()};
-        void* got_out[1] = {got.data()};
-        ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
-        ASSERT_EQ(INFR_OK, pair.vector->fn(inputs, got_out, n, nullptr));
-        for (std::uint32_t i = 0; i < n; ++i) {
-            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i])) << "element " << i << " of " << n;
-        }
-    }
+    compare_binary_fp32(pair, a.data(), b.data(), "add");
 }
 
 inline void mul_fp32(const TierOps& ops) {
@@ -94,18 +99,7 @@ inline void mul_fp32(const TierOps& ops) {
     a[1] = -0.0F;
     b[1] = 3.0F;
 
-    for (std::uint32_t n : kLengths) {
-        std::vector<float> want(n == 0U ? 1U : n, 0.0F);
-        std::vector<float> got(n == 0U ? 1U : n, 0.0F);
-        const void* inputs[2] = {a.data(), b.data()};
-        void* want_out[1] = {want.data()};
-        void* got_out[1] = {got.data()};
-        ASSERT_EQ(INFR_OK, pair.scalar->fn(inputs, want_out, n, nullptr));
-        ASSERT_EQ(INFR_OK, pair.vector->fn(inputs, got_out, n, nullptr));
-        for (std::uint32_t i = 0; i < n; ++i) {
-            EXPECT_EQ(infr_test::float_bits(want[i]), infr_test::float_bits(got[i])) << "element " << i << " of " << n;
-        }
-    }
+    compare_binary_fp32(pair, a.data(), b.data(), "mul");
 }
 
 inline void scale_fp32(const TierOps& ops) {

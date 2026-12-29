@@ -18,10 +18,11 @@
 /**
  * @brief [en] `a - b` over four lanes.
  * @brief [zh] 四车道的 `a - b`。
- * @note [en] Bitwise equal to the scalar row, tail included: IEEE subtraction is exact per lane,
- *            so there is no window to argue about -- the parity test compares bits.
- * @note [zh] 与 scalar 行逐位相同，尾巴也算：IEEE 减法逐车道精确，没有窗口可争——parity 测试
- *            比的是位。
+ * @note [en] Bitwise equal to the scalar row, tail included: IEEE subtraction
+ * is exact per lane, so there is no window to argue about -- the parity test
+ * compares bits.
+ * @note [zh] 与 scalar 行逐位相同，尾巴也算：IEEE
+ * 减法逐车道精确，没有窗口可争——parity 测试 比的是位。
  * @since 0.1.0
  */
 infr_status infr_arm_neon_sub_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
@@ -32,12 +33,9 @@ infr_status infr_arm_neon_sub_f32(const void *const *inputs, void *const *output
     uint32_t i = 0U;
 
     (void)quant; /* Unquantized instance: parameters carry no meaning here. */
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (infr_tier_binary_f32_args(inputs, outputs, &a, &b, &y) != INFR_OK) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const float *)inputs[0];
-    b = (const float *)inputs[1];
-    y = (float *)outputs[0];
 
     for (; i + 4U <= element_count; i += 4U) {
         vst1q_f32(y + i, vsubq_f32(vld1q_f32(a + i), vld1q_f32(b + i)));
@@ -64,13 +62,12 @@ infr_status infr_arm_neon_sub_i8(const void *const *inputs, void *const *outputs
     if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (quant == NULL || quant->kind != INFR_QUANT_PER_TENSOR) {
-        return INFR_ERR_UNSUPPORTED;
+    int32_t zp = 0;
+    const infr_status args = infr_tier_binary_i8_args(inputs, outputs, quant, &a, &b, &y, &zp);
+    if (args != INFR_OK) {
+        return args;
     }
-    a = (const int8_t *)inputs[0];
-    b = (const int8_t *)inputs[1];
-    y = (int8_t *)outputs[0];
-    zero_point = vdupq_n_s16((int16_t)quant->zero_point);
+    zero_point = vdupq_n_s16((int16_t)zp);
     {
         const int8_t *ap = a;
         const int8_t *bp = b;

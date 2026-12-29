@@ -8,17 +8,19 @@
 /*!
  * @ingroup group_scalar
  * @file
- * @brief [en] Scalar binary16 reference bodies: compute in fp32, round each result back with
- *            RNE. The narrow storage is an IO format, not a second arithmetic contract.
- * @brief [zh] 标量 binary16 参考体：在 fp32 中计算、用 RNE 把每个结果舍回窄类型。窄存储是
- *            IO 格式，不是第二套算术契约。
- * @note [en] These bodies cover the phase-1 classic-vision and decoder shared elementwise/reduction
- *            chain. They deliberately delegate conversion to the one shared `infr_f16_from_f32()` /
- *            `infr_f16_to_f32()` pair, so rounding and subnormal handling cannot drift from the
- *            container and tensor helpers.
- * @note [zh] 这些体覆盖 phase-1 经典视觉与解码器共享的逐元素/归约链。转换刻意委托给唯一的
- *            `infr_f16_from_f32()` / `infr_f16_to_f32()`，因此舍入与次正规数处理不会和容器、
- *            张量 helper 漂移。
+ * @brief [en] Scalar binary16 reference bodies: compute in fp32, round each
+ * result back with RNE. The narrow storage is an IO format, not a second
+ * arithmetic contract.
+ * @brief [zh] 标量 binary16 参考体：在 fp32 中计算、用 RNE
+ * 把每个结果舍回窄类型。窄存储是 IO 格式，不是第二套算术契约。
+ * @note [en] These bodies cover the phase-1 classic-vision and decoder shared
+ * elementwise/reduction chain. They deliberately delegate conversion to the one
+ * shared `infr_f16_from_f32()` / `infr_f16_to_f32()` pair, so rounding and
+ * subnormal handling cannot drift from the container and tensor helpers.
+ * @note [zh] 这些体覆盖 phase-1
+ * 经典视觉与解码器共享的逐元素/归约链。转换刻意委托给唯一的
+ *            `infr_f16_from_f32()` /
+ * `infr_f16_to_f32()`，因此舍入与次正规数处理不会和容器、 张量 helper 漂移。
  * @since 0.1.0
  */
 
@@ -34,6 +36,15 @@ static int f16_binary_args(const void *const *inputs, void *const *outputs, cons
     *a = (const uint16_t *)inputs[0];
     *b = (const uint16_t *)inputs[1];
     *y = (uint16_t *)outputs[0];
+    return 1;
+}
+
+static int f16_unary_args(const void *const *inputs, void *const *outputs, const uint16_t **in, uint16_t **out) {
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || outputs[0] == NULL) {
+        return 0;
+    }
+    *in = (const uint16_t *)inputs[0];
+    *out = (uint16_t *)outputs[0];
     return 1;
 }
 
@@ -72,11 +83,9 @@ infr_status infr_scalar_relu_f16(const void *const *inputs, void *const *outputs
     uint32_t i;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || outputs[0] == NULL) {
+    if (!f16_unary_args(inputs, outputs, &in, &out)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    in = (const uint16_t *)inputs[0];
-    out = (uint16_t *)outputs[0];
     for (i = 0U; i < element_count; ++i) {
         const float value = f16_load(in[i]);
         out[i] = f16_store(value > 0.0F ? value : 0.0F);
@@ -96,11 +105,9 @@ infr_status infr_scalar_exp_f16(const void *const *inputs, void *const *outputs,
     uint32_t i;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || outputs[0] == NULL) {
+    if (!f16_unary_args(inputs, outputs, &in, &out)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    in = (const uint16_t *)inputs[0];
-    out = (uint16_t *)outputs[0];
     for (i = 0U; i < element_count; ++i) {
         out[i] = f16_store(expf(f16_load(in[i])));
     }
@@ -119,11 +126,9 @@ infr_status infr_scalar_rsqrt_f16(const void *const *inputs, void *const *output
     uint32_t i;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || outputs[0] == NULL) {
+    if (!f16_unary_args(inputs, outputs, &in, &out)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    in = (const uint16_t *)inputs[0];
-    out = (uint16_t *)outputs[0];
     for (i = 0U; i < element_count; ++i) {
         out[i] = f16_store(1.0F / sqrtf(f16_load(in[i])));
     }
@@ -142,11 +147,9 @@ infr_status infr_scalar_sigmoid_f16(const void *const *inputs, void *const *outp
     uint32_t i;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || outputs[0] == NULL) {
+    if (!f16_unary_args(inputs, outputs, &in, &out)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    in = (const uint16_t *)inputs[0];
-    out = (uint16_t *)outputs[0];
     for (i = 0U; i < element_count; ++i) {
         const float value = f16_load(in[i]);
         out[i] = f16_store(1.0F / (1.0F + expf(-value)));
@@ -166,11 +169,9 @@ infr_status infr_scalar_tanh_f16(const void *const *inputs, void *const *outputs
     uint32_t i;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || outputs[0] == NULL) {
+    if (!f16_unary_args(inputs, outputs, &in, &out)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    in = (const uint16_t *)inputs[0];
-    out = (uint16_t *)outputs[0];
     for (i = 0U; i < element_count; ++i) {
         out[i] = f16_store(tanhf(f16_load(in[i])));
     }
@@ -270,14 +271,12 @@ infr_status infr_scalar_div_f16(const void *const *inputs, void *const *outputs,
  * @brief [zh] 沿用 fp32 体 NaN 传播规则的 binary16 maximum。
  * @since 0.1.0
  */
-infr_status infr_scalar_maximum_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
-                                    const infr_quant *quant) {
+static infr_status f16_minmax(const void *const *inputs, void *const *outputs, uint32_t element_count, int maximum) {
     const uint16_t *a;
     const uint16_t *b;
     uint16_t *y;
     uint32_t i;
 
-    (void)quant;
     if (!f16_binary_args(inputs, outputs, &a, &b, &y)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
@@ -290,11 +289,22 @@ infr_status infr_scalar_maximum_f16(const void *const *inputs, void *const *outp
         } else if (isnan(z)) {
             result = z;
         } else {
-            result = (x >= z) ? x : z;
+            result = maximum ? ((x >= z) ? x : z) : ((x <= z) ? x : z);
         }
         y[i] = f16_store(result);
     }
     return INFR_OK;
+}
+
+infr_status infr_scalar_maximum_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
+                                    const infr_quant *quant) {
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+        return INFR_ERR_INVALID_ARGUMENT;
+    }
+    const uint16_t *first = (const uint16_t *)inputs[0];
+    (void)quant;
+    (void)first;
+    return f16_minmax(inputs, outputs, element_count, 1);
 }
 
 /**
@@ -304,33 +314,18 @@ infr_status infr_scalar_maximum_f16(const void *const *inputs, void *const *outp
  */
 infr_status infr_scalar_minimum_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
                                     const infr_quant *quant) {
-    const uint16_t *a;
-    const uint16_t *b;
-    uint16_t *y;
-    uint32_t i;
-
-    (void)quant;
-    if (!f16_binary_args(inputs, outputs, &a, &b, &y)) {
+    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    for (i = 0U; i < element_count; ++i) {
-        const float x = f16_load(a[i]);
-        const float z = f16_load(b[i]);
-        float result;
-        if (isnan(x)) {
-            result = x;
-        } else if (isnan(z)) {
-            result = z;
-        } else {
-            result = (x <= z) ? x : z;
-        }
-        y[i] = f16_store(result);
-    }
-    return INFR_OK;
+    const uint16_t *first = (const uint16_t *)inputs[0];
+    (void)quant;
+    (void)first;
+    return f16_minmax(inputs, outputs, element_count, 0);
 }
 
 /**
- * @brief [en] binary16 leaky relu computed in fp32 and rounded back to binary16.
+ * @brief [en] binary16 leaky relu computed in fp32 and rounded back to
+ * binary16.
  * @brief [zh] 在 fp32 中计算并舍回 binary16 的 leaky relu。
  * @since 0.1.0
  */
@@ -406,7 +401,8 @@ infr_status infr_scalar_shift_f16(const void *const *inputs, void *const *output
 }
 
 /**
- * @brief [en] binary16 sum with fp32 accumulation in ascending order, then RNE store.
+ * @brief [en] binary16 sum with fp32 accumulation in ascending order, then RNE
+ * store.
  * @brief [zh] 按升序做 fp32 累加、再以 RNE 存储的 binary16 求和。
  * @since 0.1.0
  */
@@ -429,7 +425,8 @@ infr_status infr_scalar_sum_f16(const void *const *inputs, void *const *outputs,
 }
 
 /**
- * @brief [en] binary16 max with the fp32 body's first-wins rule, then RNE store.
+ * @brief [en] binary16 max with the fp32 body's first-wins rule, then RNE
+ * store.
  * @brief [zh] 沿用 fp32 体“先出现者胜出”规则的 binary16 max，再以 RNE 存储。
  * @since 0.1.0
  */
@@ -459,11 +456,13 @@ infr_status infr_scalar_max_f16(const void *const *inputs, void *const *outputs,
 }
 
 /**
- * @brief [en] binary16 fc: fp32 dot products in ascending order, rounded to binary16.
+ * @brief [en] binary16 fc: fp32 dot products in ascending order, rounded to
+ * binary16.
  * @brief [zh] binary16 fc：按升序做 fp32 点积，再舍回 binary16。
- * @note [en] The row count still travels in `quant->channel_count`, matching the fp32 body's
- *            contract; a null record means one row.
- * @note [zh] 行数仍走 `quant->channel_count`，与 fp32 体的契约一致；记录为空表示一行。
+ * @note [en] The row count still travels in `quant->channel_count`, matching
+ * the fp32 body's contract; a null record means one row.
+ * @note [zh] 行数仍走 `quant->channel_count`，与 fp32
+ * 体的契约一致；记录为空表示一行。
  * @since 0.1.0
  */
 infr_status infr_scalar_fc_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,
@@ -494,9 +493,10 @@ infr_status infr_scalar_fc_f16(const void *const *inputs, void *const *outputs, 
 }
 
 /**
- * @brief [en] binary16 fused 3x3 depthwise window: fp32 accumulation in the fp32 body's order,
- *            then RNE store.
- * @brief [zh] binary16 融合 3×3 深卷积窗口：按 fp32 体的顺序做 fp32 累加，再用 RNE 存储。
+ * @brief [en] binary16 fused 3x3 depthwise window: fp32 accumulation in the
+ * fp32 body's order, then RNE store.
+ * @brief [zh] binary16 融合 3×3 深卷积窗口：按 fp32 体的顺序做 fp32 累加，再用
+ * RNE 存储。
  * @since 0.1.0
  */
 infr_status infr_scalar_dwconv3x3_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,

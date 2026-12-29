@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -24,8 +25,8 @@ inline std::vector<std::int32_t> select_boxes(const std::vector<float>& boxes, c
     EXPECT_EQ(INFR_OK, infr_shape_init(&box_shape, 2U, box_dims));
     EXPECT_EQ(INFR_OK, infr_shape_init(&score_shape, 1U, score_dims));
     EXPECT_EQ(INFR_OK, infr_tensor_init(&box_tensor, const_cast<float*>(boxes.data()), INFR_DTYPE_F32, &box_shape));
-    EXPECT_EQ(INFR_OK, infr_tensor_init(&score_tensor, const_cast<float*>(scores.data()), INFR_DTYPE_F32,
-                                        &score_shape));
+    EXPECT_EQ(INFR_OK,
+              infr_tensor_init(&score_tensor, const_cast<float*>(scores.data()), INFR_DTYPE_F32, &score_shape));
     std::vector<std::int32_t> chosen(32U, -1);
     std::uint32_t count = 0U;
     infr_nms_params params{};
@@ -41,8 +42,8 @@ inline std::vector<std::int32_t> select_boxes(const std::vector<float>& boxes, c
 }
 
 inline bool prepare_fp32_detector_outputs(infrb::Blob* fp32, std::vector<float>* fp32_arena,
-                                          const std::vector<float>& image, std::string* err,
-                                          std::vector<float>* boxes, std::vector<float>* scores) {
+                                          const std::vector<float>& image, std::string* err, std::vector<float>* boxes,
+                                          std::vector<float>* scores) {
     constexpr std::uint32_t kBoxes = 256U;
     constexpr std::uint32_t kCorners = 4U;
     std::uint32_t boxes_slot = 0xFFFFFFFFU;
@@ -98,12 +99,11 @@ inline bool prepare_fp32_detector_outputs(infrb::Blob* fp32, std::vector<float>*
     return true;
 }
 
-inline void decode_and_select(const std::vector<float>& fp32_boxes, const infrb::I8Blob& int8,
-                              std::uint32_t boxes_i8, std::uint32_t scores_i8,
-                              const std::vector<unsigned char>& i8_arena, const std::vector<std::size_t>& offsets,
-                              std::vector<float>* fp32_scores, std::vector<float>* i8_boxes,
-                              std::vector<float>* i8_scores, std::vector<std::int32_t>* fp32_selected,
-                              std::vector<std::int32_t>* i8_selected) {
+inline void decode_and_select(const std::vector<float>& fp32_boxes, const infrb::I8Blob& int8, std::uint32_t boxes_i8,
+                              std::uint32_t scores_i8, const std::vector<unsigned char>& i8_arena,
+                              const std::vector<std::size_t>& offsets, std::vector<float>* fp32_scores,
+                              std::vector<float>* i8_boxes, std::vector<float>* i8_scores,
+                              std::vector<std::int32_t>* fp32_selected, std::vector<std::int32_t>* i8_selected) {
     constexpr std::uint32_t kBoxes = 256U;
     constexpr std::uint32_t kCorners = 4U;
     const float boxes_scale = int8.slots[boxes_i8].scale;
@@ -126,4 +126,81 @@ inline void decode_and_select(const std::vector<float>& fp32_boxes, const infrb:
     }
     *fp32_selected = select_boxes(fp32_boxes, *fp32_scores, kBoxes, kCorners);
     *i8_selected = select_boxes(*i8_boxes, *i8_scores, kBoxes, kCorners);
+}
+
+inline void make_detector_sample(const std::vector<unsigned char>& image_bytes, std::uint32_t sample,
+                                 std::vector<float>* image) {
+    *image = infrb::detector_image_nhwc(image_bytes);
+    if ((sample % 2U) == 1U) {
+        for (float& value : *image) {
+            value = -value;
+        }
+    }
+    if (sample >= 2U) {
+        const std::size_t shift = (sample * 7U) % image->size();
+        std::rotate(image->begin(), image->begin() + static_cast<std::ptrdiff_t>(shift), image->end());
+    }
+}
+
+struct DetectorSampleRun {
+    std::vector<float> image;
+    std::vector<float> fp32_arena;
+    std::vector<float> fp32_boxes;
+    std::vector<float> fp32_scores;
+    std::vector<float> i8_boxes;
+    std::vector<float> i8_scores;
+    std::vector<std::int32_t> fp32_selected;
+    std::vector<std::int32_t> i8_selected;
+    std::vector<unsigned char> i8_arena;
+    std::vector<std::int8_t> i8_out;
+    std::vector<std::size_t> offsets;
+    std::string err;
+};
+
+inline bool run_detector_sample(infrb::Blob* fp32, const infrb::I8Blob& int8,
+                                const std::vector<unsigned char>& int8_bytes,
+                                const std::vector<unsigned char>& image_bytes, std::uint32_t sample,
+                                std::uint32_t boxes_i8, std::uint32_t scores_i8, float input_scale, float input_zero,
+                                bool clamp_127, DetectorSampleRun* run) {
+    constexpr std::uint32_t kBoxes = 256U;
+    constexpr std::uint32_t kCorners = 4U;
+    make_detector_sample(image_bytes, sample, &run->image);
+    run->fp32_arena.assign(static_cast<std::size_t>(fp32->arena_floats), 0.0F);
+    alignas(8) std::uint8_t ws_a[65536] = {};
+    infr_workspace ws_fp32{};
+    if (infr_workspace_init(&ws_fp32, ws_a, sizeof(ws_a)) != INFR_OK) {
+        run->err = "fp32 workspace init failed";
+        return false;
+    }
+    std::memcpy(infrb::detail::slot_data(*fp32, run->fp32_arena.data(), infrb::input_slot(*fp32)), run->image.data(),
+                run->image.size() * sizeof(float));
+    if (!infrb::run(*fp32, run->fp32_arena.data(), run->fp32_arena.size(), &ws_fp32, &run->err)) {
+        return false;
+    }
+    run->i8_out.assign(static_cast<std::size_t>(kBoxes) * kCorners, 0);
+    run->offsets.clear();
+    run->i8_arena.assign(1U << 18, 0);
+    alignas(8) std::uint8_t ws_b[262144] = {};
+    infr_workspace ws_i8{};
+    if (infr_workspace_init(&ws_i8, ws_b, sizeof(ws_b)) != INFR_OK) {
+        run->err = "int8 workspace init failed";
+        return false;
+    }
+    std::vector<std::int8_t> quantised(run->image.size(), 0);
+    const float low = clamp_127 ? -127.0F : -128.0F;
+    for (std::size_t i = 0; i < run->image.size(); ++i) {
+        const float value = std::nearbyint(run->image[i] / input_scale) + input_zero;
+        quantised[i] = static_cast<std::int8_t>(std::max(low, std::min(127.0F, value)));
+    }
+    if (!infrb::run_i8(int8_bytes, quantised.data(), quantised.size(), run->i8_out.data(), run->i8_out.size(),
+                       &run->i8_arena, &ws_i8, &run->err, &run->offsets)) {
+        return false;
+    }
+    if (!prepare_fp32_detector_outputs(fp32, &run->fp32_arena, run->image, &run->err, &run->fp32_boxes,
+                                       &run->fp32_scores)) {
+        return false;
+    }
+    decode_and_select(run->fp32_boxes, int8, boxes_i8, scores_i8, run->i8_arena, run->offsets, &run->fp32_scores,
+                      &run->i8_boxes, &run->i8_scores, &run->fp32_selected, &run->i8_selected);
+    return true;
 }

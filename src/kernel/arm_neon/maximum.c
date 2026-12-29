@@ -18,11 +18,11 @@
 /**
  * @brief [en] `max(a, b)` over four lanes, NaN-propagating like the scalar row.
  * @brief [zh] 四车道的 `max(a, b)`，NaN 传播与 scalar 行一致。
- * @note [en] `vmaxq_f32` answers the non-NaN operand, but the reference propagates: a NaN in
- *            either input must come out as that NaN. The two selects below are what the scalar
- *            row writes out longhand for the same reason.
- * @note [zh] `vmaxq_f32` 会返回非 NaN 的那个操作数，而参考是**传播**：任一侧是 NaN，结果就是
- *            那个 NaN。下面两次 select 正是 scalar 行把同一件事写开的样子。
+ * @note [en] `vmaxq_f32` answers the non-NaN operand, but the reference
+ * propagates: a NaN in either input must come out as that NaN. The two selects
+ * below are what the scalar row writes out longhand for the same reason.
+ * @note [zh] `vmaxq_f32` 会返回非 NaN 的那个操作数，而参考是**传播**：任一侧是
+ * NaN，结果就是 那个 NaN。下面两次 select 正是 scalar 行把同一件事写开的样子。
  * @since 0.1.0
  */
 infr_status infr_arm_neon_maximum_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
@@ -33,12 +33,9 @@ infr_status infr_arm_neon_maximum_f32(const void *const *inputs, void *const *ou
     uint32_t i = 0U;
 
     (void)quant; /* Unquantized instance: parameters carry no meaning here. */
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (infr_tier_binary_f32_args(inputs, outputs, &a, &b, &y) != INFR_OK) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const float *)inputs[0];
-    b = (const float *)inputs[1];
-    y = (float *)outputs[0];
 
     for (; i + 4U <= element_count; i += 4U) {
         const float32x4_t va = vld1q_f32(a + i);

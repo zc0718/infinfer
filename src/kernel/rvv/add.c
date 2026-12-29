@@ -16,12 +16,14 @@
 #include <riscv_vector.h>
 
 /**
- * @brief [en] fp32 elementwise add over vector blocks, bitwise identical to the reference.
+ * @brief [en] fp32 elementwise add over vector blocks, bitwise identical to the
+ * reference.
  * @brief [zh] 按向量块做 fp32 逐元素加法，与参考实现逐位相同。
- * @note [en] One IEEE addition per element with no accumulator crossing elements, so the
- *            lane width cannot change the answer: the verdict is bit equality, not a window.
- * @note [zh] 每元素一次 IEEE 加法、没有跨元素的累加器，车道宽度改变不了结果：判据是位相等，
- *            不是窗口。
+ * @note [en] One IEEE addition per element with no accumulator crossing
+ * elements, so the lane width cannot change the answer: the verdict is bit
+ * equality, not a window.
+ * @note [zh] 每元素一次 IEEE
+ * 加法、没有跨元素的累加器，车道宽度改变不了结果：判据是位相等， 不是窗口。
  * @since 0.1.0
  */
 infr_status infr_rvv_add_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
@@ -32,12 +34,9 @@ infr_status infr_rvv_add_f32(const void *const *inputs, void *const *outputs, ui
     uint32_t i = 0U;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (infr_tier_binary_f32_args(inputs, outputs, &a, &b, &y) != INFR_OK) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const float *)inputs[0];
-    b = (const float *)inputs[1];
-    y = (float *)outputs[0];
 
     while (i < element_count) {
         const size_t vl = __riscv_vsetvl_e32m1((size_t)(element_count - i));
@@ -50,7 +49,8 @@ infr_status infr_rvv_add_f32(const void *const *inputs, void *const *outputs, ui
 }
 
 /**
- * @brief [en] int8 add with shared zero point, widening to int16 before saturation.
+ * @brief [en] int8 add with shared zero point, widening to int16 before
+ * saturation.
  * @brief [zh] int8 加法，带共用零点，先扩到 int16 再饱和。
  * @since 0.1.0
  */
@@ -64,17 +64,16 @@ infr_status infr_rvv_add_i8(const void *const *inputs, void *const *outputs, uin
     if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (quant == NULL || quant->kind != INFR_QUANT_PER_TENSOR) {
-        return INFR_ERR_UNSUPPORTED;
+    int32_t zero_point = 0;
+    const infr_status args = infr_tier_binary_i8_args(inputs, outputs, quant, &a, &b, &y, &zero_point);
+    if (args != INFR_OK) {
+        return args;
     }
-    a = (const int8_t *)inputs[0];
-    b = (const int8_t *)inputs[1];
-    y = (int8_t *)outputs[0];
     while (i < element_count) {
         const size_t vl = __riscv_vsetvl_e8m1((size_t)(element_count - i));
         const vint16m2_t va = __riscv_vsext_vf2_i16m2(__riscv_vle8_v_i8m1(&a[i], vl), vl);
         const vint16m2_t vb = __riscv_vsext_vf2_i16m2(__riscv_vle8_v_i8m1(&b[i], vl), vl);
-        const vint16m2_t zp = __riscv_vmv_v_x_i16m2((int16_t)quant->zero_point, vl);
+        const vint16m2_t zp = __riscv_vmv_v_x_i16m2((int16_t)zero_point, vl);
         const vint16m2_t sum = __riscv_vsub_vv_i16m2(__riscv_vadd_vv_i16m2(va, vb, vl), zp, vl);
         const vint16m2_t clamped =
             __riscv_vmin_vx_i16m2(__riscv_vmax_vx_i16m2(sum, (int16_t)-128, vl), (int16_t)127, vl);

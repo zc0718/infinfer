@@ -18,12 +18,13 @@
 /**
  * @brief [en] `a / b` over vector blocks, IEEE semantics.
  * @brief [zh] 按向量块做 `a / b`，IEEE 语义。
- * @note [en] `vfdiv` is correctly rounded on RVV, so the verdict is bit equality -- the same
- *            property aarch64's `vdivq_f32` gives and that 32-bit NEON cannot (the ARMv7 side of
- *            this row stays scalar because `a/0` and `0/0` would need patching).
- * @note [zh] RVV 的 `vfdiv` 是正确舍入的，所以判据是逐位相等——与 aarch64 的 `vdivq_f32` 同一
- *            性质，也正是 32 位 NEON 给不出的那个（本行的 ARMv7 侧保持标量，因为 `a/0` 与 `0/0`
- *            需要额外补丁）。
+ * @note [en] `vfdiv` is correctly rounded on RVV, so the verdict is bit
+ * equality -- the same property aarch64's `vdivq_f32` gives and that 32-bit
+ * NEON cannot (the ARMv7 side of this row stays scalar because `a/0` and `0/0`
+ * would need patching).
+ * @note [zh] RVV 的 `vfdiv` 是正确舍入的，所以判据是逐位相等——与 aarch64 的
+ * `vdivq_f32` 同一 性质，也正是 32 位 NEON 给不出的那个（本行的 ARMv7
+ * 侧保持标量，因为 `a/0` 与 `0/0` 需要额外补丁）。
  * @since 0.1.0
  */
 infr_status infr_rvv_div_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
@@ -34,28 +35,21 @@ infr_status infr_rvv_div_f32(const void *const *inputs, void *const *outputs, ui
     float *y;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    int empty = 0;
+    if (infr_rvv_binary_f32_args(inputs, outputs, element_count, &a, &b, &y, &empty) != INFR_OK) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    if (element_count == 0U) {
-        /* A zero-length call is a legal no-op, and it has to be answered before the loop: with
-         * `element_count == 0` the `vsetvl` below returns 0, `remaining >= vl` is `0 >= 0`, and the
-         * steady-state loop never terminates (found as a 20 s KAT timeout on rv64/rv32, 2026-12-11).
-         * 零长度是合法的空操作，而且必须在循环前回答：`element_count == 0` 时下面的 `vsetvl`
-         * 返回 0，`remaining >= vl` 就是 `0 >= 0`，稳态循环永不结束（2026-12-11 以 rv64/rv32 的
-         * 20 秒 KAT 超时的形式被发现）。 */
+    if (empty != 0) {
         return INFR_OK;
     }
-    a = (const float *)inputs[0];
-    b = (const float *)inputs[1];
-    y = (float *)outputs[0];
 
     {
-        /* `m8` is 32 lanes at VLEN=128, and the steady state keeps `vl` constant instead of asking
-         * `vsetvl` every iteration: on rv64 the `m1` spelling of `sub` cost 3.76 instructions per
-         * element, of which 2 were that `vsetvl` (measured 2026-12-11).
-         * VLEN=128 时 `m8` 是 32 个车道，稳态用常量 `vl` 而不是每次迭代都问 `vsetvl`：rv64 上
-         * `m1` 版的 `sub` 是 3.76 条/元素，其中 2 条就是这个 `vsetvl`（2026-12-11 实测）。 */
+        /* `m8` is 32 lanes at VLEN=128, and the steady state keeps `vl` constant
+     * instead of asking `vsetvl` every iteration: on rv64 the `m1` spelling of
+     * `sub` cost 3.76 instructions per element, of which 2 were that `vsetvl`
+     * (measured 2026-12-11). VLEN=128 时 `m8` 是 32 个车道，稳态用常量 `vl`
+     * 而不是每次迭代都问 `vsetvl`：rv64 上 `m1` 版的 `sub` 是 3.76
+     * 条/元素，其中 2 条就是这个 `vsetvl`（2026-12-11 实测）。 */
         size_t remaining = (size_t)element_count;
         size_t vl = __riscv_vsetvl_e32m8(remaining);
         while (remaining >= vl) {

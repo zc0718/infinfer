@@ -7,15 +7,18 @@
 /*!
  * @ingroup group_x86
  * @file
- * @brief [en] x86 (SSE2) binary16 cells: widen to fp32 in blocks of four, run the SSE2
- *            arithmetic, and round the result back once with the shared `infr_f16_from_f32`.
- * @brief [zh] x86（SSE2）binary16 格：按四个元素扩成 fp32、做 SSE2 运算，再用共享的
- *            `infr_f16_from_f32` 把结果舍回一次。
- * @note [en] Storage is an IO format, not a second arithmetic contract: add, mul, relu, scale,
- *            max and fc match the scalar binary16 bodies bit for bit. `sum` keeps four lane
- *            partial sums and is therefore judged with the same float window as the fp32 row.
- * @note [zh] 窄存储是 IO 格式，不是第二套算术契约：add、mul、relu、scale、max 与 fc 与标量
- *            binary16 体逐位相同。`sum` 保留四条车道部分和，因此与 fp32 行一样用浮点窗口判定。
+ * @brief [en] x86 (SSE2) binary16 cells: widen to fp32 in blocks of four, run
+ * the SSE2 arithmetic, and round the result back once with the shared
+ * `infr_f16_from_f32`.
+ * @brief [zh] x86（SSE2）binary16 格：按四个元素扩成 fp32、做 SSE2
+ * 运算，再用共享的 `infr_f16_from_f32` 把结果舍回一次。
+ * @note [en] Storage is an IO format, not a second arithmetic contract: add,
+ * mul, relu, scale, max and fc match the scalar binary16 bodies bit for bit.
+ * `sum` keeps four lane partial sums and is therefore judged with the same
+ * float window as the fp32 row.
+ * @note [zh] 窄存储是 IO 格式，不是第二套算术契约：add、mul、relu、scale、max
+ * 与 fc 与标量 binary16 体逐位相同。`sum` 保留四条车道部分和，因此与 fp32
+ * 行一样用浮点窗口判定。
  * @since 0.1.0
  */
 
@@ -41,7 +44,8 @@ static void x86_f16_store4(const float *source, uint16_t *dest) {
 }
 
 /**
- * @brief [en] binary16 relu as compare-then-select, bitwise identical to the scalar body.
+ * @brief [en] binary16 relu as compare-then-select, bitwise identical to the
+ * scalar body.
  * @brief [zh] binary16 relu，用比较再选择，与标量体逐位相同。
  * @since 0.1.0
  */
@@ -73,7 +77,8 @@ infr_status infr_x86_relu_f16(const void *const *inputs, void *const *outputs, u
 }
 
 /**
- * @brief [en] binary16 add over four lanes, bitwise identical to the scalar body.
+ * @brief [en] binary16 add over four lanes, bitwise identical to the scalar
+ * body.
  * @brief [zh] 四车道的 binary16 加法，与标量体逐位相同。
  * @since 0.1.0
  */
@@ -85,12 +90,9 @@ infr_status infr_x86_add_f16(const void *const *inputs, void *const *outputs, ui
     uint32_t i = 0U;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (infr_tier_binary_f16_args(inputs, outputs, &a, &b, &y) != INFR_OK) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const uint16_t *)inputs[0];
-    b = (const uint16_t *)inputs[1];
-    y = (uint16_t *)outputs[0];
     for (; i + 4U <= element_count; i += 4U) {
         float av[4];
         float bv[4];
@@ -107,7 +109,8 @@ infr_status infr_x86_add_f16(const void *const *inputs, void *const *outputs, ui
 }
 
 /**
- * @brief [en] binary16 multiply over four lanes, bitwise identical to the scalar body.
+ * @brief [en] binary16 multiply over four lanes, bitwise identical to the
+ * scalar body.
  * @brief [zh] 四车道的 binary16 乘法，与标量体逐位相同。
  * @since 0.1.0
  */
@@ -119,12 +122,9 @@ infr_status infr_x86_mul_f16(const void *const *inputs, void *const *outputs, ui
     uint32_t i = 0U;
 
     (void)quant;
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (infr_tier_binary_f16_args(inputs, outputs, &a, &b, &y) != INFR_OK) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const uint16_t *)inputs[0];
-    b = (const uint16_t *)inputs[1];
-    y = (uint16_t *)outputs[0];
     for (; i + 4U <= element_count; i += 4U) {
         float av[4];
         float bv[4];
@@ -141,7 +141,8 @@ infr_status infr_x86_mul_f16(const void *const *inputs, void *const *outputs, ui
 }
 
 /**
- * @brief [en] binary16 broadcast multiply over four lanes, bitwise identical to the scalar body.
+ * @brief [en] binary16 broadcast multiply over four lanes, bitwise identical to
+ * the scalar body.
  * @brief [zh] 四车道的 binary16 广播乘法，与标量体逐位相同。
  * @since 0.1.0
  */
@@ -174,7 +175,8 @@ infr_status infr_x86_scale_f16(const void *const *inputs, void *const *outputs, 
 }
 
 /**
- * @brief [en] binary16 maximum reduction, first occurrence wins, bitwise identical to scalar.
+ * @brief [en] binary16 maximum reduction, first occurrence wins, bitwise
+ * identical to scalar.
  * @brief [zh] binary16 最大值归约，首次出现者胜，与标量逐位相同。
  * @since 0.1.0
  */
@@ -224,7 +226,8 @@ infr_status infr_x86_max_f16(const void *const *inputs, void *const *outputs, ui
 }
 
 /**
- * @brief [en] binary16 sum into one value: four running lanes, ordered fold, scalar tail.
+ * @brief [en] binary16 sum into one value: four running lanes, ordered fold,
+ * scalar tail.
  * @brief [zh] binary16 求和到单值：四条流水车道、有序折叠、标量尾。
  * @note [en] Not bitwise: the reference has one running float, this has four.
  * @note [zh] 非逐位：参考只有一条流水 float，这里有四条。
@@ -261,12 +264,13 @@ infr_status infr_x86_sum_f16(const void *const *inputs, void *const *outputs, ui
 }
 
 /**
- * @brief [en] binary16 fc: four output rows accumulated in ascending order, then rounded once.
+ * @brief [en] binary16 fc: four output rows accumulated in ascending order,
+ * then rounded once.
  * @brief [zh] binary16 fc：四行输出按升序累加，再舍入一次。
- * @note [en] Lane `k` is output row `r + k`; each lane still adds its products in index order, so
- *            the result matches the scalar dot product bit for bit.
- * @note [zh] 第 `k` 条车道就是输出行 `r + k`；每条车道仍按下标顺序加乘积，所以结果与标量
- *            点积逐位相同。
+ * @note [en] Lane `k` is output row `r + k`; each lane still adds its products
+ * in index order, so the result matches the scalar dot product bit for bit.
+ * @note [zh] 第 `k` 条车道就是输出行 `r +
+ * k`；每条车道仍按下标顺序加乘积，所以结果与标量 点积逐位相同。
  * @since 0.1.0
  */
 infr_status infr_x86_fc_f16(const void *const *inputs, void *const *outputs, uint32_t element_count,

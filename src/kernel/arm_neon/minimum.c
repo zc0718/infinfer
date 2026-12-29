@@ -18,9 +18,10 @@
 /**
  * @brief [en] `min(a, b)` over four lanes, NaN-propagating like the scalar row.
  * @brief [zh] 四车道的 `min(a, b)`，NaN 传播与 scalar 行一致。
- * @note [en] Same shape as the `maximum` body: `vminq_f32` answers the non-NaN operand, and the
- *            reference has to answer the NaN.
- * @note [zh] 与 `maximum` 体同形：`vminq_f32` 会返回非 NaN 的那个操作数，而参考要的是 NaN。
+ * @note [en] Same shape as the `maximum` body: `vminq_f32` answers the non-NaN
+ * operand, and the reference has to answer the NaN.
+ * @note [zh] 与 `maximum` 体同形：`vminq_f32` 会返回非 NaN
+ * 的那个操作数，而参考要的是 NaN。
  * @since 0.1.0
  */
 infr_status infr_arm_neon_minimum_f32(const void *const *inputs, void *const *outputs, uint32_t element_count,
@@ -31,12 +32,9 @@ infr_status infr_arm_neon_minimum_f32(const void *const *inputs, void *const *ou
     uint32_t i = 0U;
 
     (void)quant; /* Unquantized instance: parameters carry no meaning here. */
-    if (inputs == NULL || outputs == NULL || inputs[0] == NULL || inputs[1] == NULL || outputs[0] == NULL) {
+    if (infr_tier_binary_f32_args(inputs, outputs, &a, &b, &y) != INFR_OK) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    a = (const float *)inputs[0];
-    b = (const float *)inputs[1];
-    y = (float *)outputs[0];
 
     for (; i + 4U <= element_count; i += 4U) {
         const float32x4_t va = vld1q_f32(a + i);

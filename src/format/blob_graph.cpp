@@ -1,14 +1,17 @@
 /*!
  * @ingroup group_format
  * @file
- * @brief [en] The graph decoder: `.infr` container in, node and slot records out.
+ * @brief [en] The graph decoder: `.infr` container in, node and slot records
+ * out.
  * @brief [zh] 图解码器：进 `.infr` 容器，出节点与槽记录。
  * @since 0.1.0
  *
- * @note [en] Byte layouts are the ones `.github/project/qa/prep/blobfmt.py` writes, and they are
- *            spelled once here rather than derived: a decoder that recomputes its own idea of a
- *            record is how two readers start disagreeing about what a version means.
- * @note [zh] 字节布局就是 `.github/project/qa/prep/blobfmt.py` 写的那套，且**只在这里写一遍**而
+ * @note [en] Byte layouts are the ones `.github/project/qa/prep/blobfmt.py`
+ * writes, and they are spelled once here rather than derived: a decoder that
+ * recomputes its own idea of a record is how two readers start disagreeing
+ * about what a version means.
+ * @note [zh] 字节布局就是 `.github/project/qa/prep/blobfmt.py`
+ * 写的那套，且**只在这里写一遍**而
  *           不是现场推导：一个自己重新推一遍记录形状的解码器，正是两个读取器开始对"版本是什么意思"
  *           产生分歧的起点。
  */
@@ -31,9 +34,10 @@ using infr_detail::open_shape_binding;
 using infr_detail::ShapeBinding;
 
 /* --------------------------------------------------------------------------------------------
- * Record shapes. Each of these is a constant from the writer, quoted with the version it came in.
- * 记录形状。每一条都是写入器的常量，并注明它属于哪个版本。
- * ------------------------------------------------------------------------------------------ */
+ * Record shapes. Each of these is a constant from the writer, quoted with the
+ * version it came in. 记录形状。每一条都是写入器的常量，并注明它属于哪个版本。
+ * ------------------------------------------------------------------------------------------
+ */
 
 /* Wire record shapes are generated from `src/spec/format.yml`; see the
  * generator note for `vocab_generated.inc` above.  Keeping these constants in
@@ -46,13 +50,14 @@ using infr_detail::ShapeBinding;
 #include "format_generated.inc"
 constexpr uint32_t kNoSlot = 0xFFFFFFFFU;
 
-/* Element width per stored dtype. Only widths are needed to check that a slot's header agrees with
- * its own payload length -- the translation to `infr_dtype` is a separate table because the two
- * enums number their values differently, and copying one onto the other is a silent way to call
- * int32 "u8".
+/* Element width per stored dtype. Only widths are needed to check that a slot's
+ * header agrees with its own payload length -- the translation to `infr_dtype`
+ * is a separate table because the two enums number their values differently,
+ * and copying one onto the other is a silent way to call int32 "u8".
  *
- * 每种存储 dtype 的元素宽度。宽度只用来检查槽头与自己的载荷长度是否自洽——翻译成 `infr_dtype`
- * 是另一张表，因为两个枚举的编号不同，直接照抄会把 int32 叫成 u8。 */
+ * 每种存储 dtype 的元素宽度。宽度只用来检查槽头与自己的载荷长度是否自洽——翻译成
+ * `infr_dtype` 是另一张表，因为两个枚举的编号不同，直接照抄会把 int32 叫成 u8。
+ */
 /* Vocabulary tables (op/activation codes and stored dtype widths) are generated
  * from `src/spec/vocab.yml` by `.github/project/vocab_gen.py`; do not edit them
  * here. The manifest is the single source for the writer and every reader.
@@ -71,18 +76,20 @@ const VersionShape* version_shape(uint32_t version) {
     return nullptr;
 }
 
-/* The operator table, in the file's numbering. Names are the ones this library registers; turning
- * a decoded record into runnable `infr_graph_node`s is what `infr_blob_graph_plan` and
- * `infr_blob_graph_build` do, because parameters, aliases and fused activations need translating.
+/* The operator table, in the file's numbering. Names are the ones this library
+ * registers; turning a decoded record into runnable `infr_graph_node`s is what
+ * `infr_blob_graph_plan` and `infr_blob_graph_build` do, because parameters,
+ * aliases and fused activations need translating.
  *
- * 算子表，按文件里的编号。名字就是本库注册的那些；把解出的记录变成可运行的 `infr_graph_node`
- * 是 `infr_blob_graph_plan` 与 `infr_blob_graph_build` 的事——参数、别名与融合激活都需要翻译。 */
+ * 算子表，按文件里的编号。名字就是本库注册的那些；把解出的记录变成可运行的
+ * `infr_graph_node` 是 `infr_blob_graph_plan` 与 `infr_blob_graph_build`
+ * 的事——参数、别名与融合激活都需要翻译。 */
 
-
-/* Byte and alignment words the translation needs, named so a change to the arena's alignment is
- * one edit rather than a search through shifts.
+/* Byte and alignment words the translation needs, named so a change to the
+ * arena's alignment is one edit rather than a search through shifts.
  *
- * 翻译需要的字节与对齐常量，取名字，于是改参数区对齐只改一处、不用翻每一个移位。 */
+ * 翻译需要的字节与对齐常量，取名字，于是改参数区对齐只改一处、不用翻每一个移位。
+ */
 constexpr uint32_t kSlotAlignment = 4U; /* alignof(float): what infr_graph_init asks for */
 constexpr uint32_t kParamAlignment = 8U;
 constexpr uint32_t kBytesPerFloat = 4U;
@@ -138,12 +145,13 @@ uint32_t element_width(infr_dtype dtype) { return static_cast<uint32_t>(infr_dty
 
 uint32_t align_up(uint32_t value, uint32_t alignment) { return (value + (alignment - 1U)) & ~(alignment - 1U); }
 
-/* The Python loader's element-count rule, kept in one place: a slot whose dims multiply to zero
- * borrows its element count from the payload, because `infr_graph_init` refuses a zero-element
- * slot and the dims alone cannot tell "unwritten" from "empty".
+/* The Python loader's element-count rule, kept in one place: a slot whose dims
+ * multiply to zero borrows its element count from the payload, because
+ * `infr_graph_init` refuses a zero-element slot and the dims alone cannot tell
+ * "unwritten" from "empty".
  *
- * Python 加载器的元素数规则，只放在一处：维度相乘为零的槽从载荷借元素数，因为 `infr_graph_init`
- * 拒绝零元素槽，而光看维度分不清"没写"与"空"。 */
+ * Python 加载器的元素数规则，只放在一处：维度相乘为零的槽从载荷借元素数，因为
+ * `infr_graph_init` 拒绝零元素槽，而光看维度分不清"没写"与"空"。 */
 uint32_t slot_elem_count(const infr_blob_slot& slot) {
     uint32_t count = 1U;
     for (uint32_t axis = 0U; axis < slot.rank; ++axis) {
@@ -163,7 +171,7 @@ uint64_t slot_alloc_bytes(const infr_blob_slot& slot) {
 float float_from_bits(uint32_t bits) {
     float value = 0.0F;
     /* Fixed-size bit copy (type punning), not a buffer move.
-     * 固定长度的位拷贝（类型双关），不是缓冲区搬运。 */
+   * 固定长度的位拷贝（类型双关），不是缓冲区搬运。 */
     memcpy(&value, &bits, sizeof(value)); /* DevSkim: ignore DS121708 */
     return value;
 }
@@ -231,14 +239,16 @@ bool per_channel_table_present(const infr_blob_slot& slot) {
            ((slot.channel_count != 0U) && (slot.channel_scales != nullptr));
 }
 
-/* The three walks share one translator. The sink decides what an emitted record becomes:
- * `PlanSink` counts rows and bytes, `BuildSink` writes the caller's arrays, and `ConstantsSink`
- * fills the payloads of the constants a lowering invented. One walker means the sizes, the tables
- * and the payload slots cannot disagree about the layout.
+/* The three walks share one translator. The sink decides what an emitted record
+ * becomes: `PlanSink` counts rows and bytes, `BuildSink` writes the caller's
+ * arrays, and `ConstantsSink` fills the payloads of the constants a lowering
+ * invented. One walker means the sizes, the tables and the payload slots cannot
+ * disagree about the layout.
  *
- * 三趟遍历共用一份翻译器。接收者决定一条发出的记录变成什么：`PlanSink` 累计行数与字节，
- * `BuildSink` 写调用方的数组，`ConstantsSink` 填降级自造常量的载荷。只有一份遍历，尺寸、
- * 表与载荷槽就不可能对布局各说各话。 */
+ * 三趟遍历共用一份翻译器。接收者决定一条发出的记录变成什么：`PlanSink`
+ * 累计行数与字节， `BuildSink` 写调用方的数组，`ConstantsSink`
+ * 填降级自造常量的载荷。只有一份遍历，尺寸、 表与载荷槽就不可能对布局各说各话。
+ */
 struct PlanSink {
     uint64_t param_bytes{};
     uint64_t state_bytes{};
@@ -478,11 +488,12 @@ struct LivenessSink : PlanSink {
             *peak_out = static_cast<uint32_t>(workspace_bytes);
             return INFR_OK;
         }
-        /* `used` becomes the set of active lane records; `workspace` is consumed one id at a
-         * time to walk the interval order without another slot-sized array on the stack.
-         *
-         * `used` 改为活动 lane 记录集合；`workspace` 逐个消费槽 id，按区间顺序遍历，
-         * 栈上不再多摆一个与槽数同大的数组。 */
+        /* `used` becomes the set of active lane records; `workspace` is consumed
+     * one id at a time to walk the interval order without another slot-sized
+     * array on the stack.
+     *
+     * `used` 改为活动 lane 记录集合；`workspace` 逐个消费槽
+     * id，按区间顺序遍历， 栈上不再多摆一个与槽数同大的数组。 */
         memset(used, 0, sizeof(used));
         uint32_t lane_count = 0U;
         uint32_t reused = 0U;
@@ -587,8 +598,8 @@ struct BuildSink {
             const uint32_t bytes = slot.channel_count * kBytesPerFloat;
             if (bytes != 0U && arena != nullptr && slot.channel_scales != nullptr) {
                 param_cursor = align_up(param_cursor, kParamAlignment);
-                /* Validated per-channel table: bytes is channel_count * 4 from the slot header.
-                 * 已校验的每通道表：bytes 是 slot 头里的 channel_count * 4。 */
+                /* Validated per-channel table: bytes is channel_count * 4 from the slot
+         * header. 已校验的每通道表：bytes 是 slot 头里的 channel_count * 4。 */
                 memcpy(arena + param_cursor, slot.channel_scales, bytes); /* DevSkim: ignore DS121708 */
                 table = reinterpret_cast<const float*>(arena + param_cursor);
                 param_cursor += bytes;
@@ -646,8 +657,9 @@ struct BuildSink {
         row.params = nullptr;
         if (param_size != 0U) {
             param_cursor = align_up(param_cursor, kParamAlignment);
-            /* Parameter block length is bounded by the validated node; the destination arena matches.
-             * 参数块长度受已校验节点约束，目标 arena 尺寸与之匹配。 */
+            /* Parameter block length is bounded by the validated node; the
+       * destination arena matches. 参数块长度受已校验节点约束，目标 arena
+       * 尺寸与之匹配。 */
             memcpy(arena + param_cursor, param, param_size); /* DevSkim: ignore DS121708 */
             row.params = arena + param_cursor;
             param_cursor += param_size;
@@ -715,15 +727,17 @@ infr_status emit_chain_node(Sink& sink, const char* op, const uint32_t* inputs, 
     return sink.emit_node(op, inputs, input_count, &output, 1U, nullptr, 0U);
 }
 
-/* Lower one fused activation into nodes the executor has. Every step is a kernel or composed row on
- * the matrix: `silu` is `sigmoid` then `mul`, `relu_n1_to_1` is `maximum`/`minimum` against
- * full-size constants, and `hard_sigmoid` is `shift(+3)` -> `relu6` -> `scale(1/6)` -- the same
- * composition `hard_swish` runs internally. The chains write `target`; the producer of a fused
- * attribute wrote a scratch slot the image never names.
+/* Lower one fused activation into nodes the executor has. Every step is a
+ * kernel or composed row on the matrix: `silu` is `sigmoid` then `mul`,
+ * `relu_n1_to_1` is `maximum`/`minimum` against full-size constants, and
+ * `hard_sigmoid` is `shift(+3)` -> `relu6` -> `scale(1/6)` -- the same
+ * composition `hard_swish` runs internally. The chains write `target`; the
+ * producer of a fused attribute wrote a scratch slot the image never names.
  *
- * 把一个融合激活降级成执行器已有的节点。每一步都是矩阵上的内核或组合行：`silu` 是 `sigmoid` 接
- * `mul`，`relu_n1_to_1` 是对全尺寸常量做 `maximum`/`minimum`，`hard_sigmoid` 是
- * `shift(+3)` -> `relu6` -> `scale(1/6)`——与 `hard_swish` 内部那套组合相同。链写 `target`；
+ * 把一个融合激活降级成执行器已有的节点。每一步都是矩阵上的内核或组合行：`silu`
+ * 是 `sigmoid` 接 `mul`，`relu_n1_to_1` 是对全尺寸常量做
+ * `maximum`/`minimum`，`hard_sigmoid` 是 `shift(+3)` -> `relu6` ->
+ * `scale(1/6)`——与 `hard_swish` 内部那套组合相同。链写 `target`；
  * 带融合属性的产出者写的是映像没有点名的临时槽。 */
 template <typename Sink>
 infr_status lower_activation(ActKind kind, uint32_t source, uint32_t target, uint32_t like_id,
@@ -844,11 +858,11 @@ infr_status translate_node(const infr_blob_graph* blob, const ShapeBinding* bind
         return sink.emit_node(op, node.inputs, node.input_count, node.outputs, node.output_count, nullptr, 0U);
     }
     /* The generated descriptor decides whether the product reader lowers this
-     * op, aliases it to another handler, or declines it. An op absent from the
-     * L0 manifest cannot silently reach a hand-written branch.
-     *
-     * 生成的描述符决定产品读器是降级、别名到另一处理器，还是拒绝；不在 L0
-     * manifest 里的算子不可能静默走到手写分支。 */
+   * op, aliases it to another handler, or declines it. An op absent from the
+   * L0 manifest cannot silently reach a hand-written branch.
+   *
+   * 生成的描述符决定产品读器是降级、别名到另一处理器，还是拒绝；不在 L0
+   * manifest 里的算子不可能静默走到手写分支。 */
     const OpRow* descriptor = op_descriptor_for_name(op);
     if (descriptor == nullptr || strcmp(descriptor->lowering, "declined") == 0) {
         return INFR_ERR_UNSUPPORTED;
@@ -906,22 +920,29 @@ infr_status translate_node(const infr_blob_graph* blob, const ShapeBinding* bind
         return sink.emit_node(emitted_op, node.inputs, node.input_count, producer_outputs, producer_output_count,
                               params, param_size);
     };
-    if (strcmp(op, "conv2d") == 0) {
+    const auto read_binary_slots = [&](infr_blob_slot* first, infr_blob_slot* second) {
         if (node.input_count < 2U) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
+        infr_status read = read_blob_slot(blob, binding, node.inputs[0], first);
+        if (read != INFR_OK) {
+            return read;
+        }
+        read = read_blob_slot(blob, binding, node.inputs[1], second);
+        if (read != INFR_OK) {
+            return read;
+        }
+        if ((first->rank != INFR_TENSOR_MAX_RANK) || (second->rank != INFR_TENSOR_MAX_RANK)) {
+            return INFR_ERR_INVALID_ARGUMENT;
+        }
+        return INFR_OK;
+    };
+    if (strcmp(op, "conv2d") == 0) {
         infr_blob_slot source{};
         infr_blob_slot filter{};
-        infr_status status = read_blob_slot(blob, binding, node.inputs[0], &source);
+        infr_status status = read_binary_slots(&source, &filter);
         if (status != INFR_OK) {
             return status;
-        }
-        status = read_blob_slot(blob, binding, node.inputs[1], &filter);
-        if (status != INFR_OK) {
-            return status;
-        }
-        if ((source.rank != INFR_TENSOR_MAX_RANK) || (filter.rank != INFR_TENSOR_MAX_RANK)) {
-            return INFR_ERR_INVALID_ARGUMENT;
         }
         infr_conv2d_params params{};
         params.kernel_h = filter.dims[1];
@@ -1054,21 +1075,11 @@ infr_status translate_node(const infr_blob_graph* blob, const ShapeBinding* bind
             return status;
         }
     } else if (strcmp(op, "transpose_conv") == 0) {
-        if (node.input_count < 2U) {
-            return INFR_ERR_INVALID_ARGUMENT;
-        }
         infr_blob_slot source{};
         infr_blob_slot filter{};
-        infr_status status = read_blob_slot(blob, binding, node.inputs[0], &source);
+        infr_status status = read_binary_slots(&source, &filter);
         if (status != INFR_OK) {
             return status;
-        }
-        status = read_blob_slot(blob, binding, node.inputs[1], &filter);
-        if (status != INFR_OK) {
-            return status;
-        }
-        if ((source.rank != INFR_TENSOR_MAX_RANK) || (filter.rank != INFR_TENSOR_MAX_RANK)) {
-            return INFR_ERR_INVALID_ARGUMENT;
         }
         infr_conv_transpose_params params{};
         params.kernel_h = node.params[0] >> kHalfShift;
@@ -1152,11 +1163,14 @@ infr_status translate_node(const infr_blob_graph* blob, const ShapeBinding* bind
         params.input_size = node.params[1];
         params.hidden_size = node.params[2];
         /* The image lists `[x, twelve weights, h0, c0]`; the executor row names
-         * `[x, h0, c0, twelve weights]`. Reordering here is the translation's job -- passing the
-         * record straight through would run the weights as states and fail on their shapes.
-         *
-         * 映像写的是 `[x, 十二份权重, h0, c0]`；执行器的行点名的是 `[x, h0, c0, 十二份权重]`。
-         * 在这里换序正是翻译该做的事——把记录原样传过去会把权重当状态跑，并在形状上失败。 */
+     * `[x, h0, c0, twelve weights]`. Reordering here is the translation's job
+     * -- passing the record straight through would run the weights as states
+     * and fail on their shapes.
+     *
+     * 映像写的是 `[x, 十二份权重, h0, c0]`；执行器的行点名的是 `[x, h0, c0,
+     * 十二份权重]`。
+     * 在这里换序正是翻译该做的事——把记录原样传过去会把权重当状态跑，并在形状上失败。
+     */
         uint32_t reordered[15];
         reordered[0] = node.inputs[0];
         reordered[1] = node.inputs[13];
@@ -1177,12 +1191,15 @@ infr_status translate_node(const infr_blob_graph* blob, const ShapeBinding* bind
         params.num_filters = node.params[0];
         params.num_units = node.params[1];
         params.memory_size = node.params[2];
-        /* The image's operand list is `[x, feature, time, bias?, state]`; the executor row takes
-         * the state fourth and the bias fifth, and names the in-place state as a second output.
-         * Both differences are part of this translation's contract, not of the image.
-         *
-         * 映像的操作数表是 `[x, feature, time, 偏置?, state]`；执行器的行把状态放在第四、偏置
-         * 放在第五，并把就地状态点名成第二个输出。两处差异都是本翻译契约的一部分，不是映像的。 */
+        /* The image's operand list is `[x, feature, time, bias?, state]`; the
+     * executor row takes the state fourth and the bias fifth, and names the
+     * in-place state as a second output. Both differences are part of this
+     * translation's contract, not of the image.
+     *
+     * 映像的操作数表是 `[x, feature, time, 偏置?,
+     * state]`；执行器的行把状态放在第四、偏置
+     * 放在第五，并把就地状态点名成第二个输出。两处差异都是本翻译契约的一部分，不是映像的。
+     */
         const uint32_t state = node.inputs[node.input_count - 1U];
         uint32_t reordered[5] = {node.inputs[0], node.inputs[1], node.inputs[2], state, 0U};
         uint32_t input_count = 4U;
@@ -1218,11 +1235,11 @@ infr_status translate_node(const infr_blob_graph* blob, const ShapeBinding* bind
         }
     } else if (strcmp(op, "gather") == 0) {
         /* Class D (ADR-E9): two operands (data, index) and one output; the
-         * shapes, the int32 index dtype and the out-of-bounds policy are the
-         * executor row's checks, and the row carries no parameter record.
-         *
-         * D 类（ADR-E9）：两个操作数（数据、索引）一个输出；形状、int32 索引
-         * 类型与越界策略由执行器行检查，本行不携带参数记录。 */
+     * shapes, the int32 index dtype and the out-of-bounds policy are the
+     * executor row's checks, and the row carries no parameter record.
+     *
+     * D 类（ADR-E9）：两个操作数（数据、索引）一个输出；形状、int32 索引
+     * 类型与越界策略由执行器行检查，本行不携带参数记录。 */
         if ((node.input_count != 2U) || (node.output_count != 1U)) {
             return INFR_ERR_INVALID_ARGUMENT;
         }
@@ -1231,12 +1248,15 @@ infr_status translate_node(const infr_blob_graph* blob, const ShapeBinding* bind
             return status;
         }
     } else if (is_binary_op(op)) {
-        /* `p[0] == 1` is a per-channel factor form of the elementwise operators; the executor has
-         * no node for it (its binary validation demands equal extents), so it is refused rather
-         * than emitted as an equal-extent node that `infr_graph_init` would reject.
-         *
-         * `p[0] == 1` 是逐元素算子的逐通道因子形式；执行器没有对应的节点（它的二元校验要求等长），
-         * 所以按不支持拒绝，而不是发成一个等长节点、再让 `infr_graph_init` 拒绝。 */
+        /* `p[0] == 1` is a per-channel factor form of the elementwise operators;
+     * the executor has no node for it (its binary validation demands equal
+     * extents), so it is refused rather than emitted as an equal-extent node
+     * that `infr_graph_init` would reject.
+     *
+     * `p[0] == 1`
+     * 是逐元素算子的逐通道因子形式；执行器没有对应的节点（它的二元校验要求等长），
+     * 所以按不支持拒绝，而不是发成一个等长节点、再让 `infr_graph_init` 拒绝。
+     */
         if (node.params[0] != 0U) {
             return INFR_ERR_UNSUPPORTED;
         }
@@ -1262,13 +1282,16 @@ constexpr uint32_t kFoldMaxNodes = 4U;
 constexpr uint32_t kFoldMaxElements = 64U;
 constexpr uint32_t kFoldMaxTotalElements = 128U;
 
-/* Bounded P2 atomic constant folding. A record is foldable only when it is a single-node F32
- * ReLU over a constant input (an image constant or an earlier folded output), the output is a
- * non-constant F32 slot with the same shape, and the whole set fits the small budget. Exceeding
- * any bound disables the pass for the entire graph so the original tables are preserved.
+/* Bounded P2 atomic constant folding. A record is foldable only when it is a
+ * single-node F32 ReLU over a constant input (an image constant or an earlier
+ * folded output), the output is a non-constant F32 slot with the same shape,
+ * and the whole set fits the small budget. Exceeding any bound disables the
+ * pass for the entire graph so the original tables are preserved.
  *
- * 有界的 P2 原子常量折叠。只有当记录是作用在常量输入（映像常量或更早的折叠输出）上的单节点
- * F32 ReLU、输出为同形状的非常量 F32 槽，且整组折叠落在小预算内时才可折叠。任一边界超限都会
+ * 有界的 P2
+ * 原子常量折叠。只有当记录是作用在常量输入（映像常量或更早的折叠输出）上的单节点
+ * F32 ReLU、输出为同形状的非常量 F32
+ * 槽，且整组折叠落在小预算内时才可折叠。任一边界超限都会
  * 让整张图放弃折叠，从而保持原表。 */
 struct FoldSlots {
     uint32_t count{};
@@ -1293,13 +1316,14 @@ infr_status walk_translation(const infr_blob_graph* blob, const ShapeBinding* bi
         return INFR_ERR_INVALID_ARGUMENT;
     }
     /* An image that declares allowed shapes must name one at plan time; the
-     * unbound plan/build paths refuse it instead of silently planning the base
-     * slot geometry. The constants copy is geometry-independent (overrides never
-     * touch payload slots), so it passes `allow_unbound_shape_table`.
-     *
-     * 声明了允许形状的映像必须在计划期点名一个形状；未绑定的 plan/build 路径拒绝它，
-     * 而不是默默按基础槽几何规划。常量拷贝与几何无关（覆盖从不碰有载荷的槽），所以
-     * 它传 `allow_unbound_shape_table`。 */
+   * unbound plan/build paths refuse it instead of silently planning the base
+   * slot geometry. The constants copy is geometry-independent (overrides never
+   * touch payload slots), so it passes `allow_unbound_shape_table`.
+   *
+   * 声明了允许形状的映像必须在计划期点名一个形状；未绑定的 plan/build
+   * 路径拒绝它，
+   * 而不是默默按基础槽几何规划。常量拷贝与几何无关（覆盖从不碰有载荷的槽），所以
+   * 它传 `allow_unbound_shape_table`。 */
     if ((binding == nullptr) && !allow_unbound_shape_table && blob_has_shape_table(blob)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
@@ -1403,12 +1427,40 @@ bool dce_bit_is_set(const uint64_t* bits, uint32_t id) { return ((bits[id / 64U]
 
 void dce_set_bit(uint64_t* bits, uint32_t id) { bits[id / 64U] |= 1ULL << (id % 64U); }
 
-/* A1.4.3 reachability DCE analysis over the translated plan: output declarations are the roots,
- * and a raw node is live when any of its output slots is needed by a later node. Nodes are
- * translated in record order, so one reverse walk propagates need through a valid DAG. Declaration
- * records are retained; unreachable computation records are omitted from the live bitset and their
- * translated node count contributes to `dropped_node_count`. The bitset is consumed by the
- * DCE-aware emitter so the report and the emitted tables agree. */
+bool dce_mark_inputs(const VersionShape* shape, const uint8_t* at, const infr_blob_graph* blob, uint32_t in_count,
+                     uint64_t* needed) {
+    if (shape->variadic) {
+        for (uint32_t k = 0U; k < in_count; ++k) {
+            const uint32_t id = read_u32(at + shape->node_refs_offset + (k * 4U));
+            if (id >= blob->slot_count) {
+                return false;
+            }
+            dce_set_bit(needed, id);
+        }
+        return true;
+    }
+    const uint32_t operands[3] = {read_u32(at + kNodeInOffset), read_u32(at + kNodeWOffset),
+                                  read_u32(at + kNodeBOffset)};
+    for (uint32_t k = 0U; k < 3U; ++k) {
+        if (operands[k] == kNoSlot) {
+            continue;
+        }
+        if (operands[k] >= blob->slot_count) {
+            return false;
+        }
+        dce_set_bit(needed, operands[k]);
+    }
+    return true;
+}
+
+/* A1.4.3 reachability DCE analysis over the translated plan: output
+ * declarations are the roots, and a raw node is live when any of its output
+ * slots is needed by a later node. Nodes are translated in record order, so one
+ * reverse walk propagates need through a valid DAG. Declaration records are
+ * retained; unreachable computation records are omitted from the live bitset
+ * and their translated node count contributes to `dropped_node_count`. The
+ * bitset is consumed by the DCE-aware emitter so the report and the emitted
+ * tables agree. */
 bool plan_live_nodes(const infr_blob_graph* blob, uint64_t* live_nodes, uint32_t* dropped_out, FoldSlots* fold) {
     if ((blob == nullptr) || (live_nodes == nullptr) || (dropped_out == nullptr) || (fold == nullptr) ||
         (blob->ready == 0U) || (blob->slot_count > INFR_GRAPH_MAX_SLOTS) || (blob->node_count > INFR_GRAPH_MAX_NODES)) {
@@ -1438,31 +1490,16 @@ bool plan_live_nodes(const infr_blob_graph* blob, uint64_t* live_nodes, uint32_t
             continue;
         }
         has_output_decl = true;
+        uint32_t in_count = 0U;
         if (shape->variadic) {
-            const uint32_t in_count = at[kNodeInCountOffset];
+            in_count = at[kNodeInCountOffset];
             const uint32_t out_count = at[kNodeOutCountOffset];
             if ((in_count + out_count) > shape->ref_max) {
                 return false;
             }
-            for (uint32_t k = 0U; k < in_count; ++k) {
-                const uint32_t id = read_u32(at + shape->node_refs_offset + (k * 4U));
-                if (id >= blob->slot_count) {
-                    return false;
-                }
-                dce_set_bit(needed, id);
-            }
-        } else {
-            const uint32_t operands[3] = {read_u32(at + kNodeInOffset), read_u32(at + kNodeWOffset),
-                                          read_u32(at + kNodeBOffset)};
-            for (uint32_t k = 0U; k < 3U; ++k) {
-                if (operands[k] == kNoSlot) {
-                    continue;
-                }
-                if (operands[k] >= blob->slot_count) {
-                    return false;
-                }
-                dce_set_bit(needed, operands[k]);
-            }
+        }
+        if (!dce_mark_inputs(shape, at, blob, in_count, needed)) {
+            return false;
         }
     }
     if (!has_output_decl) {
@@ -1506,26 +1543,8 @@ bool plan_live_nodes(const infr_blob_graph* blob, uint64_t* live_nodes, uint32_t
         }
         if (live) {
             dce_set_bit(live_nodes, index);
-            if (shape->variadic) {
-                for (uint32_t k = 0U; k < in_count; ++k) {
-                    const uint32_t id = read_u32(at + shape->node_refs_offset + (k * 4U));
-                    if (id >= blob->slot_count) {
-                        return false;
-                    }
-                    dce_set_bit(needed, id);
-                }
-            } else {
-                const uint32_t operands[3] = {read_u32(at + kNodeInOffset), read_u32(at + kNodeWOffset),
-                                              read_u32(at + kNodeBOffset)};
-                for (uint32_t k = 0U; k < 3U; ++k) {
-                    if (operands[k] == kNoSlot) {
-                        continue;
-                    }
-                    if (operands[k] >= blob->slot_count) {
-                        return false;
-                    }
-                    dce_set_bit(needed, operands[k]);
-                }
+            if (!dce_mark_inputs(shape, at, blob, in_count, needed)) {
+                return false;
             }
             continue;
         }
@@ -1661,7 +1680,8 @@ bool plan_live_nodes(const infr_blob_graph* blob, uint64_t* live_nodes, uint32_t
 extern "C" {
 
 /**
- * @brief [en] Implements the public `infr_blob_graph_open` API declared in the header.
+ * @brief [en] Implements the public `infr_blob_graph_open` API declared in the
+ * header.
  * @brief [zh] 实现公共头中声明的 `infr_blob_graph_open` API。
  * @since 0.1.0
  * @attacher
@@ -1675,12 +1695,14 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
     uint32_t graph_len = byte_len;
     bool is_container = false;
 
-    /* A `.infr` is a container around a graph, but the ONNX importer writes the bare graph first
-     * and the container is wrapped around it afterwards, so both land here. The container check is
-     * tried first and its failure is not an error: it means "this one is already a graph".
-     *
-     * `.infr` 是套在图上的一层容器，但 ONNX 导入器先写裸图、之后才包容器，所以两种形态都会到
-     * 这里。先试容器，它失败不算错误——那只表示"这一份本来就是图"。 */
+    /* A `.infr` is a container around a graph, but the ONNX importer writes the
+   * bare graph first and the container is wrapped around it afterwards, so both
+   * land here. The container check is tried first and its failure is not an
+   * error: it means "this one is already a graph".
+   *
+   * `.infr` 是套在图上的一层容器，但 ONNX
+   * 导入器先写裸图、之后才包容器，所以两种形态都会到
+   * 这里。先试容器，它失败不算错误——那只表示"这一份本来就是图"。 */
     infr_container container{};
     if (infr_container_open(&container, bytes, byte_len, nullptr) == INFR_OK) {
         is_container = true;
@@ -1695,14 +1717,16 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
         graph = section.data;
         graph_len = section.size;
 
-        /* The plan hint is advisory, but a malformed plan-hint section is still malformed container
-         * data: refuse it at open so an image cannot carry a corrupt hint that every consumer
-         * silently ignores. UNSUPPORTED means "no structured hint" (empty, legacy INFRSEQ or an
-         * unknown schema), which stays advisory and does not block the graph.
-         *
-         * plan hint 是 advisory，但畸形的 plan-hint 段仍是畸形容器数据：在 open 时拒绝，避免映像带着
-         * 坏提示被所有消费者默默忽略。UNSUPPORTED 表示"没有结构化提示"（空、旧式 INFRSEQ 或未知
-         * schema），仍作为提示性内容，不阻止图打开。 */
+        /* The plan hint is advisory, but a malformed plan-hint section is still
+     * malformed container data: refuse it at open so an image cannot carry a
+     * corrupt hint that every consumer silently ignores. UNSUPPORTED means "no
+     * structured hint" (empty, legacy INFRSEQ or an unknown schema), which
+     * stays advisory and does not block the graph.
+     *
+     * plan hint 是 advisory，但畸形的 plan-hint 段仍是畸形容器数据：在 open
+     * 时拒绝，避免映像带着 坏提示被所有消费者默默忽略。UNSUPPORTED
+     * 表示"没有结构化提示"（空、旧式 INFRSEQ 或未知
+     * schema），仍作为提示性内容，不阻止图打开。 */
         infr_plan_hint hint{};
         hint.struct_size = sizeof(hint);
         if (infr_container_plan_hint(&container, &hint, nullptr) == INFR_ERR_INVALID_ARGUMENT) {
@@ -1728,18 +1752,20 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
         return INFR_ERR_UNSUPPORTED;
     }
 
-    /* Every record is a fixed size, so the declared counts have to fit in the section exactly
-     * before anything is walked. Checking the whole extent here is what lets the per-record
-     * readers below trust their own offsets.
-     *
-     * 每条记录都是定长，所以声明出来的条数必须在段内**恰好**放得下。在这里一次核对总长度，
-     * 下面的逐条读取才敢相信自己的偏移。 */
+    /* Every record is a fixed size, so the declared counts have to fit in the
+   * section exactly before anything is walked. Checking the whole extent here
+   * is what lets the per-record readers below trust their own offsets.
+   *
+   * 每条记录都是定长，所以声明出来的条数必须在段内**恰好**放得下。在这里一次核对总长度，
+   * 下面的逐条读取才敢相信自己的偏移。 */
     uint64_t extent = kHeaderSize;
     extent += static_cast<uint64_t>(node_count) * shape->node_size;
     for (uint32_t i = 0U; i < slot_count; ++i) {
-        /* Slot headers are not fixed enough to skip without walking: each one is followed by its
-         * own payload and possibly a per-channel table. The walk below validates as it goes.
-         * 槽头不能靠定长跳过：每条后面跟着自己的载荷、可能还有逐通道表。下面的遍历边走边校验。 */
+        /* Slot headers are not fixed enough to skip without walking: each one is
+     * followed by its own payload and possibly a per-channel table. The walk
+     * below validates as it goes.
+     * 槽头不能靠定长跳过：每条后面跟着自己的载荷、可能还有逐通道表。下面的遍历边走边校验。
+     */
         if (extent + shape->slot_header > graph_len) {
             return INFR_ERR_UNSUPPORTED;
         }
@@ -1768,14 +1794,14 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
 
     if (is_container) {
         /* A bounded shape table (structure class E, ADR-E9) is part of the
-         * container contract: the payload is validated before open succeeds, and
-         * every override must name a runtime slot (one without a payload), since
-         * a constant keeps the geometry its payload bytes define. An image with
-         * no shape table is untouched by this check.
-         *
-         * 有界形状表（结构 E 类，ADR-E9）是容器契约的一部分：载荷在 open 成功前
-         * 校验，每条覆盖必须点名一个运行期槽（无载荷的槽），因为常量保持其载荷字节
-         * 定义的几何。没有形状表的映像不受这条检查影响。 */
+     * container contract: the payload is validated before open succeeds, and
+     * every override must name a runtime slot (one without a payload), since
+     * a constant keeps the geometry its payload bytes define. An image with
+     * no shape table is untouched by this check.
+     *
+     * 有界形状表（结构 E 类，ADR-E9）是容器契约的一部分：载荷在 open 成功前
+     * 校验，每条覆盖必须点名一个运行期槽（无载荷的槽），因为常量保持其载荷字节
+     * 定义的几何。没有形状表的映像不受这条检查影响。 */
         const infr_status shape_table = infr_detail::validate_shape_table_slots(&container, &probe);
         if (shape_table != INFR_OK) {
             return shape_table;
@@ -1787,7 +1813,8 @@ infr_status infr_blob_graph_open(const void* bytes, uint32_t byte_len, infr_blob
 }
 
 /**
- * @brief [en] Implements the public `infr_blob_graph_slot` API declared in the header.
+ * @brief [en] Implements the public `infr_blob_graph_slot` API declared in the
+ * header.
  * @brief [zh] 实现公共头中声明的 `infr_blob_graph_slot` API。
  * @since 0.1.0
  * @attacher
@@ -1796,11 +1823,12 @@ infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, in
     if ((blob == nullptr) || (out == nullptr) || (blob->ready == 0U) || (index >= blob->slot_count)) {
         return INFR_ERR_INVALID_ARGUMENT;
     }
-    /* Walk past the node array, then past the slots before this one. Linear because a slot is only
-     * addressable through its own payload length -- the format keeps offsets implicit.
-     *
-     * 先跨过节点数组，再跨过本槽之前的那些槽。线性是因为一个槽只能通过自己的载荷长度定位——这个
-     * 格式的偏移是隐含的。 */
+    /* Walk past the node array, then past the slots before this one. Linear
+   * because a slot is only addressable through its own payload length -- the
+   * format keeps offsets implicit.
+   *
+   * 先跨过节点数组，再跨过本槽之前的那些槽。线性是因为一个槽只能通过自己的载荷长度定位——这个
+   * 格式的偏移是隐含的。 */
     const VersionShape* shape = version_shape(blob->version);
     if (shape == nullptr) {
         return INFR_ERR_UNSUPPORTED;
@@ -1818,8 +1846,9 @@ infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, in
 
     const uint8_t* slot_at = blob->graph + at;
     memset(out, 0, sizeof(*out));
-    /* Fixed 15-byte name field in the slot header; destination is name[16] zero-terminated below.
-     * slot 头里固定的 15 字节名称字段；目标 name[16] 在下方补零结尾。 */
+    /* Fixed 15-byte name field in the slot header; destination is name[16]
+   * zero-terminated below. slot 头里固定的 15 字节名称字段；目标 name[16]
+   * 在下方补零结尾。 */
     memcpy(out->name, slot_at + kSlotNameOffset, 15U); /* DevSkim: ignore DS121708 */
     out->name[15] = '\0';
 
@@ -1840,12 +1869,14 @@ infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, in
     for (uint32_t axis = 0U; axis < out->rank; ++axis) {
         elem_count *= out->dims[axis];
     }
-    /* A zero length is not an error: it is a slot the graph itself writes, and the format spells
-     * that as "no payload" rather than as a separate kind. Only a *present* payload has to agree
-     * with the declared dims -- the same rule the writer applies.
-     *
-     * 长度为 0 不是错误：那是图自己写的槽，格式用"没有载荷"来表达，而不是另设一种种类。只有
-     * **存在**的载荷才必须与声明的维度自洽——写入器用的也是这条规则。 */
+    /* A zero length is not an error: it is a slot the graph itself writes, and
+   * the format spells that as "no payload" rather than as a separate kind. Only
+   * a *present* payload has to agree with the declared dims -- the same rule
+   * the writer applies.
+   *
+   * 长度为 0
+   * 不是错误：那是图自己写的槽，格式用"没有载荷"来表达，而不是另设一种种类。只有
+   * **存在**的载荷才必须与声明的维度自洽——写入器用的也是这条规则。 */
     if ((out->byte_len != 0U) && (out->byte_len != (elem_count * width))) {
         return INFR_ERR_UNSUPPORTED;
     }
@@ -1864,9 +1895,9 @@ infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, in
         out->channel_count = read_u32(slot_at + kSlotChannelCountOffset);
         out->channel_scales =
             out->channel_count == 0U ? nullptr : reinterpret_cast<const float*>(slot_at + header + out->byte_len);
-        /* Quant wire codes come from the generated L0 table; a value absent from the
-         * manifest is refused instead of guessed. 量化线格式字来自生成的 L0 表；manifest
-         * 里没有的值直接拒绝，不靠猜。 */
+        /* Quant wire codes come from the generated L0 table; a value absent from
+     * the manifest is refused instead of guessed. 量化线格式字来自生成的 L0
+     * 表；manifest 里没有的值直接拒绝，不靠猜。 */
         bool quant_known = false;
         for (uint32_t q = 0U; q < kQuantCount; ++q) {
             if (kQuantRows[q].code == kind) {
@@ -1885,7 +1916,8 @@ infr_status infr_blob_graph_slot(const infr_blob_graph* blob, uint32_t index, in
 }
 
 /**
- * @brief [en] Implements the public `infr_blob_graph_node` API declared in the header.
+ * @brief [en] Implements the public `infr_blob_graph_node` API declared in the
+ * header.
  * @brief [zh] 实现公共头中声明的 `infr_blob_graph_node` API。
  * @since 0.1.0
  * @attacher
@@ -1926,14 +1958,16 @@ infr_status infr_blob_graph_node(const infr_blob_graph* blob, uint32_t index, in
             out->params[i] = read_u32(at + shape->node_params_offset + (i * 4U));
         }
     } else {
-        /* v2/v3 keep four named fields and drop the absent ones, which is the same rule `nodes()`
-         * in `blobfmt.py` applies: the layout on disk is `in`, `out`, `w`, `b`, and the operand
-         * list becomes `[in, w, b]` with the absent ones omitted. Reading position 1 as a weight
-         * would make the output slot an operand -- a mistake that only shows up as wrong numbers.
-         *
-         * v2/v3 保留四个具名字段、丢掉缺席的，与 `blobfmt.py` 的 `nodes()` 规则相同：磁盘上的布局是
-         * `in`、`out`、`w`、`b`，操作数列表变成 `[in, w, b]` 且省略缺席项。把第 1 位当权重读会让
-         * 输出槽变成操作数——这种错误只会以"数字不对"的形式出现。 */
+        /* v2/v3 keep four named fields and drop the absent ones, which is the same
+     * rule `nodes()` in `blobfmt.py` applies: the layout on disk is `in`,
+     * `out`, `w`, `b`, and the operand list becomes `[in, w, b]` with the
+     * absent ones omitted. Reading position 1 as a weight would make the output
+     * slot an operand -- a mistake that only shows up as wrong numbers.
+     *
+     * v2/v3 保留四个具名字段、丢掉缺席的，与 `blobfmt.py` 的 `nodes()`
+     * 规则相同：磁盘上的布局是 `in`、`out`、`w`、`b`，操作数列表变成 `[in, w,
+     * b]` 且省略缺席项。把第 1 位当权重读会让
+     * 输出槽变成操作数——这种错误只会以"数字不对"的形式出现。 */
         const uint32_t in_ref = read_u32(at + kNodeInOffset);
         const uint32_t out_ref = read_u32(at + kNodeOutOffset);
         const uint32_t w_ref = read_u32(at + kNodeWOffset);
@@ -1954,12 +1988,13 @@ infr_status infr_blob_graph_node(const infr_blob_graph* blob, uint32_t index, in
             out->params[i] = read_u32(at + shape->node_params_offset + (i * 4U));
         }
     }
-    /* The two words v6 appends. Older images get `1`, never `0`: a zero dilation would tell the
-     * gather a filter reads a single element, which is a silent wrong answer rather than a missing
-     * feature.
-     *
-     * v6 追加的两个词。旧映像是 `1`、不是 `0`：扩张为零会告诉采集“滤波器只读一个元素”，那是
-     * 静默的错误答案，而不是少了某个功能。 */
+    /* The two words v6 appends. Older images get `1`, never `0`: a zero dilation
+   * would tell the gather a filter reads a single element, which is a silent
+   * wrong answer rather than a missing feature.
+   *
+   * v6 追加的两个词。旧映像是 `1`、不是
+   * `0`：扩张为零会告诉采集“滤波器只读一个元素”，那是
+   * 静默的错误答案，而不是少了某个功能。 */
     out->dilation_h = 1U;
     out->dilation_w = 1U;
     if (shape->node_dilation_offset != 0U) {
@@ -1993,7 +2028,8 @@ infr_status plan_with_binding(const infr_blob_graph* blob, const ShapeBinding* b
 } // extern "C++"
 
 /**
- * @brief [en] Implements the public `infr_blob_graph_plan` API declared in the header.
+ * @brief [en] Implements the public `infr_blob_graph_plan` API declared in the
+ * header.
  * @brief [zh] 实现公共头中声明的 `infr_blob_graph_plan` API。
  * @since 0.1.0
  * @attacher
@@ -2006,7 +2042,8 @@ infr_status infr_blob_graph_plan(const infr_blob_graph* blob, infr_blob_plan* ou
 }
 
 /**
- * @brief [en] Implements the public `infr_blob_graph_plan_preflight` API declared in the header.
+ * @brief [en] Implements the public `infr_blob_graph_plan_preflight` API
+ * declared in the header.
  * @brief [zh] 实现公共头中声明的 `infr_blob_graph_plan_preflight` API。
  * @since 0.1.0
  * @attacher
@@ -2044,7 +2081,8 @@ infr_status infr_blob_graph_plan_preflight(const infr_blob_graph* blob, infr_pla
 }
 
 /**
- * @brief [en] Implements the public `infr_blob_graph_plan_report` API declared in the header.
+ * @brief [en] Implements the public `infr_blob_graph_plan_report` API declared
+ * in the header.
  * @brief [zh] 实现公共头中声明的 `infr_blob_graph_plan_report` API。
  * @since 0.1.0
  * @attacher
@@ -2123,12 +2161,14 @@ infr_status infr_blob_graph_plan_report(const infr_blob_graph* blob, const infr_
         }
         workspace_peak = plan.workspace_bytes;
     }
-    /* Caller-owned prepacked weight bytes the forward can reuse without a per-call pack:
-     * row-major F32 unquantized conv2d filters whose shape satisfies the tile4 multiples.
-     * Already-tiled filters need no caller prepack and are excluded.
-     *
-     * 前向无需每次调用重排即可复用的调用方预打包权重字节：行主序、F32、非量化、形状满足
-     * tile4 倍数条件的 conv2d 滤波器。已打包滤波器不再需要调用方预打包，因此排除。 */
+    /* Caller-owned prepacked weight bytes the forward can reuse without a
+   * per-call pack: row-major F32 unquantized conv2d filters whose shape
+   * satisfies the tile4 multiples. Already-tiled filters need no caller prepack
+   * and are excluded.
+   *
+   * 前向无需每次调用重排即可复用的调用方预打包权重字节：行主序、F32、非量化、形状满足
+   * tile4 倍数条件的 conv2d
+   * 滤波器。已打包滤波器不再需要调用方预打包，因此排除。 */
     uint32_t prepack_bytes = 0U;
     infr_blob_node decision_node{};
     for (uint32_t i = 0U; i < blob->node_count; ++i) {
@@ -2309,7 +2349,8 @@ infr_status build_tables(const infr_blob_graph* blob, const ShapeBinding* bindin
 } // extern "C++"
 
 /**
- * @brief [en] Implements the public `infr_blob_graph_build` API declared in the header.
+ * @brief [en] Implements the public `infr_blob_graph_build` API declared in the
+ * header.
  * @brief [zh] 实现公共头中声明的 `infr_blob_graph_build` API。
  * @since 0.1.0
  * @attacher
@@ -2330,7 +2371,8 @@ infr_status infr_blob_graph_build(const infr_blob_graph* blob, infr_graph_slot* 
 }
 
 /**
- * @brief [en] Implements the public `infr_blob_graph_build_plan` API declared in the header.
+ * @brief [en] Implements the public `infr_blob_graph_build_plan` API declared
+ * in the header.
  * @brief [zh] 实现公共头中声明的 `infr_blob_graph_build_plan` API。
  * @since 0.1.0
  * @attacher
@@ -2398,7 +2440,8 @@ infr_status infr_blob_graph_build_plan(const infr_blob_graph* blob, const infr_p
 }
 
 /**
- * @brief [en] Implements the public `infr_blob_graph_to_runtime` API declared in the header.
+ * @brief [en] Implements the public `infr_blob_graph_to_runtime` API declared
+ * in the header.
  * @brief [zh] 实现公共头中声明的 `infr_blob_graph_to_runtime` API。
  * @since 0.1.0
  * @attacher
@@ -2410,8 +2453,8 @@ infr_status infr_blob_graph_to_runtime(const infr_blob_graph* blob, infr_graph_s
     }
     if (blob_has_shape_table(blob)) {
         /* An image that declares allowed shapes must be planned with a shape
-         * bound; the raw-slot transcription path has no shape choice to make.
-         * 声明了允许形状的映像必须带着绑定形状规划；原始槽转录路径没有形状可选。 */
+     * bound; the raw-slot transcription path has no shape choice to make.
+     * 声明了允许形状的映像必须带着绑定形状规划；原始槽转录路径没有形状可选。 */
         return INFR_ERR_INVALID_ARGUMENT;
     }
     const uint32_t needed = infr_blob_graph_ref_capacity(blob);
@@ -2452,7 +2495,8 @@ infr_status infr_blob_graph_to_runtime(const infr_blob_graph* blob, infr_graph_s
 }
 
 /**
- * @brief [en] Implements the public `infr_blob_graph_constants_plan` API declared in the header.
+ * @brief [en] Implements the public `infr_blob_graph_constants_plan` API
+ * declared in the header.
  * @brief [zh] 实现公共头中声明的 `infr_blob_graph_constants_plan` API。
  * @since 0.1.0
  * @attacher
@@ -2515,9 +2559,10 @@ int32_t infr_blob_graph_constants_plan(const infr_blob_graph* blob, const infr_p
         if (destination == nullptr) {
             return static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT);
         }
-        /* slot.byte_len was validated by infr_blob_graph_slot against the blob bounds;
-         * destination is the graph slot of the same recorded geometry.
-         * slot.byte_len 已由 infr_blob_graph_slot 按 blob 边界校验；目标是同一几何记录的图 slot。 */
+        /* slot.byte_len was validated by infr_blob_graph_slot against the blob
+     * bounds; destination is the graph slot of the same recorded geometry.
+     * slot.byte_len 已由 infr_blob_graph_slot 按 blob
+     * 边界校验；目标是同一几何记录的图 slot。 */
         memcpy(destination, slot.payload, slot.byte_len); /* DevSkim: ignore DS121708 */
         copied += 1;
     }
@@ -2545,10 +2590,12 @@ int32_t infr_blob_graph_constants_plan(const infr_blob_graph* blob, const infr_p
     uint32_t slot_count = 0U;
     const infr_status status = walk_translation(blob, nullptr, sink, &slot_count, live_filter, fold_filter, true);
     if (status == INFR_ERR_UNSUPPORTED) {
-        /* A graph built by the raw transcription has no invented slots, and an image outside the
-         * translation's vocabulary keeps the payload copy it always had.
-         *
-         * 由原始誊本搭出的图没有自造槽；翻译词表之外的映像保留它一直有的那份载荷拷贝。 */
+        /* A graph built by the raw transcription has no invented slots, and an
+     * image outside the translation's vocabulary keeps the payload copy it
+     * always had.
+     *
+     * 由原始誊本搭出的图没有自造槽；翻译词表之外的映像保留它一直有的那份载荷拷贝。
+     */
         return copied;
     }
     if (status != INFR_OK) {
@@ -2558,7 +2605,8 @@ int32_t infr_blob_graph_constants_plan(const infr_blob_graph* blob, const infr_p
 }
 
 /**
- * @brief [en] Implements the public `infr_blob_graph_bind_external` API declared in the header.
+ * @brief [en] Implements the public `infr_blob_graph_bind_external` API
+ * declared in the header.
  * @brief [zh] 实现公共头中声明的 `infr_blob_graph_bind_external` API。
  * @since 0.1.0
  * @attacher
@@ -2594,13 +2642,13 @@ infr_status infr_blob_graph_bind_external(const infr_blob_graph* blob, const voi
     if (shape == nullptr) {
         return INFR_ERR_UNSUPPORTED;
     }
-    /* Validate every record and the caller's bytes before touching any slot, so a refused
-     * call leaves the table unchanged. Slot geometry is decoded directly rather than through
-     * an `infr_blob_slot` local (88 bytes): this TU is stack-gated and the binding loop needs
-     * only byte_len and element width.
-     * 先校验全部记录与调用方字节再写槽，因此被拒的调用不会改动槽表。槽几何直接解码而不
-     * 声明 `infr_blob_slot` 局部量（88 字节）：本翻译单元受栈门禁约束，绑定循环只需要
-     * byte_len 与元素宽度。 */
+    /* Validate every record and the caller's bytes before touching any slot, so a
+   * refused call leaves the table unchanged. Slot geometry is decoded directly
+   * rather than through an `infr_blob_slot` local (88 bytes): this TU is
+   * stack-gated and the binding loop needs only byte_len and element width.
+   * 先校验全部记录与调用方字节再写槽，因此被拒的调用不会改动槽表。槽几何直接解码而不
+   * 声明 `infr_blob_slot` 局部量（88
+   * 字节）：本翻译单元受栈门禁约束，绑定循环只需要 byte_len 与元素宽度。 */
     for (uint32_t i = 0U; i < count; ++i) {
         infr_external_weight record{};
         status = infr_container_external_at(&container, i, &record, nullptr);
@@ -2650,13 +2698,14 @@ infr_status infr_blob_graph_bind_external(const infr_blob_graph* blob, const voi
             if (record.length != expected) {
                 return INFR_ERR_INVALID_ARGUMENT;
             }
-            /* A payload-less slot is only a constant when no node writes it. Input/output
-             * declarations and produced runtime buffers name slots that nodes write, so an
-             * external record for one of those is refused rather than turning a writable buffer
-             * into caller-owned constant storage.
-             * 无载荷槽只有在没有任何节点写它时才是常量。input/output 声明与节点产出的运行期
-             * 缓冲都指向被写的槽，因此拒绝给它们绑定外部记录，而不是把可写缓冲变成调用方
-             * 拥有的常量存储。 */
+            /* A payload-less slot is only a constant when no node writes it.
+       * Input/output declarations and produced runtime buffers name slots that
+       * nodes write, so an external record for one of those is refused rather
+       * than turning a writable buffer into caller-owned constant storage.
+       * 无载荷槽只有在没有任何节点写它时才是常量。input/output
+       * 声明与节点产出的运行期
+       * 缓冲都指向被写的槽，因此拒绝给它们绑定外部记录，而不是把可写缓冲变成调用方
+       * 拥有的常量存储。 */
             for (uint32_t n = 0U; n < blob->node_count; ++n) {
                 const uint8_t* node_at = blob->graph + kHeaderSize + (static_cast<uint64_t>(n) * shape->node_size);
                 const uint32_t in_count = node_at[kNodeInCountOffset];
@@ -2704,7 +2753,8 @@ infr_status infr_blob_graph_bind_external(const infr_blob_graph* blob, const voi
 }
 
 /**
- * @brief [en] Implements the public `infr_blob_graph_constants` API declared in the header.
+ * @brief [en] Implements the public `infr_blob_graph_constants` API declared in
+ * the header.
  * @brief [zh] 实现公共头中声明的 `infr_blob_graph_constants` API。
  * @since 0.1.0
  * @attacher

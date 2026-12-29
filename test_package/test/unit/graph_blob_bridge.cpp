@@ -1,25 +1,34 @@
-// The public bridge from a decoded `.infr` image to a runnable graph: `plan`, `build`,
-// `infr_graph_init`, `constants`, run -- with no Python and no test-side translator.
+// The public bridge from a decoded `.infr` image to a runnable graph: `plan`,
+// `build`, `infr_graph_init`, `constants`, run -- with no Python and no
+// test-side translator.
 //
-// 从解出的 `.infr` 映像到可运行图的公开桥：`plan`、`build`、`infr_graph_init`、`constants`、运行
+// 从解出的 `.infr`
+// 映像到可运行图的公开桥：`plan`、`build`、`infr_graph_init`、`constants`、运行
 // ——不经过 Python，也没有测试侧的翻译器。
 //
 // What this file pins, beyond the numbers:
-//   * a fused activation becomes a chain: the producer writes a scratch slot the image never named,
+//   * a fused activation becomes a chain: the producer writes a scratch slot
+//   the image never named,
 //     and the chain writes the slot it did (`k2_conv_micro`'s two ReLUs);
-//   * `plan`'s `state_bytes` / `workspace_bytes` are real floors: a leg of exactly those sizes is
+//   * `plan`'s `state_bytes` / `workspace_bytes` are real floors: a leg of
+//   exactly those sizes is
 //     consumed to the byte by `infr_graph_init`;
-//   * per-channel scale tables are copied into the parameter arena the caller keeps alive
+//   * per-channel scale tables are copied into the parameter arena the caller
+//   keeps alive
 //     (`k2_i8_conv`), instead of being refused;
 //   * a zero-parameter image needs no parameter arena at all (`leaky_relu`);
-//   * every remaining operator's four-word record translates into the typed struct the executor
-//     reads (`k5_composed/*`, `k4_slice`, `matmul`, `transconv`, `fc_i4group`, `seg_head`),
-//     including the `output` declaration that names two answers;
-//   * every fused activation lowers into a runnable chain, including the counted constants of
+//   * every remaining operator's four-word record translates into the typed
+//   struct the executor
+//     reads (`k5_composed/*`, `k4_slice`, `matmul`, `transconv`, `fc_i4group`,
+//     `seg_head`), including the `output` declaration that names two answers;
+//   * every fused activation lowers into a runnable chain, including the
+//   counted constants of
 //     `relu_n1_to_1` and `hard_sigmoid`; `split` runs both halves;
-//   * the stateful operators reorder the image's operand list into the executor's (`lstm_fused`,
+//   * the stateful operators reorder the image's operand list into the
+//   executor's (`lstm_fused`,
 //     `svdf`, including the in-place state as the second output);
-//   * short capacities, null buffers, a misaligned arena, malformed records and the vocabulary the
+//   * short capacities, null buffers, a misaligned arena, malformed records and
+//   the vocabulary the
 //     executor has no row for are refused with the documented codes.
 #include <gtest/gtest.h>
 
@@ -90,10 +99,38 @@ bool build_and_init(Bridge* bridge, std::size_t workspace_headroom) {
                            &bridge->state) == INFR_OK;
 }
 
-/* A tiny v4 encoder so a test can put one node in front of the bridge without a fixture: slots with
- * no payload are runtime buffers, and every node spells its operands as two lists.
+struct ReuseGraph {
+    std::vector<infr_graph_slot> slots;
+    std::vector<infr_graph_node> nodes;
+    std::vector<std::uint32_t> edges;
+    std::vector<std::uint8_t> workspace_storage;
+    infr_workspace workspace{};
+    infr_graph graph{};
+
+    bool build(const infr_blob_graph& blob, const infr_plan_report& report) {
+        slots.resize(report.slot_count);
+        nodes.resize(report.node_count);
+        edges.resize(report.edge_count);
+        if (infr_blob_graph_build(&blob, slots.data(), report.slot_count, nodes.data(), report.node_count, edges.data(),
+                                  report.edge_count, nullptr, 0U) != INFR_OK) {
+            return false;
+        }
+        workspace_storage.assign(report.workspace_peak, 0U);
+        if (infr_workspace_init(&workspace, workspace_storage.data(), workspace_storage.size()) != INFR_OK) {
+            return false;
+        }
+        return infr_graph_init_ex(&graph, INFR_GRAPH_EVAL, slots.data(), report.slot_count, nodes.data(),
+                                  report.node_count, &workspace, nullptr, nullptr,
+                                  static_cast<std::uint32_t>(INFR_GRAPH_INIT_REUSE_WORKSPACE)) == INFR_OK;
+    }
+};
+
+/* A tiny v4 encoder so a test can put one node in front of the bridge without a
+ * fixture: slots with no payload are runtime buffers, and every node spells its
+ * operands as two lists.
  *
- * 一个极小的 v4 编码器，让测试不必准备夹具就能把一条节点送进公开桥：没有载荷的槽是运行期
+ * 一个极小的 v4
+ * 编码器，让测试不必准备夹具就能把一条节点送进公开桥：没有载荷的槽是运行期
  * 缓冲，每条节点用两张表拼出操作数。 */
 constexpr std::uint8_t kOpInput = 0U;
 constexpr std::uint8_t kOpOutput = 28U;
@@ -256,14 +293,15 @@ TEST(GraphBlobBridge, K2LowersActivationsAndReproducesTheCommittedExpectation) {
     Bridge b{};
     ASSERT_TRUE(open_and_plan(bytes, &b));
 
-    EXPECT_EQ(14U, b.plan.slot_count);      /* 12 image slots + one scratch per fused ReLU */
-    EXPECT_EQ(8U, b.plan.node_count);       /* 6 records + one lowered ReLU node each */
-    EXPECT_EQ(21U, b.plan.edge_count);      /* 17 record refs + 2 * (1 in + 1 out) */
-    EXPECT_EQ(140U, b.plan.param_bytes);    /* conv @0 (52), pool @56 (28), conv @88 (52) */
-    EXPECT_EQ(1640U, b.plan.state_bytes);   /* six parameter slots */
+    EXPECT_EQ(14U, b.plan.slot_count);         /* 12 image slots + one scratch per fused ReLU */
+    EXPECT_EQ(8U, b.plan.node_count);          /* 6 records + one lowered ReLU node each */
+    EXPECT_EQ(21U, b.plan.edge_count);         /* 17 record refs + 2 * (1 in + 1 out) */
+    EXPECT_EQ(140U, b.plan.param_bytes);       /* conv @0 (52), pool @56 (28), conv @88 (52) */
+    EXPECT_EQ(1640U, b.plan.state_bytes);      /* six parameter slots */
     EXPECT_EQ(27752U, b.plan.workspace_bytes); /* ten runtime slots + two scratch copies */
 
-    /* The floors are exact, not optimistic: `infr_graph_init` consumes every byte they report. */
+    /* The floors are exact, not optimistic: `infr_graph_init` consumes every byte
+   * they report. */
     std::vector<std::uint8_t> exact_ws(b.plan.workspace_bytes, 0U);
     std::vector<std::uint8_t> exact_state(b.plan.state_bytes, 0U);
     infr_workspace exact_workspace{};
@@ -284,13 +322,12 @@ TEST(GraphBlobBridge, K2LowersActivationsAndReproducesTheCommittedExpectation) {
     exact.nodes.resize(b.plan.node_count);
     exact.edges.resize(b.plan.edge_count);
     exact.params.resize((static_cast<std::size_t>(b.plan.param_bytes) + 7U) / 8U);
-    ASSERT_EQ(INFR_OK, infr_blob_graph_build(&exact.blob, exact.slots.data(), exact.plan.slot_count,
-                                             exact.nodes.data(), exact.plan.node_count, exact.edges.data(),
-                                             exact.plan.edge_count, static_cast<void*>(exact.params.data()),
-                                             exact.plan.param_bytes));
-    ASSERT_EQ(INFR_OK, infr_graph_init(&exact.graph, INFR_GRAPH_EVAL, exact.slots.data(), exact.plan.slot_count,
-                                       exact.nodes.data(), exact.plan.node_count, &exact.workspace, nullptr,
-                                       &exact.state));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_build(&exact.blob, exact.slots.data(), exact.plan.slot_count, exact.nodes.data(),
+                                             exact.plan.node_count, exact.edges.data(), exact.plan.edge_count,
+                                             static_cast<void*>(exact.params.data()), exact.plan.param_bytes));
+    ASSERT_EQ(INFR_OK,
+              infr_graph_init(&exact.graph, INFR_GRAPH_EVAL, exact.slots.data(), exact.plan.slot_count,
+                              exact.nodes.data(), exact.plan.node_count, &exact.workspace, nullptr, &exact.state));
     EXPECT_EQ(static_cast<std::size_t>(b.plan.workspace_bytes), infr_workspace_used(&exact.workspace));
     EXPECT_EQ(static_cast<std::size_t>(b.plan.state_bytes), infr_state_used(&exact.state));
 
@@ -305,7 +342,8 @@ TEST(GraphBlobBridge, K2LowersActivationsAndReproducesTheCommittedExpectation) {
     ASSERT_STREQ("mean", b.nodes[6].op);
     ASSERT_STREQ("fc", b.nodes[7].op);
 
-    /* Producer writes the scratch slot (12), and the chain writes the image's slot (1). */
+    /* Producer writes the scratch slot (12), and the chain writes the image's
+   * slot (1). */
     ASSERT_EQ(1U, b.nodes[1].output_count);
     EXPECT_EQ(12U, b.nodes[1].outputs[0]);
     ASSERT_NE(nullptr, b.nodes[1].params);
@@ -420,8 +458,9 @@ TEST(GraphBlobBridge, PerChannelScaleTablesAreCopiedIntoTheArenaAndTheI8ChainRun
     EXPECT_EQ(7U, b.plan.slot_count);
     EXPECT_EQ(3U, b.plan.node_count);
     EXPECT_EQ(9U, b.plan.edge_count);
-    EXPECT_EQ(140U, b.plan.param_bytes);  /* two 12-byte tables, then two 52-byte conv structs */
-    EXPECT_EQ(108U, b.plan.state_bytes);  /* 54->56, 12, 27->28, 12 */
+    EXPECT_EQ(140U, b.plan.param_bytes); /* two 12-byte tables, then two 52-byte
+                                          conv structs */
+    EXPECT_EQ(108U, b.plan.state_bytes); /* 54->56, 12, 27->28, 12 */
     EXPECT_EQ(108U, b.plan.workspace_bytes);
 
     ASSERT_TRUE(build_and_init(&b, 1U << 20U));
@@ -490,10 +529,13 @@ TEST(GraphBlobBridge, EveryFusedActivationLowersToARunnableChain) {
         int expected_constants;
     };
     const Case kCases[] = {
-        {"relu", kActRelu, 4U, 4U, 0},           {"relu6", kActRelu6, 4U, 4U, 0},
-        {"tanh", kActTanh, 4U, 4U, 0},           {"hard_swish", kActHardSwish, 4U, 4U, 0},
+        {"relu", kActRelu, 4U, 4U, 0},
+        {"relu6", kActRelu6, 4U, 4U, 0},
+        {"tanh", kActTanh, 4U, 4U, 0},
+        {"hard_swish", kActHardSwish, 4U, 4U, 0},
         {"hard_sigmoid", kActHardSigmoid, 8U, 6U, 2},
-        {"sigmoid", kActSigmoid, 4U, 4U, 0},     {"relu_n1_to_1", kActReluN1To1, 7U, 5U, 2},
+        {"sigmoid", kActSigmoid, 4U, 4U, 0},
+        {"relu_n1_to_1", kActReluN1To1, 7U, 5U, 2},
     };
     for (const Case& item : kCases) {
         SCOPED_TRACE(item.act);
@@ -561,8 +603,7 @@ TEST(GraphBlobBridge, ActivationNodeCopiesOnNoneAndRunsSigmoid) {
         act.act = item.code;
         act.inputs = {0U};
         act.outputs = {1U};
-        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
-                                        {input_node(0U), act});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)}, {input_node(0U), act});
         Bridge b{};
         ASSERT_TRUE(open_and_plan(bytes, &b));
         EXPECT_EQ(2U, b.plan.slot_count);
@@ -591,8 +632,8 @@ TEST(GraphBlobBridge, SplitTranscribesAndProducesBothHalves) {
     split.op = kOpSplit;
     split.inputs = {0U};
     split.outputs = {1U, 2U};
-    const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("y0", 2U), runtime_slot("y1", 2U)},
-                                    {input_node(0U), split});
+    const auto bytes =
+        make_v4_blob({runtime_slot("x", 4U), runtime_slot("y0", 2U), runtime_slot("y1", 2U)}, {input_node(0U), split});
     Bridge b{};
     ASSERT_TRUE(open_and_plan(bytes, &b));
     EXPECT_EQ(3U, b.plan.slot_count);
@@ -674,13 +715,14 @@ TEST(GraphBlobBridge, LstmFusedAndSvdfTranslateTheirTypedParameters) {
         EXPECT_EQ(2U, b.plan.node_count);
         EXPECT_EQ(8U, b.plan.edge_count);
         EXPECT_EQ(12U, b.plan.param_bytes);
-        /* `svdf_state` is a persistent runtime slot, so its 24 bytes are now on the state leg
-         * (48 -> 72) rather than the workspace leg (44 -> 20). The flag was read into
-         * `infr_blob_slot` but dropped before the graph; this expectation moves with the fix.
-         *
-         * `svdf_state` 是持久运行期槽，因此它的 24 字节现在记在持久腿（48 -> 72）而不是工作区腿
-         * （44 -> 20）。这个标志原先读进 `infr_blob_slot` 却在进入图之前被丢掉；这条期望随修复
-         * 一起移动。 */
+        /* `svdf_state` is a persistent runtime slot, so its 24 bytes are now on the
+     * state leg (48 -> 72) rather than the workspace leg (44 -> 20). The flag
+     * was read into `infr_blob_slot` but dropped before the graph; this
+     * expectation moves with the fix.
+     *
+     * `svdf_state` 是持久运行期槽，因此它的 24 字节现在记在持久腿（48 ->
+     * 72）而不是工作区腿 （44 -> 20）。这个标志原先读进 `infr_blob_slot`
+     * 却在进入图之前被丢掉；这条期望随修复 一起移动。 */
         EXPECT_EQ(72U, b.plan.state_bytes);
         EXPECT_EQ(20U, b.plan.workspace_bytes);
         ASSERT_TRUE(build_and_init(&b, 1U << 20U));
@@ -793,7 +835,7 @@ TEST(GraphBlobBridge, SegHeadDeclaresTwoOutputsAndEachIsItsOwnAnswer) {
     EXPECT_EQ(7U, b.plan.slot_count);
     EXPECT_EQ(5U, b.plan.node_count);
     EXPECT_EQ(12U, b.plan.edge_count);
-    EXPECT_EQ(148U, b.plan.param_bytes);  /* conv @0, transpose_conv @56, conv @96 */
+    EXPECT_EQ(148U, b.plan.param_bytes); /* conv @0, transpose_conv @56, conv @96 */
     EXPECT_EQ(168U, b.plan.state_bytes);
     EXPECT_EQ(864U, b.plan.workspace_bytes);
     ASSERT_TRUE(build_and_init(&b, 1U << 20U));
@@ -869,8 +911,8 @@ TEST(GraphBlobBridge, RefusesShortCapacitiesBadArgumentsAndUnsupportedImages) {
               infr_blob_graph_build(&b.blob, slots.data(), b.plan.slot_count, nodes.data(), b.plan.node_count,
                                     edges.data(), b.plan.edge_count, param_begin, b.plan.param_bytes - 1U));
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
-              infr_blob_graph_build(&b.blob, nullptr, b.plan.slot_count, nodes.data(), b.plan.node_count,
-                                    edges.data(), b.plan.edge_count, param_begin, b.plan.param_bytes));
+              infr_blob_graph_build(&b.blob, nullptr, b.plan.slot_count, nodes.data(), b.plan.node_count, edges.data(),
+                                    b.plan.edge_count, param_begin, b.plan.param_bytes));
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
               infr_blob_graph_build(&b.blob, slots.data(), b.plan.slot_count, nodes.data(), b.plan.node_count,
                                     edges.data(), b.plan.edge_count, nullptr, b.plan.param_bytes));
@@ -889,7 +931,8 @@ TEST(GraphBlobBridge, RefusesShortCapacitiesBadArgumentsAndUnsupportedImages) {
     ASSERT_EQ(INFR_OK, infr_blob_graph_open(per_channel.data(), static_cast<std::uint32_t>(per_channel.size()),
                                             &per_channel_blob));
     EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan(&per_channel_blob, &scratch))
-        << "`div` with p[0] == 1 is a per-channel factor form with no executor node";
+        << "`div` with p[0] == 1 is a per-channel factor form with no executor "
+           "node";
 
     const auto onnx = read_bytes(kat_dir("onnx_subset") + "/model.blob");
     infr_blob_graph onnx_blob{};
@@ -914,8 +957,7 @@ TEST(GraphBlobBridge, RefusesShortCapacitiesBadArgumentsAndUnsupportedImages) {
 TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
     auto plan_status = [](const std::vector<unsigned char>& image, infr_blob_plan* plan) {
         infr_blob_graph blob{};
-        const infr_status opened =
-            infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob);
+        const infr_status opened = infr_blob_graph_open(image.data(), static_cast<std::uint32_t>(image.size()), &blob);
         if (opened != INFR_OK) {
             return opened;
         }
@@ -929,8 +971,7 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         conv.op = kOpConv2d;
         conv.inputs = {0U};
         conv.outputs = {1U};
-        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
-                                        {input_node(0U), conv});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)}, {input_node(0U), conv});
         EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "conv2d with one input";
     }
     {
@@ -938,9 +979,8 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         conv.op = kOpConv2d;
         conv.inputs = {0U, 1U};
         conv.outputs = {2U};
-        const auto bytes = make_v4_blob(
-            {runtime_slot("x", 4U), runtime_slot("w", 4U), runtime_slot("out", 4U)},
-            {input_node(0U), input_node(1U), conv});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("w", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), input_node(1U), conv});
         EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "conv2d with rank-1 operands";
     }
     {
@@ -948,16 +988,14 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         conv.op = kOpConv2d;
         conv.inputs = {0U, 99U};
         conv.outputs = {1U};
-        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
-                                        {input_node(0U), conv});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)}, {input_node(0U), conv});
         EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "conv2d with a dangling filter";
     }
     {
         SyntheticNode pool;
         pool.op = kOpMaxPool2d;
         pool.outputs = {1U};
-        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
-                                        {input_node(0U), pool});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)}, {input_node(0U), pool});
         EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "max_pool2d with no input";
     }
     {
@@ -965,8 +1003,7 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         pool.op = kOpMaxPool2d;
         pool.inputs = {0U};
         pool.outputs = {1U};
-        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
-                                        {input_node(0U), pool});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)}, {input_node(0U), pool});
         EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "max_pool2d on rank 1";
     }
     {
@@ -975,16 +1012,14 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         transpose.inputs = {0U};
         transpose.outputs = {1U};
         transpose.params[0] = 5U;
-        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
-                                        {input_node(0U), transpose});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)}, {input_node(0U), transpose});
         EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "transpose rank above the maximum";
     }
     {
         SyntheticNode pad;
         pad.op = kOpPad;
         pad.outputs = {1U};
-        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
-                                        {input_node(0U), pad});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)}, {input_node(0U), pad});
         EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "pad with no input";
     }
     {
@@ -993,8 +1028,7 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         resize.inputs = {0U};
         resize.outputs = {1U};
         resize.params[0] = 2U;
-        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
-                                        {input_node(0U), resize});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)}, {input_node(0U), resize});
         EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "resize mode above bilinear";
     }
     {
@@ -1002,8 +1036,7 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         tconv.op = kOpTransposeConv;
         tconv.inputs = {0U};
         tconv.outputs = {1U};
-        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
-                                        {input_node(0U), tconv});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)}, {input_node(0U), tconv});
         EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "transpose_conv with one input";
     }
     {
@@ -1011,9 +1044,8 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         tconv.op = kOpTransposeConv;
         tconv.inputs = {0U, 1U};
         tconv.outputs = {2U};
-        const auto bytes = make_v4_blob(
-            {runtime_slot("x", 4U), runtime_slot("w", 4U), runtime_slot("out", 4U)},
-            {input_node(0U), input_node(1U), tconv});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("w", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), input_node(1U), tconv});
         EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "transpose_conv on rank 1";
     }
 
@@ -1030,9 +1062,8 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         add.act = 250U;
         add.inputs = {0U, 1U};
         add.outputs = {2U};
-        const auto bytes = make_v4_blob(
-            {runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U)},
-            {input_node(0U), input_node(1U), add});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), input_node(1U), add});
         EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "unknown activation code";
     }
     {
@@ -1041,9 +1072,8 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         add.act = kActSignBit;
         add.inputs = {0U, 1U};
         add.outputs = {2U};
-        const auto bytes = make_v4_blob(
-            {runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U)},
-            {input_node(0U), input_node(1U), add});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), input_node(1U), add});
         EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "sign_bit has no lowering";
     }
     {
@@ -1054,9 +1084,8 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         add.outputs = {2U};
         SyntheticSlot quantized = runtime_slot("out", 4U);
         quantized.dtype = 2U;
-        const auto bytes = make_v4_blob(
-            {runtime_slot("x", 4U), runtime_slot("y", 4U), quantized},
-            {input_node(0U), input_node(1U), add});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("y", 4U), quantized},
+                                        {input_node(0U), input_node(1U), add});
         EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "relu6 needs an fp32 output";
     }
     {
@@ -1065,10 +1094,9 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         add.act = kActRelu;
         add.inputs = {0U, 1U};
         add.outputs = {2U, 3U};
-        const auto bytes =
-            make_v4_blob({runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U),
-                          runtime_slot("out2", 4U)},
-                         {input_node(0U), input_node(1U), add});
+        const auto bytes = make_v4_blob(
+            {runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U), runtime_slot("out2", 4U)},
+            {input_node(0U), input_node(1U), add});
         EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "a fused node has one output";
     }
     {
@@ -1077,9 +1105,8 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         add.act = kActRelu;
         add.inputs = {0U, 1U};
         add.outputs = {99U};
-        const auto bytes = make_v4_blob(
-            {runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U)},
-            {input_node(0U), input_node(1U), add});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), input_node(1U), add});
         EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "a dangling fused output";
     }
     {
@@ -1088,9 +1115,8 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         act.act = kActRelu;
         act.inputs = {0U, 1U};
         act.outputs = {2U};
-        const auto bytes = make_v4_blob(
-            {runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U)},
-            {input_node(0U), input_node(1U), act});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("y", 4U), runtime_slot("out", 4U)},
+                                        {input_node(0U), input_node(1U), act});
         EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "an activation takes one input";
     }
     {
@@ -1099,8 +1125,7 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         act.act = kActSignBit;
         act.inputs = {0U};
         act.outputs = {1U};
-        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
-                                        {input_node(0U), act});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)}, {input_node(0U), act});
         EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "sign_bit has no lowering";
     }
     {
@@ -1109,8 +1134,7 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         act.act = kActRelu;
         act.inputs = {0U};
         act.outputs = {99U};
-        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)},
-                                        {input_node(0U), act});
+        const auto bytes = make_v4_blob({runtime_slot("x", 4U), runtime_slot("out", 4U)}, {input_node(0U), act});
         EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, plan_status(bytes, &scratch)) << "a dangling activation output";
     }
     {
@@ -1166,7 +1190,8 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         EXPECT_EQ(INFR_ERR_UNSUPPORTED, plan_status(bytes, &scratch)) << "unknown quantisation kind";
     }
 
-    /* Decoder-level refusals: header, magic, version, extent, and an unknown opcode. */
+    /* Decoder-level refusals: header, magic, version, extent, and an unknown
+   * opcode. */
     {
         const unsigned char tiny[4] = {0U, 0U, 0U, 0U};
         infr_blob_graph blob{};
@@ -1237,26 +1262,19 @@ TEST(GraphBlobBridge, RefusesMalformedSyntheticRecords) {
         EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_slot_index(&blob, "missing", &index));
         EXPECT_EQ(0U, infr_blob_graph_ref_capacity(nullptr));
         EXPECT_EQ(0U, infr_blob_graph_ref_capacity(&unopened));
-        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_build(&unopened, nullptr, 0U, nullptr, 0U, nullptr, 0U,
-                                                                   nullptr, 0U));
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+                  infr_blob_graph_build(&unopened, nullptr, 0U, nullptr, 0U, nullptr, 0U, nullptr, 0U));
         std::vector<infr_graph_slot> slots(1U);
         std::vector<infr_graph_node> nodes(1U);
         uint32_t refs[1] = {0U};
-        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
-                  infr_blob_graph_to_runtime(nullptr, slots.data(), nodes.data(), refs, 1U));
-        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
-                  infr_blob_graph_to_runtime(&blob, nullptr, nodes.data(), refs, 1U));
-        EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL,
-                  infr_blob_graph_to_runtime(&blob, slots.data(), nodes.data(), refs, 0U));
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_to_runtime(nullptr, slots.data(), nodes.data(), refs, 1U));
+        EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_to_runtime(&blob, nullptr, nodes.data(), refs, 1U));
+        EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL, infr_blob_graph_to_runtime(&blob, slots.data(), nodes.data(), refs, 0U));
         infr_graph graph{};
-        EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT),
-                  infr_blob_graph_constants(&blob, &graph));
-        EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT),
-                  infr_blob_graph_constants(nullptr, &graph));
-        EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT),
-                  infr_blob_graph_constants(&blob, nullptr));
-        EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT),
-                  infr_blob_graph_constants(&unopened, &graph));
+        EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT), infr_blob_graph_constants(&blob, &graph));
+        EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT), infr_blob_graph_constants(nullptr, &graph));
+        EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT), infr_blob_graph_constants(&blob, nullptr));
+        EXPECT_EQ(static_cast<int32_t>(INFR_ERR_INVALID_ARGUMENT), infr_blob_graph_constants(&unopened, &graph));
     }
 }
 
@@ -1266,8 +1284,7 @@ TEST(GraphBlobBridge, PlanPreflightReportsNeedsAgainstProfileCaps) {
 
     const auto fits_bytes = make_v4_blob({runtime_slot("x", 4U)}, {input_node(0U)});
     infr_blob_graph fits{};
-    ASSERT_EQ(INFR_OK, infr_blob_graph_open(fits_bytes.data(), static_cast<std::uint32_t>(fits_bytes.size()),
-                                            &fits));
+    ASSERT_EQ(INFR_OK, infr_blob_graph_open(fits_bytes.data(), static_cast<std::uint32_t>(fits_bytes.size()), &fits));
     infr_plan_preflight fitting{};
     ASSERT_EQ(INFR_OK, infr_blob_graph_plan_preflight(&fits, &fitting));
     EXPECT_EQ(static_cast<std::uint32_t>(sizeof(infr_plan_preflight)), fitting.struct_size);
@@ -1279,8 +1296,9 @@ TEST(GraphBlobBridge, PlanPreflightReportsNeedsAgainstProfileCaps) {
     EXPECT_EQ(0U, fitting.deficit_slots);
     EXPECT_EQ(0U, fitting.deficit_nodes);
 
-    /* The same 33-slot/33-node blob is accepted by the default profile and refused by the
-     * 32-slot profile; the branch follows the caps compiled into this test binary. */
+    /* The same 33-slot/33-node blob is accepted by the default profile and
+   * refused by the 32-slot profile; the branch follows the caps compiled into
+   * this test binary. */
     constexpr std::uint32_t kProbeSlots = 33U;
     std::vector<SyntheticSlot> probe_slots;
     std::vector<SyntheticNode> probe_nodes;
@@ -1290,8 +1308,8 @@ TEST(GraphBlobBridge, PlanPreflightReportsNeedsAgainstProfileCaps) {
     }
     const auto probe_bytes = make_v4_blob(probe_slots, probe_nodes);
     infr_blob_graph probe_blob{};
-    ASSERT_EQ(INFR_OK, infr_blob_graph_open(probe_bytes.data(), static_cast<std::uint32_t>(probe_bytes.size()),
-                                            &probe_blob));
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_open(probe_bytes.data(), static_cast<std::uint32_t>(probe_bytes.size()), &probe_blob));
     infr_blob_plan probe_plan{};
     infr_plan_preflight probe_preflight{};
     if (profile.graph_max_slots >= kProbeSlots && profile.graph_max_nodes >= kProbeSlots) {
@@ -1323,8 +1341,8 @@ TEST(GraphBlobBridge, PlanPreflightReportsNeedsAgainstProfileCaps) {
     }
     const auto over_bytes = make_v4_blob(slots, nodes);
     infr_blob_graph too_large{};
-    ASSERT_EQ(INFR_OK, infr_blob_graph_open(over_bytes.data(), static_cast<std::uint32_t>(over_bytes.size()),
-                                            &too_large));
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_open(over_bytes.data(), static_cast<std::uint32_t>(over_bytes.size()), &too_large));
     infr_blob_plan strict{};
     EXPECT_EQ(INFR_ERR_UNSUPPORTED, infr_blob_graph_plan(&too_large, &strict));
     infr_plan_preflight preflight{};
@@ -1377,7 +1395,7 @@ TEST(GraphBlobBridge, PlanReportP1ReusesNonOverlappingWorkspaceSlots) {
 TEST(GraphBlobBridge, PlanReportP2DropsUnreachableTranslatedNodes) {
     ASSERT_EQ(INFR_OK, infr_kernel_init());
     std::vector<SyntheticSlot> slots = {
-        runtime_slot("x", 1U), runtime_slot("y", 1U),    runtime_slot("out", 1U),
+        runtime_slot("x", 1U),  runtime_slot("y", 1U),  runtime_slot("out", 1U),
         runtime_slot("d1", 1U), runtime_slot("d2", 1U),
     };
     std::vector<SyntheticNode> nodes;
@@ -1433,45 +1451,37 @@ TEST(GraphBlobBridge, PlanReportP2DropsUnreachableTranslatedNodes) {
     std::vector<infr_graph_node> graph_nodes(p2.node_count);
     std::vector<std::uint32_t> edge_storage(p2.edge_count);
     infr_blob_graph unopened{};
-    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_build_plan(nullptr, &options, graph_slots.data(),
-                                                                    p2.slot_count, graph_nodes.data(),
-                                                                    p2.node_count, edge_storage.data(),
-                                                                    p2.edge_count, nullptr, 0U));
-    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_build_plan(&unopened, &options, graph_slots.data(),
-                                                                    p2.slot_count, graph_nodes.data(),
-                                                                    p2.node_count, edge_storage.data(),
-                                                                    p2.edge_count, nullptr, 0U));
-    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT, infr_blob_graph_build_plan(&blob, &options, nullptr, p2.slot_count,
-                                                                    graph_nodes.data(), p2.node_count,
-                                                                    edge_storage.data(), p2.edge_count, nullptr,
-                                                                    0U));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              infr_blob_graph_build_plan(nullptr, &options, graph_slots.data(), p2.slot_count, graph_nodes.data(),
+                                         p2.node_count, edge_storage.data(), p2.edge_count, nullptr, 0U));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              infr_blob_graph_build_plan(&unopened, &options, graph_slots.data(), p2.slot_count, graph_nodes.data(),
+                                         p2.node_count, edge_storage.data(), p2.edge_count, nullptr, 0U));
+    EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
+              infr_blob_graph_build_plan(&blob, &options, nullptr, p2.slot_count, graph_nodes.data(), p2.node_count,
+                                         edge_storage.data(), p2.edge_count, nullptr, 0U));
     EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL,
-              infr_blob_graph_build_plan(&blob, &options, graph_slots.data(), p2.slot_count - 1U,
-                                         graph_nodes.data(), p2.node_count, edge_storage.data(), p2.edge_count,
-                                         nullptr, 0U));
+              infr_blob_graph_build_plan(&blob, &options, graph_slots.data(), p2.slot_count - 1U, graph_nodes.data(),
+                                         p2.node_count, edge_storage.data(), p2.edge_count, nullptr, 0U));
     EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL,
-              infr_blob_graph_build_plan(&blob, &options, graph_slots.data(), p2.slot_count,
-                                         graph_nodes.data(), p2.node_count - 1U, edge_storage.data(),
-                                         p2.edge_count, nullptr, 0U));
+              infr_blob_graph_build_plan(&blob, &options, graph_slots.data(), p2.slot_count, graph_nodes.data(),
+                                         p2.node_count - 1U, edge_storage.data(), p2.edge_count, nullptr, 0U));
     EXPECT_EQ(INFR_ERR_BUFFER_TOO_SMALL,
-              infr_blob_graph_build_plan(&blob, &options, graph_slots.data(), p2.slot_count,
-                                         graph_nodes.data(), p2.node_count, edge_storage.data(),
-                                         p2.edge_count - 1U, nullptr, 0U));
+              infr_blob_graph_build_plan(&blob, &options, graph_slots.data(), p2.slot_count, graph_nodes.data(),
+                                         p2.node_count, edge_storage.data(), p2.edge_count - 1U, nullptr, 0U));
     infr_plan_options bad_options{};
     bad_options.struct_size = 1U;
     EXPECT_EQ(INFR_ERR_INVALID_ARGUMENT,
-              infr_blob_graph_build_plan(&blob, &bad_options, graph_slots.data(), p2.slot_count,
-                                         graph_nodes.data(), p2.node_count, edge_storage.data(), p2.edge_count,
-                                         nullptr, 0U));
+              infr_blob_graph_build_plan(&blob, &bad_options, graph_slots.data(), p2.slot_count, graph_nodes.data(),
+                                         p2.node_count, edge_storage.data(), p2.edge_count, nullptr, 0U));
     bad_options = {};
     bad_options.pass_mask = 0x20U;
     EXPECT_EQ(INFR_ERR_UNSUPPORTED,
-              infr_blob_graph_build_plan(&blob, &bad_options, graph_slots.data(), p2.slot_count,
-                                         graph_nodes.data(), p2.node_count, edge_storage.data(), p2.edge_count,
-                                         nullptr, 0U));
-    ASSERT_EQ(INFR_OK, infr_blob_graph_build_plan(&blob, &options, graph_slots.data(), p2.slot_count,
-                                                  graph_nodes.data(), p2.node_count, edge_storage.data(),
-                                                  p2.edge_count, nullptr, 0U));
+              infr_blob_graph_build_plan(&blob, &bad_options, graph_slots.data(), p2.slot_count, graph_nodes.data(),
+                                         p2.node_count, edge_storage.data(), p2.edge_count, nullptr, 0U));
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_build_plan(&blob, &options, graph_slots.data(), p2.slot_count, graph_nodes.data(),
+                                         p2.node_count, edge_storage.data(), p2.edge_count, nullptr, 0U));
     std::vector<std::uint8_t> workspace_storage(p2.workspace_floor, 0U);
     std::vector<std::uint8_t> state_storage(p2.state_floor, 0U);
     infr_workspace workspace{};
@@ -1479,8 +1489,8 @@ TEST(GraphBlobBridge, PlanReportP2DropsUnreachableTranslatedNodes) {
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_storage.data(), workspace_storage.size()));
     ASSERT_EQ(INFR_OK, infr_state_init(&state, state_storage.data(), state_storage.size()));
     infr_graph graph{};
-    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, graph_slots.data(), p2.slot_count,
-                                       graph_nodes.data(), p2.node_count, &workspace, nullptr, &state));
+    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, graph_slots.data(), p2.slot_count, graph_nodes.data(),
+                                       p2.node_count, &workspace, nullptr, &state));
     *static_cast<float*>(infr_graph_slot_data(&graph, 0U)) = 3.0F;
     ASSERT_EQ(INFR_OK, infr_graph_forward(&graph));
     EXPECT_FLOAT_EQ(3.0F, *static_cast<const float*>(infr_graph_slot_data(&graph, 2U)));
@@ -1637,8 +1647,8 @@ TEST(GraphBlobBridge, PlanReportP2FoldsConstantReluWithBudget) {
     chain_nodes.push_back(chain_out);
     const auto chain_bytes = make_v4_blob(chain_slots, chain_nodes);
     infr_blob_graph chain_blob{};
-    ASSERT_EQ(INFR_OK, infr_blob_graph_open(chain_bytes.data(), static_cast<std::uint32_t>(chain_bytes.size()),
-                                            &chain_blob));
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_open(chain_bytes.data(), static_cast<std::uint32_t>(chain_bytes.size()), &chain_blob));
     infr_plan_report chain_report{};
     ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&chain_blob, &options, &chain_report, nullptr));
     EXPECT_EQ(3U, chain_report.slot_count);
@@ -1650,10 +1660,10 @@ TEST(GraphBlobBridge, PlanReportP2FoldsConstantReluWithBudget) {
     std::vector<infr_graph_slot> chain_graph_slots(chain_report.slot_count);
     std::vector<infr_graph_node> chain_graph_nodes(chain_report.node_count);
     std::vector<std::uint32_t> chain_edges(chain_report.edge_count);
-    ASSERT_EQ(INFR_OK, infr_blob_graph_build_plan(&chain_blob, &options, chain_graph_slots.data(),
-                                                  chain_report.slot_count, chain_graph_nodes.data(),
-                                                  chain_report.node_count, chain_edges.data(), chain_report.edge_count,
-                                                  nullptr, 0U));
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_build_plan(&chain_blob, &options, chain_graph_slots.data(), chain_report.slot_count,
+                                         chain_graph_nodes.data(), chain_report.node_count, chain_edges.data(),
+                                         chain_report.edge_count, nullptr, 0U));
     std::vector<std::uint8_t> chain_ws(16U, 0U);
     std::vector<std::uint8_t> chain_state(chain_report.state_floor, 0U);
     infr_workspace chain_workspace{};
@@ -1661,9 +1671,9 @@ TEST(GraphBlobBridge, PlanReportP2FoldsConstantReluWithBudget) {
     ASSERT_EQ(INFR_OK, infr_workspace_init(&chain_workspace, chain_ws.data(), chain_ws.size()));
     ASSERT_EQ(INFR_OK, infr_state_init(&chain_state_region, chain_state.data(), chain_state.size()));
     infr_graph chain_graph{};
-    ASSERT_EQ(INFR_OK, infr_graph_init(&chain_graph, INFR_GRAPH_EVAL, chain_graph_slots.data(),
-                                       chain_report.slot_count, chain_graph_nodes.data(), chain_report.node_count,
-                                       &chain_workspace, nullptr, &chain_state_region));
+    ASSERT_EQ(INFR_OK, infr_graph_init(&chain_graph, INFR_GRAPH_EVAL, chain_graph_slots.data(), chain_report.slot_count,
+                                       chain_graph_nodes.data(), chain_report.node_count, &chain_workspace, nullptr,
+                                       &chain_state_region));
     EXPECT_EQ(3, infr_blob_graph_constants_plan(&chain_blob, &options, &chain_graph));
     ASSERT_EQ(INFR_OK, infr_graph_forward(&chain_graph));
     const auto* chain_output = static_cast<const float*>(infr_graph_slot_data(&chain_graph, 2U));
@@ -1927,9 +1937,9 @@ TEST(GraphBlobBridge, PlanReportP4RecordsVendorDecisionAndKeepsTables) {
     std::vector<infr_graph_slot> graph_slots(p4.slot_count);
     std::vector<infr_graph_node> graph_nodes(p4.node_count);
     std::vector<std::uint32_t> edge_storage(p4.edge_count);
-    ASSERT_EQ(INFR_OK, infr_blob_graph_build_plan(&blob, &options, graph_slots.data(), p4.slot_count,
-                                                  graph_nodes.data(), p4.node_count, edge_storage.data(),
-                                                  p4.edge_count, nullptr, 0U));
+    ASSERT_EQ(INFR_OK,
+              infr_blob_graph_build_plan(&blob, &options, graph_slots.data(), p4.slot_count, graph_nodes.data(),
+                                         p4.node_count, edge_storage.data(), p4.edge_count, nullptr, 0U));
     std::vector<std::uint8_t> workspace_storage(p4.workspace_floor, 0U);
     std::vector<std::uint8_t> state_storage(p4.state_floor, 0U);
     infr_workspace workspace{};
@@ -1937,8 +1947,8 @@ TEST(GraphBlobBridge, PlanReportP4RecordsVendorDecisionAndKeepsTables) {
     ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_storage.data(), workspace_storage.size()));
     ASSERT_EQ(INFR_OK, infr_state_init(&state, state_storage.data(), state_storage.size()));
     infr_graph graph{};
-    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, graph_slots.data(), p4.slot_count,
-                                       graph_nodes.data(), p4.node_count, &workspace, nullptr, &state));
+    ASSERT_EQ(INFR_OK, infr_graph_init(&graph, INFR_GRAPH_EVAL, graph_slots.data(), p4.slot_count, graph_nodes.data(),
+                                       p4.node_count, &workspace, nullptr, &state));
     EXPECT_EQ(0, infr_blob_graph_constants_plan(&blob, &options, &graph));
     *static_cast<float*>(infr_graph_slot_data(&graph, 0U)) = 1.0F;
     *static_cast<float*>(infr_graph_slot_data(&graph, 1U)) = 2.0F;
@@ -1956,19 +1966,12 @@ TEST(GraphBlobBridge, RuntimeReuseMatchesP1WorkspacePeak) {
     infr_plan_report report{};
     ASSERT_EQ(INFR_OK, infr_blob_graph_plan_report(&blob, &options, &report, nullptr));
 
-    std::vector<infr_graph_slot> graph_slots(report.slot_count);
-    std::vector<infr_graph_node> graph_nodes(report.node_count);
-    std::vector<std::uint32_t> edges(report.edge_count);
-    ASSERT_EQ(INFR_OK, infr_blob_graph_build(&blob, graph_slots.data(), report.slot_count, graph_nodes.data(),
-                                             report.node_count, edges.data(), report.edge_count, nullptr, 0U));
-
-    std::vector<std::uint8_t> workspace_bytes(report.workspace_peak, 0U);
-    infr_workspace workspace{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
-    infr_graph graph{};
-    ASSERT_EQ(INFR_OK, infr_graph_init_ex(&graph, INFR_GRAPH_EVAL, graph_slots.data(), report.slot_count,
-                                          graph_nodes.data(), report.node_count, &workspace, nullptr, nullptr,
-                                          static_cast<std::uint32_t>(INFR_GRAPH_INIT_REUSE_WORKSPACE)));
+    ReuseGraph built;
+    ASSERT_TRUE(built.build(blob, report));
+    auto& graph_slots = built.slots;
+    auto& graph_nodes = built.nodes;
+    infr_graph& graph = built.graph;
+    auto& workspace = built.workspace;
     EXPECT_EQ(static_cast<std::size_t>(report.workspace_peak), infr_workspace_used(&workspace));
     EXPECT_EQ(infr_graph_slot_data(&graph, 1U), infr_graph_slot_data(&graph, 3U));
     EXPECT_NE(infr_graph_slot_data(&graph, 0U), infr_graph_slot_data(&graph, 1U));
@@ -1999,8 +2002,8 @@ TEST(GraphBlobBridge, RuntimeReuseMatchesP1WorkspacePeak) {
 TEST(GraphBlobBridge, RuntimeReuseKeepsOverlappingWorkspaceSlotsDistinct) {
     ASSERT_EQ(INFR_OK, infr_kernel_init());
     std::vector<SyntheticSlot> slots = {
-        runtime_slot("x", 1U),   runtime_slot("y", 1U), runtime_slot("a", 1U),
-        runtime_slot("b", 1U),   runtime_slot("out", 1U),
+        runtime_slot("x", 1U), runtime_slot("y", 1U),   runtime_slot("a", 1U),
+        runtime_slot("b", 1U), runtime_slot("out", 1U),
     };
     std::vector<SyntheticNode> nodes;
     nodes.push_back(input_node(0U));
@@ -2036,19 +2039,10 @@ TEST(GraphBlobBridge, RuntimeReuseKeepsOverlappingWorkspaceSlotsDistinct) {
     EXPECT_EQ(12U, report.workspace_peak);
     EXPECT_EQ(2U, report.reused_slot_count);
 
-    std::vector<infr_graph_slot> graph_slots(report.slot_count);
-    std::vector<infr_graph_node> graph_nodes(report.node_count);
-    std::vector<std::uint32_t> edges(report.edge_count);
-    ASSERT_EQ(INFR_OK, infr_blob_graph_build(&blob, graph_slots.data(), report.slot_count, graph_nodes.data(),
-                                             report.node_count, edges.data(), report.edge_count, nullptr, 0U));
-    std::vector<std::uint8_t> workspace_bytes(report.workspace_peak, 0U);
-    infr_workspace workspace{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
-    infr_graph graph{};
-    ASSERT_EQ(INFR_OK, infr_graph_init_ex(&graph, INFR_GRAPH_EVAL, graph_slots.data(), report.slot_count,
-                                          graph_nodes.data(), report.node_count, &workspace, nullptr, nullptr,
-                                          static_cast<std::uint32_t>(INFR_GRAPH_INIT_REUSE_WORKSPACE)));
-    EXPECT_EQ(static_cast<std::size_t>(report.workspace_peak), infr_workspace_used(&workspace));
+    ReuseGraph built;
+    ASSERT_TRUE(built.build(blob, report));
+    infr_graph& graph = built.graph;
+    EXPECT_EQ(static_cast<std::size_t>(report.workspace_peak), infr_workspace_used(&built.workspace));
     const void* x_data = infr_graph_slot_data(&graph, 0U);
     const void* y_data = infr_graph_slot_data(&graph, 1U);
     const void* a_data = infr_graph_slot_data(&graph, 2U);
@@ -2098,19 +2092,9 @@ TEST(GraphBlobBridge, RuntimeReuseFallsBackBeyondBoundedTracker) {
     EXPECT_EQ(report.workspace_floor, report.workspace_peak);
     EXPECT_EQ(kSlotCount * 4U, report.workspace_floor);
 
-    std::vector<infr_graph_slot> graph_slots(report.slot_count);
-    std::vector<infr_graph_node> graph_nodes(report.node_count);
-    std::vector<std::uint32_t> edges(report.edge_count);
-    ASSERT_EQ(INFR_OK, infr_blob_graph_build(&blob, graph_slots.data(), report.slot_count, graph_nodes.data(),
-                                             report.node_count, edges.data(), report.edge_count, nullptr, 0U));
-    std::vector<std::uint8_t> workspace_bytes(report.workspace_peak, 0U);
-    infr_workspace workspace{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
-    infr_graph graph{};
-    ASSERT_EQ(INFR_OK, infr_graph_init_ex(&graph, INFR_GRAPH_EVAL, graph_slots.data(), report.slot_count,
-                                          graph_nodes.data(), report.node_count, &workspace, nullptr, nullptr,
-                                          static_cast<std::uint32_t>(INFR_GRAPH_INIT_REUSE_WORKSPACE)));
-    EXPECT_EQ(static_cast<std::size_t>(report.workspace_peak), infr_workspace_used(&workspace));
+    ReuseGraph built;
+    ASSERT_TRUE(built.build(blob, report));
+    EXPECT_EQ(static_cast<std::size_t>(report.workspace_peak), infr_workspace_used(&built.workspace));
 }
 
 TEST(GraphBlobBridge, RuntimeReuseFallsBackBeyondCompactByteBound) {
@@ -2126,19 +2110,9 @@ TEST(GraphBlobBridge, RuntimeReuseFallsBackBeyondCompactByteBound) {
     EXPECT_EQ(report.workspace_floor, report.workspace_peak);
     EXPECT_EQ(4U * 65536U * 4U, report.workspace_floor);
 
-    std::vector<infr_graph_slot> graph_slots(report.slot_count);
-    std::vector<infr_graph_node> graph_nodes(report.node_count);
-    std::vector<std::uint32_t> edges(report.edge_count);
-    ASSERT_EQ(INFR_OK, infr_blob_graph_build(&blob, graph_slots.data(), report.slot_count, graph_nodes.data(),
-                                             report.node_count, edges.data(), report.edge_count, nullptr, 0U));
-    std::vector<std::uint8_t> workspace_bytes(report.workspace_peak, 0U);
-    infr_workspace workspace{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
-    infr_graph graph{};
-    ASSERT_EQ(INFR_OK, infr_graph_init_ex(&graph, INFR_GRAPH_EVAL, graph_slots.data(), report.slot_count,
-                                          graph_nodes.data(), report.node_count, &workspace, nullptr, nullptr,
-                                          static_cast<std::uint32_t>(INFR_GRAPH_INIT_REUSE_WORKSPACE)));
-    EXPECT_EQ(static_cast<std::size_t>(report.workspace_peak), infr_workspace_used(&workspace));
+    ReuseGraph built;
+    ASSERT_TRUE(built.build(blob, report));
+    EXPECT_EQ(static_cast<std::size_t>(report.workspace_peak), infr_workspace_used(&built.workspace));
 }
 
 TEST(GraphBlobBridge, RuntimeReuseFallsBackBeyondCompactNodeBound) {
@@ -2161,17 +2135,7 @@ TEST(GraphBlobBridge, RuntimeReuseFallsBackBeyondCompactNodeBound) {
     EXPECT_EQ(0U, report.reused_slot_count);
     EXPECT_EQ(report.workspace_floor, report.workspace_peak);
 
-    std::vector<infr_graph_slot> graph_slots(report.slot_count);
-    std::vector<infr_graph_node> graph_nodes(report.node_count);
-    std::vector<std::uint32_t> edges(report.edge_count);
-    ASSERT_EQ(INFR_OK, infr_blob_graph_build(&blob, graph_slots.data(), report.slot_count, graph_nodes.data(),
-                                             report.node_count, edges.data(), report.edge_count, nullptr, 0U));
-    std::vector<std::uint8_t> workspace_bytes(report.workspace_peak, 0U);
-    infr_workspace workspace{};
-    ASSERT_EQ(INFR_OK, infr_workspace_init(&workspace, workspace_bytes.data(), workspace_bytes.size()));
-    infr_graph graph{};
-    ASSERT_EQ(INFR_OK, infr_graph_init_ex(&graph, INFR_GRAPH_EVAL, graph_slots.data(), report.slot_count,
-                                          graph_nodes.data(), report.node_count, &workspace, nullptr, nullptr,
-                                          static_cast<std::uint32_t>(INFR_GRAPH_INIT_REUSE_WORKSPACE)));
-    EXPECT_EQ(static_cast<std::size_t>(report.workspace_peak), infr_workspace_used(&workspace));
+    ReuseGraph built;
+    ASSERT_TRUE(built.build(blob, report));
+    EXPECT_EQ(static_cast<std::size_t>(report.workspace_peak), infr_workspace_used(&built.workspace));
 }
